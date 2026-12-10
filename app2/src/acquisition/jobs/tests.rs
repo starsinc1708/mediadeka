@@ -166,3 +166,16 @@ fn refuses_redirected_stage() {
     assert!(s.claim(id).is_err());
     assert_eq!(fs::read(&marker).unwrap(), b"mine");
 }
+
+#[test]
+fn invalid_staging_fails_only_the_affected_job() {
+    let profile = tempfile::tempdir().unwrap();
+    let store = JobStore::open(profile.path()).unwrap();
+    let ids = store.enqueue([9; 20], [7; 32], &[(0, 8), (1, 8)]).unwrap();
+    fs::create_dir(store.part(ids[0])).unwrap();
+    assert!(store.claim(ids[0]).is_err());
+    assert_eq!(store.get(ids[0]).unwrap().state, JobState::Failed);
+    let lease = store.claim(ids[1]).unwrap();
+    store.check_running(&lease).unwrap();
+    assert_eq!(store.get(ids[1]).unwrap().state, JobState::Downloading);
+}

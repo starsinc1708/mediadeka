@@ -23,10 +23,20 @@ impl JobStore {
         let (generation,expected):(i64,u32)=tx.query_row("UPDATE jobs SET state='downloading',generation=generation+1 WHERE id=?1 AND state='queued' AND discard_part=0 RETURNING generation,expected",[id],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(error)?.ok_or("Acquisition job is not queued")?;
         let expected = u64::from(expected);
         let staging_path = self.part(id);
-        let data = files::open_private(&staging_path)?;
-        if data.metadata().map_err(error)?.len() > expected {
-            data.set_len(0).map_err(error)?;
-        }
+        let staged = files::open_private(&staging_path).and_then(|data| {
+            if data.metadata().map_err(error)?.len() > expected {
+                data.set_len(0).map_err(error)?;
+            }
+            Ok(data)
+        });
+        let data = match staged {
+            Ok(data) => data,
+            Err(cause) => {
+                changed(tx.execute("UPDATE jobs SET state='failed' WHERE id=?1 AND generation=?2 AND state='downloading'",params![id,generation]).map_err(error)?)?;
+                tx.commit().map_err(error)?;
+                return Err(cause);
+            }
+        };
         tx.commit().map_err(error)?;
         Ok(JobLease {
             data,
