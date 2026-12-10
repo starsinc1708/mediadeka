@@ -14,6 +14,35 @@ pub(super) enum Tone {
     Error,
 }
 
+pub(super) fn stack() -> Div {
+    div().w_full().min_w_0().flex().flex_col().gap(px(space::SM))
+}
+
+pub(super) fn subgroup(cx: &Context<MainView>) -> Div {
+    stack()
+        .gap(px(space::MD))
+        .border_t_1()
+        .border_color(theme(cx).border())
+        .pt(px(space::MD))
+}
+
+pub(super) fn actions() -> Div {
+    div().w_full().min_w_0().flex().flex_wrap().items_center().gap(px(space::SM))
+}
+
+pub(super) fn note(
+    label: impl Into<gpui::SharedString>,
+    cx: &Context<MainView>,
+) -> Div {
+    div()
+        .min_w_0()
+        .max_w(px(640.))
+        .text_size(px(text::METADATA))
+        .line_height(px(text::METADATA * 1.45))
+        .text_color(theme(cx).dimmed())
+        .child(label.into())
+}
+
 pub(super) fn state(
     id: impl Into<gpui::SharedString>,
     label: impl Into<gpui::SharedString>,
@@ -35,12 +64,14 @@ pub(super) fn state(
         .role(if matches!(tone, Tone::Error) { Role::Alert } else { Role::Status })
         .aria_label(label.clone())
         .flex()
-        .items_center()
-        .gap(px(space::XS))
+        .min_w_0()
+        .items_start()
+        .gap(px(space::SM))
         .text_size(px(text::CAPTION))
-        .text_color(palette.dimmed())
-        .child(div().size(px(5.)).flex_none().rounded_full().bg(dot))
-        .child(label)
+        .line_height(px(text::CAPTION * 1.4))
+        .text_color(if matches!(tone, Tone::Error) { palette.text() } else { palette.dimmed() })
+        .child(div().size(px(6.)).mt(px(5.)).flex_none().rounded_full().bg(dot))
+        .child(div().min_w_0().child(label))
 }
 
 pub(super) fn intro(
@@ -48,7 +79,7 @@ pub(super) fn intro(
     description: &'static str,
     cx: &Context<MainView>,
 ) -> Div {
-    div().flex().flex_col().gap(px(space::XS))
+    stack().gap(px(space::XS))
         .child(div().text_size(px(text::CARD_TITLE)).font_weight(FontWeight::SEMIBOLD).child(title))
-        .child(div().text_size(px(text::CAPTION)).text_color(theme(cx).dimmed()).child(description))
+        .child(note(description, cx))
 }

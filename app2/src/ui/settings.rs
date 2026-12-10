@@ -26,9 +26,7 @@ use gpui::{
 };
 use guise::{Icon, IconName, theme};
 
-use crate::{
-    state::{HomeView, Intent, Screen},
-};
+use crate::state::{HomeView, Intent, Screen};
 
 use super::{
     MainView,
@@ -129,7 +127,7 @@ impl MainView {
                 .max_w(px(1180.))
                 .flex()
                 .flex_col()
-                .gap(if compact { gap } else { px(space::BLOCK) })
+                .gap(gap)
                 .child(
                     div()
                         .flex()
@@ -144,7 +142,8 @@ impl MainView {
                             div()
                                 .flex()
                                 .flex_col()
-                                .gap(px(4.))
+                                .min_w_0()
+                                .gap(px(space::XS))
                                 .child(title)
                                 .children(self.settings_save_status(cx)),
                         )
@@ -161,6 +160,7 @@ impl MainView {
                                 .accessibility_id("settings-general")
                                 .role(Role::Heading)
                                 .text_size(px(section_size))
+                                .line_height(px(section_size * 1.2))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child(crate::tr!("settings.general")),
                         )
@@ -180,9 +180,7 @@ impl MainView {
                         ))
                         .child(self.local_folder_settings(interactive, cx))
                         .child(
-                            div()
-                                .w_full().flex().flex_col().gap(px(space::MD))
-                                .border_t_1().border_color(palette.border()).pt(px(space::LG))
+                            presentation::subgroup(cx)
                                 .child(presentation::intro(
                                     crate::tr!("settings.library.offline-storage"),
                                     crate::tr!("settings.library.offline-storage-description"),
@@ -193,18 +191,11 @@ impl MainView {
                                 .child(catalog_cache::section(interactive, glass, cx)),
                         )
                         .child(
-                            div()
+                            presentation::subgroup(cx)
                                 .id("settings-library-preferences")
                                 .accessibility_id("settings-library-preferences")
                                 .role(Role::Group)
                                 .aria_label(crate::tr!("settings.library-preferences"))
-                                .w_full()
-                                .flex()
-                                .flex_col()
-                                .gap(px(space::MD))
-                                .border_t_1()
-                                .border_color(palette.border())
-                                .pt(px(space::LG))
                                 .child(
                                     div()
                                         .id("settings-library-preferences-heading")
@@ -218,7 +209,7 @@ impl MainView {
                                 .child(self.suppression_settings(interactive, cx)),
                         )
                         .child(
-                            div().w_full().border_t_1().border_color(palette.border()).pt(px(space::LG))
+                            presentation::subgroup(cx)
                                 .child(network_diagnostics::section(interactive, glass, cx)),
                         ),
                 )
@@ -420,6 +411,7 @@ impl MainView {
             .relative()
             .focus_visible(move |style| style.text_color(focus_ink))
             .text_size(px(size))
+            .line_height(px(size * 1.2))
             .font_weight(FontWeight::SEMIBOLD)
             .child(
                 canvas(

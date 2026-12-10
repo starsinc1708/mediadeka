@@ -2,7 +2,7 @@ use gpui::{
     AppContext as _, Context, Div, Entity, FocusHandle, FontWeight, Role, Stateful, Toggled, Window, div,
     prelude::*, px,
 };
-use guise::{Button, Size, Switch, TextInput, Variant, theme};
+use guise::{Button, Size, Switch, TextInput, Variant};
 
 use crate::{
     integrations::{AccountStatus, Preferences, Service},
@@ -12,8 +12,8 @@ use crate::{
             Activate, button,
             glass_control::{Material, Tone},
         },
-        design_system::controls::ControlVariant,
-        fluid_glass::tokens::{space, text},
+        design_system::controls::{ControlDensity, ControlVariant},
+        fluid_glass::tokens::{radius, space, text},
         music::status,
     },
 };
@@ -136,22 +136,21 @@ impl MainView {
         let integrations = self.integrations.read(cx);
         let preferences = integrations.preferences();
         let can_change_preferences = interactive && !integrations.preferences_busy();
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(space::LG))
+        presentation::stack()
+            .gap(px(space::MD))
             .child(presentation::intro(
                 crate::tr!("settings.integration.activity"),
                 crate::tr!("settings.integration.activity-description"),
                 cx,
             ))
-            .child(self.discord_settings(preferences, can_change_preferences, cx))
+            .child(self.discord_settings(
+                preferences,
+                can_change_preferences,
+                integrations.preferences_validation_error(),
+                cx,
+            ))
             .child(self.scrobbler_settings(Service::LastFm, interactive, cx))
             .child(self.scrobbler_settings(Service::ListenBrainz, interactive, cx))
-            .when_some(
-                integrations.preferences_validation_error(),
-                |section, error| section.child(status("settings-discord-id-error", error)),
-            )
             .when_some(
                 integrations.preferences_storage_error(),
                 |section, _| {
@@ -169,6 +168,7 @@ impl MainView {
         &self,
         preferences: &Preferences,
         can_change_preferences: bool,
+        validation_error: Option<&'static str>,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         let has_override = preferences.discord_application_id_override().is_some();
@@ -176,8 +176,8 @@ impl MainView {
         let glass = self.glass_controls(cx);
         let field = div()
             .flex_1()
-            .min_w(px(150.))
-            .max_w(px(310.))
+            .min_w(px(140.))
+            .max_w(px(300.))
             .child(self.integration_controls.discord_id.clone());
         #[cfg(feature = "capture")]
         let field = field.relative().children(integration_capture_marker(
@@ -185,7 +185,11 @@ impl MainView {
         ));
         service_group("settings-discord", "Discord Rich Presence", cx)
             .child(self.integration_switch(
-                ("settings-discord-enabled", "Discord Rich Presence", 730),
+                (
+                    "settings-discord-enabled",
+                    crate::tr!("settings.integration.discord-share"),
+                    730,
+                ),
                 preferences.discord_enabled,
                 can_change_preferences,
                 |preferences| &mut preferences.discord_enabled,
@@ -200,12 +204,7 @@ impl MainView {
                 },
             ))
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .flex_wrap()
-                    .gap(px(8.))
-                    .child(field)
+                presentation::actions().child(field)
                     .child(
                         action(
                             "settings-discord-save",
@@ -225,7 +224,7 @@ impl MainView {
                                 733,
                                 can_change_preferences,
                                 glass,
-                                ControlVariant::SecondaryButton,
+                                ControlVariant::TextAction,
                             )
                             .on_click(cx.listener(
                                 |view, _, window, cx| {
@@ -238,6 +237,9 @@ impl MainView {
                         )
                     }),
             )
+            .when_some(validation_error, |group, error| group.child(presentation::state(
+                "settings-discord-id-error", error, StateTone::Error, cx,
+            )))
             .child(self.integration_switch(
                 (
                     "settings-discord-paused",
@@ -408,10 +410,7 @@ impl MainView {
                 section.child(self.integration_link_form(service))
             })
             .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap(px(8.))
+                presentation::actions()
                     .when(prompt && service == Service::ListenBrainz, |actions| {
                         actions.child(listenbrainz_token_action(order + 1, interactive, glass))
                     })
@@ -630,8 +629,7 @@ impl MainView {
     ) -> Stateful<Div> {
         let name = name.into();
         let glass = self.glass_controls(cx);
-        glass
-            .paint_enabled(
+        let row = ControlVariant::TextAction.with_density(
                 button(id, name.clone(), order)
                     .role(Role::Switch)
                     .tab_stop(interactive)
@@ -640,24 +638,29 @@ impl MainView {
                     } else {
                         Toggled::False
                     })
-                    .min_h(px(30.))
                     .w_full()
-                    .max_w(px(320.))
+                    .max_w(px(384.))
                     .justify_between()
-                    .gap(px(12.))
-                    .px(px(3.))
-                    .rounded(px(5.)),
+                    .items_center()
+                    .gap(px(space::MD))
+                    .py(px(space::XS))
+                    .rounded(px(radius::CONTROL)),
+                ControlDensity::Standard,
+            );
+        glass
+            .paint_enabled(
+                row,
                 Tone::Quiet,
                 interactive,
             )
-            .child(name)
-            .child(
+            .child(div().min_w_0().flex_1().child(name))
+            .child(div().flex_none().child(
                 Switch::new("appearance")
                     .size(Size::Sm)
                     .color(crate::ui::design_system::controls::switch_color(glass))
                     .checked(enabled)
                     .disabled(!interactive),
-            )
+            ))
             .when(interactive, |control| {
                 control.on_activate(cx.listener(move |view, _, _, cx| {
                     view.integrations.update(cx, |state, cx| {
@@ -759,19 +762,13 @@ fn integration_failure(error: &str) -> (&'static str, StateTone) {
 }
 
 fn service_group(id: &'static str, name: &'static str, cx: &Context<MainView>) -> Stateful<Div> {
-    let group = div()
+    let group = presentation::subgroup(cx)
         .id(id)
         .accessibility_id(id)
         .role(Role::Group)
         .aria_label(name)
-        .flex()
-        .flex_col()
         .gap(px(space::SM))
-        .pt(px(space::MD))
-        .pb(px(space::XS))
-        .border_t_1()
-        .border_color(theme(cx).border())
-        .text_size(px(text::CAPTION))
+        .text_size(px(text::METADATA))
         .child(div().text_size(px(text::CARD_TITLE)).font_weight(FontWeight::SEMIBOLD).child(name));
     #[cfg(feature = "capture")]
     let group = group.relative().children(integration_capture_marker(id));
