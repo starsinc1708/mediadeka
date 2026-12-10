@@ -639,7 +639,6 @@ fn menu_hover(color: Hsla, radius: f32) -> impl IntoElement {
                 .use_keyed_state("menu-row-hover", cx, |_, _| {
                     Rc::new(Cell::new((
                         Instant::now(),
-                        false,
                         Slide::new(0., 0., Duration::ZERO, Duration::ZERO),
                     )))
                 })
@@ -648,27 +647,24 @@ fn menu_hover(color: Hsla, radius: f32) -> impl IntoElement {
             (window.insert_hitbox(bounds, HitboxBehavior::Normal), state)
         },
         move |bounds, (hitbox, state), window, cx| {
-            let current = hitbox.is_hovered(window);
-            let (origin, previous, mut slide) = state.get();
+            let target = f32::from(u8::from(hitbox.is_hovered(window)));
+            let (origin, mut slide) = state.get();
             let now = origin.elapsed();
-            if current != previous {
-                let target = f32::from(u8::from(current));
-                let duration =
-                    if cx.reduce_motion() || !window.is_window_active() || !window.is_visible() {
-                        Duration::ZERO
-                    } else {
-                        MOTION.instant()
-                    };
-                slide = Slide::new(slide.position(now), target, now, duration);
-                state.set((origin, current, slide));
-            }
+            let duration =
+                if cx.reduce_motion() || !window.is_window_active() || !window.is_visible() {
+                    Duration::ZERO
+                } else {
+                    MOTION.instant()
+                };
+            slide.retarget(target, now, duration);
+            state.set((origin, slide));
             let alpha = slide.position(now);
             if alpha > 0. {
                 window.paint_quad(
                     fill(bounds, color.alpha(alpha * color.a)).corner_radii(px(radius)),
                 );
             }
-            if slide.active(now) && window.is_window_active() && window.is_visible() {
+            if slide.active(now) {
                 window.request_animation_frame();
             }
         },
