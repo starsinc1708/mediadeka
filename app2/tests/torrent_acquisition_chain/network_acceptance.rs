@@ -1,6 +1,10 @@
 #[path = "network_acceptance/fixture.rs"]
 mod fixture;
 
+#[cfg(all(target_os = "linux", feature = "bundled-torrent-worker"))]
+#[path = "network_acceptance/native.rs"]
+mod native;
+
 use std::{
     fs,
     io::ErrorKind,
