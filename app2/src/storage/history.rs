@@ -170,13 +170,9 @@ impl Store {
         Ok(())
     }
 
-    /// Read the newest entries first, with local calendar fields from SQLite.
+    #[cfg(test)]
     pub(crate) fn listening_history(&self) -> Result<Vec<HistoryRecord>> {
-        self.listening_history_after(0)
-    }
-
-    pub(crate) fn listening_history_after(&self, id: i64) -> Result<Vec<HistoryRecord>> {
-        self.listening_history_in(SpaceKind::All, "", "", id)
+        self.listening_history_in(SpaceKind::All, "", "", 0)
     }
 
     pub(crate) fn listening_history_in(
