@@ -154,7 +154,7 @@ impl Context<'_> {
     }
 }
 
-fn track_credits(track: &PlaylistTrack) -> Vec<String> {
+pub(super) fn track_credits(track: &PlaylistTrack) -> Vec<String> {
     if track.artist_credits.is_empty() {
         track.artists.clone()
     } else {

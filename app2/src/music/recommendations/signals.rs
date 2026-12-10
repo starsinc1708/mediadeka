@@ -13,7 +13,7 @@ use crate::{
     playlist::{PlaylistKey, PlaylistTrack},
     storage::{SpaceKind, Store, StoreError},
 };
-use super::{Reaction, taste::{TasteEvent, TasteEventKind, TasteProfile}};
+use super::{Reaction, hybrid::track_credits, taste::{TasteEvent, TasteEventKind, TasteProfile}};
 
 const GENRE_PAGE_BUDGET: usize = 48;
 const SKIP_CAPACITY: usize = 128;
@@ -25,15 +25,23 @@ struct Skip {
     identity: LikeIdentity,
     at: i64,
     artist: String,
+    artists: Vec<String>,
 }
 
 pub(crate) fn record_skip(entry: &QueueEntry) {
     let (Ok(directory), Some(identity)) = (
         Store::profile_directory(), LikeIdentity::from_track(&entry.playlist, &entry.track),
     ) else { return };
+    let skip = Skip {
+        directory,
+        identity,
+        at: chrono::Utc::now().timestamp(),
+        artist: entry.track.artist.clone(),
+        artists: track_credits(&entry.track),
+    };
     let mut buffer = SKIPS.lock().unwrap_or_else(|e| e.into_inner());
     if buffer.len() >= SKIP_CAPACITY { buffer.pop_front(); }
-    buffer.push_back(Skip { directory, identity, at: chrono::Utc::now().timestamp(), artist: entry.track.artist.clone() });
+    buffer.push_back(skip);
 }
 
 pub(crate) fn forget_skips(provider: crate::providers::ProviderId, profile: &str) {
@@ -133,7 +141,7 @@ impl Snapshot {
             for skip in buffer.iter().filter(|s| s.directory == store.directory()
                 && now.saturating_sub(s.at) <= SKIP_WINDOW && allowed(scope, &s.identity)) {
                 events.push(TasteEvent { kind: TasteEventKind::Skip, recording: key(&skip.identity), title: String::new(),
-                    artist: skip.artist.clone(), artists: vec![], genres: vec![], at: skip.at, listened_ms: None, duration_ms: None });
+                    artist: skip.artist.clone(), artists: skip.artists.clone(), genres: vec![], at: skip.at, listened_ms: None, duration_ms: None });
                 snapshot.signals.push((skip.identity.clone(), Signal::Skipped(skip.at)));
             }
         }
@@ -174,8 +182,6 @@ fn refs<'a>(id: &'a LikeIdentity, track: &'a PlaylistTrack) -> impl Iterator<Ite
 }
 
 fn event(id: &LikeIdentity, track: &PlaylistTrack, kind: TasteEventKind, at: i64, genres: Vec<String>) -> TasteEvent {
-    let artists = if track.artist_credits.is_empty() { track.artists.clone() }
-        else { track.artist_credits.iter().map(|c| c.name.clone()).collect() };
     TasteEvent { kind, recording: key(id), title: track.title.clone(), artist: track.artist.clone(),
-        artists, genres, at, listened_ms: None, duration_ms: None }
+        artists: track_credits(track), genres, at, listened_ms: None, duration_ms: None }
 }
