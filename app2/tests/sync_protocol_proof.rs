@@ -185,3 +185,6 @@ fn reordered_authors_converge_without_accepting_reused_sequencing_or_receipts() 
     }
     assert_eq!(rows, [Some((b.stamp, b.change)); 2]);
 }
+
+#[path = "sync_protocol_proof/handoff.rs"]
+mod handoff;
