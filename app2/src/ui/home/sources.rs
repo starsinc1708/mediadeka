@@ -289,6 +289,7 @@ impl MainView {
         self.stop_workspace_scrolling();
         self.reset_scroll();
         self.publish_deferred_home_sources();
+        self.publish_deferred_home_daily_mix(cx);
         self.sync_home_sources(cx);
         cx.notify();
     }
@@ -323,6 +324,8 @@ impl MainView {
         self.stop_workspace_scrolling();
         self.reset_scroll();
         self.publish_deferred_home_sources();
+        self.publish_deferred_home_daily_mix(cx);
+        self.sync_home_daily_mix(cx);
         cx.notify();
     }
 

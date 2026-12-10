@@ -598,6 +598,7 @@ impl MainView {
                     Ok(items) => {
                         view.playlist.local = items;
                         view.sync_library_local_playlists(cx);
+                        view.sync_home_daily_mix(cx);
                     }
                     Err(error) => view.playlist.notice = Some(error.to_string()),
                 }

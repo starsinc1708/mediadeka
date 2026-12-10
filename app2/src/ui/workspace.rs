@@ -750,13 +750,14 @@ impl MainView {
         }
     }
 
-    pub(super) fn settle_home_source_updates(&mut self, window: &Window) {
+    pub(super) fn settle_home_source_updates(&mut self, window: &Window, cx: &mut Context<Self>) {
         if self.music_page() == Page::Home
             && self.workspace.pending_scroll.is_none()
             && self.scroll.offset().y >= Pixels::ZERO
             && !self.panel_replaces_page(window)
         {
             self.publish_deferred_home_sources();
+            self.publish_deferred_home_daily_mix(cx);
         }
     }
 

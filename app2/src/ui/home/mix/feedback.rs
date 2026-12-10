@@ -54,7 +54,7 @@ fn feedback_status(id: &'static str, message: &str) -> Stateful<Div> {
         .child(message.to_owned())
 }
 
-fn explanation(reasons: &[Basis]) -> Option<String> {
+pub(in crate::ui::home) fn explanation(reasons: &[Basis]) -> Option<String> {
     reasons.iter().filter_map(|reason| Some(match reason {
         Basis::Requested => (0, crate::tr!("home.why-requested").to_owned()),
         Basis::Taste(Reason::LikedRecording) => (1, crate::tr!("home.why-liked").to_owned()),

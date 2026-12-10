@@ -390,6 +390,7 @@ impl MainView {
             self.home.space = space;
         }
         if self.music_page() == super::Page::Home {
+            self.sync_home_daily_mix(cx);
             if self.history.needs_load() {
                 self.load_history(cx);
             }
