@@ -120,7 +120,15 @@ impl Store {
     ) -> Result<bool> {
         Ok(self.connect()?.query_row(
             "SELECT EXISTS(SELECT 1 FROM music_snapshot
-             WHERE slot = ?1 AND provider = ?2 AND profile_id = ?3 AND region = ?4)",
+             WHERE slot = ?1 AND provider = ?2 AND profile_id = ?3 AND region = ?4
+               AND (?3 = '' OR EXISTS (
+                 SELECT 1 FROM account_source JOIN account USING (provider, profile_id)
+                 WHERE provider = ?2 AND profile_id = ?3 AND NOT EXISTS (
+                     SELECT 1 FROM music_revoked
+                     WHERE provider = ?2 AND profile_id = ?3
+                       AND credential_ref = account.credential_ref
+                 )
+               )))",
             rusqlite::params![slot, provider, profile, region],
             |row| row.get(0),
         )?)
