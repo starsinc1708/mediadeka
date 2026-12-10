@@ -138,7 +138,11 @@ impl MainView {
         let integrations = self.integrations.read(cx);
         let preferences = integrations.preferences();
         let can_change_preferences = interactive && !integrations.preferences_busy();
-        presentation::stack()
+        div().child(presentation::stack()
+            .id("settings-integration-controls")
+            .tab_index(730)
+            .tab_group()
+            .tab_stop(false)
             .gap(px(space::MD))
             .child(presentation::intro(
                 crate::tr!("settings.integration.activity"),
@@ -163,7 +167,7 @@ impl MainView {
                         cx,
                     ))
                 },
-            )
+            ))
     }
 
     fn discord_settings(
