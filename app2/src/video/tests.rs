@@ -1133,7 +1133,11 @@ fn folder_scan_discovers_local_posters_and_caches_them_by_content() {
     assert_eq!(scan.files.len(), 1);
     assert_eq!(scan.files[0].title, "Северный ветер");
     assert_eq!(scan.files[0].year, Some(2020));
-    assert_eq!(scan.files[0].poster.as_deref(), Some(poster.as_path()));
+    let canonical_poster = poster.canonicalize().unwrap();
+    assert_eq!(
+        scan.files[0].poster.as_deref(),
+        Some(canonical_poster.as_path())
+    );
 
     let cache = profile.path().join("video-posters");
     cache_posters(&mut scan, &cache).unwrap();

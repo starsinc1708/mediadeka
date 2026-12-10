@@ -87,7 +87,7 @@ pub(in crate::ui) mod control {
     pub const CLUSTER_INSET: f32 = 2.;
     pub const DIVIDER_WIDTH: f32 = 1.;
     pub const HOVER_WASH: f32 = 0.07;
-    pub const PRESS_WASH: f32 = 0.13;
+    pub const PRESS_WASH: f32 = 0.10;
     pub const SELECT_WASH: f32 = 0.12;
 
     pub const SLIDER_LEVEL: u32 = super::ACCENT;
