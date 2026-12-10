@@ -11,7 +11,7 @@ use gpui::{Context, Div, div, prelude::*};
 use guise::{Button, Chip, Size, Variant};
 
 use super::{
-    PAGE, may_accept,
+    PAGE, SelectionScope, may_accept,
     presentation::{self, Tone},
 };
 use crate::{
@@ -28,6 +28,10 @@ fn action(glass: Material, id: String, label: &'static str, order: isize, active
             .disabled(!active),
         glass,
     )
+}
+
+fn shows_transfer_progress(state: JobState) -> bool {
+    state == JobState::Downloading
 }
 
 fn state(state: JobState) -> &'static str {
@@ -220,12 +224,17 @@ impl MainView {
                             }
                         }
                         let locale = crate::localization::active();
-                        let detail = crate::trf!(
-                            "acq.progress",
-                            state = state(job.state),
-                            received = locale.integer(job.received),
-                            total = locale.integer(job.bytes)
-                        );
+                        let label = state(job.state);
+                        let detail = if shows_transfer_progress(job.state) {
+                            crate::trf!(
+                                "acq.progress",
+                                state = label,
+                                received = locale.integer(job.received),
+                                total = locale.integer(job.bytes)
+                            )
+                        } else {
+                            label.to_owned()
+                        };
                         presentation::stack()
                             .child(div().child(job.label.clone()))
                             .child(presentation::note(detail, cx))
@@ -283,25 +292,28 @@ impl MainView {
                         .on_click(cx.listener(|view, _, _, cx| view.store_acquisition_catalog(cx))),
                     )
             });
-        let mut sources = presentation::actions();
-        for (index, source) in preview.sources.iter().enumerate() {
-            let chip = Chip::new(format!("acq-source-{index}"), source.label.clone())
-                .size(Size::Xs)
-                .tab_order(718)
-                .checked(index == pane.source);
-            sources = sources.child(chip.when(editable, |chip| {
-                chip.on_change(cx.listener(move |view, _, _, cx| {
-                    view.acquisition.reset_selection(index);
-                    cx.notify();
-                }))
-            }));
+        if pane.selected_hit.is_none() {
+            let mut sources = presentation::actions();
+            for (index, source) in preview.sources.iter().enumerate() {
+                let chip = Chip::new(format!("acq-source-{index}"), source.label.clone())
+                    .size(Size::Xs)
+                    .tab_order(718)
+                    .checked(index == pane.source);
+                sources = sources.child(chip.when(editable, |chip| {
+                    chip.on_change(cx.listener(move |view, _, _, cx| {
+                        view.acquisition.reset_selection(index);
+                        cx.notify();
+                    }))
+                }));
+            }
+            section = section.child(sources);
         }
-        section = section.child(sources);
         let Some(source) = preview.sources.get(pane.source) else {
             return section;
         };
         let selected = &pane.selected;
         let editable = editable && source.allows_participation;
+        let scope = pane.selection_scope();
         let options = quality_view::catalog_options(source, pane.version_policy);
         let visible: Vec<_> = options
             .iter()
@@ -313,7 +325,9 @@ impl MainView {
                     .map(|file| (file, choice.1))
             })
             .collect();
-        let whole_release = quality_view::whole_release(source, pane.version_policy);
+        let whole_release = (scope == SelectionScope::ReleaseFiles)
+            .then(|| quality_view::whole_release(source, pane.version_policy))
+            .flatten();
         let release_matches = whole_release.is_some();
         let selected_fallback = options
             .iter()
@@ -346,6 +360,10 @@ impl MainView {
             ))
             .child(self.acquisition_version_policy(editable, cx))
             .child(presentation::note(crate::tr!("acq.format-not-checked"), cx))
+            .when(
+                scope == SelectionScope::SingleTrack && visible.len() > 1,
+                |section| section.child(presentation::note(crate::tr!("acq.track-select-one"), cx)),
+            )
             .when(visible.is_empty(), |section| {
                 section.child(presentation::note(crate::tr!("acq.no-version-match"), cx))
             })
@@ -354,26 +372,32 @@ impl MainView {
             })
             .child(
                 presentation::actions()
-                    .child(
-                        action(
-                            glass,
-                            "acq-all".into(),
-                            crate::tr!("acq.all"),
-                            719,
-                            editable && release_matches,
+                    .when(scope == SelectionScope::ReleaseFiles, |actions| {
+                        actions.child(
+                            action(
+                                glass,
+                                "acq-all".into(),
+                                crate::tr!("acq.all"),
+                                719,
+                                editable && release_matches,
+                            )
+                            .on_click(cx.listener(
+                                move |view, _, _, cx| {
+                                    let pane = &mut view.acquisition;
+                                    if let Some(indices) = &whole_release
+                                        && pane.selection_scope() == SelectionScope::ReleaseFiles
+                                    {
+                                        let next = indices.iter().copied().collect();
+                                        if pane.selected != next {
+                                            pane.selected = next;
+                                            pane.consent = false;
+                                        }
+                                    }
+                                    cx.notify();
+                                },
+                            )),
                         )
-                        .on_click(cx.listener(move |view, _, _, cx| {
-                            let pane = &mut view.acquisition;
-                            if let Some(indices) = &whole_release {
-                                let next = indices.iter().copied().collect();
-                                if pane.selected != next {
-                                    pane.selected = next;
-                                    pane.consent = false;
-                                }
-                            }
-                            cx.notify();
-                        })),
-                    )
+                    })
                     .child(
                         action(
                             glass,
@@ -429,9 +453,7 @@ impl MainView {
                             .when(editable, |chip| {
                                 chip.on_change(cx.listener(move |view, _, _, cx| {
                                     let pane = &mut view.acquisition;
-                                    if !pane.selected.remove(&index) {
-                                        pane.selected.insert(index);
-                                    }
+                                    pane.selection_scope().toggle(&mut pane.selected, index);
                                     pane.consent = false;
                                     cx.notify();
                                 }))
@@ -478,7 +500,7 @@ impl MainView {
                             may_accept(
                                 !editable,
                                 pane.consent,
-                                selected.is_empty(),
+                                !scope.accepts(selected.len()),
                                 source.allows_participation,
                             ),
                         )
@@ -529,5 +551,26 @@ impl MainView {
             );
         }
         row
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{JobState, shows_transfer_progress};
+
+    #[test]
+    fn only_a_running_transfer_displays_received_bytes() {
+        for state in [
+            JobState::Queued,
+            JobState::Paused,
+            JobState::Verifying,
+            JobState::Published,
+            JobState::Imported,
+            JobState::Failed,
+            JobState::Cancelled,
+        ] {
+            assert!(!shows_transfer_progress(state), "{state:?}");
+        }
+        assert!(shows_transfer_progress(JobState::Downloading));
     }
 }

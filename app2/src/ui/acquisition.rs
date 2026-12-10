@@ -223,6 +223,14 @@ impl AcquisitionUi {
         self.reset_selection(0);
     }
 
+    fn selection_scope(&self) -> SelectionScope {
+        if self.selected_hit.is_some() {
+            SelectionScope::for_request(self.request.as_ref())
+        } else {
+            SelectionScope::ReleaseFiles
+        }
+    }
+
     fn reset_selection(&mut self, source: usize) {
         self.selected_hit = None;
         self.picker_summary = None;
@@ -230,6 +238,43 @@ impl AcquisitionUi {
         self.file_page = 0;
         self.selected.clear();
         self.consent = false;
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SelectionScope {
+    SingleTrack,
+    ReleaseFiles,
+}
+
+impl SelectionScope {
+    fn for_request(request: Option<&OriginalRequest>) -> Self {
+        if request.is_some_and(|request| request.kind == ObjectKind::Track) {
+            Self::SingleTrack
+        } else {
+            Self::ReleaseFiles
+        }
+    }
+
+    fn default_selection(self, offered: BTreeSet<u32>) -> BTreeSet<u32> {
+        if self == Self::SingleTrack && offered.len() != 1 {
+            BTreeSet::new()
+        } else {
+            offered
+        }
+    }
+
+    fn accepts(self, count: usize) -> bool {
+        count > 0 && (self == Self::ReleaseFiles || count == 1)
+    }
+
+    fn toggle(self, selected: &mut BTreeSet<u32>, index: u32) {
+        if !selected.remove(&index) {
+            if self == Self::SingleTrack {
+                selected.clear();
+            }
+            selected.insert(index);
+        }
     }
 }
 
@@ -356,7 +401,7 @@ impl MainView {
         if !may_accept(
             pane.task.is_some() || pane.network.approving,
             pane.consent,
-            pane.selected.is_empty(),
+            !pane.selection_scope().accepts(pane.selected.len()),
             source.allows_participation,
         ) {
             return;
@@ -447,7 +492,10 @@ impl MainView {
 
 #[cfg(test)]
 mod tests {
-    use super::{ObjectKind, OriginalRequest, approved_pin, may_accept, search_field};
+    use super::{
+        BTreeSet, ObjectKind, OriginalRequest, SelectionScope, approved_pin, may_accept,
+        search_field,
+    };
 
     #[test]
     fn acquisition_context_is_display_only_and_never_targets_an_artist_or_playlist() {
@@ -481,6 +529,37 @@ mod tests {
         let album = OriginalRequest::new(ObjectKind::Album, "Known album").unwrap();
         assert_eq!(album.query().album.as_deref(), Some("Known album"));
         assert!(album.query().track.is_none());
+    }
+
+    #[test]
+    fn single_track_result_requires_an_explicit_choice_among_alternatives() {
+        let request = OriginalRequest::new(ObjectKind::Track, "One song").unwrap();
+        let scope = SelectionScope::for_request(Some(&request));
+        assert!(scope == SelectionScope::SingleTrack);
+        assert!(scope.default_selection([3, 5].into()).is_empty());
+        assert_eq!(scope.default_selection([5].into()), [5].into());
+        assert!(!scope.accepts(0));
+        assert!(scope.accepts(1));
+        assert!(!scope.accepts(2));
+        let mut selected = BTreeSet::new();
+        scope.toggle(&mut selected, 3);
+        scope.toggle(&mut selected, 5);
+        assert_eq!(selected, [5].into());
+        scope.toggle(&mut selected, 5);
+        assert!(selected.is_empty());
+    }
+
+    #[test]
+    fn album_result_keeps_granted_selection_and_supports_removing_a_file() {
+        let request = OriginalRequest::new(ObjectKind::Album, "An album").unwrap();
+        let scope = SelectionScope::for_request(Some(&request));
+        assert!(scope == SelectionScope::ReleaseFiles);
+        let mut selected = scope.default_selection([2, 4].into());
+        assert_eq!(selected, [2, 4].into());
+        assert!(scope.accepts(selected.len()));
+        scope.toggle(&mut selected, 4);
+        assert_eq!(selected, [2].into());
+        assert!(scope.accepts(selected.len()));
     }
 
     #[test]

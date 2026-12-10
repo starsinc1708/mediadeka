@@ -8,7 +8,7 @@ use crate::{
     ui::MainView,
 };
 
-use super::{PAGE, Tone, profile};
+use super::{PAGE, SelectionScope, Tone, profile};
 
 pub(super) struct PickerSummary {
     pub(super) title: String,
@@ -65,7 +65,8 @@ impl super::AcquisitionUi {
         self.reset_selection(source);
         self.preview_pin = Some(hit.catalog_pin.clone());
         self.preview = Some(Arc::new(preview));
-        self.selected = file_indices;
+        self.selected =
+            SelectionScope::for_request(self.request.as_ref()).default_selection(file_indices);
         self.selected_hit = Some(hit);
         self.picker_summary = Some(PickerSummary {
             title,
