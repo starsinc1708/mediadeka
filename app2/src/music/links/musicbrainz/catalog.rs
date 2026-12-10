@@ -223,14 +223,12 @@ pub(crate) fn detail(
                 })
             })?
         }
-        Entity::Release => {
-            rows::tracks(&raw).map_or_else(|_| (Vec::new(), true), |hits| (hits, false))
-        }
+        Entity::Release => rows::tracks(&raw),
     };
     if let Some(link) = discogs::exact_link(entity, &raw) {
         item.sources.push(link);
     }
-    if entity == Entity::Release && related.len() <= pages::DETAIL_LIMIT {
+    if entity == Entity::Release && !partial && related.len() <= pages::DETAIL_LIMIT {
         item.tracklist = related.iter().map(|track| track.title.clone()).collect();
     }
     if entity == Entity::Group {
@@ -270,7 +268,8 @@ mod tests {
         let release = json!({"title":"Set","id": ALBUM, "cover-art-archive":{"front":true},
             "media":[{"position":2, "track-count":1, "tracks":[{"position":1,"id":ALBUM, "title":"B", "recording":{"id":TRACK,"title":"Recording B"}}]},
                 {"position":1,"track-count":1,"tracks":[{"position":1, "title":"A","recording":{"id":TRACK,"title":"Recording A","isrcs":["GBAYE0601498"]}}]}]});
-        let rows = rows::tracks(&release).unwrap();
+        let (rows, partial) = rows::tracks(&release);
+        assert!(!partial);
         assert_eq!(
             rows.iter().map(|r| r.title.as_str()).collect::<Vec<_>>(),
             ["A", "B"]
@@ -294,7 +293,15 @@ mod tests {
         );
         let mut broken = release;
         broken["media"][0]["track-count"] = json!(2);
-        assert!(rows::tracks(&broken).is_err());
+        let (remaining, partial) = rows::tracks(&broken);
+        assert!(partial);
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].disc_track, Some((1, 1)));
+        assert_eq!(remaining[0].title, "A");
+        let duplicated = broken["media"][1].clone();
+        broken["media"].as_array_mut().unwrap().push(duplicated);
+        let (remaining, partial) = rows::tracks(&broken);
+        assert!(remaining.is_empty() && partial);
     }
     #[test]
     fn search_tokens_are_literal_and_cancelled_detail_never_connects() {

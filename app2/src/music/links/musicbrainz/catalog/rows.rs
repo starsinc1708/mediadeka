@@ -115,47 +115,70 @@ pub(super) fn list(entity: Entity, raw: &Value, limit: usize) -> CatalogResult<V
         .collect())
 }
 
-pub(super) fn tracks(raw: &Value) -> CatalogResult<Vec<CatalogHit>> {
-    let media = raw["media"].as_array().ok_or(CatalogError::Unavailable)?;
-    let mut ordered = std::collections::BTreeMap::new();
-    let mut disc_ids = std::collections::HashSet::new();
+fn disc_tracks(
+    disc: &Value,
+    n: u32,
+    records: &[Value],
+    release: &Value,
+) -> Option<Vec<CatalogHit>> {
+    if disc["track-count"].as_u64() != Some(records.len() as u64) {
+        return None;
+    }
+    let mut tracks = std::collections::BTreeMap::new();
+    for row in records {
+        let pos = u32::try_from(row["position"].as_u64()?)
+            .ok()
+            .filter(|&p| p > 0)?;
+        let mut item = hit(Entity::Recording, &row["recording"])?;
+        if let Some(title) = text(&row["title"]) {
+            item.title = title;
+        }
+        let track_credits = credits(row);
+        if !track_credits.is_empty() {
+            item.artists = track_credits;
+        }
+        item.album = text(&release["title"]);
+        item.disc_track = Some((n, pos));
+        if tracks.insert(pos, item).is_some() {
+            return None;
+        }
+    }
+    Some(tracks.into_values().collect())
+}
+
+pub(super) fn tracks(raw: &Value) -> (Vec<CatalogHit>, bool) {
+    use std::collections::{BTreeMap, btree_map::Entry};
+    let Some(media) = raw["media"].as_array() else {
+        return (Vec::new(), true);
+    };
+    let mut discs = BTreeMap::new();
+    let mut partial = false;
+    let mut count = 0usize;
     for disc in media {
-        let n = disc["position"]
+        let records = disc["tracks"].as_array();
+        count = count.saturating_add(records.map_or(0, Vec::len));
+        if count > 10_000 {
+            return (Vec::new(), true);
+        }
+        let Some(n) = disc["position"]
             .as_u64()
-            .filter(|n| *n > 0)
-            .ok_or(CatalogError::Unavailable)?;
-        if !disc_ids.insert(n) {
-            return Err(CatalogError::Unavailable);
-        }
-        let records = disc["tracks"].as_array().ok_or(CatalogError::Unavailable)?;
-        if disc["track-count"].as_u64() != Some(records.len() as u64)
-            || ordered.len().saturating_add(records.len()) > 10_000
-        {
-            return Err(CatalogError::Unavailable);
-        }
-        for row in records {
-            let pos = row["position"]
-                .as_u64()
-                .filter(|p| *p > 0)
-                .ok_or(CatalogError::Unavailable)?;
-            let mut item =
-                hit(Entity::Recording, &row["recording"]).ok_or(CatalogError::Unavailable)?;
-            if let Some(title) = text(&row["title"]) {
-                item.title = title;
+            .and_then(|v| u32::try_from(v).ok())
+            .filter(|&n| n > 0)
+        else {
+            partial = true;
+            continue;
+        };
+        match discs.entry(n) {
+            Entry::Occupied(mut entry) => {
+                entry.insert(None);
+                partial = true;
             }
-            let track_credits = credits(row);
-            if !track_credits.is_empty() {
-                item.artists = track_credits;
-            }
-            item.album = text(&raw["title"]);
-            item.disc_track = Some((
-                u32::try_from(n).map_err(|_| CatalogError::Unavailable)?,
-                u32::try_from(pos).map_err(|_| CatalogError::Unavailable)?,
-            ));
-            if ordered.insert((n, pos), item).is_some() {
-                return Err(CatalogError::Unavailable);
+            Entry::Vacant(entry) => {
+                let tracks = records.and_then(|rows| disc_tracks(disc, n, rows, raw));
+                partial |= tracks.is_none();
+                entry.insert(tracks);
             }
         }
     }
-    Ok(ordered.into_values().collect())
+    (discs.into_values().flatten().flatten().collect(), partial)
 }
