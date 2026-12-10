@@ -338,10 +338,7 @@ fn run_worker(directory: &Path) {
 
 fn drain(directory: &Path) {
     let mut claim_attempts = 0;
-    loop {
-        let Ok(store) = JobStore::open(directory) else {
-            break;
-        };
+    while let Ok(store) = JobStore::open(directory) {
         let Ok(rows) = store.list() else {
             break;
         };

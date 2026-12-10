@@ -22,12 +22,14 @@ fn plain_file(metadata: &Metadata) -> bool {
 }
 
 pub(super) fn private_dir(path: &Path) -> Result<PathBuf, String> {
-    let mut builder = fs::DirBuilder::new();
+    let builder = fs::DirBuilder::new();
     #[cfg(unix)]
-    {
+    let builder = {
         use std::os::unix::fs::DirBuilderExt;
+        let mut builder = builder;
         builder.mode(0o700);
-    }
+        builder
+    };
     if let Err(e) = builder.create(path)
         && e.kind() != io::ErrorKind::AlreadyExists
     {
