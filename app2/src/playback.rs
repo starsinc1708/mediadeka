@@ -304,6 +304,7 @@ pub(crate) struct Playback {
     explicit_source: Option<(u64, SourceOption, bool)>,
     transition_preferences: TransitionPreferences,
     output_mode: OutputMode,
+    output_mode_request_sequence: Option<u64>,
     bit_perfect_volume: Option<f64>,
     requested_volume: Option<f64>,
     resume_position: Option<f64>,
@@ -431,6 +432,8 @@ impl Playback {
         } else {
             None
         };
+        self.output_mode_request_sequence =
+            self.worker.as_ref().map(|_| self.sequence.wrapping_add(1));
         if self.worker.is_some() {
             self.send(Command::OutputMode(mode));
             if let Some(volume) = restore
@@ -1568,6 +1571,7 @@ impl Playback {
     }
 
     fn engine_failed(&mut self, error: &str) {
+        self.output_mode_request_sequence = None;
         if let Some(worker) = self.worker.take() {
             self.listening_checkpoints
                 .extend(worker.take_listening_checkpoints());

@@ -116,8 +116,15 @@ impl Playback {
             let processing = AudioSupport::observed(output.map(|_| true));
             capabilities.dsp = processing;
             capabilities.equalizer = processing;
-            capabilities.exclusive = self.frame.exclusive;
-            capabilities.bit_perfect = self.frame.bit_perfect;
+            if output.is_some()
+                && self.frame.output_mode == self.output_mode
+                && self
+                    .output_mode_request_sequence
+                    .is_none_or(|requested| self.frame.sequence.wrapping_sub(requested) < (1 << 63))
+            {
+                capabilities.exclusive = self.frame.exclusive;
+                capabilities.bit_perfect = self.frame.bit_perfect;
+            }
             if cfg!(windows) {
                 capabilities.fft = AudioSupport::observed(output.map(|name| name == "wasapi"));
             }
@@ -198,11 +205,32 @@ mod tests {
         assert_eq!(playback.playback_capabilities().hi_res, Available);
 
         playback.frame.exclusive = Available;
-        playback.frame.bit_perfect = Available;
-        let confirmed = playback.playback_capabilities();
-        assert_eq!(confirmed.exclusive, Available);
-        assert_eq!(confirmed.bit_perfect, Available);
+        playback.frame.bit_perfect = Unavailable;
+        let shared = playback.playback_capabilities();
+        assert_eq!(shared.exclusive, Available);
+        assert_eq!(shared.bit_perfect, Unavailable);
+        playback.apply_output_mode(OutputMode::Exclusive);
+        let pending = playback.playback_capabilities();
+        assert_eq!(pending.exclusive, Unknown);
+        assert_eq!(pending.bit_perfect, Unknown);
+        assert_eq!(playback.frame.exclusive, Available);
+
+        playback.frame.output_mode = OutputMode::Exclusive;
+        let exclusive = playback.playback_capabilities();
+        assert_eq!(exclusive.exclusive, Available);
+        assert_eq!(exclusive.bit_perfect, Unavailable);
         playback.apply_output_mode(OutputMode::BitPerfect);
+        let pending = playback.playback_capabilities();
+        assert_eq!(pending.exclusive, Unknown);
+        assert_eq!(pending.bit_perfect, Unknown);
+        playback.frame.output_mode = OutputMode::BitPerfect;
+        playback.frame.bit_perfect = Available;
+        playback.output_mode_request_sequence = Some(0);
+        playback.frame.sequence = u64::MAX;
+        let stale_same_mode = playback.playback_capabilities();
+        assert_eq!(stale_same_mode.exclusive, Unknown);
+        assert_eq!(stale_same_mode.bit_perfect, Unknown);
+        playback.frame.sequence = 0;
         let bypassed = playback.playback_capabilities();
         assert_eq!(bypassed.exclusive, Available);
         assert_eq!(bypassed.bit_perfect, Available);
@@ -212,6 +240,10 @@ mod tests {
         assert_eq!(bypassed.crossfade, Unavailable);
         assert!(!playback.can_set_volume());
         assert_eq!(playback.output_mode, OutputMode::BitPerfect);
+        playback.frame.output = None;
+        let lost_output = playback.playback_capabilities();
+        assert_eq!(lost_output.exclusive, Unknown);
+        assert_eq!(lost_output.bit_perfect, Unknown);
         playback.apply_output_mode(OutputMode::Shared);
         assert!(playback.can_set_volume());
 
@@ -226,6 +258,8 @@ mod tests {
         assert_eq!(delegate.volume, Available);
         assert_eq!(delegate.fft, Unavailable);
         assert_eq!(delegate.equalizer, Unavailable);
+        assert_eq!(delegate.exclusive, Unavailable);
+        assert_eq!(delegate.bit_perfect, Unavailable);
         assert!(playback.equalizer_output().is_none());
         assert_eq!(delegate.device_selection, Unavailable);
         assert_eq!(delegate.lossless, Unknown);
