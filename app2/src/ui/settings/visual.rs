@@ -135,12 +135,15 @@ impl MainView {
                 selection.label().into()
             };
             let order = 800 + index as isize;
-            pattern_row = pattern_row.child(choice(id, label, selected, order).on_activate(
-                cx.listener(move |view, _, window, cx| {
-                    let mut visual = view.appearance.visual;
-                    visual.pattern = selection;
-                    view.update_visual(visual, window, cx);
-                }),
+            pattern_row = pattern_row.child(choice(id, label, selected, order).when(
+                interactive,
+                |control| {
+                    control.on_activate(cx.listener(move |view, _, window, cx| {
+                        let mut visual = view.appearance.visual;
+                        visual.pattern = selection;
+                        view.update_visual(visual, window, cx);
+                    }))
+                },
             ));
         }
 
@@ -303,14 +306,13 @@ impl MainView {
                         })
                         .child(pattern.label()),
                 )
-                .on_activate(cx.listener(move |view, _, window, cx| {
-                    if !interactive {
-                        return;
-                    }
-                    let mut visual = view.appearance.visual;
-                    visual.pattern = PatternSelection::Fixed(pattern);
-                    view.update_visual(visual, window, cx);
-                }));
+                .when(interactive, |card| {
+                    card.on_activate(cx.listener(move |view, _, window, cx| {
+                        let mut visual = view.appearance.visual;
+                        visual.pattern = PatternSelection::Fixed(pattern);
+                        view.update_visual(visual, window, cx);
+                    }))
+                });
                 let card = glass.paint_enabled(
                     card,
                     if selected {
@@ -474,7 +476,11 @@ impl MainView {
                                 Tone::Outlined,
                                 interactive,
                             )
-                            .on_activate(cx.listener(|view, _, _, cx| view.copy_visual_preset(cx))),
+                            .when(interactive, |control| {
+                                control.on_activate(cx.listener(|view, _, _, cx| {
+                                    view.copy_visual_preset(cx);
+                                }))
+                            }),
                     )
                     .when_some(self.appearance_notice.as_ref(), |row, notice| {
                         row.child(
@@ -502,6 +508,7 @@ impl MainView {
                                     896,
                                 )
                                 .role(Role::Button)
+                                .aria_expanded(gallery_open)
                                 .h(px(32.))
                                 .px(px(14.))
                                 .rounded(px(9.))
@@ -511,13 +518,15 @@ impl MainView {
                                 Tone::Outlined,
                                 interactive,
                             )
-                            .on_toggle(
-                                gallery_open,
-                                cx.listener(|view, _, _, cx| {
-                                    view.gallery_open = !view.gallery_open;
-                                    cx.notify();
-                                }),
-                            ),
+                            .when(interactive, |control| {
+                                control.on_toggle(
+                                    gallery_open,
+                                    cx.listener(|view, _, _, cx| {
+                                        view.gallery_open = !view.gallery_open;
+                                        cx.notify();
+                                    }),
+                                )
+                            }),
                     ),
             )
             .when(gallery_open, |section| section.child(gallery))
