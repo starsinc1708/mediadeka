@@ -62,7 +62,12 @@ fn run(
 ) {
     let mut folders = HashMap::new();
     let mut loaded = false;
+    let mut refresh_pending = false;
+    let send_refresh = || matches!(notify.try_send(Ok(())), Err(async_channel::TrySendError::Full(_)));
     while !stop.load(Ordering::Acquire) {
+        if refresh_pending {
+            refresh_pending = send_refresh();
+        }
         if !loaded {
             match store.video_sources() {
                 Ok(sources) => {
@@ -77,7 +82,10 @@ fn run(
         for (id, folder) in &mut folders {
             if stop.load(Ordering::Acquire) { return; }
             match folder.poll(store, id, stop) {
-                Ok(true) => { folder.failed = false; let _ = notify.try_send(Ok(())); }
+                Ok(true) => {
+                    folder.failed = false;
+                    refresh_pending = send_refresh();
+                }
                 Ok(false) => {}
                 Err(error) => {
                     if !folder.failed { let _ = notify.try_send(Err(error)); }
