@@ -2151,6 +2151,7 @@
   "settings.suppression.yandex-changed": "Your Yandex Music connection changed.",
   "settings.suppression.yandex-tracks": "hidden Yandex Music tracks",
   "settings.title": "Settings",
+  "settings.updates.access-denied": "GitHub denied access to the release list (HTTP 403). Update availability is unknown.",
   "settings.updates.available": "An update is available.",
   "settings.updates.check": "Check for updates",
   "settings.updates.checking": "Checking for updates…",

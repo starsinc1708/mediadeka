@@ -2151,6 +2151,7 @@
   "settings.suppression.yandex-changed": "Подключение Яндекс Музыки изменилось.",
   "settings.suppression.yandex-tracks": "скрытые треки Яндекс Музыки",
   "settings.title": "Настройки",
+  "settings.updates.access-denied": "GitHub не предоставил доступ к списку выпусков (HTTP 403). Неизвестно, есть ли обновление.",
   "settings.updates.available": "Доступно обновление.",
   "settings.updates.check": "Проверить обновления",
   "settings.updates.checking": "Проверяем обновления…",

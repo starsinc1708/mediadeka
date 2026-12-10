@@ -90,6 +90,7 @@ impl Release {
 pub(crate) enum CheckError {
     Network,
     HttpStatus(u16),
+    RateLimited,
     IncompleteResponse,
     InvalidResponse,
     UnsupportedInstalledVersion,
@@ -116,8 +117,23 @@ pub(crate) fn check() -> Result<Option<Release>, CheckError> {
 }
 
 fn read_response(mut response: Response<Body>) -> Result<Option<Release>, CheckError> {
-    if response.status() != StatusCode::OK {
-        return Err(CheckError::HttpStatus(response.status().as_u16()));
+    let status = response.status();
+    if status == StatusCode::TOO_MANY_REQUESTS
+        || (status == StatusCode::FORBIDDEN
+            && (response
+                .headers()
+                .get("x-ratelimit-remaining")
+                .is_some_and(|remaining| remaining.as_bytes() == b"0")
+                || crate::providers::diagnostic_retry_after(
+                    response.headers(),
+                    std::time::SystemTime::now(),
+                )
+                .is_some()))
+    {
+        return Err(CheckError::RateLimited);
+    }
+    if status != StatusCode::OK {
+        return Err(CheckError::HttpStatus(status.as_u16()));
     }
     if response.headers().get_all("link").iter().any(|header| {
         header
@@ -274,6 +290,29 @@ mod tests {
 
     #[test]
     fn only_a_complete_http_200_response_can_be_used() {
+        let forbidden = CheckError::HttpStatus(403);
+        let limited = CheckError::RateLimited;
+        for (status, header, expected) in [
+            (403, None, forbidden),
+            (403, Some(("x-ratelimit-remaining", "5")), forbidden),
+            (403, Some(("retry-after", "unknown")), forbidden),
+            (403, Some(("x-ratelimit-remaining", "0")), limited),
+            (403, Some(("retry-after", "30")), limited),
+            (429, None, limited),
+            (
+                500,
+                Some(("retry-after", "30")),
+                CheckError::HttpStatus(500),
+            ),
+        ] {
+            let mut response = Response::builder().status(status);
+            if let Some((name, value)) = header {
+                response = response.header(name, value);
+            }
+            let response = response.body(Body::builder().data(b"[]".to_vec())).unwrap();
+            assert_eq!(read_response(response).unwrap_err(), expected);
+        }
+
         let response = Response::builder()
             .status(StatusCode::FOUND)
             .header("Location", "https://example.test/untrusted")
