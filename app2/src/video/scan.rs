@@ -184,15 +184,22 @@ pub(crate) fn scan_selection(
         }
         selected
     });
-    let mut pending = coverage.clone().unwrap_or_else(|| vec![root.clone()]);
+    let mut pending: Vec<_> = match &coverage {
+        Some(selected) => selected.iter().cloned().map(PendingPath::Changed).collect(),
+        None => vec![PendingPath::Observed(root.clone())],
+    };
     let mut files = Vec::new();
     let mut visited = HashSet::new();
-    while let Some(path) = pending.pop() {
+    while let Some(pending_path) = pending.pop() {
         check_cancelled(cancelled)?;
+        let (path, may_be_missing) = match pending_path {
+            PendingPath::Changed(path) => (path, true),
+            PendingPath::Observed(path) => (path, false),
+        };
         let metadata = match fs::symlink_metadata(&path) {
             Ok(value) => value,
             Err(error) if path == root => return Err(ScanError::RootUnavailable(error)),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) if may_be_missing && error.kind() == io::ErrorKind::NotFound => continue,
             Err(error) => return Err(error.into()),
         };
         if indirect(&metadata) {
@@ -210,7 +217,7 @@ pub(crate) fn scan_selection(
                 check_cancelled(cancelled)?;
                 let entry = entry?;
                 if !entry.file_name().to_string_lossy().starts_with('.') {
-                    pending.push(entry.path());
+                    pending.push(PendingPath::Observed(entry.path()));
                 }
             }
         } else if metadata.is_file() && is_video(&path) {
@@ -226,6 +233,11 @@ pub(crate) fn scan_selection(
     fs::read_dir(&root).map_err(ScanError::RootUnavailable)?;
     files.sort_by(|left, right| left.locator.cmp(&right.locator));
     Ok(FolderScan { files, coverage })
+}
+
+enum PendingPath {
+    Changed(PathBuf),
+    Observed(PathBuf),
 }
 
 pub(crate) fn check_cancelled(cancelled: &AtomicBool) -> io::Result<()> {
