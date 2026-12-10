@@ -9,6 +9,51 @@ sources:
 
 # Состояние работы
 
+## Единая ветка торрент-подсистемы · 10 декабря
+
+Продолжать разработку в [`feature/torrent-acquisition`](https://github.com/starsinc1708/mediadeka/tree/feature/torrent-acquisition).
+Точка сборки кода консолидации: [`ce1cf0e9`](https://github.com/starsinc1708/mediadeka/commit/ce1cf0e929ad97b48ce7419d7ffd7d50954a3ff5).
+Актуальный SHA ветки, включая эту запись, виден в её
+[истории](https://github.com/starsinc1708/mediadeka/commits/feature/torrent-acquisition/).
+`main` не менялся: [`71d881f2`](https://github.com/starsinc1708/mediadeka/tree/71d881f21d77fd7062d615f442a64731d2f5bf6d);
+[резерв main](https://github.com/starsinc1708/mediadeka/tree/archive/torrent-acquisition-2026-12-10/main).
+
+| Исходный PR | SHA | Точка восстановления |
+| --- | --- | --- |
+| [#115](https://github.com/starsinc1708/mediadeka/pull/115) | `f21e3180d3303d90c40651f2d29c3608e9477b44` | [archive/pr-115](https://github.com/starsinc1708/mediadeka/tree/archive/torrent-acquisition-2026-12-10/pr-115) |
+| [#116](https://github.com/starsinc1708/mediadeka/pull/116) | `5d8704c50103146a519ded23abdce99a8e72d750` | [archive/pr-116](https://github.com/starsinc1708/mediadeka/tree/archive/torrent-acquisition-2026-12-10/pr-116) |
+| [#117](https://github.com/starsinc1708/mediadeka/pull/117) | `bbace9c4becc744fb4140d114f62d54e3d65c63f` | [archive/pr-117](https://github.com/starsinc1708/mediadeka/tree/archive/torrent-acquisition-2026-12-10/pr-117) |
+| [#118](https://github.com/starsinc1708/mediadeka/pull/118) | `34105a52662e15eb888fe3ade422fcae2afd62db` | [archive/pr-118](https://github.com/starsinc1708/mediadeka/tree/archive/torrent-acquisition-2026-12-10/pr-118) |
+| [#119](https://github.com/starsinc1708/mediadeka/pull/119) | `31c565aee56cae9007c03eff027d57ddcca8d09c` | [archive/pr-119](https://github.com/starsinc1708/mediadeka/tree/archive/torrent-acquisition-2026-12-10/pr-119) |
+| [#120](https://github.com/starsinc1708/mediadeka/pull/120) | `b07ef435d1877c30dc62586a4d167fbe7e093586` | [archive/pr-120](https://github.com/starsinc1708/mediadeka/tree/archive/torrent-acquisition-2026-12-10/pr-120) |
+| [#121](https://github.com/starsinc1708/mediadeka/pull/121) | `3c7787873d073703807ac5d056a4d0b78e0dbe4e` | [archive/pr-121](https://github.com/starsinc1708/mediadeka/tree/archive/torrent-acquisition-2026-12-10/pr-121) |
+
+PR №121 уже содержит актуальный `main` и все семь исходных вершин.
+Повторное слияние не требовалось; конфликтов нет. Из облачного рабочего
+дерева перенесён один неопубликованный регрессионный тест
+`4f93aa0100e1fabfd3c3f73788df3916c799b6b4`: ручной выбор локальной версии
+работает отдельно от автоматической замены. Продуктовый код не менялся.
+Четыре расходящиеся ветки со старыми версиями пилота librqbit, поискового
+моста и проверок V2/V3 сохранены; актуальные варианты уже в дереве.
+
+CI, сборки, тесты и нативная приёмка намеренно отложены. Следом:
+- [TIM-186](https://linear.app/timofey-argus/issue/TIM-186):
+  исправить выбор единственного `ninja.exe` для Windows, проверить комплектный
+  worker, архив и Job Object; подтвердить поставку worker на macOS и внешний magnet.
+- [TIM-156](https://linear.app/timofey-argus/issue/TIM-156) /
+  [TIM-157](https://linear.app/timofey-argus/issue/TIM-157):
+  исправить Clippy в планировщике, показать границу 256/257 треков,
+  завершить сценарий выбора нескольких релизов артиста и нативный GUI.
+- [TIM-100](https://linear.app/timofey-argus/issue/TIM-100):
+  сетевые ограничения, выбор папки и расширенное управление хранилищем.
+- [TIM-73](https://linear.app/timofey-argus/issue/TIM-73) /
+  [TIM-190](https://linear.app/timofey-argus/issue/TIM-190) /
+  [TIM-189](https://linear.app/timofey-argus/issue/TIM-189):
+  подтверждённая привязка записей и их версий, автоматический Local-first
+  без подмены Clean/Explicit, сохранение Manual и Strict Provider.
+- После исправлений выполнить единый CI и нативную приёмку.
+  Progressive Playback по-прежнему отложен.
+
 ## Офлайн-коллекции и консолидация · 10 декабря
 
 Продолжение [PR №121](https://github.com/starsinc1708/mediadeka/pull/121)
