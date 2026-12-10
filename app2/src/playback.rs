@@ -181,6 +181,7 @@ pub(crate) struct SoundDetails {
 #[derive(Clone)]
 pub(crate) struct SoundStarted {
     pub generation: u64,
+    pub started_at: i64,
     pub entry: QueueEntry,
     pub source: SoundSource,
     pub details: SoundDetails,
@@ -280,6 +281,7 @@ pub(crate) struct Playback {
     automatic_start_from: Option<usize>,
     repeat: Repeat,
     reported_generation: Option<u64>,
+    recommendation_started_at: Option<i64>,
     started: Option<SoundStarted>,
     completed_listening: Option<ListeningSample>,
     station_ended: Option<StationTrackEnded>,
@@ -1073,6 +1075,7 @@ impl Playback {
                 self.frame.completed = false;
                 return PollChange::Transport;
             }
+            self.record_recommendation_listen();
             self.report_station_end(false);
             if self.frame.sleep_halted || self.frame.checkpoint_stopped {
                 return PollChange::Transport;
@@ -1105,6 +1108,7 @@ impl Playback {
         self.frame.listened = handoff.outgoing_listened;
         self.report_collection_progress(true, true);
         self.completed_listening = self.listening_sample_in(ListeningPhase::Ended);
+        self.record_recommendation_listen();
         self.report_station_end(false);
 
         let next = self.queue.next(self.repeat == Repeat::All);
@@ -1238,6 +1242,22 @@ impl Playback {
         });
     }
 
+    fn record_recommendation_listen(&mut self) {
+        if self.shared_room.is_some()
+            || self.video_holds_audio
+            || self.reported_generation != Some(self.generation)
+        {
+            return;
+        }
+        let Some(started_at) = self.recommendation_started_at.take() else { return };
+        let Some(entry) = self.current() else { return };
+        let Some(duration) = self.duration().and_then(|seconds| Duration::try_from_secs_f64(seconds).ok())
+        else { return };
+        crate::music::recommendations::record_local_listen(
+            entry, started_at, self.frame.listened, duration,
+        );
+    }
+
     fn report_start(&mut self) {
         if self.reported_generation == Some(self.generation) {
             return;
@@ -1251,8 +1271,13 @@ impl Playback {
         };
         self.reported_generation = Some(self.generation);
         self.resume_position = None;
+        let started_at = chrono::Utc::now().timestamp();
+        self.recommendation_started_at = (source == SoundSource::LocalFile
+            && matches!(entry.playlist, PlaylistKey::Local(id) if id > 0))
+            .then_some(started_at);
         self.started = Some(SoundStarted {
             generation: self.generation,
+            started_at,
             source,
             entry,
             details: self.frame.sound.clone(),

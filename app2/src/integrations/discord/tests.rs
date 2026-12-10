@@ -161,6 +161,7 @@ fn discord_reconcile_uses_the_effective_id_only_after_opt_in() {
         let (deliveries, _receiver) = async_channel::unbounded();
         listening.started(&SoundStarted {
             generation: 1,
+            started_at: chrono::Utc::now().timestamp(),
             entry: QueueEntry {
                 playlist: PlaylistKey::Local(1),
                 playlist_revision: None,

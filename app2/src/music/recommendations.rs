@@ -24,7 +24,7 @@ pub(crate) mod radio;
 mod ranking;
 mod signals;
 pub(crate) mod hybrid;
-pub(crate) use signals::{forget_skips, record_skip};
+pub(crate) use signals::{forget_skips, record_local_listen, record_skip};
 #[allow(dead_code)]
 pub(crate) mod taste;
 #[cfg(test)]

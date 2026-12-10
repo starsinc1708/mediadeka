@@ -96,7 +96,7 @@ pub(crate) struct TasteEvent {
 | Источник | Событие | Примечание |
 |---|---|---|
 | `listening_history` | `Started` (0.25 до затухания, не завершение) | `started`, `track.title`, `artist`, `artists`, `artist_credits` |
-| `listening_stats_day` / `listening_stats_play` | `Play` с `listened_ms` | Нет прямого join к журналу; адаптер решает сопоставление |
+| Измеренное завершение локального файла в текущем процессе | `Play` с `listened_ms` | Заменяет `Started` только при точном однозначном совпадении с журналом; `listening_stats_day` / `listening_stats_play` пока не подключены к адаптеру |
 | `local_like_identities`, `remote_liked_tracks` | `Like` | `LikeIdentity` уже является стабильной локальной ссылкой |
 | `recommendation_reaction = 'more'` | `PreferArtist` | Усиливает исполнителя, не становится `love` во внешнем сервисе |
 | `recommendation_reaction = 'hide'` | `Hide` | Скрывает запись и понижает исполнителя |

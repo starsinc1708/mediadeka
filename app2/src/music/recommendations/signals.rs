@@ -2,6 +2,7 @@ use std::{
     collections::{HashMap, HashSet, VecDeque},
     path::PathBuf,
     sync::{LazyLock, Mutex},
+    time::Duration,
 };
 
 use crate::{
@@ -11,7 +12,7 @@ use crate::{
     },
     playback::QueueEntry,
     playlist::{PlaylistKey, PlaylistTrack},
-    storage::{SpaceKind, Store, StoreError},
+    storage::{HistoryRecord, SpaceKind, Store, StoreError},
 };
 use super::{Reaction, hybrid::track_credits, taste::{TasteEvent, TasteEventKind, TasteProfile}};
 
@@ -19,6 +20,74 @@ const GENRE_PAGE_BUDGET: usize = 48;
 const SKIP_CAPACITY: usize = 128;
 const SKIP_WINDOW: i64 = 7 * 86_400;
 static SKIPS: LazyLock<Mutex<VecDeque<Skip>>> = LazyLock::new(Default::default);
+const LOCAL_LISTEN_CAPACITY: usize = 128;
+static LOCAL_LISTENS: LazyLock<Mutex<VecDeque<LocalListen>>> = LazyLock::new(Default::default);
+
+#[derive(Clone, Eq, Hash, PartialEq)]
+struct LocalListenKey {
+    playlist: i64,
+    path: String,
+    started_at: i64,
+}
+
+struct LocalListen {
+    directory: PathBuf,
+    key: LocalListenKey,
+    measurements: (u64, u64),
+}
+
+impl LocalListenKey {
+    fn new(key: &PlaylistKey, track: &PlaylistTrack, started_at: i64) -> Option<Self> {
+        let PlaylistKey::Local(playlist) = key else { return None };
+        let Some(crate::playlist::Media::File(path)) = &track.media else { return None };
+        (*playlist > 0 && path.as_os_str() == track.id.as_str()).then(|| Self {
+            playlist: *playlist,
+            path: track.id.clone(),
+            started_at,
+        })
+    }
+}
+
+pub(crate) fn record_local_listen(
+    entry: &QueueEntry, started_at: i64, listened: Duration, duration: Duration,
+) {
+    let (Ok(directory), Some(key), Ok(listened_ms), Ok(duration_ms)) = (
+        Store::profile_directory(),
+        LocalListenKey::new(&entry.playlist, &entry.track, started_at),
+        u64::try_from(listened.as_millis()),
+        u64::try_from(duration.as_millis()),
+    ) else { return };
+    if duration_ms == 0 || listened_ms.saturating_mul(2) < duration_ms { return; }
+    let mut buffer = LOCAL_LISTENS.lock().unwrap_or_else(|e| e.into_inner());
+    if buffer.len() >= LOCAL_LISTEN_CAPACITY { buffer.pop_front(); }
+    buffer.push_back(LocalListen { directory, key, measurements: (listened_ms, duration_ms) });
+}
+
+fn local_listen_measurements(
+    store: &Store, history: &[HistoryRecord],
+) -> HashMap<LocalListenKey, (u64, u64)> {
+    let mut measurements: HashMap<_, Option<(u64, u64)>> = HashMap::new();
+    {
+        let buffer = LOCAL_LISTENS.lock().unwrap_or_else(|e| e.into_inner());
+        for listen in buffer.iter().filter(|listen| listen.directory == store.directory()) {
+            measurements.entry(listen.key.clone())
+                .and_modify(|measurement| *measurement = None)
+                .or_insert(Some(listen.measurements));
+        }
+    }
+    if measurements.is_empty() { return HashMap::new(); }
+    let mut counts: HashMap<_, usize> = HashMap::new();
+    for row in history {
+        if let Some(key) = LocalListenKey::new(&row.key, &row.track, row.started)
+            && measurements.contains_key(&key)
+        {
+            *counts.entry(key).or_default() += 1;
+        }
+    }
+    measurements.into_iter().filter_map(|(key, measurement)| {
+        (counts.get(&key) == Some(&1)).then_some((key, measurement?))
+    }).collect()
+}
 
 struct Skip {
     directory: PathBuf,
@@ -97,10 +166,23 @@ impl Snapshot {
         };
         let mut history = store.listening_history_in(kind, provider, profile, 0)?;
         history.retain(|row| !row.track.id.is_empty());
+        let local_measurements = if matches!(scope, Some(Scope::Provider { .. })) {
+            HashMap::new()
+        } else {
+            local_listen_measurements(store, &history)
+        };
         for row in history {
             let Some(id) = LikeIdentity::from_track(&row.key, &row.track).filter(|id| allowed(scope, id)) else { continue };
             let genres = snapshot.genres(store, region, &id, &row.track);
-            let event = event(&id, &row.track, TasteEventKind::Started, row.started, genres);
+            let mut event = event(&id, &row.track, TasteEventKind::Started, row.started, genres);
+            if row.source == crate::playback::SoundSource::LocalFile
+                && let Some((listened_ms, duration_ms)) = LocalListenKey::new(&row.key, &row.track, row.started)
+                    .and_then(|key| local_measurements.get(&key).copied())
+            {
+                event.kind = TasteEventKind::Play;
+                event.listened_ms = Some(listened_ms);
+                event.duration_ms = Some(duration_ms);
+            }
             if now.saturating_sub(row.started) < 24 * 3600 {
                 let credits: HashSet<_> = if event.artists.is_empty() {
                     [normalized(&event.artist)].into_iter().collect()
