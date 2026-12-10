@@ -76,13 +76,16 @@ impl JobStore {
                 params![info_hash, index, bytes as i64, label, version],
             )
             .map_err(error)?;
-            let (id, old_bytes): (i64, i64) = tx
+            let (id, old_bytes, awaiting_discard): (i64, i64, bool) = tx
                 .query_row(
-                    "SELECT id,expected FROM jobs WHERE torrent=?1 AND file_index=?2",
+                    "SELECT id,expected,(state='cancelled' AND discard_part=1) FROM jobs WHERE torrent=?1 AND file_index=?2",
                     params![info_hash, index],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
                 )
                 .map_err(error)?;
+            if awaiting_discard {
+                return Err("The cancelled acquisition still has staged data to clear".into());
+            }
             if bytes as i64 != old_bytes {
                 return Err("Conflicting acquisition file length".into());
             }
@@ -104,7 +107,8 @@ impl JobStore {
 
     pub(super) fn budget(tx: &Transaction<'_>) -> Result<(), String> {
         let (count,bytes):(i64,i64)=tx.query_row("SELECT count(*), coalesce((SELECT sum(size) FROM assets),0) + coalesce(sum(CASE WHEN state IN ('cancelled','published','imported') THEN expected*discard_part WHEN state='failed' AND digest IS NOT NULL THEN expected*discard_part ELSE 2*expected END),0) FROM jobs",[],|r|Ok((r.get(0)?,r.get(1)?))).map_err(error)?;
-        if count > MAX_FILES as i64 || bytes > MAX_RESERVED_BYTES as i64 {
+        if count > MAX_FILES as i64 || bytes > (MAX_RESERVED_BYTES - super::PCM_RESERVATION) as i64
+        {
             return Err("Acquisition storage or queue quota reached".into());
         }
         Ok(())

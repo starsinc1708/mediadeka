@@ -51,13 +51,15 @@ struct Header {
 
 pub(crate) fn verify(
     path: &Path,
+    pcm_path: &Path,
     expected_size: u64,
     expected_sha256: &str,
     version: ContentVersion,
     cancelled: &AtomicBool,
 ) -> Result<VerifiedAudio, String> {
     let (header, sha256) = inspect(path, expected_size, expected_sha256, cancelled)?;
-    let audio = crate::playback::validate_acquired_audio(path, header.duration, cancelled)?;
+    let audio =
+        crate::playback::validate_acquired_audio(path, pcm_path, header.duration, cancelled)?;
     let extension = match (header.container, audio.codec.as_str()) {
         (FileType::Flac, "flac") => "flac",
         (FileType::Wav, codec) if codec.starts_with("pcm_") => "wav",

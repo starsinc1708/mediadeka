@@ -17,6 +17,8 @@ use rusqlite::{Connection, OpenFlags, TransactionBehavior};
 const MAX_FILES: usize = 4096;
 const MAX_FILE_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_RESERVED_BYTES: u64 = 16 * 1024 * 1024 * 1024;
+pub(crate) const PCM_RESERVATION: u64 = 384 * 1024 * 1024;
+const PCM_SCRATCH: &str = "validation.pcm";
 const MAX_SELECTION: usize = 256;
 const MAX_QUALITY_BYTES: usize = 4096;
 
@@ -143,6 +145,11 @@ impl JobStore {
         db.busy_timeout(Duration::from_secs(3)).map_err(error)?;
         db.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;").map_err(error)?;
         Ok(db)
+    }
+
+    pub(crate) fn validation_pcm(&self, lease: &JobLease) -> Result<PathBuf, String> {
+        self.check_owner(lease)?;
+        Ok(self.stage.join(PCM_SCRATCH))
     }
 
     fn part(&self, id: i64) -> PathBuf {

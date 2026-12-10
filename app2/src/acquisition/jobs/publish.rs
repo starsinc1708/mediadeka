@@ -150,6 +150,16 @@ impl JobStore {
         )
     }
 
+    pub(crate) fn requeue_import(&self, id: i64, digest: &[u8; 32]) -> Result<(), String> {
+        self.connect()?
+            .execute(
+                "UPDATE jobs SET state='published' WHERE id=?1 AND digest=?2 AND state='imported'",
+                params![id, digest],
+            )
+            .map_err(error)?;
+        Ok(())
+    }
+
     pub(crate) fn mark_imported(&self, id: i64) -> Result<(), String> {
         changed(self.connect()?.execute("UPDATE jobs SET state='imported' WHERE id=?1 AND state IN ('published','imported')",[id]).map_err(error)?)
     }

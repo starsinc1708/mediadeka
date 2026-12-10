@@ -49,6 +49,7 @@ fn full_decode_accepts_authored_silence_without_guessing_version() {
     let active = AtomicBool::new(false);
     let audio = verify(
         &path,
+        &directory.path().join("validation.pcm"),
         OWN_FLAC.len() as u64,
         SHA,
         ContentVersion::Unknown,
@@ -64,6 +65,7 @@ fn full_decode_accepts_authored_silence_without_guessing_version() {
     assert!(
         verify(
             &path,
+            &directory.path().join("validation.pcm"),
             truncated.len() as u64,
             &format!("{:x}", Sha256::digest(truncated)),
             ContentVersion::Clean,

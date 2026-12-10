@@ -34,11 +34,19 @@ pub(crate) fn validate(
     let expected = expected_duration
         .filter(|seconds| *seconds > 0)
         .ok_or("Нельзя проверить длительность файла без длительности записи.")?;
-    validate_with_policy(path, expected, cancelled, None)
+    let temp = tempfile::tempdir().map_err(|error| format!("Папка проверки звука: {error}"))?;
+    validate_with_policy(
+        path,
+        &temp.path().join("decoded.pcm"),
+        expected,
+        cancelled,
+        None,
+    )
 }
 
 pub(crate) fn validate_acquired_audio(
     path: &Path,
+    pcm_path: &Path,
     expected: Duration,
     cancelled: &AtomicBool,
 ) -> Result<AudioQuality, String> {
@@ -47,11 +55,14 @@ pub(crate) fn validate_acquired_audio(
         return Err("Длительность записи вне лимита проверки загрузки.".into());
     }
     let seconds = (expected.as_millis() + 500) / 1000;
-    validate_with_policy(path, seconds.max(1) as u32, cancelled, Some(expected))
+    File::create_new(pcm_path).map_err(pcm_error)?;
+    let pcm = tempfile::TempPath::try_from_path(pcm_path).map_err(pcm_error)?;
+    validate_with_policy(path, &pcm, seconds.max(1) as u32, cancelled, Some(expected))
 }
 
 fn validate_with_policy(
     path: &Path,
+    pcm: &Path,
     expected: u32,
     cancelled: &AtomicBool,
     acquired_duration: Option<Duration>,
@@ -61,8 +72,6 @@ fn validate_with_policy(
         .filter(|_| path.is_absolute() && path.is_file())
         .ok_or("Файл для проверки звука недоступен.")?;
     check_container_length(path)?;
-    let temp = tempfile::tempdir().map_err(|error| format!("Папка проверки звука: {error}"))?;
-    let pcm = temp.path().join("decoded.pcm");
     let (mut quality, duration) = decode(
         input,
         pcm.to_str()
