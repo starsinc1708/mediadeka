@@ -2,7 +2,7 @@ name: Linux x64 and macOS Apple Silicon
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, implementation/tim-186-torrent-network-v4]
   workflow_dispatch:
 
 concurrency:
