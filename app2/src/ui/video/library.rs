@@ -1120,7 +1120,8 @@ impl MainView {
         let detail_row = |key: &str, index, label, accessible_label, target: Option<DetailTarget<'_>>, source_path: Option<&Path>, progress| {
             let tab_order = 80 + index as isize;
             let item = detail_video_row(
-                ("video-play", index), tab_order, label, accessible_label, target, source_path, progress, material, cx,
+                ("video-play", index), tab_order, label, accessible_label,
+                target, source_path, progress, material, detail.kind, cx,
             );
             if target.is_none() {
                 return item.into_any_element();
@@ -1212,6 +1213,10 @@ impl MainView {
                         .id(("video-detail-season-heading", season.number as usize))
                         .role(Role::Heading)
                         .aria_label(name.clone())
+                        .min_w_0()
+                        .line_clamp(2)
+                        .text_ellipsis()
+                        .tooltip(guise::tooltip(name.clone()))
                         .text_size(px(text::SECTION_TITLE))
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(name),
@@ -1579,6 +1584,7 @@ fn detail_video_row(
     id: (&'static str, usize), tab_order: isize, label: String, accessible_label: Option<String>,
     target: Option<DetailTarget<'_>>, source_path: Option<&Path>, progress: String,
     material: crate::ui::components::glass_control::Material,
+    kind: TitleKind,
     cx: &Context<MainView>,
 ) -> Stateful<Div> {
     use crate::ui::design_system::controls::{ControlState, ControlVariant};
@@ -1616,8 +1622,12 @@ fn detail_video_row(
                 .flex_col()
                 .gap(px(space::XS))
                 .child(
-                    div().truncate().tooltip(guise::tooltip(label.clone()))
-                        .text_size(px(text::BODY)).child(label),
+                    div()
+                        .when(kind == TitleKind::Series, |title| title.line_clamp(2).text_ellipsis())
+                        .when(kind == TitleKind::Movie, |title| title.truncate())
+                        .tooltip(guise::tooltip(label.clone()))
+                        .text_size(px(text::BODY))
+                        .child(label),
                 )
                 .child(
                     div()
