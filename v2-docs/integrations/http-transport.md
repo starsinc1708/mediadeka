@@ -13,6 +13,7 @@ sources:
   - app2/src/providers/yandex/likes/tests.rs
   - app2/src/providers/spotify/pathfinder/hashes.rs
   - app2/src/music/links/http.rs
+  - app2/src/playback/relay.rs
   - app2/src/ui/components/artwork/http.rs
   - app2/src/ui/settings/network_diagnostics.rs
   - app2/src/telemetry.rs
@@ -328,8 +329,10 @@ retry, действие и интервал. Потерянные в старо�
 соответствующий вызывающий код известен. Одна очередь не означает одно
 действие пользователя: фоновая работа без родителя не получает фиктивный
 `action_id`. В отчёт также входят явные контексты публичного поиска
-метаданных, загрузки оригинала, TorrServer relay, DLNA и установщика
-Soloist; это не трассировка внутренних движков.
+метаданных, загрузки оригинала, видеореле Jellyfin и TorrServer, DLNA и
+установщика Soloist. Запросы видеореле получают метку своего провайдера
+и операцию `playback_relay`. Отчёт охватывает вызовы приложения до границы
+внутренних движков.
 
 Счётчик отчёта `artwork_body_bytes_read` суммирует только байты, отданные
 читателю тела обложек в течение записи, включая ответы без Content-Length.
