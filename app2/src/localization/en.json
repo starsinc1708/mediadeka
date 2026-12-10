@@ -202,6 +202,7 @@
   "acq.queue-unavailable": "Couldn’t load the download queue.",
   "acq.queue-stale": "Couldn’t refresh the download queue. These are the last known states.",
   "acq.download-last-progress": "Last recorded: {received} of {total}",
+  "acq.download-progress-name": "Download progress: {title}",
   "acq.download-progress": "{received} of {total}",
   "acq.download-error-help": "The file could not be received or verified. You can try again or cancel it.",
   "acq.download-action": "{action}: {title}",

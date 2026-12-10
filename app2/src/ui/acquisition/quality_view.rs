@@ -132,21 +132,16 @@ pub(super) fn file_label(file: &PreviewFile, technical_details: bool) -> String 
             (name, None) => name.to_owned(),
         }
     };
-    let mut fields = vec![
+    [
         name,
         file.declared_format.map_or_else(
             || crate::tr!("acq.music-format-unknown").to_owned(),
             |format| crate::trf!("acq.music-format-declared", format = format.label()),
         ),
         size(file.bytes),
-    ];
-    if file.version.is_some() {
-        fields.push(crate::trf!(
-            "acq.catalog-version",
-            version = version(file.version.as_deref())
-        ));
-    }
-    fields.join(" · ")
+        catalog_version_label(file.version.as_deref()),
+    ]
+    .join(" · ")
 }
 
 impl MainView {
@@ -268,12 +263,13 @@ impl MainView {
     }
 }
 
-pub(super) fn version(label: Option<&str>) -> &'static str {
-    match label {
-        Some("explicit") => "Explicit",
-        Some("clean") => "Clean",
-        _ => crate::tr!("acq.unknown"),
-    }
+fn catalog_version_label(label: Option<&str>) -> String {
+    let version = match ContentVersion::from_manifest(label) {
+        ContentVersion::Explicit => "Explicit",
+        ContentVersion::Clean => "Clean",
+        ContentVersion::Unknown => return crate::tr!("acq.unknown").into(),
+    };
+    crate::trf!("acq.catalog-version", version)
 }
 
 pub(super) fn quality_line(audio: &QualityView) -> String {
@@ -297,10 +293,7 @@ pub(super) fn quality_line(audio: &QualityView) -> String {
     fields.push(crate::ui::components::music::time_label(
         audio.duration_ms as f64 / 1000.,
     ));
-    fields.push(crate::trf!(
-        "acq.catalog-version",
-        version = version(audio.version.as_deref())
-    ));
+    fields.push(catalog_version_label(audio.version.as_deref()));
     let evidence = AudioEvidence::from_decode(&audio.codec, audio.suspected_lossy_source);
     fields.push(
         match evidence.format.encoding() {
@@ -318,6 +311,37 @@ pub(super) fn quality_line(audio: &QualityView) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn file_options_state_unconfirmed_versions_and_localize_sizes() {
+        use crate::localization::{Locale, activate};
+
+        let mut file = PreviewFile {
+            index: 0,
+            name: "CD2/01. Intro.flac".into(),
+            bytes: 1536,
+            version: None,
+            declared_format: None,
+        };
+        for (locale, unknown, explicit) in [
+            (
+                Locale::Russian,
+                "Диск 2 · 01. Intro · Формат не указан · 1,5 КиБ · Версия не подтверждена",
+                "Версия по каталогу: Explicit",
+            ),
+            (
+                Locale::English,
+                "Disc 2 · 01. Intro · Format not listed · 1.5 KiB · Unconfirmed version",
+                "Catalog version: Explicit",
+            ),
+        ] {
+            activate(locale);
+            file.version = None;
+            assert_eq!(file_label(&file, false), unknown);
+            file.version = Some("explicit".into());
+            assert!(file_label(&file, false).ends_with(explicit));
+        }
+    }
 
     #[test]
     fn music_labels_keep_disc_and_track_identity_without_full_paths() {

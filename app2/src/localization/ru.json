@@ -202,6 +202,7 @@
   "acq.queue-unavailable": "Не удалось прочитать очередь загрузок.",
   "acq.queue-stale": "Не удалось обновить очередь. Показаны последние известные состояния.",
   "acq.download-last-progress": "При последнем обновлении: {received} из {total}",
+  "acq.download-progress-name": "Ход загрузки: {title}",
   "acq.download-progress": "{received} из {total}",
   "acq.download-error-help": "Не удалось получить или проверить файл. Можно повторить попытку или отменить загрузку.",
   "acq.download-action": "{action}: {title}",

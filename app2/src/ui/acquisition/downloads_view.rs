@@ -34,6 +34,10 @@ fn transfer_progress(state: JobState, received: u64, total: u64) -> Option<(u64,
     Some((received, received as f64 / total as f64 * 100.0))
 }
 
+fn progress_name(title: &str) -> String {
+    crate::trf!("acq.download-progress-name", title)
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum DownloadCommand {
     Pause,
@@ -176,7 +180,8 @@ impl MainView {
                                 .id(format!("acq-progress-{id}"))
                                 .accessibility_id(format!("acq-progress-{id}"))
                                 .role(Role::ProgressIndicator)
-                                .aria_label(text.clone())
+                                .aria_label(progress_name(&job.label))
+                                .aria_value(text.clone())
                                 .aria_min_numeric_value(0.)
                                 .aria_max_numeric_value(100.)
                                 .aria_numeric_value(percent)
@@ -249,7 +254,25 @@ impl MainView {
 
 #[cfg(test)]
 mod tests {
-    use super::{DownloadCommand as Command, JobState as State, transfer_progress};
+    use crate::localization::{Locale, activate};
+
+    use super::{DownloadCommand as Command, JobState as State, progress_name, transfer_progress};
+
+    #[test]
+    fn download_meter_name_identifies_the_job_in_both_languages() {
+        for (locale, title, expected) in [
+            (
+                Locale::Russian,
+                "Original album",
+                "Ход загрузки: Original album",
+            ),
+            (Locale::English, "Альбом", "Download progress: Альбом"),
+        ] {
+            activate(locale);
+            assert_eq!(progress_name(title), expected);
+            assert_ne!(progress_name(title), progress_name("Other title"));
+        }
+    }
 
     #[test]
     fn download_meter_uses_received_bytes_only_while_receiving_with_known_total() {
