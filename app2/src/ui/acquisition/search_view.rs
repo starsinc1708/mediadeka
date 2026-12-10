@@ -91,8 +91,27 @@ impl MainView {
                                     artist = &hit.artist
                                 )
                             };
-                            presentation::actions()
+                            let mut details = Vec::new();
+                            if let Some(edition) = hit.edition.as_ref() {
+                                details.push(edition.clone());
+                            }
+                            if let Some(year) = hit.year {
+                                details.push(year.to_string());
+                            }
+                            if hit.size_bytes != 0 {
+                                details.push(crate::trf!(
+                                    "acq.search-result-size",
+                                    bytes = crate::localization::active().integer(hit.size_bytes)
+                                ));
+                            }
+                            if !hit.authority.is_empty() {
+                                details.push(crate::trf!("acq.rights", authority = &hit.authority));
+                            }
+                            presentation::stack()
                                 .child(presentation::note(label, cx))
+                                .when(!details.is_empty(), |row| {
+                                    row.child(presentation::note(details.join(" · "), cx))
+                                })
                                 .child(presentation::note(
                                     crate::trf!(
                                         "acq.search-file-count",

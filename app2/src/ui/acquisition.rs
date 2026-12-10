@@ -25,6 +25,19 @@ use crate::{
 use super::presentation::{self, Tone};
 
 const PAGE: usize = 8;
+const SEARCH_FIELD_LIMIT: usize = 512;
+
+fn search_field(value: &str) -> Option<String> {
+    let value = value
+        .trim()
+        .chars()
+        .map(|ch| if ch.is_control() { ' ' } else { ch })
+        .collect::<String>();
+    let value = value.trim();
+    let boundary = value.floor_char_boundary(SEARCH_FIELD_LIMIT.min(value.len()));
+    let value = value[..boundary].trim_end();
+    (!value.is_empty()).then(|| value.to_owned())
+}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::ui) struct OriginalRequest {
@@ -38,10 +51,12 @@ pub(in crate::ui) struct OriginalRequest {
 
 impl OriginalRequest {
     pub(in crate::ui) fn new(kind: ObjectKind, title: &str) -> Option<Self> {
-        let title = title.trim();
-        (matches!(kind, ObjectKind::Track | ObjectKind::Album) && !title.is_empty()).then(|| Self {
+        if !matches!(kind, ObjectKind::Track | ObjectKind::Album) {
+            return None;
+        }
+        Some(Self {
             kind,
-            title: title.chars().take(240).collect(),
+            title: search_field(title)?,
             artist: None,
             release: None,
             edition: None,
@@ -56,13 +71,9 @@ impl OriginalRequest {
         edition: Option<&str>,
         year: Option<u32>,
     ) -> Self {
-        let meaningful = |value: &str| {
-            let value = value.trim();
-            (!value.is_empty()).then(|| value.chars().take(240).collect())
-        };
-        self.artist = artist.and_then(meaningful);
-        self.release = release.and_then(meaningful);
-        self.edition = edition.and_then(meaningful);
+        self.artist = artist.and_then(search_field);
+        self.release = release.and_then(search_field);
+        self.edition = edition.and_then(search_field);
         self.year = year
             .filter(|year| *year != 0)
             .and_then(|year| year.try_into().ok());
@@ -416,7 +427,7 @@ impl MainView {
 
 #[cfg(test)]
 mod tests {
-    use super::{ObjectKind, OriginalRequest, approved_pin, may_accept};
+    use super::{ObjectKind, OriginalRequest, approved_pin, may_accept, search_field};
 
     #[test]
     fn acquisition_context_is_display_only_and_never_targets_an_artist_or_playlist() {
@@ -430,6 +441,26 @@ mod tests {
         assert_eq!(track.title, title);
         assert_eq!(album.title, title);
         assert_ne!(track, album);
+    }
+
+    #[test]
+    fn track_and_album_queries_only_forward_supported_utf8_fields() {
+        let cjk = "夜".repeat(240);
+        let emoji = "🎧".repeat(240);
+        let request = OriginalRequest::new(ObjectKind::Track, &cjk)
+            .unwrap()
+            .with_metadata(Some("Artist\nname"), Some(&emoji), Some("Live"), Some(1999));
+        let query = request.query();
+        assert_eq!(query.track.unwrap().len(), 510);
+        assert_eq!(query.album.unwrap().len(), 512);
+        assert_eq!(query.artist.as_deref(), Some("Artist name"));
+        assert_eq!(query.edition.as_deref(), Some("Live"));
+        assert_eq!(query.year, Some(1999));
+        assert!(search_field("\u{0}\t").is_none());
+
+        let album = OriginalRequest::new(ObjectKind::Album, "Known album").unwrap();
+        assert_eq!(album.query().album.as_deref(), Some("Known album"));
+        assert!(album.query().track.is_none());
     }
 
     #[test]
