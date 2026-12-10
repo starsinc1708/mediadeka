@@ -8,6 +8,7 @@ use guise::IconName;
 
 use crate::playlist::PlaylistTrack;
 use crate::ui::{
+    assets::{mark, provider_mark},
     components::{
         Activate, activation_position, button,
         music::{fluid_cover_slot, time_label},
@@ -31,8 +32,7 @@ use super::{
     popup::MenuKind,
 };
 
-const INDEX_WIDTH: f32 = 28.;
-const COVER_GAP: f32 = metrics::PAD;
+const SOURCE_WIDTH: f32 = 26.;
 const ACTION_WIDTH: f32 = metrics::CONTROL_SMALL * 2. + metrics::GAP_SMALL;
 
 impl MainView {
@@ -62,15 +62,18 @@ impl MainView {
                     .w_full()
                     .flex()
                     .items_center()
-                    .gap(px(7.))
+                    .gap(px(layout.cell_gap))
+                    .role(Role::Toolbar)
+                    .aria_label(tr!("playlist.track-columns"))
                     .h(px(PINNED_SEARCH_ROW))
                     .child(
                         div()
-                            .w(px(if layout.compact { 228. } else { 300. }))
+                            .flex_1()
+                            .max_w(px(if layout.compact { 250. } else { 320. }))
                             .min_w_0()
                             .child(search),
                     )
-                    .child(div().min_w_0().flex_1())
+                    .when(!layout.compact, |row| row.child(div().min_w_0().flex_1()))
                     .child(
                         div().w(px(24.)).flex_none().children(
                             self.playlist
@@ -86,7 +89,7 @@ impl MainView {
                                 }),
                         ),
                     )
-                    .child(self.playlist_sort_select(window, cx))
+                    .child(div().flex_none().child(self.playlist_sort_select(layout.compact, window, cx)))
                     .child(self.playlist_menu_trigger(
                         "playlist-columns",
                         tr!("playlist.display-settings"),
@@ -111,12 +114,12 @@ impl MainView {
                     .border_color(ink.rule)
                     .text_size(px(12.))
                     .text_color(ink.secondary)
-                    .child(fixed(INDEX_WIDTH).text_right().child("#"))
+                    .children(layout.index_width.map(|width| fixed(width).text_right().child("#")))
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
-                            .pl(px(layout.row_cover + COVER_GAP))
+                            .pl(px(layout.row_cover + layout.cell_gap))
                             .child(tr!("playlist.column.title")),
                     )
                     .children(
@@ -139,11 +142,18 @@ impl MainView {
                             .text_right()
                             .child(tr!("playlist.column.time")),
                     )
+                    .child(fixed(SOURCE_WIDTH).flex().justify_center().child(
+                        div().id("playlist-source-column")
+                            .role(Role::ColumnHeader)
+                            .aria_label(tr!("track.source"))
+                            .tooltip(guise::tooltip(tr!("track.source")))
+                            .child(Icon::new(IconName::Layers).pixel_size(px(14.))),
+                    ))
                     .child(fixed(ACTION_WIDTH)),
             )
     }
 
-    fn playlist_sort_select(&self, window: &Window, cx: &Context<Self>) -> Div {
+    fn playlist_sort_select(&self, compact: bool, window: &Window, cx: &Context<Self>) -> Div {
         let choices = Sort::ALL
             .into_iter()
             .map(|sort| {
@@ -160,7 +170,7 @@ impl MainView {
                 menu: "playlist-sort-options",
                 label: tr!("playlist.sort"),
                 value: self.playlist.sort.label().into(),
-                display: None,
+                display: compact.then(|| tr!("playlist.sort").into()),
                 enabled: true,
             },
             choices,
@@ -258,7 +268,7 @@ impl MainView {
             .when(available, |row| row.group(track_row::HOVER_GROUP))
             .children(self.prefetch_visibility_probe(related))
             .px(px(metrics::PAD - 1.))
-            .gap(px(metrics::PAD))
+            .gap(px(layout.cell_gap))
             .justify_start()
             .border_color(gpui::transparent_black())
             .when(!selected, |row| {
@@ -286,8 +296,8 @@ impl MainView {
             .on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
                 activate(&(), window, cx)
             })
-            .child(
-                fixed(INDEX_WIDTH)
+            .children(layout.index_width.map(|width| {
+                fixed(width)
                     .flex()
                     .items_center()
                     .justify_end()
@@ -296,15 +306,15 @@ impl MainView {
                     .when(active, |cell| {
                         cell.child(row_style.playback_marker(&self.player_snapshot.status))
                     })
-                    .when(!active, |cell| cell.child((index + 1).to_string())),
-            )
+                    .when(!active, |cell| cell.child((index + 1).to_string()))
+            }))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .flex()
                     .items_center()
-                    .gap(px(COVER_GAP))
+                    .gap(px(layout.cell_gap))
                     .child(artwork)
                     .child(
                         div()
@@ -312,8 +322,10 @@ impl MainView {
                             .flex_1()
                             .flex()
                             .flex_col()
-                            .child(crate::ui::components::entity_link::track(
+                            .child(div().min_w_0().flex().gap(px(layout.cell_gap)).items_center()
+                                .child(crate::ui::components::entity_link::track(
                                 div()
+                                    .min_w_0()
                                     .truncate()
                                     .text_size(px(if !layout.compact {
                                         text::TRACK_TITLE
@@ -334,15 +346,46 @@ impl MainView {
                                 order,
                                 cx,
                             ))
-                            .when(layout.artist.is_none(), |text| {
-                                text.child(crate::ui::components::entity_link::artist_names(
-                                    div().text_size(px(12.)).text_color(ink.secondary),
-                                    &artist_id,
-                                    key,
-                                    track,
-                                    order,
-                                    cx,
-                                ))
+                            .when(!available, |line| line.child(
+                                div().id(("playlist-track-unavailable", index)).flex_none()
+                                    .tooltip(guise::tooltip(tr!("player.playback-unavailable")))
+                                    .child(Icon::new(IconName::VolumeX).pixel_size(px(13.)).color(ink.secondary)),
+                            ))),
+                            .when(layout.artist.is_none() || layout.album.is_none(), |text| {
+                                let mut attributions = div()
+                                    .flex()
+                                    .min_w_0()
+                                    .items_center()
+                                    .gap(px(layout.cell_gap))
+                                    .text_size(px(text::CAPTION))
+                                    .text_color(ink.secondary);
+                                if layout.artist.is_none() {
+                                    attributions = attributions.child(
+                                        crate::ui::components::entity_link::artist_names(
+                                            div().min_w_0().truncate(),
+                                            &artist_id,
+                                            key,
+                                            track,
+                                            order,
+                                            cx,
+                                        ),
+                                    );
+                                }
+                                if layout.album.is_none()
+                                    && let Some((name, target)) = super::navigation::album(key, track)
+                                {
+                                    attributions = attributions.child(
+                                        crate::ui::components::entity_link::text(
+                                            div().min_w_0().truncate(),
+                                            &format!("playlist-track-album-{index}"),
+                                            name,
+                                            Some(target),
+                                            order,
+                                            cx,
+                                        ),
+                                    );
+                                }
+                                text.child(attributions)
                             }),
                     ),
             )
@@ -388,6 +431,7 @@ impl MainView {
                             .map_or_else(|| "—".into(), |time| time_label(f64::from(time))),
                     ),
             )
+            .child(track_source(index, key, track))
             .child(
                 div()
                     .w(px(ACTION_WIDTH))
@@ -419,6 +463,34 @@ impl MainView {
             .when(selected, |row| row_style.selected(row));
         row.into_any_element()
     }
+}
+
+fn track_source(index: usize, key: &crate::playlist::PlaylistKey, track: &PlaylistTrack) -> Div {
+    use crate::playlist::Media;
+
+    let provider = match track.media.as_ref() {
+        Some(Media::Provider { provider, .. }) => Some(*provider),
+        Some(Media::File(_)) => None,
+        _ => key.provider(),
+    };
+    let (label, glyph) = if let Some(provider) = provider {
+        (provider.display_name(), provider_mark(provider, 14.).into_any_element())
+    } else if matches!(track.media.as_ref(), Some(Media::Url(_))) {
+        (tr!("track.source"), Icon::new(IconName::Link).pixel_size(px(14.)).into_any_element())
+    } else {
+        (tr!("playlist.local-files"), mark("mediadeka.svg", px(14.)).into_any_element())
+    };
+    fixed(SOURCE_WIDTH)
+        .flex()
+        .justify_center()
+        .items_center()
+        .child(
+            div().id(("playlist-track-source", index))
+                .role(Role::Image)
+                .aria_label(label)
+                .tooltip(guise::tooltip(label))
+                .child(glyph)
+        )
 }
 
 fn cell(width: f32, value: Option<&str>, ink: gpui::Hsla) -> Div {

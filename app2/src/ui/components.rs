@@ -51,16 +51,13 @@ pub(super) fn section_tab(
     order: isize,
     glass: glass_control::Material,
 ) -> Stateful<Div> {
-    use super::fluid_glass::tokens;
+    use super::{design_system::controls::{ControlDensity, ControlVariant}, fluid_glass::tokens};
     let tab = button(id, label, order)
         .role(Role::Tab)
         .aria_selected(selected)
-        .relative()
-        .h(px(31.))
-        .px(px(8.))
-        .rounded(px(4.));
+        .relative();
+    let tab = ControlVariant::Tab.with_density(tab, ControlDensity::Standard);
     paint_section_tab(tab, glass, selected)
-        .h(px(tokens::size::SM))
         .text_size(px(tokens::text::BODY))
         .font_weight(if selected {
             FontWeight::SEMIBOLD
@@ -83,7 +80,7 @@ pub(in crate::ui) fn paint_section_tab(
             tab.child(
                 div()
                     .absolute()
-                    .bottom(px(1.))
+                    .bottom(px(super::fluid_glass::tokens::control::SELECTION_BOTTOM))
                     .left_0()
                     .right_0()
                     .flex()

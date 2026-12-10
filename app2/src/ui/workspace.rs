@@ -494,7 +494,17 @@ impl MainView {
             Page::Video => return,
             Page::Playlist | Page::SmartPlaylist | Page::Object | Page::Station => return,
         };
+        let source = (self.music_page() != page).then(|| self.sidebar_navigation_source(cx));
         self.navigate(route, window, cx);
+        if let Some(source) = source
+            && self.music_page() == page
+        {
+            if page.library_tab().is_some() {
+                self.set_sidebar_library_source(source.as_ref(), cx);
+            } else if page == Page::History {
+                self.change_history_space(source, cx);
+            }
+        }
     }
 
     pub(super) fn show_connections_settings(&mut self, window: &Window, cx: &mut Context<Self>) {
@@ -654,37 +664,6 @@ impl MainView {
             self.request_workspace_focus(self.library_tab_focus(tab).clone());
             cx.notify();
         }
-    }
-
-    pub(in crate::ui) fn open_space_switcher(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.is_settings_login() || self.disconnecting() {
-            return;
-        }
-        let page = self.music_page();
-        if page == Page::Home {
-            if self.state.home_view().is_some() {
-                self.open_home_space_switcher(window, cx);
-            } else {
-                self.show_music_page(Page::Tracks, window, cx);
-                if self.music_page().library_tab().is_some() {
-                    self.open_library_space_switcher(window, cx);
-                }
-            }
-        } else if page == Page::History {
-            self.focus_history_space_filter(window, cx);
-        } else if page.library_tab().is_some() {
-            self.open_library_space_switcher(window, cx);
-        } else {
-            self.show_music_page(Page::Tracks, window, cx);
-            if self.music_page().library_tab().is_some() {
-                self.open_library_space_switcher(window, cx);
-            }
-        }
-        cx.notify();
     }
 
     fn show_route_with(&mut self, immediate: bool, cx: &mut Context<Self>) {

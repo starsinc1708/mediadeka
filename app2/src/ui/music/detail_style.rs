@@ -118,31 +118,17 @@ impl HeroSize {
     }
 
     pub(super) fn release(width: f32, compact: bool, release: ReleasePresentation) -> Self {
-        if compact {
-            return Self {
-                cover: match release {
-                    ReleasePresentation::Single => 88.,
-                    ReleasePresentation::Ep => 96.,
-                    ReleasePresentation::Album => 104.,
-                },
-                title: text::PAGE_TITLE_COMPACT,
-                gap: space::LG,
-                vertical_inset: space::SM,
-            };
-        }
         let room = hero_room(width);
-        let (cover, title, inset) = match release {
-            ReleasePresentation::Single => (176. + 48. * room, 40. + 10. * room, space::LG),
-            ReleasePresentation::Ep => (208. + 48. * room, 44. + 10. * room, space::LG),
-            ReleasePresentation::Album => {
-                (224. + 56. * room, text::HERO_TITLE + 12. * room, space::XL)
-            }
+        let title = match release {
+            ReleasePresentation::Single => 39. + 8. * room,
+            ReleasePresentation::Ep => 42. + 8. * room,
+            ReleasePresentation::Album => 45. + 9. * room,
         };
         Self {
-            cover,
-            title,
-            gap: space::XL + room * space::SM,
-            vertical_inset: inset,
+            cover: if compact { 92. } else { 190. + 36. * room },
+            title: if compact { text::PAGE_TITLE_COMPACT } else { title },
+            gap: if compact { space::LG } else { space::XL + room * space::SM },
+            vertical_inset: if compact { space::SM } else { space::LG },
         }
     }
 
@@ -176,7 +162,7 @@ impl HeroSize {
 
         let room = ((width - 700.) / 700.).clamp(0., 1.);
         let (cover, title) = if portrait {
-            (224. + room * 110., text::HERO_TITLE + room * 12.)
+            (192. + room * 56., text::HERO_TITLE + room * 8.)
         } else {
             (224. + room * 72., text::HERO_TITLE + room * 12.)
         };

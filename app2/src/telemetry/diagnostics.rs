@@ -148,6 +148,26 @@ pub(crate) fn artwork_bytes_read(bytes: u64) {
     }
 }
 
+pub(crate) fn capture_summary() -> Option<(bool, Duration, Duration, usize, u64)> {
+    session(|active| {
+        let active = active.as_ref()?;
+        let age = active.started.elapsed();
+        let recording = !active.stopped;
+        let remaining = if recording {
+            RECORD_FOR.saturating_sub(age)
+        } else {
+            Duration::ZERO
+        };
+        Some((
+            recording,
+            remaining,
+            RETAIN_FOR.saturating_sub(age),
+            active.events.len(),
+            active.dropped_events,
+        ))
+    })
+}
+
 pub(crate) fn status() -> (bool, bool) {
     session(|session| {
         (

@@ -48,7 +48,7 @@ fn play_button(
 ) -> Stateful<Div> {
     let state = control_state(state, playing);
     let variant = if show_label {
-        ControlVariant::DialogAction
+        ControlVariant::PrimaryButton
     } else {
         ControlVariant::PrimaryCircle
     };
@@ -238,10 +238,15 @@ fn captioned_action(
     let active = state.is_active() || (target && glyph.is_some_and(Glyph::target_is_emphasis));
     let state = control_state(state, active);
     let secondary = variant == ControlVariant::SecondaryButton;
-    let control = command_button(id, label, tab_index, glyph, target, state)
-        .gap(px(space::SM))
-        .h(px(if secondary { size::MD } else { size::XS }))
-        .px(px(if secondary { space::MD } else { space::SM }));
+    let density = if secondary {
+        controls::ControlDensity::Comfortable
+    } else {
+        controls::ControlDensity::Compact
+    };
+    let control = variant.with_density(
+        command_button(id, label, tab_index, glyph, target, state).gap(px(space::SM)),
+        density,
+    );
     variant
         .paint(control, controls::material(cx), state)
         .when_some(glyph, |control, glyph| {
@@ -280,7 +285,7 @@ fn command_button(
     state: ControlState,
 ) -> Stateful<Div> {
     let enabled = !state.disabled && !state.loading;
-    crate::ui::components::button(id, label, order)
+    let control = crate::ui::components::button(id, label, order)
         .group(id)
         .flex_none()
         .when(glyph.is_some_and(Glyph::announces_toggle), |control| {
@@ -289,18 +294,8 @@ fn command_button(
         .when(
             matches!(glyph, Some(Glyph::More | Glyph::ChevronDown)),
             |control| control.aria_expanded(target),
-        )
-        .when(!enabled, |control| {
-            control
-                .tab_stop(false)
-                .cursor_default()
-                .opacity(if state.disabled { 0.5 } else { 0.72 })
-                .aria_description(if state.disabled {
-                    crate::tr!("status.unavailable")
-                } else {
-                    crate::tr!("status.loading")
-                })
-        })
+        );
+    controls::control_availability(control, state)
         .when(enabled && glyph.is_some_and(Glyph::is_impulse), |control| {
             control.on_click(move |_, window, cx| pulse(window, cx, id))
         })

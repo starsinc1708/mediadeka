@@ -16,7 +16,7 @@ use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, IntoElement, KeyDownEvent,
     Role, ScrollHandle, Subscription, Task, Window, deferred, div, prelude::*, px, relative,
 };
-use guise::{TextInput, TextInputEvent};
+use guise::{Icon, TextInput, TextInputEvent};
 
 use crate::{
     music::{
@@ -27,11 +27,11 @@ use crate::{
         components::{
             Activate, button,
             glass_control::Material,
-            overlay::{active_descendant, menu_surface},
+            overlay::{MenuLayout, active_descendant, menu_surface},
             search_input,
         },
         design_system::controls::{ControlState, ControlVariant},
-        fluid_glass::tokens::{space, text},
+        fluid_glass::tokens::{radius, space, text},
         theme::secondary,
     },
 };
@@ -374,6 +374,12 @@ impl SearchBar {
         cx.notify();
     }
 
+    fn palette_visible(&self, window: &Window, cx: &App) -> bool {
+        !self.torrserver_input
+            && !self.hide_suggestions
+            && (self.is_focused(window, cx) || self.suggestions_focus.contains_focused(window, cx))
+    }
+
     fn suggestions<'a>(&'a self, window: &Window, cx: &App) -> Vec<&'a HistoryItem> {
         if self.torrserver_input
             || !(self.is_focused(window, cx) || self.suggestions_focus.contains_focused(window, cx))
@@ -544,15 +550,19 @@ impl MainView {
 
     pub(super) fn palette_results(&self, window: &Window, material: Material, cx: &Context<Self>) -> Option<AnyElement> {
         let search = &self.workspace.search;
-        if search.torrserver_input || search.hide_suggestions
-            || !(search.is_focused(window, cx) || search.suggestions_focus.contains_focused(window, cx))
-        {
+        if !search.palette_visible(window, cx) {
             return None;
         }
         let rows = self.palette_rows(window, cx);
         let palette = &search.palette;
         let total = rows.len();
-        let max_height = (window.viewport_size().height - px(120.)).min(px(420.)).max(px(48.));
+        let viewport = window.viewport_size();
+        let short = viewport.height < px(500.);
+        let min_width = if viewport.width < px(900.) { 280. } else { 320. };
+        let row_height = MenuLayout::new(window, min_width).item_height;
+        let max_height = (viewport.height - px(if short { 156. } else { 120. }))
+            .min(px(420.))
+            .max(px(72.));
         let mut list = div()
             .id("workspace-search-palette")
             .accessibility_id("workspace-search-palette")
@@ -580,24 +590,33 @@ impl MainView {
             if selected {
                 live = Some(crate::trf!("search.palette-selected", title = item.title.as_str(), index = index + 1, total));
             }
-            let row = button(("workspace-search-palette-row", index), item.title.clone(), 800 + index as isize)
+            let subtitle = item.key.shortcut().map_or_else(|| item.detail.clone(), str::to_owned);
+            let name = if subtitle.is_empty() { item.title.clone() } else { format!("{} · {subtitle}", item.title) };
+            let row = button(("workspace-search-palette-row", index), name, 800 + index as isize)
                 .role(Role::ListBoxOption).aria_selected(selected).tab_stop(false)
-                .h(px(36.)).gap(px(space::SM)).px(px(space::SM)).text_size(px(text::METADATA));
+                .h(px(row_height)).gap(px(space::SM)).px(px(space::SM)).text_size(px(text::METADATA));
             let row = active_descendant(row, selected, &search.suggestions_focus, window);
             let key = item.key;
+            let icon = key.icon();
             list = list.child(ControlVariant::MenuItem.paint(row, material, ControlState {
                 active: selected, ..Default::default()
             }).flex_none()
+                .child(div().flex_none().child(Icon::new(icon).pixel_size(px(16.))))
                 .child(div().flex_1().min_w_0().truncate().child(item.title))
-                .when(!item.detail.is_empty(), |row| row.child(div().max_w(px(160.)).min_w_0().truncate()
-                    .text_size(px(text::CAPTION)).text_color(secondary()).child(item.detail)))
+                .when(!subtitle.is_empty(), |row| row.child(div().max_w(px(if short { 124. } else { 160. })).min_w_0().truncate()
+                    .text_size(px(text::CAPTION)).text_color(secondary()).child(subtitle)))
                 .on_activate(cx.listener(move |view, _, window, cx| view.activate_palette_choice(&key, window, cx))));
         }
+        let command_mode = search.text(cx).trim_start().starts_with('>');
         let notice = palette.error.clone().or_else(|| {
             if palette.pending {
                 Some(crate::tr!("search.palette-searching").to_owned())
             } else if total == 0 {
-                Some(crate::tr!("search.palette-empty").to_owned())
+                Some(if command_mode {
+                    crate::tr!("search.palette-empty-actions")
+                } else {
+                    crate::tr!("search.palette-empty-catalog")
+                }.to_owned())
             } else { None }
         });
         if let Some(message) = notice {
@@ -608,7 +627,7 @@ impl MainView {
         let panel = div().id("workspace-search-palette-panel")
             .accessibility_id("workspace-search-palette-panel").role(Role::Group)
             .absolute().top(relative(1.)).left_0().right_0().mt(px(space::XS))
-            .min_w(px(300.)).p(px(space::XS)).occlude().border_1().rounded(px(12.))
+            .min_w(px(min_width)).p(px(space::XS)).occlude().border_1().rounded(px(radius::POPOVER))
             .shadow_lg().child(list)
             .child(div().id("workspace-search-palette-status").accessibility_id("workspace-search-palette-status")
                 .role(Role::Status).aria_label(status.clone()).px(px(space::SM)).pt(px(space::XS))
@@ -622,7 +641,7 @@ impl MainView {
         let key = event.keystroke.key.as_str();
         let modifiers = event.keystroke.modifiers;
         let group_key = key == "tab" && !modifiers.control && !modifiers.alt && !modifiers.platform;
-        if search.torrserver_input || search.hide_suggestions || (!group_key && modifiers.modified()) {
+        if !search.palette_visible(window, cx) || (!group_key && modifiers.modified()) {
             return;
         }
         if !matches!(key, "up" | "down" | "enter" | "escape" | "tab") {

@@ -1,4 +1,5 @@
 use gpui::{App, AppContext as _, Context, Window};
+use guise::IconName;
 
 use crate::{
     model::{SearchQuery, index_text},
@@ -17,7 +18,7 @@ pub(super) enum Choice {
     Recent(String),
     Queue,
     ClearUpcoming(u64),
-    Link(usize, usize, String),
+    Link(usize, usize, String, IconName),
     Pin(PinId, bool),
     OpenPin(PinId),
     Space,
@@ -25,6 +26,34 @@ pub(super) enum Choice {
     Settings,
     Equalizer,
     MiniPlayer,
+}
+
+impl Choice {
+    pub(super) fn icon(&self) -> IconName {
+        match self {
+            Self::Entry(crate::music::ObjectKind::Track, _) => IconName::AudioLines,
+            Self::Entry(crate::music::ObjectKind::Album, _) => IconName::Disc3,
+            Self::Entry(crate::music::ObjectKind::Artist, _) => IconName::UserRound,
+            Self::Entry(_, _) | Self::Queue => IconName::ListMusic,
+            Self::Recent(_) => IconName::History,
+            Self::ClearUpcoming(_) => IconName::ListX,
+            Self::Link(_, _, _, glyph) => *glyph,
+            Self::Pin(_, true) => IconName::PinOff,
+            Self::Pin(_, false) | Self::OpenPin(_) => IconName::Pin,
+            Self::Space => IconName::Layers,
+            Self::Output => IconName::MonitorSpeaker,
+            Self::Settings => IconName::Settings,
+            Self::Equalizer => IconName::SlidersHorizontal,
+            Self::MiniPlayer => IconName::AppWindow,
+        }
+    }
+
+    pub(super) fn shortcut(&self) -> Option<&'static str> {
+        match self {
+            Self::Space => Some("Ctrl+Shift+S"),
+            _ => None,
+        }
+    }
 }
 
 pub(super) enum Run {
@@ -104,7 +133,7 @@ impl MainView {
             }
             if let Some((id, entry)) = player.current_index().and_then(|index| player.queued(index)) {
                 for (index, link) in navigation::track_links(&entry.playlist, &entry.track).enumerate() {
-                    let key = Choice::Link(id, index, link.label.clone());
+                    let key = Choice::Link(id, index, link.label.clone(), link.glyph);
                     push(key, Run::Link(link.destination), &link.label, &entry.track.title, "current track текущий трек");
                 }
             }

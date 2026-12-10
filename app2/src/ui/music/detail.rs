@@ -1,8 +1,10 @@
-mod artist_sections;
+pub(super) mod artist_sections;
 mod collapse;
 mod hero;
 pub(in crate::ui) mod hero_motion;
 mod local_track;
+mod presentation;
+mod release_facts;
 #[cfg(all(test, windows, feature = "capture"))]
 mod related_acceptance;
 pub(in crate::ui) mod sticky_hero;
@@ -31,7 +33,7 @@ use crate::{
         MainView,
         components::{
             Activate, button,
-            content_state::{error_state, loading_state, refresh_indicator},
+            content_state::{ContentPresentation, error_state, loading_state, refresh_indicator},
             entity_link,
             glass_control::Tone,
             music::{control, time_label},
@@ -53,6 +55,8 @@ use super::{
     run_job, status,
 };
 use hero::{Hero, HeroArtwork};
+use presentation::uses_shared_presentation;
+use release_facts::ReleaseFacts;
 use sticky_hero::CollapsingMediaHero;
 
 pub(super) struct Detail {
@@ -580,18 +584,20 @@ impl MainView {
         content = content.when(feature, |content| content.gap(px(22.)));
         let kind_label = match kind {
             ObjectKind::Artist => crate::tr!("library.artist-column"),
-            ObjectKind::Album if !in_release => detail.release_kind_label(),
+            ObjectKind::Album => detail.release_kind_label(),
             _ => self.displayed_kind_label(kind, page),
         };
         if let Some(collapsing) = collapsing {
             let columns = self.object_hero_columns_height();
             content = content.child(div().h(collapsing.expanded_height() + columns).flex_none());
-            if let Some(profile) = artist.filter(|_| !collapse::artist_sources_fit(collapsing)) {
+            if let Some(profile) = artist {
                 content = content.child(self.artist_sources(profile, detail, cx));
             }
-            if kind == ObjectKind::Album && !in_release && !collapsing.release_has_room_for_links()
-            {
-                content = content.children(self.music_link_actions(detail, title, cx));
+            if kind == ObjectKind::Album && !collapsing.release_has_room_for_links() {
+                content = content.children(ReleaseFacts::from_detail(detail).metadata(ink, true));
+                if !in_release {
+                    content = content.children(self.music_link_actions(detail, title, cx));
+                }
             }
         } else {
             let mut station = detail
@@ -644,23 +650,13 @@ impl MainView {
                 && self
                     .object_radio_entry(0)
                     .is_some_and(|entry| entry.is_playable() && self.can_start_track_radio(&entry));
+            let release_facts = (kind == ObjectKind::Album).then(|| ReleaseFacts::from_detail(detail));
             let mut subtitle = page
                 .map(|page| {
                     let mut values = Vec::new();
                     values.extend(page.year.map(|year| year.to_string()));
                     values.extend(recording.and_then(|track| track.version.clone()));
                     values.extend(page.duration.map(|ms| time_label(f64::from(ms) / 1000.)));
-                    if kind == ObjectKind::Album && !page.tracks.is_empty() {
-                        values.push(crate::ui::labels::track_count(page.tracks.len()));
-                        if let Some(total) = page
-                            .tracks
-                            .iter()
-                            .map(|track| track.duration.map(u64::from))
-                            .sum::<Option<u64>>()
-                        {
-                            values.push(time_label(total as f64));
-                        }
-                    }
                     if let Some(audience) = page
                         .artist_details
                         .as_ref()
@@ -806,7 +802,7 @@ impl MainView {
                 ))
             });
             let mut facts = Vec::new();
-            if let Some(page) = page.filter(|_| stage) {
+            if let Some(page) = page.filter(|_| stage && release_facts.is_none()) {
                 if let Some(year) = page.year {
                     facts.push(year.to_string());
                 }
@@ -819,7 +815,7 @@ impl MainView {
             }
             let ledger = stage
                 && !compact
-                && kind != ObjectKind::Artist
+                && !matches!(kind, ObjectKind::Artist | ObjectKind::Album)
                 && content_width >= 1260.
                 && (kind != ObjectKind::Album
                     || release == detail_style::ReleasePresentation::Album)
@@ -858,11 +854,14 @@ impl MainView {
             let hero_body = hero
                 .body()
                 .when(stage, |body| {
-                    body.child(detail_style::eyebrow(
-                        kind_label.to_uppercase(),
-                        ink,
-                        compact,
-                    ))
+                    body.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(tokens::space::SM))
+                            .child(detail_style::eyebrow(kind_label, ink, compact))
+                            .children(release_facts.as_ref().map(|facts| facts.source())),
+                    )
                 })
                 .when(!stage && !glass_compact, |body| {
                     body.child(
@@ -904,10 +903,19 @@ impl MainView {
                                 .tooltip(guise::tooltip(title.to_owned())),
                         )
                         .when(page.is_some(), |title| {
-                            title.child(div().w(px(24.)).flex_none().when(
-                                self.music.request.is_some(),
-                                |slot| {
-                                    slot.child(refresh_indicator(
+                            title.child(div().w(px(24.)).flex_none().children(
+                                if uses_shared_presentation(kind) {
+                                    let state = detail.content_presentation(self.music_request_pending());
+                                    (state == ContentPresentation::Refreshing)
+                                        .then(|| state.render_status(
+                                            "music-object-loading",
+                                            crate::tr!("catalog.refreshing"),
+                                            None,
+                                            cx,
+                                        ))
+                                        .flatten()
+                                } else {
+                                    self.music_request_pending().then(|| refresh_indicator(
                                         "music-object-loading",
                                         crate::tr!("catalog.refreshing"),
                                         cx,
@@ -918,6 +926,7 @@ impl MainView {
                         .into_any_element()
                 })
                 .children(byline)
+                .children(release_facts.and_then(|facts| facts.metadata(ink, compact)))
                 .children(album_link)
                 .when(playing_recording, |body| {
                     body.children(self.player.read(cx).sound_details(false))
@@ -1171,72 +1180,71 @@ impl MainView {
             );
             content = content.child(hero_frame);
         }
-        let loading = (self.music.request.is_some() && page.is_none()).then(|| {
-            loading_state(
-                "music-object-loading",
-                crate::tr!("catalog.loading-page"),
-                cx,
-            )
-        });
-        let error = detail
-            .error
-            .as_ref()
-            .filter(|error| detail.hidden || artist.is_some() || !error.needs_sign_in)
-            .map(|error| {
-                let message = status("music-object-error", error.message.clone());
-                let action = if error.needs_sign_in {
-                    self.provider_recovery_action(
-                        "music-object-connect",
-                        target.object.provider,
-                        39,
-                        cx,
-                    )
-                    .variant(Variant::Light)
-                } else {
-                    let target = target.clone();
-                    quiet_action(
-                        Button::new("music-object-retry", crate::tr!("action.retry"))
-                            .variant(Variant::Default),
-                    )
-                    .tab_order(39)
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        crate::music::clear_page_failure(&target.object);
-                        view.load_music_object(target.clone(), cx);
-                    }))
-                };
-                if page.is_none() {
-                    div().child(
-                        error_state("music-object-error", error.message.clone(), None, cx)
-                            .child(action.size(Size::Xs)),
-                    )
-                } else if feature || glass_compact {
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap(px(if glass_compact { 8. } else { 12. }))
-                        .child(message.text_size(px(13.)))
-                        .child(action.size(Size::Xs))
-                } else {
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(15.))
-                        .child(message)
-                        .child(div().flex().child(action))
-                }
-            });
-        let show_tracks_first = glass_compact
-            && kind != ObjectKind::Track
+        let show_tracks_first = (glass_compact && kind != ObjectKind::Track
+            || matches!(kind, ObjectKind::Album | ObjectKind::Artist))
             && page.is_some_and(|page| !page.tracks.is_empty());
-        let mut status = (loading.is_some() || error.is_some()).then(|| {
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(5.))
-                .children(loading)
-                .children(error)
-        });
+        let mut status = if uses_shared_presentation(kind) {
+            self.artist_release_status(detail, cx)
+        } else {
+            let loading = (self.music_request_pending() && page.is_none() && detail.error.is_none())
+                .then(|| loading_state("music-object-loading", crate::tr!("catalog.loading-page"), cx));
+            let error = detail
+                .error
+                .as_ref()
+                .filter(|error| detail.hidden || artist.is_some() || !error.needs_sign_in)
+                .map(|error| {
+                    let message = status("music-object-error", error.message.clone());
+                    let action = if error.needs_sign_in {
+                        self.provider_recovery_action(
+                            "music-object-connect",
+                            target.object.provider,
+                            39,
+                            cx,
+                        )
+                        .variant(Variant::Light)
+                    } else {
+                        let target = target.clone();
+                        quiet_action(
+                            Button::new("music-object-retry", crate::tr!("action.retry"))
+                                .variant(Variant::Default),
+                        )
+                        .tab_order(39)
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            crate::music::clear_page_failure(&target.object);
+                            view.load_music_object(target.clone(), cx);
+                        }))
+                    };
+                    if page.is_none() {
+                        div().child(
+                            error_state("music-object-error", error.message.clone(), None, cx)
+                                .child(action.size(Size::Xs)),
+                        )
+                    } else if feature || glass_compact {
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(px(if glass_compact { 8. } else { 12. }))
+                            .child(message.text_size(px(13.)))
+                            .child(action.size(Size::Xs))
+                    } else {
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(15.))
+                            .child(message)
+                            .child(div().flex().child(action))
+                    }
+                });
+            (loading.is_some() || error.is_some()).then(|| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(5.))
+                    .children(loading)
+                    .children(error)
+            })
+        };
         if !show_tracks_first || detail.hidden {
             content = content.children(status.take());
         }
@@ -1248,12 +1256,10 @@ impl MainView {
             CollapsingMediaHero::collapsed_height()
         });
         if let Some((data, key)) = detail.data.as_ref().zip(key) {
-            let related = self.related_artists(data, compact, feature, cx);
-            let track_width = if related.is_some() && !compact {
-                content_width - 238. - if feature { 28. } else { 13. }
-            } else {
-                content_width
-            };
+            let related = (kind == ObjectKind::Artist)
+                .then(|| self.related_artists(data, content_width, cx))
+                .flatten();
+            let track_width = content_width;
             let tracks = self.object_tracks(
                 detail,
                 &data.page,
@@ -1317,7 +1323,25 @@ impl MainView {
                     material: controls,
                 });
             }
+            let empty_release = kind == ObjectKind::Album
+                && data.page.tracks.is_empty()
+                && detail.error.is_none()
+                && !self.music_request_pending();
             content = content
+                .when(empty_release, |content| {
+                    let label = crate::tr!("catalog.release-no-tracks");
+                    content.child(div().child(
+                        div()
+                            .id("music-release-no-tracks")
+                            .accessibility_id("music-release-no-tracks")
+                            .role(Role::Status)
+                            .aria_label(label)
+                            .text_color(ink.secondary)
+                            .text_size(px(tokens::text::BODY))
+                            .py(px(tokens::space::SM))
+                            .child(label),
+                    ))
+                })
                 .child(
                     div()
                         .flex()
@@ -1333,8 +1357,7 @@ impl MainView {
                                     section.max_w(px(super::super::design_system::adaptive_layout::AdaptiveContent::resolve(track_width, None).table_width()))
                                 })
                                 .children(tracks),
-                        )
-                        .children(related),
+                        ),
                 )
                 .children(status.take())
                 .children(self.artist_releases(detail, compact, content_width, clearance, cx).or_else(|| self.object_releases(detail, data, compact, cx)))

@@ -125,6 +125,16 @@ pub(super) struct Feed<'a> {
 }
 
 impl<'a> Feed<'a> {
+    pub(super) fn cold(self) -> bool {
+        self.snapshot().is_none() && self.issue().is_none()
+            && (self.refreshing || matches!(self.content, Some(HomeContent::Loading)))
+    }
+
+    pub(super) fn can_refresh(self) -> bool {
+        !self.refreshing && !self.cold()
+            && !matches!(self.issue(), Some(Issue::Provider(error)) if error.needs_sign_in())
+    }
+
     pub(super) fn status(self) -> &'static str {
         if self.refreshing || matches!(self.content, Some(HomeContent::Loading)) {
             return crate::tr!("home.source-refreshing");
@@ -215,7 +225,7 @@ impl Feeds {
 impl MainView {
     fn defer_home_source_update(&self) -> bool {
         self.music_page() == super::Page::Home
-            && self.home.space.is_all()
+            && !self.home.space.is_local()
             && self.scroll.offset().y < px(0.)
     }
 

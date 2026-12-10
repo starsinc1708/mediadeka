@@ -17,7 +17,6 @@ use gpui::{AnyElement, App, Context, FocusHandle, Window, div, prelude::*, px};
 use crate::{
     music::ObjectRef,
     providers::{HomeItem, ProviderId},
-    state::HomeContent,
 };
 
 use super::{
@@ -100,7 +99,7 @@ impl Layout {
     ) -> Self {
         let content_width = adaptive.width;
         let compact = adaptive.compact();
-        let short = compact && height < px(500.);
+        let short = height < px(500.);
         let columns = match adaptive.band {
             LayoutBand::Narrow => 3,
             LayoutBand::Compact if short => 5,
@@ -109,7 +108,12 @@ impl Layout {
             LayoutBand::Standard => 6,
             LayoutBand::Expanded => 7,
         };
-        let quick_columns = if compact { 3 } else { 4 };
+        let quick_columns = match adaptive.band {
+            LayoutBand::Narrow if content_width < 360. => 1,
+            LayoutBand::Narrow => 2,
+            LayoutBand::Compact | LayoutBand::Single => 3,
+            _ => 4,
+        };
         let cell_width = |count| (content_width - 12. * (count - 1) as f32) / count as f32;
         Self {
             glass,
@@ -124,7 +128,7 @@ impl Layout {
     }
 
     fn section_gap(self) -> f32 {
-        if self.short { 16. } else { 32. }
+        if self.short { 14. } else { 24. }
     }
 
     fn continuation_rail(self) -> bool {
@@ -138,10 +142,9 @@ pub(super) struct HomeUi {
     shelf_tabs: BTreeMap<ShelfKey, usize>,
     space: HomeSpace,
     modes: BTreeMap<HomeSpace, HomeMode>,
-    space_select: Select,
     mode_select: Select,
     feeds: Feeds,
-    resume: Option<gpui::Task<()>>,
+    resume: Option<(crate::playback::CollectionKey, gpui::Task<()>)>,
     mix: mix::MixUi,
     shelf_origins: [Rc<Cell<f32>>; 2],
     pub(super) queue_focus: FocusHandle,
@@ -218,10 +221,6 @@ impl HomeUi {
             shelf_tabs: BTreeMap::new(),
             space: HomeSpace::All,
             modes: BTreeMap::new(),
-            space_select: Select::new(20, cx)
-                .in_sidebar()
-                .with_menu_width(320.)
-                .with_trigger_width(184.),
             mode_select: Select::new(21, cx)
                 .with_menu_width(224.)
                 .with_trigger_width(154.),
@@ -241,7 +240,6 @@ impl HomeUi {
     pub(super) fn prepare_page(&mut self, page: Page) {
         self.shelf_turns.clear();
         if page != Page::Home {
-            self.space_select.reset();
             self.mode_select.reset();
             self.resume = None;
             self.mix.clear();
@@ -306,22 +304,31 @@ impl MainView {
         );
         if mode == HomeMode::ForYou {
             let for_you = self.home_for_you(&visible, &active, home, refreshing, layout, cx);
+            let sources: Vec<_> = visible.iter().copied()
+                .filter(|source| source.profile.is_some() && source.provider.capabilities().recommendations)
+                .map(|source| (FeedContext::new(source, self.home.space.is_all()),
+                    self.home.feeds.get(source, &active, home, refreshing)))
+                .collect();
+            let cold = sources.iter().any(|(_, feed)| feed.cold());
+            let notices = self.home_feed_notices(&sources, cx);
+            let show_loading = for_you.is_none() && cold;
+            let show_empty = for_you.is_none() && !cold && notices.is_empty();
             return div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .gap(px(layout.section_gap()))
+                .w_full().flex().flex_col().gap(px(layout.section_gap()))
                 .child(header)
-                .when(for_you.is_none(), |page| {
-                    page.child(crate::ui::components::content_state::empty_state(
-                        "home-for-you-empty",
-                        crate::tr!("home.feeds-empty"),
-                        Some(crate::tr!("home.for-you")),
-                        guise::IconName::Sparkles,
-                        cx,
+                .children(for_you)
+                .children(notices)
+                .when(show_loading, |page| {
+                    page.child(crate::ui::components::content_state::loading_state(
+                        "home-for-you-loading", crate::tr!("home.feed-loading"), cx,
                     ))
                 })
-                .children(for_you)
+                .when(show_empty, |page| {
+                    page.child(crate::ui::components::content_state::empty_state(
+                        "home-for-you-empty", crate::tr!("home.feeds-empty"),
+                        Some(crate::tr!("home.discovery-empty-help")), guise::IconName::Sparkles, cx,
+                    ).child(self.home_overview_action(layout, cx)))
+                })
                 .into_any_element();
         }
         if mode == HomeMode::Service {
@@ -357,15 +364,13 @@ impl MainView {
             sections,
         } = self.home_listening(&visible, layout, cx);
         let local = self.home.space.is_local();
-        let for_you = (!local)
-            .then(|| self.home_for_you(&visible, &active, home, refreshing, layout, cx))
-            .flatten();
+        let discover = self.home_discovery_entry(layout, cx);
         let pins = self.home_pins(&visible, layout, cx);
         let has_listening = spotlight.is_some() || continuation.is_some();
         let show_intro = !has_listening
             && sections.is_empty()
             && pins.is_none()
-            && for_you.is_none()
+            && discover.is_none()
             && !visible.iter().any(|source| {
                 self.home
                     .feeds
@@ -374,17 +379,7 @@ impl MainView {
                     .is_some_and(|snapshot| !snapshot.home.items.is_empty())
             });
         let content = (!local).then(|| {
-            if visible.len() == 1
-                && visible[0] == &active
-                && matches!(home.content, HomeContent::Loading)
-            {
-                skeleton::loading(
-                    layout,
-                    Some(active.provider),
-                    (!self.reduced_motion).then(|| self.presentation_time()),
-                )
-                .into_any_element()
-            } else if let [source] = visible.as_slice() {
+            if let [source] = visible.as_slice() {
                 let feed = self.home.feeds.get(source, &active, home, refreshing);
                 self.music_content(home, FeedContext::new(source, false), feed, layout, cx)
                     .into_any_element()
@@ -431,12 +426,12 @@ impl MainView {
             .gap(px(layout.section_gap()))
             .child(header)
             .when(has_listening, |page| page.child(listening))
+            .children(discover)
             .when(show_intro, |page| {
                 page.child(self.home_library_intro(layout, cx))
             })
             .children(sections)
             .children(pins)
-            .children(for_you)
             .children(content)
             .into_any_element()
     }

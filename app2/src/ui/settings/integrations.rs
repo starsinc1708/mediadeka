@@ -1,5 +1,5 @@
 use gpui::{
-    AppContext as _, Context, Div, Entity, FocusHandle, Role, Stateful, Toggled, Window, div,
+    AppContext as _, Context, Div, Entity, FocusHandle, FontWeight, Role, Stateful, Toggled, Window, div,
     prelude::*, px,
 };
 use guise::{Button, Size, Switch, TextInput, Variant, theme};
@@ -13,9 +13,12 @@ use crate::{
             glass_control::{Material, Tone},
         },
         design_system::controls::ControlVariant,
+        fluid_glass::tokens::{space, text},
         music::status,
     },
 };
+
+use super::presentation::{self, Tone as StateTone};
 
 pub(in crate::ui) struct IntegrationControls {
     discord_id: Entity<TextInput>,
@@ -136,7 +139,12 @@ impl MainView {
         div()
             .flex()
             .flex_col()
-            .gap(px(8.))
+            .gap(px(space::LG))
+            .child(presentation::intro(
+                crate::tr!("settings.integration.activity"),
+                crate::tr!("settings.integration.activity-description"),
+                cx,
+            ))
             .child(self.discord_settings(preferences, can_change_preferences, cx))
             .child(self.scrobbler_settings(Service::LastFm, interactive, cx))
             .child(self.scrobbler_settings(Service::ListenBrainz, interactive, cx))
@@ -146,8 +154,13 @@ impl MainView {
             )
             .when_some(
                 integrations.preferences_storage_error(),
-                |section, error| {
-                    section.child(status("settings-integrations-error", error.to_owned()))
+                |section, _| {
+                    section.child(presentation::state(
+                        "settings-integrations-error",
+                        crate::tr!("settings.integration.preferences-failed"),
+                        StateTone::Error,
+                        cx,
+                    ))
                 },
             )
     }
@@ -288,29 +301,36 @@ impl MainView {
         let connected = integrations.is_connected(service);
         let pending = matches!(account, AccountStatus::Loading | AccountStatus::Connecting);
         let prompt = self.integration_controls.prompt == Some(service) && !pending;
-        let account_detail = match account {
-            AccountStatus::Loading => crate::tr!("settings.integration.connecting").into(),
-            AccountStatus::Disconnected => crate::tr!("settings.integration.disconnected").into(),
-            AccountStatus::Connecting => match service {
-                Service::LastFm => crate::tr!("settings.integration.lastfm-confirm").into(),
-                Service::ListenBrainz => {
-                    crate::tr!("settings.integration.listenbrainz-check").into()
-                }
-            },
+        let (account_detail, account_tone): (String, _) = match account {
+            AccountStatus::Loading => (crate::tr!("settings.integration.connecting").into(), StateTone::Caution),
+            AccountStatus::Disconnected => (crate::tr!("settings.integration.disconnected").into(), StateTone::Neutral),
+            AccountStatus::Connecting => (match service {
+                Service::LastFm => crate::tr!("settings.integration.lastfm-confirm"),
+                Service::ListenBrainz => crate::tr!("settings.integration.listenbrainz-check"),
+            }.into(), StateTone::Caution),
             AccountStatus::Connected(name) if !name.is_empty() => {
-                crate::trf!("settings.integration.account-name", name)
+                (crate::trf!("settings.integration.account-name", name), StateTone::Good)
             }
-            AccountStatus::Connected(_) => crate::tr!("settings.integration.connected").into(),
-            AccountStatus::Failed(error) => error.clone(),
+            AccountStatus::Connected(_) => (crate::tr!("settings.integration.connected").into(), StateTone::Good),
+            AccountStatus::Failed(error) => {
+                let (message, tone) = integration_failure(error);
+                (message.into(), tone)
+            }
         };
-        let sending = match (scrobble || now_playing, connected) {
-            (true, true) => crate::tr!("settings.integration.sending"),
-            (true, false) => crate::tr!("settings.integration.sending-after-connect"),
-            (false, _) => crate::tr!("settings.integration.not-sending"),
+        let detail = match account {
+            AccountStatus::Loading | AccountStatus::Connecting | AccountStatus::Failed(_) => account_detail,
+            _ => {
+                let permission = match (scrobble || now_playing, connected) {
+                    (true, true) => crate::tr!("settings.integration.sharing-permitted"),
+                    (true, false) => crate::tr!("settings.integration.sending-after-connect"),
+                    (false, _) => crate::tr!("settings.integration.not-sending"),
+                };
+                format!("{account_detail} · {permission}")
+            }
         };
-        let detail = format!("{account_detail} · {sending}");
 
         service_group(prefix, name, cx)
+            .child(presentation::state(format!("{prefix}-status"), detail, account_tone, cx))
             .child(self.integration_switch(
                 (
                     format!("{prefix}-enabled"),
@@ -333,22 +353,19 @@ impl MainView {
                 now_playing_change,
                 cx,
             ))
-            .child(
-                div()
-                    .id(format!("{prefix}-status"))
-                    .accessibility_id(format!("{prefix}-status"))
-                    .role(Role::Status)
-                    .aria_label(detail.clone())
-                    .text_color(theme(cx).dimmed())
-                    .child(detail),
-            )
             .when(service == Service::ListenBrainz, |section| {
+                section.child(presentation::intro(
+                    crate::tr!("settings.integration.listenbrainz-privacy-title"),
+                    crate::tr!("settings.integration.listenbrainz-privacy"),
+                    cx,
+                ))
+            })
+            .when(service == Service::ListenBrainz && integrations.history_ready(), |section| {
                 let ready = interactive && connected && !pending && !integrations.preferences_busy()
                     && integrations.history_ready();
                 let consent = preferences.consent(Service::ListenBrainz);
                 let actions_enabled = ready && !integrations.history_busy();
                 section
-                    .child(status("settings-listenbrainz-privacy", crate::tr!("settings.integration.listenbrainz-privacy")))
                     .child(self.integration_switch(
                         ("settings-listenbrainz-read-consent", crate::tr!("settings.integration.listenbrainz-read-consent"), 765),
                         consent.remote_reads, ready,
@@ -410,7 +427,13 @@ impl MainView {
                                 order + 2,
                                 interactive,
                                 glass,
-                                ControlVariant::SecondaryButton,
+                                if connected && !prompt && !matches!(account, AccountStatus::Failed(error)
+                                    if error == crate::tr!("account.listenbrainz-token-refused"))
+                                {
+                                    ControlVariant::TextAction
+                                } else {
+                                    ControlVariant::SecondaryButton
+                                },
                             )
                             .accessible_name(crate::trf!("settings.integration.connection", name))
                             .when(interactive, |button| {
@@ -715,6 +738,26 @@ impl MainView {
     }
 }
 
+fn integration_failure(error: &str) -> (&'static str, StateTone) {
+    if error == crate::tr!("account.listenbrainz-token-refused") {
+        (crate::tr!("account.listenbrainz-token-refused"), StateTone::Error)
+    } else if error == crate::tr!("account.listenbrainz-offline")
+        || error == crate::tr!("account.lastfm-offline")
+    {
+        (crate::tr!("settings.integration.delivery-offline"), StateTone::Caution)
+    } else if error == crate::trf!("account.listenbrainz-status", status = 429_u16)
+        || error == crate::trf!("account.lastfm-http-status", status = 429_u16)
+    {
+        (crate::tr!("settings.connections.rate-limited"), StateTone::Caution)
+    } else if error == crate::tr!("account.listenbrainz-token-required") {
+        (crate::tr!("account.listenbrainz-token-required"), StateTone::Error)
+    } else if error == crate::tr!("account.lastfm-enter-credentials") {
+        (crate::tr!("account.lastfm-enter-credentials"), StateTone::Error)
+    } else {
+        (crate::tr!("settings.integration.operation-failed"), StateTone::Error)
+    }
+}
+
 fn service_group(id: &'static str, name: &'static str, cx: &Context<MainView>) -> Stateful<Div> {
     let group = div()
         .id(id)
@@ -723,11 +766,13 @@ fn service_group(id: &'static str, name: &'static str, cx: &Context<MainView>) -
         .aria_label(name)
         .flex()
         .flex_col()
-        .gap(px(6.))
-        .py(px(10.))
+        .gap(px(space::SM))
+        .pt(px(space::MD))
+        .pb(px(space::XS))
         .border_t_1()
         .border_color(theme(cx).border())
-        .text_size(px(13.));
+        .text_size(px(text::CAPTION))
+        .child(div().text_size(px(text::CARD_TITLE)).font_weight(FontWeight::SEMIBOLD).child(name));
     #[cfg(feature = "capture")]
     let group = group.relative().children(integration_capture_marker(id));
     group

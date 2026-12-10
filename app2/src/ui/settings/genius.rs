@@ -5,13 +5,15 @@ use crate::{
     music::lyrics::genius,
     runtime,
     storage::Store,
-    ui::{MainView, components::heading, design_system::controls::ControlVariant, music::status},
+    ui::{MainView, design_system::controls::ControlVariant, fluid_glass::tokens::space},
 };
+
+use super::presentation::{self, Tone};
 
 pub(in crate::ui) struct GeniusSettings {
     token: Entity<TextInput>,
     connected: Option<bool>,
-    error: Option<String>,
+    error: Option<&'static str>,
     task: Option<Task<()>>,
 }
 
@@ -83,7 +85,7 @@ impl MainView {
     fn submit_genius_settings(&mut self, cx: &mut Context<Self>) {
         let token = self.genius_settings.token.read(cx).text();
         if token.trim().is_empty() {
-            self.genius_settings.error = Some(crate::tr!("settings.genius.token-required").into());
+            self.genius_settings.error = Some(crate::tr!("settings.genius.token-required"));
             cx.notify();
             return;
         }
@@ -98,6 +100,11 @@ impl MainView {
         if settings.task.is_some() {
             return;
         }
+        let error_message = match &work {
+            Work::Load => crate::tr!("settings.genius.load-failed"),
+            Work::Connect(_) => crate::tr!("settings.genius.connect-failed"),
+            Work::Disconnect => crate::tr!("settings.genius.disconnect-failed"),
+        };
         let changed = !matches!(work, Work::Load);
         settings.error = None;
         settings.task = Some(cx.spawn(async move |view, cx| {
@@ -112,7 +119,9 @@ impl MainView {
                             view.genius_settings_changed(cx);
                         }
                     }
-                    Err(error) => settings.error = Some(error),
+                    Err(error) => settings.error = Some(if error == crate::tr!("provider.genius.invalid-token") {
+                        crate::tr!("provider.genius.invalid-token")
+                    } else { error_message }),
                 }
                 view.finish_shutdown(cx);
                 cx.notify();
@@ -128,18 +137,19 @@ impl MainView {
         div()
             .flex()
             .flex_col()
-            .gap(px(8.))
-            .child(heading("Genius", 18.))
-            .child(
-                div()
-                    .text_size(px(13.))
-                    .text_color(theme(cx).dimmed())
-                    .child(if settings.connected == Some(true) {
-                        crate::tr!("settings.genius.connected")
-                    } else {
-                        crate::tr!("settings.genius.description")
-                    }),
-            )
+            .gap(px(space::SM))
+            .border_t_1().border_color(theme(cx).border()).pt(px(space::LG))
+            .child(presentation::intro("Genius", crate::tr!("settings.genius.description"), cx))
+            .when(busy || settings.connected.is_some(), |group| {
+                let (message, tone) = if busy {
+                    (crate::tr!("settings.genius.connecting"), Tone::Caution)
+                } else if settings.connected == Some(true) {
+                    (crate::tr!("account.connected"), Tone::Good)
+                } else {
+                    (crate::tr!("settings.disconnected"), Tone::Neutral)
+                };
+                group.child(presentation::state("settings-genius-loading", message, tone, cx))
+            })
             .when_some(settings.connected, |group, connected| {
                 group
                     .child(div().w_full().max_w(px(360.)).child(settings.token.clone()))
@@ -193,15 +203,9 @@ impl MainView {
                             }),
                     )
             })
-            .when(busy, |group| {
-                group.child(status(
-                    "settings-genius-loading",
-                    crate::tr!("settings.genius.connecting"),
-                ))
-            })
-            .when_some(settings.error.as_ref(), |group, error| {
+            .when_some(settings.error, |group, error| {
                 group
-                    .child(status("settings-genius-error", error.clone()))
+                    .child(presentation::state("settings-genius-error", error, Tone::Error, cx))
                     .when(settings.connected.is_none(), |group| {
                         group.child(
                             ControlVariant::TextAction

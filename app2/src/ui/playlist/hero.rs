@@ -34,7 +34,7 @@ use crate::{
 use super::{
     Content, MainView, OpenPlaylist,
     actions::QueueAction,
-    artwork::{collection_cover, playlist_cover, playlist_hero_cover, sleeve},
+    artwork::{collection_cover, playlist_hero_cover, sleeve},
     labels::status_label,
     page::Layout,
     popup::MenuKind,
@@ -70,7 +70,6 @@ impl MainView {
             None => crate::tr!("playlist.type"),
         };
         let fallback = Seed::collection(&open.target.key);
-        let candidates = self.playlist_artwork_candidates(&open.target.key);
         let add_files = local.filter(|_| open.is_empty_local() && !open.follows_folder());
         let playback = &self.player_snapshot;
         let current = playback.key.as_ref() == Some(&open.target.key);
@@ -100,18 +99,13 @@ impl MainView {
         } else {
             icons::GlyphState::Disabled
         };
-        let render_play = if collapsing.is_some() {
-            icons::hero_play_icon
-        } else {
-            icons::hero_play
-        };
-        let edge = collapsing.map_or_else(
-            || {
-                if layout.compact { 44. } else { 56. }
-            },
-            |hero| hero.play_size(),
-        );
+        let captioned_play = layout.width - 2. * layout.margin >= 700. || collapsing.is_none();
+        let render_play = if captioned_play { icons::hero_play } else { icons::hero_play_icon };
+        let edge = collapsing.map_or(38., |hero| hero.play_size().min(40.));
+        let play_width = if captioned_play { 122. } else { edge };
         let play = render_play("playlist-play", play_label, playing, edge, 30, state, cx)
+            .w(px(play_width))
+            .flex_none()
             .when(play_enabled, |button| {
                 button.on_activate(cx.listener(|view, _, _, cx| view.activate_playlist(cx)))
             })
@@ -275,13 +269,8 @@ impl MainView {
         if let Some(hero) = collapsing {
             const GAP: f32 = 8.;
             let show_play = !needs_connection || playing || loading;
-            let action_width = 2. * metrics::CONTROL
-                + GAP
-                + if show_play {
-                    hero.play_size() + metrics::CONTROL + 2. * GAP
-                } else {
-                    0.
-                };
+            let action_width = 3. * metrics::CONTROL + 10.
+                + if show_play { play_width + GAP } else { 0. };
             let secondary = vec![
                 shuffle.into_any_element(),
                 pin_toggle.into_any_element(),
@@ -302,12 +291,9 @@ impl MainView {
             let radius = hero.artwork_radius();
             let art = blend_hero_artwork(
                 cover_span(("playlist-hero", fallback)),
-                (art.map(str::to_owned), candidates.to_vec()),
+                art.map(str::to_owned),
                 !self.reduced_motion && !high_contrast,
-                move |(url, candidates), _| {
-                    playlist_hero_cover(url.as_deref(), candidates, fallback, edge, radius)
-                        .into_any_element()
-                },
+                move |url, _| playlist_hero_cover(url.as_deref(), edge, radius).into_any_element(),
             );
             let art = shared_artwork(
                 div()
@@ -372,18 +358,12 @@ impl MainView {
                 .items_center()
                 .min_w_0()
                 .gap(px(8.))
-                .children(provider.map(|provider| {
-                    div()
-                        .id("playlist-source-logo")
-                        .accessibility_id("playlist-source-logo")
-                        .role(Role::Image)
-                        .aria_label(provider.display_name())
-                        .flex_none()
-                        .tooltip(guise::tooltip(provider.display_name()))
-                        .child(provider_mark(provider, 14.))
-                }))
+                .children(provider.map(playlist_source_mark))
                 .child(div().flex_1().min_w_0().truncate().child(subtitle));
-            let facts = div().children(meta);
+            let facts = div().children(if layout.compact { None } else { meta.clone() });
+            let subtitle = subtitle.children(meta.filter(|_| layout.compact).map(|facts| {
+                div().min_w_0().truncate().child(facts)
+            }));
             let surface = ScrollSurface::VirtualList(self.playlist.list.clone());
             return hero
                 .render(
@@ -426,13 +406,7 @@ impl MainView {
                     .relative()
                     .flex_none()
                     .child(if let Some(metrics) = layout.fluid_hero {
-                        playlist_cover(
-                            art,
-                            candidates,
-                            fallback,
-                            metrics.cover,
-                            (metrics.cover * 0.035).clamp(8., 16.),
-                        )
+                        playlist_hero_cover(art, metrics.cover, (metrics.cover * 0.035).clamp(8., 16.))
                     } else {
                         sleeve(art, title_text, layout.cover)
                     }),
@@ -467,20 +441,11 @@ impl MainView {
                                         .bg(ink.secondary.opacity(0.55)),
                                 )
                             })
-                            .children(provider.map(|provider| {
-                                div()
-                                    .id("playlist-source-logo")
-                                    .accessibility_id("playlist-source-logo")
-                                    .role(Role::Image)
-                                    .aria_label(provider.display_name())
-                                    .child(provider_mark(
-                                        provider,
-                                        if layout.compact { 12. } else { 14. },
-                                    ))
-                            }))
                             .child(kind.to_uppercase()),
                     )
-                    .child(div().max_w(px(820.)).child(title))
+                    .child(div().max_w(px(820.)).flex().gap(px(8.)).items_center()
+                        .child(title)
+                        .children(provider.map(playlist_source_mark)))
                     .when_some(
                         stage_byline.filter(|_| stage || owner.is_some()),
                         |details, name| {
@@ -650,11 +615,22 @@ impl MainView {
     }
 }
 
+fn playlist_source_mark(provider: crate::providers::ProviderId) -> gpui::Stateful<Div> {
+    div()
+        .id("playlist-source-logo")
+        .accessibility_id("playlist-source-logo")
+        .role(Role::Image)
+        .aria_label(provider.display_name())
+        .flex_none()
+        .tooltip(guise::tooltip(provider.display_name()))
+        .child(provider_mark(provider, 14.))
+}
+
 fn playlist_title(title: &str, presentation: Layout, ink: gpui::Hsla) -> impl IntoElement {
     let font_size = presentation.title_size;
     let line_height = px(font_size * 1.03);
     let text = StyledText::new(title.to_owned());
-    div().relative().w_full().min_w_0().child(
+    div().relative().flex_1().min_w_0().child(
         div()
             .id("playlist-title")
             .accessibility_id("playlist-title")

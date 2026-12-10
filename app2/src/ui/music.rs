@@ -64,7 +64,7 @@ pub(super) struct MusicUi {
     tracks_search_focus: FocusHandle,
     track_table: collections::TrackTable,
     pub(super) track_lyrics_focus: FocusHandle,
-    library_source_select: components::overlay::Select,
+    pub(in crate::ui) library_source_select: components::overlay::Select,
     library_sort_select: components::overlay::Select,
     collection_menu: collections::CollectionMenu,
     object: Option<detail::Detail>,
@@ -134,7 +134,7 @@ impl MusicUi {
                 .focus_handle()
                 .tab_index(TRACK_LYRICS_ORDER)
                 .tab_stop(true),
-            library_source_select: components::overlay::Select::new(32, cx)
+            library_source_select: components::overlay::Select::new(10, cx)
                 .in_sidebar()
                 .with_menu_width(320.)
                 .with_trigger_width(184.),

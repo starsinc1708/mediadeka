@@ -104,6 +104,8 @@ impl FocusRestore {
 #[derive(Default)]
 pub(super) struct Discography {
     indices: std::rc::Rc<[usize]>,
+    sources: BTreeSet<ProviderId>,
+    kinds: [bool; 3],
     max_actions: usize,
     has_caption: bool,
 }
@@ -171,7 +173,20 @@ impl Detail {
         let has_caption = releases
             .iter()
             .any(|&i| profile.releases[i].date.is_some() || profile.releases[i].kind.is_some());
+        let mut sources = BTreeSet::new();
+        let mut kinds = [false; 3];
+        for release in &profile.releases {
+            sources.extend(release.variants.iter().map(|variant| variant.object.provider));
+            match release.kind {
+                Some(ReleaseKind::Album) => kinds[0] = true,
+                Some(ReleaseKind::Single) => kinds[1] = true,
+                Some(ReleaseKind::Ep) => kinds[2] = true,
+                None => {}
+            }
+        }
         self.discography = Discography {
+            sources,
+            kinds,
             has_caption,
             indices: releases.into(),
             max_actions,

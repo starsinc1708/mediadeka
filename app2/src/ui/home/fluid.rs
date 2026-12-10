@@ -10,9 +10,9 @@ use crate::ui::{
     fluid_glass::tokens::{self, space},
 };
 
-use super::{Activate, Layout, MainView, Page, button, listening::Tile};
+use super::{Activate, HomeMode, Layout, MainView, Page, button, listening::Tile};
 
-const SPOTLIGHT_WIDTH: f32 = 820.;
+const SPOTLIGHT_WIDTH: f32 = 880.;
 const SPOTLIGHT_ACTION_GROUP: &str = "home-spotlight-action";
 
 pub(super) fn heading(layout: Layout) -> Stateful<Div> {
@@ -57,13 +57,13 @@ pub(super) fn spotlight(
 ) -> Stateful<Div> {
     let (title_label, detail_label) = content.labels();
     let compact = layout.short || layout.content_width < 500.;
-    let edge = if compact { 88. } else { 176. };
+    let edge = if compact { 64. } else { 108. };
     let control = control
         .group(SPOTLIGHT_ACTION_GROUP)
         .w_full()
         .max_w(px(SPOTLIGHT_WIDTH))
         .rounded(px(8.))
-        .gap(px(if compact { space::LG } else { space::XL }))
+        .gap(px(if compact { space::MD } else { space::LG }))
         .p(px(if compact { space::XS } else { space::SM }));
     let control = layout.glass.paint(control, Tone::Quiet);
     control
@@ -74,7 +74,7 @@ pub(super) fn spotlight(
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .gap(px(if compact { 3. } else { 7. }))
+                .gap(px(if compact { 3. } else { 5. }))
                 .child(
                     div()
                         .text_size(px(tokens::text::CAPTION))
@@ -84,10 +84,10 @@ pub(super) fn spotlight(
                 .child(
                     div()
                         .text_color(rgb(tokens::PRIMARY))
-                        .text_size(px(if compact { 23. } else { 40. }))
-                        .line_height(px(if compact { 28. } else { 46. }))
+                        .text_size(px(if compact { 20. } else { 29. }))
+                        .line_height(px(if compact { 24. } else { 34. }))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .line_clamp(if compact { 1 } else { 2 })
+                        .line_clamp(1)
                         .text_ellipsis()
                         .child(title_label),
                 )
@@ -126,7 +126,7 @@ fn spotlight_action(
     let label = div()
         .id("home-spotlight-cta-face")
         .self_start()
-        .h(px(if compact { 28. } else { 36. }))
+        .h(px(if compact { 26. } else { 32. }))
         .px(px(space::MD))
         .flex()
         .items_center()
@@ -171,6 +171,39 @@ fn spotlight_action(
 }
 
 impl MainView {
+    pub(super) fn home_discovery_entry(&self, layout: Layout, cx: &Context<Self>) -> Option<Stateful<Div>> {
+        if !self.for_you_supported() {
+            return None;
+        }
+        let title = crate::tr!("home.for-you");
+        let control = button("home-open-for-you", title, 36)
+            .w_full()
+            .max_w(px(SPOTLIGHT_WIDTH))
+            .min_h(px(if layout.short { 38. } else { 46. }))
+            .rounded(px(8.))
+            .px(px(space::MD))
+            .gap(px(space::SM))
+            .child(Icon::new(IconName::Sparkles).pixel_size(px(17.)))
+            .child(div().min_w_0().flex_1().font_weight(FontWeight::SEMIBOLD).child(title))
+            .when(!layout.short && layout.content_width >= 520., |row| {
+                row.child(div().truncate().text_size(px(tokens::text::CAPTION))
+                    .text_color(crate::ui::theme::secondary())
+                    .child(crate::tr!("home.discovery-short")))
+            })
+            .child(Icon::new(IconName::ChevronRight).pixel_size(px(16.)));
+        Some(ControlVariant::SecondaryButton.paint(control, layout.glass, ControlState::default())
+            .on_activate(cx.listener(|view, _, _, cx| view.select_home_mode(HomeMode::ForYou, cx))))
+    }
+
+    pub(super) fn home_overview_action(&self, layout: Layout, cx: &Context<Self>) -> Stateful<Div> {
+        let label = crate::tr!("home.discovery-overview");
+        let control = button("home-back-overview", label, 36)
+            .h(px(tokens::size::SM)).px(px(space::SM)).child(label);
+        ControlVariant::SecondaryButton
+            .paint(control, layout.glass, ControlState::default())
+            .on_activate(cx.listener(|view, _, _, cx| view.select_home_mode(HomeMode::Overview, cx)))
+    }
+
     pub(super) fn home_library_intro(&self, layout: Layout, cx: &Context<Self>) -> Div {
         let open = button("home-open-library", crate::tr!("home.open-library"), 37)
             .self_start()
@@ -183,7 +216,13 @@ impl MainView {
             .child(crate::tr!("home.open-library"));
         let open =
             ControlVariant::SecondaryButton.paint(open, layout.glass, ControlState::default());
-        div().flex().child(
+        div().flex().flex_col().items_start().gap(px(space::XS))
+            .when(self.home.space.is_local() && !self.history_loading() && self.playlist.local.is_empty(), |body| {
+                body.child(div().text_size(px(tokens::text::BODY))
+                    .text_color(crate::ui::theme::secondary())
+                    .child(crate::tr!("home.local-empty-help")))
+            })
+            .child(
             open.flex_none()
                 .on_activate(cx.listener(|view, _, window, cx| {
                     if view.home.space.is_local() {

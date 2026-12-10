@@ -1,3 +1,5 @@
+mod object;
+
 use crate::{tr, trf};
 
 use gpui::{
@@ -1019,93 +1021,8 @@ impl MainView {
             .into_iter()
             .map(|(label, icon, kind)| Item::new(label, icon, Command::Import(kind)))
             .collect(),
-            (MenuKind::ObjectLinks { can_search }, _) => self
-                .music_link_copy_entries()
-                .map(|(title, link)| {
-                    Item::new(
-                        title,
-                        IconName::Copy,
-                        Command::CopyMusicLink {
-                            platform: link.platform.clone(),
-                            url: link.url.clone(),
-                        },
-                    )
-                })
-                .chain(can_search.then(|| {
-                    Item::new(
-                        self.music_platform_search_label(),
-                        IconName::Search,
-                        Command::ToggleMusicPlatformSearch,
-                    )
-                    .separated(true)
-                }))
-                .collect(),
-            (MenuKind::ObjectHero { playable }, _) => {
-                let pin = self
-                    .object_action_target()
-                    .and_then(|target| crate::ui::workspace::pins::pin_of_object(&target));
-                playable
-                    .then(|| {
-                        Item::new(
-                            tr!("playlist.queue-end"),
-                            IconName::ListEnd,
-                            Command::ObjectAppend,
-                        )
-                    })
-                    .into_iter()
-                    .chain(self.object_radio_available().then(|| {
-                        Item::new(
-                            tr!("playlist.artist-radio"),
-                            IconName::Radio,
-                            Command::ObjectRadio,
-                        )
-                    }))
-                    .chain(pin.map(|pin| {
-                        let pinned = self.is_pinned(&pin.id);
-                        Item::new(
-                            if pinned {
-                                tr!("action.unpin")
-                            } else {
-                                tr!("action.pin")
-                            },
-                            if pinned {
-                                IconName::PinOff
-                            } else {
-                                IconName::Pin
-                            },
-                            Command::PinObject(pin),
-                        )
-                    }))
-                    .chain(self.catalog_permalink().map(|url| {
-                        Item::new(
-                            tr!("playlist.copy-app-link"),
-                            IconName::Copy,
-                            Command::CopyMusicLink {
-                                platform: "mediadeka".into(),
-                                url,
-                            },
-                        )
-                    }))
-                    .chain(
-                        self.music_link_copy_entries()
-                            .filter(|_| {
-                                self.displayed_music_target().is_some_and(|target| {
-                                    self.workspace.routes.current().music_target() == Some(target)
-                                })
-                            })
-                            .map(|(title, link)| {
-                                Item::new(
-                                    title,
-                                    IconName::Copy,
-                                    Command::CopyMusicLink {
-                                        platform: link.platform.clone(),
-                                        url: link.url.clone(),
-                                    },
-                                )
-                            }),
-                    )
-                    .collect()
-            }
+            (MenuKind::ObjectLinks { can_search }, _) => object::links(self, can_search),
+            (MenuKind::ObjectHero { playable }, _) => object::hero(self, playable),
             (MenuKind::ObjectTrack(index), _) => {
                 let mut items: Vec<_> = radio.into_iter().collect();
                 if let Some(entry) = self.object_radio_entry(index) {

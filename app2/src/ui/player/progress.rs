@@ -97,7 +97,8 @@ impl Render for Progress {
             .upgrade()
             .is_some_and(|player| player.read(cx).compact_chrome());
         let duration_label = duration.map_or_else(|| "—".to_owned(), time_label);
-        let time_width = (duration_label.len() as f32 * 7.).max(34.);
+        let elapsed_label = time_label(position);
+        let time_width = (elapsed_label.len().max(duration_label.len()) as f32 * 7.).max(40.);
         let seek = Slider {
             min: 0.,
             value: position,
@@ -151,7 +152,7 @@ impl Render for Progress {
                         };
                         time.text_color(color)
                     })
-                    .child(time_label(position_preview.unwrap_or(position))),
+                    .child(position_preview.map_or(elapsed_label, time_label)),
             )
             .child(slider)
             .child(div().flex_none().w(px(time_width)).child(duration_label));

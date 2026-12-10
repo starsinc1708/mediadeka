@@ -6,7 +6,6 @@ use guise::{Icon, IconName, Variant};
 
 use crate::{
     music::library::{LibrarySort, Scope},
-    providers::ProviderId,
     ui::{
         MainView,
         components::{
@@ -283,144 +282,23 @@ impl MainView {
         cx.notify();
     }
 
-    pub(in crate::ui) fn open_library_space_switcher(
+    pub(in crate::ui) fn set_sidebar_library_source(
         &mut self,
-        window: &mut Window,
+        scope: Option<&Scope>,
         cx: &mut Context<Self>,
     ) {
-        let accounts = self
-            .state
-            .home_view()
-            .map(|(home, _)| &home.accounts)
-            .cloned()
-            .unwrap_or_default();
-        let sources = &self.music.collections.location.sources;
-        let selected = (sources.len() == 1).then(|| sources[0].clone());
-        let initial = match selected {
-            None => 0,
-            Some(Scope::Local) => 1,
-            Some(Scope::Provider { provider, profile }) => {
-                2 + accounts
-                    .iter()
-                    .position(|account| {
-                        account.provider == provider && account.profile.id == profile
-                    })
-                    .unwrap_or_default()
-            }
-        };
-        self.music
-            .library_source_select
-            .open_from(initial, None, window, cx);
-    }
-
-    pub(in crate::ui) fn library_space_switcher(
-        &self,
-        window: &Window,
-        cx: &Context<Self>,
-    ) -> impl IntoElement {
-        let library = &self.music.collections;
-        let selected = (library.location.sources.len() == 1).then(|| &library.location.sources[0]);
-        let accounts = self
-            .state
-            .home_view()
-            .into_iter()
-            .flat_map(|(home, _)| &home.accounts)
-            .collect::<Vec<_>>();
-        let mut spaces: Vec<(Option<Scope>, String, String)> = vec![
-            (
-                None,
-                crate::tr!("action.all").to_owned(),
-                "library-space-all".to_owned(),
-            ),
-            (
-                Some(Scope::Local),
-                crate::tr!("library.on-computer").to_owned(),
-                "library-space-local".to_owned(),
-            ),
-        ];
-        let mut provider_totals: std::collections::BTreeMap<ProviderId, usize> =
-            std::collections::BTreeMap::new();
-        for account in &accounts {
-            *provider_totals.entry(account.provider).or_default() += 1;
-        }
-        for account in &accounts {
-            let provider = account.provider;
-            let label = format!("{} · {}", provider.display_name(), account.profile.name);
-            let id = if provider_totals.get(&provider).copied().unwrap_or_default() > 1 {
-                format!("library-space-{}-{}", provider.as_str(), account.profile.id)
-            } else {
-                format!("library-space-{}", provider.as_str())
-            };
-            spaces.push((
-                Some(Scope::Provider {
-                    provider,
-                    profile: account.profile.id.clone(),
-                }),
-                label,
-                id,
-            ));
-        }
-        let value = if library.location.sources.len() > 1 {
-            crate::trf!("space.multiple", count = library.location.sources.len())
-        } else {
-            selected
-                .and_then(|scope| {
-                    spaces
-                        .iter()
-                        .find(|(candidate, _, _)| candidate.as_ref() == Some(scope))
-                        .map(|(_, label, _)| label.clone())
-                })
-                .unwrap_or_else(|| crate::tr!("action.all").to_owned())
-        };
-        let choices = spaces
-            .iter()
-            .map(|(scope, label, id)| {
-                let count = space_count(scope.as_ref(), &library.results);
-                SelectChoice::new(
-                    id.clone(),
-                    format!("{label} · {count}"),
-                    scope.as_slice() == library.location.sources.as_slice(),
-                )
-            })
-            .collect();
-        let scopes = spaces
-            .into_iter()
-            .map(|(scope, _, _)| scope)
-            .collect::<Vec<_>>();
-        let display = format!("{} · {value}", crate::tr!("space.label"));
-        self.music
-            .library_source_select
-            .view(
-                SelectLabel {
-                    trigger: "library-source-select",
-                    menu: "liked-sources",
-                    label: crate::tr!("space.label"),
-                    value: value.into(),
-                    display: Some(display.into()),
-                    enabled: true,
-                },
-                choices,
-                |view| &mut view.music.library_source_select,
-                move |view, index, _, cx| {
-                    let scope = &scopes[index];
-                    if view.music.collections.location.sources.as_slice() != scope.as_slice() {
-                        view.change_library_filters(
-                            |location| {
-                                location.sources = scope.iter().cloned().collect();
-                                if scope != &Some(Scope::Local) {
-                                    location.group = None;
-                                }
-                            },
-                            cx,
-                        );
+        let selected = scope.cloned();
+        if self.music.collections.location.sources.as_slice() != selected.as_slice() {
+            self.change_library_filters(
+                |location| {
+                    location.sources = selected.iter().cloned().collect();
+                    if selected != Some(Scope::Local) {
+                        location.group = None;
                     }
                 },
-                self.glass_controls(cx),
-                !self.reduced_motion && !self.fluid_high_contrast(cx),
-                window,
                 cx,
-            )
-            .into_any_element()
+            );
+        }
     }
 
     fn library_sort(&self, window: &Window, cx: &Context<Self>) -> Div {
@@ -538,6 +416,10 @@ fn applied_filters(location: &LibraryLocation) -> [Option<&str>; 2] {
     ]
 }
 
+#[cfg(test)]
+use crate::providers::ProviderId;
+
+#[cfg(test)]
 fn space_count(scope: Option<&Scope>, results: &crate::music::library::LibraryResults) -> usize {
     match scope {
         None => results.unfiltered,

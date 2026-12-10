@@ -8,7 +8,7 @@ use crate::ui::components::{
 };
 use crate::ui::design_system::adaptive_layout::{AdaptiveContent, TrackColumns};
 use crate::ui::design_system::controls::ControlVariant;
-use crate::ui::fluid_glass::ShellGeometry;
+use crate::ui::fluid_glass::{ShellGeometry, tokens::{space, text}};
 use crate::ui::music::detail::sticky_hero::CollapsingMediaHero;
 use crate::ui::music::detail_style::HeroSize;
 use crate::ui::theme::playlist::{INK_SECONDARY, metrics};
@@ -26,6 +26,16 @@ pub(super) const PINNED_SEARCH_ROW: f32 = 42.;
 fn compact_workspace(window: &Window, adaptive: Option<AdaptiveContent>) -> bool {
     window.viewport_size().height < px(COMPACT_HEIGHT)
         || adaptive.is_some_and(|layout| layout.compact())
+}
+
+fn playlist_hero_size(width: f32, compact: bool, count: usize) -> HeroSize {
+    let base = HeroSize::playlist(width, compact, count);
+    HeroSize {
+        cover: if compact { base.cover.min(92.) } else { (base.cover * 0.74).clamp(142., 196.) },
+        title: if compact { text::PAGE_TITLE_COMPACT } else { base.title.min(42.) },
+        gap: if compact { space::MD } else { space::XL },
+        vertical_inset: if compact { space::SM } else { space::LG },
+    }
 }
 
 pub(super) fn column_header_height(compact: bool) -> f32 {
@@ -48,6 +58,8 @@ pub(super) struct Layout {
     pub(super) album_available: bool,
     pub(super) date_available: bool,
     pub(super) duration: f32,
+    pub(super) index_width: Option<f32>,
+    pub(super) cell_gap: f32,
     pub(super) compact: bool,
     pub(super) fluid_hero: Option<HeroSize>,
     pub(super) fluid_ledger: bool,
@@ -61,22 +73,19 @@ impl Layout {
     fn new(width: f32, columns_width: f32, margin: f32, window: &Window, view: &MainView) -> Self {
         let adaptive = Some(view.adaptive_content(window));
         let compact = compact_workspace(window, adaptive);
-        let columns =
-            adaptive.map(|layout| TrackColumns::playlist(layout.table_width(), Default::default()));
+        let usable_width = (width - 2. * margin).min(columns_width).max(0.);
+        let table_width = adaptive.map(|layout| layout.table_width().min(usable_width));
+        let columns = table_width.map(|width| TrackColumns::playlist(width, Default::default()));
         let album_available =
             columns.map_or(columns_width >= 760., |columns| columns.album.is_some());
         let date_available =
             columns.map_or(columns_width >= 935., |columns| columns.date.is_some());
         let columns = columns.map(|columns| columns.with_visibility(view.track_column_visibility));
-        let track_count = view
-            .playlist
-            .open
-            .as_ref()
-            .and_then(OpenPlaylist::playlist)
+        let narrow = usable_width < 560.;
+        let track_count = view.playlist.open.as_ref().and_then(OpenPlaylist::playlist)
             .map_or(0, |playlist| playlist.tracks.len());
-        let fluid_hero =
-            adaptive.map(|layout| HeroSize::playlist(layout.width, compact, track_count));
-        let fluid_ledger = adaptive.is_some_and(|layout| !compact && layout.width >= 1280.);
+        let fluid_hero = adaptive.map(|content| playlist_hero_size(content.width, compact, track_count));
+        let fluid_ledger = !compact && usable_width >= 1280.;
         let artist = columns.map_or_else(
             || (columns_width >= 810.).then_some((width * 0.20).clamp(114., 300.)),
             |columns| columns.artist,
@@ -97,15 +106,15 @@ impl Layout {
             added: added.filter(|_| date_available),
             album_available,
             date_available,
-            duration: columns.map_or(if width >= 920. { 87. } else { 57. }, |columns| {
-                columns.duration
-            }),
+            duration: if narrow { 44. } else { columns.map_or(57., |columns| columns.duration) },
+            index_width: (!narrow).then_some(28.),
+            cell_gap: if narrow { space::XS } else { metrics::PAD },
             compact,
             fluid_hero,
             fluid_ledger,
             row_height: view.track_density.row_height(),
-            row_cover: view.track_density.cover(),
-            table_width: adaptive.map(|layout| layout.table_width()),
+            row_cover: view.track_density.cover().min(if narrow { 32. } else { 44. }),
+            table_width,
         }
     }
 
@@ -127,7 +136,7 @@ impl Layout {
             .w_full()
             .flex()
             .items_center()
-            .gap(px(metrics::PAD))
+            .gap(px(self.cell_gap))
             .px(px(metrics::PAD))
     }
 }
@@ -377,7 +386,7 @@ impl MainView {
         let adaptive = self.adaptive_content(window);
         let compact = compact_workspace(window, Some(adaptive));
         let count = self.playlist.open.as_ref()?.playlist()?.tracks.len();
-        self.playlist_media_hero(Some(HeroSize::playlist(adaptive.width, compact, count)), cx)
+        self.playlist_media_hero(Some(playlist_hero_size(adaptive.width, compact, count)), cx)
     }
 
     #[cfg(feature = "capture")]

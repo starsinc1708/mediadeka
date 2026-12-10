@@ -17,7 +17,6 @@ use crate::{
     },
 };
 
-use super::Page;
 
 const MARKS: usize = 3;
 
@@ -102,7 +101,7 @@ impl MainView {
                 )
             })
             .on_activate(
-                cx.listener(|this, _, window, cx| this.show_music_page(Page::Settings, window, cx)),
+                cx.listener(|this, _, window, cx| this.show_connections_settings(window, cx)),
             );
         div().flex_none().child(card)
     }

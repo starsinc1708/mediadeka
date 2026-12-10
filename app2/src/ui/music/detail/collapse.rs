@@ -8,6 +8,7 @@ use crate::{
         MainView,
         components::{
             Activate,
+            content_state::ContentPresentation,
             music::control,
             scrollbar::{ScrollSurface, scroll_offset},
         },
@@ -22,15 +23,11 @@ use crate::{
 
 use super::super::{PlaybackAction, detail_style};
 use super::{
-    artist_artwork, artist_banner,
+    ReleaseFacts, artist_artwork, artist_banner,
     hero_motion::{HERO_ARTWORK_SPAN, cover_span, shared_artwork},
     playlist_key,
     sticky_hero::{CollapsingMediaHero, HeroHeader, blend_hero_artwork, scroll_to_hero_top},
 };
-
-pub(super) fn artist_sources_fit(hero: CollapsingMediaHero) -> bool {
-    hero.expanded_height() >= px(212.)
-}
 
 impl MainView {
     pub(in crate::ui) fn object_hero_scroll(
@@ -102,7 +99,7 @@ impl MainView {
             &page.title
         };
         let standalone_release = kind == ObjectKind::Album && !self.has_selected_release();
-        let kind_label = if standalone_release {
+        let kind_label = if kind == ObjectKind::Album {
             detail.release_kind_label()
         } else {
             self.displayed_kind_label(kind, Some(page))
@@ -125,17 +122,16 @@ impl MainView {
                     .child(label)
                     .into_any_element()
             });
+        let release_facts = (kind == ObjectKind::Album).then(|| ReleaseFacts::from_detail(detail));
         let subtitle = div()
             .flex()
             .items_center()
             .min_w_0()
             .gap(px(6.))
-            .when_some(byline, |row, links| {
-                row.child(links).child(div().child("·"))
-            })
+            .children(release_facts.as_ref().map(|facts| facts.source()))
             .child(audience.unwrap_or_else(|| {
                 let label = div().flex_none().child(kind_label);
-                if standalone_release {
+                if kind == ObjectKind::Album {
                     label
                         .id("music-object-release-kind")
                         .accessibility_id("music-object-release-kind")
@@ -146,6 +142,23 @@ impl MainView {
                     label.into_any_element()
                 }
             }))
+            .when(matches!(kind, ObjectKind::Album | ObjectKind::Artist), |row| {
+                let state = detail.content_presentation(self.music_request_pending());
+                let indicator = (state == ContentPresentation::Refreshing)
+                    .then(|| state.render_status(
+                        "music-object-loading",
+                        crate::tr!("catalog.refreshing"),
+                        None,
+                        cx,
+                    ))
+                    .flatten()
+                    .map(|indicator| indicator.size(px(16.)));
+                row.child(div().size(px(16.)).flex_none().children(indicator))
+            })
+            .when_some(byline, |row, links| {
+                row.child(div().child("·"))
+                    .child(div().min_w_0().overflow_hidden().child(links))
+            })
             .into_any_element();
         let playable = page.tracks.iter().any(|track| can_resolve(&key, track));
         let status = (self.player_snapshot.key.as_ref() == Some(&key))
@@ -182,7 +195,7 @@ impl MainView {
             (image.map(str::to_owned), panorama.map(str::to_owned)),
             !self.reduced_motion && !high_contrast,
             move |(image, panorama), previous| {
-                if artist && (image.is_some() || panorama.is_some()) {
+                if artist {
                     div()
                         .size_full()
                         .flex()
@@ -296,25 +309,9 @@ impl MainView {
             secondary,
         ));
         let ink = detail_style::Ink::new(true, high_contrast);
-        let facts = page
-            .year
-            .or_else(|| detail.release_year())
-            .map(|year| year.to_string())
-            .into_iter()
-            .chain(
-                (!page.tracks.is_empty())
-                    .then(|| crate::ui::labels::track_count(page.tracks.len())),
-            )
-            .chain(
-                page.tracks
-                    .iter()
-                    .map(|track| track.duration.map(u64::from))
-                    .sum::<Option<u64>>()
-                    .filter(|total| *total > 0)
-                    .map(detail_style::duration_label),
-            )
-            .collect::<Vec<_>>()
-            .join(" · ");
+        let facts = release_facts
+            .filter(|_| hero.release_has_room_for_links())
+            .and_then(|facts| facts.metadata(ink, compact));
         let station = crate::ui::station::yandex_radio_target(
             &page.reference,
             data.profile.as_deref(),
@@ -325,7 +322,7 @@ impl MainView {
             .then(|| self.music_link_actions(detail, title, cx))
             .flatten();
         let hero = if standalone_release {
-            let facts_height = if facts.is_empty() { 0. } else { 23. };
+            let facts_height = if facts.is_some() { 23. } else { 0. };
             let station_height = if station.is_some() { 32. } else { 0. };
             let links_height = if release_links.is_none() {
                 0.
@@ -345,14 +342,7 @@ impl MainView {
             .flex()
             .flex_col()
             .gap(px(6.))
-            .when(!facts.is_empty(), |extras| {
-                extras.child(
-                    div()
-                        .text_size(px(13.))
-                        .text_color(ink.secondary)
-                        .child(facts),
-                )
-            })
+            .children(facts)
             .children(station.map(|target| {
                 Button::new("music-object-station", crate::tr!("catalog.yandex-station"))
                     .size(Size::Xs)
@@ -365,9 +355,6 @@ impl MainView {
             .when(
                 !standalone_release && !self.has_selected_release(),
                 |extras| match profile {
-                    Some(profile) if artist_sources_fit(hero) => {
-                        extras.child(self.artist_sources(profile, detail, cx))
-                    }
                     Some(_) => extras,
                     None => extras.children(self.music_link_actions(detail, title, cx)),
                 },

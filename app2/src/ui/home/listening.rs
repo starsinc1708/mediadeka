@@ -95,7 +95,7 @@ impl MainView {
                 seen.push(identity);
                 true
             })
-            .take(layout.quick_columns)
+            .take(layout.quick_columns + usize::from(spotlight.is_none()))
             .enumerate()
             .peekable();
         if spotlight.is_none() {
@@ -103,6 +103,7 @@ impl MainView {
                 .next()
                 .map(|(index, row)| self.recent_track_tile(index, row, layout, true, cx));
         }
+        let recent = recent.collect::<Vec<_>>();
         let mut collections = self
             .history
             .collections
@@ -113,16 +114,20 @@ impl MainView {
                         .iter()
                         .any(|displayed| displayed.key == record.key)
             })
-            .take(layout.quick_columns)
+            .take(layout.quick_columns.saturating_sub(recent.len()))
             .enumerate()
             .peekable();
-        if recent.peek().is_some() || collections.peek().is_some() {
+        if !recent.is_empty() || collections.peek().is_some() {
             sections.push(
                 section("home-recent", crate::tr!("home.recent"))
-                    .child(section_title(crate::tr!("home.recent")))
+                    .child(
+                        div().w_full().flex().flex_wrap().justify_between().items_center()
+                            .child(section_title(crate::tr!("home.recent")))
+                            .child(self.home_history_action(layout, cx)),
+                    )
                     .child(
                         tiles()
-                            .children(recent.map(|(index, row)| {
+                            .children(recent.into_iter().map(|(index, row)| {
                                 self.recent_track_tile(index, row, layout, false, cx)
                             }))
                             .children(collections.map(|(index, record)| {
@@ -153,6 +158,21 @@ impl MainView {
             continuation,
             sections,
         }
+    }
+
+    fn home_history_action(&self, layout: Layout, cx: &Context<Self>) -> Stateful<Div> {
+        use crate::ui::design_system::controls::{ControlState, ControlVariant};
+        let label = crate::tr!("home.open-history");
+        let action = button("home-open-history", label, 39)
+            .h(px(tokens::size::SM))
+            .px(px(tokens::space::SM))
+            .text_size(px(tokens::text::CAPTION))
+            .child(label);
+        ControlVariant::TextAction
+            .paint(action, layout.glass, ControlState::default())
+            .on_activate(cx.listener(|view, _, window, cx| {
+                view.show_music_page(super::Page::History, window, cx)
+            }))
     }
 
     pub(super) fn home_pins(
@@ -277,8 +297,11 @@ impl MainView {
         let progress = format!("{}%", (fraction * 100.).floor() as u32);
         let position = time_label(record.progress.position_ms as f64 / 1000.);
         let key = record.key.clone();
+        let pending = self.home.resume.as_ref().is_some_and(|(requested, _)| requested == &key);
         let mut content = collection_tile(record, layout);
-        let detail = if featured {
+        let detail = if pending {
+            crate::tr!("home.restoring-position").to_owned()
+        } else if featured {
             let track = record.progress.index + 1;
             match &key {
                 CollectionKey::LocalAlbum { artist, .. } if !artist.is_empty() => {
@@ -365,7 +388,7 @@ impl MainView {
                 crate::tr!("home.resume"),
                 crate::tr!("action.continue"),
                 Some(meter),
-                self.home.resume.is_some(),
+                pending,
             )
         } else {
             tile(id, label, layout, content).relative().child(meter)
@@ -373,7 +396,7 @@ impl MainView {
         control
             .relative()
             .children(visibility)
-            .when(self.home.resume.is_some(), |control| {
+            .when(pending, |control| {
                 control
                     .aria_description(crate::tr!("home.restoring-position"))
                     .cursor_default()
@@ -409,14 +432,18 @@ impl MainView {
             return;
         }
         let playing_before = self.player_snapshot.clone();
-        self.home.resume = Some(cx.spawn(async move |view, cx| {
+        let scope = self.home.space.clone();
+        let target = key.clone();
+        let job = cx.spawn(async move |view, cx| {
             let result = crate::runtime::database()
                 .spawn(move || Store::open_default()?.collection_listening(key))
                 .await;
             let _ = view.update(cx, |view, cx| {
                 view.home.resume = None;
                 cx.notify();
-                if view.player_snapshot != playing_before {
+                if view.player_snapshot != playing_before || view.home.space != scope
+                    || view.music_page() != super::Page::Home
+                {
                     return;
                 }
                 match result {
@@ -453,17 +480,15 @@ impl MainView {
                             });
                         });
                     }
-                    result => {
-                        let detail = result
-                            .err()
-                            .map_or_else(String::new, |error| format!(" {error}"));
+                    _ => {
                         view.player.update(cx, |bar, cx| {
-                            bar.show_notice(crate::trf!("home.resume-failed", detail = detail), cx)
+                            bar.show_notice(crate::tr!("home.resume-not-available").to_owned(), cx)
                         });
                     }
                 }
             });
-        }));
+        });
+        self.home.resume = Some((target, job));
         cx.notify();
     }
 }

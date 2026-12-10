@@ -51,7 +51,9 @@ impl MainView {
             && !fallback.is_empty();
         let controls = self.glass_controls(cx);
         let ink = Ink::new(true, self.fluid_high_contrast(cx));
-        let needs_sign_in = detail.error.as_ref().filter(|error| error.needs_sign_in);
+        let needs_sign_in = detail.error.as_ref().filter(|error| {
+            error.needs_sign_in && detail.target.object.kind != ObjectKind::Album
+        });
         if detail.links.is_empty() && !can_search && needs_sign_in.is_none() {
             return None;
         }

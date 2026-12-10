@@ -29,14 +29,6 @@ pub(super) struct HeroArtwork<'a> {
 }
 
 impl Hero {
-    pub(super) fn portrait_height(size: HeroSize, compact: bool) -> f32 {
-        if compact {
-            (size.cover + 36.).max(122.)
-        } else {
-            (size.cover + 32.).clamp(256., 368.)
-        }
-    }
-
     pub(super) fn new(
         kind: ObjectKind,
         content_width: f32,
@@ -140,34 +132,29 @@ impl Hero {
             .gap(px(size.gap))
             .py(px(size.vertical_inset));
         if self.artist {
-            let body = body.max_w(px(760.));
-            if image.is_none() && banner.is_none() {
-                // The page atmosphere remains when no portrait is available.
-                return row
-                    .min_h(px(if self.compact { 110. } else { 200. }))
-                    .child(body);
-            }
-            let portrait_width = if self.compact {
-                (width * 0.40).min(286.)
-            } else {
-                (width * 0.55).min(760.)
-            };
-            let portrait_height = Self::portrait_height(size, self.compact);
+            let edge = (width * 0.30).min(size.cover);
             let portrait = ArtistPortrait {
                 portrait: image.map(gpui::SharedString::from),
                 panorama: banner.map(gpui::SharedString::from),
                 fallback,
-                width: portrait_width,
-                height: portrait_height,
+                width: edge,
+                height: edge,
                 compact: self.compact,
                 high_contrast,
                 decorative: false,
                 decode_edge: None,
             };
             let portrait = shared_artwork(
-                div().flex_none().layer_scale(scale).child(portrait),
+                div()
+                    .size(px(edge))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .layer_scale(scale)
+                    .child(portrait),
                 HERO_ARTWORK_SPAN,
-                motion,
+                motion.filter(|_| image.is_some() || banner.is_some()),
             );
             return row.child(
                 div()
@@ -176,8 +163,8 @@ impl Hero {
                     .flex()
                     .items_center()
                     .gap(px(size.gap))
-                    .child(body)
-                    .when(portrait_width > 0., |row| row.child(portrait)),
+                    .when(edge > 0., |row| row.child(portrait))
+                    .child(body.max_w(px(760.))),
             );
         }
         let artwork = detail_style::cover(image, Some(fallback), size)

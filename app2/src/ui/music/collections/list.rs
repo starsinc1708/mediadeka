@@ -998,7 +998,7 @@ impl MainView {
                 )
             })
             .flatten();
-        let table_queue = tracks_table
+        let table_queue = (tracks_table && width >= 620.)
             .then(|| {
                 self.music_queue_button(
                     format!("library-queue-{index}"),
@@ -1019,7 +1019,7 @@ impl MainView {
             .min_w_0()
             .truncate()
             .text_size(px(fluid::text::TRACK_TITLE))
-            .text_color(row_style.title(current))
+            .text_color(if track.is_some() && !playable && !current { secondary() } else { row_style.title(current) })
             .font_weight(if current {
                 FontWeight::SEMIBOLD
             } else {
@@ -1097,6 +1097,14 @@ impl MainView {
                             .items_center()
                             .gap(px(5.))
                             .child(title_style.child(entry.title.clone()))
+                            .when(track.is_some() && !playable, |line| {
+                                line.child(div().id(("library-track-unavailable", index))
+                                    .flex_none()
+                                    .role(Role::Image)
+                                    .aria_label(crate::tr!("player.playback-unavailable"))
+                                    .tooltip(guise::tooltip(crate::tr!("player.playback-unavailable")))
+                                    .child(Icon::new(IconName::VolumeX).pixel_size(px(13.)).color(secondary())))
+                            })
                             .when(downloaded, |text| {
                                 text.child(
                                     div()
@@ -1119,13 +1127,17 @@ impl MainView {
                         text.child(if let Some((key, track)) = track {
                             body.flex()
                                 .when(tracks_table, |body| {
-                                    body.flex_col().gap_0().line_height(px(14.))
+                                    if width < 620. {
+                                        body.gap(px(6.)).line_height(px(14.))
+                                    } else {
+                                        body.flex_col().gap_0().line_height(px(14.))
+                                    }
                                 })
                                 .when(!tracks_table, |body| body.gap(px(7.)))
                                 .min_w_0()
-                                .when(cols.artist.is_none() && !tracks_table, |body| {
+                                .when(cols.artist.is_none(), |body| {
                                     body.child(entity_link::artist_names(
-                                        div(),
+                                        div().min_w_0().truncate(),
                                         &format!("library-track-artist-{index}"),
                                         key,
                                         track,
@@ -1136,16 +1148,7 @@ impl MainView {
                                 .when(cols.album.is_none() && !album.is_empty(), |body| {
                                     body.child(album_link(div().truncate().min_w_0(), key, track))
                                 })
-                                .when(cols.artist.is_none() && tracks_table, |body| {
-                                    body.child(entity_link::artist_names(
-                                        div().truncate(),
-                                        &format!("library-track-artist-{index}"),
-                                        key,
-                                        track,
-                                        order,
-                                        cx,
-                                    ))
-                                })
+
                         } else {
                             body.child(inline_attribution)
                         })
@@ -1176,7 +1179,7 @@ impl MainView {
                     )
             })
             .children(cols.source.map(|width| {
-                let marks = if tracks_table {
+                let marks = if tracks_table && !liked_scopes.is_empty() {
                     super::tracks::liked_marks(&liked_scopes, index)
                 } else {
                     source_marks(row)
@@ -1263,7 +1266,7 @@ impl MainView {
                 .flex()
                 .items_center()
                 .w(px(if tracks_table {
-                    super::tracks::TRACK_ACTION_WIDTH
+                    super::tracks::track_action_width(table.width)
                 } else {
                     LIKE_WIDTH
                 }))
@@ -1501,7 +1504,7 @@ pub(super) fn columns(table: Table, tracks: bool) -> Div {
     let cols = table.columns;
     let inset = ROW_INSET + BUTTON_BORDER;
     let action_width = if tracks {
-        super::tracks::TRACK_ACTION_WIDTH
+        super::tracks::track_action_width(table.width)
     } else {
         0.
     };

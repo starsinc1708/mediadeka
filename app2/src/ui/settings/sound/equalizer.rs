@@ -415,9 +415,10 @@ impl MainView {
                     .child(
                         div()
                             .flex()
+                            .flex_wrap()
                             .gap(px(space::SM))
-                            .child(div().w(px(280.)).child(editor.name.clone()))
-                            .child(div().w(px(140.)).child(editor.preamp.clone())),
+                            .child(div().w_full().max_w(px(280.)).child(editor.name.clone()))
+                            .child(div().w_full().max_w(px(140.)).child(editor.preamp.clone())),
                     )
                     .children(editor.bands.iter().take(editor.active).enumerate().map(
                         |(index, fields)| {

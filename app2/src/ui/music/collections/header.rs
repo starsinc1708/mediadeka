@@ -13,7 +13,7 @@ use crate::ui::{
         overlay, paint_section_tab, section_tab,
     },
     design_system::controls::{ControlState, ControlVariant},
-    fluid_glass::tokens::text,
+    fluid_glass::tokens::{size, space, text},
     labels::{counted, track_count},
     music::{heading, search_box, status},
     theme::{secondary, surface_border},
@@ -48,6 +48,8 @@ impl MainView {
         let tracks = tab == LibraryTab::Tracks;
         let collection = tab.collection_kind();
         let list = self.shows_library_rows();
+        let track_table = self.is_tracks_table();
+        let selected = track_table && library.selection_len() > 0;
         let filter_controls = collection.is_some() || library.shows_filter_controls();
         let show_filter_row = library.filters_open
             || !library.location.query.is_empty()
@@ -91,12 +93,11 @@ impl MainView {
         } else {
             text::PAGE_TITLE_COMPACT
         };
-        let title_element = heading(heading_id, title).text_size(px(title_size));
-        let title_element = if width >= 700. {
-            title_element
-        } else {
-            title_element.aria_label(format!("{title} · {count_label}"))
-        };
+        let title_element = heading(heading_id, title)
+            .text_size(px(title_size))
+            .min_w_0()
+            .truncate()
+            .tooltip(guise::tooltip(title));
         div()
             .flex()
             .flex_col()
@@ -104,90 +105,30 @@ impl MainView {
             .pt(px(if group_hero_height.is_some() {
                 0.
             } else if wide {
-                28.
+                space::LG
             } else {
-                7.
+                space::SM
             }))
-            .gap(px(if wide { 8. } else { 7. }))
+            .gap(px(space::SM))
             .when_some(group_hero_height, |header, height| {
-                // Keep the virtual first item's height stable as the visible
-                // hero shortens above the scrolling layer.
                 header.child(div().h(height).flex_none())
             })
             .when(local_group.is_none(), |header| {
                 header.child(
                     div()
-                        .relative()
                         .flex()
                         .items_center()
-                        .when(tab == LibraryTab::Playlists, |row| row.flex_wrap())
-                        .when(self.is_tracks_table() && width < 625., |row| {
-                            row.flex_col().items_start()
+                        .min_w_0()
+                        .gap(px(space::MD))
+                        .child(title_element)
+                        .child(status("library-counts", count_label)
+                            .text_size(px(text::CAPTION))
+                            .flex_none())
+                        .child(div().flex_1().min_w_0())
+                        .when(track_table && count > 0, |row| {
+                            row.child(self.track_library_play_actions(cx))
                         })
-                        .gap(px(12.))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_1()
-                                .min_w_0()
-                                .h(px(title_size * 1.25))
-                                .flex_wrap()
-                                .items_center()
-                                .gap(px(12.))
-                                .when(
-                                    self.is_tracks_table() && library.selection_len() > 0,
-                                    |group| group.child(self.selection_actions(cx)),
-                                )
-                                .when(
-                                    !(self.is_tracks_table() && library.selection_len() > 0),
-                                    |group| {
-                                        group
-                                            .child(title_element)
-                                            .when(width >= 700., |group| {
-                                                group.child(
-                                                    status("library-counts", count_label)
-                                                        .text_size(px(text::CAPTION)),
-                                                )
-                                            })
-                                            .when(self.is_tracks_table() && count > 0, |group| {
-                                                group.child(self.track_library_play_actions(cx))
-                                            })
-                                    },
-                                ),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_none()
-                                .items_center()
-                                .gap(px(8.))
-                                .when(tab == LibraryTab::Playlists, |actions| {
-                                    actions
-                                        .child(self.local_playlist_toolbar(cx))
-                                        .child(self.smart_playlist_commands(cx))
-                                })
-                                .when(
-                                    self.is_tracks_table()
-                                        && (library.selection_len() == 0 || width >= 900.),
-                                    |actions| {
-                                        actions.child(self.track_table_controls(width, window, cx))
-                                    },
-                                )
-                                .when(filter_controls && !self.is_tracks_table(), |actions| {
-                                    if let Some(kind) = collection {
-                                        actions.child(self.collection_menu(kind, !wide, window, cx))
-                                    } else {
-                                        actions.child(self.library_filters_trigger(!wide, cx))
-                                    }
-                                }),
-                        )
-                        .child(refresh_slot(refreshing, &library.sync, cx))
-                        .when(
-                            self.is_tracks_table()
-                                && library.selection_len() > 0
-                                && library.selection_playlists_open,
-                            |row| row.child(self.selection_playlist_overlay(cx)),
-                        ),
+                        .child(refresh_slot(refreshing, &library.sync, cx)),
                 )
             })
             .when(show_tabs && local_group.is_none(), |header| {
@@ -245,6 +186,46 @@ impl MainView {
                                     },
                                 )),
                         ),
+                )
+            })
+            .when(track_table, |header| {
+                header.child(
+                    div()
+                        .relative()
+                        .w_full()
+                        .h(px(size::LG))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .child(if selected {
+                            self.selection_actions(width < 620., cx).into_any_element()
+                        } else {
+                            self.track_table_controls(width, window, cx).into_any_element()
+                        })
+                        .when(selected && library.selection_playlists_open, |bar| {
+                            bar.child(deferred(
+                                self.selection_playlist_overlay(cx)
+                                    .max_h(px(128.))
+                                    .overflow_y_scroll()
+                                    .occlude(),
+                            ).priority(1))
+                        }),
+                )
+            })
+            .when(!track_table && local_group.is_none() && (tab == LibraryTab::Playlists || filter_controls), |header| {
+                header.child(
+                    div().w_full().flex().flex_wrap().items_center().gap(px(space::SM))
+                        .when(tab == LibraryTab::Playlists, |row| {
+                            row.child(self.local_playlist_toolbar(cx))
+                                .child(self.smart_playlist_commands(cx))
+                        })
+                        .when(filter_controls, |row| {
+                            if let Some(kind) = collection {
+                                row.child(self.collection_menu(kind, !wide, window, cx))
+                            } else {
+                                row.child(self.library_filters_trigger(!wide, cx))
+                            }
+                        }),
                 )
             })
             .when(
@@ -345,7 +326,7 @@ impl MainView {
             div()
                 .relative()
                 .w_full()
-                .child(self.selection_actions(cx))
+                .child(self.selection_actions(width < 620., cx))
                 .when(library.selection_playlists_open, |actions| {
                     actions.child(
                         deferred(
@@ -641,64 +622,54 @@ impl MainView {
         )
     }
 
-    fn selection_actions(&self, cx: &Context<Self>) -> Div {
+    fn selection_actions(&self, compact: bool, cx: &Context<Self>) -> Div {
         let count = self.music.collections.selection_len();
         let label = crate::trf!("library.selection-count", count = count);
+        let action = |id, label: &'static str, order, glyph| {
+            let item = button(id, label, order)
+                .h(px(size::SM))
+                .flex_none()
+                .justify_center()
+                .tooltip(guise::tooltip(label))
+                .text_size(px(text::CAPTION));
+            ControlVariant::TextAction.paint(
+                if compact {
+                    item.w(px(size::SM))
+                        .child(Icon::new(glyph).pixel_size(px(space::LG)))
+                } else {
+                    item.px(px(space::SM)).child(label)
+                },
+                self.glass_controls(cx),
+                ControlState::default(),
+            )
+        };
         div()
+            .w_full()
+            .min_w_0()
             .flex()
-            .flex_none()
-            .flex_wrap()
             .items_center()
-            .gap(px(6.))
+            .gap(px(space::XS))
             .child(
                 status("library-selection-count", label)
+                    .min_w_0()
+                    .flex_1()
+                    .truncate()
                     .text_size(px(text::CAPTION))
                     .a11y_synthetic_children(|builder| {
                         builder.parent_node().set_live(Live::Polite);
                     }),
             )
-            .child(
-                Button::new(
-                    "library-selection-queue",
-                    crate::tr!("library.selection-queue"),
-                )
-                .variant(Variant::Default)
-                .size(Size::Xs)
-                .tab_order(41)
-                .on_click(cx.listener(|view, _, _, cx| view.selection_add_to_queue(cx))),
-            )
-            .child(
-                Button::new(
-                    "library-selection-playlist",
-                    crate::tr!("library.selection-playlist"),
-                )
-                .variant(Variant::Default)
-                .size(Size::Xs)
-                .tab_order(42)
-                .on_click(cx.listener(|view, _, _, cx| {
-                    view.selection_playlists_toggle(cx);
-                })),
-            )
-            .child(
-                Button::new(
-                    "library-selection-favorite",
-                    crate::tr!("library.selection-favorite"),
-                )
-                .variant(Variant::Default)
-                .size(Size::Xs)
-                .tab_order(43)
-                .on_click(cx.listener(|view, _, _, cx| view.selection_save_favorites(cx))),
-            )
-            .child(
-                Button::new(
-                    "library-selection-clear",
-                    crate::tr!("library.selection-clear"),
-                )
-                .variant(Variant::Subtle)
-                .size(Size::Xs)
-                .tab_order(44)
-                .on_click(cx.listener(|view, _, _, cx| view.selection_clear(cx))),
-            )
+            .child(action("library-selection-queue", crate::tr!("library.selection-queue"), 41, IconName::ListMusic)
+                .on_activate(cx.listener(|view, _, _, cx| view.selection_add_to_queue(cx))))
+            .child(action("library-selection-playlist", crate::tr!("library.selection-playlist"), 42, IconName::Plus)
+                .on_activate(cx.listener(|view, _, _, cx| view.selection_playlists_toggle(cx))))
+            .child(action("library-selection-favorite", crate::tr!("library.selection-favorite"), 43, IconName::Heart)
+                .on_activate(cx.listener(|view, _, _, cx| view.selection_save_favorites(cx))))
+            .child(action("library-selection-clear", crate::tr!("library.selection-clear"), 44, IconName::X)
+                .on_activate(cx.listener(|view, _, _, cx| {
+                    view.music.collections.selection_clear();
+                    cx.notify();
+                })))
     }
 
     fn selection_playlist_overlay(&self, cx: &Context<Self>) -> Stateful<Div> {

@@ -1,7 +1,7 @@
 mod equalizer;
 
 use gpui::{Context, Div, Role, Stateful, Task, Toggled, div, prelude::*, px};
-use guise::{Size, Switch};
+use guise::{Size, Switch, theme};
 
 use crate::{
     playback::{
@@ -24,6 +24,7 @@ use crate::{
 };
 
 use equalizer::EqEditor;
+use super::presentation::{self, Tone as StateTone};
 
 pub(in crate::ui) struct SoundSettings {
     preferences: Option<SoundPreferences>,
@@ -167,18 +168,40 @@ impl MainView {
             .flex_col()
             .gap(px(space::MD))
             .when_some(settings.preferences.as_ref(), |section, preferences| {
+                let output = self.player_snapshot.equalizer_output.as_ref();
                 section
-                    .child(self.transition_settings(preferences, enabled, glass, cx))
-                    .child(self.normalization_setting(preferences, enabled, glass, cx))
-                    .child(self.output_mode_setting(preferences, enabled, glass, cx))
-                    .child(self.source_priority_setting(
-                        preferences.source_priority,
-                        enabled,
-                        glass,
+                    .child(presentation::intro(
+                        crate::tr!("settings.sound.output-heading"),
+                        crate::tr!("settings.sound.output-description"),
                         cx,
                     ))
-                    .child(self.uncensored_setting(preferences, enabled, glass, cx))
-                    .child(self.equalizer_settings(preferences, enabled, interactive, glass, cx))
+                    .child(presentation::state(
+                        "sound-active-device",
+                        output.map_or_else(
+                            || crate::tr!("settings.sound.output-unconfirmed").to_owned(),
+                            |output| crate::trf!("settings.sound.output-device", name = output.label),
+                        ),
+                        if output.is_some() { StateTone::Good } else { StateTone::Neutral },
+                        cx,
+                    ))
+                    .child(self.output_mode_setting(preferences, enabled, glass, cx))
+                    .child(
+                        div().w_full().flex().flex_col().gap(px(space::MD))
+                            .border_t_1().border_color(theme(cx).border()).pt(px(space::LG))
+                            .child(presentation::intro(
+                                crate::tr!("settings.sound.playback-heading"),
+                                crate::tr!("settings.sound.playback-description"),
+                                cx,
+                            ))
+                            .child(self.source_priority_setting(preferences.source_priority, enabled, glass, cx))
+                            .child(self.transition_settings(preferences, enabled, glass, cx))
+                            .child(self.normalization_setting(preferences, enabled, glass, cx))
+                            .child(self.uncensored_setting(preferences, enabled, glass, cx)),
+                    )
+                    .child(
+                        div().w_full().border_t_1().border_color(theme(cx).border()).pt(px(space::LG))
+                            .child(self.equalizer_settings(preferences, enabled, interactive, glass, cx)),
+                    )
             })
             .when(
                 settings.preferences.is_none() && settings.task.is_some(),
@@ -235,8 +258,13 @@ impl MainView {
                         }),
                     )
             })
-            .when_some(settings.error.as_deref(), |section, error| {
-                section.child(status("sound-settings-error", error.to_owned()))
+            .when(settings.error.is_some(), |section| {
+                let text = if settings.preferences.is_none() {
+                    crate::tr!("settings.sound.load-failed")
+                } else {
+                    crate::tr!("settings.sound.save-failed")
+                };
+                section.child(presentation::state("sound-settings-error", text, StateTone::Error, cx))
             })
     }
 
@@ -299,7 +327,7 @@ impl MainView {
                                 glass,
                                 format!("sound-source-priority-{id}"),
                                 label,
-                                1_081 + index as isize,
+                                1_104 + index as isize,
                                 Some(selected == priority),
                                 enabled,
                             )
@@ -382,7 +410,7 @@ impl MainView {
                                     glass,
                                     format!("sound-output-mode-{id}"),
                                     label,
-                                    1_120 + index as isize,
+                                    1_101 + index as isize,
                                     Some(selected == mode),
                                     enabled,
                                 )

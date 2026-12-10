@@ -130,9 +130,8 @@ impl Material {
         self.kind.parameters()
     }
 
-    /// The ring that follows keyboard focus: the atmosphere accent, lifted.
     pub(in crate::ui) fn focus(self) -> Hsla {
-        shift(self.accent, 0.16)
+        rgb(if self.high_contrast { glass::contrast::PRIMARY } else { glass::control::FOCUS }).into()
     }
 
     pub(in crate::ui) fn active_ink(self) -> Hsla {

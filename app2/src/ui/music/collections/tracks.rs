@@ -34,7 +34,12 @@ use crate::{
 
 use super::list::{BUTTON_BORDER, COLUMN_HEADER_HEIGHT, ROW_INSET, Table};
 
-pub(super) const TRACK_ACTION_WIDTH: f32 = 105.;
+const WIDE_ACTION_WIDTH: f32 = 105.;
+const COMPACT_ACTION_WIDTH: f32 = 72.;
+
+pub(super) fn track_action_width(width: f32) -> f32 {
+    if width < 620. { COMPACT_ACTION_WIDTH } else { WIDE_ACTION_WIDTH }
+}
 
 const SORTS: [(LibrarySort, &str, &str); 4] = [
     (
@@ -129,14 +134,16 @@ impl MainView {
 
     pub(super) fn tracks_table_geometry(&self, width: f32) -> Table {
         let [album, artist, source, duration] = self.music.track_table.widths;
-        let cover = if self.tracks_compact() { 26. } else { 42. };
-        let available = (width - cover - TRACK_ACTION_WIDTH - 36.).max(0.);
-        let duration = duration.min((available * 0.18).max(40.));
-        let source = source.min((available * 0.22).max(32.));
+        let narrow = width < 620.;
+        let cover = if self.tracks_compact() || narrow { 26. } else { 42. };
+        let available = (width - cover - track_action_width(width) - 48.).max(0.);
+        let duration = if narrow { 42. } else { duration.min(68.) };
+        let source = if narrow { 34. } else { source.min(available * 0.18).max(36.) };
         let text_room = available - source - duration;
-        let artist = (text_room >= 230.).then_some(artist.min(text_room - 140.));
-        let album = (width >= 790. && text_room - artist.unwrap_or_default() - album >= 140.)
-            .then_some(album);
+        let artist = (text_room >= 236. && width >= 620.)
+            .then_some(artist.min(text_room - 144.));
+        let album = (width >= 790. && text_room - artist.unwrap_or_default() >= 264.)
+            .then_some(album.min(text_room - artist.unwrap_or_default() - 144.));
         Table {
             width,
             cover,
@@ -151,12 +158,11 @@ impl MainView {
     }
 
     pub(super) fn tracks_table_height(&self, width: f32) -> u16 {
-        let columns = self.tracks_table_geometry(width).columns;
-        if !self.tracks_compact() {
+        if width < 620. {
+            42
+        } else if !self.tracks_compact() {
             54
-        } else if columns.artist.is_none() && columns.album.is_none() {
-            52
-        } else if columns.album.is_none() {
+        } else if self.tracks_table_geometry(width).columns.album.is_none() {
             43
         } else {
             36
@@ -177,7 +183,7 @@ impl MainView {
             .items_center()
             .gap(px(8.))
             .pl(px(ROW_INSET + BUTTON_BORDER))
-            .pr(px(ROW_INSET + TRACK_ACTION_WIDTH))
+            .pr(px(ROW_INSET + track_action_width(width)))
             .border_b_1()
             .border_color(surface_border())
             .text_size(px(tokens::text::CAPTION))
@@ -271,7 +277,7 @@ impl MainView {
         let material = self.glass_controls(cx);
         let query_active = !self.music.filter.read(cx).is_empty();
         let track_search = if self.music.collections.filters_open {
-            let width = (width * 0.22).clamp(125., 240.);
+            let width = (width * 0.30).clamp(102., 240.);
             let field = div()
                 .id("tracks-local-search")
                 .w(px(width))
@@ -344,12 +350,15 @@ impl MainView {
             .role(Role::Toolbar)
             .aria_label(crate::tr!("library.track-search-and-filters"))
             .flex()
+            .w_full()
+            .min_w_0()
             .items_center()
             .gap(px(6.))
             .child(track_search)
             .children(self.library_jump_control(29, cx))
             .child(self.track_source_filters(cx))
-            .child(self.track_sort_menu(width, window, cx))
+            .child(self.track_download_filter(cx))
+            .child(div().flex_none().child(self.track_sort_menu(width, window, cx)))
     }
 
     pub(super) fn move_track_column(
@@ -387,7 +396,9 @@ impl MainView {
             .role(Role::Group)
             .aria_label(crate::tr!("library.track-source-and-downloads"))
             .flex()
-            .flex_none()
+            .flex_1()
+            .min_w_0()
+            .overflow_x_scroll()
             .items_center()
             .gap(px(5.))
             .children(
@@ -406,6 +417,7 @@ impl MainView {
                             .paint(
                                 button(format!("liked-source-{key}"), label, 32 + index as isize)
                                     .size(px(26.))
+                                    .flex_none()
                                     .justify_center()
                                     .rounded(px(5.))
                                     .role(Role::CheckBox)
@@ -438,7 +450,6 @@ impl MainView {
                             }))
                     }),
             )
-            .child(self.track_download_filter(cx))
     }
 
     fn track_download_filter(&self, cx: &Context<Self>) -> gpui::Stateful<Div> {
@@ -479,7 +490,7 @@ impl MainView {
             .duration;
         Some((
             gpui::point(
-                row.right() - px(ROW_INSET + TRACK_ACTION_WIDTH + duration + 3.),
+                row.right() - px(ROW_INSET + track_action_width(width) + duration + 3.),
                 row.top() - px(COLUMN_HEADER_HEIGHT / 2.),
             ),
             duration,

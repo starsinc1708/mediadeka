@@ -42,7 +42,7 @@ impl MainView {
         let wave = visible
             .iter()
             .copied()
-            .find(|source| source.provider == ProviderId::YandexMusic);
+            .find(|source| source.provider == ProviderId::YandexMusic && source.profile.is_some());
         let recommendations =
             self.home_recommendation_controls(visible, active, home, refreshing, cx);
         let mut candidates =
@@ -71,6 +71,7 @@ impl MainView {
                         .filter(move |(_, _, object)| seen.insert(object.clone()))
                         .take(PER_SOURCE)
                 })
+                .take(layout.quick_columns.saturating_sub(usize::from(wave.is_some())))
                 .peekable();
         let status = self.home.mix.status(cx);
         if recommendations.is_none()
@@ -109,6 +110,7 @@ impl MainView {
                     view.open_panel(PanelTab::Queue, false, window, cx);
                 }))
         });
+        let has_collections = wave.is_some() || candidates.peek().is_some();
         let cards =
             candidates
                 .enumerate()
@@ -206,30 +208,40 @@ impl MainView {
         let group = group
             .relative()
             .child(self.track_home_section_origin(self.home.for_you_origin.clone()));
-        Some(
+        let hero = div()
+            .id("home-for-you-hero")
+            .w_full()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(px(space::SM))
+            .rounded(px(8.))
+            .p(px(if layout.short { space::SM } else { space::MD }))
+            .child(
+                div()
+                    .flex()
+                    .w_full()
+                    .gap(px(space::SM))
+                    .flex_wrap()
+                    .items_center()
+                    .child(div().flex_1().min_w_0().child(title))
+                    .children(
+                        preview
+                            .filter(|_| !layout.short && layout.content_width >= 600.)
+                            .map(|title| queue_preview(title).max_w(relative(0.42)).text_color(detail)),
+                    )
+                    .when(queue_count > 0 || open, |row| row.child(queue_control)),
+            )
+            .children(recommendations)
+            .children(status);
+        Some(group.child(layout.glass.paint(hero, Tone::Quiet)).when(has_collections, |group| {
             group
-                .child(
-                    div()
-                        .flex()
-                        .w_full()
-                        .gap(px(12.))
-                        .items_center()
-                        .child(div().flex_1().min_w_0().child(title))
-                        .children(preview.map(|title| {
-                            queue_preview(title).max_w(relative(0.42)).text_color(rgb(
-                                if material.contrast() {
-                                    contrast::SECONDARY
-                                } else {
-                                    SECONDARY
-                                },
-                            ))
-                        }))
-                        .when(queue_count > 0 || open, |row| row.child(queue_control)),
-                )
-                .children(recommendations)
-                .children(status)
-                .child(tiles().children(wave).children(cards)),
-        )
+                .child(super::fluid::section_heading(
+                    "home-for-you-collections-title",
+                    crate::tr!("home.discovery-services"),
+                ))
+                .child(tiles().children(wave).children(cards))
+        }))
     }
 }
 

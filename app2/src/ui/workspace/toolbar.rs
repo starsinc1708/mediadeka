@@ -78,18 +78,20 @@ impl MainView {
                     .child(search)
                     .children(self.palette_results(window, material, cx)),
             )
-            .child(
-                div()
-                    .size(px(24.))
-                    .flex_none()
-                    .when(self.global_search_pending(), |slot| {
-                        slot.child(refresh_indicator(
-                            "workspace-search-progress",
-                            crate::tr!("search.loading"),
-                            cx,
-                        ))
-                    }),
-            )
+            .when(!compact || self.global_search_pending(), |toolbar| {
+                toolbar.child(
+                    div()
+                        .flex_none()
+                        .size(px(24.))
+                        .when(self.global_search_pending(), |slot| {
+                            slot.child(refresh_indicator(
+                                "workspace-search-progress",
+                                crate::tr!("search.loading"),
+                                cx,
+                            ))
+                        }),
+                )
+            })
             .child(
                 div()
                     .flex_1()

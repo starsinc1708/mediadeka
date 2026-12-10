@@ -8,7 +8,7 @@ use guise::{Icon, IconName};
 
 use crate::{
     music::{ObjectKind, ObjectRef},
-    providers::{Home, HomeItem, HomeSection, HomeSectionPage, ProviderId},
+    providers::{ErrorKind, Home, HomeItem, HomeSection, HomeSectionPage, ProviderId},
     state::{HomeContent, HomeView, Issue},
     ui::{
         assets::provider_mark,
@@ -70,6 +70,11 @@ impl MainView {
         layout: Layout,
         cx: &Context<Self>,
     ) -> impl IntoElement {
+        if feed.cold() {
+            return super::skeleton::loading(
+                layout, Some(source.provider), (!self.reduced_motion).then(|| self.presentation_time()),
+            ).into_any_element();
+        }
         let collection = feed.snapshot().map(|snapshot| &snapshot.home);
         let mut content = home_section(view, self.home_notice_rule(cx))
             .children(self.feed_notice(source, feed, cx));
@@ -79,7 +84,7 @@ impl MainView {
             content.child(self.feed(collection, source, ShelfSurface::Home, layout, cx))
         };
         content.when(
-            collection.is_some_and(|home| home.items.is_empty()),
+            feed.issue().is_none() && collection.is_some_and(|home| home.items.is_empty()),
             |body| {
                 body.child(crate::ui::components::content_state::empty_state(
                     "home-empty-tracks",
@@ -89,7 +94,7 @@ impl MainView {
                     cx,
                 ))
             },
-        )
+        ).into_any_element()
     }
 
     pub(super) fn combined_music_content(
@@ -104,14 +109,18 @@ impl MainView {
             feed.snapshot()
                 .is_some_and(|snapshot| !snapshot.home.items.is_empty())
         });
-        let busy = feeds.iter().any(|(_, feed)| feed.refreshing);
-        home_section(view, self.home_notice_rule(cx))
-            .children(
-                feeds
-                    .iter()
-                    .filter_map(|(source, feed)| self.feed_notice(*source, *feed, cx)),
-            )
-            .child(
+        let cold = feeds.iter().any(|(_, feed)| feed.cold());
+        let known_empty = !feeds.is_empty() && feeds.iter().all(|(_, feed)| {
+            feed.issue().is_none() && feed.snapshot().is_some_and(|s| s.home.items.is_empty())
+        });
+        let content = home_section(view, self.home_notice_rule(cx))
+            .children(self.home_feed_notices(&feeds, cx));
+        if cold && !has_content {
+            return content.child(super::skeleton::loading(
+                layout, None, (!self.reduced_motion).then(|| self.presentation_time()),
+            ));
+        }
+        content.child(
                 self.combined_feed(
                     feeds
                         .iter()
@@ -120,7 +129,7 @@ impl MainView {
                     cx,
                 ),
             )
-            .when(!has_content && !busy, |body| {
+            .when(known_empty && !has_content, |body| {
                 body.child(crate::ui::components::content_state::empty_state(
                     "home-empty-tracks",
                     crate::tr!("home.feeds-empty"),
@@ -162,58 +171,58 @@ impl MainView {
             ))
     }
 
-    fn feed_notice(
-        &self,
-        source: FeedContext<'_>,
-        feed: Feed<'_>,
-        cx: &Context<Self>,
-    ) -> Option<Div> {
-        let issue = feed.issue();
-        let rule = self.home_notice_rule(cx);
-        if !source.combined && feed.refreshing && issue.is_none() {
-            if feed.snapshot().is_some() {
-                return None;
-            }
-            return Some(notice(
-                "home-refreshing".into(),
-                crate::tr!("home.refreshing").into(),
-                rule,
+    pub(super) fn home_feed_notices(
+        &self, feeds: &[(FeedContext<'_>, Feed<'_>)], cx: &Context<Self>,
+    ) -> Vec<Div> {
+        let partial = feeds.iter().any(|(_, feed)| feed.snapshot().is_some())
+            && feeds.iter().any(|(_, feed)| feed.issue().is_some() && feed.snapshot().is_none());
+        let mut notices = Vec::new();
+        if partial && feeds.len() > 1 {
+            notices.push(notice(
+                "home-sources-partial".into(),
+                crate::tr!("home.discovery-partial").into(),
+                self.home_notice_rule(cx),
             ));
         }
-        let issue = issue?;
+        notices.extend(feeds.iter().enumerate().filter_map(|(index, (source, feed))|
+            self.feed_notice_with_id(*source, *feed, Some(index), cx)));
+        notices
+    }
+
+    fn feed_notice(&self, source: FeedContext<'_>, feed: Feed<'_>, cx: &Context<Self>) -> Option<Div> {
+        self.feed_notice_with_id(source, feed, None, cx)
+    }
+
+    fn feed_notice_with_id(
+        &self, source: FeedContext<'_>, feed: Feed<'_>, index: Option<usize>, cx: &Context<Self>,
+    ) -> Option<Div> {
+        let issue = feed.issue()?;
+        let friendly = friendly_issue(issue);
         let (id, detail) = match feed.content? {
             HomeContent::Partial { .. } => (
-                "home-partial-notice",
-                crate::trf!("home.partial-refresh", issue = issue),
+                "home-partial-notice", crate::trf!("home.partial-refresh", issue = friendly),
             ),
             HomeContent::Cached { .. } => (
-                "home-cache-notice",
-                crate::trf!("home.cached-refresh", issue = issue),
+                "home-cache-notice", crate::trf!("home.cached-refresh", issue = friendly),
             ),
-            _ => ("home-empty-notice", issue.to_string()),
+            _ => ("home-empty-notice", friendly.to_owned()),
         };
-        let (id, detail) = if source.combined {
-            (
-                format!("{id}-{}", source.provider.as_str()),
+        let is_combined = source.combined;
+        let (id, detail) = match index {
+            Some(index) if is_combined => (
+                format!("{id}-{}-{index}", source.provider.as_str()),
                 format!("{} · {detail}", source.provider.display_name()),
-            )
-        } else {
-            (id.to_owned(), detail)
+            ),
+            _ => (id.to_owned(), detail),
         };
         let retry = source.key();
         let reconnect = retry.profile.is_some()
             && matches!(issue, Issue::Provider(error) if error.needs_sign_in());
-        let label = if reconnect {
-            crate::tr!("home.reconnect")
-        } else {
-            crate::tr!("action.retry")
-        };
-        let retry_id = if source.combined {
-            format!("home-retry-{}", source.provider.as_str())
-        } else {
-            "home-retry".into()
-        };
-        Some(notice(id, detail, rule).when(!feed.refreshing, |row| {
+        let label = if reconnect { crate::tr!("home.reconnect") } else { crate::tr!("action.retry") };
+        let retry_id = index.filter(|_| is_combined).map_or_else(
+            || "home-retry".to_owned(), |i| format!("home-retry-{}-{i}", source.provider.as_str()),
+        );
+        Some(notice(id, detail, self.home_notice_rule(cx)).when(!feed.refreshing && (reconnect || feed.can_refresh()), |row| {
             row.child(
                 ControlVariant::TextAction
                     .text_button(
@@ -248,8 +257,20 @@ impl MainView {
 
 fn home_section(view: &HomeView, rule: Hsla) -> Div {
     section().when_some(view.switch_issue.as_ref(), |body, issue| {
-        body.child(notice("home-switch-notice".into(), issue.to_string(), rule))
+        body.child(notice("home-switch-notice".into(), friendly_issue(issue).into(), rule))
     })
+}
+
+fn friendly_issue(issue: &Issue) -> &'static str {
+    match issue {
+        Issue::Provider(error) if error.needs_sign_in() => crate::tr!("home.discovery-sign-in"),
+        Issue::Provider(error) => match &error.kind {
+            ErrorKind::Network => crate::tr!("home.discovery-offline"),
+            ErrorKind::RateLimited { .. } => crate::tr!("home.discovery-rate-limit"),
+            _ => crate::tr!("home.discovery-unavailable"),
+        },
+        Issue::Storage(_) => crate::tr!("home.discovery-storage-error"),
+    }
 }
 
 fn notice(id: String, detail: String, rule: Hsla) -> Div {
@@ -258,9 +279,9 @@ fn notice(id: String, detail: String, rule: Hsla) -> Div {
         .flex()
         .flex_wrap()
         .items_center()
-        .gap(px(9.))
-        .pl(px(11.))
-        .py(px(7.))
+        .gap(px(8.))
+        .pl(px(10.))
+        .py(px(4.))
         .border_l_1()
         .border_color(rule)
         .child(label(SharedString::from(id), detail).min_w_0().flex_1())
@@ -345,8 +366,8 @@ fn label(id: impl Into<SharedString>, text: impl Into<SharedString>) -> Stateful
     div()
         .id(id.clone())
         .accessibility_id(id)
-        .role(Role::Label)
-        .aria_value(text.clone())
+        .role(Role::Status)
+        .aria_label(text.clone())
         .text_size(px(13.))
         .line_height(px(19.))
         .text_color(secondary())
