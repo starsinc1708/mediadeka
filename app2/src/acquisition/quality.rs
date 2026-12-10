@@ -1,3 +1,5 @@
+pub(crate) mod selection;
+
 #[cfg(test)]
 mod tests;
 
@@ -26,6 +28,16 @@ pub(crate) enum ContentVersion {
     Clean,
     #[default]
     Unknown,
+}
+
+impl ContentVersion {
+    pub(crate) fn from_manifest(value: Option<&str>) -> Self {
+        match value {
+            Some("explicit") => Self::Explicit,
+            Some("clean") => Self::Clean,
+            _ => Self::Unknown,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -73,7 +85,8 @@ pub(crate) fn verify(
     if audio.sample_rate_hz != header.sample_rate_hz {
         return Err("Частота декодированного звука отличается от данных контейнера.".into());
     }
-    let lossless_encoding = matches!(extension, "flac" | "wav" | "aiff");
+    let lossless_encoding =
+        selection::Encoding::from_decode(&audio.codec) == selection::Encoding::Lossless;
     Ok(VerifiedAudio {
         extension,
         sha256,
