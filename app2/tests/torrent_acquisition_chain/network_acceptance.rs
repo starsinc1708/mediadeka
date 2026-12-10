@@ -14,7 +14,7 @@ use sha1::{Digest as _, Sha1};
 use sha2::Sha256;
 
 use crate::acquisition::{
-    TorrentSearchQuery, accept_search_hit, list_catalogs, release_picker,
+    TorrentSearchQuery, accept_search_hit, list_catalogs, load_catalog, release_picker,
     search_authorized_torrents,
     sources::{TestNetworkClient, remove_network_catalog, save_network_catalog},
 };
