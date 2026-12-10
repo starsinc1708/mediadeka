@@ -192,6 +192,11 @@ impl EqEditor {
         self.name.update(cx, |field, cx| {
             field.set_text(selected.as_deref().unwrap_or_default(), cx)
         });
+        self.selected = selected;
+        self.set_response(preset, cx);
+    }
+
+    fn set_response(&mut self, preset: EqPreset, cx: &mut App) {
         self.preamp.update(cx, |field, cx| {
             field.set_text(&preset.preamp_db.to_string(), cx)
         });
@@ -206,7 +211,6 @@ impl EqEditor {
                 field.update(cx, |field, cx| field.set_text(&value.to_string(), cx));
             }
         }
-        self.selected = selected;
         self.preview_dirty.set(true);
         self.drag.cancel();
     }
@@ -254,8 +258,7 @@ impl EqEditor {
         let Ok(preset) = crate::playback::autoeq::parse(text) else {
             return false;
         };
-        let selected = self.selected.clone();
-        self.edit(selected, preset, cx);
+        self.set_response(preset, cx);
         true
     }
 
