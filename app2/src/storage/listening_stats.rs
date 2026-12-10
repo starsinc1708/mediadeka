@@ -423,6 +423,80 @@ impl Store {
     }
 }
 
+impl Store {
+    pub(crate) fn local_repeat_candidates(
+        &self,
+        today: NaiveDate,
+        limit: usize,
+    ) -> Result<Vec<(i64, usize, PlaylistTrack, u32)>> {
+        let start = today.checked_sub_days(Days::new(29)).ok_or(StoreError::InvalidData)?;
+        let connection = self.connect()?;
+        connection.create_aggregate_function(
+            "listening_time_sum",
+            1,
+            FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
+            ListeningTimeSum,
+        )?;
+        connection.create_scalar_function(
+            "local_file_recording",
+            1,
+            FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
+            |context| {
+                let locator: String = context.get(0)?;
+                let digest = local_file_digest(std::path::Path::new(&locator));
+                serde_json::to_string(&("local", "", digest, "", ""))
+                    .map_err(|error| rusqlite::Error::UserFunctionError(Box::new(error)))
+            },
+        )?;
+        let mut statement = connection.prepare(
+            "WITH per_play AS MATERIALIZED (
+                 SELECT play.recording, day.play_id,
+                        listening_time_sum(day.listened_ms) AS listened_ms,
+                        MAX(day.day) AS last_day
+                 FROM listening_stats_day day
+                 JOIN listening_stats_play play USING (play_id)
+                 WHERE day.day BETWEEN ?1 AND ?2
+                   AND play.transport_provider = '' AND play.metadata_provider = ''
+                 GROUP BY day.play_id, play.recording
+             ), measured AS MATERIALIZED (
+                 SELECT DISTINCT recording FROM per_play
+             ), files AS MATERIALIZED (
+                 SELECT track.path, track.title, track.artist, track.album, track.duration,
+                        track.added, track.playlist_id, track.ordinal, measured.recording
+                 FROM local_playlist_track track
+                 JOIN measured ON measured.recording = local_file_recording(track.path)
+                 WHERE track.duration > 0 AND NOT EXISTS (
+                     SELECT 1 FROM local_playlist_track prior
+                     WHERE prior.path = track.path AND
+                           (prior.added, prior.playlist_id, prior.ordinal) <
+                           (track.added, track.playlist_id, track.ordinal)
+                 )
+             ), qualified AS (
+                 SELECT files.recording, COUNT(*) AS plays, MAX(last_day) AS last_day,
+                        listening_time_sum(listened_ms) AS listened_ms
+                 FROM per_play JOIN files USING (recording)
+                 WHERE listened_ms >= CAST(files.duration AS INTEGER) * 500
+                 GROUP BY files.recording HAVING COUNT(*) >= 2
+             )
+             SELECT path, title, artist, album, duration, added, playlist_id, ordinal, plays
+             FROM qualified JOIN files USING (recording)
+             ORDER BY plays DESC, qualified.last_day DESC, qualified.listened_ms DESC, path
+             LIMIT ?3",
+        )?;
+        let mut rows = statement.query(params![start.num_days_from_ce(), today.num_days_from_ce(), limit])?;
+        let mut tracks = Vec::new();
+        while let Some(row) = rows.next()? {
+            let path: String = row.get(0)?;
+            tracks.push((row.get(6)?, row.get(7)?, super::playlists::file_track_with_path(row, path)?, unsigned_column(row, 8)?));
+        }
+        Ok(tracks)
+    }
+}
+
+fn local_file_digest(path: &std::path::Path) -> String {
+    format!("{:x}", Sha256::digest(path.as_os_str().as_encoded_bytes()))
+}
+
 fn unsigned_column<T: TryFrom<i64>>(row: &rusqlite::Row<'_>, index: usize) -> rusqlite::Result<T> {
     let value = row.get(index)?;
     T::try_from(value).map_err(|_| rusqlite::Error::IntegralValueOutOfRange(index, value))
@@ -501,7 +575,7 @@ fn recording_key<'a>(
         Some(Recording::File(path)) => (
             "local",
             None,
-            format!("{:x}", Sha256::digest(path.as_os_str().as_encoded_bytes())),
+            local_file_digest(path),
         ),
         Some(Recording::Url(url)) => ("link", None, format!("{:x}", Sha256::digest(url))),
         None => {

@@ -21,6 +21,7 @@ const SLOT_BYTES: usize = 512 * 1024;
 const DAY: i64 = 86_400;
 const RECENT_WINDOW_DAYS: i64 = 30;
 const RECENT_CANDIDATES: usize = 96;
+const REPEAT_CANDIDATES: usize = 96;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Space {
@@ -32,17 +33,35 @@ pub(crate) enum Space {
 pub(crate) enum Category {
     Daily,
     RecentlyAdded,
+    OnRepeat,
 }
 
 impl Category {
-    pub(crate) const ALL: [Self; 2] = [Self::Daily, Self::RecentlyAdded];
+    pub(crate) const ALL: [Self; 3] = [Self::Daily, Self::RecentlyAdded, Self::OnRepeat];
 
     pub(crate) fn index(self) -> usize {
         match self {
             Self::Daily => 0,
             Self::RecentlyAdded => 1,
+            Self::OnRepeat => 2,
         }
     }
+
+    pub(crate) fn today(self) -> i64 {
+        match self {
+            Self::OnRepeat => chrono::Local::now().date_naive()
+                .signed_duration_since(chrono::DateTime::UNIX_EPOCH.date_naive()).num_days(),
+            Self::Daily | Self::RecentlyAdded => today(),
+        }
+    }
+
+    pub(crate) fn next_day_delay() -> std::time::Duration {
+        let now = chrono::Utc::now();
+        let utc = DAY - now.timestamp().rem_euclid(DAY);
+        let local = DAY - now.with_timezone(&chrono::Local).naive_local().and_utc().timestamp().rem_euclid(DAY);
+        std::time::Duration::from_secs(utc.min(local) as u64)
+    }
+
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -61,6 +80,8 @@ impl Key {
             (Category::Daily, Space::Local, Mode::Discoveries) => "local-discoveries",
             (Category::RecentlyAdded, Space::All, _) => "all-recently-added",
             (Category::RecentlyAdded, Space::Local, _) => "local-recently-added",
+            (Category::OnRepeat, Space::All, _) => "all-on-repeat",
+            (Category::OnRepeat, Space::Local, _) => "local-on-repeat",
         }
     }
 }
@@ -69,6 +90,8 @@ impl Key {
 pub(crate) struct DailyTrack {
     pub(crate) entry: QueueEntry,
     pub(crate) reasons: Vec<Basis>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) repeat_plays: Option<u32>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -80,7 +103,7 @@ pub(crate) struct DailyMix {
     pub(crate) tracks: Vec<DailyTrack>,
 }
 
-pub(crate) fn today() -> i64 {
+fn today() -> i64 {
     chrono::Utc::now().timestamp().div_euclid(DAY)
 }
 
@@ -101,6 +124,9 @@ pub(crate) fn available_tracks(
     cancelled: &AtomicBool,
 ) -> Result<Vec<DailyTrack>, StoreError> {
     let dates = (category == Category::RecentlyAdded).then(|| recent_dates(day)).transpose()?;
+    let repeat_candidates = (category == Category::OnRepeat)
+        .then(|| repeat_candidates(store, day))
+        .transpose()?;
     let mut available = Vec::with_capacity(tracks.len());
     for track in tracks {
         if cancelled.load(Ordering::Acquire) {
@@ -111,6 +137,15 @@ pub(crate) fn available_tracks(
             continue;
         }
         let Some((_, current)) = store.local_library_track(path)? else { continue };
+        if let Some(candidates) = &repeat_candidates
+            && !candidates.iter().any(|(_, _, fresh, plays)| {
+                fresh.id == track.entry.track.id
+                    && track.repeat_plays.is_some_and(|cached| cached >= 2 && *plays >= cached)
+                    && fresh.duration == track.entry.track.duration
+            })
+        {
+            continue;
+        }
         if let Some((oldest, newest)) = dates
             && (!recent_date(current.added.as_deref(), oldest, newest) || current.added != track.entry.track.added)
         {
@@ -138,11 +173,12 @@ pub(crate) fn generate(
                 Access::Live,
                 cancelled,
             )?;
-            picks.into_iter().map(|pick| DailyTrack { entry: pick.entry, reasons: pick.reasons }).collect()
+            picks.into_iter().map(|pick| DailyTrack { entry: pick.entry, reasons: pick.reasons, repeat_plays: None }).collect()
         }
         Category::RecentlyAdded => recently_added(store, day, cancelled)?,
+        Category::OnRepeat => on_repeat(store, day, cancelled)?,
     };
-    if cancelled.load(Ordering::Acquire) || today() != day || tracks.is_empty() {
+    if cancelled.load(Ordering::Acquire) || key.category.today() != day || tracks.is_empty() {
         return Ok(None);
     }
     let mix = DailyMix {
@@ -158,7 +194,7 @@ pub(crate) fn generate(
     let lock = OpenOptions::new().create(true).truncate(false).read(true).write(true)
         .open(directory.join("write.lock"))?;
     lock.lock()?;
-    if cancelled.load(Ordering::Acquire) || today() != day {
+    if cancelled.load(Ordering::Acquire) || key.category.today() != day {
         return Ok(None);
     }
     if read(&path, key).is_some_and(|previous| (previous.day, previous.generated_at) >= (day, requested_at)) {
@@ -170,7 +206,7 @@ pub(crate) fn generate(
     }
     let mut temp = tempfile::NamedTempFile::new_in(&directory)?;
     temp.write_all(&bytes)?;
-    if cancelled.load(Ordering::Acquire) || today() != day {
+    if cancelled.load(Ordering::Acquire) || key.category.today() != day {
         return Ok(None);
     }
     temp.persist(&path).map_err(|error| error.error)?;
@@ -207,6 +243,39 @@ fn recently_added(store: &Store, day: i64, cancelled: &AtomicBool) -> Result<Vec
             entry: QueueEntry { playlist: PlaylistKey::Local(playlist), playlist_revision: None,
                 index, track, recommendations: Vec::new() },
             reasons: vec![Basis::LocalLibrary],
+            repeat_plays: None,
+        });
+        if tracks.len() == MIX_LENGTH {
+            break;
+        }
+    }
+    Ok(tracks)
+}
+
+fn repeat_candidates(
+    store: &Store,
+    day: i64,
+) -> Result<Vec<(i64, usize, crate::playlist::PlaylistTrack, u32)>, StoreError> {
+    let date = chrono::DateTime::from_timestamp(day * DAY, 0)
+        .map(|date| date.date_naive())
+        .ok_or(StoreError::InvalidData)?;
+    store.local_repeat_candidates(date, REPEAT_CANDIDATES)
+}
+
+fn on_repeat(store: &Store, day: i64, cancelled: &AtomicBool) -> Result<Vec<DailyTrack>, StoreError> {
+    let mut tracks = Vec::new();
+    for (playlist, index, track, plays) in repeat_candidates(store, day)? {
+        if cancelled.load(Ordering::Acquire) {
+            return Ok(Vec::new());
+        }
+        if !Path::new(&track.id).is_file() {
+            continue;
+        }
+        tracks.push(DailyTrack {
+            entry: QueueEntry { playlist: PlaylistKey::Local(playlist), playlist_revision: None,
+                index, track, recommendations: Vec::new() },
+            reasons: vec![Basis::LocalLibrary],
+            repeat_plays: Some(plays),
         });
         if tracks.len() == MIX_LENGTH {
             break;

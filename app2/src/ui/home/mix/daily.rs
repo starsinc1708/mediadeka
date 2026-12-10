@@ -1,7 +1,4 @@
-use std::{
-    sync::{Arc, atomic::{AtomicBool, Ordering}},
-    time::Duration,
-};
+use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
 
 use gpui::{Context, Pixels, Task, Window};
 
@@ -18,7 +15,7 @@ use super::super::{HomeMode, Page};
 
 #[derive(Default)]
 pub(super) struct DailyUi {
-    categories: [CategoryUi; 2],
+    categories: [CategoryUi; 3],
     play: Option<(Category, Job)>,
     rollover: Option<Task<()>>,
 }
@@ -51,6 +48,9 @@ fn category_label(category: Category, kind: DailyLabel) -> &'static str {
         (Category::RecentlyAdded, DailyLabel::Title) => "home.recent-mix-title",
         (Category::RecentlyAdded, DailyLabel::Empty) => "home.recent-mix-empty",
         (Category::RecentlyAdded, DailyLabel::Error) => "home.recent-mix-error",
+        (Category::OnRepeat, DailyLabel::Title) => "home.repeat-mix-title",
+        (Category::OnRepeat, DailyLabel::Empty) => "home.repeat-mix-empty",
+        (Category::OnRepeat, DailyLabel::Error) => "home.repeat-mix-error",
     }
 }
 
@@ -87,7 +87,7 @@ impl MainView {
     }
 
     pub(in crate::ui::home) fn home_personal_mix_stale(&self, category: Category, cx: &Context<Self>) -> bool {
-        self.home_personal_mix(category, cx).is_some_and(|mix| mix.day != daily::today())
+        self.home_personal_mix(category, cx).is_some_and(|mix| mix.day != category.today())
     }
 
     pub(in crate::ui::home) fn home_personal_mix_loading(&self, category: Category, _: &Context<Self>) -> bool {
@@ -101,7 +101,7 @@ impl MainView {
     pub(in crate::ui::home) fn home_personal_mix_notice(&self, category: Category, _: &Context<Self>) -> Option<&'static str> {
         let key = self.daily_mix_key(category)?;
         let (notice_key, day, label) = self.home.mix.daily.categories[category.index()].notice?;
-        (key == notice_key && day == daily::today()).then(|| crate::localization::text(label))
+        (key == notice_key && day == category.today()).then(|| crate::localization::text(label))
     }
 
     pub(in crate::ui) fn sync_home_daily_mix(&mut self, cx: &mut Context<Self>) {
@@ -109,9 +109,24 @@ impl MainView {
             self.home.mix.daily.suspend();
             return;
         }
+        self.ensure_mix_rollover(cx);
         for category in Category::ALL {
             self.request_home_daily_mix(category, false, cx);
         }
+    }
+
+    fn ensure_mix_rollover(&mut self, cx: &mut Context<Self>) {
+        if self.home.mix.daily.rollover.is_some() {
+            return;
+        }
+        let delay = Category::next_day_delay();
+        self.home.mix.daily.rollover = Some(cx.spawn(async move |view, cx| {
+            cx.background_executor().timer(delay).await;
+            let _ = view.update(cx, |view, cx| {
+                view.home.mix.daily.rollover = None;
+                view.sync_home_daily_mix(cx);
+            });
+        }));
     }
 
     pub(in crate::ui::home) fn refresh_home_personal_mix(&mut self, category: Category, cx: &mut Context<Self>) {
@@ -131,7 +146,8 @@ impl MainView {
 
     fn request_home_daily_mix(&mut self, category: Category, force: bool, cx: &mut Context<Self>) {
         let Some(key) = self.daily_mix_key(category) else { return };
-        let day = daily::today();
+        self.ensure_mix_rollover(cx);
+        let day = category.today();
         let state = &mut self.home.mix.daily.categories[category.index()];
         if !force && (state.attempted == Some((key, day))
             || state.request.as_ref().is_some_and(|(pending, at, _)| *pending == key && *at == day))
@@ -143,16 +159,6 @@ impl MainView {
         state.notice = None;
         if state.deferred.as_ref().is_some_and(|(pending, _)| *pending != key) {
             state.deferred = None;
-        }
-        if self.home.mix.daily.rollover.is_none() {
-            let delay = 86_400 - chrono::Utc::now().timestamp().rem_euclid(86_400);
-            self.home.mix.daily.rollover = Some(cx.spawn(async move |view, cx| {
-                cx.background_executor().timer(Duration::from_secs(delay as u64)).await;
-                let _ = view.update(cx, |view, cx| {
-                    view.home.mix.daily.rollover = None;
-                    view.sync_home_daily_mix(cx);
-                });
-            }));
         }
         let requested_at = chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default().max(0) as u64;
         let cancelled = Arc::new(AtomicBool::new(false));
@@ -188,7 +194,7 @@ impl MainView {
                 if running.load(Ordering::Acquire) || view.daily_mix_key(category) != Some(key) {
                     return;
                 }
-                if daily::today() != day {
+                if category.today() != day {
                     view.home.mix.daily.categories[category.index()].request = None;
                     view.sync_home_daily_mix(cx);
                     return;
@@ -199,7 +205,7 @@ impl MainView {
                         None
                     }
                     Ok(None) => {
-                        if category == Category::RecentlyAdded {
+                        if category != Category::Daily {
                             let state = &mut view.home.mix.daily.categories[category.index()];
                             state.visible = None;
                             state.deferred = None;
@@ -256,7 +262,7 @@ impl MainView {
         let task = cx.spawn_in(window, async move |view, cx| {
             let check = running.clone();
             let result = crate::runtime::disk().spawn(move || {
-                daily::available_tracks(&Store::open_default()?, category, daily::today(), tracks, &check)
+                daily::available_tracks(&Store::open_default()?, category, category.today(), tracks, &check)
             }).await;
             let _ = view.update_in(cx, |view, window, cx| {
                 if running.load(Ordering::Acquire) {
@@ -280,7 +286,7 @@ impl MainView {
                             state.visible = None;
                         }
                         let kind = if unavailable { DailyLabel::Empty } else { DailyLabel::Error };
-                        state.notice = Some((key, daily::today(), category_label(category, kind)));
+                        state.notice = Some((key, category.today(), category_label(category, kind)));
                         cx.notify();
                         return;
                     }
