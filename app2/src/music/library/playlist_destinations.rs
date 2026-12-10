@@ -1,17 +1,19 @@
-use crate::tr;
+use crate::{tr, trf};
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::atomic::AtomicBool,
+    sync::atomic::{AtomicBool, Ordering},
 };
 
 use crate::{
+    model::reference::valid_id,
     music::{
-        likes::{self, State, Subject},
-        normalized, spotify_access,
+        ObjectKind, ObjectRef,
+        likes::{LikeIdentity, Subject},
+        normalized, service::cached_links, spotify_access,
     },
     playback::QueueEntry,
-    playlist::{Media, PlaylistKey},
+    playlist::PlaylistKey,
     providers::{Credentials, ProviderId, playlist_edit},
     storage::{Account, Store},
 };
@@ -22,12 +24,31 @@ pub(crate) struct Target {
     account: Account,
     playlist: String,
     track: String,
+    aliases: Vec<String>,
 }
 
 impl Target {
-    pub(crate) fn platform(&self) -> &'static str {
-        self.account.provider.display_name()
+    pub(crate) fn destination(&self) -> String {
+        destination_name(&self.account)
     }
+
+    pub(crate) fn same_target(&self, other: &Self) -> bool {
+        self.account.same_binding(&other.account)
+            && self.playlist == other.playlist
+            && self.track == other.track
+    }
+
+    pub(crate) fn provider_profile(&self) -> (ProviderId, &str) {
+        (self.account.provider, &self.account.profile.id)
+    }
+}
+
+fn destination_name(account: &Account) -> String {
+    let provider = account.provider.display_name();
+    if account.profile.name.trim().is_empty() {
+        return provider.to_owned();
+    }
+    format!("{provider} · {}", account.profile.name)
 }
 
 pub(crate) struct Choices {
@@ -41,58 +62,29 @@ pub(crate) fn choices(
 ) -> Result<Choices, String> {
     let store = Store::open_default().map_err(message)?;
     let mut targets = Vec::new();
-    let mut matches = BTreeMap::new();
-    for entry in recordings {
-        let Some(subject) = Subject::new(&entry.playlist, &entry.track) else {
-            continue;
-        };
-        for destination in likes::destinations(&store, &subject)? {
-            if let (Some(provider), Some(profile), State::Ready { recording, .. }) =
-                (destination.provider, destination.profile, destination.state)
-                && playlist_edit::supports_append(provider)
-            {
-                let direct = subject.identity.provider == Some(provider)
-                    && subject.identity.profile.as_ref() == Some(&profile);
-                let track = match &recording.track.media {
-                    Some(Media::Provider {
-                        provider: source,
-                        id,
-                    }) if *source == provider => id.clone(),
-                    _ => recording.track.id.clone(),
-                };
-                matches
-                    .entry((provider, profile))
-                    .or_insert_with(BTreeMap::new)
-                    .entry(track)
-                    .and_modify(|rank| *rank |= direct)
-                    .or_insert(direct);
-            }
-        }
-    }
+    let matches = recording_matches(&store, recordings, cancelled)?;
 
     let mut unavailable = Vec::new();
     std::thread::scope(|scope| {
         let jobs = matches
             .into_iter()
-            .filter_map(|((provider, profile), tracks)| {
-                let priority = tracks.values().any(|direct| *direct);
-                let mut candidates = tracks.into_iter().filter(|(_, direct)| *direct == priority);
-                let (track, _) = candidates.next()?;
+            .filter_map(|(account, tracks)| {
+                let priority = tracks.values().any(|recording| recording.direct);
+                let mut candidates = distinct_recordings(account.provider, tracks)
+                    .into_iter()
+                    .filter(|(_, recording)| recording.direct == priority);
+                let (track, source) = candidates.next()?;
                 if candidates.next().is_some() {
+                    unavailable.push(account.provider.display_name());
                     return None;
                 }
                 let store = &store;
+                let provider = account.provider;
                 Some((
                     provider,
                     scope.spawn(move || {
-                        let (account, credentials) = access(store, provider, &profile, cancelled)?;
-                        let playlists = playlist_edit::writable(
-                            provider,
-                            &credentials,
-                            &account.profile,
-                            cancelled,
-                        )
-                        .map_err(message)?;
+                        let (account, playlists) = writable(store, &account, cancelled)
+                            .map_err(message)?;
                         Ok::<_, String>(
                             playlists
                                 .into_iter()
@@ -101,6 +93,7 @@ pub(crate) fn choices(
                                     account: account.clone(),
                                     playlist: playlist.id,
                                     track: track.clone(),
+                                    aliases: source.aliases.clone(),
                                 })
                                 .collect::<Vec<_>>(),
                         )
@@ -115,63 +108,255 @@ pub(crate) fn choices(
             }
         }
     });
-    targets.sort_by_cached_key(|target| (normalized(&target.title), target.platform()));
+    unavailable.sort_unstable();
+    unavailable.dedup();
+    targets.sort_by_cached_key(|target| (normalized(&target.title), target.destination()));
     Ok(Choices {
         targets,
         unavailable,
     })
 }
 
-pub(crate) fn append(target: &Target) -> Result<PlaylistKey, String> {
-    let Target {
-        account,
-        playlist,
-        track,
-        ..
-    } = target;
-    let store = Store::open_default().map_err(message)?;
-    let cancelled = AtomicBool::new(false);
-    let (active, credentials) = access(&store, account.provider, &account.profile.id, &cancelled)?;
-    let _guard = store
-        .lock_connection(account.provider, &cancelled)
-        .map_err(message)?
-        .ok_or(tr!("playlist-backend.account-busy"))?;
-    let current = store
-        .account(account.provider, &account.profile.id)
-        .map_err(message)?
-        .ok_or(tr!("playlist-backend.account-changed"))?;
-    if !active.same_binding(account)
-        || !current.same_binding(account)
-        || store.credentials(&current).map_err(message)?.as_ref() != Some(&credentials)
-    {
-        return Err(tr!("playlist-backend.account-changed").into());
+#[derive(Default)]
+struct RecordingMatch {
+    direct: bool,
+    aliases: Vec<String>,
+}
+
+type RecordingMatches = BTreeMap<String, RecordingMatch>;
+
+fn recording_matches(
+    store: &Store,
+    recordings: &[QueueEntry],
+    cancelled: &AtomicBool,
+) -> Result<Vec<(Account, RecordingMatches)>, String> {
+    let mut accounts = Vec::new();
+    for summary in store.accounts().map_err(message)? {
+        if playlist_edit::supports_append(summary.provider)
+            && let Some(account) = store.account(summary.provider, &summary.profile.id).map_err(message)?
+            && store.account_binding_is_current(&account).map_err(message)?
+        {
+            accounts.push((account, BTreeMap::new()));
+        }
     }
+    let region = crate::music::region();
+    let pairs = store.confirmed_track_pairs().map_err(message)?;
+    let mut confirmed_by_recording: BTreeMap<_, Vec<_>> = BTreeMap::new();
+    for (source, target) in &pairs {
+        confirmed_by_recording.entry(confirmation_key(source)).or_default().push(target);
+        confirmed_by_recording.entry(confirmation_key(target)).or_default().push(source);
+    }
+    for entry in recordings {
+        if cancelled.load(Ordering::Relaxed) {
+            break;
+        }
+        let Some(subject) = Subject::new(&entry.playlist, &entry.track) else {
+            continue;
+        };
+        let reference = subject.identity.reference();
+        let key = confirmation_key(&subject.identity);
+        let links = match reference.as_ref() {
+            Some(reference) if !reference.provider.is_profile_scoped() => {
+                cached_links(store, &region, reference).map_err(message)?
+            }
+            _ => Vec::new(),
+        };
+        for (account, tracks) in &mut accounts {
+            let provider = account.provider;
+            let profile = account.profile.id.as_str();
+            if let Some(native) = reference.as_ref().filter(|native| {
+                native.provider == provider
+                    && (!provider.is_profile_scoped() || subject.identity.profile.as_deref() == Some(profile))
+            }) {
+                let direct = subject.identity.profile.as_deref() == Some(profile);
+                let recording = insert_match(tracks, native, direct);
+                if provider == ProviderId::Spotify
+                    && entry.playlist.provider() == Some(provider)
+                    && entry.track.id != native.id
+                    && valid_id(provider, ObjectKind::Track, &entry.track.id)
+                    && !recording.aliases.contains(&entry.track.id)
+                {
+                    recording.aliases.push(entry.track.id.clone());
+                }
+                continue;
+            }
+            let mut candidates = BTreeSet::new();
+            for other in confirmed_by_recording.get(&key).into_iter().flatten() {
+                if other.provider == Some(provider) && other.profile.as_deref() == Some(profile)
+                    && let Some(reference) = other.reference()
+                {
+                    candidates.insert(reference.id);
+                }
+            }
+            if candidates.is_empty() && !provider.is_profile_scoped() {
+                for link in &links {
+                    if let Some(reference) = ObjectRef::from_url(&link.url)
+                        .filter(|reference| reference.provider == provider && reference.kind == ObjectKind::Track)
+                    {
+                        candidates.insert(reference.id);
+                    }
+                }
+            }
+            if candidates.len() == 1 && let Some(track) = candidates.into_iter().next() {
+                tracks.entry(track).or_default();
+            }
+        }
+    }
+    accounts.retain(|(_, tracks)| !tracks.is_empty());
+    Ok(accounts)
+}
+
+fn confirmation_key(identity: &LikeIdentity) -> (Option<ProviderId>, Option<String>, String) {
+    let profile = identity.provider.filter(|provider| provider.is_profile_scoped())
+        .and(identity.profile.clone());
+    (identity.provider, profile, identity.id.clone())
+}
+
+fn insert_match<'a>(
+    tracks: &'a mut RecordingMatches,
+    recording: &ObjectRef,
+    direct: bool,
+) -> &'a mut RecordingMatch {
+    let matched = tracks.entry(recording.id.clone()).or_default();
+    matched.direct |= direct;
+    matched
+}
+
+fn distinct_recordings(
+    provider: ProviderId,
+    tracks: RecordingMatches,
+) -> Vec<(String, RecordingMatch)> {
+    let mut keys = BTreeSet::new();
+    let mut tracks: Vec<_> = tracks.into_iter().collect();
+    tracks.sort_by_key(|(_, source)| (!source.direct, source.aliases.is_empty()));
+    tracks.retain(|(track, source)| {
+        let all: Vec<_> = std::iter::once(track)
+            .chain(&source.aliases)
+            .map(|id| playlist_edit::membership_id(provider, id))
+            .collect();
+        let duplicate = all.iter().any(|id| keys.contains(id));
+        keys.extend(all);
+        !duplicate
+    });
+    tracks
+}
+
+pub(crate) struct AppendOutcome {
+    pub key: PlaylistKey,
+    pub already_present: bool,
+}
+
+pub(crate) struct AppendFailure {
+    pub message: String,
+    pub retry: bool,
+    binding: Option<Account>,
+}
+
+impl AppendFailure {
+    pub(crate) fn retry_target(&self, mut target: Target) -> Target {
+        if let Some(binding) = &self.binding {
+            target.account = binding.clone();
+        }
+        target
+    }
+}
+
+enum WriteError {
+    Unavailable(String),
+    Retryable(String),
+    Provider(crate::providers::ProviderError),
+}
+
+impl std::fmt::Display for WriteError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unavailable(message) | Self::Retryable(message) => formatter.write_str(message),
+            Self::Provider(error) => std::fmt::Display::fmt(error, formatter),
+        }
+    }
+}
+
+impl From<WriteError> for AppendFailure {
+    fn from(error: WriteError) -> Self {
+        use crate::providers::ErrorKind;
+        match error {
+            WriteError::Unavailable(message) => Self { message, retry: false, binding: None },
+            WriteError::Retryable(message) => Self { message, retry: true, binding: None },
+            WriteError::Provider(error) => Self {
+                retry: matches!(error.kind, ErrorKind::Network | ErrorKind::RateLimited { .. } | ErrorKind::InvalidResponse | ErrorKind::Unavailable),
+                message: message(error),
+                binding: None,
+            },
+        }
+    }
+}
+
+pub(crate) fn append(target: &Target) -> Result<AppendOutcome, AppendFailure> {
+    let store = Store::open_default().map_err(|error| WriteError::Retryable(message(error)))?;
+    let cancelled = AtomicBool::new(false);
+    let (active, credentials) = access(&store, &target.account, &cancelled)?;
+    append_bound(&store, &active, &credentials, target, true, &cancelled).map_err(|error| {
+        AppendFailure {
+            binding: Some(active),
+            ..error.into()
+        }
+    })
+}
+
+fn append_bound(
+    store: &Store,
+    active: &Account,
+    credentials: &Credentials,
+    target: &Target,
+    verify_membership: bool,
+    cancelled: &AtomicBool,
+) -> Result<AppendOutcome, WriteError> {
+    let Target { playlist, track, aliases, .. } = target;
+    let provider = active.provider;
+    let _guard = store.lock_connection(provider, cancelled)
+        .map_err(|error| WriteError::Retryable(message(error)))?
+        .ok_or_else(|| WriteError::Retryable(tr!("playlist-backend.account-busy").into()))?;
+    let verify = || current_binding(store, active).map_err(WriteError::Unavailable);
+    verify()?;
+    let key = PlaylistKey::Source {
+        provider,
+        profile: Some(active.profile.id.clone()),
+        id: playlist.clone(),
+    };
+    let already_present = if verify_membership {
+        let tracks = playlist_edit::present(provider, credentials, playlist, cancelled)
+            .map_err(|error| {
+                WriteError::Retryable(trf!("playlist.membership.check-failed", error = error))
+            })?;
+        verify()?;
+        tracks.contains(&playlist_edit::membership_id(provider, track))
+            || aliases.iter().any(|id| tracks.contains(&playlist_edit::membership_id(provider, id)))
+    } else {
+        false
+    };
     let cached = super::PlaylistScope::for_source(
-        &store,
-        account.provider,
-        Some(current),
-        playlist,
-        &crate::music::region(),
+        store, provider, Some(active.clone()), playlist, &crate::music::region(),
     )
     .ok()
     .and_then(|scope| scope.cached().ok().flatten().map(|value| (scope, value)));
-    playlist_edit::append(
-        account.provider,
-        &credentials,
-        &account.profile,
-        playlist,
-        track,
-        &cancelled,
-    )
-    .map_err(message)?;
+    if already_present {
+        playlist_edit::verify_writable(provider, credentials, &active.profile, playlist, cancelled)
+            .map_err(WriteError::Provider)?;
+        verify()?;
+    } else {
+        playlist_edit::append_guarded(
+            provider, credentials, &active.profile, playlist, track, cancelled,
+            || current_binding(store, active).map_err(|message| crate::providers::ProviderError {
+                kind: crate::providers::ErrorKind::InvalidInput,
+                message,
+            }),
+        ).map_err(WriteError::Provider)?;
+        verify()?;
+    }
     if let Some((scope, previous)) = cached {
         let _ = scope.remove_snapshot(&previous);
     }
-    Ok(PlaylistKey::Source {
-        provider: account.provider,
-        profile: Some(account.profile.id.clone()),
-        id: playlist.clone(),
-    })
+    Ok(AppendOutcome { key, already_present })
 }
 
 #[derive(Clone)]
@@ -179,7 +364,7 @@ pub(crate) struct BatchTarget {
     pub title: String,
     account: Account,
     playlist: String,
-    tracks: Vec<String>,
+    tracks: Vec<(String, Vec<String>)>,
 }
 
 impl BatchTarget {
@@ -202,55 +387,24 @@ pub(crate) fn selection_choices(
     cancelled: &AtomicBool,
 ) -> Result<BatchChoices, String> {
     let store = Store::open_default().map_err(message)?;
-    let mut matches: BTreeMap<(ProviderId, String), BTreeSet<String>> = BTreeMap::new();
-    for entry in recordings {
-        let Some(subject) = Subject::new(&entry.playlist, &entry.track) else {
-            continue;
-        };
-        for destination in likes::destinations(&store, &subject)? {
-            let (Some(provider), Some(profile), State::Ready { recording, .. }) =
-                (destination.provider, destination.profile, destination.state)
-            else {
-                continue;
-            };
-            if !playlist_edit::supports_append(provider) {
-                continue;
-            }
-            let track = match &recording.track.media {
-                Some(Media::Provider {
-                    provider: source,
-                    id,
-                }) if *source == provider => id.clone(),
-                _ => recording.track.id.clone(),
-            };
-            matches
-                .entry((provider, profile))
-                .or_default()
-                .insert(track);
-        }
-    }
+    let matches = recording_matches(&store, recordings, cancelled)?;
 
     let mut targets = Vec::new();
     let mut unavailable = Vec::new();
     std::thread::scope(|scope| {
         let jobs = matches
-            .iter()
-            .map(|((provider, profile), tracks)| {
-                let provider = *provider;
-                let profile = profile.clone();
-                let tracks = tracks.iter().cloned().collect::<Vec<_>>();
+            .into_iter()
+            .map(|(account, tracks)| {
+                let provider = account.provider;
+                let tracks = distinct_recordings(provider, tracks).into_iter()
+                    .map(|(track, recording)| (track, recording.aliases))
+                    .collect::<Vec<_>>();
                 let store = &store;
                 (
                     provider,
                     scope.spawn(move || {
-                        let (account, credentials) = access(store, provider, &profile, cancelled)?;
-                        let playlists = playlist_edit::writable(
-                            provider,
-                            &credentials,
-                            &account.profile,
-                            cancelled,
-                        )
-                        .map_err(message)?;
+                        let (account, playlists) = writable(store, &account, cancelled)
+                            .map_err(message)?;
                         Ok::<_, String>((account, tracks, playlists))
                     }),
                 )
@@ -278,13 +432,30 @@ pub(crate) fn selection_choices(
 }
 
 pub(crate) fn append_selected(target: &BatchTarget) -> (usize, Option<String>) {
-    let present = present_tracks(target);
+    match apply_batch(target) {
+        Ok(result) => result,
+        Err(error) => (0, Some(error)),
+    }
+}
+
+fn apply_batch(target: &BatchTarget) -> Result<(usize, Option<String>), String> {
+    let store = Store::open_default().map_err(message)?;
+    let cancelled = AtomicBool::new(false);
+    let (active, credentials) = access(&store, &target.account, &cancelled).map_err(message)?;
+    let present = playlist_edit::present(active.provider, &credentials, &target.playlist, &cancelled)
+        .map_err(|error| trf!("playlist.membership.check-failed", error = error))?;
+    current_binding(&store, &active)?;
+    playlist_edit::verify_writable(active.provider, &credentials, &active.profile, &target.playlist, &cancelled)
+        .map_err(message)?;
     let mut done = 0;
     let mut error = None;
-    for track in &target.tracks {
-        if present
-            .as_ref()
-            .is_some_and(|tracks| tracks.contains(track))
+    for (track, aliases) in &target.tracks {
+        if let Err(failure) = current_binding(&store, &active) {
+            error.get_or_insert(failure);
+            break;
+        }
+        if present.contains(&playlist_edit::membership_id(active.provider, track))
+            || aliases.iter().any(|id| present.contains(&playlist_edit::membership_id(active.provider, id)))
         {
             done += 1;
             continue;
@@ -294,57 +465,61 @@ pub(crate) fn append_selected(target: &BatchTarget) -> (usize, Option<String>) {
             account: target.account.clone(),
             playlist: target.playlist.clone(),
             track: track.clone(),
+            aliases: aliases.clone(),
         };
-        match append(&one) {
+        match append_bound(&store, &active, &credentials, &one, false, &cancelled) {
             Ok(_) => done += 1,
-            Err(message) => {
-                error.get_or_insert(message);
+            Err(failure) => {
+                error.get_or_insert(AppendFailure::from(failure).message);
             }
         }
     }
-    (done, error)
+    Ok((done, error))
 }
 
-fn present_tracks(target: &BatchTarget) -> Option<BTreeSet<String>> {
-    let store = Store::open_default().ok()?;
-    let cancelled = AtomicBool::new(false);
-    let (account, credentials) = access(
-        &store,
-        target.account.provider,
-        &target.account.profile.id,
-        &cancelled,
-    )
-    .ok()?;
-    if !account.same_binding(&target.account) {
-        return None;
-    }
-    playlist_edit::present(
-        target.account.provider,
+fn writable(
+    store: &Store,
+    selected: &Account,
+    cancelled: &AtomicBool,
+) -> Result<(Account, Vec<playlist_edit::Playlist>), WriteError> {
+    let (account, credentials) = access(store, selected, cancelled)?;
+    let playlists = playlist_edit::writable(
+        account.provider,
         &credentials,
-        &target.playlist,
-        &cancelled,
-    )
-    .ok()
+        &account.profile,
+        cancelled,
+    ).map_err(WriteError::Provider)?;
+    current_binding(store, &account).map_err(WriteError::Unavailable)?;
+    Ok((account, playlists))
+}
+
+fn current_binding(store: &Store, account: &Account) -> Result<(), String> {
+    if playlist_edit::supports_append(account.provider)
+        && store.account_binding_is_current(account).map_err(message)?
+    {
+        Ok(())
+    } else {
+        Err(tr!("playlist-backend.account-changed").into())
+    }
 }
 
 fn access(
     store: &Store,
-    provider: ProviderId,
-    profile: &str,
+    account: &Account,
     cancelled: &AtomicBool,
-) -> Result<(Account, Credentials), String> {
-    if provider == ProviderId::Spotify {
-        return spotify_access::prepare(store, profile, cancelled).map_err(message);
+) -> Result<(Account, Credentials), WriteError> {
+    current_binding(store, account).map_err(WriteError::Unavailable)?;
+    if account.provider == ProviderId::Spotify {
+        return spotify_access::prepare_for_account(store, account, cancelled, None).map_err(|error| match error {
+            spotify_access::AccessError::Provider(error) => WriteError::Provider(error),
+            spotify_access::AccessError::Store(error) => WriteError::Retryable(message(error)),
+        });
     }
-    let account = store
-        .account(provider, profile)
-        .map_err(message)?
-        .ok_or(tr!("playlist-backend.account-changed"))?;
     let credentials = store
-        .credentials(&account)
-        .map_err(message)?
-        .ok_or(tr!("playlist-backend.reconnect"))?;
-    Ok((account, credentials))
+        .credentials(account)
+        .map_err(|error| WriteError::Retryable(message(error)))?;
+    current_binding(store, account).map_err(WriteError::Unavailable)?;
+    Ok((account.clone(), credentials.ok_or_else(|| WriteError::Unavailable(tr!("playlist-backend.reconnect").into()))?))
 }
 
 fn message(error: impl std::fmt::Display) -> String {

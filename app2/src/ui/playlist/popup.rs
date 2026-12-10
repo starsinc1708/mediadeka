@@ -31,7 +31,7 @@ use crate::ui::{
 use super::{
     MainView,
     actions::{Edit, ImportPaths, QueueAction},
-    membership::{PlaylistMembershipMenu, local_path, local_recording},
+    membership::{PlaylistMembershipMenu, RemoteWrite, local_path, local_recording},
     navigation::{self, Destination, track_links},
     visibility::{VisibilityMenu, visibility_action, visibility_label},
 };
@@ -92,7 +92,11 @@ enum Command {
     LibraryRadioMenu,
     LibraryRadio(ProviderId),
     LibraryPlaylists,
-    AddToPlaylist(playlist_destinations::Target),
+    AddToPlaylist {
+        menu: EntityId,
+        target: playlist_destinations::Target,
+        enabled: bool,
+    },
     SetLocalMembership {
         menu: EntityId,
         id: i64,
@@ -153,6 +157,7 @@ impl Command {
             self,
             Self::Unavailable
                 | Self::LikeChoice { enabled: false, .. }
+                | Self::AddToPlaylist { enabled: false, .. }
                 | Self::SetLocalMembership { enabled: false, .. }
         )
     }
@@ -160,7 +165,7 @@ impl Command {
     fn is_playlist_choice(&self) -> bool {
         matches!(
             self,
-            Self::AddToPlaylist(_) | Self::SetLocalMembership { .. }
+            Self::AddToPlaylist { .. } | Self::SetLocalMembership { .. }
         )
     }
 }
@@ -1247,6 +1252,23 @@ impl MainView {
             Command::Unavailable => return,
             Command::Back => return self.close_track_submenu(window, cx),
             Command::LibraryPlaylists => return self.open_track_playlists(window, cx),
+            Command::AddToPlaylist { menu, target, enabled: true } => {
+                self.refresh_library_track_menu(cx);
+                let current = self.playlist.menu.as_ref().is_some_and(|open| {
+                    matches!((&open.kind, &open.submenu),
+                        (MenuKind::LibraryTrack(rank), Some(TrackSubmenu::Playlists(choices)))
+                        if choices.search.entity_id() == menu
+                            && choices.matches_recordings(&self.library_recordings(*rank)))
+                });
+                if !current {
+                    if self.track_playlist_menu_mut().is_some_and(|state| state.search.entity_id() == menu) {
+                        self.close_track_submenu(window, cx);
+                    }
+                    return;
+                }
+                return self.write_remote_playlist_membership(menu, target, window, cx);
+            }
+            Command::AddToPlaylist { .. } => return,
             Command::ChangeVisibility(visibility) => {
                 return self.change_playlist_visibility(visibility, cx);
             }
@@ -1353,10 +1375,10 @@ impl MainView {
                     self.start_library_track_radio(entry, provider, window, cx);
                 }
             }
-            Command::AddToPlaylist(target) => self.write_track_playlist(target, cx),
             Command::Unavailable
             | Command::Back
             | Command::LibraryPlaylists
+            | Command::AddToPlaylist { .. }
             | Command::ChangeVisibility(_)
             | Command::LibraryLikeDestinations
             | Command::SetLocalMembership { .. }
@@ -1599,24 +1621,40 @@ impl MainView {
                     Some(Err(error)) => items.push(unavailable(error.clone())),
                     Some(Ok(choices)) => {
                         let separate = items.len() > 1;
-                        items.extend(
-                            choices
-                                .targets
-                                .visible()
-                                .enumerate()
-                                .map(|(index, target)| {
-                                    Item::new(
-                                        trf!(
-                                            "playlist.membership.add-provider",
-                                            title = target.title,
-                                            provider = target.platform()
-                                        ),
-                                        IconName::ListMusic,
-                                        Command::AddToPlaylist(target.clone()),
-                                    )
-                                    .separated(separate && index == 0)
-                                }),
-                        );
+                        for (index, target) in choices.targets.visible().enumerate() {
+                            let title = &target.title;
+                            let name = target.destination();
+                            let (provider, profile) = target.provider_profile();
+                            let mut enabled = !self.playlist.track_playlist_writing
+                                && self.connected_provider_profile(provider) == Some(profile);
+                            let write = choices.write(target);
+                            let label = match write {
+                                Some(RemoteWrite::Pending) => {
+                                    enabled = false;
+                                    trf!("playlist.membership.saving", title = format!("{title} · {name}"))
+                                }
+                                Some(RemoteWrite::Added) => {
+                                    enabled = false;
+                                    trf!("playlist.membership.already-added-to", title = title, provider = name)
+                                }
+                                Some(RemoteWrite::Failed { failure, .. }) if failure.retry => {
+                                    trf!("playlist.membership.retry-to", title = title, provider = name)
+                                }
+                                Some(RemoteWrite::Failed { .. }) => {
+                                    enabled = false;
+                                    trf!("playlist.membership.not-written-to", title = title, provider = name)
+                                }
+                                None => trf!("playlist.membership.add-provider", title = title, provider = name),
+                            };
+                            items.push(Item::new(label, IconName::ListMusic, Command::AddToPlaylist {
+                                menu: menu_id,
+                                target: target.clone(),
+                                enabled,
+                            }).separated(separate && index == 0));
+                            if let Some(RemoteWrite::Failed { failure, .. }) = write {
+                                items.push(unavailable(failure.message.clone()));
+                            }
+                        }
                         if !choices.unavailable.is_empty() {
                             items.push(unavailable(trf!(
                                 "playlist.membership.unavailable",
@@ -1637,41 +1675,4 @@ impl MainView {
         items
     }
 
-    fn write_track_playlist(
-        &mut self,
-        target: playlist_destinations::Target,
-        cx: &mut Context<Self>,
-    ) {
-        if self.playlist.track_playlist_writing {
-            return;
-        }
-        self.playlist.track_playlist_writing = true;
-        cx.spawn(async move |view, cx| {
-            let result = crate::runtime::network()
-                .spawn(move || {
-                    playlist_destinations::append(&target).map(|key| (key, target.title))
-                })
-                .await;
-            let _ = view.update(cx, |view, cx| {
-                view.playlist.track_playlist_writing = false;
-                let notice = match result {
-                    Ok((key, title)) => {
-                        view.playlist.snapshots.forget(&key);
-                        if let Some(open) = &mut view.playlist.open
-                            && open.target.key == key
-                        {
-                            open.request.take();
-                            view.refresh_playlist(cx);
-                        }
-                        trf!("playlist.membership.added", title)
-                    }
-                    Err(error) => trf!("playlist.membership.add-error", error),
-                };
-                view.player
-                    .update(cx, |bar, cx| bar.show_notice(notice, cx));
-                view.finish_shutdown(cx);
-            });
-        })
-        .detach();
-    }
 }

@@ -1,15 +1,18 @@
 use crate::tr;
 
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
+use std::{
+    collections::HashSet,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 use gpui::{AppContext, Context, Entity, EntityId, Subscription, Window};
 use guise::{TextInput, TextInputEvent};
 
 use crate::{
-    music::library::playlist_destinations,
+    music::{library::playlist_destinations, likes::LikeIdentity},
     playback::QueueEntry,
     playlist::{Media, PlaylistKey, PlaylistTrack},
     storage::{ManualPlaylistMembership, Store},
@@ -23,6 +26,7 @@ pub(super) struct PlaylistMembershipMenu {
     pub local: Option<LocalMembership>,
     pub remote: Option<Result<RemoteMembership, String>>,
     pub query: String,
+    identities: HashSet<LikeIdentity>,
     remote_request: Option<Request>,
 }
 
@@ -37,6 +41,16 @@ pub(super) struct LocalMembership {
 pub(super) struct RemoteMembership {
     pub targets: VisibleRows<playlist_destinations::Target>,
     pub unavailable: Vec<&'static str>,
+    writes: Vec<(playlist_destinations::Target, RemoteWrite)>,
+}
+
+pub(super) enum RemoteWrite {
+    Pending,
+    Added,
+    Failed {
+        target: playlist_destinations::Target,
+        failure: playlist_destinations::AppendFailure,
+    },
 }
 
 pub(super) struct VisibleRows<T> {
@@ -72,9 +86,22 @@ impl RemoteMembership {
     fn new(choices: playlist_destinations::Choices) -> Self {
         Self {
             targets: VisibleRows::new(choices.targets, |target| {
-                crate::music::normalized(&format!("{} {}", target.title, target.platform()))
+                crate::music::normalized(&format!("{} {}", target.title, target.destination()))
             }),
             unavailable: choices.unavailable,
+            writes: Vec::new(),
+        }
+    }
+
+    pub(super) fn write(&self, original: &playlist_destinations::Target) -> Option<&RemoteWrite> {
+        self.writes.iter().find(|(target, _)| target.same_target(original)).map(|(_, write)| write)
+    }
+
+    pub(super) fn set_write(&mut self, original: playlist_destinations::Target, write: RemoteWrite) {
+        if let Some((_, current)) = self.writes.iter_mut().find(|(target, _)| target.same_target(&original)) {
+            *current = write;
+        } else {
+            self.writes.push((original, write));
         }
     }
 }
@@ -104,6 +131,10 @@ pub(super) fn local_path(track: &PlaylistTrack) -> Option<&str> {
 impl PlaylistMembershipMenu {
     pub(super) fn local_path(&self) -> Option<&str> {
         local_path(&self.local.as_ref()?.track)
+    }
+
+    pub(super) fn matches_recordings(&self, recordings: &[QueueEntry]) -> bool {
+        self.identities == recording_identities(recordings)
     }
 
     pub(super) fn new(
@@ -143,6 +174,7 @@ impl PlaylistMembershipMenu {
             pending: None,
             error: None,
         });
+        let identities = recording_identities(&recordings);
         let cancelled = Arc::new(AtomicBool::new(false));
         let work = cancelled.clone();
         let task = cx.spawn(async move |view, cx| {
@@ -171,12 +203,19 @@ impl PlaylistMembershipMenu {
             local,
             remote: None,
             query: String::new(),
+            identities,
             remote_request: Some(Request {
                 cancelled,
                 _task: task,
             }),
         }
     }
+}
+
+fn recording_identities(recordings: &[QueueEntry]) -> HashSet<LikeIdentity> {
+    recordings.iter()
+        .filter_map(|item| LikeIdentity::from_track(&item.playlist, &item.track))
+        .collect()
 }
 
 fn is_request(request: &Option<Request>, token: &Arc<AtomicBool>) -> bool {
@@ -223,6 +262,80 @@ fn read_local(track: &PlaylistTrack, cx: &mut Context<MainView>) -> Request {
 }
 
 impl MainView {
+    pub(super) fn write_remote_playlist_membership(
+        &mut self,
+        menu_id: EntityId,
+        original: playlist_destinations::Target,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.playlist.track_playlist_writing || self.disconnecting() || self.is_settings_login() {
+            return;
+        }
+        let (provider, profile) = original.provider_profile();
+        if self.connected_provider_profile(provider) != Some(profile) {
+            return;
+        }
+        let Some(remote) = self.track_playlist_menu_mut()
+            .filter(|menu| menu.search.entity_id() == menu_id)
+            .and_then(|menu| menu.remote.as_mut()?.as_mut().ok())
+            .filter(|remote| remote.targets.visible().any(|target| target.same_target(&original)))
+        else {
+            return;
+        };
+        let target = match remote.write(&original) {
+            Some(RemoteWrite::Failed { target, failure }) if failure.retry => target.clone(),
+            None => original.clone(),
+            _ => return,
+        };
+        remote.set_write(original.clone(), RemoteWrite::Pending);
+        self.playlist.track_playlist_writing = true;
+        window.focus(&self.playlist.menu_focus, cx);
+        cx.spawn(async move |view, cx| {
+            let written = target.clone();
+            let result = crate::runtime::network()
+                .spawn(move || playlist_destinations::append(&written))
+                .await;
+            let _ = view.update(cx, |view, cx| {
+                view.playlist.track_playlist_writing = false;
+                let (state, notice) = match result {
+                    Ok(outcome) => {
+                        view.playlist.snapshots.forget(&outcome.key);
+                        if let Some(open) = &mut view.playlist.open
+                            && open.target.key == outcome.key
+                        {
+                            open.request.take();
+                            view.refresh_playlist(cx);
+                        }
+                        let destination = target.destination();
+                        let title = &target.title;
+                        let notice = if outcome.already_present {
+                            crate::trf!("playlist.membership.already-added-to", title = title, provider = destination)
+                        } else {
+                            crate::trf!("playlist.membership.added-to", title = title, provider = destination)
+                        };
+                        (RemoteWrite::Added, notice)
+                    }
+                    Err(failure) => {
+                        let notice = crate::trf!("playlist.membership.add-failed-to", title = target.title, provider = target.destination(), error = failure.message);
+                        let target = failure.retry_target(target);
+                        (RemoteWrite::Failed { target, failure }, notice)
+                    }
+                };
+                if let Some(remote) = view.track_playlist_menu_mut()
+                    .filter(|menu| menu.search.entity_id() == menu_id)
+                    .and_then(|menu| menu.remote.as_mut()?.as_mut().ok())
+                {
+                    remote.set_write(original, state);
+                }
+                view.player.update(cx, |bar, cx| bar.show_notice(notice, cx));
+                view.finish_shutdown(cx);
+                cx.notify();
+            });
+        }).detach();
+        cx.notify();
+    }
+
     pub(super) fn write_manual_playlist_membership(
         &mut self,
         menu_id: EntityId,
