@@ -55,7 +55,7 @@ impl<T> VisibleRows<T> {
         self.visible.clear();
         let terms: Vec<_> = query.split_whitespace().collect();
         self.visible.extend(self.tokens.iter().enumerate()
-            .filter(|(_, key)| terms.iter().all(|word| key.contains(word)))
+            .filter(|(_, key)| terms.iter().all(|&word| key.contains(word)))
             .map(|(index, _)| index));
     }
 

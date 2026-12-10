@@ -4,7 +4,7 @@ mod organization;
 use crate::{tr, trf};
 
 use gpui::{
-    AnyWindowHandle, App, ClipboardItem, Context, Div, ElementId, EntityId, FocusHandle,
+    AnyWindowHandle, ClipboardItem, Context, Div, ElementId, EntityId, FocusHandle,
     KeyDownEvent, Role, ScrollHandle, SharedString, Stateful, Toggled, Window, div, prelude::*, px,
 };
 use guise::IconName;
@@ -1258,7 +1258,7 @@ impl MainView {
                 enabled: true,
             } => {
                 if let Some(popup) = &self.playlist.menu
-                    && let Some(index) = self.menu_items(popup, cx).iter().position(|item| {
+                    && let Some(index) = self.menu_items(popup).iter().position(|item| {
                         matches!(item.command, Command::SetLocalMembership { id: row, .. } if row == id)
                     })
                     && let Some(popup) = &mut self.playlist.menu
