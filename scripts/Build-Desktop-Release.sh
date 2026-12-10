@@ -51,7 +51,7 @@ if [[ "${3:-}" == --with-torrent-worker ]]; then
     torrent_check_runtime_loader "$torrent_worker" "$work/worker-runtime"
     export MEDIADEKA_BUNDLED_TORRENT_WORKER_SHA256
     MEDIADEKA_BUNDLED_TORRENT_WORKER_SHA256="$(sha256sum "$torrent_worker" | cut -d ' ' -f 1)"
-    platform=$torrent_platform
+    platform=linux-x64-debian13
     features=(--features bundled-torrent-worker)
 else
     unset MEDIADEKA_BUNDLED_TORRENT_WORKER_SHA256
@@ -105,7 +105,7 @@ PY
 }
 
 make_linux_package() {
-    local stage="$work/debian/mediadeka" binary library docs dependencies torrent_dependency= package_version="$version~preview"
+    local stage="$work/debian/mediadeka" binary library docs dependencies torrent_dependency='' package_version="$version~preview"
     local package="$output/Mediadeka-$version-preview-$platform.deb"
     binary="$stage/usr/lib/mediadeka/mediadeka"
     library="$stage/usr/lib/mediadeka/libmpv.so.2"

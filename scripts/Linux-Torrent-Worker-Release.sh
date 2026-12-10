@@ -5,7 +5,6 @@ torrent_engine_package=libtorrent-rasterbar2.0t64
 torrent_engine_development_package=libtorrent-rasterbar-dev
 torrent_engine_debian_version=2.0.11-1
 torrent_crypto_package=libssl3t64
-torrent_platform=linux-x64-debian13
 torrent_lib=/usr/lib/x86_64-linux-gnu
 
 torrent_worker_fail() {
@@ -120,21 +119,26 @@ required = {
     "usr/bin/mediadeka": ("link", 0o777),
 }
 seen = set()
+problem = None
 with tarfile.open(fileobj=sys.stdin.buffer, mode="r|") as archive:
     for member in archive:
         path = member.name.removeprefix("./").removesuffix("/")
         if path not in required:
             if path.startswith("usr/lib/mediadeka/"):
-                raise SystemExit(f"Unexpected runtime member: {path}")
+                problem = problem or f"Unexpected runtime member: {path}"
             continue
         if path in seen:
-            raise SystemExit(f"Duplicate package member: {path}")
+            problem = problem or f"Duplicate package member: {path}"
         seen.add(path)
         kind, mode = required[path]
         matches = {"file": member.isfile(), "directory": member.isdir(),
                    "link": member.issym() and member.linkname == "../lib/mediadeka/mediadeka"}
         if not matches[kind] or member.uid or member.gid or member.mode != mode:
-            raise SystemExit(f"Unexpected ownership, modes or type for {path}")
+            problem = problem or f"Unexpected ownership, modes or type for {path}"
+while sys.stdin.buffer.read(64 * 1024):
+    pass
+if problem:
+    raise SystemExit(problem)
 if missing := required.keys() - seen:
     raise SystemExit(f"Missing package members: {sorted(missing)}")
 '

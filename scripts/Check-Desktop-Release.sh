@@ -38,8 +38,7 @@ unset MEDIADEKA_LIBMPV_PATH
 export MEDIADEKA_PROFILE_DIR="$work/gui-profile"
 
 check_gui_profile() {
-    local attempt
-    for attempt in {1..100}; do
+    for _ in {1..100}; do
         if [[ -f "$MEDIADEKA_PROFILE_DIR/mediadeka.sqlite3" ]]; then return 0; fi
         sleep .1
     done
@@ -135,8 +134,7 @@ PULSE
     pulseaudio -n --daemonize=no --exit-idle-time=-1 --log-target=stderr \
         --file "$work/ci.pa" > "$work/pulse.log" 2>&1 &
     pulse_pid=$!
-    local attempt
-    for attempt in {1..50}; do
+    for _ in {1..50}; do
         if pactl info >/dev/null 2>&1; then
             pactl list short sinks
             pactl list short sources
@@ -155,8 +153,7 @@ start_macos_audio() {
         if ! SwitchAudioSource -a -t output | grep -Fxq 'BlackHole 2ch'; then
             sudo killall coreaudiod
         fi
-        local attempt
-        for attempt in {1..30}; do
+        for _ in {1..30}; do
             if SwitchAudioSource -a -t output | grep -Fxq 'BlackHole 2ch'; then
                 previous_output="$(SwitchAudioSource -c -t output)"
                 SwitchAudioSource -t output -s 'BlackHole 2ch'
