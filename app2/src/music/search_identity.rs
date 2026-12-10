@@ -191,10 +191,9 @@ impl PublicEvidence {
                 .isrc
                 .as_deref()
                 .and_then(super::identity::normalize_isrc)
+            && !self.isrc.contains(&isrc)
         {
-            if !self.isrc.contains(&isrc) {
-                return false;
-            }
+            return false;
         }
         (!self.mbid.is_empty() && self.mbid == mbids) || self.matches_native(object, profile)
     }

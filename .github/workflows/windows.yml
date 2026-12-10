@@ -11,6 +11,10 @@ on:
         description: Build the Windows preview package in addition to checks
         type: boolean
         default: false
+      paired:
+        description: Build and verify only the paired preview on feature/torrent-acquisition
+        type: boolean
+        default: false
 
 concurrency:
   group: windows-${{ github.event_name == 'push' && github.run_id || github.event.pull_request.number || github.ref }}
@@ -25,7 +29,7 @@ env:
 
 jobs:
   check:
-    if: github.event_name != 'push'
+    if: github.event_name != 'push' && !inputs.paired
     runs-on: windows-2025
     timeout-minutes: 45
     defaults:
@@ -65,7 +69,7 @@ jobs:
         run: cargo build --locked --features embedded-dxbc
 
   candidate:
-    if: github.event_name == 'workflow_dispatch' && inputs.full == true
+    if: github.event_name == 'workflow_dispatch' && inputs.full == true && !inputs.paired
     needs: check
     runs-on: windows-2025
     timeout-minutes: 55
@@ -96,6 +100,7 @@ jobs:
   torrent-worker-candidate:
     if: >-
       (github.event_name == 'push' && github.ref == 'refs/heads/feature/torrent-acquisition' && contains(github.event.head_commit.message, '[windows-package]')) ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feature/torrent-acquisition' && inputs.paired) ||
       github.event.pull_request.head.ref == 'implementation/tim-186-torrent-transport-v5' ||
       github.event.pull_request.head.ref == 'implementation/tim-157-music-acquisition-experience'
     runs-on: windows-2025
@@ -103,6 +108,7 @@ jobs:
     env:
       VCPKG_REVISION: 9eec002df1cd109f8f104cd966a763daf9751489
       VCPKG_DISABLE_METRICS: '1'
+      CARGO_TARGET_DIR: ${{ github.workspace }}/app2/target
     steps:
       - uses: actions/checkout@v6
         with:
@@ -125,10 +131,18 @@ jobs:
       - name: Install Rust
         shell: pwsh
         run: |
-          rustup toolchain install $env:RUST_VERSION --profile minimal
+          rustup toolchain install $env:RUST_VERSION --profile minimal --component rustfmt --component clippy
           if ($LASTEXITCODE -ne 0) { throw 'Rust installation failed' }
           rustup override set $env:RUST_VERSION
           if ($LASTEXITCODE -ne 0) { throw 'Rust toolchain selection failed' }
+      - name: Check formatting and documentation
+        shell: pwsh
+        working-directory: app2
+        run: |
+          cargo fmt --all -- --check
+          if ($LASTEXITCODE -ne 0) { throw 'Formatting check failed' }
+          cargo xtask quality --docs --comments
+          if ($LASTEXITCODE -ne 0) { throw 'Documentation or source comment gate failed' }
       - name: Assemble paired Windows application with its verified static worker
         shell: pwsh
         run: |
@@ -142,6 +156,10 @@ jobs:
           ./scripts/Build-Release.ps1 -RequireClean -WithTorrentWorker -TorrentWorkerDependencyToolchain $toolchain -OutputDirectory $output
           $archive = @(Get-ChildItem -LiteralPath $output -Filter '*-paired-validation.zip')
           if ($archive.Count -ne 1) { throw 'Expected one paired validation archive' }
+          $checksums = Get-Content -LiteralPath (Join-Path $output 'SHA256SUMS-windows-x64-paired-validation.txt')
+          $archiveHash = (Get-FileHash -LiteralPath $archive[0].FullName).Hash.ToLowerInvariant()
+          if ("$archiveHash *$($archive[0].Name)" -cnotin $checksums) { throw 'ZIP checksum mismatch' }
+          Write-Host "ZIP SHA-256: $archiveHash"
           $installed = Join-Path $env:RUNNER_TEMP 'mediadeka-extracted-package'
           Expand-Archive -LiteralPath $archive[0].FullName -DestinationPath $installed
           $build = Get-Content -Raw -LiteralPath (Join-Path $installed 'build-info.json') | ConvertFrom-Json
@@ -156,6 +174,32 @@ jobs:
           }.GetEnumerator()) {
             if ((Get-FileHash -LiteralPath (Join-Path $installed $entry.Key) -Algorithm SHA256).Hash -ne $entry.Value) {
               throw "Archive member digest mismatch: $($entry.Key)"
+            }
+            $binary = Join-Path $installed $entry.Key
+            $headers = & dumpbin.exe /nologo /headers $binary
+            if ($LASTEXITCODE -ne 0 -or !($headers -match '^\s*8664 machine \(x64\)\s*$')) {
+              throw "Archive member is not an x64 PE: $($entry.Key)"
+            }
+            $imports = & dumpbin.exe /nologo /imports $binary
+            if ($LASTEXITCODE -ne 0) { throw "Could not inspect imports: $($entry.Key)" }
+            $dlls = @($imports | ForEach-Object {
+              if ($_ -match '^\s*([A-Za-z0-9._-]+\.dll)\s*$') { $Matches[1] }
+            } | Sort-Object -Unique)
+            if (!$dlls) { throw "No import table found: $($entry.Key)" }
+            foreach ($dll in $dlls) {
+              if ($dll -notmatch '^(api|ext)-ms-' -and
+                  !(Test-Path -LiteralPath (Join-Path $installed $dll) -PathType Leaf) -and
+                  !(Test-Path -LiteralPath (Join-Path $env:SystemRoot "System32/$dll") -PathType Leaf)) {
+                throw "Missing import $dll for $($entry.Key)"
+              }
+            }
+            Write-Host "$($entry.Key) imports: $($dlls -join ', ')"
+          }
+          foreach ($member in @('README.md', 'licenses/GPUI-LICENSE.txt', 'licenses/GPUI-NOTICE.txt',
+                                'licenses/GPUI-Apache-2.0.txt', 'licenses/Librespot-MIT.txt', 'licenses/GolosText-OFL.txt',
+                                'licenses/torrent-worker-libtorrent.txt', 'licenses/torrent-worker-openssl.txt')) {
+            if (!(Test-Path -LiteralPath (Join-Path $installed $member) -PathType Leaf)) {
+              throw "Missing package resource: $member"
             }
           }
           $worker = Join-Path $installed 'mediadeka-torrent-worker.exe'
@@ -172,6 +216,8 @@ jobs:
           $env:MEDIADEKA_BUNDLED_TORRENT_WORKER_SHA256 = $build.torrent_worker_sha256
           Push-Location app2
           try {
+            cargo clippy --locked --release --target x86_64-pc-windows-msvc --features capture,windows-torrent-worker,embedded-dxbc --all-targets -- -D warnings
+            if ($LASTEXITCODE -ne 0) { throw 'Windows Clippy failed' }
             $lines = @(cargo test --locked --release --target x86_64-pc-windows-msvc --lib --features capture,windows-torrent-worker,embedded-dxbc --no-run --message-format=json)
             if ($LASTEXITCODE -ne 0) { throw 'Paired acceptance build failed' }
           } finally {
@@ -186,15 +232,23 @@ jobs:
           Copy-Item -LiteralPath $worker -Destination $fixture
           Copy-Item -LiteralPath (Join-Path $installed 'libmpv-2.dll') -Destination $fixture
           Copy-Item -LiteralPath $tests[0].executable -Destination (Join-Path $fixture 'acceptance.exe')
-          $guard = & (Join-Path $fixture 'acceptance.exe') acquisition::windows_worker_files::tests --test-threads=1
-          $guard | Write-Output
-          if ($LASTEXITCODE -ne 0 -or -not ($guard -match '[1-9][0-9]* passed; 0 failed')) {
-            throw 'Windows checkpoint ACL and directory pin acceptance failed'
+          $acceptance = Join-Path $fixture 'acceptance.exe'
+          Write-Host "Acceptance EXE SHA-256: $((Get-FileHash -LiteralPath $acceptance).Hash)"
+          foreach ($suite in @('acquisition::windows_worker_files::tests',
+                               'music::independent::', 'music::links::metadata::apple::tests',
+                               'ui::music::public_catalog::tests', 'ui::acquisition::quality_view::tests',
+                               'playback::worker::driver::resolve::local_original::tests')) {
+            $result = & $acceptance $suite --test-threads=1
+            $result | Write-Output
+            if ($LASTEXITCODE -ne 0 -or -not ($result -match '[1-9][0-9]* passed; 0 failed')) {
+              throw "Paired acceptance failed: $suite"
+            }
           }
-          foreach ($case in @('windows_worker_exits_with_owner_and_releases_the_exclusive_runner',
-                              'cancelling_a_native_transfer_disconnects_and_does_not_import',
-                              'native_resume::verified_native_pieces_survive_restart_and_are_not_requested_again')) {
-            $result = & (Join-Path $fixture 'acceptance.exe') --ignored --exact "acquisition::acceptance::network_acceptance::native::$case" --test-threads=1
+          $native = 'acquisition::acceptance::network_acceptance::native'
+          foreach ($case in @("${native}::windows_worker_exits_with_owner_and_releases_the_exclusive_runner",
+                              "${native}::cancelling_a_native_transfer_disconnects_and_does_not_import",
+                              "${native}::native_resume::verified_native_pieces_survive_restart_and_are_not_requested_again")) {
+            $result = & $acceptance --ignored --exact $case --test-threads=1
             $result | Write-Output
             if ($LASTEXITCODE -ne 0 -or -not ($result -match '1 passed; 0 failed')) {
               throw "Paired acceptance failed: $case"
@@ -207,4 +261,35 @@ jobs:
             ${{ runner.temp }}/mediadeka-torrent-windows-paired/*-paired-validation.zip
             ${{ runner.temp }}/mediadeka-torrent-windows-paired/SHA256SUMS-windows-x64-paired-validation.txt
           if-no-files-found: error
+          retention-days: 7
+      - name: Probe live guest iTunes search and details
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $acceptance = Join-Path $env:RUNNER_TEMP 'mediadeka-windows-app-fixture/acceptance.exe'
+          $test = 'music::independent::tests::guest_live_itunes_adapter_finds_artists_and_opens_details_without_accounts'
+          $result = & $acceptance --ignored --exact $test --test-threads=1
+          $result | Write-Output
+          if ($LASTEXITCODE -ne 0 -or -not ($result -match '1 passed; 0 failed')) {
+            throw 'The Windows runner could not complete the live iTunes probe'
+          }
+      - name: Capture the native guest and search regression scenario
+        if: github.event_name == 'workflow_dispatch' && inputs.paired
+        continue-on-error: true
+        timeout-minutes: 12
+        shell: pwsh
+        working-directory: app2
+        run: |
+          $installed = Join-Path $env:RUNNER_TEMP 'mediadeka-extracted-package'
+          $build = Get-Content -Raw -LiteralPath (Join-Path $installed 'build-info.json') | ConvertFrom-Json
+          $env:MEDIADEKA_BUNDLED_TORRENT_WORKER_SHA256 = $build.torrent_worker_sha256
+          $output = Join-Path $env:RUNNER_TEMP 'mediadeka-windows-catalog-ux'
+          cargo run --locked --release --target x86_64-pc-windows-msvc --example capture-window --features capture,windows-torrent-worker,embedded-dxbc -- --catalog-ux $output
+          if ($LASTEXITCODE -ne 0) { throw 'Native guest and search capture failed' }
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'workflow_dispatch' && inputs.paired
+        with:
+          name: mediadeka-windows-catalog-ux
+          path: ${{ runner.temp }}/mediadeka-windows-catalog-ux
+          if-no-files-found: warn
           retention-days: 7

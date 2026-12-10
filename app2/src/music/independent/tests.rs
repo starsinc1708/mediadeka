@@ -141,27 +141,34 @@ fn shared_group_does_not_collapse_original_and_remaster_across_catalogs() {
 }
 
 #[test]
-#[ignore = "opt-in: two live public iTunes artist requests"]
-fn guest_live_itunes_adapter_finds_russian_and_english_artists_without_accounts() {
+#[ignore = "opt-in: live public iTunes search and lookup requests"]
+fn guest_live_itunes_adapter_finds_artists_and_opens_details_without_accounts() {
     let stop = AtomicBool::new(false);
+    let source = CatalogSource::ITunes;
     for (query, expected) in [("Овсянкин", "1156448700"), ("Songs: Ohia", "5307592")] {
         assert!(public_query(query));
-        let hits = cache::search(
-            CatalogSource::ITunes,
-            ObjectKind::Artist,
-            query,
-            "US",
-            &stop,
-        )
-        .unwrap();
-        assert!(
-            hits.iter().any(|hit| {
+        let hits = cache::search(source, ObjectKind::Artist, query, "US", &stop).unwrap();
+        let hit = hits
+            .iter()
+            .find(|hit| {
                 hit.link.kind == ObjectKind::Artist
                     && hit.link.id == expected
-                    && CatalogSource::from_link(&hit.link) == Some(CatalogSource::ITunes)
-            }),
-            "no known artist ID {expected} for {query}; received {} rows",
-            hits.len()
-        );
+                    && CatalogSource::from_link(&hit.link) == Some(source)
+            })
+            .unwrap_or_else(|| panic!("no known artist ID {expected} for {query}"));
+        if expected == "5307592" {
+            let artist = cache::detail(source, &hit.link, "US", &stop).unwrap();
+            assert_eq!(artist.item.link.id, expected);
+            let release = artist
+                .related
+                .iter()
+                .find(|item| item.link.kind == ObjectKind::Album)
+                .expect("artist lookup should include an album");
+            let album = cache::detail(source, &release.link, "US", &stop).unwrap();
+            assert_eq!(album.item.link.id, release.link.id);
+            assert!(album.related.iter().any(|track| {
+                track.link.kind == ObjectKind::Track && track.disc_track.is_some()
+            }));
+        }
     }
 }

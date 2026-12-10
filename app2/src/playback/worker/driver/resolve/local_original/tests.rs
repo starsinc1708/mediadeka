@@ -157,7 +157,7 @@ fn legacy_track_confirmation_requires_manual_selection_for_acquired_audio() {
     let mut automatic = Decision::new(&stop, &[], false, Preparation::Playback);
     assert_eq!(
         automatic.matching_files(&store, &entry),
-        [local_path.clone()]
+        std::slice::from_ref(&local_path)
     );
     assert!(automatic.matching_selection(&store, &entry).is_none());
     let request = Resolve {

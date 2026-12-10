@@ -9,6 +9,23 @@ sources:
 
 # Состояние работы
 
+## Windows Preview · TIM-192 / TIM-186 / TIM-157
+
+- Целевая ветка `feature/torrent-acquisition`, база
+  [`2024920ad`](https://github.com/starsinc1708/mediadeka/commit/2024920adffa1561e6d84cc3f54ab10b9183dc23),
+  действующий [PR №122](https://github.com/starsinc1708/mediadeka/pull/122).
+  Компиляция с `-D warnings` на базе выявила три ошибки Clippy в кэше
+  каталога, сравнении ISRC и тесте локальных оригиналов. Исправления сохраняют
+  формат данных, критерии сопоставления и исходную проверку оригинала.
+  [Исходный лог Windows](https://github.com/starsinc1708/mediadeka/actions/runs/48629208111).
+- Сборка и приёмка выполняются в GitHub Actions Windows 2025 из чистого
+  checkout, target `app2/target`, Win64 MSVC, Rust 1.100.0. В ZIP включены
+  `embedded-dxbc` и `windows-torrent-worker`. Отдельный тестовый бинарь
+  включает также `capture` и использует извлечённые из ZIP worker и libmpv.
+  См. [адресный прогон](quality/ci-wave.md#триггеры).
+- Открытые внешние условия Discogs, Deezer, MusicBrainz и CAA остаются
+  в [USER-ACTIONS](USER-ACTIONS.md#внешняя-приёмка-независимого-каталога).
+
 ## Единая ветка торрент-подсистемы · 10 декабря
 
 Продолжать разработку в [`feature/torrent-acquisition`](https://github.com/starsinc1708/mediadeka/tree/feature/torrent-acquisition).

@@ -85,6 +85,9 @@ $files = [ordered]@{
     'README.md' = Join-Path $repository 'README.md'
     'licenses/GPUI-LICENSE.txt' = Join-Path $repository 'licenses/GPUI-LICENSE.txt'
     'licenses/GPUI-NOTICE.txt' = Join-Path $repository 'licenses/GPUI-NOTICE.txt'
+    'licenses/GPUI-Apache-2.0.txt' = Join-Path $repository 'licenses/GPUI-Apache-2.0.txt'
+    'licenses/Librespot-MIT.txt' = Join-Path $repository 'licenses/Librespot-MIT.txt'
+    'licenses/GolosText-OFL.txt' = Join-Path $repository 'app2/assets/fonts/OFL.txt'
 }
 $rootLicense = Join-Path $repository 'LICENSE'
 if (Test-Path -LiteralPath $rootLicense -PathType Leaf) { $files.Add('LICENSE', $rootLicense) }

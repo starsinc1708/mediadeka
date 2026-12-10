@@ -27,7 +27,7 @@ struct Key {
 #[derive(Clone, Debug, serde::Serialize)]
 enum Payload {
     Search(Vec<CatalogHit>),
-    Detail(CatalogDetail),
+    Detail(Box<CatalogDetail>),
 }
 struct Entry {
     key: Key,
@@ -227,14 +227,14 @@ pub(super) fn detail(
                 .collect();
             let partial =
                 detail.partial || related.len() < raw_related || item.tracklist.len() < raw_titles;
-            Ok(Payload::Detail(CatalogDetail {
+            Ok(Payload::Detail(Box::new(CatalogDetail {
                 item,
                 related,
                 partial,
-            }))
+            })))
         },
     )? {
-        Payload::Detail(detail) => Ok(detail),
+        Payload::Detail(detail) => Ok(*detail),
         _ => Err(CatalogError::Unavailable),
     }
 }
