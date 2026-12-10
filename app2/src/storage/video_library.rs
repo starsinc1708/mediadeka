@@ -9,8 +9,9 @@ use std::{
 use rusqlite::{OptionalExtension, Transaction, params};
 
 use crate::video::{
-    EpisodeId, FolderScan, POSTER_URI_PREFIX, ScannedVideo, SeasonId, Source, SourceId, SourceKind,
-    TitleId, TitleKind, VideoAvailability, VideoId, now_ms, valid_poster_key,
+    EpisodeId, FolderScan, POSTER_URI_PREFIX, Progress, ProgressPolicy, ScannedVideo, SeasonId,
+    Source, SourceId, SourceKind, TitleId, TitleKind, VideoAvailability, VideoId, now_ms,
+    valid_poster_key,
 };
 
 use super::{Result, Store, StoreError};
@@ -274,9 +275,7 @@ impl Store {
              LEFT JOIN video_episode e ON e.id = p.episode_id
              LEFT JOIN video_season s ON s.id = e.season_id
              WHERE p.state_rank = 1 AND p.completed = 0 AND p.position_ms > 0
-               AND (p.is_legacy = 1 OR (
-                   p.duration_ms > 0 AND p.position_ms < p.duration_ms * 95 / 100
-               ))
+               AND (p.is_legacy = 1 OR p.duration_ms > 0)
              ORDER BY p.is_legacy, p.updated_at_ms DESC, p.video_id DESC",
         )?;
         let rows = statement
@@ -296,27 +295,33 @@ impl Store {
                 ))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        rows.into_iter()
-            .map(|row| {
-                Ok(ContinueRow {
-                    video: VideoId::parse(row.0).map_err(|_| StoreError::InvalidData)?,
-                    title: TitleId::parse(row.1).map_err(|_| StoreError::InvalidData)?,
-                    title_name: row.2,
-                    episode: row
-                        .3
-                        .map(EpisodeId::parse)
-                        .transpose()
-                        .map_err(|_| StoreError::InvalidData)?,
-                    episode_name: row.4,
-                    season: row.5.and_then(|value| u16::try_from(value).ok()),
-                    number: row.6.and_then(|value| u16::try_from(value).ok()),
-                    poster_uri: self.resolved_poster(row.7),
-                    position_ms: u64::try_from(row.8).map_err(|_| StoreError::InvalidData)?,
-                    duration_ms: u64::try_from(row.9).map_err(|_| StoreError::InvalidData)?,
-                    updated_at_ms: u64::try_from(row.10).map_err(|_| StoreError::InvalidData)?,
-                })
-            })
-            .collect()
+        let policy = ProgressPolicy::default();
+        let mut result = Vec::new();
+        for row in rows {
+            let position_ms = u64::try_from(row.8).map_err(|_| StoreError::InvalidData)?;
+            let duration_ms = u64::try_from(row.9).map_err(|_| StoreError::InvalidData)?;
+            if policy.classify(position_ms, duration_ms, false) != Progress::InProgress {
+                continue;
+            }
+            result.push(ContinueRow {
+                video: VideoId::parse(row.0).map_err(|_| StoreError::InvalidData)?,
+                title: TitleId::parse(row.1).map_err(|_| StoreError::InvalidData)?,
+                title_name: row.2,
+                episode: row
+                    .3
+                    .map(EpisodeId::parse)
+                    .transpose()
+                    .map_err(|_| StoreError::InvalidData)?,
+                episode_name: row.4,
+                season: row.5.and_then(|value| u16::try_from(value).ok()),
+                number: row.6.and_then(|value| u16::try_from(value).ok()),
+                poster_uri: self.resolved_poster(row.7),
+                position_ms,
+                duration_ms,
+                updated_at_ms: u64::try_from(row.10).map_err(|_| StoreError::InvalidData)?,
+            });
+        }
+        Ok(result)
     }
 
     pub(crate) fn video_history(
@@ -1265,7 +1270,7 @@ mod tests {
             .execute(
                 "INSERT INTO video_playback_state
                     (video_id, title_id, position_ms, duration_ms, completed, updated_at_ms)
-                 VALUES (?1, ?2, 9000, 3600000, 0, 10)",
+                 VALUES (?1, ?2, 20000, 3600000, 0, 10)",
                 params![original.id.as_str(), original.title_id.as_str()],
             )
             .unwrap();
@@ -1274,7 +1279,7 @@ mod tests {
                 "INSERT INTO video_watch_event
                     (provider, profile_id, video_id, title_id, started_at_ms, ended_at_ms,
                      position_ms, duration_ms, completed)
-                 VALUES ('', '', ?1, ?2, 10, 20, 9000, 3600000, 0)",
+                 VALUES ('', '', ?1, ?2, 10, 20, 20000, 3600000, 0)",
                 params![original.id.as_str(), original.title_id.as_str()],
             )
             .unwrap();
