@@ -231,7 +231,8 @@ impl SearchBar {
         let generation = self.palette.generation;
         self.palette.query.clone_from(&query);
         self.palette.scope = Some(scope.clone());
-        if query.is_empty() || query.starts_with('>')
+        if query.starts_with('>')
+            || !matches!(SearchInput::new(ObjectKind::Track, &query), Some(SearchInput::Text { .. }))
             || (!scope.sources.includes_local() && !scope.sources.includes_remote())
         {
             cx.notify();
@@ -686,23 +687,29 @@ impl MainView {
                     .text_size(px(text::CAPTION)).text_color(secondary()).child(subtitle)))
                 .on_activate(cx.listener(move |view, _, window, cx| view.activate_palette_choice(&key, window, cx))));
         }
-        let command_mode = search.text(cx).trim_start().starts_with('>');
-        let notice = palette.error.clone().or_else(|| {
-            if palette.pending {
-                Some(crate::tr!("search.palette-searching").to_owned())
-            } else if total == 0 || (!command_mode && !has_saved_results && !search.text(cx).trim().is_empty()) {
-                Some(if command_mode {
-                    crate::tr!("search.palette-empty-actions")
-                } else {
-                    let sources = self.catalog_search_origin(cx);
-                    if !sources.includes_local() && !sources.includes_remote() {
-                        crate::tr!("search.scope-unavailable")
+        let input = search.text(cx);
+        let query = input.trim();
+        let command_mode = query.starts_with('>');
+        let notice = if matches!(SearchInput::new(ObjectKind::Track, query), Some(SearchInput::Url(_))) {
+            None
+        } else {
+            palette.error.clone().or_else(|| {
+                if palette.pending {
+                    Some(crate::tr!("search.palette-searching").to_owned())
+                } else if total == 0 || (!command_mode && !has_saved_results && !query.is_empty()) {
+                    Some(if command_mode {
+                        crate::tr!("search.palette-empty-actions")
                     } else {
-                        crate::tr!("search.palette-empty-catalog")
-                    }
-                }.to_owned())
-            } else { None }
-        });
+                        let sources = self.catalog_search_origin(cx);
+                        if !sources.includes_local() && !sources.includes_remote() {
+                            crate::tr!("search.scope-unavailable")
+                        } else {
+                            crate::tr!("search.palette-empty-catalog")
+                        }
+                    }.to_owned())
+                } else { None }
+            })
+        };
         if let Some(message) = notice {
             list = list.child(div().id("workspace-search-palette-notice").role(Role::Status)
                 .aria_label(message.clone()).flex_none().px(px(space::SM)).text_size(px(text::CAPTION))
