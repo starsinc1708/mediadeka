@@ -831,6 +831,9 @@ fn shelf_tab(
                 .child(tab.title.clone()),
         )
         .on_activate(cx.listener(move |this, _, _, cx| {
+            if selected {
+                return;
+            }
             this.home.shelf_tabs.insert(key.clone(), index);
             this.home.shelf_pages.remove(&key);
             this.home.shelf_turns.remove(&key);
