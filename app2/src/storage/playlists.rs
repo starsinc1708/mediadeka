@@ -377,7 +377,7 @@ impl Store {
                     sql.push_str(" OR ");
                 }
                 sql.push_str(
-                    "instr(mediadeka_search_normalize(title || ' ' || artist || ' ' || COALESCE(album, '')), ?) > 0",
+                    "instr(' ' || mediadeka_search_normalize(title || ' ' || artist || ' ' || COALESCE(album, '')), ' ' || ?) > 0",
                 );
                 parameters.push(variant.to_owned());
             }
