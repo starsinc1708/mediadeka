@@ -504,7 +504,7 @@ impl MainView {
         let (bounds, panel, child) = if let Some(submenu) = &menu.submenu {
             let searching = matches!(submenu, TrackSubmenu::Playlists(_));
             let likes = matches!(submenu, TrackSubmenu::Likes { .. });
-            let choices = self.track_submenu_items(submenu, cx);
+            let choices = self.track_submenu_items(submenu);
             let child_layout = MenuLayout::new(window, LINKS_WIDTH)
                 .with_viewport_budget(MENU_VIEWPORT_FRACTION, px(SUBMENU_MAX_HEIGHT));
             let (rows, rules) = menu_metrics(&choices, searching);
@@ -817,7 +817,7 @@ impl MainView {
         let Some(menu) = self.playlist.menu.as_ref() else {
             return;
         };
-        let items = self.menu_items(menu, cx);
+        let items = self.menu_items(menu);
         let key = event.keystroke.key.as_str();
         if key != "tab" && event.keystroke.modifiers.modified() {
             return;
@@ -870,7 +870,7 @@ impl MainView {
         let Some(menu) = self.playlist.menu.as_ref() else {
             return false;
         };
-        let items = self.menu_items(menu, cx);
+        let items = self.menu_items(menu);
         let count = items.len();
         if let Some(menu) = self.playlist.menu.as_mut().filter(|_| count > 0) {
             let step = if reverse { count - 1 } else { 1 };
@@ -891,9 +891,9 @@ impl MainView {
         true
     }
 
-    fn menu_items(&self, menu: &Menu, cx: &App) -> Vec<Item> {
+    fn menu_items(&self, menu: &Menu) -> Vec<Item> {
         if let Some(submenu) = &menu.submenu {
-            return self.track_submenu_items(submenu, cx);
+            return self.track_submenu_items(submenu);
         }
         self.root_menu_items(menu)
     }
@@ -1532,7 +1532,7 @@ impl MainView {
             .filter(|provider| self.connected_provider_profile(*provider).is_some())
     }
 
-    fn track_submenu_items(&self, submenu: &TrackSubmenu, cx: &App) -> Vec<Item> {
+    fn track_submenu_items(&self, submenu: &TrackSubmenu) -> Vec<Item> {
         let mut items = Vec::new();
         if !matches!(submenu, TrackSubmenu::Likes { .. }) {
             items.push(Item::new(
@@ -1558,11 +1558,6 @@ impl MainView {
                 }));
             }
             TrackSubmenu::Playlists(menu) => {
-                let query = crate::music::normalized(&menu.search.read(cx).text());
-                let matches_filter = |title: &str, source: &str| {
-                    let name = crate::music::normalized(&format!("{title} {source}"));
-                    query.split_whitespace().all(|word| name.contains(word))
-                };
                 let menu_id = menu.search.entity_id();
                 if let Some(local) = &menu.local {
                     match &local.rows {
@@ -1572,8 +1567,7 @@ impl MainView {
                         Some(Err(error)) => items.push(unavailable(error.clone())),
                         Some(Ok(rows)) => {
                             items.extend(
-                                rows.iter()
-                                    .filter(|row| matches_filter(&row.title, "Mediadeka"))
+                                rows.visible()
                                     .map(|row| {
                                         let title = if local.pending == Some(row.id) {
                                             trf!("playlist.membership.saving", title = row.title)
@@ -1608,8 +1602,7 @@ impl MainView {
                         items.extend(
                             choices
                                 .targets
-                                .iter()
-                                .filter(|target| matches_filter(&target.title, target.platform()))
+                                .visible()
                                 .enumerate()
                                 .map(|(index, target)| {
                                     Item::new(
@@ -1633,7 +1626,7 @@ impl MainView {
                     }
                 }
                 if items.len() == 1 {
-                    items.push(unavailable(if query.is_empty() {
+                    items.push(unavailable(if menu.query.is_empty() {
                         tr!("playlist.membership.no-writable").into()
                     } else {
                         tr!("playlist.membership.no-results").into()

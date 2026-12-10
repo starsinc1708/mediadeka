@@ -6,7 +6,7 @@ use std::sync::{
 };
 
 use gpui::{AppContext, Context, Entity, EntityId, Subscription, Window};
-use guise::TextInput;
+use guise::{TextInput, TextInputEvent};
 
 use crate::{
     music::library::playlist_destinations,
@@ -21,16 +21,62 @@ pub(super) struct PlaylistMembershipMenu {
     pub search: Entity<TextInput>,
     _observe: Subscription,
     pub local: Option<LocalMembership>,
-    pub remote: Option<Result<playlist_destinations::Choices, String>>,
+    pub remote: Option<Result<RemoteMembership, String>>,
+    pub query: String,
     remote_request: Option<Request>,
 }
 
 pub(super) struct LocalMembership {
     track: PlaylistTrack,
-    pub rows: Option<Result<Vec<ManualPlaylistMembership>, String>>,
+    pub rows: Option<Result<VisibleRows<ManualPlaylistMembership>, String>>,
     query: Option<Request>,
     pub pending: Option<i64>,
     pub error: Option<String>,
+}
+
+pub(super) struct RemoteMembership {
+    pub targets: VisibleRows<playlist_destinations::Target>,
+    pub unavailable: Vec<&'static str>,
+}
+
+pub(super) struct VisibleRows<T> {
+    rows: Vec<T>,
+    tokens: Vec<String>,
+    visible: Vec<usize>,
+}
+
+impl<T> VisibleRows<T> {
+    fn new(rows: Vec<T>, tokens_for: impl Fn(&T) -> String) -> Self {
+        let tokens = rows.iter().map(tokens_for).collect();
+        Self { rows, tokens, visible: Vec::new() }
+    }
+
+    fn filter(&mut self, query: &str) {
+        self.visible.clear();
+        let terms: Vec<_> = query.split_whitespace().collect();
+        self.visible.extend(self.tokens.iter().enumerate()
+            .filter(|(_, key)| terms.iter().all(|word| key.contains(word)))
+            .map(|(index, _)| index));
+    }
+
+    pub(super) fn visible(&self) -> impl Iterator<Item = &T> {
+        self.visible.iter().filter_map(|&index| self.rows.get(index))
+    }
+}
+
+fn local_tokens(row: &ManualPlaylistMembership) -> String {
+    crate::music::normalized(&format!("{} Mediadeka", row.title))
+}
+
+impl RemoteMembership {
+    fn new(choices: playlist_destinations::Choices) -> Self {
+        Self {
+            targets: VisibleRows::new(choices.targets, |target| {
+                crate::music::normalized(&format!("{} {}", target.title, target.platform()))
+            }),
+            unavailable: choices.unavailable,
+        }
+    }
 }
 
 pub(super) fn local_recording(
@@ -73,8 +119,22 @@ impl PlaylistMembershipMenu {
                 cx,
             )
         });
-        let observe = cx.observe(&search, |view, _, cx| {
-            view.reset_track_playlist_selection(cx)
+        let observe = cx.subscribe(&search, |view, editor, event, cx| {
+            let TextInputEvent::Change(value) = event else { return };
+            let Some(menu) = view.track_playlist_menu_mut()
+                .filter(|menu| menu.search.entity_id() == editor.entity_id())
+            else { return };
+            let query = crate::music::normalized(value);
+            if menu.query != query {
+                menu.query = query;
+                if let Some(Ok(local)) = menu.local.as_mut().and_then(|local| local.rows.as_mut()) {
+                    local.filter(&menu.query);
+                }
+                if let Some(Ok(remote)) = &mut menu.remote {
+                    remote.targets.filter(&menu.query);
+                }
+                view.reset_track_playlist_selection(cx);
+            }
         });
         let local = local.map(|track| LocalMembership {
             query: Some(read_local(&track, cx)),
@@ -88,7 +148,7 @@ impl PlaylistMembershipMenu {
         let task = cx.spawn(async move |view, cx| {
             let check = work.clone();
             let result = crate::runtime::network()
-                .spawn(move || playlist_destinations::choices(&recordings, &check))
+                .spawn(move || playlist_destinations::choices(&recordings, &check).map(RemoteMembership::new))
                 .await;
             let _ = view.update(cx, |view, cx| {
                 let Some(menu) = view.track_playlist_menu_mut() else {
@@ -98,7 +158,10 @@ impl PlaylistMembershipMenu {
                     return;
                 }
                 menu.remote_request = None;
-                menu.remote = Some(result);
+                menu.remote = Some(result.map(|mut choices| {
+                    choices.targets.filter(&menu.query);
+                    choices
+                }));
                 view.reset_track_playlist_selection(cx);
             });
         });
@@ -107,6 +170,7 @@ impl PlaylistMembershipMenu {
             _observe: observe,
             local,
             remote: None,
+            query: String::new(),
             remote_request: Some(Request {
                 cancelled,
                 _task: task,
@@ -130,25 +194,25 @@ fn read_local(track: &PlaylistTrack, cx: &mut Context<MainView>) -> Request {
         let result = crate::runtime::database()
             .spawn(move || {
                 if check.load(Ordering::Relaxed) {
-                    return Ok(Vec::new());
+                    return Ok(VisibleRows::new(Vec::new(), local_tokens));
                 }
                 Store::open_default()
                     .and_then(|store| store.manual_playlist_memberships(&path))
+                    .map(|rows| VisibleRows::new(rows, local_tokens))
                     .map_err(|error| error.to_string())
             })
             .await;
         let _ = view.update(cx, |view, cx| {
-            let Some(local) = view
-                .track_playlist_menu_mut()
-                .and_then(|menu| menu.local.as_mut())
-            else {
-                return;
-            };
+            let Some(menu) = view.track_playlist_menu_mut() else { return };
+            let Some(local) = menu.local.as_mut() else { return };
             if !is_request(&local.query, &work) {
                 return;
             }
             local.query = None;
-            local.rows = Some(result);
+            local.rows = Some(result.map(|mut rows| {
+                rows.filter(&menu.query);
+                rows
+            }));
             view.reset_track_playlist_selection(cx);
         });
     });
@@ -181,7 +245,7 @@ impl MainView {
         else {
             return;
         };
-        if !matches!(&local.rows, Some(Ok(rows)) if rows.iter().any(|row| row.id == id && row.present != present))
+        if !matches!(&local.rows, Some(Ok(rows)) if rows.rows.iter().any(|row| row.id == id && row.present != present))
         {
             return;
         }
@@ -209,17 +273,20 @@ impl MainView {
                 .await;
             let _ = view.update(cx, |view, cx| {
                 view.playlist.local_busy = false;
-                if let Some(local) = view
-                    .track_playlist_menu_mut()
-                    .and_then(|menu| menu.local.as_mut())
-                    .filter(|local| local_path(&local.track) == Some(path.as_str()))
+                if let Some(menu) = view.track_playlist_menu_mut()
+                    && let Some(local) = menu.local.as_mut()
+                        .filter(|local| local_path(&local.track) == Some(path.as_str()))
                 {
                     local.pending = None;
                     match (&result, &mut local.rows) {
                         (Ok((snapshot, _)), Some(Ok(rows))) => {
-                            if let Some(row) = rows.iter_mut().find(|row| row.id == id) {
+                            if let Some((index, row)) = rows.rows.iter_mut().enumerate().find(|(_, row)| row.id == id) {
                                 row.present = present;
-                                row.title = snapshot.playlist.name.clone();
+                                if row.title != snapshot.playlist.name {
+                                    row.title = snapshot.playlist.name.clone();
+                                    rows.tokens[index] = local_tokens(row);
+                                    rows.filter(&menu.query);
+                                }
                             }
                         }
                         (Ok(_), _) => local.query = Some(read_local(&local.track, cx)),
