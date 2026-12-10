@@ -548,15 +548,10 @@ impl Render for VideoWindow {
                 Status::Loading => Some(tr!("video.loading").to_owned()),
                 Status::Error(error) => Some(video_error_label(error)),
                 _ => self
-                    .status
-                    .notice
+                    .save_error
                     .as_ref()
-                    .map(notice_label)
-                    .or_else(|| {
-                        self.save_error
-                            .as_ref()
-                            .map(|error| trf!("video.save-error", error))
-                    })
+                    .map(|error| trf!("video.save-error", error))
+                    .or_else(|| self.status.notice.as_ref().map(notice_label))
                     .or_else(|| self.busy.then(|| tr!("video.busy").to_owned())),
             }
         };
