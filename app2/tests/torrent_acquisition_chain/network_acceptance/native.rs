@@ -103,6 +103,18 @@ fn enrolled_https_reaches_libtorrent_import_and_native_playback_after_seed_shutd
         "set MEDIADEKA_ACCEPT_NATIVE_AUDIO=1 only on an isolated audio stand"
     );
     assert!(bundled_helper().is_file(), "missing bundled helper");
+    #[cfg(windows)]
+    let preview = env::var_os("MEDIADEKA_KEEP_PREVIEW_FIXTURE").is_some_and(|value| value == "1");
+    #[cfg(windows)]
+    let profile = if preview {
+        tempfile::Builder::new()
+            .prefix("mediadeka-preview-owned-")
+            .tempdir_in(env::var_os("RUNNER_TEMP").expect("isolated Windows runner"))
+            .unwrap()
+    } else {
+        tempfile::tempdir().unwrap()
+    };
+    #[cfg(not(windows))]
     let profile = tempfile::tempdir().unwrap();
     let path = profile.path();
     let (stand, selected) = approve_from_https(path);
@@ -148,6 +160,20 @@ fn enrolled_https_reaches_libtorrent_import_and_native_playback_after_seed_shutd
             playback.status()
         );
         thread::sleep(Duration::from_millis(10));
+    }
+    #[cfg(windows)]
+    if preview {
+        let marker = profile.path().join("preview-imported-job.json");
+        fs::write(&marker, serde_json::to_vec(&(*id, &jobs[0].label)).unwrap()).unwrap();
+        let pointer = profile
+            .path()
+            .parent()
+            .unwrap()
+            .join("mediadeka-downloads-preview.txt");
+        let mut pointer = fs::File::create_new(pointer).unwrap();
+        let name = profile.path().file_name().unwrap().to_str().unwrap();
+        pointer.write_all(name.as_bytes()).unwrap();
+        let _owned_profile = profile.keep();
     }
 }
 

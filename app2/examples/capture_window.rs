@@ -254,6 +254,10 @@ fn main() -> gpui::Result<()> {
         return settings::run_equalizer(arguments);
     }
     #[cfg(windows)]
+    if output.as_os_str() == "--downloads-preview" {
+        return catalog_ux::downloads(arguments);
+    }
+    #[cfg(windows)]
     if output.as_os_str() == "--catalog-ux" {
         return catalog_ux::run(arguments);
     }

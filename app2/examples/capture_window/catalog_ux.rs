@@ -1,3 +1,7 @@
+#[path = "downloads_preview.rs"]
+mod downloads_preview;
+pub(super) use downloads_preview::run as downloads;
+
 use std::{
     env,
     ffi::OsString,
@@ -123,10 +127,11 @@ async fn capture(scene: Scene, output: &Path, cx: &mut AsyncApp) -> gpui::Result
     require_label(
         &search,
         "music-search-empty",
-        "В медиатеке ничего не найдено",
+        "В доступных источниках совпадений не найдено. Не все каталоги вернули результат.",
     )?;
-    require_label(&search, "music-search-connect", "Подключить площадку")?;
-    activate(raw, "music-search-connect", cx)?;
+    require_node(&search, "public-catalog-status")?;
+    require_absent(&search, "music-search-connect")?;
+    activate(raw, "home-settings", cx)?;
     require_node(&snapshot(raw, cx)?, "settings-page")?;
     activate(raw, "workspace-back", cx)?;
     wait_node(raw, "music-search-empty", cx).await?;

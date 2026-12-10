@@ -282,6 +282,17 @@ jobs:
           $build = Get-Content -Raw -LiteralPath (Join-Path $installed 'build-info.json') | ConvertFrom-Json
           if ($build.git_commit -ne $source.headSha -or $build.working_tree_dirty) { throw 'Reused ZIP source mismatch' }
           Write-Host "Reused ZIP source: $($source.headSha); SHA-256: $hash"
+      - name: Compare Windows worker launch conditions on owned FLAC
+        if: env.REUSE_RUN
+        continue-on-error: true
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          $installed = Join-Path $env:RUNNER_TEMP 'mediadeka-extracted-package'
+          $build = Get-Content -Raw -LiteralPath (Join-Path $installed 'build-info.json') | ConvertFrom-Json
+          $worker = Join-Path $installed 'mediadeka-torrent-worker.exe'
+          python app2/tests/torrent_acquisition_chain/windows_worker_launch_probe.py $worker $build.torrent_worker_sha256
+          if ($LASTEXITCODE -ne 0) { throw 'Worker launch baseline failed' }
       - name: Run paired Windows acceptance
         id: paired-acceptance
         shell: pwsh
@@ -322,6 +333,7 @@ jobs:
           }
           $env:MEDIADEKA_ACCEPT_NATIVE_AUDIO = '1'
           $env:MEDIADEKA_LOCALIZATION_CAPTURE = '1'
+          $env:MEDIADEKA_KEEP_PREVIEW_FIXTURE = '1'
           $native = 'acquisition::acceptance::network_acceptance::native'
           $failed = @()
           foreach ($case in @("${native}::windows_worker_exits_with_owner_and_releases_the_exclusive_runner",
@@ -366,6 +378,41 @@ jobs:
           $output = Join-Path $env:RUNNER_TEMP 'mediadeka-windows-catalog-ux'
           cargo run --locked --release --config 'profile.release.package.mediadeka.opt-level=0' --target x86_64-pc-windows-msvc --example capture-window --features capture,windows-torrent-worker,embedded-dxbc -- --catalog-ux $output --compact
           if ($LASTEXITCODE -ne 0) { throw 'Native guest and search capture failed' }
+      - name: Capture downloads after verified native import
+        if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || env.REUSE_RUN) && (steps.paired-artifact.outcome == 'success' || steps.reuse-artifact.outcome == 'success') }}
+        continue-on-error: true
+        timeout-minutes: 5
+        shell: pwsh
+        working-directory: app2
+        run: |
+          $fixture = Join-Path $env:RUNNER_TEMP 'mediadeka-downloads-preview.txt'
+          if (!(Test-Path -LiteralPath $fixture -PathType Leaf)) {
+            throw 'No imported test FLAC: cannot capture a populated downloads panel'
+          }
+          $installed = Join-Path $env:RUNNER_TEMP 'mediadeka-extracted-package'
+          $build = Get-Content -Raw -LiteralPath (Join-Path $installed 'build-info.json') | ConvertFrom-Json
+          $env:MEDIADEKA_BUNDLED_TORRENT_WORKER_SHA256 = $build.torrent_worker_sha256
+          $output = Join-Path $env:RUNNER_TEMP 'mediadeka-windows-catalog-ux/downloads'
+          cargo run --locked --release --config 'profile.release.package.mediadeka.opt-level=0' --target x86_64-pc-windows-msvc --example capture-window --features capture,windows-torrent-worker,embedded-dxbc -- --downloads-preview $output
+          if ($LASTEXITCODE -ne 0) { throw 'Native downloads panel capture failed' }
+      - name: Capture populated native artist and album cards
+        if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || env.REUSE_RUN) && (steps.paired-artifact.outcome == 'success' || steps.reuse-artifact.outcome == 'success') }}
+        continue-on-error: true
+        timeout-minutes: 8
+        shell: pwsh
+        run: |
+          $acceptance = Join-Path $env:RUNNER_TEMP 'mediadeka-windows-app-fixture/acceptance.exe'
+          $output = Join-Path $env:RUNNER_TEMP 'mediadeka-windows-catalog-ux'
+          $env:MEDIADEKA_UNIFIED_ARTIST_EVIDENCE = Join-Path $output 'artist'
+          $env:MEDIADEKA_UNIFIED_RELEASE_EVIDENCE = Join-Path $output 'album'
+          $prefix = 'ui::music::detail::related_acceptance'
+          $failed = @()
+          foreach ($case in @("${prefix}::unified_artist::native_unified_artist_profile", "${prefix}::unified_release::native_unified_release_profile")) {
+            $result = & $acceptance --ignored --exact $case --test-threads=1
+            $result | Write-Output
+            if ($LASTEXITCODE -ne 0 -or -not ($result -match '1 passed; 0 failed')) { $failed += $case }
+          }
+          if ($failed) { throw "Native card acceptance incomplete: $($failed -join ', ')" }
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || env.REUSE_RUN) && (steps.paired-artifact.outcome == 'success' || steps.reuse-artifact.outcome == 'success') }}
         with:
