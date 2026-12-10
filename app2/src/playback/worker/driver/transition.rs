@@ -370,6 +370,7 @@ impl Driver {
             match event {
                 Event::Start(id) => incoming.file.started = id == incoming.file.id,
                 Event::Loaded if incoming.file.started => incoming.file.loaded = true,
+                Event::Buffering(buffering) => incoming.file.buffering = buffering,
                 Event::Restarted if incoming.file.loaded && matches!(incoming.stage, Stage::Warming(_)) => {
                     let output = incoming.mpv.playback_output();
                     if output.is_none() || output != self.frame.output {
@@ -395,6 +396,10 @@ impl Driver {
                 _ => {}
             }
         }
+        if incoming.file.buffering && matches!(incoming.stage, Stage::Mixing { .. }) {
+            self.cancel_transition();
+            self.transition.attempted = true;
+        }
         Ok(())
     }
 
@@ -415,7 +420,7 @@ impl Driver {
                 let start = self.frame.position;
                 let remaining = self.frame.duration.unwrap_or(start) - start;
                 let configured = f64::from(self.transition.preferences.crossfade_secs);
-                if !playing || remaining > configured {
+                if !playing || incoming.file.buffering || remaining > configured {
                     return Ok(());
                 }
                 let enough_audio = incoming.mpv.double(c"duration").is_some_and(|duration| {
@@ -461,18 +466,23 @@ impl Driver {
             self.cancel_failed_incoming(error);
             return Ok(false);
         }
-        let Some(handoff) = self.outgoing_handoff() else {
-            return Ok(false);
-        };
         let Some(Prepared::Crossfade { incoming, .. }) = &self.transition.prepared else {
             return Ok(false);
         };
+        if incoming.mpv.flag(c"paused-for-cache") == Some(true) {
+            self.cancel_transition();
+            self.transition.attempted = true;
+            return Ok(false);
+        }
         if let Err(error) = incoming.mpv.set_blend_gain(1.) {
             self.cancel_transition();
             self.transition.attempted = true;
             self.frame.error = Some(error);
             return Ok(false);
         }
+        let Some(handoff) = self.outgoing_handoff() else {
+            return Ok(false);
+        };
         if !self.transition_current() {
             self.cancel_transition();
             return Ok(false);
