@@ -43,6 +43,7 @@ use crate::{
         design_system::icons,
         fluid_glass::{PageAtmosphere, tokens},
         playlist::{navigation, popup::MenuKind},
+        settings::OriginalRequest,
         theme::{ELEVATED, primary, secondary, surface_border},
         workspace::{MusicTarget, PageState, Route, pins::pin_of_object},
     },
@@ -238,6 +239,24 @@ impl MusicUi {
 }
 
 impl MainView {
+    pub(in crate::ui) fn album_original_request(&self) -> Option<OriginalRequest> {
+        let detail = self.displayed_music_object()?;
+        let target = detail.display_target();
+        if target.object.kind != ObjectKind::Album {
+            return None;
+        }
+        let request = OriginalRequest::new(ObjectKind::Album, &target.title)?;
+        let Some(page) = detail.data.as_ref().map(|data| data.page.as_ref()) else {
+            return Some(request);
+        };
+        Some(request.with_metadata(
+            page.artists.first().map(String::as_str),
+            None,
+            page.version.as_deref(),
+            page.year,
+        ))
+    }
+
     pub(in crate::ui) fn object_atmosphere(&self) -> Option<PageAtmosphere<'_>> {
         let detail = self.displayed_music_object();
         let target = match self.workspace.routes.current() {
@@ -956,9 +975,15 @@ impl MainView {
                         .map(|entry| div().flex().child(self.track_lyrics_action(entry, cx))),
                 )
                 .children(
-                    (kind == ObjectKind::Track && page.is_some())
-                        .then(|| crate::ui::settings::OriginalRequest::new(kind, title))
-                        .flatten()
+                    recording
+                        .and_then(|recording| {
+                            Some(OriginalRequest::new(kind, title)?.with_metadata(
+                                recording.artists.first().map(String::as_str),
+                                recording.album.as_deref(),
+                                recording.version.as_deref(),
+                                recording.year,
+                            ))
+                        })
                         .map(|request| self.acquisition_entrypoint(request, cx)),
                 )
                 .when_some(

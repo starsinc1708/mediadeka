@@ -1,0 +1,171 @@
+use gpui::{Context, Div, canvas, div, prelude::*};
+
+use crate::ui::{MainView, components::scrollbar::set_handle_offset};
+
+use super::super::search::SearchState;
+use super::{
+    PAGE, action,
+    presentation::{self, Tone},
+};
+
+impl MainView {
+    pub(super) fn acquisition_selection_anchor(&self, cx: &Context<Self>) -> Div {
+        let scroll = self.scroll.clone();
+        let wake = self.acquisition.selection_jump.then(|| cx.weak_entity());
+        div().relative().when_some(wake, |anchor, view| {
+            anchor.child(
+                canvas(
+                    move |bounds, window, cx| {
+                        let desired = bounds.top() - scroll.bounds().top() - scroll.offset().y;
+                        window.defer(cx, move |_, cx| {
+                            let _ = view.update(cx, |view, cx| {
+                                if view.workspace.on_settings() && view.acquisition.selection_jump {
+                                    view.acquisition.selection_jump = false;
+                                    view.stop_workspace_scrolling();
+                                    set_handle_offset(&view.scroll, desired);
+                                    cx.notify();
+                                }
+                            });
+                        });
+                    },
+                    |_, (), _, _| {},
+                )
+                .absolute()
+                .top_0()
+                .left_0(),
+            )
+        })
+    }
+
+    pub(super) fn acquisition_search_results(&self, editable: bool, cx: &Context<Self>) -> Div {
+        let pane = &self.acquisition;
+        let glass = self.glass_controls(cx);
+        let mut section = presentation::stack().child(presentation::intro(
+            crate::tr!("acq.search-title"),
+            crate::tr!("acq.search-scope"),
+            cx,
+        ));
+        section = match &pane.search {
+            None | Some(SearchState::Pending) => section.child(presentation::state(
+                "acq-search-pending",
+                crate::tr!("acq.search-pending"),
+                Tone::Neutral,
+                cx,
+            )),
+            Some(SearchState::Failed(error)) => section.child(presentation::state(
+                "acq-search-error",
+                crate::trf!("acq.search-error", error),
+                Tone::Error,
+                cx,
+            )),
+            Some(SearchState::Results(hits)) if hits.is_empty() => {
+                section.child(presentation::state(
+                    "acq-search-empty",
+                    crate::tr!("acq.search-empty"),
+                    Tone::Neutral,
+                    cx,
+                ))
+            }
+            Some(SearchState::Results(hits)) => {
+                let page = pane.search_page;
+                let pages = hits.len().div_ceil(PAGE);
+                section
+                    .child(presentation::note(
+                        crate::trf!("acq.search-count", count = hits.len()),
+                        cx,
+                    ))
+                    .children(hits.iter().enumerate().skip(page * PAGE).take(PAGE).map(
+                        |(index, hit)| {
+                            let selection = hit.clone();
+                            let selected = pane.selected_hit.as_ref().is_some_and(|active| {
+                                active.catalog_pin == hit.catalog_pin
+                                    && active.source_id == hit.source_id
+                                    && active.file_indices == hit.file_indices
+                            });
+                            let label = if hit.artist.is_empty() {
+                                hit.title.clone()
+                            } else {
+                                crate::trf!(
+                                    "acq.search-result",
+                                    title = &hit.title,
+                                    artist = &hit.artist
+                                )
+                            };
+                            presentation::actions()
+                                .child(presentation::note(label, cx))
+                                .child(presentation::note(
+                                    crate::trf!(
+                                        "acq.search-file-count",
+                                        count = hit.file_indices.len()
+                                    ),
+                                    cx,
+                                ))
+                                .child(
+                                    action(
+                                        glass,
+                                        format!("acq-search-hit-{index}"),
+                                        if selected {
+                                            crate::tr!("acq.search-selected")
+                                        } else {
+                                            crate::tr!("acq.search-choose")
+                                        },
+                                        701 + (index % PAGE) as isize,
+                                        editable && !selected,
+                                    )
+                                    .on_click(cx.listener(
+                                        move |view, _, _, cx| {
+                                            view.choose_search_result(selection.clone(), cx);
+                                        },
+                                    )),
+                                )
+                        },
+                    ))
+                    .when(pages > 1, |list| {
+                        list.child(presentation::actions().children([false, true].map(|next| {
+                            let enabled = if next { page + 1 < pages } else { page > 0 };
+                            action(
+                                glass,
+                                format!("acq-search-page-{next}"),
+                                if next {
+                                    crate::tr!("acq.next")
+                                } else {
+                                    crate::tr!("acq.prev")
+                                },
+                                709,
+                                editable && enabled,
+                            )
+                            .on_click(cx.listener(
+                                move |view, _, _, cx| {
+                                    view.original_search_page(next, cx);
+                                },
+                            ))
+                        })))
+                    })
+            }
+        };
+        section
+            .when(pane.pending_hit, |section| {
+                section.child(presentation::state(
+                    "acq-search-verifying",
+                    crate::tr!("acq.search-verifying"),
+                    Tone::Neutral,
+                    cx,
+                ))
+            })
+            .when(
+                !matches!(pane.search, Some(SearchState::Pending)),
+                |section| {
+                    section.child(
+                        action(
+                            glass,
+                            "acq-search-retry".into(),
+                            crate::tr!("acq.search-retry"),
+                            709,
+                            editable,
+                        )
+                        .on_click(cx.listener(|view, _, _, cx| view.start_original_search(cx))),
+                    )
+                },
+            )
+    }
+}

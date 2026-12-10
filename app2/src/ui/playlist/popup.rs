@@ -143,7 +143,7 @@ fn original_track_item(track: &PlaylistTrack) -> Option<Item> {
     if matches!(&track.media, Some(Media::File(_))) {
         return None;
     }
-    let request = OriginalRequest::new(crate::music::ObjectKind::Track, &track.title)?;
+    let request = OriginalRequest::from_track(track)?;
     Some(Item::new(
         request.label(),
         IconName::Download,

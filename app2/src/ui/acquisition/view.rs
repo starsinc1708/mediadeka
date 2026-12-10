@@ -2,6 +2,8 @@
 mod catalog_view;
 #[path = "quality_view.rs"]
 mod quality_view;
+#[path = "search_view.rs"]
+mod search_view;
 
 use gpui::{Context, Div, div, prelude::*};
 use guise::{Button, Chip, Size, Variant};
@@ -48,12 +50,14 @@ impl MainView {
             .child(self.acquisition_heading(cx))
             .child(presentation::note(crate::tr!("acq.description"), cx))
             .when_some(pane.request.as_ref(), |section, request| {
-                section.child(presentation::state(
-                    "acq-request-context",
-                    request.caption(),
-                    Tone::Neutral,
-                    cx,
-                ))
+                section
+                    .child(presentation::state(
+                        "acq-request-context",
+                        request.caption(),
+                        Tone::Neutral,
+                        cx,
+                    ))
+                    .child(self.acquisition_search_results(editable, cx))
             })
             .when_some(pane.notice.as_ref(), |section, (message, tone)| {
                 section.child(presentation::state(
@@ -62,6 +66,13 @@ impl MainView {
                     *tone,
                     cx,
                 ))
+            })
+            .when(pane.selected_hit.is_some(), |section| {
+                section.when_some(pane.preview.as_deref(), |section, preview| {
+                    section
+                        .child(self.acquisition_selection_anchor(cx))
+                        .child(self.acquisition_selection(preview, editable, cx))
+                })
             })
             .child(self.acquisition_catalogs(editable, cx))
             .child(
@@ -123,8 +134,10 @@ impl MainView {
                         .on_click(cx.listener(|view, _, _, cx| view.refresh_acquisition(cx))),
                     ),
             )
-            .when_some(pane.preview.as_deref(), |section, preview| {
-                section.child(self.acquisition_selection(preview, editable, cx))
+            .when(pane.selected_hit.is_none(), |section| {
+                section.when_some(pane.preview.as_deref(), |section, preview| {
+                    section.child(self.acquisition_selection(preview, editable, cx))
+                })
             })
             .when(!pane.loaded || pane.jobs.is_empty(), |section| {
                 section.child(presentation::note(

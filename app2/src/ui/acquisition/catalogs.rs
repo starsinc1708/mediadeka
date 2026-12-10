@@ -51,6 +51,7 @@ impl MainView {
         }
         pane.revoke_pending = None;
         pane.notice = None;
+        let epoch = pane.search_epoch;
         pane.task = Some(cx.spawn(async move |view, cx| {
             let requested_pin = pin.clone();
             let result = runtime::disk()
@@ -67,7 +68,7 @@ impl MainView {
                 let visible = view.music_page() == crate::ui::workspace::Page::Settings;
                 let pane = &mut view.acquisition;
                 pane.task = None;
-                if visible {
+                if visible && pane.search_epoch == epoch {
                     match result {
                         Ok(Some(preview)) => {
                             pane.preview = Some(Arc::new(preview));
@@ -107,6 +108,7 @@ impl MainView {
             return;
         };
         pane.notice = None;
+        let epoch = pane.search_epoch;
         pane.task = Some(cx.spawn(async move |view, cx| {
             let result = runtime::disk()
                 .spawn(move || {
@@ -119,7 +121,7 @@ impl MainView {
                 let visible = view.music_page() == crate::ui::workspace::Page::Settings;
                 let pane = &mut view.acquisition;
                 pane.task = None;
-                if visible {
+                if visible && pane.search_epoch == epoch {
                     match result {
                         Ok((catalog, saved)) => {
                             pane.preview = Some(Arc::new(saved));
@@ -159,6 +161,7 @@ impl MainView {
             })
         });
         self.acquisition.notice = None;
+        let epoch = self.acquisition.search_epoch;
         self.acquisition.task = Some(cx.spawn(async move |view, cx| {
             let result = async {
                 let file = match prompt {
@@ -193,7 +196,7 @@ impl MainView {
                 let visible = view.music_page() == crate::ui::workspace::Page::Settings;
                 let pane = &mut view.acquisition;
                 pane.task = None;
-                if visible {
+                if visible && pane.search_epoch == epoch {
                     match result {
                         Ok(Some((preview, pin, index))) => {
                             pane.preview = Some(Arc::new(preview));
@@ -226,6 +229,7 @@ impl MainView {
             prompt: Some(crate::tr!("acq.choose").into()),
         });
         self.acquisition.notice = None;
+        let epoch = self.acquisition.search_epoch;
         self.acquisition.task = Some(cx.spawn(async move |view, cx| {
             let result = match prompt.await {
                 Ok(Ok(Some(paths))) if paths.len() == 1 => {
@@ -242,7 +246,7 @@ impl MainView {
                 let visible = view.music_page() == crate::ui::workspace::Page::Settings;
                 let pane = &mut view.acquisition;
                 pane.task = None;
-                if visible {
+                if visible && pane.search_epoch == epoch {
                     match result {
                         Ok(None) => {}
                         Ok(Some(preview)) => {

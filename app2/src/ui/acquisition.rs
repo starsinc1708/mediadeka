@@ -1,5 +1,7 @@
 #[path = "acquisition/catalogs.rs"]
 mod catalogs;
+#[path = "acquisition/search.rs"]
+mod search;
 #[path = "acquisition/view.rs"]
 mod view;
 
@@ -10,9 +12,11 @@ use guise::{Size, TextInput};
 
 use crate::{
     acquisition::{
-        self, Action, JobState, JobView, Preview, SavedCatalog, quality::selection::VersionPolicy,
+        self, Action, JobState, JobView, Preview, SavedCatalog, TorrentSearchHit,
+        TorrentSearchQuery, quality::selection::VersionPolicy,
     },
     music::ObjectKind,
+    playlist::PlaylistTrack,
     runtime,
     storage::Store,
     ui::MainView,
@@ -26,6 +30,10 @@ const PAGE: usize = 8;
 pub(in crate::ui) struct OriginalRequest {
     kind: ObjectKind,
     title: String,
+    artist: Option<String>,
+    release: Option<String>,
+    edition: Option<String>,
+    year: Option<u16>,
 }
 
 impl OriginalRequest {
@@ -34,7 +42,52 @@ impl OriginalRequest {
         (matches!(kind, ObjectKind::Track | ObjectKind::Album) && !title.is_empty()).then(|| Self {
             kind,
             title: title.chars().take(240).collect(),
+            artist: None,
+            release: None,
+            edition: None,
+            year: None,
         })
+    }
+
+    pub(in crate::ui) fn with_metadata(
+        mut self,
+        artist: Option<&str>,
+        release: Option<&str>,
+        edition: Option<&str>,
+        year: Option<u32>,
+    ) -> Self {
+        let meaningful = |value: &str| {
+            let value = value.trim();
+            (!value.is_empty()).then(|| value.chars().take(240).collect())
+        };
+        self.artist = artist.and_then(meaningful);
+        self.release = release.and_then(meaningful);
+        self.edition = edition.and_then(meaningful);
+        self.year = year
+            .filter(|year| *year != 0)
+            .and_then(|year| year.try_into().ok());
+        self
+    }
+
+    pub(in crate::ui) fn from_track(track: &PlaylistTrack) -> Option<Self> {
+        Self::new(ObjectKind::Track, &track.title).map(|request| {
+            request.with_metadata(Some(&track.artist), track.album.as_deref(), None, None)
+        })
+    }
+
+    fn query(&self) -> TorrentSearchQuery {
+        let album = if self.kind == ObjectKind::Album {
+            Some(self.title.clone())
+        } else {
+            self.release.clone()
+        };
+        TorrentSearchQuery {
+            artist: self.artist.clone(),
+            album,
+            track: (self.kind == ObjectKind::Track).then(|| self.title.clone()),
+            edition: self.edition.clone(),
+            year: self.year,
+        }
     }
 
     pub(in crate::ui) fn label(&self) -> &'static str {
@@ -65,6 +118,13 @@ pub(in crate::ui) struct AcquisitionUi {
     locator: Entity<TextInput>,
     focus: FocusHandle,
     request: Option<OriginalRequest>,
+    search: Option<search::SearchState>,
+    search_page: usize,
+    search_task: Option<Task<()>>,
+    search_epoch: u64,
+    selected_hit: Option<Arc<TorrentSearchHit>>,
+    pending_hit: bool,
+    selection_jump: bool,
     jump: bool,
     catalogs: Vec<SavedCatalog>,
     catalogs_loaded: bool,
@@ -111,6 +171,13 @@ impl AcquisitionUi {
             locator,
             focus: cx.focus_handle(),
             request: None,
+            search: None,
+            search_page: 0,
+            search_task: None,
+            search_epoch: 0,
+            selected_hit: None,
+            pending_hit: false,
+            selection_jump: false,
             jump: false,
             catalogs: Vec::new(),
             catalogs_loaded: false,
@@ -140,6 +207,7 @@ impl AcquisitionUi {
     }
 
     fn reset_selection(&mut self, source: usize) {
+        self.selected_hit = None;
         self.source = source;
         self.file_page = 0;
         self.selected.clear();
@@ -167,7 +235,7 @@ impl MainView {
             self.acquisition.request = Some(request);
             self.acquisition.version_policy = VersionPolicy::Any;
             self.acquisition.jump = true;
-            cx.notify();
+            self.start_original_search(cx);
         }
     }
 
@@ -180,6 +248,12 @@ impl MainView {
             self.acquisition.catalog_page = 0;
             self.acquisition.revoke_pending = None;
             self.acquisition.request = None;
+            self.acquisition.search = None;
+            self.acquisition.pending_hit = false;
+            self.acquisition.selection_jump = false;
+            self.acquisition.search_page = 0;
+            self.acquisition.search_task = None;
+            self.acquisition.search_epoch = self.acquisition.search_epoch.wrapping_add(1);
             self.acquisition.version_policy = VersionPolicy::Any;
             self.acquisition.jump = false;
             self.acquisition.clear_preview();
@@ -267,12 +341,17 @@ impl MainView {
             return;
         };
         let id = source.id.clone();
+        let hit = pane.selected_hit.clone();
         let indices: Vec<_> = pane.selected.iter().copied().collect();
         pane.notice = None;
         pane.task = Some(cx.spawn(async move |view, cx| {
             let result = runtime::disk()
                 .spawn(move || {
-                    acquisition::accept(&profile()?, &preview, &id, &pin, &indices, true)
+                    let profile = profile()?;
+                    match hit {
+                        Some(hit) => acquisition::accept_search_hit(&profile, &hit, &indices, true),
+                        None => acquisition::accept(&profile, &preview, &id, &pin, &indices, true),
+                    }
                 })
                 .await;
             let _ = view.update(cx, |view, cx| {

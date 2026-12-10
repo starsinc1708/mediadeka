@@ -99,9 +99,11 @@ impl MainView {
                     .when(editable, |chip| {
                         chip.on_change(cx.listener(move |view, _, _, cx| {
                             if view.acquisition.version_policy != policy {
-                                let source = view.acquisition.source;
-                                view.acquisition.version_policy = policy;
-                                view.acquisition.reset_selection(source);
+                                let pane = &mut view.acquisition;
+                                pane.version_policy = policy;
+                                pane.file_page = 0;
+                                pane.selected.clear();
+                                pane.consent = false;
                                 cx.notify();
                             }
                         }))
