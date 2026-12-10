@@ -508,10 +508,6 @@ impl MainView {
             }
             return;
         }
-        if let Some(key) = self.workspace.search.palette.selected.clone() {
-            self.activate_palette_choice(&key, window, cx);
-            return;
-        }
         if self.workspace.search.text(cx).trim_start().starts_with('>') {
             return;
         }
@@ -1006,8 +1002,8 @@ impl MainView {
                     palette.revealed_child.set(Some(child));
                     palette.scroll.scroll_to_item(child);
                 }
-                "enter" if current.is_some() => {
-                    self.activate_palette_choice(&rows[current.unwrap()].key, window, cx);
+                "enter" if let Some(key) = search.palette.selected.clone() => {
+                    self.activate_palette_choice(&key, window, cx);
                 }
                 "enter" if search.text(cx).trim_start().starts_with('>') => {}
                 _ => return,
@@ -1221,6 +1217,44 @@ mod tests {
             .update(&mut context, |view, window, cx| {
                 assert!(view.workspace.search.torrserver_input);
                 assert!(view.workspace.search.suggestions(window, cx).is_empty());
+            })
+            .unwrap();
+        visual.simulate_keystrokes("ctrl-k");
+        window
+            .update(&mut context, |view, _, cx| {
+                view.workspace.search.field.update(cx, |field, cx| {
+                    field.set_text("settings", cx);
+                });
+                view.palette_input_changed(cx);
+            })
+            .unwrap();
+        visual.simulate_keystrokes("down");
+        window
+            .update(&mut context, |view, _, _| {
+                assert!(matches!(
+                    view.workspace.search.palette.selected,
+                    Some(Choice::Settings)
+                ));
+            })
+            .unwrap();
+        let submit = visual.debug_bounds("home-catalog-search").unwrap().center();
+        visual.simulate_click(submit, gpui::Modifiers::default());
+        window.update(&mut context, |view, _, _| {
+            assert!(matches!(view.workspace.routes.current(), Route::Search { query, .. } if query == "settings"));
+        }).unwrap();
+        visual.simulate_keystrokes("ctrl-k");
+        window
+            .update(&mut context, |view, _, cx| {
+                view.workspace.search.field.update(cx, |field, cx| {
+                    field.set_text(">settings", cx);
+                });
+                view.palette_input_changed(cx);
+            })
+            .unwrap();
+        visual.simulate_keystrokes("down enter");
+        window
+            .update(&mut context, |view, _, _| {
+                assert!(view.workspace.on_settings())
             })
             .unwrap();
         visual.simulate_keystrokes("ctrl-k");
