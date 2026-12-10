@@ -7,12 +7,14 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     acquisition::import::import_published,
+    music::likes::LikeIdentity,
     playback::{QueueEntry, SoundSource, SourceKey, SourcePreference},
     playlist::{Media, PlaylistKey},
+    providers::ProviderId,
     storage::Store,
 };
 
-use super::super::{Candidate, Resolve, Route, resolve};
+use super::super::{Candidate, Decision, Resolve, Route, resolve, soloist::Preparation};
 use super::is_managed_candidate;
 
 #[test]
@@ -79,6 +81,100 @@ fn managed_original_uses_the_same_verified_file_for_automatic_and_manual_load() 
     assert!(load(&request).is_err());
     request.preference = SourcePreference::Automatic;
     assert!(load(&request).is_err());
+}
+
+#[test]
+fn legacy_track_confirmation_requires_manual_selection_for_acquired_audio() {
+    let profile = tempfile::tempdir().unwrap();
+    let store = Store::open(profile.path()).unwrap();
+    let root = store.acquired_library_root().unwrap();
+    fs::create_dir_all(&root).unwrap();
+    let bytes = include_bytes!("../../../../../../tests/torrent_acquisition_chain/one.flac");
+    let digest = Sha256::digest(bytes);
+    let path = root.join(format!("{digest:x}.flac"));
+    fs::write(&path, bytes).unwrap();
+    let stop = AtomicBool::new(false);
+    let (playlist, local) =
+        import_published(&store, &root, &path, &digest.into(), None, &stop).unwrap();
+    let Some(Media::File(local_path)) = &local.media else {
+        panic!("managed FLAC not indexed as a file");
+    };
+    let local_path = local_path.clone();
+    let remote_id = "0000000000000000000001";
+    let key = PlaylistKey::Source {
+        provider: ProviderId::Spotify,
+        profile: Some("fixture".into()),
+        id: "fixture".into(),
+    };
+    let remote = crate::playlist::PlaylistTrack {
+        id: remote_id.into(),
+        album: Some("Fixture album".into()),
+        media: Some(Media::Provider {
+            provider: ProviderId::Spotify,
+            id: remote_id.into(),
+        }),
+        ..local.clone()
+    };
+    let db = rusqlite::Connection::open(profile.path().join("mediadeka.sqlite3")).unwrap();
+    crate::storage::register_functions(&db).unwrap();
+    db.execute_batch(
+        r#"INSERT INTO account VALUES ('spotify', 'fixture', 'Spotify fixture',
+             '{"home":false,"profile_selection":false,"device_code":false}', 'binding');
+           INSERT INTO account_source VALUES ('spotify', 'fixture');"#,
+    )
+    .unwrap();
+    db.execute(
+        "UPDATE local_playlist_track SET album=?1, duration=?2 WHERE playlist_id=?3",
+        ("Fixture album", 3, playlist),
+    )
+    .unwrap();
+    let remote = crate::playlist::PlaylistTrack {
+        duration: Some(3),
+        ..remote
+    };
+    let account = store
+        .account(ProviderId::Spotify, "fixture")
+        .unwrap()
+        .unwrap();
+    store
+        .remember_track_confirmation(
+            &LikeIdentity {
+                provider: None,
+                profile: None,
+                id: local_path.to_str().unwrap().into(),
+            },
+            &LikeIdentity::from_track(&key, &remote).unwrap(),
+            &account,
+        )
+        .unwrap();
+    let entry = QueueEntry {
+        playlist: key,
+        playlist_revision: None,
+        index: 0,
+        track: remote,
+        recommendations: Vec::new(),
+    };
+    let mut automatic = Decision::new(&stop, &[], false, Preparation::Playback);
+    assert_eq!(
+        automatic.matching_files(&store, &entry),
+        [local_path.clone()]
+    );
+    assert!(automatic.matching_selection(&store, &entry).is_none());
+    let request = Resolve {
+        generation: 1,
+        entry,
+        room_account: None,
+        cancelled: Arc::new(AtomicBool::new(false)),
+        rejected: Vec::new(),
+        setup_failed: false,
+        prefetched: None,
+        prefer_uncensored: true,
+        preference: SourcePreference::Only(SourceKey::Local(local_path)),
+    };
+    assert!(matches!(
+        resolve(&request, || Ok(store.clone()), || panic!("network not expected")),
+        Ok(Route::Ready(source)) if source.source == SoundSource::LocalFile
+    ));
 }
 
 #[test]
