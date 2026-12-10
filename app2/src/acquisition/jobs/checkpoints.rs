@@ -158,6 +158,8 @@ fn inspect(stage: &Path, key: &Key) -> Result<Option<Contents>, String> {
     if !private_directory(&path)? {
         return Ok(None);
     }
+    #[cfg(all(windows, target_arch = "x86_64", feature = "windows-torrent-worker"))]
+    let (_canonical, _pinned) = super::super::windows_worker_files::pin_checkpoint(&path)?;
     let mut payload = Contents {
         size: 0,
         paths: Vec::new(),
@@ -232,7 +234,10 @@ pub(super) fn prepare(stage: &Path, job: &super::Job) -> Result<PathBuf, String>
     }
     let path = stage.join(name);
     if !private_directory(&path)? {
+        #[cfg(not(windows))]
         super::files::private_dir(&path)?;
+        #[cfg(windows)]
+        super::super::windows_worker_files::create_checkpoint(&path)?;
     }
     let complete = path.join("payload.part");
     match fs::symlink_metadata(&complete) {

@@ -3,20 +3,24 @@ mod wire;
 
 use std::{
     env,
-    fs::{self, File, OpenOptions},
+    fs::{File, OpenOptions},
     io::{Read, Seek, Write},
-    path::{Path, PathBuf},
+    path::Path,
     sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
 
-#[cfg(target_os = "linux")]
-use std::os::unix::{
-    fs::{MetadataExt, OpenOptionsExt},
-    io::AsRawFd,
-};
 #[cfg(windows)]
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+#[cfg(target_os = "linux")]
+use std::{
+    fs,
+    os::unix::{
+        fs::{MetadataExt, OpenOptionsExt},
+        io::AsRawFd,
+    },
+    path::PathBuf,
+};
 
 use sha2::{Digest, Sha256};
 
@@ -58,7 +62,10 @@ pub(crate) fn download_selected(
     };
     check()?;
     let request = wire::Request::from_transfer(&transfer)?;
+    #[cfg(target_os = "linux")]
     let dir = private_directory(transfer.scratch_dir)?;
+    #[cfg(windows)]
+    let (dir, _pinned) = super::windows_worker_files::pin_checkpoint(transfer.scratch_dir)?;
     let frame = request.encode(&dir, transfer.raw_metainfo)?;
     let digest = BUNDLED_DIGEST
         .ok_or("The trusted BitTorrent worker is not paired with this Mediadeka build")?;
@@ -187,22 +194,6 @@ fn open_verified_worker(
         return Err("The bundled BitTorrent worker does not match this Mediadeka build".into());
     }
     Ok(file)
-}
-
-#[cfg(windows)]
-fn private_directory(path: &Path) -> Result<PathBuf, String> {
-    use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
-
-    let metadata = fs::symlink_metadata(path)
-        .map_err(|_| "The managed worker staging directory is missing")?;
-    if !path.is_absolute()
-        || !metadata.is_dir()
-        || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
-    {
-        return Err("The managed worker staging directory must not be redirected".into());
-    }
-    path.canonicalize()
-        .map_err(|_| "Cannot resolve worker staging directory".into())
 }
 
 #[cfg(windows)]

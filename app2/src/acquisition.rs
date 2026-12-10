@@ -13,6 +13,8 @@ mod torrent;
     )
 ))]
 mod transport_worker;
+#[cfg(all(windows, target_arch = "x86_64", feature = "windows-torrent-worker"))]
+mod windows_worker_files;
 
 use std::{
     cell::Cell,

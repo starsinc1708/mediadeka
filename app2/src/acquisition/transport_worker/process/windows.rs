@@ -323,7 +323,7 @@ impl Drop for AttributeList {
 }
 
 struct Worker {
-    job: OwnedHandle,
+    job: Option<OwnedHandle>,
     process: OwnedHandle,
 }
 
@@ -401,7 +401,7 @@ impl Worker {
             return Err("Cannot launch the trusted worker within its Job Object".into());
         }
         let child = Self {
-            job,
+            job: Some(job),
             process: owned(info.hProcess)?,
         };
         drop(owned(info.hThread)?);
@@ -427,12 +427,16 @@ impl Worker {
 
 impl Drop for Worker {
     fn drop(&mut self) {
-        // SAFETY: no subprocess is permitted beyond the only worker; this waits for its exit.
-        unsafe {
-            if WaitForSingleObject(self.process.as_raw_handle(), 0) != WAIT_OBJECT_0 {
-                TerminateJobObject(self.job.as_raw_handle(), 23);
-                WaitForSingleObject(self.process.as_raw_handle(), INFINITE);
+        let running =
+            unsafe { WaitForSingleObject(self.process.as_raw_handle(), 0) } != WAIT_OBJECT_0;
+        if let Some(job) = self.job.take() {
+            if running {
+                unsafe { TerminateJobObject(job.as_raw_handle(), 23) };
             }
+            drop(job);
+        }
+        if running {
+            unsafe { WaitForSingleObject(self.process.as_raw_handle(), INFINITE) };
         }
     }
 }
