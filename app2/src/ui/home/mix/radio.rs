@@ -89,6 +89,7 @@ impl MainView {
                 }
                 view.home.mix.starting = None;
                 if view.player.read(cx).queue_playback_revision() != revision {
+                    cx.notify();
                     return;
                 }
                 if let Ok((entry, true)) = result {
@@ -143,7 +144,8 @@ impl MainView {
                 .wave
                 .mark_queue(self.player.read(cx).queue_replacement_revision());
         }
-        self.open_panel(PanelTab::Queue, false, window, cx);
+        let focus_queue = !crate::ui::panel::inline(window);
+        self.open_panel(PanelTab::Queue, focus_queue, window, cx);
         let player = self.player.read(cx);
         let queue = player.queue_replacement_revision();
         let revision = player.snapshot().queue_revision;
