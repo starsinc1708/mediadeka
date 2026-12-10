@@ -39,7 +39,9 @@ use crate::ui::components::{Activate, button};
 
 const WIDTH: f32 = 235.;
 const LINKS_WIDTH: f32 = 278.;
+const MENU_MAX_HEIGHT: f32 = 440.;
 const SUBMENU_MAX_HEIGHT: f32 = 360.;
+const MENU_VIEWPORT_FRACTION: f32 = 0.74;
 const LIBRARY_RADIO_PROVIDERS: [ProviderId; 2] = [ProviderId::Spotify, ProviderId::YandexMusic];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -333,22 +335,23 @@ impl MainView {
         self.close_track_like_destinations();
         self.close_playlist_visibility();
         let restore = window.focused(cx);
-        let ui = &mut self.playlist;
-        let selected = 0;
-        ui.menu = Some(Menu {
+        let mut menu = Menu {
             kind,
             window: window.window_handle(),
             bounds,
             restore,
-            selected,
+            selected: 0,
             radio,
             recording,
             submenu: None,
             parent_selection: 0,
             scroll: ScrollHandle::new(),
             submenu_scroll: ScrollHandle::new(),
-        });
-        window.focus(&ui.menu_focus, cx);
+        };
+        menu.selected = self.root_menu_items(&menu).iter()
+            .position(|item| item.command.enabled()).unwrap_or_default();
+        self.playlist.menu = Some(menu);
+        window.focus(&self.playlist.menu_focus, cx);
         if kind == MenuKind::Playlist {
             self.open_playlist_visibility(cx);
         }
@@ -494,15 +497,16 @@ impl MainView {
                 | MenuKind::NowPlaying
         );
         let anchor = menu.bounds.get();
-        let layout = MenuLayout::new(window, width);
+        let layout = MenuLayout::new(window, width)
+            .with_viewport_budget(MENU_VIEWPORT_FRACTION, px(MENU_MAX_HEIGHT));
         let items = self.root_menu_items(menu);
         let bounds = layout.geometry(anchor, align_end, menu_metrics(&items, false));
         let (bounds, panel, child) = if let Some(submenu) = &menu.submenu {
             let searching = matches!(submenu, TrackSubmenu::Playlists(_));
             let likes = matches!(submenu, TrackSubmenu::Likes { .. });
             let choices = self.track_submenu_items(submenu, cx);
-            let child_layout =
-                MenuLayout::new(window, LINKS_WIDTH).with_max_height(px(SUBMENU_MAX_HEIGHT));
+            let child_layout = MenuLayout::new(window, LINKS_WIDTH)
+                .with_viewport_budget(MENU_VIEWPORT_FRACTION, px(SUBMENU_MAX_HEIGHT));
             let (rows, rules) = menu_metrics(&choices, searching);
             let metrics = (
                 rows + usize::from(likes && self.track_like_status().is_some()),
@@ -580,7 +584,6 @@ impl MainView {
         let child = matches!(level, PopupLevel::Side | PopupLevel::Inline);
         let likes = child && matches!(menu.submenu, Some(TrackSubmenu::Likes { .. }));
         let like_status = likes.then(|| self.track_like_status()).flatten();
-        let pinned = child && matches!(&menu.submenu, Some(TrackSubmenu::Playlists(_)));
         let focused = active && self.playlist.menu_focus.is_focused(window);
         let count = items.len();
         let cursor = if active {
@@ -595,8 +598,8 @@ impl MainView {
             None
         };
         let keyboard_actions = actions.clone();
-        let layout = if pinned { layout.pinned() } else { layout };
-        layout
+        let scroll = if child { &menu.submenu_scroll } else { &menu.scroll };
+        layout.pinned()
             .frame(
                 if likes {
                     "like-destinations-submenu"
@@ -615,13 +618,6 @@ impl MainView {
                 material,
             )
             .when(active, |panel| panel.track_focus(&self.playlist.menu_focus))
-            .when(!pinned, |panel| {
-                panel.track_scroll(if child {
-                    &menu.submenu_scroll
-                } else {
-                    &menu.scroll
-                })
-            })
             .when_some(
                 match (&menu.submenu, child) {
                     (Some(TrackSubmenu::Playlists(choices)), true) => Some(&choices.search),
@@ -674,11 +670,9 @@ impl MainView {
                     .flex()
                     .flex_col()
                     .min_h_0()
-                    .when(pinned, |body| {
-                        body.flex_1()
-                            .overflow_y_scroll()
-                            .track_scroll(&menu.submenu_scroll)
-                    })
+                    .flex_1()
+                    .overflow_y_scroll()
+                    .track_scroll(scroll)
                     .children(items.into_iter().enumerate().map(|(index, item)| {
                         if let Command::LikeChoice { choice, .. } = item.command {
                             return self.track_like_row(
@@ -725,10 +719,10 @@ impl MainView {
                             }
                             _ => ("playlist-menu-action", index).into(),
                         };
-                        let pointed = index == cursor;
+                        let enabled = item.command.enabled();
+                        let pointed = enabled && index == cursor;
                         let submenu = item.command.opens_submenu();
                         let expanded = !active && pointed;
-                        let enabled = item.command.enabled();
                         let membership = matches!(item.command, Command::SetLocalMembership { .. });
                         let checked = match item.command {
                             Command::Density(density) => Some(self.track_density == density),
@@ -825,6 +819,9 @@ impl MainView {
         };
         let items = self.menu_items(menu, cx);
         let key = event.keystroke.key.as_str();
+        if key != "tab" && event.keystroke.modifiers.modified() {
+            return;
+        }
         let searching = matches!(menu.submenu, Some(TrackSubmenu::Playlists(_)));
         let submenu_open = menu.submenu.is_some();
         if key == "escape"
@@ -838,7 +835,7 @@ impl MainView {
                 && let Some(menu) = &mut self.playlist.menu
             {
                 menu.selected = selected;
-                menu.submenu_scroll.scroll_to_item(selected + 1);
+                menu.submenu_scroll.scroll_to_item(selected);
                 window.focus(&self.playlist.menu_focus, cx);
                 cx.notify();
             }
@@ -882,9 +879,8 @@ impl MainView {
                 .find(|&index| items[index].command.enabled())
             {
                 menu.selected = index;
-                let search = usize::from(matches!(menu.submenu, Some(TrackSubmenu::Playlists(_))));
                 if menu.submenu.is_some() {
-                    menu.submenu_scroll.scroll_to_item(index + search);
+                    menu.submenu_scroll.scroll_to_item(index);
                 } else {
                     menu.scroll.scroll_to_item(index);
                 }

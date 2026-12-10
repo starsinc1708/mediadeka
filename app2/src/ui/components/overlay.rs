@@ -338,6 +338,15 @@ impl MenuLayout {
         self
     }
 
+    pub(in crate::ui) fn with_viewport_budget(mut self, fraction: f32, maximum: Pixels) -> Self {
+        let minimum = px(self.item_height + 2. * self.padding);
+        let budget = px(f32::from(self.viewport.height) * fraction.clamp(0., 1.))
+            .max(minimum)
+            .min(maximum);
+        self.max_height = Some(self.max_height.map_or(budget, |height| height.min(budget)));
+        self
+    }
+
     pub(in crate::ui) fn pinned(mut self) -> Self {
         self.scroll = false;
         self
