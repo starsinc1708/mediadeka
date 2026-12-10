@@ -559,6 +559,8 @@
   "library.refreshing-collections": "Обновляем коллекции…",
   "library.reset-filters": "Сбросить фильтры",
   "library.resize-column": "Изменить ширину колонки «{label}»",
+  "library.refresh-read-error": "Не удалось обновить медиатеку.",
+  "library.refresh-sources-error": "Не удалось обновить источники: {providers}.",
   "library.retry-refresh": "Повторить обновление",
   "library.save-view-error": "Не удалось сохранить вид коллекции. {error}",
   "library.scroll": "Прокрутка медиатеки",

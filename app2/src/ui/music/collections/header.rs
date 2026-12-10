@@ -4,12 +4,15 @@ use gpui::{
 };
 use guise::{Button, Icon, IconName, Size, Variant};
 
+use crate::providers::ProviderId;
 use crate::ui::{
     MainView,
-    assets::provider_mark,
     components::{
         Activate, button,
-        content_state::{empty_state, error_state, loading_state, refresh_indicator},
+        content_state::{
+            ContentActivity, ContentAvailability, ContentPresentation, NoticeTone, empty_state,
+            inline_notice, refresh_indicator,
+        },
         overlay, paint_section_tab, section_tab,
     },
     design_system::controls::{ControlState, ControlVariant},
@@ -62,7 +65,8 @@ impl MainView {
             0
         };
         let loading = self.music_request_pending() || library.projection_loading();
-        let refreshing = count > 0 && loading;
+        let presentation = self.collection_presentation(count + smart_count, loading);
+        let refreshing = presentation == ContentPresentation::Refreshing;
         let count_label = match tab {
             LibraryTab::Tracks => track_count(count),
             LibraryTab::Albums => counted(count, "count.album"),
@@ -298,9 +302,9 @@ impl MainView {
                     .children(self.local_playlist_feedback(cx))
                     .child(self.smart_playlist_definitions(&library.location.query, window, cx))
             })
-            .children(self.collection_status(tab, cx))
+            .children(self.collection_status(tab, presentation, loading, cx))
             .when(
-                !loading && count + smart_count == 0 && library.collection_error().is_none(),
+                presentation == ContentPresentation::Empty,
                 |header| header.child(self.library_empty(tab, cx)),
             )
             .when(count > 0 && list, |header| {
@@ -322,6 +326,7 @@ impl MainView {
         let library = &self.music.collections;
         let count = library.row_len();
         let loading = self.music_request_pending() || library.projection_loading();
+        let presentation = self.collection_presentation(count, loading);
         let selection = (library.selection_len() > 0).then(|| {
             div()
                 .relative()
@@ -346,12 +351,9 @@ impl MainView {
             .gap(px(8.))
             .child(self.smart_playlist_detail(track_count(count), selection, window, cx))
             .children(self.library_jump_control(29, cx))
-            .children(self.collection_status(LibraryTab::Tracks, cx))
+            .children(self.collection_status(LibraryTab::Tracks, presentation, loading, cx))
             .when(
-                self.smart_playlist().is_some()
-                    && count == 0
-                    && !loading
-                    && library.collection_error().is_none(),
+                self.smart_playlist().is_some() && presentation == ContentPresentation::Empty,
                 |header| {
                     header.child(empty_state(
                         "smart-playlist-empty",
@@ -377,18 +379,41 @@ impl MainView {
         } else {
             "library-empty"
         };
-        if self.music.collections.narrows_results() {
+        let library = &self.music.collections;
+        let filtered = !library.location.query.trim().is_empty() || library.location.downloaded;
+        if filtered {
+            let controls = self.glass_controls(cx);
+            let reset = ControlVariant::TextAction
+                .text_button(
+                    Button::new("library-empty-reset", crate::tr!("library.reset-filters"))
+                        .size(Size::Xs)
+                        .tab_order(47),
+                    controls,
+                )
+                .on_click(cx.listener(|view, _, _, cx| {
+                    view.change_library_filters(
+                        |location| {
+                            location.query.clear();
+                            location.downloaded = false;
+                        },
+                        cx,
+                    );
+                    view.music.filter.update(cx, |field, cx| field.set_text("", cx));
+                }));
             return div()
                 .when(!self.reduced_motion && !cx.reduce_motion(), |state| {
-                    state.opacity(self.music.collections.list.reflow.empty_opacity())
+                    state.opacity(library.list.reflow.empty_opacity())
                 })
-                .child(empty_state(
-                    id,
-                    crate::tr!("library.empty-search"),
-                    Some(crate::tr!("library.empty-search-help")),
-                    IconName::Search,
-                    cx,
-                ));
+                .child(
+                    empty_state(
+                        id,
+                        crate::tr!("library.empty-search"),
+                        Some(crate::tr!("library.empty-search-help")),
+                        IconName::Search,
+                        cx,
+                    )
+                    .child(reset),
+                );
         }
         let local = matches!(
             self.music.collections.location.sources.as_slice(),
@@ -466,74 +491,105 @@ impl MainView {
         )
     }
 
-    fn collection_status(&self, tab: LibraryTab, cx: &Context<Self>) -> Option<Div> {
+    fn visible_library_issues(&self) -> impl Iterator<Item = (&ProviderId, &(String, bool))> {
+        let library = &self.music.collections;
+        let sources = &library.location.sources;
+        library.errors.iter().filter(move |&(&provider, _)| {
+            sources.is_empty() || sources.iter().any(|scope| scope.provider() == Some(provider))
+        })
+    }
+
+    fn collection_presentation(&self, count: usize, loading: bool) -> ContentPresentation {
+        let has_issue = self.music.collections.collection_error().is_some()
+            || self.visible_library_issues().next().is_some();
+        let notice = has_issue.then_some(if count > 0 { NoticeTone::Warning } else { NoticeTone::Error });
+        ContentPresentation::resolve(
+            ContentAvailability::from(count > 0),
+            ContentActivity::new(loading, notice),
+        )
+    }
+
+    fn collection_status(
+        &self,
+        tab: LibraryTab,
+        presentation: ContentPresentation,
+        loading: bool,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
         let library = &self.music.collections;
         let controls = self.glass_controls(cx);
-        let loading = self.music.request.is_some() || library.projection_loading();
-        let cold_loading = loading && library.row_len() == 0;
         let error = library.collection_error();
-        let updated = library.sync.updated && !loading;
-        let errors = || {
-            let sources = &library.location.sources;
-            library.errors.iter().filter(move |&(&provider, _)| {
-                sources.is_empty()
-                    || sources
-                        .iter()
-                        .any(|scope| scope.provider() == Some(provider))
-            })
+        let smart = self.music_page() == Page::SmartPlaylist;
+        let (reconnect, retry_sources): (Vec<_>, Vec<_>) = self
+            .visible_library_issues()
+            .partition(|(_, (_, revoked))| *revoked);
+        let retry = error.is_some() || !retry_sources.is_empty();
+        let updated = library.sync.updated && !loading && !retry && reconnect.is_empty();
+        let sources = |issues: &[(&ProviderId, &(String, bool))]| {
+            issues.iter().map(|(provider, _)| provider.display_name()).collect::<Vec<_>>().join(", ")
         };
-        if !cold_loading && error.is_none() && !updated && errors().next().is_none() {
+        let status_item = match presentation {
+            ContentPresentation::ColdLoading => presentation.render_status(
+                "collection-loading",
+                library.sync.loading_label(),
+                None,
+                cx,
+            ),
+            ContentPresentation::Refreshing if smart => presentation.render_status(
+                "collection-loading",
+                library.sync.refreshing_label(),
+                None,
+                cx,
+            ),
+            ContentPresentation::Blocking(_) | ContentPresentation::Retained(_) if retry => {
+                let message = if retry_sources.is_empty() {
+                    crate::tr!("library.refresh-read-error").to_owned()
+                } else {
+                    crate::trf!("library.refresh-sources-error", providers = sources(&retry_sources))
+                };
+                presentation.render_status("collection-error", message, None, cx)
+            }
+            _ => None,
+        };
+        if status_item.is_none() && !updated && !retry && reconnect.is_empty() {
             return None;
         }
-        let reconnect = errors()
-            .filter_map(|(&provider, (_, revoked))| revoked.then_some(provider.display_name()))
-            .collect::<Vec<_>>();
+        let reconnect_message = (!reconnect.is_empty()).then(|| {
+            crate::trf!("library.sign-in-again", providers = sources(&reconnect))
+        });
         Some(
             div()
                 .flex()
                 .flex_none()
                 .flex_col()
-                .gap(px(5.))
-                .when(cold_loading, |group| {
-                    group.child(loading_state(
-                        "collection-loading",
-                        library.sync.loading_label(),
-                        cx,
-                    ))
-                })
+                .gap(px(space::XS))
+                .children(status_item)
                 .when(updated, |group| {
                     group.child(
-                        status("collection-synced", crate::tr!("library.sync-done"))
-                            .text_size(px(12.))
-                            .a11y_synthetic_children(|builder| {
-                                builder.parent_node().set_live(Live::Polite);
-                            }),
+                        inline_notice(
+                            "collection-synced",
+                            crate::tr!("library.sync-done"),
+                            NoticeTone::Neutral,
+                            cx,
+                        )
+                        .a11y_synthetic_children(|builder| {
+                            builder.parent_node().set_live(Live::Polite);
+                        }),
                     )
                 })
-                .when_some(error, |group, error| {
-                    if library.row_len() == 0 {
-                        group.child(error_state("collection-error", error.clone(), None, cx))
-                    } else {
-                        group.child(status("collection-error", error.clone()).text_size(px(12.)))
-                    }
-                })
-                .when(!reconnect.is_empty(), |group| {
+                .when_some(reconnect_message, |group, message| {
                     group.child(
                         div()
                             .flex()
                             .flex_wrap()
                             .items_center()
-                            .gap(px(7.))
-                            .child(
-                                status(
-                                    "collection-reconnect",
-                                    crate::trf!(
-                                        "library.sign-in-again",
-                                        providers = reconnect.join(", ")
-                                    ),
-                                )
-                                .text_size(px(12.)),
-                            )
+                            .gap(px(space::SM))
+                            .child(inline_notice(
+                                "collection-reconnect",
+                                message,
+                                NoticeTone::Warning,
+                                cx,
+                            ))
                             .child(
                                 ControlVariant::TextAction
                                     .text_button(
@@ -552,48 +608,35 @@ impl MainView {
                             ),
                     )
                 })
-                .children(errors().filter(|(_, (_, revoked))| !revoked).map(
-                    |(&provider, (error, _))| {
-                        let name = provider.display_name();
-                        let message = if error.starts_with(name) {
-                            error.clone()
-                        } else {
-                            format!("{name} · {error}")
-                        };
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .items_center()
-                            .gap(px(7.))
-                            .text_size(px(12.))
-                            .text_color(secondary())
-                            .child(provider_mark(provider, 14.))
-                            .child(message)
-                    },
-                ))
-                .when(
-                    !loading && (error.is_some() || errors().any(|(_, (_, revoked))| !revoked)),
-                    |group| {
-                        group.child(
-                            div().flex().child(
-                                ControlVariant::TextAction
-                                    .text_button(
-                                        Button::new(
-                                            "collection-retry",
-                                            crate::tr!("library.retry-refresh"),
-                                        )
-                                        .variant(Variant::Default)
-                                        .tab_order(47)
-                                        .size(Size::Xs),
-                                        controls,
+                .when(!loading && retry, |group| {
+                    group.child(
+                        div().flex().child(
+                            ControlVariant::TextAction
+                                .text_button(
+                                    Button::new(
+                                        "collection-retry",
+                                        crate::tr!("library.retry-refresh"),
                                     )
-                                    .on_click(cx.listener(move |view, _, _, cx| {
-                                        view.load_music_collections(tab, cx)
-                                    })),
-                            ),
-                        )
-                    },
-                ),
+                                    .variant(Variant::Default)
+                                    .tab_order(47)
+                                    .size(Size::Xs),
+                                    controls,
+                                )
+                                .on_click(cx.listener(move |view, _, _, cx| {
+                                    if view.music_page() == Page::SmartPlaylist {
+                                        if view.music.collections.retry_library_projection() {
+                                            view.rebuild_active_library(cx);
+                                        } else {
+                                            view.request_library_window(cx);
+                                        }
+                                        cx.notify();
+                                    } else {
+                                        view.load_music_collections(tab, cx);
+                                    }
+                                })),
+                        ),
+                    )
+                }),
         )
     }
 

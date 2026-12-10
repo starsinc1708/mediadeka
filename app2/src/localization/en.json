@@ -559,6 +559,8 @@
   "library.refreshing-collections": "Refreshing collections…",
   "library.reset-filters": "Reset filters",
   "library.resize-column": "Resize the {label} column",
+  "library.refresh-read-error": "Couldn't refresh the library.",
+  "library.refresh-sources-error": "Couldn't refresh these sources: {providers}.",
   "library.retry-refresh": "Retry refresh",
   "library.save-view-error": "Couldn't save the collection view. {error}",
   "library.scroll": "Scroll library",
