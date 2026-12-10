@@ -17,8 +17,9 @@ use crate::{
             icons::{Glyph, animated_glyph},
         },
         fluid_glass::tokens::{SECONDARY, contrast, size, space, text},
+        panel,
         theme::secondary,
-        workspace::MusicTarget,
+        workspace::{MusicTarget, Page},
     },
 };
 
@@ -119,7 +120,7 @@ impl MainView {
                 .paint(wave, Tone::Outlined)
                 .on_activate(cx.listener(move |view, _, window, cx| {
                     view.open_yandex_wave(profile.clone(), window, cx);
-                    view.open_panel(PanelTab::Queue, false, window, cx);
+                    view.reveal_home_station_launch(window, cx);
                 }))
         });
         let has_collections = wave.is_some() || candidates.peek().is_some();
@@ -161,7 +162,7 @@ impl MainView {
                                 FeedSource::available(home).contains(&source)
                             }) {
                                 view.open_and_start_station(target.clone(), window, cx);
-                                view.open_panel(PanelTab::Queue, false, window, cx);
+                                view.reveal_home_station_launch(window, cx);
                             }
                         } else {
                             open_track(&source, item.clone(), view, window, cx);
@@ -258,6 +259,16 @@ impl MainView {
                 ))
                 .child(tiles().children(wave).children(cards))
         }))
+    }
+
+    fn reveal_home_station_launch(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
+        if self.music_page() != Page::Station {
+            return;
+        }
+        self.focus_workspace_page();
+        if panel::inline(window) {
+            self.open_panel(PanelTab::Queue, false, window, cx);
+        }
     }
 }
 
