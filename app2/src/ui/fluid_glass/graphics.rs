@@ -161,6 +161,9 @@ pub(super) fn layer(
     canvas(
         |_, _, _| (),
         move |bounds, (), window, _cx| {
+            if bounds.size.width <= Pixels::ZERO || bounds.size.height <= Pixels::ZERO {
+                return;
+            }
             if let Material::Procedural(quality) = material
                 && let Ok(shader) = SHADER.as_ref()
             {
