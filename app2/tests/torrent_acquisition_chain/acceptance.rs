@@ -18,16 +18,32 @@ const TORRENT: &[u8] = include_bytes!("tones.torrent");
 const HASH: &str = "d72db533f818e9c6a6e689f69430d453344342d0";
 const PIECE: usize = 16384;
 
-fn catalog(dir: &Path, peer: &TcpListener) -> (std::path::PathBuf, String) {
-    fs::write(dir.join("tones.torrent"), TORRENT).unwrap();
-    let files: Vec<_> = [FIRST, SECOND].into_iter().enumerate().map(|(index, file)| { let title = ["Fixture one", "Fixture two"][index]; json!({
-        "index": index, "title": title, "bytes": file.len(), "sha256": format!("{:x}", Sha256::digest(file)), "version": "unknown"
-    })}).collect();
+pub(super) fn catalog(dir: &Path, peer: &TcpListener) -> (std::path::PathBuf, String) {
+    catalog_for(dir, peer, TORRENT, HASH, &[FIRST, SECOND])
+}
+
+fn catalog_for(
+    dir: &Path,
+    peer: &TcpListener,
+    metainfo: &[u8],
+    hash: &str,
+    contents: &[&[u8]],
+) -> (std::path::PathBuf, String) {
+    fs::write(dir.join("tones.torrent"), metainfo).unwrap();
+    let files: Vec<_> = contents
+        .iter()
+        .enumerate()
+        .map(|(index, file)| {
+            let title = ["Fixture one", "Fixture two"][index];
+            json!({"index": index, "title": title, "bytes": file.len(),
+            "sha256": format!("{:x}", Sha256::digest(file)), "version": "unknown"})
+        })
+        .collect();
     let data = serde_json::to_vec(&json!({
         "schema": 1, "catalog_id": "test-tones",
         "entries": [{"source_id":"tones","title":"Generated tones","artist":"Mediadeka fixture",
-            "info_hash": HASH, "metainfo_sha256": format!("{:x}",Sha256::digest(TORRENT)), "metainfo_file":"tones.torrent",
-            "magnet":format!("magnet:?xt=urn:btih:{HASH}"), "peer":peer.local_addr().unwrap().to_string(),
+            "info_hash": hash, "metainfo_sha256": format!("{:x}",Sha256::digest(metainfo)), "metainfo_file":"tones.torrent",
+            "magnet":format!("magnet:?xt=urn:btih:{hash}"), "peer":peer.local_addr().unwrap().to_string(),
             "rights":{"holder":"Mediadeka fixture author","reference":"owner:generated-sine-fixtures",
                 "download":true,"redistribution":true,"whole_torrent":true},"files":files}]
     })).unwrap();
@@ -37,14 +53,20 @@ fn catalog(dir: &Path, peer: &TcpListener) -> (std::path::PathBuf, String) {
     (path, pin)
 }
 
-fn serve(stream: &mut TcpStream, corrupt: bool) -> Result<(), std::io::Error> {
+fn serve(
+    mut stream: TcpStream,
+    payload: &[u8],
+    hash: &str,
+    corrupt: bool,
+    mut respond: impl FnMut(usize, &mut TcpStream) -> bool,
+) -> std::io::Result<()> {
+    stream.set_nodelay(true)?;
     stream.set_read_timeout(Some(Duration::from_secs(3)))?;
     stream.set_write_timeout(Some(Duration::from_secs(3)))?;
-    let payload = [FIRST, SECOND].concat();
     let mut hello = [0; 68];
     stream.read_exact(&mut hello)?;
     assert_eq!(&hello[..20], b"\x13BitTorrent protocol");
-    assert_eq!(super::hex(&hello[28..48]), HASH);
+    assert_eq!(super::hex(&hello[28..48]), hash);
     hello[48..].copy_from_slice(b"-MD0001-localseed001");
     stream.write_all(&hello)?;
     let mut interested = [0; 5];
@@ -68,6 +90,9 @@ fn serve(stream: &mut TcpStream, corrupt: bool) -> Result<(), std::io::Error> {
         let count = u32::from_be_bytes(frame[13..17].try_into().unwrap());
         assert!(count != 0 && begin + count as usize <= PIECE);
         let at = piece * PIECE + begin;
+        if !respond(piece, &mut stream) {
+            return Ok(());
+        }
         let mut block = payload[at..at + count as usize].to_vec();
         if corrupt {
             block[0] ^= 1;
@@ -80,23 +105,35 @@ fn serve(stream: &mut TcpStream, corrupt: bool) -> Result<(), std::io::Error> {
 }
 
 fn seed(listener: TcpListener, corrupt: bool) -> thread::JoinHandle<()> {
-    listener.set_nonblocking(true).unwrap();
+    seed_files(listener, corrupt, 1)
+}
+
+fn seed_files(listener: TcpListener, corrupt: bool, files: usize) -> thread::JoinHandle<()> {
     thread::spawn(move || {
-        let until = Instant::now() + Duration::from_secs(12);
-        loop {
-            match listener.accept() {
-                Ok((mut stream, addr)) => {
-                    assert!(addr.ip().is_loopback());
-                    return serve(&mut stream, corrupt).unwrap();
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                    assert!(Instant::now() < until, "no connection to the owned seed");
-                    thread::sleep(Duration::from_millis(10));
-                }
-                Err(error) => panic!("fixture seed: {error}"),
-            }
+        let payload = [FIRST, SECOND].concat();
+        for _ in 0..files {
+            serve(connection(&listener), &payload, HASH, corrupt, |_, _| true).unwrap();
         }
     })
+}
+
+fn connection(listener: &TcpListener) -> TcpStream {
+    listener.set_nonblocking(true).unwrap();
+    let until = Instant::now() + Duration::from_secs(30);
+    loop {
+        match listener.accept() {
+            Ok((stream, addr)) => {
+                assert!(addr.ip().is_loopback());
+                stream.set_nonblocking(false).unwrap();
+                return stream;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                assert!(Instant::now() < until, "no connection to the owned seed");
+                thread::sleep(Duration::from_millis(10));
+            }
+            Err(error) => panic!("fixture seed: {error}"),
+        }
+    }
 }
 
 fn wait(profile: &Path, id: i64, target: JobState) {
@@ -264,4 +301,191 @@ fn paused_job_stays_paused_on_reopen_until_cancelled() {
     command(dir.path(), id, super::Action::Cancel).unwrap();
     wait(dir.path(), id, JobState::Cancelled);
     assert!(command(dir.path(), id, super::Action::Resume).is_err());
+}
+
+#[test]
+#[ignore = "requires bundled libmpv for verification of both FLACs"]
+fn authorized_torrent_imports_full_album_once() {
+    let profile = tempfile::tempdir().unwrap();
+    let sources = tempfile::tempdir().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let (path, pin) = catalog(sources.path(), &listener);
+    let release = preview(&path).unwrap();
+    let selection: Vec<_> = release.sources[0]
+        .files
+        .iter()
+        .map(|file| file.index)
+        .collect();
+    assert_eq!(selection, [0, 1]);
+    let seed = seed_files(listener, false, 2);
+    let ids = accept(profile.path(), &release, "tones", &pin, &selection, true).unwrap();
+    assert_eq!(ids.len(), 2);
+    assert_ne!(ids[0], ids[1]);
+    for &id in &ids {
+        wait(profile.path(), id, JobState::Imported);
+    }
+    seed.join().unwrap();
+    for (&id, bytes) in ids.iter().zip([FIRST, SECOND]) {
+        let item = playable(profile.path(), id).unwrap();
+        assert_eq!(fs::read(item.library_file().unwrap()).unwrap(), bytes);
+        let row = snapshot(profile.path())
+            .unwrap()
+            .into_iter()
+            .find(|row| row.id == id)
+            .unwrap();
+        assert_eq!(row.received, bytes.len() as u64);
+        assert_eq!(row.received, row.bytes);
+        assert_eq!(row.quality.unwrap().codec, "flac");
+    }
+    assert_eq!(
+        accept(profile.path(), &release, "tones", &pin, &[1, 0], true).unwrap(),
+        [ids[1], ids[0]]
+    );
+    assert_eq!(snapshot(profile.path()).unwrap().len(), 2);
+}
+
+fn padded_fixture() -> (Vec<u8>, Vec<u8>, String) {
+    let mut audio = SECOND[..42].to_vec();
+    audio.extend([1, 0x20, 0, 0]);
+    audio.resize(audio.len() + (2 << 20), 0);
+    audio.extend_from_slice(&SECOND[42..]);
+    let pieces: Vec<_> = audio.chunks(PIECE).flat_map(sha1::Sha1::digest).collect();
+    let mut info = format!(
+        "d6:lengthi{}e4:name10:tones.flac12:piece lengthi{PIECE}e6:pieces{}:",
+        audio.len(),
+        pieces.len()
+    )
+    .into_bytes();
+    info.extend(pieces);
+    info.extend(b"7:privatei1ee");
+    let hash = format!("{:x}", sha1::Sha1::digest(&info));
+    (audio, [b"d4:info", &info[..], b"e"].concat(), hash)
+}
+
+fn wait_checkpoint(profile: &Path, id: i64, bytes: u64) {
+    let until = Instant::now() + Duration::from_secs(20);
+    loop {
+        let row = snapshot(profile)
+            .unwrap()
+            .into_iter()
+            .find(|r| r.id == id)
+            .unwrap();
+        assert!(row.received <= bytes && bytes < row.bytes);
+        if row.received == bytes && row.state == JobState::Downloading {
+            return;
+        }
+        assert!(
+            !matches!(row.state, JobState::Failed | JobState::Cancelled) && Instant::now() < until,
+            "expected checkpoint {bytes}, got {} {:?}",
+            row.received,
+            row.state
+        );
+        thread::sleep(Duration::from_millis(15));
+    }
+}
+
+fn wait_for_disconnect(stream: &mut TcpStream) {
+    stream
+        .set_read_timeout(Some(Duration::from_secs(25)))
+        .unwrap();
+    match stream.read(&mut [0]) {
+        Ok(0) => (),
+        Err(e)
+            if matches!(
+                e.kind(),
+                std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::ConnectionAborted
+            ) =>
+        {
+            ()
+        }
+        other => panic!(
+            "fixture expected the paused or cancelled worker to close its socket, got {other:?}"
+        ),
+    }
+}
+
+#[test]
+fn checkpointed_flac_resumes_in_a_fresh_process_and_cancels_without_import() {
+    const CHILD: &str = "MEDIADEKA_TEST_TORRENT_CHECKPOINT_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        let profile = std::env::current_dir().unwrap();
+        assert_eq!(
+            fs::read(profile.join("owned-checkpoint-stand")).unwrap(),
+            b"private-test"
+        );
+        let jobs = snapshot(&profile).unwrap();
+        assert_eq!(jobs.len(), 1);
+        let job = &jobs[0];
+        assert_eq!((job.state, job.received), (JobState::Paused, 1 << 20));
+        command(&profile, job.id, super::Action::Resume).unwrap();
+        wait_checkpoint(&profile, job.id, 2 << 20);
+        command(&profile, job.id, super::Action::Cancel).unwrap();
+        wait(&profile, job.id, JobState::Cancelled);
+        return;
+    }
+    let profile = tempfile::tempdir().unwrap();
+    let sources = tempfile::tempdir().unwrap();
+    fs::write(
+        profile.path().join("owned-checkpoint-stand"),
+        b"private-test",
+    )
+    .unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let (payload, torrent, hash) = padded_fixture();
+    let (path, pin) = catalog_for(sources.path(), &listener, &torrent, &hash, &[&payload]);
+    let release = preview(&path).unwrap();
+    let (disconnected, signal) = std::sync::mpsc::channel();
+    let seed = thread::spawn(move || {
+        for (first, last) in [(0, 64), (64, 128)] {
+            let mut next = first;
+            serve(
+                connection(&listener),
+                &payload,
+                &hash,
+                false,
+                |piece, stream| {
+                    assert_eq!(
+                        piece, next,
+                        "worker requested an unexpected or already verified piece"
+                    );
+                    next += 1;
+                    if piece == last {
+                        wait_for_disconnect(stream);
+                        return false;
+                    }
+                    true
+                },
+            )
+            .unwrap();
+            assert_eq!(next, last + 1);
+            disconnected.send(()).unwrap();
+        }
+    });
+    let id = accept(profile.path(), &release, "tones", &pin, &[0], true).unwrap()[0];
+    wait_checkpoint(profile.path(), id, 1 << 20);
+    command(profile.path(), id, super::Action::Pause).unwrap();
+    signal.recv_timeout(Duration::from_secs(30)).unwrap();
+    let test = thread::current().name().unwrap().to_owned();
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", &test, "--nocapture"])
+        .env(CHILD, "1")
+        .current_dir(profile.path())
+        .output()
+        .unwrap();
+    assert!(
+        child.status.success(),
+        "restart child: {:?} {}",
+        child.stdout,
+        String::from_utf8_lossy(&child.stderr)
+    );
+    signal.recv_timeout(Duration::from_secs(30)).unwrap();
+    seed.join().unwrap();
+    let job = super::jobs::JobStore::open(profile.path())
+        .unwrap()
+        .get(id)
+        .unwrap();
+    assert_eq!((job.state, job.received_bytes), (JobState::Cancelled, 0));
+    assert!(job.published.is_none());
+    assert!(playable(profile.path(), id).is_err());
+    assert!(command(profile.path(), id, super::Action::Resume).is_err());
 }
