@@ -209,3 +209,52 @@ fn isolated_hybrid_fixture_preserves_local_fallback_and_exact_version_evidence()
         unique_artists(&combined)
     );
 }
+
+#[test]
+fn acoustic_similarity_does_not_make_two_recordings_one_and_no_model_stays_local() {
+    use hybrid::Basis;
+
+    let original = entry("studio.wav", "Artist", true);
+    let alternate = entry("live.wav", "Artist", true);
+    let distinct = [&original, &alternate]
+        .map(|entry| LikeIdentity::from_track(&entry.playlist, &entry.track).unwrap());
+    assert_ne!(distinct[0], distinct[1]);
+    let candidates = [original.clone(), alternate, original];
+    let rank = Ranking::without_signals(MatchLinks::default());
+    let picks = |evidence: &HashMap<LikeIdentity, hybrid::Evidence>| {
+        rank.picks(&candidates, &[], candidates.len(), 73, evidence)
+    };
+    let signature = |rows: &[hybrid::Pick]| {
+        rows.iter()
+            .map(|row| (row.entry.track.id.clone(), row.reasons.clone()))
+            .collect::<Vec<_>>()
+    };
+    let local = picks(&HashMap::new());
+    assert_eq!(local.len(), 2);
+    assert!(local.iter().all(|row| {
+        row.reasons.contains(&Basis::LocalLibrary)
+            && !row.reasons.contains(&Basis::AcousticSimilarity)
+    }));
+    let acoustic = |score| {
+        picks(&HashMap::from([(
+            distinct[1].clone(),
+            hybrid::Evidence {
+                acoustic: Some(score),
+                ..Default::default()
+            },
+        )]))
+    };
+    for score in [0.0, f32::NAN, 1.01] {
+        assert_eq!(signature(&acoustic(score)), signature(&local));
+    }
+
+    let similar = acoustic(1.0);
+    assert_eq!(similar.len(), 2);
+    for (expected, path) in [(false, "studio.wav"), (true, "live.wav")] {
+        let row = similar
+            .iter()
+            .find(|row| row.entry.track.id == path)
+            .unwrap();
+        assert_eq!(row.reasons.contains(&Basis::AcousticSimilarity), expected);
+    }
+}
