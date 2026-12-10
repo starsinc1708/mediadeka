@@ -15,6 +15,7 @@ use crate::{
         components::{
             Activate,
             content_state::{NoticeTone, inline_notice},
+            focus_reveal::RevealFocusedItem,
             glass_control::Material,
             heading,
         },
@@ -402,7 +403,7 @@ impl MainView {
             .flex()
             .flex_col()
             .gap(px(space::SM))
-            .child(crate::ui::components::focus_reveal::RevealFocusedItem {
+            .child(RevealFocusedItem {
                 id: "eq-heading-reveal".into(),
                 item: div()
                     .id("eq-heading")
@@ -480,8 +481,9 @@ impl MainView {
                         }),
                     ),
             )
-            .child(
-                eq_plot::plot(
+            .child(RevealFocusedItem {
+                id: "eq-plot-reveal".into(),
+                item: eq_plot::plot(
                     &preview.bands,
                     Rc::clone(&preview.points),
                     &editor.focus,
@@ -490,8 +492,13 @@ impl MainView {
                     MainView::edit_equalizer_band,
                     cx,
                 )
-                .when_some(invalid_draft_notice, |plot, message| plot.aria_description(message)),
-            )
+                .when_some(invalid_draft_notice, |plot, message| plot.aria_description(message))
+                .into_any_element(),
+                scroll: self.scroll.clone(),
+                top_clearance: px(space::MD),
+                #[cfg(all(test, windows, feature = "capture"))]
+                capture: None,
+            })
             .child(
                 div()
                     .w_full()
