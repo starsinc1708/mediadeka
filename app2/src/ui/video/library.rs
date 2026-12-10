@@ -90,6 +90,7 @@ pub(in crate::ui) struct VideoLibrary {
     history: Vec<VideoHistoryRow>,
     sources: Vec<VideoSourceRow>,
     detail: Option<VideoDetail>,
+    local_open: Option<gpui::Task<()>>,
     sidebar_scroll: ScrollHandle,
     scroll: ScrollHandle,
     loading: bool,
@@ -131,6 +132,7 @@ impl VideoLibrary {
     }
 
     fn select_section(&mut self, section: VideoSection, cx: &mut Context<MainView>) {
+        self.local_open = None;
         self.section = section;
         self.title = None;
         self.detail = None;
@@ -139,6 +141,7 @@ impl VideoLibrary {
     }
 
     fn open_title(&mut self, id: TitleId, kind: TitleKind, cx: &mut Context<MainView>) {
+        self.local_open = None;
         self.title = Some((id, kind));
         self.detail = None;
         self.reset_scroll();
@@ -146,6 +149,7 @@ impl VideoLibrary {
     }
 
     fn back(&mut self, cx: &mut Context<MainView>) {
+        self.local_open = None;
         self.title = None;
         self.detail = None;
         cx.notify();
@@ -194,6 +198,7 @@ impl MainView {
     pub(in crate::ui) fn load_video_library(&mut self, cx: &mut Context<Self>) {
         let scope = self.video_scope();
         if self.video_library.data_scope.as_ref() != Some(&scope) {
+            self.video_library.local_open = None;
             self.video_library.history.clear();
             self.video_library.continue_watching.clear();
             self.video_library.title = None;
@@ -407,12 +412,44 @@ impl MainView {
     }
 
     fn play_video_locator(&mut self, locator: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.video_library.local_open = None;
         if locator.is_empty() { return; }
         if locator.starts_with("jellyfin-item:") {
             self.open_saved_jellyfin(locator, window, cx);
             return;
         }
-        self.open_selected_video(PathBuf::from(locator), window, cx);
+        let Some(title) = self.video_library.detail.as_ref().map(|detail| detail.id.clone()) else {
+            return;
+        };
+        let selection = self.workspace.routes.selection().0;
+        let scope = self.video_scope();
+        let path = PathBuf::from(locator);
+        let locator = locator.to_owned();
+        self.video_library.local_open = Some(cx.spawn_in(window, async move |view, cx| {
+            let probe = path.clone();
+            let available = crate::runtime::disk().spawn(move || probe.is_file()).await;
+            let _ = view.update_in(cx, |view, window, cx| {
+                view.video_library.local_open = None;
+                if view.workspace.routes.selection().0 != selection || view.video_scope() != scope {
+                    return;
+                }
+                let still_listed = view.video_library.detail.as_ref().is_some_and(|detail| {
+                    detail.id == title && (
+                        detail.videos.iter().any(|video| video.locator == locator)
+                        || detail.seasons.iter().flat_map(|season| &season.episodes)
+                            .any(|episode| episode.locator.as_deref() == Some(locator.as_str()))
+                    )
+                });
+                if !still_listed {
+                    return;
+                }
+                if available {
+                    view.open_selected_video(path, window, cx);
+                } else {
+                    super::open_error(window, cx, tr!("video.library.unavailable"));
+                }
+            });
+        }));
     }
 
     pub(in crate::ui) fn video_library_view(
