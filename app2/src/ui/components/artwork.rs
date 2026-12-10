@@ -327,6 +327,9 @@ pub(in crate::ui) fn cover_colors(
     cx: &mut App,
 ) -> Option<Option<ArtworkColors>> {
     let source = ArtworkSource::new(url, false);
+    if let Some(colors) = cache::resident_colors(&source, cx) {
+        return Some(colors);
+    }
     // Use the same small image for analysis across viewport sizes and DPI.
     let edge = ArtworkEdge::new(colors::SAMPLE_EDGE as f32, 1.);
     let artwork = use_artwork_result(&source, edge, window, cx)?;

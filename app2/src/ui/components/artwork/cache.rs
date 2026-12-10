@@ -416,6 +416,19 @@ pub(super) fn park_stale(request: ArtworkRequest, image: ArtworkImage, cx: &mut 
     retire_images(cx, dropped.into_iter().map(|artwork| artwork.image));
 }
 
+pub(super) fn resident_colors(
+    source: &ArtworkSource,
+    cx: &mut App,
+) -> Option<Option<ArtworkColors>> {
+    let cache = cx.try_global::<ArtworkCache>()?;
+    let (_, slot) = cache.originals.iter().find(|(key, _)| key == source)?;
+    let original = slot.ready()?;
+    let colors = original.colors;
+    let watch = original.watch.clone();
+    refresh::start_source(source, watch.as_ref(), cx);
+    Some(colors)
+}
+
 pub(super) fn cover_revision(url: &str, cx: &App) -> Option<disk::ContentId> {
     let cache = cx.try_global::<ArtworkCache>()?;
     let (_, slot) = cache
