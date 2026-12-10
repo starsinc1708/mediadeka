@@ -89,6 +89,7 @@ pub(in crate::ui) struct VideoLibrary {
     history: Vec<VideoHistoryRow>,
     sources: Vec<VideoSourceRow>,
     detail: Option<VideoDetail>,
+    sidebar_scroll: ScrollHandle,
     scroll: ScrollHandle,
     loading: bool,
     reload: bool,
@@ -459,86 +460,101 @@ impl MainView {
             .tab_stop(false)
             .flex()
             .flex_col()
-            .gap(px(gap))
-            .children(
-                [
-                    (
-                        VideoSection::Overview,
-                        tr!("video.library.overview"),
-                        IconName::House,
-                    ),
-                    (
-                        VideoSection::Movies,
-                        tr!("video.library.movies"),
-                        IconName::Video,
-                    ),
-                    (
-                        VideoSection::Series,
-                        tr!("video.library.series"),
-                        IconName::Library,
-                    ),
-                    (
-                        VideoSection::Continue,
-                        tr!("video.library.continue"),
-                        IconName::Play,
-                    ),
-                    (
-                        VideoSection::History,
-                        tr!("video.library.history"),
-                        IconName::History,
-                    ),
-                    (
-                        VideoSection::Folders,
-                        tr!("video.library.local-files"),
-                        IconName::Folder,
-                    ),
-                ]
-                .into_iter()
-                .enumerate()
-                .map(|(index, (section, label, glyph))| {
-                    let selected = self.video_library.section == section;
-                    crate::ui::design_system::controls::ControlVariant::TextAction
-                        .paint(
-                            button(("video-section", index), label, index as isize)
-                                .aria_toggled(if selected {
-                                    gpui::accesskit::Toggled::True
-                                } else {
-                                    gpui::accesskit::Toggled::False
+            .track_scroll(&self.video_library.sidebar_scroll)
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .flex_col()
+                    .gap(px(gap))
+                    .children(
+                        [
+                            (
+                                VideoSection::Overview,
+                                tr!("video.library.overview"),
+                                IconName::House,
+                            ),
+                            (
+                                VideoSection::Movies,
+                                tr!("video.library.movies"),
+                                IconName::Video,
+                            ),
+                            (
+                                VideoSection::Series,
+                                tr!("video.library.series"),
+                                IconName::Library,
+                            ),
+                            (
+                                VideoSection::Continue,
+                                tr!("video.library.continue"),
+                                IconName::Play,
+                            ),
+                            (
+                                VideoSection::History,
+                                tr!("video.library.history"),
+                                IconName::History,
+                            ),
+                            (
+                                VideoSection::Folders,
+                                tr!("video.library.local-files"),
+                                IconName::Folder,
+                            ),
+                        ]
+                        .into_iter()
+                        .enumerate()
+                        .map(|(index, (section, label, glyph))| {
+                            let selected = self.video_library.section == section;
+                            let link = crate::ui::design_system::controls::ControlVariant::TextAction
+                                .paint(
+                                    button(("video-section", index), label, index as isize)
+                                        .aria_toggled(if selected {
+                                            gpui::accesskit::Toggled::True
+                                        } else {
+                                            gpui::accesskit::Toggled::False
+                                        })
+                                        .h(px(row_height))
+                                        .flex_none()
+                                        .gap(px(space::SM))
+                                        .rounded(px(radius::CONTROL))
+                                        .text_size(px(text::NAVIGATION))
+                                        .when(compact, |link| {
+                                            link.justify_center().tooltip(guise::tooltip(label))
+                                        })
+                                        .when(!compact, |link| link.px(px(space::MD)))
+                                        .child(Icon::new(glyph).pixel_size(px(18.)))
+                                        .when(!compact, |link| link.child(label)),
+                                    self.glass_controls(cx),
+                                    Default::default(),
+                                )
+                                .when(selected, |link| {
+                                    link.relative()
+                                        .bg(rgb(if high_contrast {
+                                            tokens::contrast::SELECTED
+                                        } else {
+                                            tokens::ACTIVE
+                                        }))
+                                        .child(crate::ui::components::fluid_selection_marker(high_contrast))
                                 })
-                                .h(px(row_height))
-                                .flex_none()
-                                .gap(px(space::SM))
-                                .rounded(px(radius::CONTROL))
-                                .text_size(px(text::NAVIGATION))
-                                .when(compact, |link| {
-                                    link.justify_center().tooltip(guise::tooltip(label))
-                                })
-                                .when(!compact, |link| link.px(px(space::MD)))
-                                .child(Icon::new(glyph).pixel_size(px(18.)))
-                                .when(!compact, |link| link.child(label)),
-                            self.glass_controls(cx),
-                            Default::default(),
-                        )
-                        .when(selected, |link| {
-                            link.relative()
-                                .bg(rgb(if high_contrast {
-                                    tokens::contrast::SELECTED
-                                } else {
-                                    tokens::ACTIVE
-                                }))
-                                .child(crate::ui::components::fluid_selection_marker(high_contrast))
-                        })
-                        .on_activate(cx.listener(move |view, _, window, cx| {
-                            if view.music_page() != crate::ui::workspace::Page::Video {
-                                view.show_video_page(window, cx);
+                                .on_activate(cx.listener(move |view, _, window, cx| {
+                                    if view.music_page() != crate::ui::workspace::Page::Video {
+                                        view.show_video_page(window, cx);
+                                    }
+                                    if view.video_library.section != section
+                                        || view.video_library.title.is_some()
+                                    {
+                                        view.video_library.select_section(section, cx);
+                                    }
+                                }));
+                            RevealFocusedItem {
+                                id: ("video-section-focus", index).into(),
+                                item: link.into_any_element(),
+                                scroll: self.video_library.sidebar_scroll.clone(),
+                                top_clearance: gpui::Pixels::ZERO,
+                                #[cfg(all(test, windows, feature = "capture"))]
+                                capture: None,
                             }
-                            if view.video_library.section != section
-                                || view.video_library.title.is_some()
-                            {
-                                view.video_library.select_section(section, cx);
-                            }
-                        }))
-                }),
+                        }),
+                    ),
             )
     }
 
