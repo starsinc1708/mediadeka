@@ -60,6 +60,14 @@ pub(crate) struct SavedPlaylist {
     pub(crate) encoded_bytes: usize,
 }
 
+impl SavedPlaylist {
+    fn is_fresh(&self) -> bool {
+        self.receipt
+            .as_ref()
+            .is_some_and(|receipt| playlist_snapshot_fresh(receipt.saved_at_ms))
+    }
+}
+
 #[derive(Clone, Eq, PartialEq)]
 pub(crate) struct PlaylistReceipt {
     scope: Key,
@@ -252,15 +260,15 @@ impl PlaylistScope {
         notify: impl Fn(&PlaylistUpdate),
     ) -> Result<SavedPlaylist, ReadError> {
         check_cancelled(cancelled).map_err(ReadError::Provider)?;
-        if !force
-            && let Ok(Some(saved)) = self.saved()
-            && saved
-                .receipt
-                .as_ref()
-                .is_some_and(|receipt| playlist_snapshot_fresh(receipt.saved_at_ms))
-        {
-            return Ok(saved);
-        }
+        let prior = if force {
+            None
+        } else {
+            match self.saved() {
+                Ok(Some(saved)) if saved.is_fresh() => return Ok(saved),
+                Ok(Some(saved)) => saved.receipt,
+                _ => None,
+            }
+        };
         if !force && let Some(error) = NEGATIVE.get(&self.key, Instant::now()) {
             return Err(ReadError::Provider(error));
         }
@@ -274,11 +282,9 @@ impl PlaylistScope {
             },
             |publish| {
                 if !force
-                    && let Ok(Some(saved)) = self.saved()
-                    && saved
-                        .receipt
-                        .as_ref()
-                        .is_some_and(|receipt| playlist_snapshot_fresh(receipt.saved_at_ms))
+                    && let Ok(Some(PlaylistCache::Changed(saved))) =
+                        self.saved_version(prior.as_ref())
+                    && saved.is_fresh()
                 {
                     return Ok(saved);
                 }
