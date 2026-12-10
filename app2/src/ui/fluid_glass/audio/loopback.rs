@@ -2,7 +2,7 @@ use std::{
     io,
     sync::{
         Arc, Mutex, OnceLock, PoisonError, TryLockError,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering},
     },
     thread,
     time::{Duration, Instant},
@@ -11,7 +11,7 @@ use std::{
 use wasapi::{AudioClient, Direction, SampleType, StreamMode, WasapiError, WaveFormat};
 
 use super::{
-    Availability, ENVELOPE_POINTS, Signal,
+    AnalysisDemand, Availability, ENVELOPE_POINTS, Signal,
     spectrum::{FFT_SIZE, FRAME_BYTES, SAMPLE_RATE, Spectrum},
 };
 
@@ -30,7 +30,7 @@ fn audio_trace() -> bool {
 }
 
 struct Shared {
-    display_requested: AtomicBool,
+    demand: AtomicU8,
     cancelled: AtomicBool,
     signal: Mutex<Signal>,
     signal_revision: AtomicU64,
@@ -54,7 +54,7 @@ struct Shared {
 impl Default for Shared {
     fn default() -> Self {
         Self {
-            display_requested: AtomicBool::new(false),
+            demand: AtomicU8::new(AnalysisDemand::INITIAL.bits()),
             cancelled: AtomicBool::new(false),
             signal: Mutex::new(Signal::default()),
             signal_revision: AtomicU64::new(0),
@@ -152,8 +152,11 @@ impl Monitor {
         Ok(Self { shared })
     }
 
-    pub(in crate::ui::fluid_glass) fn request_spectrum(&self, enabled: bool) {
-        self.shared.display_requested.store(enabled, Ordering::Relaxed);
+    pub(in crate::ui::fluid_glass) fn request_analysis(&self, demand: AnalysisDemand) {
+        let bits = demand.bits();
+        if self.shared.demand.load(Ordering::Relaxed) != bits {
+            self.shared.demand.store(bits, Ordering::Relaxed);
+        }
     }
 
     pub(in crate::ui::fluid_glass) fn changed_signal(&self, seen: &mut u64) -> Option<Signal> {
@@ -388,6 +391,7 @@ fn capture(pid: u32, shared: &Shared) -> Result<(), WasapiError> {
     let mut spectrum = Spectrum::new();
     let mut signal = Signal::default();
     let mut envelope_step = false;
+    let mut demand = AnalysisDemand::INITIAL;
     let mut last_publish: Option<Instant> = None;
     let mut last_packet: Option<Instant> = None;
     client.start_stream()?;
@@ -458,23 +462,32 @@ fn capture(pid: u32, shared: &Shared) -> Result<(), WasapiError> {
                 } else {
                     pcm
                 };
-                let display = shared.display_requested.load(Ordering::Relaxed);
-                spectrum.display_enabled = display;
-                if !display {
-                    signal.spectrum.fill(0.);
+                let requested = AnalysisDemand::from_bits(shared.demand.load(Ordering::Relaxed));
+                if demand != requested {
+                    if demand.envelope && !requested.envelope {
+                        signal.envelope.fill(0.);
+                        envelope_step = false;
+                    }
+                    if demand.spectrum && !requested.spectrum {
+                        signal.spectrum.fill(0.);
+                    }
+                    demand = requested;
+                    spectrum.set_demand(demand.features, demand.spectrum);
                 }
                 spectrum.push(latest, |measurement| {
                     signal.features = signal.features.follow(measurement.features, Spectrum::HOP);
-                    if display {
+                    if demand.spectrum {
                         for (band, target) in signal.spectrum.iter_mut().zip(measurement.bands) {
                             *band = super::approach(*band, target, Spectrum::HOP, 0.045, 0.19);
                         }
                     }
-                    if !envelope_step {
-                        signal.envelope.rotate_left(1);
-                        signal.envelope[ENVELOPE_POINTS - 1] = measurement.envelope_rms;
+                    if demand.envelope {
+                        if !envelope_step {
+                            signal.envelope.rotate_left(1);
+                            signal.envelope[ENVELOPE_POINTS - 1] = measurement.envelope_rms;
+                        }
+                        envelope_step = !envelope_step;
                     }
-                    envelope_step = !envelope_step;
                     has_audio |= measurement.features.rms > 0.;
                     updated = true;
                 });

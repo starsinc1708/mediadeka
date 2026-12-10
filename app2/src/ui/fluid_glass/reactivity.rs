@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use super::audio::{AudioFeatures, Availability, ENVELOPE_POINTS, Monitor, Signal, approach};
+use super::audio::{AnalysisDemand, AudioFeatures, Availability, ENVELOPE_POINTS, Monitor, Signal, approach};
 
 const ATTACK: f32 = 0.070;
 const WAVEFORM_RELEASE: f32 = 0.095;
@@ -70,6 +70,7 @@ impl Reactivity {
         presented: bool,
         playing: bool,
         trace_visible: bool,
+        spectral_features: bool,
     ) -> AudioFeatures {
         if !enabled || !presented {
             self.suspend();
@@ -94,7 +95,11 @@ impl Reactivity {
         }
         self.latest = match &self.capture {
             Capture::Reading(monitor) => {
-                monitor.request_spectrum(trace_visible && self.mode == TraceMode::Spectrum);
+                monitor.request_analysis(AnalysisDemand {
+                    envelope: trace_visible && self.mode == TraceMode::Envelope,
+                    features: spectral_features,
+                    spectrum: trace_visible && self.mode == TraceMode::Spectrum,
+                });
                 monitor.changed_signal(&mut self.seen).unwrap_or(self.latest)
             }
             _ => Signal::default(),
@@ -111,7 +116,11 @@ impl Reactivity {
         } else {
             self.latest.features
         };
-        self.update_waveform(elapsed);
+        if trace_visible {
+            self.update_waveform(elapsed);
+        } else {
+            self.waveform = Waveform::default();
+        }
         self.features
     }
 

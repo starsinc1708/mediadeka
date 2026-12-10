@@ -424,10 +424,13 @@ impl Render for Backdrop {
         };
         let settings = super::appearance::visual(cx);
         let trace_visible = waveform::fits(window.viewport_size()) && self.audio.mode != TraceMode::Off;
+        let spectral_features = Modulation::uses_spectrum(settings.audio, settings.effects);
+        let lighting = settings.audio.sensitivity() > 0
+            && settings.audio.allows(crate::visual::AudioChannel::Lighting);
         let audio_enabled = motion
             && quality.reacts_to_audio()
             && settings.audio.enabled
-            && (trace_visible || settings.audio.channels() != 0)
+            && (trace_visible || spectral_features || lighting)
             && self.sample.is_none_or(|sample| sample.live_audio);
         let unsupported = self.active_audio_support == Some(AudioSupport::Unavailable);
         let features = self.audio.update(
@@ -435,6 +438,7 @@ impl Render for Backdrop {
             active,
             self.active_audio_support == Some(AudioSupport::Available),
             trace_visible,
+            spectral_features,
         );
         let availability = if audio_enabled && active && unsupported {
             AudioAvailability::RouteUnavailable
