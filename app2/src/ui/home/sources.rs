@@ -138,7 +138,11 @@ impl MainView {
         profile: Option<&str>,
     ) -> Option<&'static str> {
         let source = FeedSource { provider, profile: profile.map(str::to_owned) };
-        let feed = self.home.feeds.get(&source, &FeedSource::active(home), home, false);
+        let refreshing = matches!(
+            self.state.screen(),
+            crate::state::Screen::Pending(crate::state::Intent::Refresh)
+        );
+        let feed = self.home.feeds.get(&source, &FeedSource::active(home), home, refreshing);
         feed.issue().map(|_| feed.status())
     }
 
