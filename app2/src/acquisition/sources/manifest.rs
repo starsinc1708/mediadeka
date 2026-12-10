@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 use std::net::SocketAddr;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Deserialize;
 
@@ -135,6 +136,14 @@ impl SourceGrant {
             return Err("Invalid grant validity interval".into());
         }
         Ok(())
+    }
+
+    pub(crate) fn check_current(&self) -> Result<(), String> {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|_| "Cannot check rights without a valid local clock")?
+            .as_secs();
+        self.check_at(now)
     }
 
     pub(super) fn check_at(&self, now: u64) -> Result<(), String> {

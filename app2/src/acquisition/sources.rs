@@ -1,4 +1,12 @@
 mod manifest;
+mod registry;
+mod resolve;
+
+pub(crate) use registry::{
+    SavedCatalog, check_not_revoked, check_registered, install_catalog, list_catalogs,
+    load_catalog, read_registered_metainfo, revoke_catalog,
+};
+pub(crate) use resolve::{CatalogMatch, RegisteredLocator, resolve_catalog_source};
 
 use std::fs::{File, symlink_metadata};
 use std::io::Read;
@@ -6,7 +14,6 @@ use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use sha2::{Digest, Sha256};
 
@@ -25,6 +32,7 @@ pub(crate) struct SourceCatalog {
 #[derive(Clone, Debug)]
 pub(crate) struct ApprovedSource {
     candidate: Arc<SourceCandidate>,
+    catalog_digest: String,
     revoked: Arc<AtomicBool>,
 }
 
@@ -99,6 +107,7 @@ impl SourceCatalog {
             .ok_or("The selected source is not in this catalog")?;
         let token = ApprovedSource {
             candidate: Arc::new(entry.clone()),
+            catalog_digest: self.digest.clone(),
             revoked: Arc::clone(&self.revoked),
         };
         token.check_current()?;
@@ -135,11 +144,7 @@ impl ApprovedSource {
         if self.revoked.load(Ordering::Acquire) {
             return Err("Approval for this source catalog was revoked".into());
         }
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_err(|_| "Cannot check rights without a valid local clock")?
-            .as_secs();
-        self.candidate.rights.check_at(now)
+        self.candidate.rights.check_current()
     }
 
     pub(crate) fn read_metainfo(&self, manifest_path: &Path) -> Result<Vec<u8>, String> {
@@ -151,7 +156,14 @@ impl ApprovedSource {
             &parent.join(&self.candidate.metainfo_file),
             MAX_METAINFO_BYTES,
         )?;
-        if format!("{:x}", Sha256::digest(&data)) != self.metainfo_sha256() {
+        self.verify_metainfo(data)
+    }
+
+    fn verify_metainfo(&self, data: Vec<u8>) -> Result<Vec<u8>, String> {
+        if data.is_empty()
+            || data.len() > MAX_METAINFO_BYTES
+            || format!("{:x}", Sha256::digest(&data)) != self.metainfo_sha256()
+        {
             return Err("The metainfo bytes do not match the approved source".into());
         }
         Ok(data)

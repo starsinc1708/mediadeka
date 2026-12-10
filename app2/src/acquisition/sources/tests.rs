@@ -113,3 +113,139 @@ fn metainfo_is_rechecked_when_read_from_reviewed_local_directory() {
         assert!(token.read_metainfo(&manifest).is_err());
     }
 }
+
+fn package(path: &Path, label: &str) -> (std::path::PathBuf, std::path::PathBuf, String) {
+    use sha1::Sha1;
+
+    let audio = vec![3; 8192];
+    let mut info = b"d6:lengthi8192e4:name9:demo.flac12:piece lengthi16384e6:pieces20:".to_vec();
+    info.extend_from_slice(&Sha1::digest(&audio));
+    info.extend_from_slice(b"7:privatei1ee");
+    let mut torrent = b"d4:info".to_vec();
+    torrent.extend_from_slice(&info);
+    torrent.push(b'e');
+
+    let mut doc = document();
+    doc["catalog_id"] = json!(label);
+    doc["entries"][0]["info_hash"] = json!(format!("{:x}", Sha1::digest(&info)));
+    doc["entries"][0]["metainfo_sha256"] = json!(format!("{:x}", Sha256::digest(&torrent)));
+    doc["entries"][0]["magnet"] = json!(format!("magnet:?xt=urn:btih:{:x}", Sha1::digest(&info)));
+    doc["entries"][0]["files"][0]["bytes"] = json!(audio.len());
+    doc["entries"][0]["files"][0]["sha256"] = json!(format!("{:x}", Sha256::digest(&audio)));
+    let manifest = path.join("approval.json");
+    let metainfo = path.join("demo.torrent");
+    let bytes = serde_json::to_vec(&doc).unwrap();
+    std::fs::write(&manifest, &bytes).unwrap();
+    std::fs::write(&metainfo, torrent).unwrap();
+    (manifest, metainfo, format!("{:x}", Sha256::digest(&bytes)))
+}
+
+#[test]
+fn registered_catalog_is_durable_profile_local_and_stays_revoked() {
+    let profile = tempfile::tempdir().unwrap();
+    let another = tempfile::tempdir().unwrap();
+    let source = tempfile::tempdir().unwrap();
+    let (manifest, metainfo, pin) = package(source.path(), "Artist-originals");
+
+    assert_eq!(list_catalogs(profile.path()).unwrap(), []);
+    assert!(!profile.path().join("torrent-source-catalogs").exists());
+    assert!(check_not_revoked(profile.path(), &pin).is_ok());
+    assert!(check_registered(profile.path(), &pin).is_err());
+    let saved = install_catalog(profile.path(), &manifest, &pin.to_ascii_uppercase()).unwrap();
+    assert_eq!(saved.pin, pin);
+    assert_eq!(saved.label, "Artist-originals");
+    assert_eq!(
+        install_catalog(profile.path(), &manifest, &pin).unwrap(),
+        saved
+    );
+    assert_eq!(list_catalogs(another.path()).unwrap(), []);
+
+    std::fs::remove_file(&manifest).unwrap();
+    std::fs::remove_file(&metainfo).unwrap();
+    let (catalog, bytes) = load_catalog(profile.path(), &pin).unwrap();
+    assert_eq!(format!("{:x}", Sha256::digest(bytes)), pin);
+    let approved = catalog.approve(&pin, "single", true, false).unwrap();
+    assert!(read_registered_metainfo(profile.path(), &pin, &approved).is_ok());
+    assert_eq!(list_catalogs(profile.path()).unwrap(), [saved]);
+    assert!(check_registered(profile.path(), &pin).is_ok());
+
+    revoke_catalog(profile.path(), &pin).unwrap();
+    revoke_catalog(profile.path(), &pin).unwrap();
+    assert_eq!(list_catalogs(profile.path()).unwrap(), []);
+    assert!(load_catalog(profile.path(), &pin).is_err());
+    assert!(read_registered_metainfo(profile.path(), &pin, &approved).is_err());
+    assert!(check_registered(profile.path(), &pin).is_err());
+    assert!(check_not_revoked(profile.path(), &pin).is_err());
+    let (manifest, _, same_pin) = package(source.path(), "Artist-originals");
+    assert_eq!(pin, same_pin);
+    assert!(install_catalog(profile.path(), &manifest, &same_pin).is_err());
+}
+
+#[test]
+fn catalog_registry_refuses_modified_bytes_and_limits_active_packages() {
+    let profile = tempfile::tempdir().unwrap();
+    let source = tempfile::tempdir().unwrap();
+    let (manifest, metainfo, pin) = package(source.path(), "first");
+    assert!(install_catalog(profile.path(), &manifest, &"0".repeat(64)).is_err());
+    std::fs::write(metainfo, b"wrong bytes").unwrap();
+    assert!(install_catalog(profile.path(), &manifest, &pin).is_err());
+    assert_eq!(list_catalogs(profile.path()).unwrap(), []);
+
+    let mut pins = Vec::new();
+    for i in 0..8 {
+        let (manifest, _, pin) = package(source.path(), &format!("package-{i}"));
+        install_catalog(profile.path(), &manifest, &pin).unwrap();
+        pins.push(pin);
+    }
+    let (manifest, _, overflow_pin) = package(source.path(), "extra");
+    assert!(install_catalog(profile.path(), &manifest, &overflow_pin).is_err());
+    revoke_catalog(profile.path(), &pins[0]).unwrap();
+    install_catalog(profile.path(), &manifest, &overflow_pin).unwrap();
+    assert_eq!(list_catalogs(profile.path()).unwrap().len(), 8);
+}
+
+#[test]
+fn locator_finds_only_unambiguous_active_catalogs_without_network() {
+    let profile = tempfile::tempdir().unwrap();
+    let source = tempfile::tempdir().unwrap();
+    let (manifest, metainfo, pin) = package(source.path(), "first");
+    let by_file = RegisteredLocator::TorrentFile(&metainfo);
+    assert_eq!(
+        resolve_catalog_source(profile.path(), by_file).unwrap(),
+        None
+    );
+    install_catalog(profile.path(), &manifest, &pin).unwrap();
+    let match0 = resolve_catalog_source(profile.path(), by_file)
+        .unwrap()
+        .unwrap();
+    assert_eq!(match0.pin, pin);
+    assert_eq!(match0.source_id, "single");
+
+    let (catalog, _) = load_catalog(profile.path(), &pin).unwrap();
+    let magnet = format!("magnet:?xt=urn:btih:{}", catalog.entries()[0].info_hash);
+    let by_magnet = RegisteredLocator::Magnet(&magnet);
+    assert_eq!(
+        resolve_catalog_source(profile.path(), by_magnet).unwrap(),
+        Some(match0)
+    );
+    let extra = format!("{magnet}&tr=unused");
+    assert!(resolve_catalog_source(profile.path(), RegisteredLocator::Magnet(&extra)).is_err());
+
+    let (another_manifest, _, another_pin) = package(source.path(), "second");
+    install_catalog(profile.path(), &another_manifest, &another_pin).unwrap();
+    assert!(resolve_catalog_source(profile.path(), by_file).is_err());
+    assert!(resolve_catalog_source(profile.path(), by_magnet).is_err());
+    revoke_catalog(profile.path(), &pin).unwrap();
+    assert_eq!(
+        resolve_catalog_source(profile.path(), by_magnet)
+            .unwrap()
+            .unwrap()
+            .pin,
+        another_pin,
+    );
+    revoke_catalog(profile.path(), &another_pin).unwrap();
+    assert_eq!(
+        resolve_catalog_source(profile.path(), by_file).unwrap(),
+        None
+    );
+}
