@@ -207,6 +207,7 @@ fn send_attempts(
         if deadline.is_some_and(|deadline| Instant::now() + delay >= deadline) {
             return Ok(response);
         }
+        drop(response);
         wait(cancelled, delay)?;
         telemetry::provider_retry(delay);
         attempt += 1;
