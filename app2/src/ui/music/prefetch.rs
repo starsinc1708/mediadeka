@@ -661,31 +661,42 @@ impl MainView {
     pub(super) fn prefetch_music_relations(&mut self, data: &ScopedPage, cx: &mut Context<Self>) {
         let page = &data.page;
         let scope = super::detail::playlist_key(data);
-        let related = navigation::credits(&page.artists, "", &page.artist_credits)
-            .take(RELATED_ARTISTS)
+        let route = self.music.prefetch.route.as_ref();
+        let mut seen = Vec::new();
+        let mut unique = |key: &Key| {
+            if Some(key) == route || seen.contains(key) {
+                return false;
+            }
+            seen.push(key.clone());
+            true
+        };
+        let mut related: Vec<_> = navigation::credits(&page.artists, "", &page.artist_credits)
             .filter_map(|(name, reference)| {
                 navigation::related(&scope, ObjectKind::Artist, name, reference)
             })
             .filter_map(Key::from_destination)
+            .filter(&mut unique)
+            .take(RELATED_ARTISTS)
+            .collect();
+        related.extend(
+            page.releases
+                .iter()
+                .filter_map(|item| ObjectRef::from_item(page.reference.provider, item))
+                .filter(|object| matches!(object.kind, ObjectKind::Album | ObjectKind::Artist))
+                .map(|object| Key {
+                    object,
+                    profile: data.profile.clone(),
+                })
+                .filter(unique)
+                .take(RELATED_RELEASES),
+        );
+        self.music.prefetch.page = related
+            .into_iter()
             .map(|key| Candidate {
                 key,
                 priority: Priority::Nearby,
-            });
-        let releases = page
-            .releases
-            .iter()
-            .filter_map(|item| ObjectRef::from_item(page.reference.provider, item))
-            .filter(|object| matches!(object.kind, ObjectKind::Album | ObjectKind::Artist))
-            .take(RELATED_RELEASES)
-            .map(|object| Key {
-                object,
-                profile: data.profile.clone(),
             })
-            .map(|key| Candidate {
-                key,
-                priority: Priority::Nearby,
-            });
-        self.music.prefetch.page = related.chain(releases).collect();
+            .collect();
         self.music.prefetch.cancel_obsolete();
         self.music.prefetch.drive(cx);
     }
