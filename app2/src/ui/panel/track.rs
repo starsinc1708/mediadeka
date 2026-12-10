@@ -448,7 +448,7 @@ fn property(label: &'static str, value: impl IntoElement, ink: Ink) -> Div {
         .text_size(px(13.))
         .child(
             div()
-                .id(("track-property-label", gpui::SharedString::from(label)))
+                .id(gpui::SharedString::from(format!("track-property-label-{label}")))
                 .w(px(104.))
                 .flex_none()
                 .truncate()

@@ -4,7 +4,6 @@ use gpui::{Context, Div, div, prelude::*, px};
 use guise::{Button, Variant};
 
 use crate::{
-    providers::ProviderId,
     state::HomeView,
     storage::{LocalChange, Store},
     ui::{MainView, components::heading},
@@ -38,7 +37,7 @@ impl MainView {
     #[cfg(feature = "capture")]
     pub(in crate::ui) fn set_like_defaults_for_capture(
         &mut self,
-        defaults: Vec<Option<ProviderId>>,
+        defaults: Vec<Option<crate::providers::ProviderId>>,
     ) {
         self.likes.defaults = defaults;
     }

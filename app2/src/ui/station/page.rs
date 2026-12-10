@@ -1,7 +1,7 @@
 #[cfg(feature = "capture")]
 use gpui::Window;
 use gpui::{AnyElement, Context, IntoElement, Role, div, prelude::*, px};
-use guise::{Button, Variant};
+use guise::Variant;
 
 use crate::{playback::Status, providers::ProviderId};
 

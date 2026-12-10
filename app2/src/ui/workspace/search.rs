@@ -735,7 +735,7 @@ impl MainView {
             .accessibility_id("workspace-search-palette-panel").role(Role::Group)
             .absolute().top(relative(1.)).left_0().right_0().mt(px(space::XS))
             .min_w(px(min_width)).p(px(space::XS)).occlude().border_1().rounded(px(radius::POPOVER))
-            .on_mouse_down_out(cx.listener(|view, event, _, cx| {
+            .on_mouse_down_out(cx.listener(|view, event: &gpui::MouseDownEvent, _, cx| {
                 if !view.workspace.search.editor_bounds.get().contains(&event.position) {
                     view.close_palette_without_focus(cx);
                 }

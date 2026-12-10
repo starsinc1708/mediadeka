@@ -8,7 +8,6 @@ use crate::{
         components::{Activate, button, glass_control::Tone},
         design_system::controls::{ControlDensity, ControlVariant, switch_color},
         fluid_glass::tokens::{radius, size, space, text},
-        theme::secondary,
     },
 };
 
