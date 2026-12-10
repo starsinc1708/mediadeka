@@ -1,7 +1,8 @@
 use gpui::{Context, Div, FontWeight, Role, Stateful, div, prelude::*, px};
-use guise::{Button, Size, Variant};
+use guise::{Button, Icon, IconName, Size, Variant};
 
 use crate::{
+    music::recommendations::daily::Category,
     tr, trf,
     ui::{
         MainView,
@@ -9,6 +10,7 @@ use crate::{
         design_system::controls::ControlVariant,
         fluid_glass::tokens::{space, text},
         home::mix::feedback::explanation,
+        labels::readable_date,
         theme::{primary, secondary},
     },
 };
@@ -17,9 +19,64 @@ use super::Layout;
 
 const PREVIEW_COUNT: usize = 3;
 
+struct ShelfLabels {
+    prefix: &'static str,
+    title: &'static str,
+    subtitle: &'static str,
+    play: &'static str,
+    preview: &'static str,
+    refresh: &'static str,
+    refresh_accessible: &'static str,
+    loading: &'static str,
+    empty: &'static str,
+    stale: &'static str,
+    icon: Option<IconName>,
+    order: isize,
+}
+
+impl ShelfLabels {
+    fn for_category(category: Category) -> Self {
+        match category {
+            Category::Daily => Self {
+                prefix: "home-daily-mix",
+                title: tr!("home.daily-mix-title"),
+                subtitle: tr!("home.daily-mix-local"),
+                play: tr!("home.daily-mix-play"),
+                preview: tr!("home.daily-mix-preview"),
+                refresh: tr!("home.daily-mix-refresh"),
+                refresh_accessible: tr!("home.daily-mix-refresh-accessible"),
+                loading: tr!("home.daily-mix-loading"),
+                empty: tr!("home.daily-mix-empty"),
+                stale: tr!("home.daily-mix-stale"),
+                icon: None,
+                order: 36,
+            },
+            Category::RecentlyAdded => Self {
+                prefix: "home-recent-mix",
+                title: tr!("home.recent-mix-title"),
+                subtitle: tr!("home.recent-mix-local"),
+                play: tr!("home.recent-mix-play"),
+                preview: tr!("home.recent-mix-preview"),
+                refresh: tr!("home.daily-mix-refresh"),
+                refresh_accessible: tr!("home.recent-mix-refresh-accessible"),
+                loading: tr!("home.recent-mix-loading"),
+                empty: tr!("home.recent-mix-empty"),
+                stale: tr!("home.recent-mix-stale"),
+                icon: Some(IconName::Clock),
+                order: 38,
+            },
+        }
+    }
+
+    fn id(&self, suffix: &str) -> String {
+        format!("{}-{suffix}", self.prefix)
+    }
+}
+
 impl MainView {
-    pub(super) fn home_daily_mix_section(
+    pub(super) fn home_personal_mix_section(
         &self,
+        category: Category,
         layout: Layout,
         cx: &Context<Self>,
     ) -> Option<Stateful<Div>> {
@@ -28,20 +85,22 @@ impl MainView {
         {
             return None;
         }
-        let mix = self.home_daily_mix(cx);
-        let version = mix.map(|mix| mix.generated_at);
+        let labels = ShelfLabels::for_category(category);
+        let mix = self.home_personal_mix(category, cx).filter(|mix| !mix.tracks.is_empty());
+        let version = mix.map(|mix| (mix.day, mix.generated_at));
         let scope = self.home.space.clone();
-        let loading = self.home_daily_mix_loading(cx);
-        let notice = self.home_daily_mix_notice(cx);
-        let stale = self.home_daily_mix_stale(cx);
-        let title = tr!("home.daily-mix-title");
-        let metadata = if let Some(mix) = mix {
-            trf!(
-                "home.daily-mix-track-count",
-                count = crate::localization::active().integer(mix.tracks.len() as u64)
-            )
-        } else {
-            tr!("home.daily-mix-local").to_owned()
+        let refresh_scope = scope.clone();
+        let loading = self.home_personal_mix_loading(category, cx);
+        let notice = self.home_personal_mix_notice(category, cx);
+        let stale = self.home_personal_mix_stale(category, cx);
+        let retained = mix.is_some();
+        let count = mix.map(|mix| crate::localization::active().integer(mix.tracks.len() as u64));
+        let metadata = match (category, count) {
+            (Category::Daily, Some(count)) => trf!("home.daily-mix-track-count", count),
+            (Category::RecentlyAdded, Some(count)) => {
+                trf!("home.recent-mix-track-count", count)
+            }
+            (_, None) => labels.subtitle.to_owned(),
         };
         let actions = div()
             .flex()
@@ -52,18 +111,19 @@ impl MainView {
                 row.child(
                     ControlVariant::SecondaryButton
                         .text_button(
-                            Button::new("home-daily-mix-play", tr!("action.listen"))
+                            Button::new(labels.id("play"), tr!("action.listen"))
                                 .variant(Variant::Default)
-                                .accessible_name(tr!("home.daily-mix-play"))
+                                .accessible_name(labels.play)
                                 .size(Size::Xs)
-                                .tab_order(36),
+                                .tab_order(labels.order),
                             layout.glass,
                         )
                         .on_click(cx.listener(move |view, _, window, cx| {
                             if view.home.space == scope
-                                && view.home_daily_mix(cx).map(|mix| mix.generated_at) == version
+                                && view.home_personal_mix(category, cx)
+                                    .map(|mix| (mix.day, mix.generated_at)) == version
                             {
-                                view.play_home_daily_mix(window, cx);
+                                view.play_home_personal_mix(category, window, cx);
                             }
                         })),
                 )
@@ -71,48 +131,43 @@ impl MainView {
             .child(
                 ControlVariant::TextAction
                     .text_button(
-                        Button::new("home-daily-mix-refresh", tr!("home.daily-mix-refresh"))
-                            .accessible_name(tr!("home.daily-mix-refresh-accessible"))
+                        Button::new(labels.id("refresh"), labels.refresh)
+                            .accessible_name(labels.refresh_accessible)
                             .size(Size::Xs)
-                            .tab_order(37)
+                            .tab_order(labels.order + 1)
                             .disabled(loading),
                         layout.glass,
                     )
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        view.refresh_home_daily_mix(cx);
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        if view.home.space == refresh_scope {
+                            view.refresh_home_personal_mix(category, cx);
+                        }
                     })),
             );
-        let status = if loading && mix.is_some() {
-            Some(
-                refresh_indicator(
-                    "home-daily-mix-refreshing",
-                    tr!("home.daily-mix-loading"),
-                    cx,
-                )
-                .into_any_element(),
-            )
+        let status = if loading && retained {
+            Some(refresh_indicator(labels.id("refreshing"), labels.loading, cx).into_any_element())
         } else if loading {
             Some(
                 inline_notice(
-                    "home-daily-mix-loading",
-                    tr!("home.daily-mix-loading"),
+                    labels.id("loading"),
+                    labels.loading,
                     NoticeTone::Neutral,
                     cx,
                 )
                 .into_any_element(),
             )
         } else if let Some(notice) = notice {
-            let tone = if notice == tr!("home.daily-mix-empty") {
+            let tone = if notice == labels.empty {
                 NoticeTone::Neutral
             } else {
                 NoticeTone::Warning
             };
-            Some(inline_notice("home-daily-mix-notice", notice, tone, cx).into_any_element())
+            Some(inline_notice(labels.id("notice"), notice, tone, cx).into_any_element())
         } else if stale && mix.is_some() {
             Some(
                 inline_notice(
-                    "home-daily-mix-retained",
-                    tr!("home.daily-mix-stale"),
+                    labels.id("retained"),
+                    labels.stale,
                     NoticeTone::Neutral,
                     cx,
                 )
@@ -123,10 +178,10 @@ impl MainView {
         };
         let preview = mix.map(|mix| {
             div()
-                .id("home-daily-mix-preview")
-                .accessibility_id("home-daily-mix-preview")
+                .id(labels.id("preview"))
+                .accessibility_id(labels.id("preview"))
                 .role(Role::List)
-                .aria_label(tr!("home.daily-mix-preview"))
+                .aria_label(labels.preview)
                 .w_full()
                 .min_w_0()
                 .flex()
@@ -134,15 +189,22 @@ impl MainView {
                 .gap(px(space::XS))
                 .children(mix.tracks.iter().take(PREVIEW_COUNT).map(|track| {
                     let entry = &track.entry.track;
-                    preview_track(entry.localized_title(), &entry.artist, explanation(&track.reasons))
+                    let added = if category == Category::RecentlyAdded {
+                        entry.added.as_deref().map(readable_date)
+                            .map(|date| trf!("home.recent-mix-added-on", date))
+                    } else {
+                        None
+                    };
+                    let reason = added.or_else(|| explanation(&track.reasons));
+                    preview_track(entry.localized_title(), &entry.artist, reason)
                 }))
         });
         Some(
             div()
-                .id("home-daily-mix")
-                .accessibility_id("home-daily-mix")
+                .id(labels.prefix)
+                .accessibility_id(labels.prefix)
                 .role(Role::Group)
-                .aria_label(title)
+                .aria_label(labels.title)
                 .w_full()
                 .min_w_0()
                 .flex()
@@ -162,9 +224,15 @@ impl MainView {
                                 .flex_col()
                                 .child(
                                     div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(space::XS))
+                                        .children(labels.icon.map(|name| {
+                                            Icon::new(name).pixel_size(px(14.))
+                                        }))
                                         .text_size(px(text::BODY))
                                         .font_weight(FontWeight::SEMIBOLD)
-                                        .child(title),
+                                        .child(labels.title),
                                 )
                                 .child(
                                     div()

@@ -8,7 +8,7 @@ use std::{
 use gpui::{Context, Div, FontWeight, Role, Stateful, div, prelude::*, px, relative, rgb};
 
 use crate::{
-    music::{ObjectKind, ObjectRef},
+    music::{ObjectKind, ObjectRef, recommendations::daily::Category},
     providers::ProviderId,
     state::HomeView,
     storage::PanelTab,
@@ -87,10 +87,12 @@ impl MainView {
         let status = self.home.mix.status(cx);
         let context = self.home_recommendation_context(visible, layout.short, cx);
         let saved_mix = self.home_save_mix(cx);
-        let daily_mix = self.home_daily_mix_section(layout, cx);
+        let daily_mix = self.home_personal_mix_section(Category::Daily, layout, cx);
+        let recently_added = self.home_personal_mix_section(Category::RecentlyAdded, layout, cx);
         if recommendations.is_none()
             && saved_mix.is_none()
             && daily_mix.is_none()
+            && recently_added.is_none()
             && context.is_none()
             && wave.is_none()
             && candidates.peek().is_none()
@@ -253,6 +255,7 @@ impl MainView {
             )
             .children(recommendations)
             .children(daily_mix)
+            .children(recently_added)
             .children(saved_mix)
             .children(context)
             .children(status);
