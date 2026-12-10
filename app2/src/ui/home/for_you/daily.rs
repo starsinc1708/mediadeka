@@ -10,7 +10,7 @@ use crate::{
         design_system::controls::ControlVariant,
         fluid_glass::tokens::{space, text},
         home::mix::feedback::explanation,
-        labels::readable_date,
+        labels::{play_count, readable_date},
         theme::{primary, secondary},
     },
 };
@@ -65,6 +65,20 @@ impl ShelfLabels {
                 icon: Some(IconName::Clock),
                 order: 38,
             },
+            Category::OnRepeat => Self {
+                prefix: "home-repeat-mix",
+                title: tr!("home.repeat-mix-title"),
+                subtitle: tr!("home.repeat-mix-local"),
+                play: tr!("home.repeat-mix-play"),
+                preview: tr!("home.repeat-mix-preview"),
+                refresh: tr!("home.daily-mix-refresh"),
+                refresh_accessible: tr!("home.repeat-mix-refresh-accessible"),
+                loading: tr!("home.repeat-mix-loading"),
+                empty: tr!("home.repeat-mix-empty"),
+                stale: tr!("home.repeat-mix-stale"),
+                icon: Some(IconName::Repeat),
+                order: 40,
+            },
         }
     }
 
@@ -97,9 +111,8 @@ impl MainView {
         let count = mix.map(|mix| crate::localization::active().integer(mix.tracks.len() as u64));
         let metadata = match (category, count) {
             (Category::Daily, Some(count)) => trf!("home.daily-mix-track-count", count),
-            (Category::RecentlyAdded, Some(count)) => {
-                trf!("home.recent-mix-track-count", count)
-            }
+            (Category::RecentlyAdded, Some(count)) => trf!("home.recent-mix-track-count", count),
+            (Category::OnRepeat, Some(count)) => trf!("home.repeat-mix-track-count", count),
             (_, None) => labels.subtitle.to_owned(),
         };
         let actions = div()
@@ -189,13 +202,17 @@ impl MainView {
                 .gap(px(space::XS))
                 .children(mix.tracks.iter().take(PREVIEW_COUNT).map(|track| {
                     let entry = &track.entry.track;
-                    let added = if category == Category::RecentlyAdded {
-                        entry.added.as_deref().map(readable_date)
-                            .map(|date| trf!("home.recent-mix-added-on", date))
-                    } else {
-                        None
+                    let reason = match category {
+                        Category::Daily => explanation(&track.reasons),
+                        Category::RecentlyAdded => entry.added.as_deref().map(readable_date)
+                            .map(|date| trf!("home.recent-mix-added-on", date)),
+                        Category::OnRepeat => track.repeat_plays
+                            .filter(|&count| count > 0)
+                            .map(|count| {
+                                let plays = play_count(u64::from(count));
+                                trf!("home.repeat-mix-row-count", plays)
+                            }),
                     };
-                    let reason = added.or_else(|| explanation(&track.reasons));
                     preview_track(entry.localized_title(), &entry.artist, reason)
                 }))
         });

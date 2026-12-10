@@ -89,10 +89,12 @@ impl MainView {
         let saved_mix = self.home_save_mix(cx);
         let daily_mix = self.home_personal_mix_section(Category::Daily, layout, cx);
         let recently_added = self.home_personal_mix_section(Category::RecentlyAdded, layout, cx);
+        let on_repeat = self.home_personal_mix_section(Category::OnRepeat, layout, cx);
         if recommendations.is_none()
             && saved_mix.is_none()
             && daily_mix.is_none()
             && recently_added.is_none()
+            && on_repeat.is_none()
             && context.is_none()
             && wave.is_none()
             && candidates.peek().is_none()
@@ -256,6 +258,7 @@ impl MainView {
             .children(recommendations)
             .children(daily_mix)
             .children(recently_added)
+            .children(on_repeat)
             .children(saved_mix)
             .children(context)
             .children(status);
