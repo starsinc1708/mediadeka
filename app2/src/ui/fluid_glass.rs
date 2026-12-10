@@ -433,7 +433,7 @@ impl Render for Backdrop {
             && (trace_visible || spectral_features || lighting)
             && self.sample.is_none_or(|sample| sample.live_audio);
         let unsupported = self.active_audio_support == Some(AudioSupport::Unavailable);
-        let features = self.audio.update(
+        let (features, capture_availability) = self.audio.update(
             audio_enabled && !unsupported,
             active,
             self.active_audio_support == Some(AudioSupport::Available),
@@ -445,7 +445,7 @@ impl Render for Backdrop {
         } else if audio_enabled && active && self.active_audio_support == Some(AudioSupport::Unknown) {
             AudioAvailability::Starting
         } else {
-            self.audio.availability()
+            capture_availability
         };
         if self.audio_availability != availability {
             self.audio_availability = availability;

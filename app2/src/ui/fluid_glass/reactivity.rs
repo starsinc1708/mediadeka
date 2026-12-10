@@ -71,10 +71,10 @@ impl Reactivity {
         playing: bool,
         trace_visible: bool,
         spectral_features: bool,
-    ) -> AudioFeatures {
+    ) -> (AudioFeatures, Availability) {
         if !enabled || !presented {
             self.suspend();
-            return self.features;
+            return (self.features, Availability::Inactive);
         }
         if !playing {
             self.capture = Capture::Stopped;
@@ -82,7 +82,7 @@ impl Reactivity {
             self.seen = 0;
             if self.features == AudioFeatures::default() && self.waveform.opacity == 0. {
                 self.last_frame = None;
-                return self.features;
+                return (self.features, Availability::Inactive);
             }
         } else if matches!(self.capture, Capture::Stopped) {
             self.capture = match Monitor::start() {
@@ -92,6 +92,12 @@ impl Reactivity {
                     Capture::Unavailable
                 }
             };
+        }
+        let availability = self.availability();
+        if availability == Availability::Unavailable {
+            self.suspend();
+            self.capture = Capture::Unavailable;
+            return (self.features, availability);
         }
         self.latest = match &self.capture {
             Capture::Reading(monitor) => {
@@ -121,7 +127,7 @@ impl Reactivity {
         } else {
             self.waveform = Waveform::default();
         }
-        self.features
+        (self.features, availability)
     }
 
     fn update_waveform(&mut self, elapsed: f32) {
@@ -173,7 +179,7 @@ impl Reactivity {
         ]
     }
 
-    pub(super) fn availability(&self) -> Availability {
+    fn availability(&self) -> Availability {
         match &self.capture {
             Capture::Stopped => Availability::Inactive,
             Capture::Unavailable => Availability::Unavailable,
