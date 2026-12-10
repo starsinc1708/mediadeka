@@ -47,9 +47,10 @@ fn subject_id() -> CatalogId {
 fn fixture_pairs_cover_recording_release_and_profile_boundaries() {
     let pairs: Vec<FixturePair> =
         serde_json::from_str(include_str!("fixtures/pairs.json")).unwrap();
-    assert_eq!(pairs.len(), 29);
+    assert_eq!(pairs.len(), 31);
     for pair in pairs {
         let assessment = assess(&pair.left, &pair.right);
+        assert_eq!(assessment, assess(&pair.right, &pair.left), "{}", pair.name);
         assert_eq!(
             assessment.recording.as_str(),
             pair.expected.recording,

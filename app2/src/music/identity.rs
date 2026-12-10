@@ -719,16 +719,15 @@ fn recording_match(left: &IdentitySubject, right: &IdentitySubject) -> (Identity
         right_claims.recording_mbids.iter().next(),
     ) {
         (Some(left_mbid), Some(right_mbid)) if left_mbid == right_mbid => {
-            if !left_claims.isrcs.is_empty()
+            let isrc_conflict = !left_claims.isrcs.is_empty()
                 && !right_claims.isrcs.is_empty()
-                && left_claims.isrcs.is_disjoint(&right_claims.isrcs)
-            {
-                return (IdentityMatch::Same, true);
-            }
+                && left_claims.isrcs.is_disjoint(&right_claims.isrcs);
             match relation {
-                VersionRelation::Equal | VersionRelation::Unknown => (IdentityMatch::Same, false),
-                VersionRelation::Partial => (IdentityMatch::NotChecked, false),
                 VersionRelation::Different => (IdentityMatch::Different, true),
+                VersionRelation::Partial => (IdentityMatch::NotChecked, isrc_conflict),
+                VersionRelation::Equal | VersionRelation::Unknown => {
+                    (IdentityMatch::Same, isrc_conflict)
+                }
             }
         }
         (Some(_), Some(_)) => {
