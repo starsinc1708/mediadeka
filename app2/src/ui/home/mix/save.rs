@@ -48,6 +48,12 @@ impl SaveUi {
         self.candidate.as_ref().filter(|item| item.revision == revision && &item.space == space)
     }
 
+    pub(super) fn name_candidate(&mut self, revision: u64, name: &str) {
+        if let Some(item) = self.candidate.as_mut().filter(|item| item.revision == revision) {
+            item.name = name.to_owned();
+        }
+    }
+
     pub(super) fn set_candidate(
         &mut self,
         revision: u64,

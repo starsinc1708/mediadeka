@@ -150,7 +150,7 @@ pub(crate) struct Candidate {
     pub genres: Vec<String>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Reason {
     ColdStart,
     LikedArtist(String),

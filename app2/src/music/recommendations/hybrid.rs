@@ -10,7 +10,7 @@ pub(crate) struct Evidence {
     pub acoustic: Option<f32>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Basis {
     Taste(taste::Reason),
     History(u32),

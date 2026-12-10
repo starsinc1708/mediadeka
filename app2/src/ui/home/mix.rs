@@ -27,7 +27,8 @@ use crate::{
 use super::{FeedSource, MainView};
 
 mod continuation;
-mod feedback;
+mod daily;
+pub(super) mod feedback;
 mod radio;
 mod save;
 
@@ -44,6 +45,7 @@ pub(super) struct MixUi {
     wave: continuation::WaveUi,
     feedback: feedback::FeedbackUi,
     save: save::SaveUi,
+    daily: daily::DailyUi,
     #[cfg(feature = "capture")]
     pub(super) saved_only: bool,
 }
@@ -86,6 +88,7 @@ impl MixUi {
         }
         self.starting = None;
         self.notice = None;
+        self.daily.suspend();
     }
 
     fn access(&self) -> wave::Access {
@@ -240,6 +243,7 @@ impl MainView {
                     section_tab(id, label, mode == option, 34 + index as isize, glass)
                         .on_activate(cx.listener(move |view, _, _, cx| {
                             view.home.mix.mode = option;
+                            view.sync_home_daily_mix(cx);
                             cx.notify();
                         }))
                         .into_any_element()
@@ -379,7 +383,7 @@ impl MainView {
                         view.home.mix.notice = Some(crate::tr!("home.mix-stale").into());
                     } else {
                         match result {
-                            Ok(mix) => view.play_home_mix(mix, (kind == Start::Mix).then_some(mode), window, cx),
+                            Ok(mix) => view.play_home_mix(mix, (kind == Start::Mix).then_some(mode), true, window, cx),
                             Err(error) => {
                                 eprintln!("Не удалось собрать микс Mediadeka: {error}");
                                 view.home.mix.notice = Some(crate::tr!("home.mix-error").into());
@@ -401,7 +405,14 @@ impl MainView {
         cx.notify();
     }
 
-    fn play_home_mix(&mut self, mut mix: Started, mode: Option<Mode>, window: &mut Window, cx: &mut Context<Self>) {
+    fn play_home_mix(
+        &mut self,
+        mut mix: Started,
+        mode: Option<Mode>,
+        open_queue: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if mix.entries.is_empty() {
             self.home.mix.notice = Some(MIX_EMPTY.into());
             return;
@@ -425,7 +436,9 @@ impl MainView {
             .mix
             .wave
             .begin(mix.wave.map(|feed| (Start::Wave, feed)), revision);
-        self.open_panel(PanelTab::Queue, false, window, cx);
+        if open_queue {
+            self.open_panel(PanelTab::Queue, false, window, cx);
+        }
     }
 }
 

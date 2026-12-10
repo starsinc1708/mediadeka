@@ -20,6 +20,7 @@ use super::{library::PlaylistScope, region};
 #[cfg(all(test, windows))]
 pub(crate) mod acceptance;
 pub(in crate::music) mod antislop;
+pub(crate) mod daily;
 pub(crate) mod radio;
 mod ranking;
 mod signals;
