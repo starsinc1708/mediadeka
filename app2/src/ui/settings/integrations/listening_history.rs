@@ -1,4 +1,4 @@
-use gpui::{Context, Div, div, prelude::*, px};
+use gpui::{Context, Div, accesskit::Live, div, prelude::*, px};
 use guise::theme;
 
 use crate::{
@@ -24,13 +24,34 @@ impl MainView {
         let history = snapshot.map(|(rows, _)| rows);
         let stale = snapshot.is_some_and(|(_, stale)| stale);
         let read_note = if consent.remote_reads { integrations.history_read_note() } else { None };
-        let empty = match (consent.remote_reads, history) {
-            (false, _) => Some(crate::tr!("settings.integration.history-read-off")),
-            (true, Some([])) if !stale => Some(crate::tr!("settings.integration.history-empty")),
-            (true, None) if !busy && read_note.is_none() => {
-                Some(crate::tr!("settings.integration.history-not-loaded"))
+        let summary = history.and_then(|items| {
+            if items.is_empty() {
+                (!stale).then(|| crate::tr!("settings.integration.history-empty").to_owned())
+            } else {
+                let count = crate::localization::active().integer(items.len() as u64);
+                Some(crate::trf!("settings.integration.listenbrainz-read-count", count))
             }
-            _ => None,
+        });
+        let stale_label = crate::tr!("settings.integration.history-snapshot-stale");
+        let (status, tone) = if !consent.remote_reads {
+            (crate::tr!("settings.integration.history-read-off").to_owned(), StateTone::Neutral)
+        } else if reading {
+            let label = if history.is_some() {
+                crate::tr!("settings.integration.history-read-refreshing")
+            } else {
+                crate::tr!("settings.integration.history-read-loading")
+            };
+            (label.to_owned(), StateTone::Neutral)
+        } else if let Some(message) = read_note {
+            let label = if stale { format!("{message} {stale_label}") } else { message };
+            (label, StateTone::Caution)
+        } else if stale {
+            (stale_label.to_owned(), StateTone::Caution)
+        } else {
+            let label = summary.clone().unwrap_or_else(|| {
+                crate::tr!("settings.integration.history-not-loaded").to_owned()
+            });
+            (label, StateTone::Neutral)
         };
         let read = presentation::stack()
             .child(self.integration_switch(
@@ -54,41 +75,18 @@ impl MainView {
             ).on_click(cx.listener(|view, _, _, cx| {
                 view.integrations.update(cx, |state, cx| state.read_history(true, cx))
             }))))
-            .when(reading && consent.remote_reads, |group| {
-                group.child(presentation::state(
-                    "settings-listenbrainz-history-busy",
-                    if history.is_some() {
-                        crate::tr!("settings.integration.history-read-refreshing")
-                    } else {
-                        crate::tr!("settings.integration.history-read-loading")
-                    },
-                    StateTone::Neutral,
-                    cx,
-                ))
+            .child(presentation::state(
+                "settings-listenbrainz-read-status",
+                status,
+                tone,
+                cx,
+            ).a11y_synthetic_children(|tree| tree.parent_node().set_live(Live::Polite)))
+            .when(reading || stale, |group| {
+                group.when_some(summary, |group, label| group.child(presentation::note(label, cx)))
             })
-            .when_some(read_note, |group, message| group.child(presentation::state(
-                "settings-listenbrainz-read-note",
-                message,
-                StateTone::Caution,
-                cx,
-            )))
-            .when(stale, |group| group.child(presentation::state(
-                "settings-listenbrainz-snapshot-stale",
-                crate::tr!("settings.integration.history-snapshot-stale"),
-                StateTone::Caution,
-                cx,
-            )))
-            .when_some(empty, |group, message| group.child(presentation::note(message, cx)))
             .when_some(history.filter(|items| !items.is_empty()), |group, items| {
-                let count = crate::localization::active().integer(items.len() as u64);
                 group.child(presentation::stack()
                     .gap(px(space::XS))
-                    .child(presentation::state(
-                        "settings-listenbrainz-remote-preview",
-                        crate::trf!("settings.integration.listenbrainz-read-count", count),
-                        StateTone::Neutral,
-                        cx,
-                    ))
                     .children(items.iter().take(8).map(|listen| {
                         let stamp = chrono::DateTime::from_timestamp(listen.listened_at, 0)
                             .map(|at| at.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string());
