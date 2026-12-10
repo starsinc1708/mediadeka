@@ -103,6 +103,9 @@ fn list(provider: ProviderId, id: &str, title: &str, ids: &[(&str, &str)]) -> Lo
     }
 }
 
+#[path = "tests/hybrid_baseline.rs"]
+mod hybrid_baseline;
+
 #[test]
 fn confirmed_duplicates_keep_origins_and_different_recordings_stay_separate() {
     use ProviderId::{SoundCloud, Spotify, YandexMusic};
