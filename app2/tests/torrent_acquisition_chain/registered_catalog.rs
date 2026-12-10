@@ -51,3 +51,58 @@ fn registered_catalog_is_profile_local_reusable_and_revocable() {
     );
     assert_eq!(peer.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
 }
+
+#[test]
+fn matching_legacy_receipt_upgrades_atomically_without_new_job_ids() {
+    use super::{Admission, decode_hash, digest, encode_admission};
+
+    let source = tempfile::tempdir().unwrap();
+    let profile = tempfile::tempdir().unwrap();
+    let peer = TcpListener::bind("127.0.0.1:0").unwrap();
+    let (path, _) = catalog(source.path(), &peer);
+    let mut admission = Admission {
+        manifest: fs::read(path).unwrap(),
+        metainfo: fs::read(source.path().join("tones.torrent")).unwrap(),
+        source_id: "tones".into(),
+        registered: false,
+    };
+    let store = JobStore::open(profile.path()).unwrap();
+    let infohash = decode_hash("d72db533f818e9c6a6e689f69430d453344342d0").unwrap();
+    let legacy = encode_admission(&admission).unwrap();
+    let id = store
+        .enqueue_approved(infohash, digest(&legacy), &[(0, 14675)], &legacy, &[])
+        .unwrap()[0];
+    let lease = store.claim(id).unwrap();
+    admission.registered = true;
+    let registered = encode_admission(&admission).unwrap();
+    assert!(
+        store
+            .enqueue_approved(
+                infohash,
+                digest(&registered),
+                &[(0, 14675)],
+                &registered,
+                &[]
+            )
+            .is_err()
+    );
+    store.pause(id).unwrap();
+    drop(lease);
+    let ids = store
+        .enqueue_approved(
+            infohash,
+            digest(&registered),
+            &[(0, 14675), (1, 41991)],
+            &registered,
+            &[],
+        )
+        .unwrap();
+    assert_eq!(ids[0], id);
+    assert_eq!(ids.len(), 2);
+    assert_eq!(store.get(id).unwrap().approval_sha256, digest(&registered));
+    assert!(
+        store
+            .enqueue_approved(infohash, digest(&legacy), &[(0, 14675)], &legacy, &[])
+            .is_err()
+    );
+}
