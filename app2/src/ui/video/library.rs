@@ -155,9 +155,12 @@ impl VideoLibrary {
             .set_offset(gpui::point(gpui::px(0.), gpui::px(0.)));
     }
 
-    fn can_report_empty_catalog(&self) -> bool {
+    fn can_report_empty_list(&self) -> bool {
         !self.loading && !self.busy && self.error.is_none()
-            && !self.sources.iter().any(|source| source.unreachable)
+    }
+
+    fn can_report_empty_catalog(&self) -> bool {
+        self.can_report_empty_list() && !self.sources.iter().any(|source| source.unreachable)
     }
 
     fn title_rows(&self, kind: TitleKind) -> &[VideoTitleRow] {
@@ -863,12 +866,14 @@ impl MainView {
                     .child(tr!("video.library.history")),
             );
         if entries.is_empty() {
-            return block.child(
-                div()
-                    .text_size(px(text::BODY))
-                    .text_color(secondary())
-                    .child(tr!("video.library.empty-history")),
-            );
+            return block.when(self.video_library.can_report_empty_list(), |block| {
+                block.child(
+                    div()
+                        .text_size(px(text::BODY))
+                        .text_color(secondary())
+                        .child(tr!("video.library.empty-history")),
+                )
+            });
         }
         block.child(
             div().flex().flex_col().gap(px(space::SM)).children(
@@ -978,12 +983,14 @@ impl MainView {
                     .child(tr!("video.library.continue")),
             );
         if entries.is_empty() {
-            return block.child(
-                div()
-                    .text_size(px(text::BODY))
-                    .text_color(secondary())
-                    .child(tr!("video.library.empty-continue")),
-            );
+            return block.when(self.video_library.can_report_empty_catalog(), |block| {
+                block.child(
+                    div()
+                        .text_size(px(text::BODY))
+                        .text_color(secondary())
+                        .child(tr!("video.library.empty-continue")),
+                )
+            });
         }
         block.child(
             div().flex().flex_col().gap(px(space::SM)).children(
@@ -1244,12 +1251,14 @@ impl MainView {
                     .child(tr!("video.library.local-files")),
             );
         if sources.is_empty() {
-            return block.child(
-                div()
-                    .text_size(px(text::BODY))
-                    .text_color(secondary())
-                    .child(tr!("video.library.empty-folders")),
-            );
+            return block.when(self.video_library.can_report_empty_list(), |block| {
+                block.child(
+                    div()
+                        .text_size(px(text::BODY))
+                        .text_color(secondary())
+                        .child(tr!("video.library.empty-folders")),
+                )
+            });
         }
         block.child(div().flex().flex_col().gap(px(space::SM)).children(
             sources.iter().enumerate().map(|(index, source)| {
