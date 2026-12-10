@@ -1,4 +1,7 @@
 #include "request.hpp"
+#ifdef __APPLE__
+#include "macos_owner.hpp"
+#endif
 
 #include <libtorrent/alert_types.hpp>
 #include <libtorrent/extensions.hpp>
@@ -141,11 +144,19 @@ void download(Request const& request) {
 }
 }
 
-int main(int argc, char**) {
+int main(int argc, char**
+#ifdef __APPLE__
+    argv
+#endif
+) {
     std::signal(SIGTERM, worker::stop);
     std::signal(SIGINT, worker::stop);
     try {
+#ifdef __APPLE__
+        worker::monitor_macos_owner(argc, argv);
+#else
         worker::require(argc == 1);
+#endif
 #ifdef _WIN32
         worker::require(_setmode(_fileno(stdin), _O_BINARY) != -1 &&
             _setmode(_fileno(stdout), _O_BINARY) != -1);

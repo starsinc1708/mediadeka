@@ -11,6 +11,14 @@ if(WIN32)
     set(OPENSSL_MSVC_STATIC_RT TRUE)
 endif()
 
+option(MEDIADEKA_TORRENT_STATIC_MACOS_CANDIDATE "macOS arm64 worker candidate without third-party dylibs" OFF)
+if(APPLE)
+    if(NOT MEDIADEKA_TORRENT_STATIC_MACOS_CANDIDATE OR NOT CMAKE_OSX_ARCHITECTURES STREQUAL "arm64")
+        message(FATAL_ERROR "The worker is not enabled for macOS packages; use the explicit static arm64 candidate")
+    endif()
+    set(OPENSSL_USE_STATIC_LIBS TRUE)
+endif()
+
 find_package(LibtorrentRasterbar 2.0.11 EXACT CONFIG REQUIRED)
 find_package(OpenSSL 3 COMPONENTS Crypto REQUIRED)
 
@@ -18,6 +26,13 @@ if(WIN32)
     get_target_property(libtorrent_type LibtorrentRasterbar::torrent-rasterbar TYPE)
     if(NOT libtorrent_type STREQUAL "STATIC_LIBRARY")
         message(FATAL_ERROR "The Windows worker candidate requires static libtorrent")
+    endif()
+endif()
+
+if(APPLE)
+    get_target_property(libtorrent_type LibtorrentRasterbar::torrent-rasterbar TYPE)
+    if(NOT libtorrent_type STREQUAL "STATIC_LIBRARY" OR NOT OPENSSL_CRYPTO_LIBRARY MATCHES "[.]a$")
+        message(FATAL_ERROR "The macOS worker candidate requires static libtorrent and OpenSSL")
     endif()
 endif()
 
