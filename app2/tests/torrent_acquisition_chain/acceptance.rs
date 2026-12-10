@@ -541,19 +541,22 @@ fn second_track_search_fixture(
 ) -> super::TorrentSearchHit {
     let (manifest, pin) = catalog(sources, listener);
     super::install_catalog(profile, &preview(&manifest).unwrap(), &pin).unwrap();
-    super::TorrentSearchHit {
-        catalog_pin: pin,
-        source_id: "tones".into(),
-        title: "Generated tones".into(),
-        artist: "Mediadeka fixture".into(),
-        authority: "Mediadeka fixture author".into(),
-        album: None,
-        track: Some("Fixture two".into()),
-        year: None,
-        edition: None,
-        file_indices: vec![1],
-        size_bytes: SECOND.len() as u64,
-    }
+    let candidates = super::search_authorized_torrents(
+        profile,
+        &super::TorrentSearchQuery {
+            artist: Some("Mediadeka fixture".into()),
+            track: Some("Fixture two".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let [hit] = candidates.as_slice() else {
+        panic!("one saved source should match the authored track");
+    };
+    assert_eq!(hit.catalog_pin, pin);
+    assert_eq!(hit.source_id, "tones");
+    assert_eq!(hit.file_indices, [1]);
+    hit.clone()
 }
 
 #[test]
