@@ -106,7 +106,7 @@ impl MainView {
                 )
             })
             .child(div().flex_1())
-            .child(self.history_space_filter(cx));
+            .child(self.history_space_filter(tr!("history.journal"), tr!("library.on-computer"), cx));
         let refresh_notice = match (history.rows.is_empty(), history.error.is_some(), history.loading) {
             (false, true, _) => Some(
                 content_state::inline_notice(
@@ -220,7 +220,7 @@ impl MainView {
 }
 
 impl MainView {
-    fn history_space_filter(&self, cx: &Context<Self>) -> AnyElement {
+    pub(super) fn history_space_filter(&self, label: &str, local_label: &str, cx: &Context<Self>) -> AnyElement {
         let selected = self.history.space().cloned();
         let accounts = self
             .state
@@ -236,7 +236,7 @@ impl MainView {
             (
                 Some(Scope::Local),
                 "history-space-local".to_owned(),
-                tr!("library.on-computer").to_owned(),
+                local_label.to_owned(),
             ),
         ]
         .into_iter()
@@ -257,7 +257,7 @@ impl MainView {
             .id("history-space-filter")
             .accessibility_id("history-space-filter")
             .role(Role::Group)
-            .aria_label(tr!("history.journal"))
+            .aria_label(label.to_owned())
             .flex()
             .flex_wrap()
             .items_center()

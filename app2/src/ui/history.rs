@@ -970,6 +970,10 @@ impl MainView {
         self.history.change_space(space, cx);
         self.retarget_search_palette(cx);
         self.load_history(cx);
+        if self.history.statistics.is_open() {
+            statistics::reset_scroll(self);
+            self.refresh_listening_stats(cx);
+        }
         cx.notify();
     }
 

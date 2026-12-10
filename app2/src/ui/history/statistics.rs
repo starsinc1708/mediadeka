@@ -1,6 +1,6 @@
 use crate::{tr, trf};
 
-use chrono::{Datelike, Days, Local, NaiveDate};
+use chrono::{Datelike, Local, NaiveDate};
 use gpui::{
     AccessibleAction, Context, Div, FontWeight, Hsla, IntoElement, KeyDownEvent, Role, Task,
     Window, accesskit::ActionData, div, prelude::*, px, relative, rgb,
@@ -9,7 +9,7 @@ use gpui::{
 use crate::{
     localization,
     providers::ProviderId,
-    storage::{ListeningStatsPeriod as Period, ListeningStatsReport, Store},
+    storage::{AccountSummary, ListeningStatsPeriod as Period, ListeningStatsReport, Store},
     ui::{
         components::{
             content_state::{NoticeTone, error_state, inline_notice, loading_state, refresh_indicator},
@@ -23,12 +23,13 @@ use crate::{
         },
         fluid_glass::{ShellGeometry, tokens},
         labels::{day_month, play_count, readable_date},
+        workspace::SpaceKey,
     },
 };
 
 use super::{Activate, MainView, Page, button, fluid::ink_secondary};
 
-const PERIODS: [(Period, &str, &str); 3] = [
+const PERIODS: [(Period, &str, &str); 5] = [
     (
         Period::Four,
         "history-stats-4-weeks",
@@ -44,6 +45,8 @@ const PERIODS: [(Period, &str, &str); 3] = [
         "history-stats-52-weeks",
         "history.stats.fifty-two-weeks",
     ),
+    (Period::ThisMonth, "history-stats-this-month", "history.stats.this-month"),
+    (Period::ThisYear, "history-stats-this-year", "history.stats.this-year"),
 ];
 
 #[derive(Default)]
@@ -61,6 +64,7 @@ pub(super) struct StatisticsUi {
     period: Period,
     generation: u64,
     accounts: Vec<(ProviderId, String)>,
+    scope: Option<SpaceKey>,
     report: Report,
     task: Option<Task<()>>,
 }
@@ -92,20 +96,20 @@ impl MainView {
     }
 
     fn listening_stats_scope_matches(&self) -> bool {
-        self.listening_stats_accounts().eq(self
-            .history
-            .statistics
-            .accounts
-            .iter()
-            .map(|(provider, profile)| (*provider, profile.as_str())))
+        let stats = &self.history.statistics;
+        stats.scope.as_ref() == Some(&self.history.space_key())
+            && self.listening_stats_accounts().eq(stats.accounts.iter()
+                .map(|(provider, profile)| (*provider, profile.as_str())))
     }
 
     pub(in crate::ui) fn refresh_listening_stats(&mut self, cx: &mut Context<Self>) {
         if self.music_page() != Page::History || !self.history.statistics.open {
             return;
         }
+        let scope = self.history.space_key();
         if !self.listening_stats_scope_matches() {
             self.history.statistics.report = Report::Loading;
+            self.history.statistics.scope = Some(scope.clone());
             self.history.statistics.accounts = self
                 .listening_stats_accounts()
                 .map(|(provider, profile)| (provider, profile.to_owned()))
@@ -117,7 +121,9 @@ impl MainView {
         let today = Local::now().date_naive();
         stats.task = Some(cx.spawn(async move |view, cx| {
             let result = crate::runtime::database()
-                .spawn(move || Store::open_default()?.listening_stats(period, today))
+                .spawn(move || Store::open_default()?.listening_stats_in(
+                    period, today, scope.kind, &scope.provider, &scope.profile_id,
+                ))
                 .await;
             let _ = view.update(cx, |view, cx| {
                 let scope_matches = view.listening_stats_scope_matches();
@@ -209,7 +215,7 @@ impl MainView {
         let retry = || {
             ControlVariant::SecondaryButton
                 .paint(
-                    button("history-stats-retry", tr!("history.stats.retry"), 46)
+                    button("history-stats-retry", tr!("history.stats.retry"), 80)
                         .flex_none()
                         .h(px(32.))
                         .px(px(10.))
@@ -229,8 +235,9 @@ impl MainView {
                     view.refresh_listening_stats(cx);
                 }))
         };
+        let accounts = self.state.home_view().map_or(&[][..], |(home, _)| home.accounts.as_slice());
         let report = |report| {
-            StatisticsInk::new(self.fluid_high_contrast(cx), cx).report(report, width >= 620.)
+            StatisticsInk::new(self.fluid_high_contrast(cx), cx).report(report, width >= 620., accounts)
         };
         let refresh = || {
             refresh_indicator("history-stats-refresh", tr!("history.stats.loading"), cx)
@@ -321,6 +328,12 @@ impl MainView {
                     })),
             )
             .child(
+                div().flex_none().px(px(margin)).py(px(4.))
+                    .child(self.history_space_filter(
+                        tr!("history.stats.scope"), tr!("history.stats.scope-unbound"), cx,
+                    )),
+            )
+            .child(
                 div()
                     .relative()
                     .flex_1()
@@ -351,7 +364,7 @@ impl MainView {
                             &surface,
                             chrome,
                         )
-                        .tab_index(47)
+                        .tab_index(81)
                         .on_key_down(move |event: &KeyDownEvent, _, cx| {
                             if let Some(target) =
                                 scroll.offset_for_key(&event.keystroke.key, px(32.))
@@ -378,7 +391,7 @@ impl MainView {
     }
 }
 
-fn reset_scroll(view: &MainView) {
+pub(super) fn reset_scroll(view: &MainView) {
     ScrollSurface::Area(view.scroll.clone()).set_offset(px(0.));
 }
 
@@ -405,7 +418,7 @@ impl StatisticsInk {
         }
     }
 
-    fn report(&self, report: &ListeningStatsReport, wide: bool) -> Div {
+    fn report(&self, report: &ListeningStatsReport, wide: bool, accounts: &[AccountSummary]) -> Div {
         let weeks = self.weeks(report);
         let rankings = (!report.tracks.is_empty() || !report.artists.is_empty()).then(|| {
             div()
@@ -418,7 +431,7 @@ impl StatisticsInk {
                     tr!("history.stats.top-tracks"),
                     report.tracks.iter().map(|track| {
                         (
-                            track.title.as_str(),
+                            track.title.clone(),
                             Some(track.artist.as_str()).filter(|artist| !artist.trim().is_empty()),
                             track.plays,
                             track.listened_ms,
@@ -429,33 +442,51 @@ impl StatisticsInk {
                     "history-stats-artists",
                     tr!("history.stats.top-artists"),
                     report.artists.iter().map(|artist| {
-                        (artist.name.as_str(), None, artist.plays, artist.listened_ms)
+                        (artist.name.clone(), None, artist.plays, artist.listened_ms)
                     }),
                 ))
         });
-        let coverage = match (report.coverage_start, report.weeks.first()) {
-            (None, _) => Some(tr!("history.stats.no-measurements").to_owned()),
-            (Some(start), Some(week)) if start > week.start => Some(trf!(
-                "history.stats.coverage-from",
-                date = readable_date(&start.to_string())
-            )),
-            _ if rankings.is_none() => Some(tr!("history.stats.no-plays").to_owned()),
-            _ => None,
+        let measured = report.plays > 0;
+        let coverage = match report.coverage_start {
+            None => tr!("history.stats.no-measurements").to_owned(),
+            Some(_) if !measured => {
+                tr!("history.stats.no-plays").to_owned()
+            }
+            Some(start) => trf!("history.stats.coverage-from", date = readable_date(&start.to_string())),
         };
         div()
             .flex()
             .flex_col()
             .gap(px(14.))
-            .children(coverage.map(|label| {
-                div()
-                    .id("history-stats-coverage")
-                    .accessibility_id("history-stats-coverage")
-                    .role(Role::Status)
-                    .aria_label(label.clone())
-                    .text_color(self.secondary)
+            .child(div()
+                .id("history-stats-coverage")
+                .accessibility_id("history-stats-coverage")
+                .role(Role::Status)
+                .aria_label(coverage.clone())
+                .text_color(self.secondary)
+                .text_size(px(tokens::text::BODY))
+                .child(coverage))
+            .child(div()
+                .text_color(self.secondary)
+                .text_size(px(tokens::text::CAPTION))
+                .child(tr!("history.stats.measured-only")))
+            .when(measured, |body| body
+                .child(div()
+                    .id("history-stats-totals")
+                    .role(Role::Group)
                     .text_size(px(tokens::text::BODY))
-                    .child(label)
-            }))
+                    .child(trf!("history.stats.totals",
+                        time = format_duration(report.listened_ms), count = play_count(report.plays))))
+                .child(self.ranking(
+                    "history-stats-sources",
+                    tr!("history.stats.actual-sources"),
+                    report.sources.iter().map(|source| (
+                        source_label(&source.provider, &source.profile_id, accounts),
+                        None,
+                        source.plays,
+                        source.listened_ms,
+                    )),
+                )))
             .child(match (wide, rankings) {
                 (true, Some(rankings)) => div()
                     .flex()
@@ -489,10 +520,7 @@ impl StatisticsInk {
                 tr!("history.stats.time-by-week"),
             ))
             .children(report.weeks.iter().rev().map(|week| {
-                let end = week
-                    .start
-                    .checked_add_days(Days::new(6))
-                    .map_or(report.today, |end| end.min(report.today));
+                let end = week.end.min(report.today);
                 let dates = if week.start == end {
                     day_month(end.day(), end.month())
                 } else {
@@ -554,7 +582,7 @@ impl StatisticsInk {
         &self,
         id: &'static str,
         label: &'static str,
-        rows: impl ExactSizeIterator<Item = (&'a str, Option<&'a str>, u64, u64)>,
+        rows: impl ExactSizeIterator<Item = (String, Option<&'a str>, u64, u64)>,
     ) -> Div {
         let empty = rows.len() == 0;
         div()
@@ -613,7 +641,7 @@ impl StatisticsInk {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .child(div().truncate().child(name.to_owned()))
+                            .child(div().truncate().child(name))
                             .children(artist.map(|artist| {
                                 div()
                                     .truncate()
@@ -636,6 +664,18 @@ impl StatisticsInk {
                     )
             }))
     }
+}
+
+fn source_label(provider: &str, profile: &str, accounts: &[AccountSummary]) -> String {
+    let Some(provider) = ProviderId::ALL.into_iter().find(|id| id.as_str() == provider) else {
+        return tr!("history.stats.source-unbound").to_owned();
+    };
+    accounts.iter().find(|account| account.provider == provider && account.profile.id == profile)
+        .map_or_else(|| provider.display_name().to_owned(), |account| {
+            let name = account.profile.name.trim();
+            if name.is_empty() { provider.display_name().to_owned() }
+            else { format!("{} · {name}", provider.display_name()) }
+        })
 }
 
 fn heading(id: &'static str, text: &'static str) -> impl IntoElement {
@@ -677,6 +717,7 @@ fn format_duration(ms: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono::Days;
 
     #[test]
     fn recorded_zero_and_unmeasured_weeks_have_distinct_labels() {

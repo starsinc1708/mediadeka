@@ -19,7 +19,7 @@ use crate::{
     providers::ProviderId,
 };
 
-use super::{Account, Result, Store, StoreError, account_columns, account_from_columns};
+use super::{Account, Result, SpaceKind, Store, StoreError, account_columns, account_from_columns};
 
 pub(super) const MIGRATION: &str = "CREATE TABLE listening_stats_play (
     play_id TEXT PRIMARY KEY NOT NULL CHECK (length(play_id) > 0),
@@ -70,6 +70,20 @@ CREATE VIEW visible_listening_stats_day AS
     ));";
 
 const RANK_LIMIT: i64 = 10;
+const SCOPED_DAYS: &str = "WITH scoped AS (
+    SELECT day.play_id, day.day, day.listened_ms, day.recording,
+           play.transport_provider, play.transport_profile
+    FROM visible_listening_stats_day AS day
+    JOIN listening_stats_play AS play USING (play_id)
+    WHERE ?3 = 'all' OR (
+        ?3 = 'local' AND play.metadata_provider = '' AND play.transport_provider = ''
+    ) OR (
+        ?3 = 'profile' AND (
+            (play.metadata_provider = ?4 AND play.metadata_profile = ?5) OR
+            (play.metadata_provider = '' AND play.transport_provider = ?4 AND play.transport_profile = ?5)
+        )
+    )
+)";
 
 struct ListeningTimeSum;
 
@@ -94,15 +108,21 @@ pub(crate) enum ListeningStatsPeriod {
     Four,
     Twelve,
     FiftyTwo,
+    ThisMonth,
+    ThisYear,
 }
 
 impl ListeningStatsPeriod {
-    fn weeks(self) -> usize {
-        match self {
+    fn start(self, today: NaiveDate) -> Option<NaiveDate> {
+        let weeks: u64 = match self {
             Self::Four => 4,
             Self::Twelve => 12,
             Self::FiftyTwo => 52,
-        }
+            Self::ThisMonth => return today.with_day(1),
+            Self::ThisYear => return today.with_ordinal(1),
+        };
+        let offset = today.weekday().num_days_from_monday() as u64 + 7 * (weeks - 1);
+        today.checked_sub_days(Days::new(offset))
     }
 }
 
@@ -111,6 +131,9 @@ pub(crate) struct ListeningStatsReport {
     pub weeks: Vec<ListeningStatsWeek>,
     pub tracks: Vec<ListeningStatsTrack>,
     pub artists: Vec<ListeningStatsArtist>,
+    pub sources: Vec<ListeningStatsSource>,
+    pub plays: u64,
+    pub listened_ms: u64,
     pub coverage_start: Option<NaiveDate>,
     pub today: NaiveDate,
 }
@@ -118,6 +141,7 @@ pub(crate) struct ListeningStatsReport {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct ListeningStatsWeek {
     pub start: NaiveDate,
+    pub end: NaiveDate,
     pub listened_ms: u64,
 }
 
@@ -132,6 +156,14 @@ pub(crate) struct ListeningStatsTrack {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct ListeningStatsArtist {
     pub name: String,
+    pub plays: u64,
+    pub listened_ms: u64,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct ListeningStatsSource {
+    pub provider: String,
+    pub profile_id: String,
     pub plays: u64,
     pub listened_ms: u64,
 }
@@ -229,24 +261,40 @@ impl Store {
         Ok(())
     }
 
+    #[cfg(test)]
     pub(crate) fn listening_stats(
         &self,
         period: ListeningStatsPeriod,
         today: NaiveDate,
     ) -> Result<ListeningStatsReport> {
-        let week_count = period.weeks();
-        let offset = today.weekday().num_days_from_monday() as u64 + 7 * (week_count as u64 - 1);
-        let start = today
-            .checked_sub_days(Days::new(offset))
-            .ok_or(StoreError::InvalidData)?;
+        self.listening_stats_in(period, today, SpaceKind::All, "", "")
+    }
+
+    pub(crate) fn listening_stats_in(
+        &self,
+        period: ListeningStatsPeriod,
+        today: NaiveDate,
+        kind: SpaceKind,
+        provider: &str,
+        profile: &str,
+    ) -> Result<ListeningStatsReport> {
+        if !super::space_view::valid_key(kind, provider, profile) {
+            return Err(StoreError::InvalidData);
+        }
+        let start = period.start(today).ok_or(StoreError::InvalidData)?;
         let first = start.num_days_from_ce();
         let last = today.num_days_from_ce();
-        let mut weeks = (0..week_count)
-            .map(|index| ListeningStatsWeek {
-                start: start + Days::new(index as u64 * 7),
-                listened_ms: 0,
-            })
-            .collect::<Vec<_>>();
+        let scope = kind.as_str();
+        let mut bucket_start = start;
+        let mut weeks = Vec::new();
+        loop {
+            let remaining_week = 6 - u64::from(bucket_start.weekday().num_days_from_monday());
+            let end = bucket_start.checked_add_days(Days::new(remaining_week))
+                .map_or(today, |end| end.min(today));
+            weeks.push(ListeningStatsWeek { start: bucket_start, end, listened_ms: 0 });
+            if end == today { break; }
+            bucket_start = end.succ_opt().ok_or(StoreError::InvalidData)?;
+        }
         let mut connection = self.connect()?;
         connection.create_aggregate_function(
             "listening_time_sum",
@@ -255,19 +303,21 @@ impl Store {
             ListeningTimeSum,
         )?;
         let transaction = connection.transaction()?;
+        let scoped = |body: &str| format!("{SCOPED_DAYS} {body}");
         let coverage_start = transaction
             .query_row(
-                "SELECT MIN(day) FROM visible_listening_stats_day WHERE day <= ?1",
-                [last],
+                &scoped("SELECT MIN(day) FROM scoped WHERE day <= ?2"),
+                params![first, last, scope, provider, profile],
                 |row| row.get::<_, Option<i32>>(0),
             )?
             .and_then(NaiveDate::from_num_days_from_ce_opt);
         {
             let mut statement = transaction.prepare(
-                "SELECT (day - ?1) / 7, listening_time_sum(listened_ms)
-                 FROM visible_listening_stats_day WHERE day BETWEEN ?1 AND ?2 GROUP BY 1",
+                &scoped("SELECT (day - ?1 + ?6) / 7, listening_time_sum(listened_ms)
+                      FROM scoped WHERE day BETWEEN ?1 AND ?2 GROUP BY 1"),
             )?;
-            let totals = statement.query_map(params![first, last], |row| {
+            let weekday = start.weekday().num_days_from_monday();
+            let totals = statement.query_map(params![first, last, scope, provider, profile, weekday], |row| {
                 Ok((unsigned_column::<usize>(row, 0)?, unsigned_column(row, 1)?))
             })?;
             for total in totals {
@@ -280,19 +330,19 @@ impl Store {
         }
         let tracks = transaction
             .prepare(
-                "WITH ranked AS (
+                &scoped(", ranked AS (
                 SELECT recording, MIN(play_id) AS representative,
                        COUNT(DISTINCT play_id) AS plays,
                        listening_time_sum(listened_ms) AS listened_ms
-                FROM visible_listening_stats_day
+                FROM scoped
                 WHERE day BETWEEN ?1 AND ?2 GROUP BY recording
-                ORDER BY plays DESC, listened_ms DESC, recording LIMIT ?3
+                ORDER BY plays DESC, listened_ms DESC, recording LIMIT ?6
              )
              SELECT play.title, play.artist, ranked.plays, ranked.listened_ms
              FROM ranked JOIN listening_stats_play AS play ON play.play_id = ranked.representative
-             ORDER BY ranked.plays DESC, ranked.listened_ms DESC, ranked.recording",
+             ORDER BY ranked.plays DESC, ranked.listened_ms DESC, ranked.recording"),
             )?
-            .query_map(params![first, last, RANK_LIMIT], |row| {
+            .query_map(params![first, last, scope, provider, profile, RANK_LIMIT], |row| {
                 Ok(ListeningStatsTrack {
                     title: row.get(0)?,
                     artist: row.get(1)?,
@@ -303,14 +353,14 @@ impl Store {
             .collect::<rusqlite::Result<_>>()?;
         let artists = transaction
             .prepare(
-                "SELECT MIN(credit.name), COUNT(DISTINCT credit.play_id),
+                &scoped("SELECT MIN(credit.name), COUNT(DISTINCT credit.play_id),
                     listening_time_sum(day.listened_ms)
-             FROM visible_listening_stats_day AS day
+             FROM scoped AS day
              JOIN listening_stats_credit AS credit USING (play_id)
              WHERE day.day BETWEEN ?1 AND ?2 GROUP BY credit.credit
-             ORDER BY 2 DESC, 3 DESC, credit.credit LIMIT ?3",
+             ORDER BY 2 DESC, 3 DESC, credit.credit LIMIT ?6"),
             )?
-            .query_map(params![first, last, RANK_LIMIT], |row| {
+            .query_map(params![first, last, scope, provider, profile, RANK_LIMIT], |row| {
                 Ok(ListeningStatsArtist {
                     name: row.get(0)?,
                     plays: unsigned_column(row, 1)?,
@@ -318,11 +368,30 @@ impl Store {
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;
+        let sources = transaction
+            .prepare(&scoped("SELECT transport_provider, transport_profile,
+                COUNT(DISTINCT play_id), listening_time_sum(listened_ms)
+             FROM scoped WHERE day BETWEEN ?1 AND ?2
+             GROUP BY transport_provider, transport_profile ORDER BY 4 DESC, 3 DESC, 1, 2"))?
+            .query_map(params![first, last, scope, provider, profile], |row| {
+                Ok(ListeningStatsSource {
+                    provider: row.get(0)?,
+                    profile_id: row.get(1)?,
+                    plays: unsigned_column(row, 2)?,
+                    listened_ms: unsigned_column(row, 3)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let plays = sources.iter().fold(0_u64, |total, source| total.saturating_add(source.plays));
+        let listened_ms = sources.iter().fold(0_u64, |total, source| total.saturating_add(source.listened_ms));
         transaction.commit()?;
         Ok(ListeningStatsReport {
             weeks,
             tracks,
             artists,
+            sources,
+            plays,
+            listened_ms,
             coverage_start,
             today,
         })
