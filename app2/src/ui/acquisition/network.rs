@@ -300,8 +300,11 @@ impl MainView {
             cx.notify();
             return;
         };
+        let page = network.page;
         let (generation, stop) = network.begin();
+        network.page = page;
         network.approving = true;
+        let epoch = pane.search_epoch;
         network.task = Some(cx.spawn(async move |view, cx| {
             let result = runtime::network()
                 .spawn(move || {
@@ -329,7 +332,7 @@ impl MainView {
                 .await;
             let _ = view.update(cx, |view, cx| {
                 let pane = &mut view.acquisition;
-                if pane.network.finish(generation) {
+                if pane.network.finish(generation) && pane.search_epoch == epoch {
                     match result {
                         Ok((picker, hit)) => {
                             if pane.show_search_picker(picker, hit) {

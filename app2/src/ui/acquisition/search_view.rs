@@ -196,7 +196,10 @@ impl MainView {
                             709,
                             editable,
                         )
-                        .on_click(cx.listener(|view, _, _, cx| view.start_original_search(cx))),
+                        .on_click(cx.listener(|view, _, _, cx| {
+                            view.start_original_search(cx);
+                            view.start_network_catalog_search(cx);
+                        })),
                     )
                 },
             )

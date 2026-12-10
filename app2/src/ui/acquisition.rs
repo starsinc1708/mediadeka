@@ -354,7 +354,7 @@ impl MainView {
             return;
         };
         if !may_accept(
-            pane.task.is_some(),
+            pane.task.is_some() || pane.network.approving,
             pane.consent,
             pane.selected.is_empty(),
             source.allows_participation,

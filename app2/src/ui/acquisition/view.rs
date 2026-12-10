@@ -47,7 +47,7 @@ impl MainView {
     pub(in crate::ui) fn acquisition_section(&self, interactive: bool, cx: &Context<Self>) -> Div {
         let pane = &self.acquisition;
         let glass = self.glass_controls(cx);
-        let editable = interactive && pane.task.is_none();
+        let editable = interactive && pane.task.is_none() && !pane.network.approving;
         presentation::stack()
             .child(self.acquisition_heading(cx))
             .child(presentation::note(crate::tr!("acq.description"), cx))
