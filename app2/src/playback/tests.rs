@@ -31,6 +31,67 @@ pub(super) fn entry(index: usize, media: Option<Media>) -> QueueEntry {
     }
 }
 
+#[cfg(feature = "capture")]
+#[test]
+fn retry_after_strict_failure_keeps_the_attempt_profile_until_an_explicit_fallback() {
+    use super::{SourcePreference, SourcePriority, SourceStart};
+
+    let mut playback = Playback::new();
+    playback.silent_capture = true;
+    playback.queue.replace(vec![entry(0, None)], 0);
+    playback.start_current_with(
+        19.5,
+        None,
+        SourceStart {
+            preference: SourcePreference::StrictProfile(ProviderId::Jellyfin, Some("A".into())),
+            paused: true,
+        },
+    );
+    let fail = |player: &mut Playback| {
+        player.frame.generation = player.generation;
+        player.frame.status = Status::Failed("offline".into());
+    };
+    fail(&mut playback);
+    playback.set_source_priority(
+        SourcePriority::StrictProvider(ProviderId::Jellyfin),
+        Some("B"),
+    );
+    playback.toggle_pause();
+    let repeated = playback
+        .frame
+        .sound
+        .strict_source
+        .clone()
+        .unwrap()
+        .into_start();
+    assert_eq!(
+        repeated.preference,
+        SourcePreference::StrictProfile(ProviderId::Jellyfin, Some("A".into()))
+    );
+    assert!(repeated.paused);
+    assert_eq!(playback.position(), 19.5);
+    assert_eq!(playback.current_index(), Some(0));
+
+    fail(&mut playback);
+    playback.set_source_priority(SourcePriority::Automatic, None);
+    playback.retry_strict_source();
+    assert_eq!(
+        playback
+            .frame
+            .sound
+            .strict_source
+            .clone()
+            .unwrap()
+            .into_start()
+            .preference,
+        repeated.preference
+    );
+    fail(&mut playback);
+    playback.retry_audio_automatically_once();
+    assert!(playback.frame.sound.strict_source.is_none());
+    assert_eq!(playback.current_index(), Some(0));
+}
+
 #[test]
 fn station_feedback_keeps_the_skipped_entry_and_refill_continues_at_eof() {
     let make = |index| {

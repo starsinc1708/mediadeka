@@ -1209,7 +1209,7 @@
   "player.audio-source-failed": "Не удалось открыть",
   "player.retry-audio-source": "Повторить с тем же источником",
   "player.retry-audio-automatic-once": "Выбрать автоматически для этого трека",
-  "player.retry-strict-source": "Повторить по настройке профиля",
+  "player.retry-strict-source": "Повторить с тем же профилем",
   "player.retry-audio-policy": "Повторить с обычным выбором",
   "player.playback-unavailable": "Воспроизведение недоступно",
   "player.position": "Позиция воспроизведения",

@@ -183,7 +183,7 @@ pub(crate) struct SoundDetails {
     #[serde(skip)]
     pub source_fallback: Option<SourceFallback>,
     #[serde(skip)]
-    pub strict_source: Option<ProviderId>,
+    strict_source: Option<source_choice::StrictRetry>,
 }
 
 /// The first frame of a generation that actually produced sound.
@@ -486,10 +486,14 @@ impl Playback {
     }
 
     pub(crate) fn failed_strict_source(&self) -> Option<ProviderId> {
+        self.failed_strict_retry().map(|retry| retry.provider)
+    }
+
+    fn failed_strict_retry(&self) -> Option<&source_choice::StrictRetry> {
         if self.frame.generation == self.generation
             && matches!(self.frame.status, Status::Failed(_))
         {
-            self.frame.sound.strict_source
+            self.frame.sound.strict_source.as_ref()
         } else {
             None
         }
@@ -503,10 +507,9 @@ impl Playback {
     }
 
     pub(crate) fn retry_strict_source(&mut self) {
-        if self.failed_strict_source().is_none() {
-            return;
+        if let Some(retry) = self.failed_strict_retry().cloned() {
+            self.start_current_with(self.position(), None, retry.into_start());
         }
-        self.start_current(self.position());
     }
 
     fn start_explicit_audio(&mut self, source: &SourceKey, paused: bool) {
@@ -1452,7 +1455,7 @@ impl Playback {
         self.frame.paused_source = None;
         self.frame.uncensored = false;
         self.frame.sound = SoundDetails::default();
-        self.frame.sound.strict_source = source_start.preference.strict_provider();
+        self.frame.sound.strict_source = source_start.strict_retry();
         self.send(Command::Load {
             entry: Box::new(entry),
             position,

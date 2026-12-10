@@ -129,8 +129,35 @@ impl SourceOption {
     }
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct StrictRetry {
+    pub provider: ProviderId,
+    profile: Option<String>,
+    paused: bool,
+}
+
+impl StrictRetry {
+    pub(super) fn into_start(self) -> SourceStart {
+        SourceStart {
+            preference: SourcePreference::StrictProfile(self.provider, self.profile),
+            paused: self.paused,
+        }
+    }
+}
+
 #[derive(Clone, Default)]
 pub(super) struct SourceStart {
     pub preference: SourcePreference,
     pub paused: bool,
+}
+
+impl SourceStart {
+    pub(super) fn strict_retry(&self) -> Option<StrictRetry> {
+        let (provider, profile) = self.preference.strict_target()?;
+        Some(StrictRetry {
+            provider,
+            profile: profile.map(str::to_owned),
+            paused: self.paused,
+        })
+    }
 }

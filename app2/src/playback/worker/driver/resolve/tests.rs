@@ -43,6 +43,41 @@ fn entry() -> QueueEntry {
 }
 
 #[test]
+fn strict_retry_rejects_an_absent_profile_even_with_a_playable_local_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let local = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+    let mut entry = entry();
+    entry.track.media = Some(Media::File(local.path().to_owned()));
+    let db = rusqlite::Connection::open(dir.path().join("mediadeka.sqlite3")).unwrap();
+    db.execute_batch(
+        r#"INSERT INTO account VALUES ('jellyfin', 'B', 'Other account',
+           '{"home":false,"profile_selection":false,"device_code":false}', 'binding-B');
+           INSERT INTO account_source VALUES ('jellyfin', 'B');"#,
+    )
+    .unwrap();
+    let request = Resolve {
+        generation: 1,
+        entry,
+        room_account: None,
+        cancelled: Arc::new(AtomicBool::new(false)),
+        rejected: Vec::new(),
+        setup_failed: false,
+        prefetched: None,
+        prefer_uncensored: false,
+        preference: SourcePreference::StrictProfile(ProviderId::Jellyfin, Some("A".into())),
+    };
+    assert!(matches!(
+        resolve(
+            &request,
+            || Ok(store.clone()),
+            || panic!("unexpected download")
+        ),
+        Err(Failure::Track(_))
+    ));
+}
+
+#[test]
 fn cancellation_stops_the_decision_before_provider_work() {
     let request = Resolve {
         generation: 1,
