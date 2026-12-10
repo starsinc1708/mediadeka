@@ -16,6 +16,8 @@ use crate::{
     },
 };
 
+use super::super::HomeSpace;
+
 #[derive(Default)]
 pub(super) struct SaveUi {
     candidate: Option<Candidate>,
@@ -25,6 +27,7 @@ pub(super) struct SaveUi {
 
 struct Candidate {
     revision: u64,
+    space: HomeSpace,
     name: String,
     files: Vec<PathBuf>,
 }
@@ -41,8 +44,18 @@ impl SaveUi {
         self.pending.is_some()
     }
 
-    pub(super) fn set_candidate(&mut self, revision: u64, mode: Option<Mode>, entries: &[QueueEntry]) {
-        self.candidate = mode.and_then(|mode| {
+    fn candidate_in(&self, revision: u64, space: &HomeSpace) -> Option<&Candidate> {
+        self.candidate.as_ref().filter(|item| item.revision == revision && &item.space == space)
+    }
+
+    pub(super) fn set_candidate(
+        &mut self,
+        revision: u64,
+        space: HomeSpace,
+        mode: Option<Mode>,
+        entries: &[QueueEntry],
+    ) {
+        self.candidate = mode.filter(|_| space.is_local() || space.is_all()).and_then(|mode| {
             let files: Vec<_> = entries.iter()
                 .map(|entry| entry.library_file().map(PathBuf::from))
                 .collect::<Option<_>>()?;
@@ -51,17 +64,16 @@ impl SaveUi {
                 Mode::Familiar => crate::tr!("home.mix-saved-name-familiar"),
                 Mode::Discoveries => crate::tr!("home.mix-saved-name-discoveries"),
             }.to_owned();
-            Some(Candidate { revision, name, files })
+            Some(Candidate { revision, space, name, files })
         });
     }
 }
 
 impl MainView {
     pub(in crate::ui::home) fn home_save_mix(&self, cx: &Context<Self>) -> Option<Div> {
-        if !(self.home.space.is_local() || self.home.space.is_all()) { return None; }
         let save = &self.home.mix.save;
-        let candidate = save.candidate.as_ref()?;
-        if candidate.revision != self.player.read(cx).queue_replacement_revision() { return None; }
+        let revision = self.player.read(cx).queue_replacement_revision();
+        let candidate = save.candidate_in(revision, &self.home.space)?;
         let result = save.result.as_ref()
             .filter(|(revision, _)| *revision == candidate.revision)
             .map(|(_, result)| result);
@@ -95,13 +107,12 @@ impl MainView {
     }
 
     fn save_home_mix(&mut self, cx: &mut Context<Self>) {
-        if !(self.home.space.is_local() || self.home.space.is_all()) { return; }
         let revision = self.player.read(cx).queue_replacement_revision();
         let save = &mut self.home.mix.save;
         if save.saving() || save.result.as_ref().is_some_and(|(key, result)| *key == revision && result.is_ok()) {
             return;
         }
-        let Some(candidate) = save.candidate.as_ref().filter(|item| item.revision == revision) else { return; };
+        let Some(candidate) = save.candidate_in(revision, &self.home.space) else { return; };
         let files = candidate.files.clone();
         let name = candidate.name.clone();
         save.result = None;

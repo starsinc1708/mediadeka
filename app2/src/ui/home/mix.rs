@@ -417,7 +417,8 @@ impl MainView {
         let revision = bar.queue_replacement_revision();
         if previous == revision { return; }
         let snapshot: Vec<_> = bar.entries().cloned().collect();
-        self.home.mix.save.set_candidate(revision, mode, &snapshot);
+        let space = self.home.space.clone();
+        self.home.mix.save.set_candidate(revision, space, mode, &snapshot);
         self.home.mix.reasons = (!mix.reasons.is_empty()).then_some((revision, mix.reasons));
         self.home.mix.radio_notice = None;
         self.home
