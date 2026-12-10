@@ -85,23 +85,24 @@ enum Receipt {
 }
 
 impl Key {
-    fn from_target(target: &MusicTarget) -> Option<Self> {
-        matches!(
-            target.object.kind,
+    fn scoped(object: ObjectRef, profile: Option<String>) -> Option<Self> {
+        (matches!(
+            object.kind,
             ObjectKind::Track | ObjectKind::Artist | ObjectKind::Album | ObjectKind::Playlist
-        )
-        .then(|| Self {
-            object: target.object.clone(),
-            profile: target.profile.clone(),
-        })
+        ) && object.is_valid()
+            && (!object.provider.is_profile_scoped()
+                || profile.as_ref().is_some_and(|id| !id.is_empty())))
+        .then_some(Self { object, profile })
+    }
+
+    fn from_target(target: &MusicTarget) -> Option<Self> {
+        Self::scoped(target.object.clone(), target.profile.clone())
     }
 
     fn from_destination(target: Destination) -> Option<Self> {
         match target {
             Destination::Object(target) => Self::from_target(&target),
-            Destination::Playlist(target) => {
-                Self::from_playlist(&target.key).filter(|key| key.object.is_valid())
-            }
+            Destination::Playlist(target) => Self::from_playlist(&target.key),
             _ => None,
         }
     }
@@ -115,14 +116,14 @@ impl Key {
         else {
             return None;
         };
-        Some(Self {
-            object: ObjectRef {
+        Self::scoped(
+            ObjectRef {
                 provider: *provider,
                 kind: ObjectKind::Playlist,
                 id: id.clone(),
             },
-            profile: profile.clone(),
-        })
+            profile.clone(),
+        )
     }
 
     fn warm(&self, cancelled: &AtomicBool) -> WarmResult {
@@ -686,10 +687,7 @@ impl MainView {
                 .iter()
                 .filter_map(|item| ObjectRef::from_item(page.reference.provider, item))
                 .filter(|object| matches!(object.kind, ObjectKind::Album | ObjectKind::Artist))
-                .map(|object| Key {
-                    object,
-                    profile: data.profile.clone(),
-                })
+                .filter_map(|object| Key::scoped(object, data.profile.clone()))
                 .filter(unique)
                 .take(RELATED_RELEASES),
         );
