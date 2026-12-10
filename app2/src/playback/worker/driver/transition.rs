@@ -114,6 +114,10 @@ impl Driver {
         self.frame.generation == self.signals.requested.load(Ordering::Acquire)
             && self.transition.revision == self.signals.transition_requested.load(Ordering::Acquire)
             && !self.end_sleep_armed()
+            && !self
+                .frame
+                .sleep_timer
+                .is_some_and(|timer| timer.elapsed(Instant::now()))
     }
 
     pub(super) fn guard_transition_start(&mut self, hook: u64) -> Result<(), String> {
@@ -437,20 +441,29 @@ impl Driver {
     }
 
     fn promote_crossfade(&mut self) -> Result<bool, String> {
+        if !self.transition_current() {
+            self.cancel_transition();
+            return Ok(false);
+        }
         let Some(handoff) = self.outgoing_handoff() else {
             return Ok(false);
         };
-        let Some(Prepared::Crossfade { incoming, source }) = self.transition.prepared.take() else {
+        let Some(Prepared::Crossfade { incoming, .. }) = &self.transition.prepared else {
             return Ok(false);
         };
         if let Err(error) = incoming.mpv.set_blend_gain(1.) {
-            if let Some(mpv) = &self.mpv {
-                let _ = mpv.set_blend_gain(1.);
-            }
+            self.cancel_transition();
             self.transition.attempted = true;
             self.frame.error = Some(error);
             return Ok(false);
         }
+        if !self.transition_current() {
+            self.cancel_transition();
+            return Ok(false);
+        }
+        let Some(Prepared::Crossfade { incoming, source }) = self.transition.prepared.take() else {
+            return Ok(false);
+        };
         self.mpv = Some(incoming.mpv);
         self.promote(incoming.file, source, handoff);
         self.file_event(Event::Restarted)?;
