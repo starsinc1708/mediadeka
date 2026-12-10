@@ -1,0 +1,18 @@
+{
+  "name": "mediadeka-torrent-worker-candidate",
+  "version-string": "0.1.0",
+  "builtin-baseline": "a11353c6c816809f7bcfb5b3cacc8be9c4bb6b62",
+  "dependencies": [
+    {
+      "name": "libtorrent",
+      "default-features": false
+    },
+    "openssl"
+  ],
+  "overrides": [
+    {
+      "name": "libtorrent",
+      "version": "2.0.11"
+    }
+  ]
+}

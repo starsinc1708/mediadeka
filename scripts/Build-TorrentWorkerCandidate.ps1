@@ -15,9 +15,22 @@ $output = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPat
 if (Test-Path -LiteralPath $output) { throw 'Use a new candidate output directory.' }
 $toolchain = (Resolve-Path -LiteralPath $DependencyToolchain).Path
 if (!(Test-Path -LiteralPath $toolchain -PathType Leaf)) { throw 'Supply a pinned static dependency toolchain.' }
+$manifest = Join-Path $root 'native/torrent-worker/vcpkg.json'
+$baseline = (Get-Content -Raw -LiteralPath $manifest | ConvertFrom-Json).'builtin-baseline'
+$toolchainRoot = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $toolchain))
+$expectedToolchain = Join-Path $toolchainRoot 'scripts/buildsystems/vcpkg.cmake'
+if ($toolchain -ne $expectedToolchain) { throw 'Supply the checked-out upstream vcpkg.cmake.' }
+$actualBaseline = & git -C $toolchainRoot rev-parse --verify HEAD
+if ($LASTEXITCODE -ne 0 -or $actualBaseline -ne $baseline) {
+    throw "Check out the pinned Microsoft vcpkg revision $baseline."
+}
+$modifiedToolchain = & git -C $toolchainRoot status --porcelain --untracked-files=no
+if ($LASTEXITCODE -ne 0 -or @($modifiedToolchain).Count -gt 0) {
+    throw 'The vcpkg source checkout must be clean.'
+}
 $dumpbin = (Get-Command dumpbin.exe -CommandType Application).Source
 
-& cmake -S (Join-Path $root 'native/torrent-worker') -B (Join-Path $output 'build') -G 'Visual Studio 17 2022' -A x64 "-DCMAKE_TOOLCHAIN_FILE=$toolchain" '-DVCPKG_TARGET_TRIPLET=x64-windows-static' '-DMEDIADEKA_TORRENT_STATIC_WINDOWS_CANDIDATE=ON'
+& cmake -S (Join-Path $root 'native/torrent-worker') -B (Join-Path $output 'build') -G 'Visual Studio 17 2022' -A x64 "-DCMAKE_TOOLCHAIN_FILE=$toolchain" '-DVCPKG_TARGET_TRIPLET=x64-windows-static' '-DVCPKG_MANIFEST_MODE=ON' '-DMEDIADEKA_TORRENT_STATIC_WINDOWS_CANDIDATE=ON'
 if ($LASTEXITCODE -ne 0) { throw 'Native x64 worker configuration failed.' }
 & cmake --build (Join-Path $output 'build') --config Release --parallel
 if ($LASTEXITCODE -ne 0) { throw 'Native x64 worker compilation failed.' }
@@ -54,6 +67,8 @@ if ($LASTEXITCODE -ne 0) { throw 'Could not inspect the source tree.' }
     working_tree_dirty = @($changes).Count -gt 0
     target = 'x86_64-pc-windows-msvc'
     libtorrent = '2.0.11'
+    vcpkg_baseline = $baseline
+    vcpkg_manifest_sha256 = (Get-FileHash -LiteralPath $manifest -Algorithm SHA256).Hash.ToLowerInvariant()
     worker_sha256 = (Get-FileHash -LiteralPath $worker -Algorithm SHA256).Hash.ToLowerInvariant()
     toolchain_sha256 = (Get-FileHash -LiteralPath $toolchain -Algorithm SHA256).Hash.ToLowerInvariant()
     imported_system_dlls = $actual
