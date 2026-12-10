@@ -93,6 +93,7 @@ pub(in crate::ui) struct VideoLibrary {
     local_open: Option<gpui::Task<()>>,
     sidebar_scroll: ScrollHandle,
     scroll: ScrollHandle,
+    detail_scroll: ScrollHandle,
     loading: bool,
     reload: bool,
     busy: bool,
@@ -144,7 +145,7 @@ impl VideoLibrary {
         self.local_open = None;
         self.title = Some((id, kind));
         self.detail = None;
-        self.reset_scroll();
+        self.detail_scroll.set_offset(gpui::point(gpui::px(0.), gpui::px(0.)));
         cx.notify();
     }
 
@@ -153,6 +154,14 @@ impl VideoLibrary {
         self.title = None;
         self.detail = None;
         cx.notify();
+    }
+
+    fn content_scroll(&self) -> &ScrollHandle {
+        if self.title.is_some() {
+            &self.detail_scroll
+        } else {
+            &self.scroll
+        }
     }
 
     fn reset_scroll(&mut self) {
@@ -458,7 +467,8 @@ impl MainView {
         window: &Window,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let measured = f32::from(self.video_library.scroll.bounds().size.height);
+        let scroll = self.video_library.content_scroll();
+        let measured = f32::from(scroll.bounds().size.height);
         let fallback = f32::from(window.viewport_size().height) * 0.45;
         let sizing = card_sizing(if measured > 0. { measured } else { fallback });
         div()
@@ -477,7 +487,7 @@ impl MainView {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .track_scroll(&self.video_library.scroll)
+                    .track_scroll(scroll)
                     .px(px(margin))
                     .child(self.video_library_body(sizing, cx)),
             )
@@ -1178,7 +1188,7 @@ impl MainView {
                 key: key.to_owned(),
                 item,
                 tab_order,
-                scroll: self.video_library.scroll.clone(),
+                scroll: self.video_library.detail_scroll.clone(),
             }
             .into_any_element()
         };
@@ -1443,7 +1453,7 @@ impl MainView {
     }
 
     pub fn video_library_viewport_for_capture(&self) -> (f32, f32, f32, f32) {
-        let bounds = self.video_library.scroll.bounds();
+        let bounds = self.video_library.content_scroll().bounds();
         (
             bounds.origin.x.into(),
             bounds.origin.y.into(),
