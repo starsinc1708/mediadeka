@@ -178,6 +178,11 @@ jobs:
           New-Item -ItemType Directory -Path $fixture -ErrorAction Stop | Out-Null
           Copy-Item -LiteralPath $worker -Destination $fixture
           Copy-Item -LiteralPath $tests[0].executable -Destination (Join-Path $fixture 'acceptance.exe')
+          $guard = & (Join-Path $fixture 'acceptance.exe') acquisition::windows_worker_files::tests --test-threads=1
+          $guard | Write-Output
+          if ($LASTEXITCODE -ne 0 -or -not ($guard -match '[1-9][0-9]* passed; 0 failed')) {
+            throw 'Windows checkpoint ACL and directory pin acceptance failed'
+          }
           foreach ($case in @('windows_worker_exits_with_owner_and_releases_the_exclusive_runner',
                               'cancelling_a_native_transfer_disconnects_and_does_not_import')) {
             $result = & (Join-Path $fixture 'acceptance.exe') --ignored --exact "acquisition::acceptance::network_acceptance::native::$case" --test-threads=1
