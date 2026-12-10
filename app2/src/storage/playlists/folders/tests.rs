@@ -163,6 +163,7 @@ fn connected_folder_reconciles_file_aliases_without_changing_manual_playlists() 
     let profile = temp.path().join("profile");
     let folder = temp.path().join("music");
     fs::create_dir(&folder).unwrap();
+    let folder = fs::canonicalize(folder).unwrap();
     let file = folder.join("Original.wav");
     let alias = folder.join("Alias.wav");
     write_album_track(&file);
