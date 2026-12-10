@@ -56,13 +56,19 @@ struct Open {
     generation: Arc<AtomicBool>,
     local: LocalPage,
     remote: [Option<Result<RemoteList, String>>; 2],
-    notice: Option<Result<(), String>>,
+    notice: Option<UndoNotice>,
 }
 
 impl Drop for Open {
     fn drop(&mut self) {
         self.generation.store(true, Ordering::Relaxed);
     }
+}
+
+enum UndoNotice {
+    Undone,
+    AlreadyAbsent,
+    Failed,
 }
 
 #[derive(Default)]
@@ -180,13 +186,19 @@ impl MainView {
                             ))
                         })
                         .when_some(open.notice.as_ref(), |section, notice| match notice {
-                            Ok(()) => section.child(presentation::state(
+                            UndoNotice::Undone => section.child(presentation::state(
                                 "settings-suppression-saved",
                                 crate::tr!("settings.suppression.undone"),
                                 StateTone::Good,
                                 cx,
                             )),
-                            Err(_) => section.child(presentation::state(
+                            UndoNotice::AlreadyAbsent => section.child(presentation::state(
+                                "settings-suppression-already-undone",
+                                crate::tr!("settings.suppression.already-undone"),
+                                StateTone::Neutral,
+                                cx,
+                            )),
+                            UndoNotice::Failed => section.child(presentation::state(
                                 "settings-suppression-write-error",
                                 crate::tr!("settings.suppression.undo-failed-brief"),
                                 StateTone::Error,
@@ -681,7 +693,7 @@ impl MainView {
         cx: &mut Context<Self>,
     ) {
         self.suppression.writing = false;
-        if result == Ok(true) && matches!(action, Action::UndoLocal(_)) {
+        if result.is_ok() && matches!(action, Action::UndoLocal(_)) {
             self.recommendation_player_changed(cx);
             self.autoplay_player_changed(cx);
         }
@@ -699,13 +711,15 @@ impl MainView {
                         }
                         _ => {}
                     }
-                    open.notice = Some(Ok(()));
+                    open.notice = Some(UndoNotice::Undone);
                 }
                 Ok(false) => {
-                    open.local = LocalPage::default();
-                    self.load_local_suppression(None, cx);
+                    if let Action::UndoLocal(ordinal) = action {
+                        open.local.rows.retain(|row| row.ordinal != ordinal);
+                        open.notice = Some(UndoNotice::AlreadyAbsent);
+                    }
                 }
-                Err(error) => open.notice = Some(Err(error)),
+                Err(_) => open.notice = Some(UndoNotice::Failed),
             }
         } else if self.suppression_open().is_some() {
             self.load_suppression(cx);

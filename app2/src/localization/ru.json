@@ -1707,6 +1707,7 @@
   "settings.sound-save-pending": "Настройки внесены в журнал и ожидают сохранения.",
   "settings.speed": "Скорость",
   "settings.suppression.explainer": "Локальные отметки и отметки в Яндекс Музыке разделены. После отмены объект снова может появиться в рекомендациях.",
+  "settings.suppression.already-undone": "Этой отметки уже нет.",
   "settings.suppression.undo-failed-brief": "Не удалось отменить отметку. Она ещё отображается; повторите отмену.",
   "settings.suppression.read-local-failed": "Не удалось загрузить скрытые треки из Mediadeka. Повторите попытку.",
   "settings.suppression.read-yandex-failed": "Не удалось загрузить список из Яндекс Музыки. Проверьте подключение и повторите попытку.",
