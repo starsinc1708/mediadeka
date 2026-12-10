@@ -313,16 +313,23 @@ fn soundcloud_activity(
     glass: Material,
     cx: &Context<MainView>,
 ) -> Stateful<Div> {
-    let legacy = home.sections.is_empty().then_some(home.items.as_slice());
-    let tracks = legacy
+    let legacy = home
+        .sections
+        .is_empty()
+        .then_some(home.items.iter().enumerate())
         .into_iter()
-        .chain(
-            home.sections
-                .iter()
-                .filter(|group| group.page == HomeSectionPage::Activity)
-                .filter_map(|group| section_items(home, group)),
-        )
         .flatten();
+    let tracks = home
+        .sections
+        .iter()
+        .filter(|group| group.page == HomeSectionPage::Activity)
+        .filter_map(|group| section_items(home, group).map(|items| (group.start, items)))
+        .flat_map(|(start, items)| {
+            items
+                .iter()
+                .enumerate()
+                .map(move |(offset, item)| (start + offset, item))
+        });
     section()
         .id("home-activity-feed")
         .accessibility_id("home-activity-feed")
@@ -335,7 +342,7 @@ fn soundcloud_activity(
                 .role(Role::Heading)
                 .aria_label(crate::tr!("home.soundcloud-activity")),
         )
-        .children(tracks.enumerate().map(|(index, track)| {
+        .children(legacy.chain(tracks).map(|(index, track)| {
             track_item(
                 view,
                 source,
