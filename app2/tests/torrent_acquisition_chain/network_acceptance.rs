@@ -10,6 +10,8 @@ use std::{
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
+use sha1::{Digest as _, Sha1};
+use sha2::Sha256;
 
 use crate::acquisition::{
     TorrentSearchQuery, accept_search_hit, list_catalogs, release_picker,
@@ -17,7 +19,7 @@ use crate::acquisition::{
     sources::{TestNetworkClient, remove_network_catalog, save_network_catalog},
 };
 
-use self::fixture::{CatalogServer, URL};
+use self::fixture::{CatalogServer, Response, URL};
 use super::{JobState, SECOND, catalog, playable, seed, snapshot, wait};
 
 struct ReleaseFixture {
@@ -39,9 +41,30 @@ impl ReleaseFixture {
         manifest["entries"][0]["year"] = json!(2024);
         manifest["entries"][0]["edition"] = json!("Fixture original");
         let metainfo = fs::read(dir.path().join("tones.torrent")).unwrap();
-        let body = envelope(&manifest, &metainfo);
+        let mut other_metainfo = metainfo.clone();
+        let marker = b"Generated tones";
+        let name = other_metainfo
+            .windows(marker.len())
+            .position(|value| value == marker)
+            .unwrap();
+        other_metainfo[name + marker.len() - 1] = b'z';
+        assert!(other_metainfo.starts_with(b"d4:info") && other_metainfo.ends_with(b"e"));
+        let hash = format!(
+            "{:x}",
+            Sha1::digest(&other_metainfo[7..other_metainfo.len() - 1])
+        );
+        let mut other = manifest["entries"][0].clone();
+        other["source_id"] = json!("other-tones");
+        other["artist"] = json!("Separate fixture artist");
+        other["album"] = json!("Independent release");
+        other["info_hash"] = json!(hash);
+        other["magnet"] = json!(format!("magnet:?xt=urn:btih:{hash}"));
+        other["metainfo_file"] = json!("other-tones.torrent");
+        other["metainfo_sha256"] = json!(format!("{:x}", Sha256::digest(&other_metainfo)));
+        manifest["entries"].as_array_mut().unwrap().push(other);
+        let body = envelope(&manifest, &metainfo, &other_metainfo);
         manifest["entries"][0]["title"] = json!("Updated Generated tones");
-        let changed = envelope(&manifest, &metainfo);
+        let changed = envelope(&manifest, &metainfo, &other_metainfo);
         Self {
             peer,
             body,
@@ -64,11 +87,14 @@ impl ReleaseFixture {
     }
 }
 
-fn envelope(manifest: &Value, metainfo: &[u8]) -> Vec<u8> {
+fn envelope(manifest: &Value, metainfo: &[u8], other_metainfo: &[u8]) -> Vec<u8> {
     serde_json::to_vec(&json!({
         "schema": 1,
         "manifest": STANDARD.encode(serde_json::to_vec(manifest).unwrap()),
-        "metainfo": { "tones.torrent": STANDARD.encode(metainfo) }
+        "metainfo": {
+            "tones.torrent": STANDARD.encode(metainfo),
+            "other-tones.torrent": STANDARD.encode(other_metainfo),
+        }
     }))
     .unwrap()
 }
@@ -127,6 +153,10 @@ fn network_selection_reuses_separate_approval_picker_download_and_import() {
             .iter()
             .all(|catalog| catalog.pin != hit.catalog_pin)
     );
+    let approved = load_catalog(path, &saved.pin).unwrap();
+    assert_eq!(approved.sources.len(), 1);
+    assert_eq!(approved.sources[0].id, hit.source_id);
+    assert_eq!(approved.sources[0].files.len(), 2);
     let results = search_authorized_torrents(path, &stand.query).unwrap();
     let [selected] = results.as_slice() else {
         panic!("one newly approved track should match");
@@ -188,6 +218,39 @@ fn changed_catalog_snapshot_requires_new_review_before_it_can_be_saved() {
             .is_err()
     );
     assert_eq!(server.requests(), 2);
+    server.finish();
+    assert!(list_catalogs(path).unwrap().is_empty());
+    assert!(!path.join("torrent-acquisition/journal.sqlite3").exists());
+    stand.assert_idle();
+}
+
+#[test]
+fn active_catalog_request_cancels_without_returning_hits_or_registering() {
+    use std::{sync::mpsc::channel, thread, time::Duration};
+
+    let profile = tempfile::tempdir().unwrap();
+    let path = profile.path();
+    let stand = ReleaseFixture::new();
+    let (headers_sent, headers) = channel();
+    let (release_body, release) = channel();
+    let server = CatalogServer::start_script(vec![Response::Gated {
+        bytes: stand.body.clone(),
+        headers_sent,
+        release,
+    }]);
+    let endpoint = save_network_catalog(path, URL).unwrap();
+    let client = TestNetworkClient::new(&endpoint, server.address, &server.root).unwrap();
+    let stop = AtomicBool::new(false);
+    thread::scope(|scope| {
+        let task =
+            scope.spawn(|| client.search(&stand.query, std::slice::from_ref(&endpoint), &stop));
+        headers.recv_timeout(Duration::from_secs(3)).unwrap();
+        stop.store(true, Ordering::SeqCst);
+        release_body.send(()).unwrap();
+        assert!(task.join().unwrap().is_err());
+    });
+
+    assert_eq!(server.requests(), 1);
     server.finish();
     assert!(list_catalogs(path).unwrap().is_empty());
     assert!(!path.join("torrent-acquisition/journal.sqlite3").exists());

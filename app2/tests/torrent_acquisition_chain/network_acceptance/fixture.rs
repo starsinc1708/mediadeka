@@ -4,6 +4,7 @@ use std::{
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
+        mpsc::{Receiver, Sender},
     },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
@@ -24,8 +25,21 @@ pub(super) struct CatalogServer {
     worker: JoinHandle<()>,
 }
 
+pub(super) enum Response {
+    Immediate(Vec<u8>),
+    Gated {
+        bytes: Vec<u8>,
+        headers_sent: Sender<()>,
+        release: Receiver<()>,
+    },
+}
+
 impl CatalogServer {
     pub(super) fn start(responses: Vec<Vec<u8>>) -> Self {
+        Self::start_script(responses.into_iter().map(Response::Immediate).collect())
+    }
+
+    pub(super) fn start_script(responses: Vec<Response>) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let address = listener.local_addr().unwrap();
@@ -36,7 +50,7 @@ impl CatalogServer {
             for response in responses {
                 let sock = accept(&listener);
                 served.fetch_add(1, Ordering::SeqCst);
-                serve(sock, &config, &response);
+                serve(sock, &config, response);
             }
         });
         Self {
@@ -99,7 +113,15 @@ fn accept(listener: &TcpListener) -> TcpStream {
     }
 }
 
-fn serve(socket: TcpStream, config: &Arc<ServerConfig>, body: &[u8]) {
+fn serve(socket: TcpStream, config: &Arc<ServerConfig>, response: Response) {
+    let (body, gate) = match response {
+        Response::Immediate(bytes) => (bytes, None),
+        Response::Gated {
+            bytes,
+            headers_sent,
+            release,
+        } => (bytes, Some((headers_sent, release))),
+    };
     let stream = StreamOwned::new(ServerConnection::new(Arc::clone(config)).unwrap(), socket);
     let mut reader = BufReader::new(stream);
     let mut line = String::new();
@@ -119,8 +141,16 @@ fn serve(socket: TcpStream, config: &Arc<ServerConfig>, body: &[u8]) {
                 body.len()
             )
             .unwrap();
-            stream.write_all(body).unwrap();
             stream.flush().unwrap();
+            if let Some((sent, release)) = gate {
+                sent.send(()).unwrap();
+                release.recv_timeout(Duration::from_secs(3)).unwrap();
+                let _ = stream.write_all(&body);
+                let _ = stream.flush();
+            } else {
+                stream.write_all(&body).unwrap();
+                stream.flush().unwrap();
+            }
             return;
         }
         let (name, value) = line.split_once(':').unwrap();
