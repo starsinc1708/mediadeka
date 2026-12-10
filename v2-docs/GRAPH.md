@@ -28,6 +28,7 @@ flowchart TD
     credentials[security.credentials]
     library[media.local-library]
     torrentAcquisition[media.torrent-acquisition]
+    torrentWorkerDecision[decision.bundled-torrent-worker]
     localSearch[media.local-search]
     smartPlaylists[media.smart-playlists]
     recommendations[media.recommendations]
@@ -477,6 +478,8 @@ flowchart TD
     localFirstResearch -. отчёт .-> localFirstProviders
     localFirstResearch -. отчёт .-> localFirstRecommendations
     localFirstResearch -. отчёт .-> localFirstUnified
+    torrentWorkerDecision --> torrentAcquisition
+    torrentWorkerDecision --> provenance
 ```
 
 Пунктирные обратные связи вычисляются из `depends_on` спецификаций; `used_by` в

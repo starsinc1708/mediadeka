@@ -120,3 +120,4 @@
 - [ADR-018](decisions/ADR-018-video-library.md) — модель видеомедиатеки, один медиадвижок libmpv и схема каталога (миграция 67).
 - [ADR-019](decisions/ADR-019-device-sync.md) — user-owned target, E2EE, идентичность устройства, change log и конфликты Mediadeka Sync.
 - [ADR-019: пакет ревью](decisions/ADR-019-review-package.md) — MVP-1, транспорт, свойства и вопросы Security/Architect.
+- [ADR-020](decisions/ADR-020-bundled-torrent-worker.md) — комплектный libtorrent worker, точный loopback-допуск и критерии включения.
