@@ -2227,6 +2227,8 @@
   "video.library.empty-folders": "Папки ещё не подключены.",
   "video.library.empty-help": "Добавьте папку с фильмами и сериалами.",
   "video.library.empty-local": "В локальном каталоге пока нет видео",
+  "video.library.empty-movies": "В локальном каталоге пока нет фильмов.",
+  "video.library.empty-series": "В локальном каталоге пока нет сериалов.",
   "video.library.detail-no-source": "Нет доступного источника",
   "video.library.detail-no-episodes": "В этом сериале пока нет эпизодов",
   "video.library.episode-label": "Сезон {season} · эпизод {number}",

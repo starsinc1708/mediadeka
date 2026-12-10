@@ -154,6 +154,11 @@ impl VideoLibrary {
             .set_offset(gpui::point(gpui::px(0.), gpui::px(0.)));
     }
 
+    fn can_report_empty_catalog(&self) -> bool {
+        !self.loading && !self.busy && self.error.is_none()
+            && !self.sources.iter().any(|source| source.unreachable)
+    }
+
     fn title_rows(&self, kind: TitleKind) -> &[VideoTitleRow] {
         match kind {
             TitleKind::Movie => &self.movies,
@@ -690,10 +695,7 @@ impl MainView {
                 if library.movies.is_empty()
                     && library.series.is_empty()
                     && library.continue_watching.is_empty()
-                    && !library.loading
-                    && !library.busy
-                    && library.error.is_none()
-                    && !library.sources.iter().any(|source| source.unreachable)
+                    && library.can_report_empty_catalog()
                 {
                     let has_folder = library.sources.iter().any(|source| source.kind == SourceKind::LocalFolder);
                     body = body.child(local_empty_state(!has_folder));
@@ -736,12 +738,17 @@ impl MainView {
                     .child(label),
             );
         if rows.is_empty() {
-            return section.child(
-                div()
-                    .text_size(px(text::BODY))
-                    .text_color(secondary())
-                    .child(tr!("video.library.empty")),
-            );
+            return section.when(self.video_library.can_report_empty_catalog(), |section| {
+                section.child(
+                    div()
+                        .text_size(px(text::BODY))
+                        .text_color(secondary())
+                        .child(match kind {
+                            TitleKind::Movie => tr!("video.library.empty-movies"),
+                            TitleKind::Series => tr!("video.library.empty-series"),
+                        }),
+                )
+            });
         }
         section.child(
             div().flex().flex_wrap().gap(px(space::LG)).children(
