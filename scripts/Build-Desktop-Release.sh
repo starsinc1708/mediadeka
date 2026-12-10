@@ -34,7 +34,6 @@ test "$(rustc --print host-tuple)" = "$target"
 
 work="$(mktemp -d)"
 trap 'rm -rf -- "$work"' EXIT
-features=()
 torrent_worker=
 torrent_crypto_version=
 if [[ "${3:-}" == --with-torrent-worker ]]; then
@@ -52,7 +51,6 @@ if [[ "${3:-}" == --with-torrent-worker ]]; then
     export MEDIADEKA_BUNDLED_TORRENT_WORKER_SHA256
     MEDIADEKA_BUNDLED_TORRENT_WORKER_SHA256="$(sha256sum "$torrent_worker" | cut -d ' ' -f 1)"
     platform=linux-x64-debian13
-    features=(--features bundled-torrent-worker)
 else
     unset MEDIADEKA_BUNDLED_TORRENT_WORKER_SHA256
 fi
@@ -60,7 +58,11 @@ cd "$repository/app2"
 metadata="$(cargo metadata --locked --format-version 1 --no-deps)"
 version="$(python3 -c 'import json, sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "mediadeka"))' <<< "$metadata")"
 target_dir="$(python3 -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])' <<< "$metadata")"
-cargo build --locked --release --bin mediadeka "${features[@]}"
+if [[ -n "$torrent_worker" ]]; then
+    cargo build --locked --release --bin mediadeka --features bundled-torrent-worker
+else
+    cargo build --locked --release --bin mediadeka
+fi
 executable="$target_dir/release/mediadeka"
 compiler="$(rustc --version)"
 if [[ -n "$torrent_worker" ]]; then
