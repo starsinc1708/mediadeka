@@ -115,7 +115,7 @@ impl MainView {
                 .map_or_else(|| crate::tr!("status.unavailable").to_owned(), |row| row.2.clone())
         };
         let choices = rows.iter().map(|(choice, id, label, notice)| {
-            let title = notice.map_or_else(|| label.clone(), |notice| format!("{label} · {notice}"));
+            let title = notice.map_or_else(|| label.clone(), |notice| format!("{label} ({notice})"));
             let icon = match choice {
                 Choice::All => Icon::new(IconName::Layers).pixel_size(px(16.)).into_any_element(),
                 Choice::Source(Scope::Local) => Icon::new(IconName::FolderOpen).pixel_size(px(16.)).into_any_element(),
