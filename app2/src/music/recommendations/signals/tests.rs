@@ -90,3 +90,192 @@ fn local_baseline_uses_only_listens_and_skips_observed_by_the_cutoff() {
     assert!(reasons(&after, "second", Basis::History(1)));
     assert!(!reasons(&after, "third", Basis::NotInRecentHistory));
 }
+
+#[test]
+fn cached_provider_membership_is_display_only_but_own_actions_still_rank() {
+    use crate::{
+        music::region,
+        providers::{ProviderId, collections::Collection},
+    };
+    use std::sync::atomic::AtomicBool;
+
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let db = rusqlite::Connection::open(dir.path().join("mediadeka.sqlite3")).unwrap();
+    let bindings = [
+        (ProviderId::YandexMusic, "A"),
+        (ProviderId::SoundCloud, "B"),
+    ];
+    let track = |id: &str, artist: &str, media| PlaylistTrack {
+        id: id.into(),
+        title: id.into(),
+        artist: artist.into(),
+        artists: vec![artist.into()],
+        artist_credits: vec![],
+        album: None,
+        album_ref: None,
+        artwork: None,
+        added: None,
+        duration: Some(60),
+        media: Some(media),
+    };
+    let entry = |playlist, track| QueueEntry {
+        playlist,
+        playlist_revision: None,
+        index: 0,
+        track,
+        recommendations: vec![],
+    };
+    let local = |path: &str, artist: &str| {
+        entry(
+            PlaylistKey::Local(1),
+            track(path, artist, Media::File(path.into())),
+        )
+    };
+    let provider_track = |provider, profile: &str, id: &str, artist: &str| {
+        entry(
+            PlaylistKey::Source {
+                provider,
+                profile: Some(profile.into()),
+                id: "list".into(),
+            },
+            track(
+                id,
+                artist,
+                Media::Provider {
+                    provider,
+                    id: id.into(),
+                },
+            ),
+        )
+    };
+    let now = 1_800_000_000;
+    let market = region();
+    let cancelled = AtomicBool::new(false);
+    let entries = [
+        local("own.flac", "Local tags"),
+        local("similar-a.flac", "Remote A"),
+        local("similar-b.flac", "Remote B"),
+        provider_track(ProviderId::YandexMusic, "A", "100:200", "Remote A"),
+        provider_track(ProviderId::SoundCloud, "B", "123", "Remote B"),
+    ];
+    for (provider, id) in bindings {
+        db.execute(
+            "INSERT INTO account(provider, profile_id, display_name, capabilities, credential_ref)
+             VALUES (?1, ?2, 'Fixture', '{\"home\":true,\"profile_selection\":false,\"device_code\":false}', 'fixture-reference')",
+            [provider.as_str(), id],
+        ).unwrap();
+        db.execute(
+            "INSERT INTO account_source(provider,profile_id) VALUES (?1,?2)",
+            [provider.as_str(), id],
+        )
+        .unwrap();
+    }
+    for (index, source) in [
+        (0, SoundSource::LocalFile),
+        (4, SoundSource::Stream(ProviderId::SoundCloud)),
+    ] {
+        store
+            .record_sound(&SoundStarted {
+                generation: 1,
+                started_at: now,
+                entry: entries[index].clone(),
+                source,
+                details: Default::default(),
+            })
+            .unwrap();
+    }
+    for index in [0, 4] {
+        let own = &entries[index];
+        store
+            .set_local_like(
+                &LikeIdentity::from_track(&own.playlist, &own.track).unwrap(),
+                &own.track,
+                true,
+                &cancelled,
+            )
+            .unwrap();
+    }
+    let snapshot = || Snapshot::load(&store, None, now).unwrap();
+    let ranks = || {
+        Ranking::load_scoped(&store, Mode::Familiar, None, now)
+            .unwrap()
+            .picks(&entries, &[], entries.len(), 73, &HashMap::new())
+            .into_iter()
+            .map(|pick| (pick.entry.track.id, pick.reasons))
+            .collect::<Vec<_>>()
+    };
+    let before = snapshot();
+    let baseline = ranks();
+    for ((provider, id), candidate) in bindings.into_iter().zip(&entries[3..]) {
+        let account = store.account(provider, id).unwrap().unwrap();
+        let data = Collection::Liked(vec![candidate.track.clone()]);
+        assert!(
+            store
+                .save_music_snapshot(provider, Some(&account), &market, "liked", &data)
+                .unwrap()
+        );
+        assert_eq!(
+            store
+                .music_snapshot::<Collection>(provider, Some(&account), &market, "liked")
+                .unwrap(),
+            Some(data)
+        );
+    }
+    let after = snapshot();
+    assert_eq!(after.profile, before.profile);
+    assert_eq!(ranks(), baseline);
+    assert_eq!(
+        after
+            .profile
+            .artists
+            .iter()
+            .map(|artist| artist.name.as_str())
+            .collect::<Vec<_>>(),
+        ["Local tags"]
+    );
+    assert!(after.profile.genres.is_empty());
+    assert_eq!(after.recent_artists.len(), 1);
+    let reasons = |id: &str| {
+        baseline
+            .iter()
+            .find(|(candidate, _)| candidate == id)
+            .map(|(_, reasons)| reasons)
+            .unwrap()
+    };
+    let liked = Basis::Taste(super::super::taste::Reason::LikedRecording);
+    assert!(reasons("own.flac").contains(&liked));
+    assert!(reasons("123").contains(&liked));
+    assert!(reasons("123").contains(&Basis::History(1)));
+    assert!(!reasons("100:200").contains(&liked));
+
+    let binding_a = store
+        .account(ProviderId::YandexMusic, "A")
+        .unwrap()
+        .unwrap();
+    assert!(store.forget_music_account(&binding_a).unwrap());
+    assert!(
+        !store
+            .save_music_snapshot(
+                ProviderId::YandexMusic,
+                Some(&binding_a),
+                &market,
+                "liked",
+                &Collection::Liked(vec![entries[3].track.clone()]),
+            )
+            .unwrap()
+    );
+    assert!(
+        store
+            .music_snapshot::<Collection>(
+                ProviderId::SoundCloud,
+                store.account(ProviderId::SoundCloud, "B").unwrap().as_ref(),
+                &market,
+                "liked",
+            )
+            .unwrap()
+            .is_some()
+    );
+    assert_eq!(snapshot().profile, before.profile);
+    assert_eq!(ranks(), baseline);
+}

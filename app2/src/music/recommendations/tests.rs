@@ -273,7 +273,7 @@ fn modes_use_history_and_likes_and_reactions_survive_reopening() {
 }
 
 #[test]
-fn more_promotes_the_full_artist_credit_until_the_recording_is_hidden() {
+fn provider_reaction_is_exact_without_promoting_other_recordings_by_artist() {
     use ProviderId::{SoundCloud, YandexMusic};
 
     let mut playlist = list(
@@ -311,20 +311,34 @@ fn more_promotes_the_full_artist_credit_until_the_recording_is_hidden() {
     drop(store);
 
     let rank = |store: &Store, excluded: &[QueueEntry]| {
-        Ranking::load(store, Mode::Discoveries)
-            .unwrap()
-            .entries(&candidates, excluded)
-            .into_iter()
-            .map(|entry| entry.track.id)
-            .collect::<Vec<_>>()
+        Ranking::load(store, Mode::Discoveries).unwrap().picks(
+            &candidates,
+            excluded,
+            candidates.len(),
+            73,
+            &HashMap::new(),
+        )
     };
     let reopened = Store::open(profile.path()).unwrap();
-    assert_eq!(rank(&reopened, &queued_alias), ["5", "3", "4", "2"]);
+    let picks = rank(&reopened, &queued_alias);
+    assert!(!picks.iter().any(|pick| pick.entry.track.id == "1"));
+    assert!(picks.iter().any(|pick| pick.entry.track.id == "5"
+        && pick.reasons.contains(&super::hybrid::Basis::Requested)));
+    assert!(picks.iter().all(|pick| {
+        !pick
+            .reasons
+            .contains(&super::hybrid::Basis::PreferredArtist)
+    }));
+
     set_reaction(&reopened, &queued_alias[0], Reaction::Hide).unwrap();
     drop(reopened);
 
     let reopened = Store::open(profile.path()).unwrap();
-    assert_eq!(rank(&reopened, &[]), ["5", "2", "3", "4"]);
+    assert!(
+        !rank(&reopened, &[])
+            .iter()
+            .any(|pick| pick.entry.track.id == "1")
+    );
 }
 
 #[test]
