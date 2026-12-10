@@ -305,6 +305,60 @@ fn forms_and_streams_refuse_redirects_and_do_not_echo_protocol_errors() {
     );
 }
 
+#[test]
+fn server_song_kind_controls_playable_entries_not_their_ids() {
+    fn endpoint(non_music: bool) -> (String, JoinHandle<()>) {
+        serve(move |listener| {
+            let item = if non_music {
+                json!({"id":"track-1","title":"Other server's album","mediaType":"album"})
+            } else {
+                json!({"id":"track-1","title":"Legacy song"})
+            };
+            let request = Incoming::read(listener, "getSong");
+            assert_eq!(request.form["id"], "track-1");
+            request.json(json!({"song": item}));
+            if non_music {
+                let request = Incoming::read(listener, "getPlaylist");
+                assert_eq!(request.form["id"], "playlist-1");
+                request.json(
+                    json!({"playlist":{"id":"playlist-1","name":"Mixed","entry":[
+                        {"id":"p","title":"Episode","type":"podcast"},
+                        {"id":"m","title":"Song","type":"music","mediaType":"song"},
+                        {"id":"a","title":"Book","type":"audiobook"},
+                        {"id":"r","title":"Artist","mediaType":"artist"},
+                        {"id":"v","title":"Video","type":"video"}
+                    ]}}),
+                );
+            }
+        })
+    }
+
+    let (music, music_fixture) = endpoint(false);
+    let (mixed, mixed_fixture) = endpoint(true);
+    let credentials = |server| Credentials::OpenSubsonic {
+        server,
+        username: USER.into(),
+        auth: OpenSubsonicAuth::ApiKey { key: KEY.into() },
+    };
+    let cancelled = AtomicBool::new(false);
+    let track = ObjectRef::native(PROVIDER, ObjectKind::Track, "track-1".into()).unwrap();
+    let local_song = read(&track, &credentials(music), &cancelled).unwrap();
+    assert_eq!(local_song.title, "Legacy song");
+    assert!(local_song.tracks[0].media.is_some());
+    let other_server = credentials(mixed);
+    let rejected = read(&track, &other_server, &cancelled);
+    let list = playlist(&other_server, "playlist-1", &cancelled).unwrap();
+    music_fixture.join().unwrap();
+    mixed_fixture.join().unwrap();
+    assert_eq!(rejected.unwrap_err().kind, ErrorKind::InvalidResponse);
+    assert_eq!(list.tracks.len(), 5);
+    assert_eq!(list.tracks[1].id, "m");
+    assert!(list.tracks[1].media.is_some());
+    for position in [0, 2, 3, 4] {
+        assert!(list.tracks[position].media.is_none());
+    }
+}
+
 fn song() -> Value {
     json!({
         "id": "track-1", "title": "Fixture song", "album": "Fixture Album", "albumId": "album-1",
