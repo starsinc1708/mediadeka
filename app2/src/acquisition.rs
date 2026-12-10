@@ -221,7 +221,7 @@ pub(crate) fn snapshot(profile_dir: &Path) -> Result<Vec<JobView>, String> {
         .iter()
         .any(|job| matches!(job.state, JobState::Queued | JobState::Published))
     {
-        kick(profile_dir)?;
+        let _ = kick(profile_dir);
     }
     Ok({
         let rows = jobs;
