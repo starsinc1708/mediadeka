@@ -130,7 +130,9 @@ def arguments():
     parser.add_argument("--max-cpu-ms", type=positive,
                         help="optional reaped CPU time upper bound")
     parser.add_argument("--serialized-fixture", action="store_true",
-                        help="record that the fixture was scheduled without concurrent fixture runs")
+                        help="record a fixture scheduled without another explicit fixture run")
+    parser.add_argument("--require-test-pass", action="store_true",
+                        help="require one passed Rust test, rejecting unmatched exact filters")
     parser.add_argument("--require-descendant", action="store_true",
                         help="fail unless at least one child besides the command was sampled")
     parser.add_argument("command", nargs=argparse.REMAINDER)
@@ -204,9 +206,14 @@ def run(args):
             peak.setdefault("cpu_ticks_live", None)
             peak.setdefault("tmp_logical_bytes", None)
             peak.setdefault("tmp_allocated_bytes", None)
+            log.seek(max(0, log.tell() - 8192))
+            trace = log.read().decode("utf-8", errors="replace")
+            fixture_test_pass = "test result: ok. 1 passed; 0 failed;" in trace
             problems = []
             if code != 0:
                 problems.append("fixture failed")
+            if args.require_test_pass and not fixture_test_pass:
+                problems.append("no single passed Rust fixture recorded")
             if timed_out:
                 problems.append("whole-process-group timeout")
             if remaining_group:
@@ -227,8 +234,6 @@ def run(args):
                 actual = cpu_ms if metric == "cpu_ms" else peak[metric]
                 if actual is None or actual > limit * scale:
                     problems.append(f"budget not met: {metric}")
-            log.seek(max(0, log.tell() - 8192))
-            trace = log.read().decode("utf-8", errors="replace")
             log_hash = digest(root / "trace.txt")
     return {
         "label": args.label,

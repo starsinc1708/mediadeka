@@ -26,7 +26,7 @@ From repository root, for the established TLS chain:
 ```sh
 python3 -B scripts/Measure-TorrentFixture.py \
   --source "$(git rev-parse HEAD)" --label https-approved-original \
-  --executable "$TEST_BIN" --serialized-fixture \
+  --executable "$TEST_BIN" --serialized-fixture --require-test-pass \
   -- "$TEST_BIN" --exact \
   acquisition::acceptance::network_acceptance::network_selection_reuses_separate_approval_picker_download_and_import \
   --ignored --nocapture > metrics.json
