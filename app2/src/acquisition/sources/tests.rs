@@ -114,7 +114,10 @@ fn metainfo_is_rechecked_when_read_from_reviewed_local_directory() {
     }
 }
 
-fn package(path: &Path, label: &str) -> (std::path::PathBuf, std::path::PathBuf, String) {
+pub(super) fn package(
+    path: &Path,
+    label: &str,
+) -> (std::path::PathBuf, std::path::PathBuf, String) {
     use sha1::Sha1;
 
     let audio = vec![3; 8192];

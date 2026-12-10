@@ -18,6 +18,9 @@ pub(crate) struct SourceCandidate {
     pub(crate) source_id: String,
     pub(crate) title: String,
     pub(crate) artist: String,
+    pub(crate) album: Option<String>,
+    pub(crate) year: Option<u16>,
+    pub(crate) edition: Option<String>,
     pub(crate) info_hash: String,
     pub(crate) metainfo_sha256: String,
     pub(crate) metainfo_file: String,
@@ -72,6 +75,15 @@ impl SourceCandidate {
     fn validate(&mut self) -> Result<(), String> {
         if !valid_id(&self.source_id) || !text(&self.title, 512) || !text(&self.artist, 512) {
             return Err("Invalid source identity or display labels".into());
+        }
+        if self.album.as_deref().is_some_and(|value| !text(value, 512))
+            || self
+                .edition
+                .as_deref()
+                .is_some_and(|value| !text(value, 512))
+            || self.year.is_some_and(|year| !(1..=9999).contains(&year))
+        {
+            return Err("Invalid release metadata".into());
         }
         if !valid_hex(&self.info_hash, 40)
             || !valid_sha256(&self.metainfo_sha256)

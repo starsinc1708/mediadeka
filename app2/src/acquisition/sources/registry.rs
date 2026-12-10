@@ -169,6 +169,29 @@ pub(crate) fn load_catalog(
     Ok((catalog, bytes))
 }
 
+pub(super) fn visit_searchable_catalogs(
+    profile_dir: &Path,
+    mut visit: impl FnMut(&SourceCatalog),
+) -> Result<(), String> {
+    let Some(db) = connect(profile_dir, false)? else {
+        return Ok(());
+    };
+    let mut statement = db
+        .prepare("SELECT pin, manifest FROM catalogs WHERE revoked = 0 ORDER BY pin LIMIT ?1")
+        .map_err(error)?;
+    let mut rows = statement.query([MAX_ACTIVE]).map_err(error)?;
+    while let Some(row) = rows.next().map_err(error)? {
+        let pin: String = row.get(0).map_err(error)?;
+        let bytes = row.get_ref(1).map_err(error)?.as_blob().map_err(error)?;
+        let catalog = SourceCatalog::parse(bytes)?;
+        if catalog.digest() != pin {
+            return Err("The saved source catalog no longer matches its pinned digest".into());
+        }
+        visit(&catalog);
+    }
+    Ok(())
+}
+
 pub(crate) fn read_registered_metainfo(
     profile_dir: &Path,
     pin: &str,

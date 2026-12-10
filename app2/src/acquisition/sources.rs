@@ -1,12 +1,14 @@
 mod manifest;
 mod registry;
 mod resolve;
+mod search;
 
 pub(crate) use registry::{
     SavedCatalog, check_not_revoked, check_registered, install_catalog, list_catalogs,
     load_catalog, read_registered_metainfo, revoke_catalog,
 };
 pub(crate) use resolve::{RegisteredLocator, resolve_catalog_source};
+pub(crate) use search::{TorrentSearchHit, TorrentSearchQuery, search_authorized_torrents};
 
 use std::fs::{File, symlink_metadata};
 use std::io::Read;
