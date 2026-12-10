@@ -1,6 +1,7 @@
 mod discography;
+mod observations;
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::BTreeSet;
 
 use gpui::{Context, Div, FocusHandle, Pixels, Role, SharedString, Stateful, div, prelude::*, px};
 use guise::IconName;
@@ -300,39 +301,27 @@ impl MainView {
     }
 
     pub(super) fn artist_information(&self, profile: &ArtistProfile) -> Option<Div> {
-        let mut seen_biographies = HashSet::new();
-        let biographies: Vec<_> = profile
-            .sources
-            .iter()
-            .filter_map(|source| {
-                let text = source
-                    .page
-                    .artist_details
-                    .as_ref()?
-                    .biography
-                    .as_deref()?
-                    .trim();
-                (!text.is_empty() && seen_biographies.insert(text))
-                    .then_some((source.page.reference.provider, text))
-            })
-            .collect();
-        let mut seen = HashSet::new();
-        let genres: Vec<_> = profile
-            .sources
-            .iter()
-            .filter_map(|source| {
-                let values: Vec<_> = source
-                    .page
-                    .artist_details
-                    .as_ref()?
+        let fields = profile.sources.iter().filter_map(|source| {
+            Some((
+                source.page.reference.provider,
+                source.page.artist_details.as_ref()?,
+            ))
+        });
+        let biographies = observations::values(
+            fields
+                .clone()
+                .filter_map(|(provider, details)| Some((provider, details.biography.as_deref()?))),
+            |text| text,
+        );
+        let genres = observations::by_sources(observations::values(
+            fields.flat_map(|(provider, details)| {
+                details
                     .genres
                     .iter()
-                    .filter(|name| !name.trim().is_empty() && seen.insert(normalized(name)))
-                    .map(String::as_str)
-                    .collect();
-                (!values.is_empty()).then(|| (source.page.reference.provider, values.join(", ")))
-            })
-            .collect();
+                    .map(move |value| (provider, value.as_str()))
+            }),
+            normalized,
+        ));
         if biographies.is_empty() && genres.is_empty() {
             return None;
         }
@@ -349,11 +338,12 @@ impl MainView {
                     biographies
                         .into_iter()
                         .enumerate()
-                        .map(|(index, (provider, text))| {
+                        .map(|(index, (text, sources))| {
+                            let label = observations::source_label(&sources);
                             let id = if index == 0 {
                                 "music-artist-biography-text".to_owned()
                             } else {
-                                format!("music-artist-biography-{}", provider.as_str())
+                                format!("music-artist-biography-{index}")
                             };
                             div()
                                 .flex()
@@ -363,23 +353,29 @@ impl MainView {
                                     div()
                                         .text_size(px(12.))
                                         .text_color(secondary())
-                                        .child(provider.display_name()),
+                                        .child(label.clone()),
                                 )
                                 .child(
                                     div()
                                         .id(id.clone())
                                         .accessibility_id(id)
                                         .role(Role::Label)
-                                        .aria_label(format!("{} · {text}", provider.display_name()))
+                                        .aria_label(format!("{label} · {text}"))
                                         .text_color(primary())
                                         .child(text.to_owned()),
                                 )
                         }),
                 )
-                .children(genres.into_iter().map(|(provider, genres)| {
-                    let id = format!("artist-profile-genres-{}", provider.as_str());
-                    let caption =
-                        crate::trf!("catalog.genres", provider = provider.display_name(), genres);
+                .children(genres.into_iter().map(|(sources, values)| {
+                    let key = sources
+                        .iter()
+                        .map(|p| p.as_str())
+                        .collect::<Vec<_>>()
+                        .join("-");
+                    let id = format!("artist-profile-genres-{key}");
+                    let provider = observations::source_label(&sources);
+                    let genres = values.join(", ");
+                    let caption = crate::trf!("catalog.genres", provider, genres);
                     div()
                         .id(id.clone())
                         .accessibility_id(id)

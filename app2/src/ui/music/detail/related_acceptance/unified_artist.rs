@@ -283,7 +283,7 @@ async fn verify_window(
         "Яндекс Музыка · 7\u{202f}100 слушателей за месяц".to_owned(),
         format!("Spotify · {MAIN_BIO}"),
         format!("Яндекс Музыка · {LINK_BIO}"),
-        format!("Жанры · Spotify · {MAIN_GENRE}"),
+        format!("Жанры · Spotify, Яндекс Музыка · {MAIN_GENRE}"),
         format!("Жанры · Яндекс Музыка · {LINK_GENRE}"),
     ] {
         assert!(

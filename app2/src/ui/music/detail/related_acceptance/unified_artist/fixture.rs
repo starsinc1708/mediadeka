@@ -156,7 +156,7 @@ pub(super) fn seed(directory: &Path) -> gpui::Result<()> {
             ArtistDetails {
                 profile_links: vec![main.clone()],
                 biography: Some(LINK_BIO.into()),
-                genres: vec![LINK_GENRE.into()],
+                genres: vec![LINK_GENRE.into(), MAIN_GENRE.to_lowercase()],
                 monthly_listeners: Some(7_100),
                 ..Default::default()
             },
