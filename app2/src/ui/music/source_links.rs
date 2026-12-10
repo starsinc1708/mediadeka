@@ -321,7 +321,7 @@ impl MainView {
     }
 }
 
-fn platform_name(platform: &str) -> &str {
+pub(super) fn platform_name(platform: &str) -> &str {
     if platform == "mediadeka" {
         return "Mediadeka";
     }

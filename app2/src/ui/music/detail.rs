@@ -1325,7 +1325,7 @@ impl MainView {
                     on_scroll: Rc::new(self.workspace_scroll_input(cx)),
                     clearance,
                     material: controls,
-                }).children(identity_facts::section(data, ink));
+                }).children(identity_facts::section(data, &detail.links, ink));
             }
             let empty_release = kind == ObjectKind::Album
                 && data.page.tracks.is_empty()
@@ -1377,7 +1377,7 @@ impl MainView {
                     .flatten(),
             )
             .children(recording.and_then(|page| self.track_credits_block(page.tracks.first()?, cx)))
-            .children(detail.data.as_ref().and_then(|data| identity_facts::section(data, ink)))
+            .children(detail.data.as_ref().and_then(|data| identity_facts::section(data, &detail.links, ink)))
     }
 
     pub(super) fn play_object(

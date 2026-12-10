@@ -477,6 +477,8 @@ pub(super) fn scoped_cache(page: CachedPage, query: &PageQuery<'_>) -> ScopedPag
     }
 }
 
+pub(crate) const CATALOG_PAGE_EVIDENCE: &str = "Карточка каталога";
+
 pub(super) fn source_link(page: &MusicPage) -> Option<ConfirmedLink> {
     let link = links::public_link(page.url.as_deref()?)?;
     let verified_soundcloud_set = page.reference.provider == ProviderId::SoundCloud
@@ -488,7 +490,7 @@ pub(super) fn source_link(page: &MusicPage) -> Option<ConfirmedLink> {
         id: link.id,
         platform: link.platform,
         url: link.url,
-        evidence: "Карточка каталога".into(),
+        evidence: CATALOG_PAGE_EVIDENCE.into(),
         checked_at: now(),
     })
 }
