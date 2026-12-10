@@ -46,7 +46,8 @@ locations, groups the command in a dedicated Linux process group and kills
 it on timeout. It reports elapsed time, reaped CPU, sampled summed RSS
 (which can double-count shared pages), file descriptors, threads, and logical
 and allocated bytes in its temporary-file directory. The last scan checks
-the entire disposable tree for leftover `.part` and `.pcm`. The peak disk
+the entire disposable tree for leftover `.part`, `.parts`, `.pcm`, or
+worker-owned `native-transfer` directories. The peak disk
 counter depends on the fixture respecting TMPDIR. Short-lived processes or
 allocations between samples may be missed; tests must still assert clean
 shutdown. CPU is only for reaped subprocesses accounted by the OS. An

@@ -76,6 +76,13 @@ def storage_sample(root, count_limit):
             count += 1
             if count > count_limit:
                 return None, None, None
+            relative = Path(current).joinpath(name).relative_to(root)
+            if (
+                name.endswith((".part", ".parts", ".pcm"))
+                or name == "native-transfer"
+                or "native-transfer" in relative.parts
+            ):
+                scratch.append(relative.as_posix())
             if not stat.S_ISREG(data.st_mode):
                 continue
             key = (data.st_dev, data.st_ino)
@@ -83,8 +90,6 @@ def storage_sample(root, count_limit):
                 observed.add(key)
                 logical += data.st_size
                 allocated += data.st_blocks * 512
-            if name.endswith((".part", ".pcm")):
-                scratch.append(Path(current).joinpath(name).relative_to(root).as_posix())
     return logical, allocated, sorted(scratch)
 
 
