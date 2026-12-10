@@ -32,6 +32,7 @@ pub(super) struct Editor {
     source: Select,
     history: Select,
     liked: Select,
+    availability: Select,
     pub(super) create_focus: FocusHandle,
     edit_focus: FocusHandle,
     delete_focus: FocusHandle,
@@ -62,6 +63,7 @@ impl Editor {
                 .with_trigger_width(220.)
                 .with_menu_width(272.),
             liked: Select::new(37, cx).with_trigger_width(220.),
+            availability: Select::new(38, cx).with_trigger_width(220.),
             create_focus: cx.focus_handle(),
             edit_focus: cx.focus_handle(),
             delete_focus: cx.focus_handle(),
@@ -74,6 +76,7 @@ impl Editor {
         self.source.reset();
         self.history.reset();
         self.liked.reset();
+        self.availability.reset();
     }
 
     pub(super) fn refresh_language(&self, cx: &mut Context<MainView>) {
@@ -106,6 +109,7 @@ enum Rule {
     Source,
     History,
     Like,
+    Availability,
 }
 
 impl Rule {
@@ -114,6 +118,7 @@ impl Rule {
             Self::Source => tr!("smart-playlist.rule.source"),
             Self::History => tr!("smart-playlist.rule.history"),
             Self::Like => tr!("smart-playlist.rule.like"),
+            Self::Availability => tr!("smart-playlist.rule.availability"),
         }
     }
 
@@ -122,6 +127,7 @@ impl Rule {
             Self::Source => ("smart-playlist-source", "smart-playlist-source-menu"),
             Self::History => ("smart-playlist-history", "smart-playlist-history-menu"),
             Self::Like => ("smart-playlist-like", "smart-playlist-like-menu"),
+            Self::Availability => ("smart-playlist-availability", "smart-playlist-availability-menu"),
         }
     }
 
@@ -204,6 +210,11 @@ const LIKED: [(SmartLike, &str); 3] = [
     (SmartLike::Any, "smart-playlist.like.any"),
     (SmartLike::Liked, "smart-playlist.like.liked"),
     (SmartLike::NotLiked, "smart-playlist.like.unliked"),
+];
+
+const AVAILABILITY: [(bool, &str); 2] = [
+    (false, "smart-playlist.availability.any"),
+    (true, "smart-playlist.availability.offline"),
 ];
 
 fn choice_label<T: PartialEq>(
@@ -295,6 +306,7 @@ impl MainView {
                 &HISTORY,
             ))
             .chain(choice_label(playlist.rules.liked, SmartLike::Any, &LIKED))
+            .chain(choice_label(playlist.rules.offline_only, false, &AVAILABILITY))
             .collect::<Vec<_>>()
             .join(" · ");
         div()
@@ -397,7 +409,8 @@ impl MainView {
                                 editor.artist.clone(),
                             ))
                             .child(self.smart_rule_selector(Rule::History, busy, window, cx))
-                            .child(self.smart_rule_selector(Rule::Like, busy, window, cx)),
+                            .child(self.smart_rule_selector(Rule::Like, busy, window, cx))
+                            .child(self.smart_rule_selector(Rule::Availability, busy, window, cx)),
                     )
                 })
                 .child(
@@ -418,7 +431,7 @@ impl MainView {
                                         },
                                     )
                                     .size(Size::Sm)
-                                    .tab_order(38)
+                                    .tab_order(39)
                                     .disabled(busy),
                                     self.glass_controls(cx),
                                 )
@@ -431,7 +444,7 @@ impl MainView {
                                 .text_button(
                                     Button::new("smart-playlist-cancel", tr!("playlist.cancel"))
                                         .size(Size::Sm)
-                                        .tab_order(39)
+                                        .tab_order(40)
                                         .track_focus(&editor.cancel_focus)
                                         .disabled(busy),
                                     self.glass_controls(cx),
@@ -471,6 +484,12 @@ impl MainView {
                     &mut view.smart_playlists.editor.liked
                 })
             }
+            Rule::Availability => {
+                let (value, choices) = rule.choice(editor.rules.offline_only, &AVAILABILITY);
+                (value, choices, &editor.availability, |view| {
+                    &mut view.smart_playlists.editor.availability
+                })
+            }
         };
         let (trigger, menu) = rule.ids();
         field(
@@ -493,6 +512,7 @@ impl MainView {
                         Rule::Source => rules.source = SOURCE[index].0,
                         Rule::History => rules.history = HISTORY[index].0,
                         Rule::Like => rules.liked = LIKED[index].0,
+                        Rule::Availability => rules.offline_only = AVAILABILITY[index].0,
                     }
                     cx.notify();
                 },

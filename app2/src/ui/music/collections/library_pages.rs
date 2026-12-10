@@ -290,6 +290,13 @@ impl Library {
             })
     }
 
+    pub(super) fn row_smart_offline(&self) -> bool {
+        self.library_pages
+            .as_ref()
+            .and_then(|pages| pages.current.as_ref())
+            .is_some_and(|generation| generation.smart_offline())
+    }
+
     pub(super) fn row_len(&self) -> usize {
         self.library_pages
             .as_ref()

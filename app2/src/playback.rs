@@ -110,7 +110,7 @@ pub(crate) fn can_resolve(key: &PlaylistKey, track: &PlaylistTrack) -> bool {
     track.media.is_some() || crate::music::sound::recording(key, track).is_some()
 }
 
-fn is_opensubsonic_track(key: &PlaylistKey, track: &PlaylistTrack) -> bool {
+pub(crate) fn is_opensubsonic_track(key: &PlaylistKey, track: &PlaylistTrack) -> bool {
     matches!(
         track.media,
         Some(Media::Provider {

@@ -5,6 +5,7 @@ use std::{
 
 use crate::{
     music::{likes::LikeIdentity, normalized},
+    playback::{can_resolve, is_opensubsonic_track},
     playlist::Media,
     providers::ProviderId,
     storage::{
@@ -15,7 +16,7 @@ use crate::{
 
 use super::{
     Entry, EntryAction, EntryKey, LibraryGeneration, LibraryIndex, LibraryRow, LibrarySort,
-    MatchLinks, Scope,
+    MatchLinks, Member, Scope,
 };
 
 impl LibraryGeneration {
@@ -32,7 +33,8 @@ impl LibraryGeneration {
         let mut index = smart_index(batches, matches, changes, &facts);
         index.apply_downloads(&store.cached_recordings()?);
         let next = apply_rules(&mut index, rules, &facts, matches);
-        let mut generation = Self::new(index, &[], None, text, false, sort)?;
+        let mut generation = Self::new(index, &[], None, text, rules.offline_only, sort)?;
+        generation.smart_offline = rules.offline_only.then(|| store.clone());
         generation.next_smart_refresh_at = next;
         Ok(generation)
     }
@@ -199,6 +201,18 @@ fn history_aliases(
     (groups, known)
 }
 
+fn offline_member(member: &Member) -> bool {
+    let EntryAction::Track(playlist, track) = &member.entry().action else {
+        return false;
+    };
+    match &track.media {
+        Some(Media::File(path)) => path.is_absolute() && path.to_str().is_some() && path.is_file(),
+        _ => member.cached
+            && !is_opensubsonic_track(playlist, track)
+            && can_resolve(playlist, track),
+    }
+}
+
 fn apply_rules(
     index: &mut LibraryIndex,
     rules: &SmartPlaylistRules,
@@ -220,7 +234,11 @@ fn apply_rules(
             starts
         });
         for member in &mut row.members {
-            member.selectable = representative(member.entry(), rules.source, artist.as_deref());
+            member.selectable = representative(member.entry(), rules.source, artist.as_deref())
+                && (!rules.offline_only || offline_member(member));
+        }
+        if rules.offline_only {
+            row.downloaded = row.members.iter().any(|member| member.selectable);
         }
         if !row.members.iter().any(|member| member.selectable)
             || !like_matches(row, rules.liked, facts)

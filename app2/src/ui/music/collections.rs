@@ -515,6 +515,10 @@ impl MainView {
         if self.active_collection_tab() != Some(LibraryTab::Tracks) {
             return;
         }
+        if self.smart_playlist().is_some_and(|playlist| playlist.rules.offline_only) {
+            self.rebuild_active_library(cx);
+            return;
+        }
         self.music.collections.download_refresh = Some(cx.spawn(async |view, cx| {
             let downloaded = crate::runtime::database()
                 .spawn(move || Store::open_default()?.cached_recordings())

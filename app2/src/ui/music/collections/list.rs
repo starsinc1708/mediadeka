@@ -867,6 +867,11 @@ impl MainView {
             && cols.source.is_none()
             && self.track_column_visibility.shows(TrackColumn::Source);
         let downloaded = track.is_some() && row.downloaded;
+        let availability_label = if library.row_smart_offline() {
+            crate::tr!("library.listen-offline")
+        } else {
+            crate::tr!("library.downloaded")
+        };
         let liked_scopes = if tracks_table {
             self.track_liked_scopes(row)
         } else {
@@ -917,7 +922,7 @@ impl MainView {
             &added,
             &duration,
             if downloaded {
-                crate::tr!("library.downloaded")
+                availability_label
             } else {
                 ""
             },
@@ -1111,7 +1116,7 @@ impl MainView {
                                     div()
                                         .id(("library-download-mark", index))
                                         .flex_none()
-                                        .tooltip(guise::tooltip(crate::tr!("library.downloaded")))
+                                        .tooltip(guise::tooltip(availability_label))
                                         .child(
                                             Icon::new(IconName::Download)
                                                 .pixel_size(px(12.))

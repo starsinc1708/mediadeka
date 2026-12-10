@@ -17,7 +17,7 @@ use crate::{
     playlist::{Media, PlaylistKey, PlaylistTrack},
     providers::{HomeItem, ProviderId, collections::Collection},
     storage::{
-        StoreError,
+        Store, StoreError,
         library_projection::{LibraryProjection, ProjectionMember},
     },
 };
@@ -437,6 +437,7 @@ pub(crate) struct LibraryGeneration {
     pub total: usize,
     pub results: LibraryResults,
     next_smart_refresh_at: Option<i64>,
+    smart_offline: Option<Store>,
 }
 
 impl LibraryGeneration {
@@ -476,6 +477,7 @@ impl LibraryGeneration {
             only_downloaded: downloaded,
             total: summary.total,
             next_smart_refresh_at: None,
+            smart_offline: None,
             results: LibraryResults {
                 #[cfg(test)]
                 visible: Vec::new(),
@@ -513,6 +515,10 @@ impl LibraryGeneration {
         Ok(projection.anchor_rank(provider, profile, &id)?)
     }
 
+    pub(crate) fn smart_offline(&self) -> bool {
+        self.smart_offline.is_some()
+    }
+
     pub(crate) fn track_queue(
         &self,
         selected: Option<usize>,
@@ -520,6 +526,14 @@ impl LibraryGeneration {
     ) -> Result<Option<(Vec<QueueEntry>, usize)>, StoreError> {
         let mut entries = Vec::new();
         let mut current = None;
+        if cancelled.load(Ordering::Acquire) {
+            return Ok(None);
+        }
+        let cached = self
+            .smart_offline
+            .as_ref()
+            .map(Store::cached_recordings)
+            .transpose()?;
         for start in (0..self.total).step_by(LIBRARY_PAGE_SIZE) {
             if cancelled.load(Ordering::Acquire) {
                 return Ok(None);
@@ -532,6 +546,15 @@ impl LibraryGeneration {
                 };
                 if !can_resolve(playlist, track) {
                     continue;
+                }
+                if let Some(cached) = &cached {
+                    let still_available = match &track.media {
+                        Some(Media::File(path)) => path.is_file(),
+                        _ => entry.identity().is_some_and(|identity| cached.contains(&identity)),
+                    };
+                    if !still_available {
+                        continue;
+                    }
                 }
                 if selected.is_none_or(|selected| selected == rank) {
                     current.get_or_insert(entries.len());

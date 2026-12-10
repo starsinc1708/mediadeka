@@ -38,6 +38,8 @@ pub(crate) struct SmartPlaylistRules {
     pub artist: Option<String>,
     pub history: SmartHistory,
     pub liked: SmartLike,
+    #[serde(default)]
+    pub offline_only: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
