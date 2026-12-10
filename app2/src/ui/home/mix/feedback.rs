@@ -81,9 +81,10 @@ impl MainView {
         let radio = self.contextual_radio_running();
         let radio_notice = self.home.mix.radio_notice.as_deref();
         let bar = self.player.read(cx);
+        let revision = bar.queue_replacement_revision();
         let current = bar.current();
         let identity = current.and_then(|entry| LikeIdentity::from_track(&entry.playlist, &entry.track));
-        let reason = current.and_then(|entry| self.recommendation_explanation(entry, bar.queue_replacement_revision()));
+        let reason = current.and_then(|entry| self.recommendation_explanation(entry, revision));
         let recommended = current.filter(|entry| identity.is_some()
             && (reason.is_some() || !entry.recommendations.is_empty()));
         if !running && !radio && radio_notice.is_none() && recommended.is_none() {
@@ -115,7 +116,7 @@ impl MainView {
                     !busy,
                     cx,
                     cx.listener(move |view, _, _, cx| {
-                        view.save_queue_reaction(target.clone(), reaction, cx)
+                        view.save_queue_reaction(target.clone(), revision, reaction, cx)
                     }),
                 )
             })
@@ -225,12 +226,7 @@ impl MainView {
                         let target = entry.clone();
                         queue_action(id, label, 39 + index as isize, !busy, cx,
                             cx.listener(move |view, _, _, cx| {
-                                let player = view.player.read(cx);
-                                if player.queue_replacement_revision() == revision
-                                    && player.current().is_some_and(|entry| entry.same_recording(&target))
-                                {
-                                    view.save_queue_reaction(target.clone(), reaction, cx);
-                                }
+                                view.save_queue_reaction(target.clone(), revision, reaction, cx);
                             }))
                     })))
             })
@@ -259,9 +255,16 @@ impl MainView {
     fn save_queue_reaction(
         &mut self,
         target: QueueEntry,
+        revision: u64,
         reaction: Reaction,
         cx: &mut Context<Self>,
     ) {
+        let player = self.player.read(cx);
+        if player.queue_replacement_revision() != revision
+            || !player.current().is_some_and(|entry| entry.same_recording(&target))
+        {
+            return;
+        }
         let mix = &mut self.home.mix;
         if mix.feedback.is_saving() || mix.starting.is_some() {
             return;
