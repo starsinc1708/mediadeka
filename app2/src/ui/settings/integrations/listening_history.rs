@@ -26,6 +26,7 @@ impl MainView {
             (true, None) if !busy => Some(crate::tr!("settings.integration.history-not-loaded")),
             _ => None,
         };
+        let stale = history.is_some() && integrations.history_snapshot_stale();
         let read = presentation::stack()
             .child(self.integration_switch(
                 ("settings-listenbrainz-read-consent", crate::tr!("settings.integration.listenbrainz-read-consent"), 765),
@@ -48,6 +49,12 @@ impl MainView {
             ).on_click(cx.listener(|view, _, _, cx| {
                 view.integrations.update(cx, |state, cx| state.read_history(true, cx))
             }))))
+            .when(stale, |group| group.child(presentation::state(
+                "settings-listenbrainz-snapshot-stale",
+                crate::tr!("settings.integration.history-snapshot-stale"),
+                StateTone::Caution,
+                cx,
+            )))
             .when_some(empty, |group, message| group.child(presentation::note(message, cx)))
             .when_some(history.filter(|items| !items.is_empty()), |group, items| {
                 let count = crate::localization::active().integer(items.len() as u64);
@@ -117,11 +124,11 @@ impl MainView {
                 StateTone::Caution,
                 cx,
             )))
-            .when_some(integrations.history_note(), |group, message| {
+            .when_some(integrations.history_note(), |group, (message, warning)| {
                 group.child(presentation::state(
                     "settings-listenbrainz-history-note",
-                    message.to_owned(),
-                    StateTone::Neutral,
+                    message,
+                    if warning { StateTone::Caution } else { StateTone::Neutral },
                     cx,
                 ))
             })
