@@ -295,6 +295,10 @@ impl PlayerBar {
         self.playback.upcoming()
     }
 
+    pub(super) fn repeat_mode(&self) -> Repeat {
+        self.playback.repeat()
+    }
+
     pub(super) fn queue_focus(&self) -> &FocusHandle {
         &self.queue_focus
     }

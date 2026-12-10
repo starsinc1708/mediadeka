@@ -595,8 +595,11 @@ impl MainView {
             cx.subscribe(&player, |view, _, action: &SharedRoomUserAction, cx| {
                 view.shared_room_transport(*action, cx);
             });
-        let player_subscription = cx.observe_in(&player, window, |view, player, window, cx| {
+        let mut prefetch_repeat = player.read(cx).repeat_mode();
+        let player_subscription = cx.observe_in(&player, window, move |view, player, window, cx| {
             let state = player.read(cx).snapshot();
+            let repeat = player.read(cx).repeat_mode();
+            let repeat_changed = std::mem::replace(&mut prefetch_repeat, repeat) != repeat;
             if view.player_snapshot != state {
                 if view.player_snapshot.queue_revision != state.queue_revision {
                     view.panel.update_queue_list(player.read(cx), cx);
@@ -614,6 +617,8 @@ impl MainView {
                     view.open_soloist_on_playback(view.player_snapshot.clone(), window, cx);
                 }
                 cx.notify();
+            } else if repeat_changed && !player.read(cx).dormant() {
+                view.playback_prefetch_changed(cx);
             }
         });
         let visibility_subscription = visible.then(|| {
