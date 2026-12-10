@@ -55,6 +55,7 @@ jobs:
         env:
           MEDIADEKA_LRC_RED_CONTACT_EMAIL: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.MEDIADEKA_LRC_RED_CONTACT_EMAIL || '' }}
         run: |
+          set -euo pipefail
           bash ../scripts/Build-Libmpv.sh "$RUNNER_TEMP/mediadeka-libmpv"
           bash ../scripts/Build-Desktop-Release.sh "$RUNNER_TEMP/mediadeka-libmpv" "$GITHUB_WORKSPACE/dist"
       - name: Library tests with capture
@@ -118,6 +119,7 @@ jobs:
         env:
           MEDIADEKA_LRC_RED_CONTACT_EMAIL: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.MEDIADEKA_LRC_RED_CONTACT_EMAIL || '' }}
         run: |
+          set -euo pipefail
           bash ../scripts/Build-Libmpv.sh "$RUNNER_TEMP/mediadeka-libmpv"
           bash ../scripts/Build-Desktop-Release.sh "$RUNNER_TEMP/mediadeka-libmpv" "$GITHUB_WORKSPACE/dist"
       - name: Library tests with capture
