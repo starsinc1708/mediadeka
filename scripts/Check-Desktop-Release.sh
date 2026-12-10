@@ -66,6 +66,13 @@ if (build["target"], build["git_commit"], build["working_tree_dirty"]) != (targe
     raise SystemExit("Package source revision, target or build state does not match the test checkout.")
 if build["executable_sha256"] != digest(binary) or build["libmpv"]["sha256"] != digest(library):
     raise SystemExit("A packaged binary does not match its build metadata.")
+worker = Path(binary).parent / "mediadeka-torrent-worker"
+native = build.get("torrent_worker")
+enabled = "bundled-torrent-worker" in build.get("features", [])
+if enabled != bool(native) or enabled != (worker.is_file() and not worker.is_symlink()):
+    raise SystemExit("Packaged torrent worker does not match the enabled features.")
+if enabled and native["sha256"] != digest(worker):
+    raise SystemExit("The packaged torrent worker does not match the release metadata.")
 print(f"Verified package at {revision} for {target}, bundled libmpv {build['libmpv']['version']}")
 PY
 }

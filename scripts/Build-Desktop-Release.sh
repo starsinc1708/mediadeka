@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ $# != 2 ]]; then
-    echo "Usage: bash scripts/Build-Desktop-Release.sh <runtime-directory> <output-directory>" >&2
+if [[ $# -lt 2 || $# -gt 3 || ( $# == 3 && "$3" != --with-torrent-worker ) ]]; then
+    echo "Usage: bash scripts/Build-Desktop-Release.sh <runtime-directory> <output-directory> [--with-torrent-worker]" >&2
     exit 2
 fi
 
@@ -32,25 +32,43 @@ case "$(uname -s):$(uname -m)" in
 esac
 test "$(rustc --print host-tuple)" = "$target"
 
+work="$(mktemp -d)"
+trap 'rm -rf -- "$work"' EXIT
+features=()
+torrent_worker=
+if [[ "${3:-}" == --with-torrent-worker ]]; then
+    if [[ "$platform" != linux-x64 ]]; then
+        echo "Bundled torrent transport release packaging is enabled only on Linux x64." >&2
+        exit 1
+    fi
+    cmake -S "$repository/native/torrent-worker" -B "$work/torrent-build" -DCMAKE_BUILD_TYPE=Release
+    cmake --build "$work/torrent-build" --config Release
+    cmake --install "$work/torrent-build" --config Release --prefix "$work/torrent-runtime"
+    torrent_worker="$work/torrent-runtime/bin/mediadeka-torrent-worker"
+    test -x "$torrent_worker" && test ! -L "$torrent_worker"
+    export MEDIADEKA_BUNDLED_TORRENT_WORKER_SHA256
+    MEDIADEKA_BUNDLED_TORRENT_WORKER_SHA256="$(sha256sum "$torrent_worker" | cut -d ' ' -f 1)"
+    features=(--features bundled-torrent-worker)
+else
+    unset MEDIADEKA_BUNDLED_TORRENT_WORKER_SHA256
+fi
 cd "$repository/app2"
 metadata="$(cargo metadata --locked --format-version 1 --no-deps)"
 version="$(python3 -c 'import json, sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "mediadeka"))' <<< "$metadata")"
 target_dir="$(python3 -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])' <<< "$metadata")"
-cargo build --locked --release --bin mediadeka
+cargo build --locked --release --bin mediadeka "${features[@]}"
 executable="$target_dir/release/mediadeka"
 compiler="$(rustc --version)"
-work="$(mktemp -d)"
-trap 'rm -rf -- "$work"' EXIT
 
 write_build_info() {
     python3 - "$1" "$2" "$3" "$revision" "$version" "$target" "$compiler" \
-        "$repository/app2/Cargo.lock" "$runtime/libmpv-source.json" <<'PY'
+        "$repository/app2/Cargo.lock" "$runtime/libmpv-source.json" "${4:-}" <<'PY'
 import hashlib
 import json
 from pathlib import Path
 import sys
 
-output, exe, mpv, revision, version, target, compiler, lock, mpv_info = sys.argv[1:]
+output, exe, mpv, revision, version, target, compiler, lock, mpv_info, worker = sys.argv[1:]
 
 def digest(path):
     with open(path, "rb") as f:
@@ -64,6 +82,9 @@ build = dict(
     working_tree_dirty=False, rustc=compiler, cargo_lock_sha256=digest(lock),
     executable_sha256=digest(exe), libmpv=runtime,
 )
+if worker:
+    build["features"].append("bundled-torrent-worker")
+    build["torrent_worker"] = dict(sha256=digest(worker), engine="libtorrent", version="2.0.11")
 Path(output).write_text(json.dumps(build, indent=2) + "\n")
 PY
 }
@@ -86,7 +107,13 @@ make_linux_package() {
     install -m 644 "$repository/licenses/GPUI-NOTICE.txt" "$docs/GPUI-NOTICE.txt"
     install -m 644 "$runtime/libmpv-LICENSE.LGPL" "$docs/libmpv-LICENSE.LGPL"
     install -m 644 "$runtime"/sources/mpv-*.tar.gz "$docs/libmpv-source.tar.gz"
-    write_build_info "$docs/build-info.json" "$binary" "$library"
+    local worker=
+    if [[ -n "$torrent_worker" ]]; then
+        worker="$(dirname "$binary")/mediadeka-torrent-worker"
+        install -m 755 "$torrent_worker" "$worker"
+        [[ "$(sha256sum "$worker" | cut -d ' ' -f 1)" == "$MEDIADEKA_BUNDLED_TORRENT_WORKER_SHA256" ]]
+    fi
+    write_build_info "$docs/build-info.json" "$binary" "$library" "$worker"
     cat > "$stage/usr/share/applications/mediadeka.desktop" <<'DESKTOP'
 [Desktop Entry]
 Type=Application
@@ -98,7 +125,9 @@ Terminal=false
 Categories=AudioVideo;Audio;Player;
 DESKTOP
     printf 'Source: mediadeka\n\nPackage: mediadeka\nArchitecture: amd64\n' > "$work/debian/control"
-    dependencies="$(cd "$work" && dpkg-shlibdeps -O -e"${binary#"$work"/}" -e"${library#"$work"/}")"
+    local elf=("-e${binary#"$work"/}" "-e${library#"$work"/}")
+    if [[ -n "$worker" ]]; then elf+=("-e${worker#"$work"/}"); fi
+    dependencies="$(cd "$work" && dpkg-shlibdeps -O "${elf[@]}")"
     [[ "$dependencies" == shlibs:Depends=* ]]
     cat > "$stage/DEBIAN/control" <<CONTROL
 Package: mediadeka
