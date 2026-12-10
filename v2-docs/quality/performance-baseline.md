@@ -14,6 +14,7 @@ sources:
   - app2/examples/capture_window/studio/entity_navigation.rs
   - app2/examples/capture_window/studio/player_layout.rs
   - app2/src/ui/workspace/startup.rs
+  - app2/src/ui/diagnostics/frames.rs
   - app2/src/music/library/index.rs
   - app2/src/storage/query_plan_tests.rs
   - app2/src/ui/assets/tests/native.rs
@@ -40,6 +41,11 @@ Issue #31 и показ кадров, память и ресурсы D3D11 дл�
 фиксирует команды, поля evidence, границы доказательств и текущий статус
 проверок. Числа публикуются только после фактического прогона на указанном
 окружении.
+
+Открытая панель диагностики повторно использует временные массивы длительностей
+CPU Draw и интервалов между кадрами. Размер выборки ограничен 1024 кадрами
+и одной секундой; массивы освобождаются при закрытии панели. Сбор кадров
+в обычном UI этим изменением не включается.
 
 ## Measurement Environment
 
