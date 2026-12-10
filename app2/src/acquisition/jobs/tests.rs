@@ -427,9 +427,22 @@ fn existing_registered_receipt_authorizes_new_tracks_without_switching_backend()
     for id in [first, second, third] {
         assert_eq!(store.approval_packet(&store.get(id).unwrap()).unwrap(), old);
     }
-    add([8; 20], 0, &legacy_unregistered, Ok(())).unwrap();
+    drop(running);
+    let unregistered_id = add([8; 20], 0, &legacy_unregistered, Ok(())).unwrap()[0];
+    let running = store.claim(unregistered_id).unwrap();
     assert!(add([8; 20], 1, &new, Ok(())).is_err());
-    assert!(add([8; 20], 1, &new, denial()).is_err());
+    assert_eq!(
+        store
+            .approval_packet(&store.get(unregistered_id).unwrap())
+            .unwrap(),
+        legacy_unregistered,
+    );
+    drop(running);
+    store.recover_interrupted().unwrap();
+    let upgraded = add([8; 20], 1, &new, denial()).unwrap()[0];
+    for id in [unregistered_id, upgraded] {
+        assert_eq!(store.approval_packet(&store.get(id).unwrap()).unwrap(), old);
+    }
     let fresh = add([9; 20], 0, &new, Ok(())).unwrap()[0];
     assert_eq!(
         store.approval_packet(&store.get(fresh).unwrap()).unwrap(),

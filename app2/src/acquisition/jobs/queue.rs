@@ -60,48 +60,53 @@ impl JobStore {
         let tx = connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(error)?;
-        if let Err(denial) = native_policy {
-            let existing = tx
-                .query_row(
-                    "SELECT approval FROM grants WHERE torrent=?1",
-                    [info_hash],
-                    |row| row.get::<_, [u8; 32]>(0),
-                )
-                .optional()
-                .map_err(error)?;
-            if !existing.is_some_and(|approved| registered_legacy_matches(&approved, packet)) {
-                return Err(denial);
-            }
-        }
-        tx.execute(
-            "INSERT OR IGNORE INTO grants(torrent,approval,packet) VALUES (?1,?2,?3)",
-            params![info_hash, approval_sha256, packet],
-        )
-        .map_err(error)?;
-        let approved: [u8; 32] = tx
+        let existing: Option<[u8; 32]> = tx
             .query_row(
                 "SELECT approval FROM grants WHERE torrent=?1",
                 [info_hash],
-                |r| r.get(0),
+                |row| row.get(0),
             )
+            .optional()
             .map_err(error)?;
-        if approved != approval_sha256 && !registered_legacy_matches(&approved, packet) {
-            if !legacy_receipt_matches(&approved, packet) {
-                return Err("A different approval is bound to this torrent".into());
+        let legacy = registered_legacy_packet(packet);
+        if let Some(approved) = existing {
+            if legacy
+                .as_deref()
+                .is_none_or(|legacy| !matches_receipt(&approved, legacy))
+            {
+                if approved == approval_sha256 {
+                    native_policy?;
+                } else {
+                    let replacement = legacy.as_deref().unwrap_or(packet);
+                    if !legacy_receipt_matches(&approved, replacement) {
+                        native_policy?;
+                        return Err("A different approval is bound to this torrent".into());
+                    }
+                    let active: bool = tx
+                        .query_row(
+                            "SELECT EXISTS(SELECT 1 FROM jobs WHERE torrent=?1 AND state IN ('downloading','verifying','published'))",
+                            [info_hash],
+                            |row| row.get(0),
+                        )
+                        .map_err(error)?;
+                    if active {
+                        return Err(
+                            "Wait for the current acquisition before replacing its receipt".into(),
+                        );
+                    }
+                    let replacement_hash = <[u8; 32]>::from(Sha256::digest(replacement));
+                    tx.execute(
+                        "UPDATE grants SET approval=?1,packet=?2 WHERE torrent=?3 AND approval=?4",
+                        params![replacement_hash, replacement, info_hash, approved],
+                    )
+                    .map_err(error)?;
+                }
             }
-            let active: bool = tx
-                .query_row(
-                    "SELECT EXISTS(SELECT 1 FROM jobs WHERE torrent=?1 AND state IN ('downloading','verifying','published'))",
-                    [info_hash],
-                    |row| row.get(0),
-                )
-                .map_err(error)?;
-            if active {
-                return Err("Wait for the current acquisition before replacing its receipt".into());
-            }
+        } else {
+            native_policy?;
             tx.execute(
-                "UPDATE grants SET approval=?1,packet=?2 WHERE torrent=?3 AND approval=?4",
-                params![approval_sha256, packet, info_hash, approved],
+                "INSERT INTO grants(torrent,approval,packet) VALUES (?1,?2,?3)",
+                params![info_hash, approval_sha256, packet],
             )
             .map_err(error)?;
         }
@@ -238,24 +243,22 @@ fn checked_presentation<'a>(
     Ok(captions)
 }
 
-fn registered_legacy_matches(approved: &[u8; 32], packet: &[u8]) -> bool {
-    let Ok((_, rest)) = super::super::decode_part(packet) else {
-        return false;
-    };
-    let Ok((_, selector)) = super::super::decode_part(rest) else {
-        return false;
-    };
-    let Some(source_id) = selector.strip_prefix(&[0, 1]) else {
-        return false;
-    };
+fn registered_legacy_packet(packet: &[u8]) -> Option<Vec<u8>> {
+    let (_, rest) = super::super::decode_part(packet).ok()?;
+    let (_, selector) = super::super::decode_part(rest).ok()?;
+    let source_id = selector.strip_prefix(&[0, 1])?;
     if !super::super::valid_receipt_source_id(source_id) {
-        return false;
+        return None;
     }
-    let mut hash = Sha256::new();
-    hash.update(&packet[..packet.len() - selector.len()]);
-    hash.update([0]);
-    hash.update(source_id);
-    <[u8; 32]>::from(hash.finalize()) == *approved
+    let mut legacy = Vec::with_capacity(packet.len() - 1);
+    legacy.extend_from_slice(&packet[..packet.len() - selector.len()]);
+    legacy.push(0);
+    legacy.extend_from_slice(source_id);
+    Some(legacy)
+}
+
+fn matches_receipt(approved: &[u8; 32], packet: &[u8]) -> bool {
+    <[u8; 32]>::from(Sha256::digest(packet)) == *approved
 }
 
 fn legacy_receipt_matches(approved: &[u8; 32], packet: &[u8]) -> bool {
