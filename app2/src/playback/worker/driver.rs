@@ -24,7 +24,8 @@ use std::{
 use async_channel::Sender;
 
 use super::super::{
-    AudioQuality, AudioSupport, DEFAULT_AUDIO_DEVICE, Normalization, OutputMode, dlna,
+    AudioQuality, AudioSupport, DEFAULT_AUDIO_DEVICE, Normalization, OutputMode, SignalFormat,
+    dlna,
     mpv::{Event, Mpv},
     output::exclusive_backend,
     relay::Relay,
@@ -798,9 +799,7 @@ impl Driver {
             }
             Event::AudioChanged if file.loaded && self.opening.is_none() => {
                 if let Some(mpv) = &self.mpv {
-                    if let Some(output) = mpv.playback_output() {
-                        self.frame.output = Some(output);
-                    }
+                    self.frame.output = mpv.playback_output();
                     if let Some(quality) = mpv.source_quality() {
                         self.frame.sound.quality =
                             Some(quality.with_provenance(file.quality_hint.as_ref()));
@@ -979,19 +978,19 @@ impl Driver {
         } else {
             AudioSupport::Unavailable
         };
-        let bit_perfect = self.output_mode.bypasses_dsp()
-            && self.frame.exclusive == AudioSupport::Available
+        let bypassed = self.output_mode.bypasses_dsp()
             && mpv.flag(c"mute") == Some(false)
             && mpv.double(c"volume") == Some(100.)
             && mpv
                 .string(c"af")
                 .is_some_and(|filters| filters.trim().is_empty())
-            && mpv.string(c"replaygain").as_deref() == Some("no")
-            && mpv.decoded_signal().is_some()
-            && mpv.decoded_signal() == mpv.output_signal();
+            && mpv.string(c"replaygain").as_deref() == Some("no");
         self.frame.bit_perfect = match self.frame.exclusive {
-            AudioSupport::Available => AudioSupport::known(bit_perfect),
-            AudioSupport::Unavailable => AudioSupport::Unavailable,
+            AudioSupport::Available if bypassed => SignalFormat::software_match(
+                self.frame.sound.decoded_signal.as_ref(),
+                self.frame.sound.output_signal.as_ref(),
+            ),
+            AudioSupport::Available | AudioSupport::Unavailable => AudioSupport::Unavailable,
             AudioSupport::Unknown => AudioSupport::Unknown,
         };
     }
