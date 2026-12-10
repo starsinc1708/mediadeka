@@ -193,8 +193,13 @@ impl MainView {
             .child(Icon::new(IconName::Sparkles).pixel_size(px(16.)))
             .child(title)
             .child(Icon::new(IconName::ChevronRight).pixel_size(px(14.)));
-        Some(ControlVariant::TextAction.paint(control, layout.glass, ControlState::default())
-            .on_activate(cx.listener(|view, _, _, cx| view.select_home_mode(HomeMode::ForYou, cx))))
+        Some(
+            ControlVariant::TextAction
+                .paint(control, layout.glass, ControlState::default())
+                .on_activate(cx.listener(|view, _, window, cx| {
+                    view.select_home_mode_from_content(HomeMode::ForYou, window, cx);
+                })),
+        )
     }
 
     pub(super) fn home_overview_action(&self, layout: Layout, cx: &Context<Self>) -> Stateful<Div> {
@@ -203,7 +208,9 @@ impl MainView {
             .h(px(tokens::size::SM)).px(px(space::SM)).child(label);
         ControlVariant::SecondaryButton
             .paint(control, layout.glass, ControlState::default())
-            .on_activate(cx.listener(|view, _, _, cx| view.select_home_mode(HomeMode::Overview, cx)))
+            .on_activate(cx.listener(|view, _, window, cx| {
+                view.select_home_mode_from_content(HomeMode::Overview, window, cx);
+            }))
     }
 
     pub(super) fn home_library_intro(&self, layout: Layout, cx: &Context<Self>) -> Div {

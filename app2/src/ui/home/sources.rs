@@ -50,7 +50,6 @@ impl MainView {
             let feed = self.home.feeds.get(source, active, home, refreshing);
             feed.snapshot().is_some() && feed.issue().is_some()
         });
-        let guest = matches!(home.session, crate::state::ActiveSession::Guest);
         div()
             .id("home-space-header")
             .accessibility_id("home-space-header")
@@ -94,7 +93,7 @@ impl MainView {
                                         }),
                                 )
                             })
-                            .when((!guest && !self.home.space.is_local()) || self.for_you_supported(), |row| {
+                            .when(self.home_mode_switch_visible(home), |row| {
                                 row.child(self.home_mode_switch(home, mode, window, cx))
                             })
                             .child(self.home_actions(&header, cx)),
@@ -153,6 +152,11 @@ impl MainView {
         } else {
             self.home.space = space;
         }
+    }
+
+    fn home_mode_switch_visible(&self, home: &HomeView) -> bool {
+        (!matches!(home.session, crate::state::ActiveSession::Guest) && !self.home.space.is_local())
+            || self.for_you_supported()
     }
 
     fn home_mode_switch(
@@ -275,7 +279,26 @@ impl MainView {
         cx.notify();
     }
 
-    pub(super) fn select_home_mode(&mut self, mode: HomeMode, cx: &mut Context<Self>) {
+    pub(super) fn select_home_mode_from_content(
+        &mut self,
+        mode: HomeMode,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if mode == HomeMode::ForYou && !self.for_you_supported() {
+            return;
+        }
+        let switch_visible = self.state.home_view().is_some_and(|(home, _)| {
+            self.home_mode_switch_visible(home)
+        });
+        self.select_home_mode(mode, cx);
+        if switch_visible {
+            self.home.mode_select.reset();
+            self.home.mode_select.focus_trigger(window, cx);
+        }
+    }
+
+    fn select_home_mode(&mut self, mode: HomeMode, cx: &mut Context<Self>) {
         if self.state.home_view().is_some_and(|(home, _)| self.home_mode(home) == mode) {
             return;
         }
