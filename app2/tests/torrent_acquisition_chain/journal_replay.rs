@@ -94,6 +94,7 @@ fn crash_after_catalog_commit_replays_without_duplication_or_user_data_loss() {
         manifest: fs::read(manifest).unwrap(),
         metainfo: fs::read(sources.path().join("tones.torrent")).unwrap(),
         source_id: "tones".into(),
+        registered: false,
     })
     .unwrap();
     let jobs = JobStore::open(&dir).unwrap();

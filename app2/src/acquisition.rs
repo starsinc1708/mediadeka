@@ -1,6 +1,6 @@
 pub(crate) mod import;
 mod jobs;
-mod quality;
+pub(crate) mod quality;
 mod sources;
 mod torrent;
 
@@ -25,12 +25,21 @@ use sources::{ApprovedSource, SourceCatalog};
 use torrent::TorrentManifest;
 
 pub(crate) use jobs::JobState;
+pub(crate) use sources::{
+    RegisteredLocator, SavedCatalog, list_catalogs, resolve_catalog_source, revoke_catalog,
+};
 
 #[derive(Clone)]
 pub(crate) struct Preview {
-    manifest_path: PathBuf,
+    origin: PreviewOrigin,
     pub catalog_digest: String,
     pub sources: Vec<PreviewSource>,
+}
+
+#[derive(Clone)]
+enum PreviewOrigin {
+    Local(PathBuf),
+    Registered,
 }
 
 #[derive(Clone)]
@@ -83,6 +92,7 @@ struct Admission {
     manifest: Vec<u8>,
     metainfo: Vec<u8>,
     source_id: String,
+    registered: bool,
 }
 
 struct ProfileWork {
@@ -100,6 +110,35 @@ fn active() -> &'static Mutex<HashMap<PathBuf, ProfileWork>> {
 pub(crate) fn preview(path: &Path) -> Result<Preview, String> {
     let manifest = SourceCatalog::read_local_bytes(path)?;
     let catalog = SourceCatalog::parse(&manifest)?;
+    Ok(catalog_preview(
+        &catalog,
+        PreviewOrigin::Local(path.to_path_buf()),
+    ))
+}
+
+pub(crate) fn load_catalog(profile_dir: &Path, pin: &str) -> Result<Preview, String> {
+    let (catalog, _) = sources::load_catalog(profile_dir, pin)?;
+    Ok(catalog_preview(&catalog, PreviewOrigin::Registered))
+}
+
+pub(crate) fn install_catalog(
+    profile_dir: &Path,
+    preview: &Preview,
+    trusted_sha256: &str,
+) -> Result<SavedCatalog, String> {
+    let PreviewOrigin::Local(path) = &preview.origin else {
+        return Err("The catalog is already registered".into());
+    };
+    if !preview
+        .catalog_digest
+        .eq_ignore_ascii_case(trusted_sha256.trim())
+    {
+        return Err("The preview does not match the independently approved SHA-256".into());
+    }
+    sources::install_catalog(profile_dir, path, trusted_sha256.trim())
+}
+
+fn catalog_preview(catalog: &SourceCatalog, origin: PreviewOrigin) -> Preview {
     let sources = catalog
         .search("")
         .into_iter()
@@ -113,9 +152,7 @@ pub(crate) fn preview(path: &Path) -> Result<Preview, String> {
                     source.rights.holder,
                     source.rights.reference
                 ),
-                allows_participation: source.rights.download
-                    && source.rights.redistribution
-                    && source.rights.whole_torrent,
+                allows_participation: source.rights.check_current().is_ok(),
                 files: source
                     .files
                     .iter()
@@ -136,11 +173,11 @@ pub(crate) fn preview(path: &Path) -> Result<Preview, String> {
             }
         })
         .collect();
-    Ok(Preview {
-        manifest_path: path.to_path_buf(),
+    Preview {
+        origin,
         catalog_digest: catalog.digest().to_owned(),
         sources,
-    })
+    }
 }
 
 pub(crate) fn accept(
@@ -154,13 +191,27 @@ pub(crate) fn accept(
     if files.is_empty() || files.len() > 256 {
         return Err("Select between one and 256 files".into());
     }
-    let manifest = SourceCatalog::read_local_bytes(&preview.manifest_path)?;
-    let catalog = SourceCatalog::parse(&manifest)?;
+    let (catalog, manifest) = match &preview.origin {
+        PreviewOrigin::Local(path) => {
+            let manifest = SourceCatalog::read_local_bytes(path)?;
+            (SourceCatalog::parse(&manifest)?, manifest)
+        }
+        PreviewOrigin::Registered => sources::load_catalog(profile_dir, &preview.catalog_digest)?,
+    };
     if catalog.digest() != preview.catalog_digest {
         return Err("The catalog changed after preview".into());
     }
     let approved = catalog.approve(trusted_sha256.trim(), source_id, consent, false)?;
-    let metainfo = approved.read_metainfo(&preview.manifest_path)?;
+    let registered = matches!(preview.origin, PreviewOrigin::Registered);
+    if !registered {
+        sources::check_not_revoked(profile_dir, catalog.digest())?;
+    }
+    let metainfo = match &preview.origin {
+        PreviewOrigin::Local(path) => approved.read_metainfo(path)?,
+        PreviewOrigin::Registered => {
+            sources::read_registered_metainfo(profile_dir, &preview.catalog_digest, &approved)?
+        }
+    };
     let source = catalog
         .entries()
         .iter()
@@ -189,6 +240,7 @@ pub(crate) fn accept(
         manifest,
         metainfo,
         source_id: source_id.to_owned(),
+        registered,
     })?;
     let seal = digest(&packet);
     let presentation = selection
@@ -389,7 +441,7 @@ fn drain(directory: &Path) {
         {
             worker.active = Some((job.id, Arc::clone(&stopped)));
         }
-        let result = transfer(&store, job, &mut lease, &stopped);
+        let result = transfer(directory, &store, job, &mut lease, &stopped);
         if result.is_err() {
             let _ = store.fail(&lease);
         }
@@ -402,6 +454,7 @@ fn drain(directory: &Path) {
 }
 
 fn transfer(
+    directory: &Path,
     store: &JobStore,
     job: &Job,
     lease: &mut jobs::JobLease,
@@ -411,6 +464,14 @@ fn transfer(
     let packet = load_admission(store, job)?;
     let catalog = SourceCatalog::parse(&packet.manifest)?;
     let approved = catalog.approve(catalog.digest(), &packet.source_id, true, false)?;
+    let check_registration = || {
+        if packet.registered {
+            sources::check_registered(directory, catalog.digest())
+        } else {
+            sources::check_not_revoked(directory, catalog.digest())
+        }
+    };
+    check_registration()?;
     if decode_hash::<20>(approved.info_hash())? != job.info_hash {
         return Err("Job and reviewed torrent do not match".into());
     }
@@ -430,6 +491,7 @@ fn transfer(
     let expected_hash = decode_hash::<32>(&evidence.sha256)?;
     if let Some(path) = store.already_published(&expected_hash)? {
         approved.check_current()?;
+        check_registration()?;
         return store.reuse_published(lease, &expected_hash, &path);
     }
     let mut durable_progress = 0;
@@ -442,6 +504,7 @@ fn transfer(
             .is_none_or(|last| now.duration_since(last) >= Duration::from_millis(200))
         {
             store.check_running(lease)?;
+            check_registration()?;
             checked_at.set(Some(now));
         }
         Ok(())
@@ -466,11 +529,7 @@ fn transfer(
     staged.sync_all().map_err(err)?;
     drop(staged);
     store.verifying(lease)?;
-    let version = match evidence.version.as_deref() {
-        Some("explicit") => ContentVersion::Explicit,
-        Some("clean") => ContentVersion::Clean,
-        _ => ContentVersion::Unknown,
-    };
+    let version = ContentVersion::from_manifest(evidence.version.as_deref());
     let checked = quality::verify(
         &lease.staging_path,
         &store.validation_pcm(lease)?,
@@ -480,6 +539,7 @@ fn transfer(
         stopped,
     )?;
     approved.check_current()?;
+    check_registration()?;
     let hash = decode_hash::<32>(&checked.sha256)?;
     if checked.version != version {
         return Err("The verified version differs from the selected version".into());
@@ -505,6 +565,11 @@ fn finish_import(directory: &Path, store: &JobStore, job: &Job) -> Result<(), St
     let approved: ApprovedSource =
         catalog.approve(catalog.digest(), &packet.source_id, true, false)?;
     approved.check_current()?;
+    if packet.registered {
+        sources::check_registered(directory, catalog.digest())?;
+    } else {
+        sources::check_not_revoked(directory, catalog.digest())?;
+    }
     let evidence = approved
         .file(job.file_index as usize)
         .ok_or("Selected file has no reviewed hash")?;
@@ -535,11 +600,16 @@ fn load_admission(store: &JobStore, job: &Job) -> Result<Admission, String> {
     }
     let (manifest, rest) = decode_part(&bytes)?;
     let (metainfo, source_id) = decode_part(rest)?;
+    let (registered, source_id) = match source_id.strip_prefix(&[0]) {
+        Some(id) => (true, id),
+        None => (false, source_id),
+    };
     let source_id = std::str::from_utf8(source_id).map_err(err)?.to_owned();
     Ok(Admission {
         manifest: manifest.to_vec(),
         metainfo: metainfo.to_vec(),
         source_id,
+        registered,
     })
 }
 
@@ -548,6 +618,9 @@ fn encode_admission(admission: &Admission) -> Result<Vec<u8>, String> {
     for value in [&admission.manifest, &admission.metainfo] {
         buffer.extend_from_slice(&u32::try_from(value.len()).map_err(err)?.to_be_bytes());
         buffer.extend_from_slice(value);
+    }
+    if admission.registered {
+        buffer.push(0);
     }
     buffer.extend_from_slice(admission.source_id.as_bytes());
     if buffer.len() > ADMISSION_LIMIT {
@@ -594,3 +667,7 @@ mod acceptance;
 #[cfg(test)]
 #[path = "../tests/torrent_acquisition_chain/journal_replay.rs"]
 mod journal_replay;
+
+#[cfg(test)]
+#[path = "../tests/torrent_acquisition_chain/registered_catalog.rs"]
+mod registered_catalog;
