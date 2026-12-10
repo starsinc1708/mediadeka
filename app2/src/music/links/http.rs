@@ -40,17 +40,20 @@ pub(super) fn client() -> Agent {
                 .max_redirects(0)
                 .max_redirects_will_error(false)
                 .http_status_as_error(false)
-                .middleware(|req, next: ureq::middleware::MiddlewareNext<'_>| {
-                    crate::providers::http_cooldown_for(
-                        req,
-                        next,
-                        Some(crate::telemetry::diagnostics::caller(
-                            "third_party",
-                            "ureq_metadata",
-                            "public_metadata",
-                        )),
-                    )
-                })
+                .middleware(
+                    |req: ureq::http::Request<ureq::SendBody<'_>>,
+                     next: ureq::middleware::MiddlewareNext<'_>| {
+                        crate::providers::http_cooldown_for(
+                            req,
+                            next,
+                            Some(crate::telemetry::diagnostics::caller(
+                                "third_party",
+                                "ureq_metadata",
+                                "public_metadata",
+                            )),
+                        )
+                    },
+                )
                 .build()
                 .new_agent()
         })

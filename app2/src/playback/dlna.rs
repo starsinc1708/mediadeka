@@ -360,13 +360,16 @@ fn lan_agent(timeout: Duration) -> ureq::Agent {
         .max_redirects(0)
         .http_status_as_error(false)
         .timeout_global(Some(timeout))
-        .middleware(|req, next: ureq::middleware::MiddlewareNext<'_>| {
-            crate::telemetry::diagnostics::observe(
-                req,
-                next,
-                crate::telemetry::diagnostics::caller("dlna", "ureq_lan", "renderer_request"),
-            )
-        })
+        .middleware(
+            |req: ureq::http::Request<ureq::SendBody<'_>>,
+             next: ureq::middleware::MiddlewareNext<'_>| {
+                crate::telemetry::diagnostics::observe(
+                    req,
+                    next,
+                    crate::telemetry::diagnostics::caller("dlna", "ureq_lan", "renderer_request"),
+                )
+            },
+        )
         .build()
         .into()
 }

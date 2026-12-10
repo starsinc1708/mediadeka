@@ -180,17 +180,20 @@ fn download(destination: &mut File, cancelled: &AtomicBool) -> Result<(), String
         .timeout_resolve(Some(Duration::from_secs(8)))
         .timeout_per_read(Some(Duration::from_secs(8)))
         .timeout_global(Some(Duration::from_secs(120)))
-        .middleware(|req, next: ureq::middleware::MiddlewareNext<'_>| {
-            crate::telemetry::diagnostics::observe(
-                req,
-                next,
-                crate::telemetry::diagnostics::caller(
-                    "spotify",
-                    "ureq_soloist",
-                    "installer_download",
-                ),
-            )
-        })
+        .middleware(
+            |req: ureq::http::Request<ureq::SendBody<'_>>,
+             next: ureq::middleware::MiddlewareNext<'_>| {
+                crate::telemetry::diagnostics::observe(
+                    req,
+                    next,
+                    crate::telemetry::diagnostics::caller(
+                        "spotify",
+                        "ureq_soloist",
+                        "installer_download",
+                    ),
+                )
+            },
+        )
         .build()
         .new_agent();
     for _ in 0..=5 {

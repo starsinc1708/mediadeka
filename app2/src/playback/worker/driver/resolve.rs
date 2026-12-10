@@ -519,7 +519,7 @@ fn resolve(
 
 fn strict_route(
     request: &Resolve,
-    mut decision: Decision<'_>,
+    decision: Decision<'_>,
     open_store: impl FnOnce() -> Result<Store, StoreError>,
     provider: ProviderId,
     profile: Option<&str>,
@@ -532,8 +532,11 @@ fn strict_route(
         .filter(|_| SourcePriority::supports_provider(provider))
         .and_then(|profile| active_account(&store, provider, profile))
         .ok_or_else(unavailable)?;
-    decision.priority = SourcePriority::PreferProvider(provider);
-    decision.preferred_account = Some(&account);
+    let mut decision = Decision {
+        priority: SourcePriority::PreferProvider(provider),
+        preferred_account: Some(&account),
+        ..decision
+    };
     if let Some(route) = album::compare_sources(
         &store,
         &request.entry,

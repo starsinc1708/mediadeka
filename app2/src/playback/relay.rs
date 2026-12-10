@@ -98,17 +98,20 @@ impl Relay {
             .timeout_connect(Some(Duration::from_secs(5)))
             .timeout_recv_response(Some(Duration::from_secs(20)))
             .timeout_per_read(Some(Duration::from_secs(5)))
-            .middleware(|req, next: ureq::middleware::MiddlewareNext<'_>| {
-                crate::telemetry::diagnostics::observe(
-                    req,
-                    next,
-                    crate::telemetry::diagnostics::caller(
-                        "torrserver",
-                        "ureq_relay",
-                        "playback_relay",
-                    ),
-                )
-            })
+            .middleware(
+                |req: ureq::http::Request<ureq::SendBody<'_>>,
+                 next: ureq::middleware::MiddlewareNext<'_>| {
+                    crate::telemetry::diagnostics::observe(
+                        req,
+                        next,
+                        crate::telemetry::diagnostics::caller(
+                            "torrserver",
+                            "ureq_relay",
+                            "playback_relay",
+                        ),
+                    )
+                },
+            )
             .build()
             .into()
     }

@@ -114,17 +114,20 @@ pub(super) fn fetch(
         .timeout_connect(Some(Duration::from_secs(5)))
         .timeout_recv_response(Some(Duration::from_secs(6)))
         .timeout_recv_body(Some(Duration::from_secs(30)))
-        .middleware(|req, next: ureq::middleware::MiddlewareNext<'_>| {
-            crate::providers::http_cooldown_for(
-                req,
-                next,
-                Some(crate::telemetry::diagnostics::caller(
-                    "media_source",
-                    "ureq_download",
-                    "original_download",
-                )),
-            )
-        })
+        .middleware(
+            |req: ureq::http::Request<ureq::SendBody<'_>>,
+             next: ureq::middleware::MiddlewareNext<'_>| {
+                crate::providers::http_cooldown_for(
+                    req,
+                    next,
+                    Some(crate::telemetry::diagnostics::caller(
+                        "media_source",
+                        "ureq_download",
+                        "original_download",
+                    )),
+                )
+            },
+        )
         .build()
         .into();
     let mut request = agent
