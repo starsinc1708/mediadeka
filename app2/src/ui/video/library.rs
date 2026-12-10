@@ -887,7 +887,7 @@ impl MainView {
         };
         button(
             ("video-history", index),
-            entry.title_name.clone(),
+            playback_row_label(&entry.title_name, &detail, &trailing),
             65 + index as isize,
         )
         .w_full()
@@ -919,13 +919,15 @@ impl MainView {
                         .truncate()
                         .child(entry.title_name.clone()),
                 )
-                .child(
-                    div()
-                        .text_size(px(text::CAPTION))
-                        .text_color(secondary())
-                        .truncate()
-                        .child(detail),
-                ),
+                .when(!detail.trim().is_empty(), |column| {
+                    column.child(
+                        div()
+                            .text_size(px(text::CAPTION))
+                            .text_color(secondary())
+                            .truncate()
+                            .child(detail),
+                    )
+                }),
         )
         .child(
             div()
@@ -998,11 +1000,13 @@ impl MainView {
         } else {
             remaining_label(entry.position_ms, entry.duration_ms)
         };
-        button(
-            ("video-continue", index),
-            entry.title_name.clone(),
-            60 + index as isize,
-        )
+        let label = if entry.duration_ms == 0 {
+            let progress = trf!("video.library.stopped-at", position = trailing.as_str());
+            playback_row_label(&entry.title_name, &detail, &progress)
+        } else {
+            playback_row_label(&entry.title_name, &detail, &trailing)
+        };
+        button(("video-continue", index), label, 60 + index as isize)
         .w_full()
         .flex()
         .items_center()
@@ -1032,13 +1036,15 @@ impl MainView {
                         .truncate()
                         .child(entry.title_name.clone()),
                 )
-                .child(
-                    div()
-                        .text_size(px(text::CAPTION))
-                        .text_color(secondary())
-                        .truncate()
-                        .child(detail),
-                )
+                .when(!detail.trim().is_empty(), |column| {
+                    column.child(
+                        div()
+                            .text_size(px(text::CAPTION))
+                            .text_color(secondary())
+                            .truncate()
+                            .child(detail),
+                    )
+                })
                 .when(entry.duration_ms > 0, |column| {
                     column.child(
                         div()
@@ -1491,6 +1497,15 @@ fn detail_video_row(
             )
         })
         .into_any_element()
+}
+
+fn playback_row_label(title: &str, episode: &str, progress: &str) -> String {
+    let episode = episode.trim();
+    if episode.is_empty() {
+        format!("{title} · {progress}")
+    } else {
+        format!("{title} · {episode} · {progress}")
+    }
 }
 
 fn progress_label(position_ms: u64, duration_ms: u64) -> String {
