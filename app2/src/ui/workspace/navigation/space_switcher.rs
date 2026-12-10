@@ -156,14 +156,18 @@ impl MainView {
     }
 
     pub(in crate::ui) fn open_space_switcher(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.is_settings_login() || self.disconnecting() || self.workspace.routes.video_section() {
+        if self.is_settings_login() || self.disconnecting()
+            || self.workspace.routes.video_section() || self.listening.mode().is_some()
+        {
             return;
         }
         let Some((home, _)) = self.state.home_view() else { return };
         let selected = self.sidebar_choice(cx);
         let initial = self.sidebar_spaces(home).iter().position(|row| row.0 == selected).unwrap_or(0);
+        let select = &mut self.music.library_source_select;
+        select.close(window, cx);
         let origin = window.focused(cx);
-        self.music.library_source_select.open_from(initial, origin, window, cx);
+        select.open_from(initial, origin, window, cx);
         cx.notify();
     }
 
