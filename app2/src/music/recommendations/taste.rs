@@ -127,6 +127,7 @@ pub(crate) struct SimilarArtist {
     pub artist: String,
     pub name: String,
     pub weight: f32,
+    listening_evidence: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -489,9 +490,11 @@ pub(super) fn evaluate(profile: &TasteProfile, candidate: &Candidate, key: &str)
             for relation in relations {
                 evaluation.score += relation.weight * credit_share * SIMILAR_WEIGHT;
                 evaluation.similar_artist = true;
-                evaluation
-                    .reasons
-                    .push(Reason::SimilarArtist(relation.name.clone()));
+                if relation.listening_evidence {
+                    evaluation
+                        .reasons
+                        .push(Reason::SimilarArtist(relation.name.clone()));
+                }
             }
         }
     }
@@ -544,7 +547,7 @@ fn build_similar(
     artists: &[ArtistAffinity],
 ) -> BTreeMap<String, Vec<SimilarArtist>> {
     let mut names = BTreeMap::<String, String>::new();
-    let mut links = BTreeMap::<(String, String), f32>::new();
+    let mut links = BTreeMap::<(String, String), (f32, bool)>::new();
     let sessions = events
         .iter()
         .copied()
@@ -570,6 +573,7 @@ fn build_similar(
         }
         let weight = recency(left.at, now).min(recency(right.at, now))
             / (left_credits.len() * right_credits.len()) as f32;
+        let listened = left.kind == TasteEventKind::Play && right.kind == TasteEventKind::Play;
         for (left_key, left_name) in &left_credits {
             for (right_key, right_name) in &right_credits {
                 if left_key == right_key {
@@ -582,32 +586,34 @@ fn build_similar(
                     .entry(right_key.clone())
                     .or_insert_with(|| right_name.clone());
                 let pair = ordered_pair(left_key, right_key);
-                *links.entry(pair).or_default() += weight;
+                let (total, listening_evidence) = links.entry(pair).or_default();
+                *total += weight;
+                *listening_evidence |= listened;
             }
         }
     }
 
-    let mut grouped = BTreeMap::<String, Vec<(String, f32)>>::new();
-    for ((left, right), weight) in links {
+    let mut grouped = BTreeMap::<String, Vec<(String, f32, bool)>>::new();
+    for ((left, right), (weight, listened)) in links {
         grouped
             .entry(left.clone())
             .or_default()
-            .push((right.clone(), weight));
-        grouped.entry(right).or_default().push((left, weight));
+            .push((right.clone(), weight, listened));
+        grouped.entry(right).or_default().push((left, weight, listened));
     }
-    let mut normalized = BTreeMap::<String, Vec<(String, f32)>>::new();
+    let mut normalized = BTreeMap::<String, Vec<(String, f32, bool)>>::new();
     for (source, mut targets) in grouped {
         let max = targets
             .iter()
-            .map(|(_, weight)| *weight)
+            .map(|(_, weight, _)| *weight)
             .fold(0.0, f32::max)
             .max(f32::EPSILON);
         targets.sort_by(|left, right| left.0.cmp(&right.0));
-        for (target, weight) in targets {
+        for (target, weight, listened) in targets {
             normalized
                 .entry(target)
                 .or_default()
-                .push((source.clone(), weight / max));
+                .push((source.clone(), weight / max, listened));
         }
     }
     let scores = artists
@@ -618,7 +624,7 @@ fn build_similar(
     for (target, relations) in normalized {
         let mut relations = relations
             .into_iter()
-            .filter_map(|(source, weight)| {
+            .filter_map(|(source, weight, listening_evidence)| {
                 let source_score = *scores.get(source.as_str())?;
                 if source_score <= 0.0 {
                     return None;
@@ -628,6 +634,7 @@ fn build_similar(
                     artist: source,
                     name,
                     weight: (weight * source_score).clamp(0.0, 1.0),
+                    listening_evidence,
                 })
             })
             .collect::<Vec<_>>();
