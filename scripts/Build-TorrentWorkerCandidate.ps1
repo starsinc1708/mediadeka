@@ -30,11 +30,11 @@ if ($LASTEXITCODE -ne 0 -or @($modifiedToolchain).Count -gt 0) {
 }
 $dumpbin = (Get-Command dumpbin.exe -CommandType Application).Source
 
-& cmake -S (Join-Path $root 'native/torrent-worker') -B (Join-Path $output 'build') -G 'Visual Studio 17 2022' -A x64 "-DCMAKE_TOOLCHAIN_FILE=$toolchain" '-DVCPKG_TARGET_TRIPLET=x64-windows-static' '-DVCPKG_MANIFEST_MODE=ON' '-DMEDIADEKA_TORRENT_STATIC_WINDOWS_CANDIDATE=ON'
+& cmake -S (Join-Path $root 'native/torrent-worker') -B (Join-Path $output 'build') -G 'Visual Studio 17 2022' -A x64 "-DCMAKE_TOOLCHAIN_FILE=$toolchain" '-DVCPKG_TARGET_TRIPLET=x64-windows-static' '-DVCPKG_MANIFEST_MODE=ON' '-DMEDIADEKA_TORRENT_STATIC_WINDOWS_CANDIDATE=ON' | Out-Host
 if ($LASTEXITCODE -ne 0) { throw 'Native x64 worker configuration failed.' }
-& cmake --build (Join-Path $output 'build') --config Release --parallel
+& cmake --build (Join-Path $output 'build') --config Release --parallel | Out-Host
 if ($LASTEXITCODE -ne 0) { throw 'Native x64 worker compilation failed.' }
-& cmake --install (Join-Path $output 'build') --config Release --prefix (Join-Path $output 'candidate')
+& cmake --install (Join-Path $output 'build') --config Release --prefix (Join-Path $output 'candidate') | Out-Host
 if ($LASTEXITCODE -ne 0) { throw 'Native x64 worker staging failed.' }
 
 $worker = Join-Path $output 'candidate/bin/mediadeka-torrent-worker.exe'
