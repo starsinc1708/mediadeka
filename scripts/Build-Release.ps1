@@ -2,7 +2,9 @@
 [CmdletBinding()]
 param(
     [string]$OutputDirectory = (Join-Path $PSScriptRoot '../dist'),
-    [switch]$RequireClean
+    [switch]$RequireClean,
+    [switch]$BuildTorrentWorkerCandidate,
+    [string]$TorrentWorkerDependencyToolchain
 )
 
 $ErrorActionPreference = 'Stop'
@@ -18,6 +20,16 @@ $changes = & git -C $repository status --porcelain --untracked-files=normal
 if ($LASTEXITCODE -ne 0) { throw 'Could not inspect the source tree.' }
 $dirty = @($changes).Count -gt 0
 if ($RequireClean -and $dirty) { throw 'Commit the source changes before packaging.' }
+
+if ($BuildTorrentWorkerCandidate) {
+    if (!$TorrentWorkerDependencyToolchain) { throw 'Supply -TorrentWorkerDependencyToolchain for the candidate.' }
+    $candidate = Join-Path $output ("Mediadeka-torrent-worker-windows-x64-candidate-" + $revision.Substring(0, 12))
+    & (Join-Path $PSScriptRoot 'Build-TorrentWorkerCandidate.ps1') -OutputDirectory $candidate -DependencyToolchain $TorrentWorkerDependencyToolchain
+    return
+}
+if ($TorrentWorkerDependencyToolchain) {
+    throw '-TorrentWorkerDependencyToolchain is only for the candidate build.'
+}
 
 Push-Location (Join-Path $repository 'app2')
 try {

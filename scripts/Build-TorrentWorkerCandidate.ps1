@@ -1,0 +1,61 @@
+#requires -Version 7.2
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][string]$OutputDirectory,
+    [Parameter(Mandatory)][string]$DependencyToolchain
+)
+
+$ErrorActionPreference = 'Stop'
+if (!$IsWindows -or [System.Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture -ne 'X64') {
+    throw 'Build the worker candidate on Windows x64.'
+}
+
+$root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
+$output = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
+if (Test-Path -LiteralPath $output) { throw 'Use a new candidate output directory.' }
+$toolchain = (Resolve-Path -LiteralPath $DependencyToolchain).Path
+if (!(Test-Path -LiteralPath $toolchain -PathType Leaf)) { throw 'Supply a pinned static dependency toolchain.' }
+$dumpbin = (Get-Command dumpbin.exe -CommandType Application).Source
+
+& cmake -S (Join-Path $root 'native/torrent-worker') -B (Join-Path $output 'build') -G 'Visual Studio 17 2022' -A x64 "-DCMAKE_TOOLCHAIN_FILE=$toolchain" '-DVCPKG_TARGET_TRIPLET=x64-windows-static' '-DMEDIADEKA_TORRENT_STATIC_WINDOWS_CANDIDATE=ON'
+if ($LASTEXITCODE -ne 0) { throw 'Native x64 worker configuration failed.' }
+& cmake --build (Join-Path $output 'build') --config Release --parallel
+if ($LASTEXITCODE -ne 0) { throw 'Native x64 worker compilation failed.' }
+& cmake --install (Join-Path $output 'build') --config Release --prefix (Join-Path $output 'candidate')
+if ($LASTEXITCODE -ne 0) { throw 'Native x64 worker staging failed.' }
+
+$worker = Join-Path $output 'candidate/bin/mediadeka-torrent-worker.exe'
+$headers = & $dumpbin /nologo /headers $worker
+if ($LASTEXITCODE -ne 0 -or !($headers -match '(?i)^\s*8664 machine \(x64\)\s*$')) {
+    throw 'The worker candidate is not a Windows x64 PE.'
+}
+$imports = & $dumpbin /nologo /imports $worker
+if ($LASTEXITCODE -ne 0 -or ($imports -match '(?i)delay load imports')) {
+    throw 'The worker candidate import table could not be verified or contains delay-load libraries.'
+}
+$approved = @(
+    'KERNEL32.dll', 'ADVAPI32.dll', 'BCRYPT.dll', 'CRYPT32.dll', 'IPHLPAPI.dll',
+    'NORMALIZ.dll', 'NTDLL.dll', 'OLE32.dll', 'SHELL32.dll', 'USER32.dll', 'WS2_32.dll'
+)
+$actual = @($imports | ForEach-Object {
+    if ($_ -match '(?i)^\s*([A-Za-z0-9._-]+\.dll)\s*$') { $Matches[1] }
+} | Sort-Object -Unique)
+if ($actual.Count -eq 0 -or 'KERNEL32.dll' -notin $actual -or @($actual | Where-Object { $_ -notin $approved }).Count) {
+    throw "Worker candidate imports a DLL outside the OS allowlist: $($actual -join ', ')."
+}
+
+$revision = & git -C $root rev-parse --verify HEAD
+if ($LASTEXITCODE -ne 0) { throw 'Could not identify source revision.' }
+$changes = & git -C $root status --porcelain --untracked-files=normal
+if ($LASTEXITCODE -ne 0) { throw 'Could not inspect the source tree.' }
+[ordered]@{
+    status = 'candidate-only-not-in-windows-release'
+    git_commit = $revision
+    working_tree_dirty = @($changes).Count -gt 0
+    target = 'x86_64-pc-windows-msvc'
+    libtorrent = '2.0.11'
+    worker_sha256 = (Get-FileHash -LiteralPath $worker -Algorithm SHA256).Hash.ToLowerInvariant()
+    toolchain_sha256 = (Get-FileHash -LiteralPath $toolchain -Algorithm SHA256).Hash.ToLowerInvariant()
+    imported_system_dlls = $actual
+} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $output 'candidate/build-info.json') -Encoding utf8
+Write-Output $worker
