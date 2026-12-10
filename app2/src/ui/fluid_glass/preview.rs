@@ -88,7 +88,9 @@ pub(in crate::ui) fn card(
             fixed => fixed.label().to_owned(),
         }
     };
-    let mode = if animate {
+    let mode = if !flat && reduced_motion && visual.quality != QualityChoice::Static {
+        crate::tr!("visual.preview-reduced-motion")
+    } else if animate {
         crate::tr!("visual.animated")
     } else {
         crate::tr!("visual.static")
@@ -114,6 +116,7 @@ pub(in crate::ui) fn card(
         .accessibility_id("fluid-glass-live-preview-card")
         .role(Role::Group)
         .aria_label(crate::tr!("visual.live-preview"))
+        .aria_description(format!("{label} · {mode}"))
         .relative()
         .w_full()
         .h(px(196.))
