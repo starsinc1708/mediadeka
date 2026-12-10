@@ -770,6 +770,7 @@
   "home.why-this-track": "Why this track",
   "home.why-provider": "Recommended by {provider}",
   "home.why-playlist": "From {name} · {provider}",
+  "home.why-reason-with-source": "{reason} {source}",
   "home.why-library": "From available files in your library.",
   "home.mix-empty": "No tracks are available for this mix.",
   "home.mix-error": "Couldn't build the mix.",

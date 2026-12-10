@@ -770,6 +770,7 @@
   "home.why-this-track": "Почему этот трек",
   "home.why-provider": "Из рекомендаций {provider}",
   "home.why-playlist": "Из подборки «{name}» · {provider}",
+  "home.why-reason-with-source": "{reason} {source}",
   "home.why-library": "Из доступных файлов вашей медиатеки.",
   "home.mix-empty": "Доступных треков для микса нет.",
   "home.mix-error": "Не удалось собрать микс.",

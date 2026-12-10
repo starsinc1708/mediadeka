@@ -7,7 +7,7 @@ use crate::{
         likes::LikeIdentity,
         recommendations::{Reaction, hybrid::Basis, set_reaction, taste::Reason},
     },
-    playback::QueueEntry,
+    playback::{QueueEntry, RecommendationOrigin},
     storage::Store,
     ui::{
         MainView,
@@ -86,6 +86,60 @@ pub(in crate::ui::home) fn explanation(reasons: &[Basis]) -> Option<String> {
         })
         .min_by_key(|(priority, _)| *priority)
         .map(|(_, text)| text)
+}
+
+fn recommendation_text(
+    engine: Option<String>,
+    origin: Option<&RecommendationOrigin>,
+) -> Option<String> {
+    let source = origin.map(|origin| {
+        if origin.playlist.trim().is_empty() {
+            crate::trf!(
+                "home.why-provider",
+                provider = origin.provider.display_name()
+            )
+        } else {
+            let name: String = origin.playlist.trim().chars().take(100).collect();
+            crate::trf!(
+                "home.why-playlist",
+                provider = origin.provider.display_name(),
+                name = name
+            )
+        }
+    });
+    match (engine, source) {
+        (Some(reason), Some(source)) => {
+            Some(crate::trf!("home.why-reason-with-source", reason, source))
+        }
+        (reason, source) => reason.or(source),
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn recommendation_text_preserves_independent_reason_and_source() {
+    let origin = RecommendationOrigin {
+        provider: crate::providers::ProviderId::Spotify,
+        playlist_id: "fixture".into(),
+        playlist: "Acoustic sampler".into(),
+    };
+    for locale in crate::localization::Locale::ALL {
+        crate::localization::activate(locale);
+        let reason = explanation(&[Basis::Requested]).unwrap();
+        let both = recommendation_text(Some(reason.clone()), Some(&origin)).unwrap();
+        assert!(both.contains(&reason));
+        assert!(both.contains("Spotify"));
+        assert!(both.contains("Acoustic sampler"));
+        let origin_only =
+            recommendation_text(explanation(&[Basis::NativePlaylist]), Some(&origin)).unwrap();
+        assert!(origin_only.contains("Acoustic sampler"));
+        assert!(!origin_only.contains(&reason));
+        assert_eq!(
+            recommendation_text(Some(reason.clone()), None),
+            Some(reason)
+        );
+        assert_eq!(recommendation_text(None, None), None);
+    }
 }
 
 impl MainView {
@@ -319,22 +373,7 @@ impl MainView {
                     .find(|(id, _)| Some(id) == identity.as_ref())
             })
             .and_then(|(_, reasons)| explanation(reasons));
-        engine.or_else(|| {
-            let origin = entry.recommendations.first()?;
-            Some(if origin.playlist.trim().is_empty() {
-                crate::trf!(
-                    "home.why-provider",
-                    provider = origin.provider.display_name()
-                )
-            } else {
-                let name: String = origin.playlist.trim().chars().take(100).collect();
-                crate::trf!(
-                    "home.why-playlist",
-                    provider = origin.provider.display_name(),
-                    name = name
-                )
-            })
-        })
+        recommendation_text(engine, entry.recommendations.first())
     }
 
     fn save_queue_reaction(

@@ -15,7 +15,7 @@ use crate::{
     ui::MainView,
 };
 
-use super::{Job, Start, unavailable_notice};
+use super::{Job, Start, ranked_entries, unavailable_notice};
 
 impl MainView {
     pub(in crate::ui) fn recommendation_options(
@@ -169,7 +169,7 @@ impl MainView {
         self.open_panel(PanelTab::Queue, focus_queue, window, cx);
         let player = self.player.read(cx);
         let queue = player.queue_replacement_revision();
-        let revision = player.snapshot().queue_revision;
+        let revision = player.queue_revision();
         let queued = player.entries().cloned().collect::<Vec<_>>();
         let track = matches!(seed, Seed::Track(_));
         let access = self.home.mix.access();
@@ -188,8 +188,8 @@ impl MainView {
                         }
                         None => radio::start(&store, &seed, mode, access, queued, &work)?,
                     };
-                    let entries = batch.take_initial_entries();
-                    Ok::<_, crate::storage::StoreError>((batch, entries))
+                    let picks = batch.take_initial_picks();
+                    Ok::<_, crate::storage::StoreError>((batch, picks))
                 })
                 .await;
             let _ = view.update(cx, |view, cx| {
@@ -199,23 +199,24 @@ impl MainView {
                 view.home.mix.starting = None;
                 view.home.mix.pending_radio_queue = None;
                 let player = view.player.read(cx);
+                let current_revision = player.queue_revision();
                 if player.queue_replacement_revision() != queue
-                    || (!track && player.snapshot().queue_revision != revision)
+                    || (!track && current_revision != revision)
                 {
                     view.home.mix.radio_notice = None;
                 } else {
                     match result {
                         Ok((batch, draft)) => {
-                            let entries = if track && player.snapshot().queue_revision != revision {
-                                batch.entries(&player.entries().cloned().collect::<Vec<_>>())
+                            let picks = if track && current_revision != revision {
+                                batch.picks(&player.entries().cloned().collect::<Vec<_>>())
                             } else {
                                 draft
                             };
+                            let (entries, reasons) = ranked_entries(picks);
                             if entries.is_empty() {
                                 view.home.mix.radio_notice =
                                     Some(crate::tr!("home.radio-empty").into());
                             } else {
-                                view.home.mix.radio_notice = unavailable_notice(&batch.unavailable);
                                 view.player.update(cx, |bar, cx| {
                                     bar.command(cx, |playback| {
                                         if track {
@@ -225,11 +226,20 @@ impl MainView {
                                         }
                                     });
                                 });
-                                let queue = view.player.read(cx).queue_replacement_revision();
-                                view.home
-                                    .mix
-                                    .wave
-                                    .begin(Some((Start::Radio, batch.feed)), queue);
+                                let player = view.player.read(cx);
+                                if player.queue_revision() != current_revision {
+                                    let queue = player.queue_replacement_revision();
+                                    view.home.mix.radio_notice =
+                                        unavailable_notice(&batch.unavailable);
+                                    view.home.mix.reasons =
+                                        (!reasons.is_empty()).then_some((queue, reasons));
+                                    view.home
+                                        .mix
+                                        .wave
+                                        .begin(Some((Start::Radio, batch.feed)), queue);
+                                } else {
+                                    view.home.mix.radio_notice = None;
+                                }
                             }
                         }
                         Err(error) => {
