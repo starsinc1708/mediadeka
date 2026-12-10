@@ -633,3 +633,6 @@ fn confirmed_search_hit_imports_only_the_selected_flac() {
 
 #[path = "network_acceptance.rs"]
 mod network_acceptance;
+
+#[path = "acceptance/discography.rs"]
+mod discography;

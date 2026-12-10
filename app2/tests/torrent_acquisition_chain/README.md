@@ -16,3 +16,13 @@ ffmpeg -v error -f lavfi -i "sine=frequency=440:sample_rate=44100:duration=2.8" 
 ```
 
 The acceptance test uses the committed FLACs and matching metainfo; the generator computes a fresh grant from those actual bytes. It never accepts a source path or peer address from a remote client.
+
+The synthetic discography in `acceptance/discography.rs` adds a studio release
+with two disc directories and two versions of the same track, plus a separate
+live release. It uses only these generated FLACs (the encore changes a title
+tag without re-encoding). The headless picker test never connects to either
+seed. With libmpv, the explicit legacy-transport test imports one selected
+file first, then the remaining tracks in the studio release. It asserts no
+duplicate job or library row and exact local bytes after closing the seed.
+These checks do not imply disc grouping in the GUI or bulk downloading all
+releases in a discography.
