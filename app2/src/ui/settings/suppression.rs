@@ -755,4 +755,3 @@ async fn undo_suppression(action: &Action, binding: Option<Account>) -> Result<b
         _ => Ok(false),
     }
 }
-
