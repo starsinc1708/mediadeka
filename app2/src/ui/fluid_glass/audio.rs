@@ -120,8 +120,8 @@ impl Monitor {
 
     pub(super) fn request_spectrum(&self, _: bool) {}
 
-    pub(super) fn signal(&self) -> Option<Signal> {
-        Some(Signal::default())
+    pub(super) fn changed_signal(&self, _: &mut u64) -> Option<Signal> {
+        None
     }
 
     pub(super) fn availability(&self) -> Availability {

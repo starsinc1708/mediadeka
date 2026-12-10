@@ -42,6 +42,7 @@ pub(super) struct Reactivity {
     features: AudioFeatures,
     waveform: Waveform,
     latest: Signal,
+    seen: u64,
     last_frame: Option<Instant>,
 }
 
@@ -57,6 +58,7 @@ impl Reactivity {
     pub(super) fn suspend(&mut self) {
         self.capture = Capture::Stopped;
         self.latest = Signal::default();
+        self.seen = 0;
         self.features = AudioFeatures::default();
         self.waveform = Waveform::default();
         self.last_frame = None;
@@ -76,6 +78,7 @@ impl Reactivity {
         if !playing {
             self.capture = Capture::Stopped;
             self.latest = Signal::default();
+            self.seen = 0;
             if self.features == AudioFeatures::default() && self.waveform.opacity == 0. {
                 self.last_frame = None;
                 return self.features;
@@ -92,7 +95,7 @@ impl Reactivity {
         self.latest = match &self.capture {
             Capture::Reading(monitor) => {
                 monitor.request_spectrum(trace_visible && self.mode == TraceMode::Spectrum);
-                monitor.signal().unwrap_or(self.latest)
+                monitor.changed_signal(&mut self.seen).unwrap_or(self.latest)
             }
             _ => Signal::default(),
         };
