@@ -278,14 +278,13 @@ pub(crate) fn accept(
         .collect::<Result<Vec<_>, _>>()?;
     let backend = TransferBackend::for_new_admission(registered);
     #[cfg(all(target_os = "linux", feature = "bundled-torrent-worker"))]
-    if backend == TransferBackend::BundledLoopback {
-        torrent.check_bundled_storage_budget()?;
-        if !matches!(approved.peer().ip(), std::net::IpAddr::V4(ip) if ip.is_loopback()) {
-            return Err(
-                "The bundled torrent worker requires an approved IPv4 loopback peer".into(),
-            );
-        }
-    }
+    let native_policy = if backend == TransferBackend::BundledLoopback {
+        torrent.check_bundled_policy()
+    } else {
+        Ok(())
+    };
+    #[cfg(not(all(target_os = "linux", feature = "bundled-torrent-worker")))]
+    let native_policy = Ok(());
     let infohash = decode_hash::<20>(approved.info_hash())?;
     let packet = encode_admission(&Admission {
         manifest,
@@ -314,7 +313,18 @@ pub(crate) fn accept(
         })
         .collect::<Vec<_>>();
     let store = JobStore::open(profile_dir)?;
-    let result = store.enqueue_approved(infohash, seal, &selection, &packet, &presentation)?;
+    let result = if backend == TransferBackend::BundledLoopback {
+        store.enqueue_with_native_policy(
+            infohash,
+            seal,
+            &selection,
+            &packet,
+            &presentation,
+            native_policy,
+        )?
+    } else {
+        store.enqueue_approved(infohash, seal, &selection, &packet, &presentation)?
+    };
     requeue_missing_imports(profile_dir, &store, &result)?;
     kick(profile_dir)?;
     Ok(result)
@@ -598,7 +608,7 @@ fn transfer(
                 if stopped.load(Ordering::Acquire) {
                     return Err(torrent::CANCELLED.into());
                 }
-                torrent.check_bundled_storage_budget()?;
+                torrent.check_bundled_policy()?;
                 let scratch_dir = store.prepare_worker_scratch(lease)?;
                 let result = download_selected(
                     WorkerTransfer {

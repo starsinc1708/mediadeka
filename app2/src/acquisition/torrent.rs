@@ -34,6 +34,8 @@ pub(crate) struct TorrentManifest {
     info_hash: [u8; 20],
     metainfo_sha256: String,
     total: u64,
+    #[cfg(all(target_os = "linux", feature = "bundled-torrent-worker"))]
+    native_closed: bool,
     peer: SocketAddr,
 }
 
@@ -227,12 +229,25 @@ impl TorrentManifest {
             info_hash: hash.into(),
             metainfo_sha256,
             total,
+            #[cfg(all(target_os = "linux", feature = "bundled-torrent-worker"))]
+            native_closed: raw.len() == info.encoded.len() + 8
+                && raw.starts_with(b"d4:info")
+                && raw.ends_with(b"e")
+                && info.get(b"private").and_then(|node| node.integer().ok()) == Some(1),
             peer: source.peer(),
         })
     }
 
     #[cfg(all(target_os = "linux", feature = "bundled-torrent-worker"))]
-    pub(crate) fn check_bundled_storage_budget(&self) -> Result<(), String> {
+    pub(crate) fn check_bundled_policy(&self) -> Result<(), String> {
+        if !self.native_closed {
+            return Err("The bundled torrent worker requires private v1 metainfo with only an info dictionary".into());
+        }
+        if !matches!(self.peer.ip(), std::net::IpAddr::V4(ip) if ip.is_loopback()) {
+            return Err(
+                "The bundled torrent worker requires an approved IPv4 loopback peer".into(),
+            );
+        }
         if self.total > super::jobs::BUNDLED_MAX_TORRENT_BYTES {
             return Err("The torrent exceeds the bundled worker's closed storage budget".into());
         }

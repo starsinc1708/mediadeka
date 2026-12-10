@@ -383,3 +383,56 @@ fn bundled_restart_does_not_claim_resumable_progress() {
     store.clean_worker_scratch(&lease).unwrap();
     assert!(!path.exists());
 }
+
+#[test]
+fn existing_registered_receipt_authorizes_new_tracks_without_switching_backend() {
+    fn encode(manifest: &[u8], selector: &[u8]) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        for field in [manifest, b"fixture metainfo"] {
+            bytes.extend_from_slice(&(field.len() as u32).to_be_bytes());
+            bytes.extend_from_slice(field);
+        }
+        bytes.extend_from_slice(selector);
+        bytes
+    }
+    let old = encode(b"fixture manifest", b"\0approved");
+    let new = encode(b"fixture manifest", b"\0\x01approved");
+    let manifest_changed = encode(b"other manifest", b"\0\x01approved");
+    let legacy_unregistered = encode(b"fixture manifest", b"approved");
+    let profile = tempfile::tempdir().unwrap();
+    let store = JobStore::open(profile.path()).unwrap();
+    let denial = || Err("outside the closed native policy".to_string());
+    let add = |torrent, file, packet: &[u8], strict| {
+        store.enqueue_with_native_policy(
+            torrent,
+            Sha256::digest(packet).into(),
+            &[(file, 8)],
+            packet,
+            &[],
+            strict,
+        )
+    };
+    assert_eq!(
+        add([7; 20], 0, &new, denial()).unwrap_err(),
+        "outside the closed native policy"
+    );
+    assert!(store.list().unwrap().is_empty());
+    let first = add([7; 20], 0, &old, Ok(())).unwrap()[0];
+    let running = store.claim(first).unwrap();
+    let second = add([7; 20], 1, &new, denial()).unwrap()[0];
+    let third = add([7; 20], 2, &new, Ok(())).unwrap()[0];
+    assert!(store.check_running(&running).is_ok());
+    assert!(add([7; 20], 3, &manifest_changed, Ok(())).is_err());
+    assert!(add([7; 20], 3, &manifest_changed, denial()).is_err());
+    for id in [first, second, third] {
+        assert_eq!(store.approval_packet(&store.get(id).unwrap()).unwrap(), old);
+    }
+    add([8; 20], 0, &legacy_unregistered, Ok(())).unwrap();
+    assert!(add([8; 20], 1, &new, Ok(())).is_err());
+    assert!(add([8; 20], 1, &new, denial()).is_err());
+    let fresh = add([9; 20], 0, &new, Ok(())).unwrap()[0];
+    assert_eq!(
+        store.approval_packet(&store.get(fresh).unwrap()).unwrap(),
+        new
+    );
+}

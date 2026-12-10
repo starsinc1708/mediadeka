@@ -154,3 +154,66 @@ fn invalid_piece_never_enters_stage_and_revocation_stops_before_connect() {
         std::io::ErrorKind::WouldBlock
     );
 }
+
+#[cfg(all(target_os = "linux", feature = "bundled-torrent-worker"))]
+#[test]
+fn native_intake_requires_private_info_only_ipv4_and_bounded_total() {
+    fn admitted(envelope: &[u8], peer: &str, private: bool, bytes: u64) -> TorrentManifest {
+        let piece = 4 * 1024 * 1024;
+        let pieces = vec![1; (bytes.div_ceil(piece) * 20) as usize];
+        let mut info = format!(
+            "d6:lengthi{bytes}e4:name10:audio.flac12:piece lengthi{piece}e6:pieces{}:",
+            pieces.len()
+        )
+        .into_bytes();
+        info.extend_from_slice(&pieces);
+        if private {
+            info.extend_from_slice(b"7:privatei1e");
+        }
+        info.push(b'e');
+        let raw = [envelope, info.as_slice(), b"e"].concat();
+        let data = json!({
+            "schema":1,"catalog_id":"fixture","entries":[{
+                "source_id":"audio","title":"Generated audio","artist":"Test",
+                "info_hash":format!("{:x}", Sha1::digest(&info)),
+                "metainfo_sha256":format!("{:x}", Sha256::digest(&raw)),
+                "metainfo_file":"audio.torrent","peer":peer,
+                "rights":{"holder":"Test","reference":"test:owner",
+                    "download":true,"redistribution":true,"whole_torrent":true},
+                "files":[{"index":0,"bytes":bytes,"sha256":"a".repeat(64)}]
+            }]
+        });
+        let catalog = SourceCatalog::parse(&serde_json::to_vec(&data).unwrap()).unwrap();
+        let source = catalog
+            .approve(catalog.digest(), "audio", true, false)
+            .unwrap();
+        TorrentManifest::admit(&source, &raw, None).unwrap()
+    }
+    assert!(
+        admitted(b"d4:info", "127.0.0.1:7777", true, 1)
+            .check_bundled_policy()
+            .is_ok()
+    );
+    for (envelope, peer, private, bytes) in [
+        (
+            b"d7:comment4:note4:info".as_slice(),
+            "127.0.0.1:7777",
+            true,
+            1,
+        ),
+        (b"d4:info".as_slice(), "127.0.0.1:7777", false, 1),
+        (b"d4:info".as_slice(), "[::1]:7777", true, 1),
+        (
+            b"d4:info".as_slice(),
+            "127.0.0.1:7777",
+            true,
+            512 * 1024 * 1024 + 1,
+        ),
+    ] {
+        assert!(
+            admitted(envelope, peer, private, bytes)
+                .check_bundled_policy()
+                .is_err()
+        );
+    }
+}

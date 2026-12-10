@@ -21,6 +21,25 @@ impl JobStore {
         packet: &[u8],
         presentation: &[JobPresentation],
     ) -> Result<Vec<i64>, String> {
+        self.enqueue_with_native_policy(
+            info_hash,
+            approval_sha256,
+            selection,
+            packet,
+            presentation,
+            Ok(()),
+        )
+    }
+
+    pub(crate) fn enqueue_with_native_policy(
+        &self,
+        info_hash: [u8; 20],
+        approval_sha256: [u8; 32],
+        selection: &[(u32, u64)],
+        packet: &[u8],
+        presentation: &[JobPresentation],
+        native_policy: Result<(), String>,
+    ) -> Result<Vec<i64>, String> {
         if packet.is_empty()
             || packet.len() > MAX_PACKET
             || <[u8; 32]>::from(Sha256::digest(packet)) != approval_sha256
@@ -41,6 +60,19 @@ impl JobStore {
         let tx = connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(error)?;
+        if let Err(denial) = native_policy {
+            let existing = tx
+                .query_row(
+                    "SELECT approval FROM grants WHERE torrent=?1",
+                    [info_hash],
+                    |row| row.get::<_, [u8; 32]>(0),
+                )
+                .optional()
+                .map_err(error)?;
+            if !existing.is_some_and(|approved| registered_legacy_matches(&approved, packet)) {
+                return Err(denial);
+            }
+        }
         tx.execute(
             "INSERT OR IGNORE INTO grants(torrent,approval,packet) VALUES (?1,?2,?3)",
             params![info_hash, approval_sha256, packet],
@@ -53,7 +85,7 @@ impl JobStore {
                 |r| r.get(0),
             )
             .map_err(error)?;
-        if approved != approval_sha256 {
+        if approved != approval_sha256 && !registered_legacy_matches(&approved, packet) {
             if !legacy_receipt_matches(&approved, packet) {
                 return Err("A different approval is bound to this torrent".into());
             }
@@ -204,6 +236,26 @@ fn checked_presentation<'a>(
         }
     }
     Ok(captions)
+}
+
+fn registered_legacy_matches(approved: &[u8; 32], packet: &[u8]) -> bool {
+    let Ok((_, rest)) = super::super::decode_part(packet) else {
+        return false;
+    };
+    let Ok((_, selector)) = super::super::decode_part(rest) else {
+        return false;
+    };
+    let Some(source_id) = selector.strip_prefix(&[0, 1]) else {
+        return false;
+    };
+    if !super::super::valid_receipt_source_id(source_id) {
+        return false;
+    }
+    let mut hash = Sha256::new();
+    hash.update(&packet[..packet.len() - selector.len()]);
+    hash.update([0]);
+    hash.update(source_id);
+    <[u8; 32]>::from(hash.finalize()) == *approved
 }
 
 fn legacy_receipt_matches(approved: &[u8; 32], packet: &[u8]) -> bool {
