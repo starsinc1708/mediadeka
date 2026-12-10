@@ -678,15 +678,27 @@ impl Render for VideoWindow {
             details = details.child(row);
         }
         if ready && !self.status.chapters.is_empty() {
+            use super::design_system::controls::{ControlState, control_availability};
+
             let mut row = detail_row(tr!("video.chapters"));
             for (index, chapter) in self.status.chapters.iter().enumerate() {
-                row = row.child(self.detail_button(
-                    ("video-chapter", index),
-                    chapter_label(chapter),
-                    false,
-                    70 + index as isize,
-                    cx.listener(move |view, _, _, cx| view.seek_chapter(index, cx)),
-                ));
+                let id = ("video-chapter", index);
+                let label = chapter_label(chapter);
+                let order = 70 + index as isize;
+                row = if self.status.seekable {
+                    row.child(self.detail_button(
+                        id,
+                        label,
+                        false,
+                        order,
+                        cx.listener(move |view, _, _, cx| view.seek_chapter(index, cx)),
+                    ))
+                } else {
+                    row.child(control_availability(
+                        track_button(id, label, false, order).opacity(0.5),
+                        ControlState { disabled: true, ..ControlState::default() },
+                    ))
+                };
             }
             details = details.child(row);
         }
