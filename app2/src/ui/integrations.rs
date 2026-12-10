@@ -143,7 +143,9 @@ impl Integrations {
     }
 
     pub(in crate::ui) fn preferences(&self) -> &Preferences {
-        &self.preferences
+        self.pending_preferences
+            .as_ref()
+            .unwrap_or(&self.preferences)
     }
 
     pub(in crate::ui) fn preferences_busy(&self) -> bool {
@@ -168,7 +170,7 @@ impl Integrations {
     }
 
     pub(in crate::ui) fn retry_preferences(&mut self, cx: &mut Context<Self>) {
-        if self.preferences_busy() {
+        if self.preferences_busy() || self.account_tasks.iter().any(Option::is_some) {
             return;
         }
         if let Some(preferences) = self.pending_preferences.clone() {
@@ -398,6 +400,9 @@ impl Integrations {
                             this.preferences.listenbrainz = preferences.listenbrainz;
                             this.preferences.listenbrainz_enabled =
                                 preferences.listenbrainz_enabled;
+                            if let Some(draft) = &mut this.pending_preferences {
+                                draft.restrict_listenbrainz_draft_to(&preferences);
+                            }
                         }
                     }
                     Err(error) => {
@@ -418,6 +423,17 @@ impl Integrations {
     fn apply_preferences(&mut self) {
         for row in &mut self.rows {
             let consent = self.preferences.consent(row.service);
+            if row.service == Service::ListenBrainz
+                && self.pending_preferences.as_ref().is_some_and(|draft| {
+                    let requested = draft.consent(row.service);
+                    (consent.scrobble && !requested.scrobble)
+                        || (consent.now_playing && !requested.now_playing)
+                        || (consent.publish_history && !requested.publish_history)
+                })
+            {
+                row.set_enabled(false);
+                continue;
+            }
             let enabled = (consent.sends_any()
                 || (row.supports_history() && consent.publish_history))
                 && row.status != AccountStatus::Loading;

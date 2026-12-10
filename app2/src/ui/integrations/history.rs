@@ -3,7 +3,7 @@ use crate::{
     integrations::{
         Service,
         listenbrainz::{API, Client},
-        personalization::RemoteListen,
+        personalization::{Consent, RemoteListen},
     },
     storage::Store,
 };
@@ -130,12 +130,18 @@ impl Drop for History {
 }
 
 impl Integrations {
+    fn listenbrainz_consent(&self) -> Consent {
+        self.preferences
+            .consent(Service::ListenBrainz)
+            .restricted_to(self.preferences().consent(Service::ListenBrainz))
+    }
+
     pub(in crate::ui) fn history_read_permitted(&self) -> bool {
-        self.preferences.consent(Service::ListenBrainz).remote_reads
-            && self
-                .pending_preferences
-                .as_ref()
-                .is_none_or(|preferences| preferences.consent(Service::ListenBrainz).remote_reads)
+        self.listenbrainz_consent().remote_reads
+    }
+
+    pub(in crate::ui) fn history_export_permitted(&self) -> bool {
+        self.listenbrainz_consent().publish_history
     }
 
     pub(in crate::ui) fn history_ready(&self) -> bool {
@@ -327,12 +333,7 @@ impl Integrations {
 
     pub(in crate::ui) fn export_history(&mut self, cx: &mut Context<Self>) {
         let row = &self.rows[Service::ListenBrainz as usize];
-        if !self
-            .preferences
-            .consent(Service::ListenBrainz)
-            .publish_history
-            || self.history_busy()
-        {
+        if !self.history_export_permitted() || self.history_busy() {
             return;
         }
         let Some(revision) = row.export_context() else {
@@ -360,5 +361,43 @@ impl Integrations {
             });
         }));
         cx.notify();
+    }
+}
+
+#[cfg(all(test, feature = "capture"))]
+mod tests {
+    use super::*;
+    use gpui::{AppContext, TestAppContext};
+
+    #[test]
+    fn history_actions_require_committed_and_requested_consent_after_a_failed_save() {
+        let cx = TestAppContext::single();
+        cx.update(|cx| {
+            let state = cx.new(|cx| Integrations::new(false, cx));
+            state.update(cx, |state, _| {
+                let service = Service::ListenBrainz;
+                state.preferences.consent_slot(service).publish_history = true;
+                let mut draft = state.preferences().clone();
+                draft.consent_slot(service).publish_history = false;
+                draft.consent_slot(service).remote_reads = true;
+                state.pending_preferences = Some(draft);
+                assert!(!state.history_export_permitted());
+                assert!(!state.history_read_permitted());
+                let mut next = state.preferences().clone();
+                next.discord_private = true;
+                assert!(!next.consent(service).publish_history);
+                state.preferences = next;
+                state.pending_preferences = None;
+                assert!(state.history_read_permitted());
+                assert!(!state.history_export_permitted());
+                let mut other_account = state.preferences.clone();
+                other_account.consent_slot(service).remote_reads = false;
+                state
+                    .preferences
+                    .restrict_listenbrainz_draft_to(&other_account);
+                assert!(!state.history_read_permitted());
+                assert!(state.preferences.discord_private);
+            });
+        });
     }
 }
