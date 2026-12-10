@@ -26,16 +26,11 @@ const UA: &str = concat!(
     " (+https://github.com/starsinc1708/mediadeka)"
 );
 
-pub(super) fn token() -> Option<String> {
-    std::env::var("MEDIADEKA_DISCOGS_TOKEN")
-        .ok()
-        .filter(|token| {
-            !token.is_empty()
-                && token.len() <= 256
-                && token
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
-        })
+pub(super) fn token() -> CatalogResult<Option<String>> {
+    crate::storage::Store::open_default()
+        .and_then(|store| store.discogs_credential())
+        .map(|(_, token)| token)
+        .map_err(|_| CatalogError::Unavailable)
 }
 
 pub(super) fn json(url: &Url, token: Option<&str>, stop: &AtomicBool) -> CatalogResult<Value> {

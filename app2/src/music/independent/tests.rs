@@ -97,3 +97,71 @@ fn public_free_text_does_not_export_pasted_paths_trackers_or_credentials() {
         assert!(public_query(music), "{music}");
     }
 }
+
+mod progressive;
+
+#[test]
+fn shared_group_does_not_collapse_original_and_remaster_across_catalogs() {
+    let group = "644e4490-9751-4ad0-88ce-569b836a00b5";
+    let release = |url: &str, mbid: &str, edition: &str| {
+        let mut hit = CatalogHit::new(public_link(url).unwrap(), "Test release".into());
+        hit.identities.extend([
+            (IdentityScheme::ReleaseGroupMbid, group.into()),
+            (IdentityScheme::ReleaseMbid, mbid.into()),
+        ]);
+        hit.edition = Some(edition.into());
+        hit
+    };
+    let original = release(
+        "https://music.apple.com/us/album/499",
+        "644e4490-9751-4ad0-88ce-569b836a00b6",
+        "Original",
+    );
+    let mut remaster = release(
+        "https://www.deezer.com/album/500",
+        "644e4490-9751-4ad0-88ce-569b836a00b7",
+        "Remaster",
+    );
+    remaster.sources.push(original.link.clone());
+    let found = rank::aggregate(
+        vec![(0, original), (0, remaster)],
+        &SearchQuery::parse("Test release").unwrap(),
+    );
+    assert_eq!(found.len(), 2);
+    assert!(
+        found
+            .iter()
+            .any(|a| a.edition.as_deref() == Some("Original"))
+    );
+    assert!(
+        found
+            .iter()
+            .any(|a| a.edition.as_deref() == Some("Remaster"))
+    );
+}
+
+#[test]
+#[ignore = "opt-in: two live public iTunes artist requests"]
+fn guest_live_itunes_adapter_finds_russian_and_english_artists_without_accounts() {
+    let stop = AtomicBool::new(false);
+    for (query, expected) in [("Овсянкин", "1156448700"), ("Songs: Ohia", "5307592")] {
+        assert!(public_query(query));
+        let hits = cache::search(
+            CatalogSource::ITunes,
+            ObjectKind::Artist,
+            query,
+            "US",
+            &stop,
+        )
+        .unwrap();
+        assert!(
+            hits.iter().any(|hit| {
+                hit.link.kind == ObjectKind::Artist
+                    && hit.link.id == expected
+                    && CatalogSource::from_link(&hit.link) == Some(CatalogSource::ITunes)
+            }),
+            "no known artist ID {expected} for {query}; received {} rows",
+            hits.len()
+        );
+    }
+}

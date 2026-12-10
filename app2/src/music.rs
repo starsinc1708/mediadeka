@@ -15,6 +15,7 @@ pub(crate) mod recommendations;
 pub(crate) mod recording;
 pub(crate) mod search;
 pub(crate) mod search_cache;
+pub(crate) mod search_identity;
 mod service;
 pub(crate) mod shared_reads;
 pub(crate) mod sound;

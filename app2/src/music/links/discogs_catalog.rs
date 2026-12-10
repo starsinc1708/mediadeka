@@ -64,6 +64,27 @@ impl Entity {
     }
 }
 
+pub(crate) fn verify_token(token: &str) -> CatalogResult<()> {
+    if !crate::storage::discogs::valid_token(token) {
+        return Err(CatalogError::CredentialRequired);
+    }
+    let url = Url::parse_with_params(
+        "https://api.discogs.com/database/search",
+        [
+            ("q", "Bach"),
+            ("type", "artist"),
+            ("page", "1"),
+            ("per_page", "1"),
+        ],
+    )
+    .map_err(|_| CatalogError::Unavailable)?;
+    let result = client::json(&url, Some(token), &AtomicBool::new(false))?;
+    result["results"]
+        .is_array()
+        .then_some(())
+        .ok_or(CatalogError::Unavailable)
+}
+
 pub(crate) fn search(
     kind: ObjectKind,
     query: &str,
@@ -82,7 +103,7 @@ pub(crate) fn search(
     if query.is_empty() || query.len() > 1024 || query.chars().any(char::is_control) {
         return Ok(Vec::new());
     }
-    let token = client::token().ok_or(CatalogError::CredentialRequired)?;
+    let token = client::token()?.ok_or(CatalogError::CredentialRequired)?;
     let url = Url::parse_with_params(
         "https://api.discogs.com/database/search",
         [
@@ -111,7 +132,7 @@ pub(crate) fn detail(
 ) -> CatalogResult<CatalogDetail> {
     let (entity, id) = Entity::identify(link).ok_or(CatalogError::Missing)?;
     let base = format!("{ORIGIN}/{}s/{id}", entity.name());
-    let token = client::token();
+    let token = client::token()?;
     let data = client::json(
         &Url::parse(&base).map_err(|_| CatalogError::Unavailable)?,
         token.as_deref(),

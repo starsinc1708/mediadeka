@@ -8,6 +8,7 @@ mod collection_layout;
 mod collection_listening;
 mod connection_lock;
 mod credential_cleanup;
+pub(crate) mod discogs;
 mod genius;
 mod history;
 mod home_cache;

@@ -590,6 +590,7 @@ impl MainView {
             || self.sound_settings.is_saving()
             || self.integrations.read(cx).is_saving()
             || self.genius_settings.is_saving()
+            || self.pub_catalog_settings.is_saving()
             || self.suppression.writing()
             || self.antislop.writing()
             || self.playlist_visibility.writing()

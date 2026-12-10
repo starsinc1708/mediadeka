@@ -16,7 +16,10 @@ pub(crate) struct PublicLink {
 
 impl PublicLink {
     pub(crate) fn same_address(&self, other: &Self) -> bool {
-        self.platform == other.platform && self.kind == other.kind && self.id == other.id
+        self.platform == other.platform
+            && self.kind == other.kind
+            && self.id == other.id
+            && (self.platform != "musicbrainz" || self.url == other.url)
     }
 }
 

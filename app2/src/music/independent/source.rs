@@ -76,7 +76,7 @@ impl CatalogSource {
         }
     }
 
-    pub(super) fn allowed(self) -> CatalogResult<()> {
+    pub(crate) fn allowed(self) -> CatalogResult<()> {
         if self == Self::Deezer
             && std::env::var("MEDIADEKA_DEEZER_CATALOG_APPROVED").as_deref() != Ok("1")
         {

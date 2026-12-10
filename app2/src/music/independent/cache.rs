@@ -84,6 +84,17 @@ pub(super) fn project_relations(rows: &mut [(usize, CatalogHit)], market: &str) 
     }
 }
 
+fn cached(key: &Key) -> Option<Payload> {
+    let now = Instant::now();
+    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    cache.retain(|entry| entry.expires > now);
+    let at = cache.iter().position(|entry| &entry.key == key)?;
+    let entry = cache.remove(at)?;
+    let data = entry.data.clone();
+    cache.push_back(entry);
+    Some(data)
+}
+
 fn perform(
     source: CatalogSource,
     region: &str,
@@ -95,32 +106,25 @@ fn perform(
         return Err(CatalogError::Cancelled);
     }
     source.allowed()?;
-    if source == CatalogSource::Discogs {
-        return fetch();
-    }
     let key = Key {
         source,
         market: region.to_owned(),
         op,
         generation: EPOCH.load(Ordering::Relaxed),
     };
-    {
-        let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-        cache.retain(|x| x.expires > Instant::now());
-        if let Some(i) = cache.iter().position(|x| x.key == key)
-            && let Some(entry) = cache.remove(i)
-        {
-            let data = entry.data.clone();
-            cache.push_back(entry);
-            return Ok(data);
-        }
+    let retain = matches!(source, CatalogSource::MusicBrainz | CatalogSource::ITunes);
+    if retain && let Some(data) = cached(&key) {
+        return Ok(data);
     }
-    FLIGHTS
+    let result = FLIGHTS
         .read(&key, stop, || {
+            if retain && let Some(data) = cached(&key) {
+                return Ok(Ok(data));
+            }
             let result = fetch();
             check_cancelled(stop)?;
             if let Ok(data) = &result
-                && matches!(source, CatalogSource::MusicBrainz | CatalogSource::ITunes)
+                && retain
                 && let Ok(encoded) = serde_json::to_vec(data)
                 && encoded.len() <= 256 * 1024
             {
@@ -156,7 +160,12 @@ fn perform(
             } else {
                 CatalogError::Unavailable
             }
-        })?
+        })?;
+    if key.generation != EPOCH.load(Ordering::Acquire) || stop.load(Ordering::Acquire) {
+        Err(CatalogError::Cancelled)
+    } else {
+        result
+    }
 }
 
 pub(super) fn search(
@@ -219,3 +228,7 @@ pub(super) fn detail(
         _ => Err(CatalogError::Unavailable),
     }
 }
+
+#[cfg(test)]
+#[path = "tests/cache.rs"]
+mod tests;

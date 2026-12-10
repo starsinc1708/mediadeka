@@ -1,4 +1,5 @@
 mod cache;
+mod progressive;
 mod rank;
 mod source;
 #[cfg(test)]
@@ -6,7 +7,7 @@ mod tests;
 
 use std::{
     sync::atomic::{AtomicBool, AtomicUsize, Ordering},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use super::{CatalogId, identity::IdentityScheme};
@@ -15,6 +16,8 @@ use crate::{
     storage::Store,
 };
 
+#[cfg(test)]
+use progressive::progressive_with;
 pub(crate) use source::CatalogSource;
 pub(crate) type CatalogResult<T> = Result<T, CatalogError>;
 
@@ -172,63 +175,64 @@ pub(crate) fn public_query(query: &str) -> bool {
         })
 }
 
-pub(crate) fn search(
+pub(crate) fn search_progressive(
     kind: ObjectKind,
     query: &str,
     region: &str,
     stop: &AtomicBool,
-) -> CatalogSearch {
+    mut publish: impl FnMut(CatalogSearch),
+) {
+    const SEARCH_DEADLINE: Duration = Duration::from_secs(18);
     let query = query.trim();
     if !matches!(
         kind,
         ObjectKind::Artist | ObjectKind::Album | ObjectKind::Track
-    ) || stop.load(Ordering::Relaxed)
+    ) || stop.load(Ordering::Acquire)
         || !public_query(query)
     {
-        return CatalogSearch::default();
+        return;
     }
     let Some(terms) = SearchQuery::parse(query) else {
-        return CatalogSearch::default();
+        return;
     };
-    let Some(_slot) = SearchSlot::acquire() else {
-        return CatalogSearch {
-            hits: Vec::new(),
-            failures: CatalogSource::ALL
-                .into_iter()
-                .map(|source| (source, CatalogError::Temporary(Duration::from_secs(1))))
-                .collect(),
-        };
+    let deadline = Instant::now() + SEARCH_DEADLINE;
+    let slot = loop {
+        if stop.load(Ordering::Acquire) {
+            return;
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            publish(CatalogSearch {
+                hits: Vec::new(),
+                failures: CatalogSource::ALL
+                    .into_iter()
+                    .map(|source| (source, CatalogError::Temporary(Duration::from_secs(1))))
+                    .collect(),
+            });
+            return;
+        }
+        if let Some(slot) = SearchSlot::acquire() {
+            break slot;
+        }
+        std::thread::sleep(remaining.min(progressive::CANCEL_POLL));
     };
     let market = region_key(region);
-    let mut result = CatalogSearch::default();
-    let mut rows = std::thread::scope(|scope| {
-        let market = &market;
-        let tasks: Vec<_> = CatalogSource::ALL
-            .into_iter()
-            .map(|source| {
-                (
-                    source,
-                    scope.spawn(move || cache::search(source, kind, query, market, stop)),
-                )
-            })
-            .collect();
-        let mut rows = Vec::new();
-        for (source, handle) in tasks {
-            match handle.join().unwrap_or(Err(CatalogError::Unavailable)) {
-                Ok(found) => rows.extend(found.into_iter().enumerate()),
-                Err(CatalogError::Cancelled) => (),
-                Err(error) => result.failures.push((source, error)),
-            }
-        }
-        rows
-    });
-    if stop.load(Ordering::Relaxed) {
-        return CatalogSearch::default();
-    }
-    cache::project_relations(&mut rows, &market);
-    attach_canonical(rows.iter_mut().map(|(_, hit)| hit), &market);
-    result.hits = rank::aggregate(rows, &terms);
-    result
+    let network_market = market.clone();
+    let query = query.to_owned();
+    progressive::progressive_with(
+        &terms,
+        stop,
+        deadline.saturating_duration_since(Instant::now()),
+        move |source, cancelled| {
+            let _slot = &slot;
+            cache::search(source, kind, &query, &network_market, cancelled)
+        },
+        |rows| {
+            cache::project_relations(rows, &market);
+            attach_canonical(rows.iter_mut().map(|(_, hit)| hit), &market);
+        },
+        publish,
+    );
 }
 
 pub(crate) fn detail(

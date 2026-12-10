@@ -702,11 +702,13 @@ impl MainView {
             self.load_sound_download_settings(cx);
             super::settings::refresh_offline_storage(cx);
             self.load_genius_settings(cx);
+            self.load_public_catalog_settings(cx);
             self.load_antislop_settings(cx);
         } else {
             self.settings_connections_jump = false;
             self.close_suppression_settings();
             self.close_antislop_settings();
+            self.clear_public_catalog_input(cx);
             self.clear_integration_secrets(cx);
         }
         if page == Page::Video {

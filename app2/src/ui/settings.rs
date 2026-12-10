@@ -13,6 +13,7 @@ mod lyrics_typography;
 mod network_diagnostics;
 mod offline_storage;
 mod presentation;
+mod public_catalog;
 #[cfg(feature = "capture")]
 mod shader_debug;
 mod sound;
@@ -44,6 +45,7 @@ pub(super) use genius::GeniusSettings;
 pub(super) use integrations::IntegrationControls;
 pub(super) use language::{LanguageSettings, install_language};
 pub(super) use offline_storage::refresh as refresh_offline_storage;
+pub(super) use public_catalog::PublicCatalogSettings;
 #[cfg(feature = "capture")]
 pub(super) use shader_debug::ShaderDebug;
 pub(super) use sound::SoundSettings;
@@ -174,7 +176,8 @@ impl MainView {
                 .child(
                     self.settings_section(0, section_size, compact, &anchors[0], cx)
                         .child(self.connection_services(home, interactive, compact, cx))
-                        .child(self.genius_settings(interactive, cx)),
+                        .child(self.genius_settings(interactive, cx))
+                        .child(self.public_catalog_settings(interactive, cx)),
                 )
                 .child(
                     self.settings_section(1, section_size, compact, &anchors[1], cx)

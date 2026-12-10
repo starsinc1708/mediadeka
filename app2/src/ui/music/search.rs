@@ -10,13 +10,17 @@ use gpui::{
 use guise::{Button, IconName, Variant};
 
 use crate::{
-    model::reference::{yandex_track_id, yandex_valid_track_id},
+    model::{
+        PublicLink,
+        reference::{yandex_track_id, yandex_valid_track_id},
+    },
     music::{
         ObjectKind, ObjectRef, PublicInput, ScopedPage, SearchInput,
         independent::{CatalogHit, CatalogSearch},
         library::{Entry, EntryAction, EntryKey, Scope, SearchSources, search_saved_in},
         resolve_public_input,
         search_cache::{Dispatch, SearchBatch, search_catalogs_in},
+        search_identity::PublicEvidence,
     },
     playback::can_resolve,
     providers::{HomeItem, ProviderError, ProviderId},
@@ -50,7 +54,7 @@ pub(super) struct Search {
     return_focus: Option<SearchResultKey>,
     active_sources: SearchSources,
     kind: ObjectKind,
-    independent: Vec<(CatalogHit, FocusHandle)>,
+    independent: Vec<PublicRow>,
     source_status: Vec<String>,
     independent_scope: bool,
     candidates: Vec<ResultRow>,
@@ -60,6 +64,27 @@ pub(super) struct Search {
     errors: Vec<String>,
     submitted: bool,
     next_tab: isize,
+}
+
+struct PublicRow {
+    hit: CatalogHit,
+    evidence: PublicEvidence,
+    focus: FocusHandle,
+    native: Option<SearchResultKey>,
+}
+
+fn has_link(hit: &CatalogHit, link: &PublicLink) -> bool {
+    std::iter::once(&hit.link)
+        .chain(&hit.sources)
+        .any(|l| l.same_address(link))
+}
+
+impl PublicRow {
+    fn overlaps(&self, hit: &CatalogHit) -> bool {
+        std::iter::once(&hit.link)
+            .chain(&hit.sources)
+            .any(|l| has_link(&self.hit, l))
+    }
 }
 
 struct UnresolvedLink {
@@ -104,7 +129,7 @@ impl Search {
     pub(super) fn expire_public_hits(&mut self) {
         let before = self.independent.len();
         self.independent
-            .retain(|(hit, _)| !super::public_catalog::limited_hit(hit));
+            .retain(|row| !super::public_catalog::limited_hit(&row.hit));
         if self.independent.len() != before {
             self.source_status
                 .push(crate::tr!("independent.expired").into());
@@ -186,6 +211,79 @@ impl Search {
         }
     }
 
+    fn public_focus(&self, link: &PublicLink) -> Option<FocusHandle> {
+        let row = self.independent.iter().find(|r| has_link(&r.hit, link))?;
+        match &row.native {
+            Some(SearchResultKey::Saved(key)) => self
+                .saved
+                .iter()
+                .find(|s| &s.entry.key == key)
+                .map(|s| s.focus.clone()),
+            Some(SearchResultKey::Catalog(object, profile)) => self
+                .candidates
+                .iter()
+                .find(|s| &s.candidate.page.reference == object && &s.candidate.profile == profile)
+                .map(|s| s.focus.clone()),
+            _ => Some(row.focus.clone()),
+        }
+    }
+
+    fn project_public(&mut self, focused: Option<&FocusHandle>) {
+        let assignments: Vec<_> = self
+            .independent
+            .iter()
+            .map(|public| {
+                self.saved
+                    .iter()
+                    .find(|s| public.evidence.matches_entry(&s.entry))
+                    .map(|s| SearchResultKey::Saved(s.entry.key.clone()))
+                    .or_else(|| {
+                        self.candidates
+                            .iter()
+                            .find(|s| public.evidence.matches_page(&s.candidate))
+                            .map(|s| {
+                                SearchResultKey::Catalog(
+                                    s.candidate.page.reference.clone(),
+                                    s.candidate.profile.clone(),
+                                )
+                            })
+                    })
+            })
+            .collect();
+        for (index, row) in self.independent.iter_mut().enumerate() {
+            row.native = assignments[index]
+                .as_ref()
+                .filter(|key| {
+                    !assignments
+                        .iter()
+                        .enumerate()
+                        .any(|(i, other)| i != index && other.as_ref() == Some(*key))
+                })
+                .cloned();
+            let native_focus = match &row.native {
+                Some(SearchResultKey::Saved(key)) => self
+                    .saved
+                    .iter_mut()
+                    .find(|r| &r.entry.key == key)
+                    .map(|r| &mut r.focus),
+                Some(SearchResultKey::Catalog(object, profile)) => self
+                    .candidates
+                    .iter_mut()
+                    .find(|r| {
+                        &r.candidate.page.reference == object && &r.candidate.profile == profile
+                    })
+                    .map(|r| &mut r.focus),
+                _ => None,
+            };
+            if let Some(native) = native_focus
+                && (focused == Some(&row.focus)
+                    || (focused != Some(native) && row.focus.tab_index < native.tab_index))
+            {
+                std::mem::swap(&mut row.focus, native);
+            }
+        }
+    }
+
     fn row_focus(&mut self, cx: &App) -> FocusHandle {
         let focus = cx.focus_handle().tab_index(self.next_tab).tab_stop(true);
         self.next_tab = self.next_tab.saturating_add(1);
@@ -227,7 +325,7 @@ fn public_text_query(kind: ObjectKind, text: &str) -> bool {
 enum ResultUpdate {
     Saved(Vec<Arc<Entry>>),
     SavedComplete(Vec<EntryKey>),
-    Independent(CatalogSearch),
+    Independent(CatalogSearch, Vec<PublicEvidence>),
     Catalog(SearchBatch),
     Candidates(Vec<ScopedPage>),
     Error(String),
@@ -341,33 +439,34 @@ impl MainView {
     }
 
     pub(in crate::ui) fn take_catalog_search_focus(&mut self, allow: bool) -> Option<FocusHandle> {
-        if self.music_page() != Page::Search || self.music.request.is_some() {
+        if self.music_page() != Page::Search {
             return None;
         }
         let search = &mut self.music.search;
-        let wanted = search.return_focus.take()?;
+        let wanted = search.return_focus.as_ref()?;
         if !allow {
+            search.return_focus = None;
             return None;
         }
-        match wanted {
-            SearchResultKey::Public(link) => search
-                .independent
-                .iter()
-                .find(|(hit, _)| hit.link.same_address(&link))
-                .map(|(_, focus)| focus.clone()),
+        let handle = match wanted {
+            SearchResultKey::Public(link) => search.public_focus(link),
             SearchResultKey::Saved(key) => search
                 .saved
                 .iter()
-                .find(|row| row.entry.key == key)
+                .find(|row| &row.entry.key == key)
                 .map(|row| row.focus.clone()),
             SearchResultKey::Catalog(object, profile) => search
                 .candidates
                 .iter()
                 .find(|row| {
-                    row.candidate.page.reference == object && row.candidate.profile == profile
+                    &row.candidate.page.reference == object && &row.candidate.profile == profile
                 })
                 .map(|row| row.focus.clone()),
+        };
+        if handle.is_some() || self.music.request.is_none() {
+            search.return_focus = None;
         }
+        handle
     }
 
     pub(in crate::ui) fn retarget_catalog_search(
@@ -607,9 +706,18 @@ impl MainView {
             cx,
             move |cancelled, tx| match input {
                 SearchInput::Text { kind, query } => {
+                    let local_saved = RefCell::new(Vec::new());
                     let keys = RefCell::new(Vec::new());
                     match search_saved_in(kind, &query, &sources, cancelled, |entries| {
                         if !entries.is_empty() {
+                            if independent {
+                                local_saved.borrow_mut().extend(
+                                    entries
+                                        .iter()
+                                        .filter(|entry| entry.key.0 == Scope::Local)
+                                        .cloned(),
+                                );
+                            }
                             keys.borrow_mut()
                                 .extend(entries.iter().map(|entry| entry.key.clone()));
                             let _ = tx.try_send(ResultUpdate::Saved(entries));
@@ -622,18 +730,29 @@ impl MainView {
                             let _ = tx.try_send(ResultUpdate::Error(error.to_string()));
                         }
                     }
+                    let local_saved = local_saved.into_inner();
                     std::thread::scope(|scope| {
                         if independent && !cancelled.load(Ordering::Relaxed) {
                             scope.spawn(|| {
-                                let found = crate::music::independent::search(
+                                let region = crate::model::region();
+                                crate::music::independent::search_progressive(
                                     kind,
                                     &query,
-                                    &crate::model::region(),
+                                    &region,
                                     cancelled,
+                                    |found| {
+                                        if !cancelled.load(Ordering::Relaxed) {
+                                            let evidence = PublicEvidence::for_hits(
+                                                &found.hits,
+                                                &region,
+                                                &local_saved,
+                                            );
+                                            let _ = tx.try_send(ResultUpdate::Independent(
+                                                found, evidence,
+                                            ));
+                                        }
+                                    },
                                 );
-                                if !cancelled.load(Ordering::Relaxed) {
-                                    let _ = tx.try_send(ResultUpdate::Independent(found));
-                                }
                             });
                         }
                         if !has_accounts || cancelled.load(Ordering::Relaxed) {
@@ -672,14 +791,18 @@ impl MainView {
                 }),
             },
             |view, update, cx| {
-                let limited = if let ResultUpdate::Independent(found) = &update {
+                let limited = if let ResultUpdate::Independent(found, _) = &update {
                     Some(found.hits.iter().any(super::public_catalog::limited_hit))
                 } else {
                     None
                 };
+                let entity = cx.entity_id();
+                let focused = cx
+                    .with_window(entity, |window, cx| window.focused(cx))
+                    .flatten();
                 let search = &mut view.music.search;
                 match update {
-                    ResultUpdate::Independent(result) => {
+                    ResultUpdate::Independent(result, evidence) => {
                         search.source_status = result
                             .failures
                             .into_iter()
@@ -692,13 +815,27 @@ impl MainView {
                             })
                             .collect();
                         let mut old = std::mem::take(&mut search.independent);
-                        for hit in result.hits {
-                            let focus = old
-                                .iter()
-                                .position(|(existing, _)| existing.link.same_address(&hit.link))
-                                .map(|i| old.swap_remove(i).1)
+                        for (hit, evidence) in result.hits.into_iter().zip(evidence) {
+                            let existing = focused
+                                .as_ref()
+                                .and_then(|focused| {
+                                    old.iter()
+                                        .position(|row| &row.focus == focused && row.overlaps(&hit))
+                                })
+                                .or_else(|| {
+                                    old.iter()
+                                        .position(|row| row.hit.link.same_address(&hit.link))
+                                })
+                                .or_else(|| old.iter().position(|row| row.overlaps(&hit)));
+                            let focus = existing
+                                .map(|i| old.swap_remove(i).focus)
                                 .unwrap_or_else(|| search.row_focus(cx));
-                            search.independent.push((hit, focus));
+                            search.independent.push(PublicRow {
+                                hit,
+                                evidence,
+                                focus,
+                                native: None,
+                            });
                         }
                     }
                     ResultUpdate::Saved(entries) => search.append_saved(entries, cx),
@@ -711,6 +848,7 @@ impl MainView {
                     ResultUpdate::Direct(object, url) => search.direct = Some((object, url)),
                     ResultUpdate::Unresolved(link) => search.unresolved = Some(link),
                 }
+                search.project_public(focused.as_ref());
                 if let Some(limited) = limited {
                     view.arm_public_expiry(limited, cx);
                 }
@@ -790,6 +928,32 @@ impl MainView {
             .state
             .home_view()
             .is_none_or(|(home, _)| home.accounts.is_empty());
+        let fresh = self.fresh_public_display();
+        let visible_public = |r: &&PublicRow| fresh || !super::public_catalog::limited_hit(&r.hit);
+        let public_only: Vec<_> = search
+            .independent
+            .iter()
+            .filter(visible_public)
+            .filter(|r| r.native.is_none())
+            .collect();
+        let with_origins = |row: gpui::AnyElement, key: SearchResultKey, order| {
+            if let Some(public) = search
+                .independent
+                .iter()
+                .filter(visible_public)
+                .find(|p| p.native.as_ref() == Some(&key))
+            {
+                div()
+                    .flex()
+                    .flex_col()
+                    .min_w_0()
+                    .child(row)
+                    .child(self.public_origins(&public.hit, order, cx))
+                    .into_any_element()
+            } else {
+                row
+            }
+        };
         let has_results = !search.saved.is_empty()
             || !search.candidates.is_empty()
             || !search.independent.is_empty();
@@ -1051,7 +1215,7 @@ impl MainView {
                     &entry.action,
                     cx,
                 );
-                if current || action.is_some() {
+                let surface = if current || action.is_some() {
                     let result = div()
                         .flex()
                         .items_center()
@@ -1060,7 +1224,8 @@ impl MainView {
                     row_style.surface(result, current).into_any_element()
                 } else {
                     result.into_any_element()
-                }
+                };
+                with_origins(surface, SearchResultKey::Saved(entry.key.clone()), index)
             }))
             .children(search.candidates.iter().enumerate().map(|(index, entry)| {
                 let candidate = &entry.candidate;
@@ -1153,31 +1318,31 @@ impl MainView {
                             }
                         }
                     }));
-                row_style.surface(result, current.is_some())
+                with_origins(
+                    row_style
+                        .surface(result, current.is_some())
+                        .into_any_element(),
+                    SearchResultKey::Catalog(
+                        candidate.page.reference.clone(),
+                        candidate.profile.clone(),
+                    ),
+                    order,
+                )
             }))
-            .when(!search.independent.is_empty(), |page| {
+            .when(!public_only.is_empty(), |page| {
                 page.child(status(
                     "public-catalog-label",
                     crate::tr!("independent.title"),
                 ))
             })
-            .children(
-                search
-                    .independent
-                    .iter()
-                    .filter(|(hit, _)| {
-                        self.fresh_public_display() || !super::public_catalog::limited_hit(hit)
-                    })
-                    .enumerate()
-                    .map(|(index, (hit, focus))| {
-                        self.public_catalog_row(
-                            hit,
-                            Some(focus),
-                            search.saved.len() + search.candidates.len() + index,
-                            cx,
-                        )
-                    }),
-            )
+            .children(public_only.iter().enumerate().map(|(index, row)| {
+                self.public_catalog_row(
+                    &row.hit,
+                    Some(&row.focus),
+                    search.saved.len() + search.candidates.len() + index,
+                    cx,
+                )
+            }))
             .when(!search.source_status.is_empty(), |page| {
                 page.child(status(
                     "public-catalog-status",
@@ -1381,6 +1546,55 @@ mod tests {
 #[cfg(test)]
 mod independent_query_tests {
     use super::{ObjectKind, public_text_query};
+
+    #[test]
+    fn guest_all_music_routes_public_text_but_local_only_does_not() {
+        use super::{MainView, PageState, Route, Scope, SearchLocation, SearchSources};
+        use crate::{
+            appearance::Appearance,
+            state::{ActiveSession, HomeContent, HomeView, Intent, Screen},
+        };
+        use gpui::TestAppContext;
+
+        let mut cx = TestAppContext::single();
+        let window = cx.add_window(|window, cx| {
+            crate::ui::theme::install(cx);
+            MainView::new(window, cx, false, Some(true), Appearance::default())
+        });
+        window
+            .update(&mut cx, |view, _, cx| {
+                let startup = view.state.begin(Intent::Startup);
+                assert!(view.state.finish(
+                    &startup,
+                    Screen::Home(HomeView {
+                        session: ActiveSession::Guest,
+                        content: HomeContent::Loading,
+                        accounts: Vec::new(),
+                        switch_issue: None,
+                    })
+                ));
+                assert!(view.catalog_search_session().is_none());
+                assert!(view.independent_search_scope(cx));
+                assert!(!view.has_search_sources(&view.catalog_search_origin(cx)));
+
+                view.workspace.routes.push(Route::Search {
+                    kind: ObjectKind::Artist,
+                    query: "Овсянкин".into(),
+                });
+                let scopes = SearchSources::Only(vec![Scope::Local]);
+                for all_music in [true, false] {
+                    view.workspace
+                        .routes
+                        .remember(PageState::Search(SearchLocation {
+                            independent_scope: all_music,
+                            sources: Some(scopes.clone()),
+                            ..Default::default()
+                        }));
+                    assert_eq!(view.independent_search_scope(cx), all_music);
+                }
+            })
+            .unwrap();
+    }
 
     #[test]
     fn only_music_text_is_forwarded_to_public_catalogs() {

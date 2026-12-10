@@ -1,6 +1,6 @@
 pub(super) mod artist_sections;
 mod collapse;
-mod hero;
+pub(super) mod hero;
 pub(in crate::ui) mod hero_motion;
 mod identity_facts;
 mod local_track;
@@ -546,7 +546,12 @@ impl MainView {
             .flex_col()
             .gap(px(15.));
         if let Route::PublicMusic { link } = self.workspace.routes.current() {
-            return content.child(self.public_music_card(link, compact || short, cx));
+            return content.child(self.public_music_card(
+                link,
+                compact || short,
+                content_width,
+                cx,
+            ));
         }
         let in_release = self.has_selected_release();
         if let Route::LocalTrack(target) = self.workspace.routes.current()

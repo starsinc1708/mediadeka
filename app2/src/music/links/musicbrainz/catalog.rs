@@ -12,7 +12,6 @@ use crate::{
     },
 };
 
-mod covers;
 mod discogs;
 mod rows;
 
@@ -218,7 +217,10 @@ pub(crate) fn detail(
         item.tracklist = related.iter().map(|track| track.title.clone()).collect();
     }
     if entity == Entity::Group {
-        item.artwork = covers::group_thumbnail(&link.id, stop)?;
+        item.artwork = Some(format!(
+            "https://coverartarchive.org/release-group/{}/front-250",
+            link.id
+        ));
     }
     if stop.load(Ordering::Relaxed) {
         return Err(CatalogError::Cancelled);

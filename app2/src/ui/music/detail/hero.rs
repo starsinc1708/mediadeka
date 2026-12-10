@@ -12,14 +12,14 @@ fn reveal(body: Div, motion: Option<HeroMotion>) -> Div {
     body.when_some(motion, |body, motion| body.opacity(motion.opacity()))
 }
 
-pub(super) struct Hero {
+pub(in crate::ui::music) struct Hero {
     compact: bool,
     artist: bool,
     size: HeroSize,
     stage: bool,
 }
 
-pub(super) struct HeroArtwork<'a> {
+pub(in crate::ui::music) struct HeroArtwork<'a> {
     pub image: Option<&'a str>,
     pub banner: Option<&'a str>,
     pub fallback: Seed,
@@ -27,7 +27,7 @@ pub(super) struct HeroArtwork<'a> {
 }
 
 impl Hero {
-    pub(super) fn new(kind: ObjectKind, content_width: f32, compact: bool) -> Self {
+    pub(in crate::ui::music) fn new(kind: ObjectKind, content_width: f32, compact: bool) -> Self {
         let stage = matches!(
             kind,
             ObjectKind::Album | ObjectKind::Artist | ObjectKind::Playlist | ObjectKind::Collection
@@ -55,7 +55,11 @@ impl Hero {
         self.stage
     }
 
-    pub(super) fn title(&self, title: Stateful<Div>, full_title: &str) -> Stateful<Div> {
+    pub(in crate::ui::music) fn title(
+        &self,
+        title: Stateful<Div>,
+        full_title: &str,
+    ) -> Stateful<Div> {
         detail_style::title(
             title,
             detail_style::title_size(self.size.title, full_title),
@@ -64,7 +68,7 @@ impl Hero {
         .when(self.artist, |title| title.font_weight(FontWeight::BOLD))
     }
 
-    pub(super) fn body(&self) -> Div {
+    pub(in crate::ui::music) fn body(&self) -> Div {
         div()
             .flex_1()
             .min_w_0()
@@ -77,7 +81,7 @@ impl Hero {
             })
     }
 
-    pub(super) fn frame(
+    pub(in crate::ui::music) fn frame(
         &self,
         art: HeroArtwork<'_>,
         body: Div,

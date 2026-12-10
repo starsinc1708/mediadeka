@@ -69,12 +69,17 @@ pub(super) fn json(agent: &Agent, url: &str, cancelled: &AtomicBool) -> Result<V
     })
 }
 
+pub(super) enum MusicBrainzDocument {
+    Json(Value),
+    AccessDenied,
+}
+
 pub(super) fn musicbrainz_json(
     agent: &Agent,
     url: &Url,
     user_agent: &str,
     cancelled: &AtomicBool,
-) -> Result<Value> {
+) -> Result<MusicBrainzDocument> {
     if url.scheme() != "https"
         || url.host_str() != Some("musicbrainz.org")
         || url.port().is_some()
@@ -83,27 +88,31 @@ pub(super) fn musicbrainz_json(
     {
         return Err(LookupError::Unsupported);
     }
-    with_public_budget(cancelled, || {
-        let response = get_as(
-            agent,
-            url.as_str(),
-            "application/json",
-            user_agent,
-            cancelled,
-        )?;
-        let mut response = match response.status().as_u16() {
-            200 => response,
-            404 => return Err(LookupError::Missing),
-            408 | 425 | 429 | 500..=599 => checked(response)?,
-            _ => return Err(LookupError::Unsupported),
-        };
-        let value = serde_json::from_reader(BufReader::new(body(&mut response)))
-            .map_err(|_| LookupError::Temporary(RETRY_DELAY))?;
-        if cancelled.load(Ordering::Relaxed) {
-            return Err(LookupError::Cancelled);
-        }
-        Ok(value)
-    })
+    let response = get_as(
+        agent,
+        url.as_str(),
+        "application/json",
+        user_agent,
+        cancelled,
+    )?;
+    let document = musicbrainz_document(response)?;
+    if cancelled.load(Ordering::Relaxed) {
+        return Err(LookupError::Cancelled);
+    }
+    Ok(document)
+}
+
+fn musicbrainz_document(response: Response<Body>) -> Result<MusicBrainzDocument> {
+    let mut response = match response.status().as_u16() {
+        200 => response,
+        403 => return Ok(MusicBrainzDocument::AccessDenied),
+        404 => return Err(LookupError::Missing),
+        408 | 425 | 429 | 500..=599 => checked(response)?,
+        _ => return Err(LookupError::Unsupported),
+    };
+    serde_json::from_reader(BufReader::new(body(&mut response)))
+        .map(MusicBrainzDocument::Json)
+        .map_err(|_| LookupError::Temporary(RETRY_DELAY))
 }
 
 pub(super) fn html<T>(
@@ -141,7 +150,10 @@ pub(super) fn html<T>(
     Err(LookupError::Missing)
 }
 
-fn with_public_budget<T>(cancelled: &AtomicBool, work: impl FnOnce() -> Result<T>) -> Result<T> {
+pub(super) fn with_public_budget<T>(
+    cancelled: &AtomicBool,
+    work: impl FnOnce() -> Result<T>,
+) -> Result<T> {
     crate::providers::with_service_budget(
         crate::providers::Service::PublicLinks,
         Some(cancelled),
@@ -232,6 +244,28 @@ fn checked(response: Response<Body>) -> Result<Response<Body>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn musicbrainz_distinguishes_denial_missing_and_throttling() {
+        let reply = |status: u16| {
+            Response::builder()
+                .status(status)
+                .header("Retry-After", "90")
+                .body(Body::builder().data(Vec::new()))
+                .unwrap()
+        };
+        assert!(matches!(
+            musicbrainz_document(reply(403)),
+            Ok(MusicBrainzDocument::AccessDenied)
+        ));
+        assert!(matches!(
+            musicbrainz_document(reply(404)),
+            Err(LookupError::Missing)
+        ));
+        assert!(
+            matches!(musicbrainz_document(reply(503)), Err(LookupError::Temporary(d)) if d == Duration::from_secs(90))
+        );
+    }
 
     #[test]
     fn catalog_redirects_must_keep_the_same_recording_and_storefront() {

@@ -12,6 +12,7 @@ use crate::{
 
 use super::{Result, Store, StoreError, music::catalog_generation};
 
+mod search;
 #[cfg(test)]
 mod tests;
 
