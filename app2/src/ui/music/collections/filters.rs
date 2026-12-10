@@ -1,5 +1,5 @@
 use gpui::{
-    AnyElement, App, Context, Div, ElementId, FontWeight, IntoElement, Role, SharedString,
+    AnyElement, App, Context, Div, FontWeight, IntoElement, Role, SharedString,
     Stateful, Toggled, Window, div, prelude::*, px,
 };
 use guise::{Icon, IconName, Variant};
@@ -10,10 +10,10 @@ use crate::{
         MainView,
         components::{
             Activate, button,
-            glass_control::{Material, Tone},
+            glass_control::Material,
             overlay::{SelectChoice, SelectLabel},
         },
-        design_system::controls::{ControlState, ControlVariant},
+        design_system::controls::{ControlDensity, ControlState, ControlVariant},
         fluid_glass::tokens::{size, space, text},
         theme::secondary,
         workspace::{LibraryLocation, SpaceKey, SpaceView},
@@ -39,6 +39,17 @@ pub(super) const SORT_OPTIONS: [(LibrarySort, &str, &str); 3] = [
         "library.artist-column",
     ),
 ];
+
+struct FilterTrigger {
+    id: &'static str,
+    order: isize,
+    label: SharedString,
+    caption: SharedString,
+    icon: IconName,
+    compact: bool,
+    expanded: bool,
+    active: bool,
+}
 
 impl MainView {
     pub(in crate::ui) fn dismiss_library_filters(
@@ -91,58 +102,131 @@ impl MainView {
         expanded: bool,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
-        let controls = self.glass_controls(cx);
-        let icon_only = compact;
         let location = &self.music.collections.location;
         let count = applied_filters(location).iter().flatten().count()
-            + usize::from(!location.query.is_empty());
-        let label = if count > 0 {
-            crate::trf!("library.filters-count", count)
+            + usize::from(!location.query.trim().is_empty());
+        let label: SharedString = if count > 0 {
+            crate::trf!("library.filters-count", count).into()
         } else {
             crate::tr!("library.filters").into()
         };
-        let trigger = button("library-filters", label.clone(), LIBRARY_FILTER_ORDER)
-            .track_focus(&self.music.library_filters_focus)
-            .h(px(size::SM))
-            .flex_none()
-            .px(px(space::SM))
-            .gap(px(space::SM))
-            .rounded(px(6.))
-            .text_size(px(text::METADATA))
-            .child(
-                Icon::new(if icon_only && count > 0 {
-                    IconName::ListFilter
-                } else {
-                    IconName::SlidersHorizontal
-                })
-                .pixel_size(px(16.)),
-            )
-            .when(icon_only, |trigger| {
-                trigger
-                    .w(px(size::SM))
-                    .justify_center()
-                    .px_0()
-                    .tooltip(guise::tooltip(label.clone()))
-            })
-            .when(!icon_only, |trigger| {
-                trigger.child(label).child(
-                    Icon::new(if expanded {
-                        IconName::ChevronUp
-                    } else {
-                        IconName::ChevronDown
-                    })
-                    .pixel_size(px(12.)),
-                )
-            });
-        ControlVariant::SelectTrigger.paint(
-            trigger,
-            controls,
-            ControlState {
-                active: count > 0 || expanded,
+        self.filter_trigger(
+            FilterTrigger {
+                id: "library-filters",
+                order: LIBRARY_FILTER_ORDER,
+                label: label.clone(),
+                caption: label,
+                icon: if compact && count > 0 { IconName::ListFilter } else { IconName::SlidersHorizontal },
+                compact,
                 expanded,
-                ..Default::default()
+                active: count > 0,
+            },
+            cx,
+        )
+    }
+
+    pub(super) fn library_track_order_trigger(
+        &self,
+        compact: bool,
+        expanded: bool,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let sort = self.music.collections.location.sort;
+        self.filter_trigger(
+            FilterTrigger {
+                id: "tracks-sort-trigger",
+                order: 41,
+                label: crate::trf!("library.sort-and-format-current", label = sort.label()).into(),
+                caption: sort.label().into(),
+                icon: IconName::ListFilter,
+                compact,
+                expanded,
+                active: sort != LibrarySort::default(),
+            },
+            cx,
+        )
+    }
+
+    fn filter_trigger(&self, view: FilterTrigger, cx: &Context<Self>) -> Stateful<Div> {
+        let density = ControlDensity::Standard;
+        let variant = ControlVariant::SelectTrigger;
+        let trigger = button(view.id, view.label.clone(), view.order)
+            .track_focus(&self.music.library_filters_focus.clone().tab_index(view.order))
+            .aria_expanded(view.expanded)
+            .h(px(density.height()))
+            .flex_none()
+            .gap(px(space::SM))
+            .text_size(px(text::METADATA))
+            .tooltip(guise::tooltip(view.label))
+            .child(Icon::new(view.icon).pixel_size(px(space::LG)));
+        let trigger = if view.compact {
+            trigger.w(px(density.height())).justify_center()
+        } else {
+            variant
+                .with_density(trigger, density)
+                .child(view.caption)
+                .child(
+                    Icon::new(if view.expanded { IconName::ChevronUp } else { IconName::ChevronDown })
+                        .pixel_size(px(space::MD)),
+                )
+        };
+        variant.paint(
+            trigger,
+            self.glass_controls(cx),
+            ControlState {
+                active: view.active,
+                expanded: view.expanded,
+                ..ControlState::default()
             },
         )
+    }
+
+    pub(super) fn library_download_filter(
+        &self,
+        compact: bool,
+        order: isize,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let active = self.music.collections.location.downloaded;
+        let label = crate::tr!("library.downloads-only");
+        let variant = if compact { ControlVariant::GhostIcon } else { ControlVariant::TextAction };
+        let trigger = button("library-downloaded", label, order)
+            .flex_none()
+            .role(Role::CheckBox)
+            .aria_toggled(Toggled::from(active))
+            .tooltip(guise::tooltip(label))
+            .gap(px(space::XS))
+            .text_size(px(text::CAPTION))
+            .child(Icon::new(if active { IconName::Check } else { IconName::Download }).pixel_size(px(space::LG)));
+        let trigger = if compact {
+            trigger.size(px(size::XS)).justify_center()
+        } else {
+            variant.with_density(trigger, ControlDensity::Compact).child(label)
+        };
+        variant
+            .paint(
+                trigger,
+                self.glass_controls(cx),
+                ControlState { active, ..ControlState::default() },
+            )
+            .on_activate(cx.listener(|view, _, _, cx| {
+                view.change_library_filters(|location| location.downloaded = !location.downloaded, cx);
+            }))
+    }
+
+    pub(super) fn clear_library_narrowing(&mut self, reset_sort: bool, cx: &mut Context<Self>) {
+        self.change_library_filters(
+            |location| {
+                if reset_sort {
+                    reset_local_filters(location);
+                } else {
+                    location.query.clear();
+                    location.downloaded = false;
+                }
+            },
+            cx,
+        );
+        self.music.filter.update(cx, |field, cx| field.set_text("", cx));
     }
 
     pub(super) fn library_applied_filters(&self) -> Option<String> {
@@ -184,20 +268,8 @@ impl MainView {
                 )
             })
             .child(
-                filter_row(crate::tr!("library.layout-list"))
-                    .child(filter_choice(
-                        "library-downloaded",
-                        crate::tr!("library.downloads-only"),
-                        43,
-                        library.location.downloaded,
-                        controls,
-                        cx.listener(|view, _, _, cx| {
-                            view.change_library_filters(
-                                |location| location.downloaded = !location.downloaded,
-                                cx,
-                            );
-                        }),
-                    ))
+                filter_row(crate::tr!("library.filters"))
+                    .child(self.library_download_filter(false, 43, cx))
                     .when(
                         !library.location.query.is_empty()
                             || self.library_applied_filters().is_some(),
@@ -209,10 +281,7 @@ impl MainView {
                                 Variant::Subtle,
                                 controls,
                                 cx.listener(|view, _, window, cx| {
-                                    view.change_library_filters(reset_local_filters, cx);
-                                    view.music
-                                        .filter
-                                        .update(cx, |field, cx| field.set_text("", cx));
+                                    view.clear_library_narrowing(true, cx);
                                     window.focus(&view.music.library_filters_focus, cx);
                                 }),
                             ))
@@ -333,39 +402,6 @@ impl MainView {
             cx,
         )
     }
-}
-
-fn filter_choice(
-    id: impl Into<ElementId>,
-    label: impl Into<SharedString>,
-    order: isize,
-    selected: bool,
-    controls: Material,
-    change: impl Fn(&(), &mut Window, &mut App) + 'static,
-) -> AnyElement {
-    let label = label.into();
-    let button = button(id, label.clone(), order)
-        .role(Role::CheckBox)
-        .aria_toggled(Toggled::from(selected))
-        .h(px(24.))
-        .px(px(10.))
-        .gap(px(6.))
-        .rounded(px(6.))
-        .text_size(px(11.))
-        .font_weight(FontWeight::MEDIUM);
-    controls
-        .paint(
-            button,
-            if selected {
-                Tone::Selected
-            } else {
-                Tone::Quiet
-            },
-        )
-        .children(selected.then_some("✓"))
-        .child(label)
-        .on_activate(change)
-        .into_any_element()
 }
 
 fn filter_action(

@@ -43,14 +43,14 @@ pub(super) fn track_action_width(width: f32) -> f32 {
 
 const SORTS: [(LibrarySort, &str, &str); 4] = [
     (
-        LibrarySort::Title,
-        "track-sort-title",
-        "library.title-column",
-    ),
-    (
         LibrarySort::Recent,
         "track-sort-recent",
         "library.sort-date",
+    ),
+    (
+        LibrarySort::Title,
+        "track-sort-title",
+        "library.sort-alphabetical",
     ),
     (
         LibrarySort::Artist,
@@ -353,11 +353,11 @@ impl MainView {
             .w_full()
             .min_w_0()
             .items_center()
-            .gap(px(6.))
-            .child(track_search)
+            .gap(px(tokens::space::SM))
             .children(self.library_jump_control(29, cx))
+            .child(track_search)
             .child(self.track_source_filters(cx))
-            .child(self.track_download_filter(cx))
+            .child(self.library_download_filter(true, 40, cx))
             .child(div().flex_none().child(self.track_sort_menu(width, window, cx)))
     }
 
@@ -416,7 +416,7 @@ impl MainView {
                         ControlVariant::GhostIcon
                             .paint(
                                 button(format!("liked-source-{key}"), label, 32 + index as isize)
-                                    .size(px(26.))
+                                    .size(px(tokens::size::XS))
                                     .flex_none()
                                     .justify_center()
                                     .rounded(px(5.))
@@ -450,32 +450,6 @@ impl MainView {
                             }))
                     }),
             )
-    }
-
-    fn track_download_filter(&self, cx: &Context<Self>) -> gpui::Stateful<Div> {
-        let active = self.music.collections.location.downloaded;
-        let label = crate::tr!("library.downloads-only");
-        ControlVariant::GhostIcon
-            .paint(
-                button("library-downloaded", label, 40)
-                    .size(px(26.))
-                    .justify_center()
-                    .role(Role::CheckBox)
-                    .aria_toggled(gpui::Toggled::from(active))
-                    .tooltip(guise::tooltip(label))
-                    .child(Icon::new(IconName::Download).pixel_size(px(15.))),
-                self.glass_controls(cx),
-                ControlState {
-                    active,
-                    ..ControlState::default()
-                },
-            )
-            .on_activate(cx.listener(|view, _, _, cx| {
-                view.change_library_filters(
-                    |location| location.downloaded = !location.downloaded,
-                    cx,
-                );
-            }))
     }
 
     #[cfg(feature = "capture")]
@@ -648,20 +622,8 @@ impl MainView {
         let compact = self.tracks_compact();
         let opened = menu.cursor.is_some();
         let material = self.glass_controls(cx);
-        let full = width >= 850.;
-        let label = crate::trf!("library.sort-and-format-current", label = current.label());
-        let trigger = overlay::dropdown_trigger(
-            button("tracks-sort-trigger", label.clone(), 41)
-                .track_focus(&self.music.library_filters_focus.clone().tab_index(41))
-                .when(!opened, |button| button.tooltip(guise::tooltip(label)))
-                .child(Icon::new(IconName::ListFilter).pixel_size(px(15.)))
-                .when(full, |button| button.child(current.label())),
-            "tracks-sort-trigger",
-            opened,
-            material,
-            cx,
-        )
-        .on_toggle(
+        let trigger = self.library_track_order_trigger(width < 850., opened, cx)
+            .on_toggle(
             opened,
             cx.listener(|view, _, window, cx| {
                 if !view.dismiss_collection_menu(window, cx) {

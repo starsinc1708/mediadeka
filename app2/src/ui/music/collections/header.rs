@@ -168,8 +168,10 @@ impl MainView {
                                 .role(Role::TabList)
                                 .aria_label(crate::tr!("library.sections"))
                                 .flex()
-                                .flex_wrap()
-                                .gap(px(4.))
+                                .flex_1()
+                                .min_w_0()
+                                .overflow_x_scroll()
+                                .gap(px(space::XS))
                                 .border_b_1()
                                 .border_color(surface_border())
                                 .children(LibraryTab::ALL.into_iter().enumerate().map(
@@ -181,6 +183,7 @@ impl MainView {
                                             20 + index as isize,
                                             controls,
                                         )
+                                        .flex_none()
                                         .track_focus(self.library_tab_focus(page))
                                         .on_activate(
                                             cx.listener(move |view, _, window, cx| {
@@ -391,14 +394,7 @@ impl MainView {
                     controls,
                 )
                 .on_click(cx.listener(|view, _, _, cx| {
-                    view.change_library_filters(
-                        |location| {
-                            location.query.clear();
-                            location.downloaded = false;
-                        },
-                        cx,
-                    );
-                    view.music.filter.update(cx, |field, cx| field.set_text("", cx));
+                    view.clear_library_narrowing(false, cx);
                 }));
             return div()
                 .when(!self.reduced_motion && !cx.reduce_motion(), |state| {
@@ -412,7 +408,9 @@ impl MainView {
                         IconName::Search,
                         cx,
                     )
-                    .child(reset),
+                    .when(self.is_tracks_table() || !library.filters_open, |state| {
+                        state.child(reset)
+                    }),
                 );
         }
         let local = matches!(
