@@ -36,7 +36,7 @@ const MAX_SCOPES: usize = 64;
 const MAX_BYTES: usize = 8 * 1024 * 1024;
 
 type Pages = Arc<[ScopedPage]>;
-static PENDING: SharedReads<Key, Pages> = SharedReads::new();
+static PENDING: SharedReads<(Key, u64), Pages> = SharedReads::new();
 static FAILURES: NegativeCache<Key> = NegativeCache::new();
 static EPOCH: AtomicU64 = AtomicU64::new(0);
 static CACHE: Mutex<Cache> = Mutex::new(Cache {
@@ -45,17 +45,17 @@ static CACHE: Mutex<Cache> = Mutex::new(Cache {
 });
 
 pub(crate) fn clear() {
+    let mut cache = lock_cache();
     EPOCH.fetch_add(1, Ordering::Relaxed);
+    cache.entries.clear();
+    cache.bytes = 0;
     FAILURES.clear_all();
-    *lock_cache() = Cache {
-        entries: VecDeque::new(),
-        bytes: 0,
-    };
 }
 
 pub(crate) fn invalidate_account(provider: ProviderId, profile_id: &str) {
+    let mut cache = lock_cache();
     EPOCH.fetch_add(1, Ordering::Relaxed);
-    lock_cache().retain_account(provider, profile_id);
+    cache.retain_account(provider, profile_id);
     FAILURES.retain(|key| {
         !(key.scope.account.provider == provider && key.scope.account.profile.id == profile_id)
     });
@@ -198,7 +198,10 @@ impl<'a> Search<'a> {
         emit: impl Fn(Pages, bool),
     ) -> Result<(), ProviderError> {
         check_cancelled(cancelled)?;
-        let cached = lock_cache().read(&self.key, Instant::now());
+        let (epoch, cached) = {
+            let mut cache = lock_cache();
+            (EPOCH.load(Ordering::Relaxed), cache.read(&self.key, Instant::now()))
+        };
         let mut had_cached = false;
         if let Some((pages, fresh)) = cached {
             if fresh || ready_at.is_some() {
@@ -215,8 +218,8 @@ impl<'a> Search<'a> {
         if let Some(ready_at) = ready_at {
             wait(ready_at, cancelled)?;
         }
-        let epoch = EPOCH.load(Ordering::Relaxed);
-        let result = PENDING.read(&self.key, cancelled, || {
+        let flight = (self.key.clone(), epoch);
+        let result = PENDING.read(&flight, cancelled, || {
             // Another window may have filled the cache while this query waited.
             if let Some((pages, true)) = lock_cache().read(&self.key, Instant::now()) {
                 return Ok(pages);
@@ -237,23 +240,31 @@ impl<'a> Search<'a> {
                     cancelled,
                 )
             })?;
+            check_cancelled(cancelled)?;
             self.ensure_current()?;
             let pages: Pages = pages
                 .into_iter()
                 .map(|page| scoped(page, Some(account)))
                 .collect();
             let bytes = batch_bytes(&self.key, &pages);
+            let mut cache = lock_cache();
+            check_cancelled(cancelled)?;
             if EPOCH.load(Ordering::Relaxed) == epoch {
-                lock_cache().insert(self.key.clone(), pages.clone(), bytes, Instant::now());
+                cache.insert(self.key.clone(), pages.clone(), bytes, Instant::now());
             }
             Ok(pages)
         });
-        match &result {
-            Ok(_) => FAILURES.clear(&self.key),
-            Err(error) if error.kind != ErrorKind::Cancelled => {
-                FAILURES.remember(self.key.clone(), error);
+        {
+            let _cache = lock_cache();
+            if EPOCH.load(Ordering::Relaxed) == epoch && check_cancelled(cancelled).is_ok() {
+                match &result {
+                    Ok(_) => FAILURES.clear(&self.key),
+                    Err(error) if error.kind != ErrorKind::Cancelled => {
+                        FAILURES.remember(self.key.clone(), error);
+                    }
+                    Err(_) => {}
+                }
             }
-            Err(_) => {}
         }
         let pages = result?;
         self.ensure_current()?;
