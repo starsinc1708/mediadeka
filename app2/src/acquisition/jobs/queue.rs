@@ -54,7 +54,24 @@ impl JobStore {
             )
             .map_err(error)?;
         if approved != approval_sha256 {
-            return Err("A different approval is bound to this torrent".into());
+            if !legacy_receipt_matches(&approved, packet) {
+                return Err("A different approval is bound to this torrent".into());
+            }
+            let active: bool = tx
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM jobs WHERE torrent=?1 AND state IN ('downloading','verifying','published'))",
+                    [info_hash],
+                    |row| row.get(0),
+                )
+                .map_err(error)?;
+            if active {
+                return Err("Wait for the current acquisition before replacing its receipt".into());
+            }
+            tx.execute(
+                "UPDATE grants SET approval=?1,packet=?2 WHERE torrent=?3 AND approval=?4",
+                params![approval_sha256, packet, info_hash, approved],
+            )
+            .map_err(error)?;
         }
         let within_budget: bool = tx
             .query_row(
@@ -186,4 +203,23 @@ fn checked_presentation<'a>(
         }
     }
     Ok(captions)
+}
+
+fn legacy_receipt_matches(approved: &[u8; 32], packet: &[u8]) -> bool {
+    let Ok((_, rest)) = super::super::decode_part(packet) else {
+        return false;
+    };
+    let Ok((_, source)) = super::super::decode_part(rest) else {
+        return false;
+    };
+    let Some(source_id) = source.strip_prefix(&[0]) else {
+        return false;
+    };
+    if source_id.is_empty() || source_id.contains(&0) {
+        return false;
+    }
+    let mut hash = Sha256::new();
+    hash.update(&packet[..packet.len() - source.len()]);
+    hash.update(source_id);
+    <[u8; 32]>::from(hash.finalize()) == *approved
 }

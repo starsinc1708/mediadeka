@@ -441,7 +441,9 @@ fn drain(directory: &Path) {
         {
             worker.active = Some((job.id, Arc::clone(&stopped)));
         }
-        let result = transfer(directory, &store, job, &mut lease, &stopped);
+        let result = store
+            .get(job.id)
+            .and_then(|current| transfer(directory, &store, &current, &mut lease, &stopped));
         if result.is_err() {
             let _ = store.fail(&lease);
         }
