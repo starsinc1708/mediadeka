@@ -155,9 +155,19 @@ pub(crate) fn load(
     cancelled: &AtomicBool,
 ) -> Result<Option<DailyMix>, StoreError> {
     let path = store.directory().join("daily-mixes").join(key.slot());
-    let Some(mut mix) = read(&path, key).filter(|mix| mix.day <= day) else {
+    let Some(mix) = read(&path, key).filter(|mix| mix.day <= day) else {
         return Ok(None);
     };
+    available_mix(store, key, day, mix, cancelled)
+}
+
+fn available_mix(
+    store: &Store,
+    key: Key,
+    day: i64,
+    mut mix: DailyMix,
+    cancelled: &AtomicBool,
+) -> Result<Option<DailyMix>, StoreError> {
     mix.tracks = available_tracks(store, key.category, day, mix.tracks, cancelled)?;
     Ok((!mix.tracks.is_empty()).then_some(mix))
 }
@@ -256,6 +266,7 @@ pub(crate) fn generate(
     key: Key,
     day: i64,
     requested_at: u64,
+    refresh: bool,
     cancelled: &AtomicBool,
 ) -> Result<Option<DailyMix>, StoreError> {
     let tracks = match key.category {
@@ -308,10 +319,14 @@ pub(crate) fn generate(
     if cancelled.load(Ordering::Acquire) || key.category.today() != day {
         return Ok(None);
     }
-    if read(&path, key)
-        .is_some_and(|previous| (previous.day, previous.generated_at) >= (day, requested_at))
-    {
-        return load(store, key, day, cancelled);
+    if let Some(previous) = read(&path, key).filter(|previous| previous.day == day) {
+        let superseded = previous.generated_at >= requested_at;
+        if !refresh || superseded {
+            let available = available_mix(store, key, day, previous, cancelled)?;
+            if available.is_some() || superseded {
+                return Ok(available);
+            }
+        }
     }
     let bytes = serde_json::to_vec(&mix)?;
     if bytes.len() > SLOT_BYTES {
@@ -639,3 +654,6 @@ fn read(path: &Path, key: Key) -> Option<DailyMix> {
             .all(|track| track.entry.library_file().is_some()))
     .then_some(mix)
 }
+
+#[cfg(test)]
+mod tests;

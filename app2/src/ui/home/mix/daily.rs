@@ -284,6 +284,11 @@ impl MainView {
                         if !running.load(Ordering::Acquire)
                             && view.daily_mix_key(category) == Some(key)
                         {
+                            if category.today() != day {
+                                view.home.mix.daily.categories[category.index()].request = None;
+                                view.sync_home_daily_mix(cx);
+                                return;
+                            }
                             view.accept_daily_mix(key, mix, cx);
                             if ready {
                                 view.finish_daily_mix(key, day, None, cx);
@@ -301,7 +306,14 @@ impl MainView {
             let work = running.clone();
             let generated = crate::runtime::disk()
                 .spawn(move || {
-                    daily::generate(&Store::open_default()?, key, day, requested_at, &work)
+                    daily::generate(
+                        &Store::open_default()?,
+                        key,
+                        day,
+                        requested_at,
+                        force,
+                        &work,
+                    )
                 })
                 .await;
             let _ = view.update(cx, |view, cx| {
