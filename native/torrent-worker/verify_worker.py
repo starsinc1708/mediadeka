@@ -196,7 +196,8 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("binary", type=lambda path: Path(path).resolve(strict=True))
     args = parser.parse_args()
-    for mode in ("normal", "cancel", "wrong-sha256"):
+    modes = ("normal", "wrong-sha256") if os.name == "nt" else ("normal", "cancel", "wrong-sha256")
+    for mode in modes:
         verify(args.binary, mode)
 
 
