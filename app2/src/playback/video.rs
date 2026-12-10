@@ -1,7 +1,10 @@
 use std::{
     ffi::CStr,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     thread,
     time::{Duration, Instant, UNIX_EPOCH},
 };
@@ -290,8 +293,20 @@ pub(crate) enum Command {
 
 pub(crate) struct Session {
     commands: Sender<Command>,
+    cancelled: Arc<AtomicBool>,
     snapshot: Arc<Mutex<Snapshot>>,
     finished: Receiver<()>,
+}
+
+struct WorkerControl {
+    commands: Receiver<Command>,
+    cancelled: Arc<AtomicBool>,
+}
+
+impl WorkerControl {
+    fn stopped(&self) -> bool {
+        self.cancelled.load(Ordering::Acquire) || self.commands.is_closed()
+    }
 }
 
 impl Session {
@@ -336,6 +351,11 @@ impl Session {
         frame: impl FnMut(Frame) + Send + 'static,
     ) -> std::io::Result<Self> {
         let (commands, receiver) = async_channel::bounded(16);
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let control = WorkerControl {
+            commands: receiver,
+            cancelled: Arc::clone(&cancelled),
+        };
         let (worker_finished, finished) = async_channel::bounded(1);
         let snapshot = Arc::new(Mutex::new(Snapshot::default()));
         let worker_snapshot = Arc::clone(&snapshot);
@@ -348,7 +368,7 @@ impl Session {
                     source,
                     settings,
                     open_store,
-                    &receiver,
+                    &control,
                     |state| {
                         *worker_snapshot
                             .lock()
@@ -357,15 +377,19 @@ impl Session {
                     frame,
                 ) {
                     Ok(checkpoint) => Status::Stopped(checkpoint.map(Box::new)),
+                    Err(_) if control.stopped() && playback.snapshot.status == Status::Loading => {
+                        Status::Stopped(None)
+                    }
                     Err(error) => Status::Error(error),
                 };
-                receiver.close();
+                control.commands.close();
                 *worker_snapshot
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner) = playback.snapshot;
             })?;
         Ok(Self {
             commands,
+            cancelled,
             snapshot,
             finished,
         })
@@ -379,16 +403,24 @@ impl Session {
     }
 
     pub(crate) fn send(&self, command: Command) -> bool {
-        self.commands.try_send(command).is_ok()
+        match command {
+            Command::Close => self.stop(),
+            command => self.commands.try_send(command).is_ok(),
+        }
+    }
+
+    fn stop(&self) -> bool {
+        self.cancelled.store(true, Ordering::Release);
+        self.commands.close()
     }
 
     pub(crate) fn shutdown(self) -> Receiver<()> {
-        self.commands.close();
+        self.stop();
         self.finished
     }
 
     pub(crate) fn checkpoint_on_quit(&self) -> Option<Checkpoint> {
-        self.commands.close();
+        self.stop();
         let snapshot = self.snapshot();
         match snapshot.status {
             Status::Ready => snapshot.checkpoint,
@@ -455,11 +487,14 @@ impl Playback {
         source: VideoSource,
         settings: PlaybackSettings,
         open_store: impl FnOnce() -> Result<Store, StoreError>,
-        receiver: &Receiver<Command>,
+        control: &WorkerControl,
         mut publish: impl FnMut(&Snapshot),
         mut frame: impl FnMut(Frame),
     ) -> Result<Option<Checkpoint>, PlaybackError> {
         let store = open_store().map_err(|error| error.to_string())?;
+        if control.stopped() {
+            return Ok(None);
+        }
         let mut server_resume = None;
         let (input, key, network, _relay) = match source {
             VideoSource::File(path) => {
@@ -492,15 +527,20 @@ impl Playback {
                     &credentials,
                     &account.profile.id,
                     &item,
-                    &std::sync::atomic::AtomicBool::new(false),
+                    &control.cancelled,
                 )
                 .map_err(|e| e.message)?;
-                if receiver.is_closed()
-                    || !store
-                        .account_binding_is_current(&account)
-                        .map_err(|e| e.to_string())?
+                if control.stopped() {
+                    return Ok(None);
+                }
+                if !store
+                    .account_binding_is_current(&account)
+                    .map_err(|e| e.to_string())?
                 {
                     return Err(PlaybackError::OpenRelay);
+                }
+                if control.stopped() {
+                    return Ok(None);
                 }
                 let key = stream.key;
                 let title =
@@ -511,6 +551,9 @@ impl Playback {
                     } else {
                         None
                     };
+                if control.stopped() {
+                    return Ok(None);
+                }
                 if let Some((title, request)) = title.zip(stream.poster.take()) {
                     let profile_store = store.clone();
                     let binding = account.clone();
@@ -520,6 +563,9 @@ impl Playback {
                             let _ = profile_store.load_jellyfin_poster(&binding, &title, request);
                         },
                     );
+                }
+                if control.stopped() {
+                    return Ok(None);
                 }
                 let relay = Relay::jellyfin(stream, account, store.clone())
                     .map_err(|_| PlaybackError::OpenRelay)?;
@@ -561,6 +607,9 @@ impl Playback {
             _ => None,
         };
         self.snapshot.next = self.next.as_ref().map(next_info);
+        if control.stopped() {
+            return Ok(None);
+        }
         let mpv = if network {
             Mpv::open_torrserver_video()?
         } else {
@@ -568,6 +617,9 @@ impl Playback {
         };
         let mut video = SoftwareVideo::new(&mpv)?;
         apply_audio(&mpv, &self.settings);
+        if control.stopped() {
+            return Ok(None);
+        }
         load(&mpv, &input, self.snapshot.position_ms)?;
         let open_timeout = if network {
             STREAM_OPEN_TIMEOUT
@@ -592,11 +644,11 @@ impl Playback {
                 }
             }
             self.update_checkpoint();
-            if receiver.is_closed() {
+            if control.stopped() {
                 return Ok(self.snapshot.checkpoint.clone());
             }
-            match receiver.try_recv() {
-                Ok(Command::Close) | Err(TryRecvError::Closed) => {
+            match control.commands.try_recv() {
+                Err(TryRecvError::Closed) => {
                     return Ok(self.snapshot.checkpoint.clone());
                 }
                 Ok(command) if self.snapshot.status == Status::Ready => {
