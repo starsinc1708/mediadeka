@@ -16,18 +16,46 @@ use super::{
     request_with_agent, runs, signed_out, text, valid_browse_token,
 };
 
-pub(crate) fn playlist(
-    credentials: Option<&Credentials>,
-    id: &str,
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PageCompletion {
+    AllowRepeatedCursor,
+    CompleteCollection,
+}
+
+pub(super) fn read_liked_collection(
+    credentials: &Credentials,
     cancelled: &AtomicBool,
-) -> Result<Playlist, ProviderError> {
-    playlist_with_progress(credentials, id, cancelled, &mut |_| Ok(()))
+) -> Result<Vec<PlaylistTrack>, ProviderError> {
+    load_playlist(
+        Some(credentials),
+        "LM",
+        cancelled,
+        PageCompletion::CompleteCollection,
+        &mut |_| Ok(()),
+    )
+    .map(|playlist| playlist.tracks)
 }
 
 pub(crate) fn playlist_with_progress(
     credentials: Option<&Credentials>,
     id: &str,
     cancelled: &AtomicBool,
+    progress: &mut PlaylistProgress<'_>,
+) -> Result<Playlist, ProviderError> {
+    load_playlist(
+        credentials,
+        id,
+        cancelled,
+        PageCompletion::AllowRepeatedCursor,
+        progress,
+    )
+}
+
+fn load_playlist(
+    credentials: Option<&Credentials>,
+    id: &str,
+    cancelled: &AtomicBool,
+    completion: PageCompletion,
     progress: &mut PlaylistProgress<'_>,
 ) -> Result<Playlist, ProviderError> {
     let auth = credentials.map(Auth::from_credentials);
@@ -66,6 +94,7 @@ pub(crate) fn playlist_with_progress(
     playlist.tracks = load_track_pages(
         data,
         cancelled,
+        completion,
         |token| {
             let next = request_with_agent(
                 &agent,
@@ -134,12 +163,19 @@ pub(super) fn load_tracks(
     cancelled: &AtomicBool,
     next_page: impl FnMut(&str) -> Result<Value, ProviderError>,
 ) -> Result<Vec<PlaylistTrack>, ProviderError> {
-    load_track_pages(data, cancelled, next_page, |_, _| Ok(()))
+    load_track_pages(
+        data,
+        cancelled,
+        PageCompletion::AllowRepeatedCursor,
+        next_page,
+        |_, _| Ok(()),
+    )
 }
 
 fn load_track_pages(
     mut data: Value,
     cancelled: &AtomicBool,
+    completion: PageCompletion,
     mut next_page: impl FnMut(&str) -> Result<Value, ProviderError>,
     mut progress: impl FnMut(&[PlaylistTrack], usize) -> Result<(), ProviderError>,
 ) -> Result<Vec<PlaylistTrack>, ProviderError> {
@@ -155,7 +191,10 @@ fn load_track_pages(
             ));
         }
         check_cancelled(cancelled)?;
-        let (shelves, entries) = entries(&data);
+        let (shelves, entries, stable_page) = entries(&data);
+        if completion == PageCompletion::CompleteCollection && !stable_page {
+            return Err(invalid_response(PROVIDER));
+        }
         let offset = tracks.len();
         tracks.extend(
             entries
@@ -164,21 +203,34 @@ fn load_track_pages(
                 .enumerate()
                 .map(|(index, row)| track(row, offset + index)),
         );
-        let next = shelves
-            .into_iter()
-            .find_map(|shelf| {
-                shelf["continuations"]
-                    .as_array()?
-                    .iter()
-                    .find_map(|entry| entry["nextContinuationData"]["continuation"].as_str())
-            })
-            .or_else(|| {
-                entries.iter().find_map(|entry| {
-                    entry["continuationItemRenderer"]["continuationEndpoint"]["continuationCommand"]
-                        ["token"]
-                        .as_str()
-                })
+        let shelf_tokens = shelves
+            .iter()
+            .filter_map(|shelf| shelf.get("continuations"))
+            .flat_map(|tokens| tokens.as_array().into_iter().flatten())
+            .map(|entry| entry["nextContinuationData"]["continuation"].as_str());
+        let item_tokens = entries
+            .iter()
+            .filter_map(|entry| entry.get("continuationItemRenderer"))
+            .map(|renderer| {
+                renderer["continuationEndpoint"]["continuationCommand"]["token"].as_str()
             });
+        let mut tokens = shelf_tokens.chain(item_tokens);
+        let next = if completion == PageCompletion::CompleteCollection {
+            if shelves.iter().any(|shelf| {
+                shelf
+                    .get("continuations")
+                    .is_some_and(|tokens| !tokens.is_array())
+            }) {
+                return Err(invalid_response(PROVIDER));
+            }
+            match tokens.next() {
+                None => None,
+                Some(Some(first)) if tokens.all(|token| token == Some(first)) => Some(first),
+                _ => return Err(invalid_response(PROVIDER)),
+            }
+        } else {
+            tokens.find_map(|token| token)
+        };
         let Some(next) = next else {
             break;
         };
@@ -187,6 +239,9 @@ fn load_track_pages(
         }
         // Mixes can include tracks along with a cursor we've already fetched.
         if !seen.insert(next.to_owned()) {
+            if completion == PageCompletion::CompleteCollection {
+                return Err(invalid_response(PROVIDER));
+            }
             break;
         }
         if offset < tracks.len() {
@@ -195,10 +250,11 @@ fn load_track_pages(
         }
         data = next_page(next)?;
     }
+    check_cancelled(cancelled)?;
     Ok(tracks)
 }
 
-fn entries(answer: &Value) -> (Vec<&Value>, Vec<&Value>) {
+fn entries(answer: &Value) -> (Vec<&Value>, Vec<&Value>, bool) {
     let mut shelves = Vec::new();
     for key in [
         "musicPlaylistShelfRenderer",
@@ -214,16 +270,19 @@ fn entries(answer: &Value) -> (Vec<&Value>, Vec<&Value>) {
         .iter()
         .flat_map(|shelf| shelf["contents"].as_array().into_iter().flatten())
         .collect::<Vec<_>>();
+    let mut stable_page = shelves.iter().any(|shelf| shelf["contents"].is_array());
     if items.is_empty() {
         let mut actions = Vec::new();
         named(answer, "appendContinuationItemsAction", &mut actions);
-        items.extend(
-            actions
-                .into_iter()
-                .flat_map(|action| action["continuationItems"].as_array().into_iter().flatten()),
-        );
+        let lists = actions
+            .into_iter()
+            .filter_map(|action| action["continuationItems"].as_array());
+        for rows in lists {
+            stable_page = true;
+            items.extend(rows);
+        }
     }
-    (shelves, items)
+    (shelves, items, stable_page)
 }
 
 pub(super) fn artwork(value: &Value) -> Option<String> {
@@ -501,6 +560,7 @@ mod tests {
         let tracks = load_track_pages(
             action_page("videoID1234", "next"),
             &AtomicBool::new(false),
+            PageCompletion::AllowRepeatedCursor,
             |token| {
                 events.borrow_mut().push(token.to_owned());
                 Ok(action_page("videoID5678", "next"))
@@ -568,6 +628,78 @@ mod tests {
         assert_eq!(requests, ["first", "last"]);
         assert_eq!(tracks.len(), 1);
         assert_eq!(tracks[0].id, "videoID1234");
+    }
+
+    #[test]
+    fn liked_collection_only_replaces_previous_membership_after_proven_eof() {
+        use std::{sync::atomic::Ordering, time::Instant};
+
+        let previous = ["videoID1234", "videoID5678"].map(str::to_owned);
+        let first = || action_page("videoID1234", "next");
+        let read =
+            |cancelled: &AtomicBool,
+             fetch: &mut dyn FnMut(&str) -> Result<Value, ProviderError>| {
+                load_track_pages(
+                    first(),
+                    cancelled,
+                    PageCompletion::CompleteCollection,
+                    fetch,
+                    |_, _| Ok(()),
+                )
+            };
+        let cancelled = AtomicBool::new(false);
+        let next = |page: Value| {
+            read(&cancelled, &mut |token| {
+                assert_eq!(token, "next");
+                Ok(page.clone())
+            })
+        };
+        let replace = |snapshot: Result<Vec<PlaylistTrack>, ProviderError>| {
+            snapshot
+                .map(|tracks| tracks.into_iter().map(|track| track.id).collect::<Vec<_>>())
+                .unwrap_or_else(|_| previous.to_vec())
+        };
+        for page in [
+            action_page("videoID5678", "next"),
+            json!({"unknownRenderer":{}}),
+            json!({"musicPlaylistShelfContinuation":{"contents":{} }}),
+            json!({"musicPlaylistShelfContinuation":{
+                "contents": [],
+                "continuations": [
+                    {"nextContinuationData":{"continuation":"ambiguous"}},
+                    {"nextContinuationData":{"continuation":"different"}}
+                ]
+            }}),
+            empty_page(""),
+        ] {
+            let attempted = next(page);
+            assert!(
+                matches!(attempted, Err(ref error) if error.kind == ErrorKind::InvalidResponse)
+            );
+            assert_eq!(replace(attempted), previous);
+        }
+
+        let rate_limit = read(&cancelled, &mut |_| {
+            Err(ProviderError::new(
+                ErrorKind::RateLimited {
+                    retry_at: Instant::now(),
+                },
+                "fixture",
+            ))
+        });
+        assert!(
+            matches!(rate_limit, Err(ref error) if matches!(error.kind, ErrorKind::RateLimited { .. }))
+        );
+        assert_eq!(replace(rate_limit), previous);
+
+        let eof = || json!({"musicPlaylistShelfContinuation":{"contents":[]}});
+        assert_eq!(replace(next(eof())), ["videoID1234"]);
+        let aborted = read(&cancelled, &mut |_| {
+            cancelled.store(true, Ordering::Relaxed);
+            Ok(eof())
+        });
+        assert!(matches!(aborted, Err(ref error) if error.kind == ErrorKind::Cancelled));
+        assert_eq!(replace(aborted), previous);
     }
 
     fn empty_page(continuation: &str) -> Value {

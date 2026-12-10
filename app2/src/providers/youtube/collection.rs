@@ -6,7 +6,7 @@ use super::{
     Auth, PROVIDER, account,
     feed::{LIBRARY_PLAYLISTS, home_item},
     named,
-    playlist::playlist,
+    playlist::read_liked_collection,
     request_with_agent, signed_out, valid_browse_token,
 };
 use crate::providers::{
@@ -15,7 +15,6 @@ use crate::providers::{
     transport::{agent, check_cancelled, field, invalid_response},
 };
 
-const LIKED_SONGS: &str = "LM";
 const LIBRARY_ALBUMS: &str = "FEmusic_liked_albums";
 const LIBRARY_SUBSCRIPTIONS: &str = "FEmusic_library_corpus_artists";
 
@@ -31,8 +30,9 @@ pub(in crate::providers) fn read_collection(
     let session = account::restore(&mut credentials, profile, cancelled)?;
     let auth = Auth::from_credentials(&session.credentials);
     match kind {
-        CollectionKind::Liked => playlist(Some(&session.credentials), LIKED_SONGS, cancelled)
-            .map(|playlist| Collection::Liked(playlist.tracks)),
+        CollectionKind::Liked => {
+            read_liked_collection(&session.credentials, cancelled).map(Collection::Liked)
+        }
         CollectionKind::Playlists => cards(
             auth,
             LIBRARY_PLAYLISTS,
