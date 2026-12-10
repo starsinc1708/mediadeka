@@ -630,3 +630,6 @@ fn confirmed_search_hit_imports_only_the_selected_flac() {
     assert_eq!(fs::read(local.library_file().unwrap()).unwrap(), SECOND);
     assert_eq!(snapshot(profile.path()).unwrap().len(), 1);
 }
+
+#[path = "network_acceptance.rs"]
+mod network_acceptance;
