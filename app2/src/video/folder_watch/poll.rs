@@ -1,6 +1,6 @@
 use std::{collections::HashMap, fs, io, path::{Path, PathBuf}, sync::atomic::AtomicBool, time::SystemTime};
 
-use super::scan::{check_cancelled, indirect, is_poster, is_video};
+use super::scan::{check_cancelled, indirect, is_poster, is_video, visible_name};
 
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
@@ -25,7 +25,7 @@ impl Snapshot {
             for entry in fs::read_dir(dir)? {
                 check_cancelled(cancel)?;
                 let entry = entry?;
-                if entry.file_name().to_string_lossy().starts_with('.') { continue; }
+                if !visible_name(&entry.file_name()) { continue; }
                 let kind = entry.file_type()?;
                 if kind.is_dir() {
                     if !indirect(&fs::symlink_metadata(entry.path())?) {

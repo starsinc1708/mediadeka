@@ -162,6 +162,12 @@ pub(crate) fn scan_selection(
     cancelled: &AtomicBool,
 ) -> Result<FolderScan, ScanError> {
     let root = root.canonicalize().map_err(ScanError::RootUnavailable)?;
+    if root.to_str().is_none() {
+        return Err(ScanError::RootUnavailable(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            tr!("video.invalid-path"),
+        )));
+    }
     fs::read_dir(&root).map_err(ScanError::RootUnavailable)?;
     let coverage = changed.map(|paths| {
         let mut selected: Vec<PathBuf> = Vec::new();
@@ -204,7 +210,7 @@ pub(crate) fn scan_selection(
         }
         if metadata.is_dir() {
             let canonical = path.canonicalize()?;
-            if !canonical.starts_with(&root) || !visited.insert(canonical) {
+            if !canonical.starts_with(&root) || canonical.to_str().is_none() || !visited.insert(canonical) {
                 continue;
             }
             let entries = fs::read_dir(&path).map_err(|error| {
@@ -213,7 +219,7 @@ pub(crate) fn scan_selection(
             for entry in entries {
                 check_cancelled(cancelled)?;
                 let entry = entry?;
-                if !entry.file_name().to_string_lossy().starts_with('.') {
+                if visible_name(&entry.file_name()) {
                     pending.push(PendingPath::Observed(entry.path()));
                 }
             }
@@ -222,7 +228,8 @@ pub(crate) fn scan_selection(
             if !canonical.starts_with(&root) {
                 continue;
             }
-            let video = scanned_video(source, &root, &canonical)
+            let Some(locator) = canonical.to_str() else { continue };
+            let video = scanned_video(source, &root, &canonical, locator)
                 .ok_or_else(|| io::Error::other("video metadata unavailable"))?;
             files.push(video);
         }
@@ -240,10 +247,13 @@ enum PendingPath {
 pub(super) fn accepts_change(root: &Path, path: &Path) -> bool {
     path.strip_prefix(root).is_ok_and(|relative| {
         relative.components().all(|part| {
-            matches!(part, std::path::Component::Normal(_))
-                && !part.as_os_str().to_string_lossy().starts_with('.')
+            matches!(part, std::path::Component::Normal(name) if visible_name(name))
         })
     })
+}
+
+pub(super) fn visible_name(name: &std::ffi::OsStr) -> bool {
+    name.to_str().is_some_and(|name| !name.starts_with('.'))
 }
 
 pub(crate) fn check_cancelled(cancelled: &AtomicBool) -> io::Result<()> {
@@ -282,12 +292,10 @@ pub(crate) fn is_video(path: &Path) -> bool {
         })
 }
 
-fn scanned_video(source: &SourceId, root: &Path, path: &Path) -> Option<ScannedVideo> {
-    let canonical = fs::canonicalize(path).ok()?;
-    let metadata = fs::metadata(&canonical).ok()?;
+fn scanned_video(source: &SourceId, root: &Path, path: &Path, locator: &str) -> Option<ScannedVideo> {
+    let metadata = fs::metadata(path).ok()?;
     let modified = metadata.modified().ok()?;
     let modified_nanos = modified.duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
-    let locator = canonical.to_string_lossy().into_owned();
     let folders = parent_folders(path, root);
     let folder_names = folders.iter().map(String::as_str).collect::<Vec<_>>();
     let parsed = parse_name_with_folders(path.file_stem()?.to_str()?, &folder_names);
@@ -303,7 +311,7 @@ fn scanned_video(source: &SourceId, root: &Path, path: &Path) -> Option<ScannedV
         _ => (None, None),
     };
     let (id, has_multiple_links) =
-        super::file_identity::catalog_identity(source, &canonical, &metadata, &locator);
+        super::file_identity::catalog_identity(source, path, &metadata, locator);
     let poster = poster_source(path, root);
     Some(ScannedVideo {
         id,
@@ -317,10 +325,10 @@ fn scanned_video(source: &SourceId, root: &Path, path: &Path) -> Option<ScannedV
         season: parsed.season,
         episode: parsed.episode,
         episode_name: parsed.episode_name,
-        locator,
+        locator: locator.to_owned(),
         size_bytes: metadata.len(),
         modified_at_ms: u64::try_from(modified_nanos / 1_000_000).unwrap_or(u64::MAX),
-        resume_key: file_resume_key(&canonical, metadata.len(), modified_nanos),
+        resume_key: file_resume_key(path, metadata.len(), modified_nanos),
         poster_video_path: poster.as_ref().map(|_| path.to_owned()),
         poster,
         poster_uri: None,
