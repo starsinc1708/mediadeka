@@ -170,7 +170,10 @@ impl MainView {
         };
         let playable = can_resolve(key, track);
         let sounding = player.current_entry().is_some_and(|entry| {
-            &entry.playlist == key && entry.playlist_revision == revision && entry.index == index
+            &entry.playlist == key
+                && entry.playlist_revision == revision
+                && entry.index == index
+                && entry.track.id == track.id
         });
         let url: Option<String> = track_target(key, track).and_then(|target| target.object.url());
         let entry = (!list_selection).then(|| QueueEntry {
@@ -456,16 +459,30 @@ fn property(label: &'static str, value: impl IntoElement, ink: Ink) -> Div {
 }
 
 fn current_sound(source: SoundSource, details: &SoundDetails, ink: Ink) -> Stateful<Div> {
-    let label = details.quality.as_ref().map_or_else(
-        || source.label().to_owned(),
-        |quality| format!("{} · {}", source.label(), quality.label()),
-    );
+    let source_label = source.label();
     let quality = details.quality.as_ref();
+    let codec = quality
+        .filter(|quality| !quality.codec.trim().is_empty())
+        .map(|quality| quality.codec_label());
+    let bitrate = quality
+        .filter(|quality| quality.bitrate_bps.is_some_and(|bitrate| bitrate > 0))
+        .and_then(|quality| quality.bitrate_label());
+    let sample_rate = quality
+        .filter(|quality| quality.sample_rate_hz > 0)
+        .map(|quality| quality.sample_rate_label());
+    let decoded = details.decoded_signal.as_ref().filter(|signal| {
+        signal.sample_rate_hz > 0 && signal.channels > 0 && !signal.sample_format.trim().is_empty()
+    });
+    let output = details.output_signal.as_ref().filter(|signal| {
+        signal.sample_rate_hz > 0 && signal.channels > 0 && !signal.sample_format.trim().is_empty()
+    });
+    let measured = codec.is_some() || bitrate.is_some() || sample_rate.is_some()
+        || decoded.is_some() || output.is_some();
     div()
         .id("track-panel-sound-details")
         .accessibility_id("track-panel-sound-details")
         .role(Role::Group)
-        .aria_label(label)
+        .aria_label(if measured { crate::tr!("player.sound-quality") } else { source_label })
         .min_w_0()
         .border_t_1()
         .border_color(ink.rule)
@@ -473,19 +490,22 @@ fn current_sound(source: SoundSource, details: &SoundDetails, ink: Ink) -> State
         .flex()
         .flex_col()
         .gap(px(space::XS))
-        .child(property(crate::tr!("player.sound-quality"), source.label(), ink))
-        .children(quality.filter(|quality| !quality.codec.trim().is_empty()).map(|quality| {
-            property(crate::tr!("track.format"), quality.codec_label(), ink)
-        }))
-        .children(quality.and_then(|quality| quality.bitrate_label()).map(|bitrate| {
-            property(crate::tr!("track.bitrate"), bitrate, ink)
-        }))
-        .children(quality.filter(|quality| quality.sample_rate_hz > 0).map(|quality| {
-            property(crate::tr!("track.frequency"), quality.sample_rate_label(), ink)
-        }))
-        .children(details.output_signal.as_ref().map(|signal| {
-            property(crate::tr!("player.output-signal"), signal.label(), ink)
-        }))
+        .child(property(
+            crate::tr!("track.source"),
+            div()
+                .flex()
+                .min_w_0()
+                .items_center()
+                .gap(px(space::XS))
+                .children(source.provider().map(|provider| provider_mark(provider, 16.)))
+                .child(div().truncate().child(source_label)),
+            ink,
+        ))
+        .children(codec.map(|codec| property(crate::tr!("track.codec"), codec, ink)))
+        .children(bitrate.map(|bitrate| property(crate::tr!("track.bitrate"), bitrate, ink)))
+        .children(sample_rate.map(|rate| property(crate::tr!("track.sample-rate"), rate, ink)))
+        .children(decoded.map(|signal| property(crate::tr!("player.decoded-signal"), signal.label(), ink)))
+        .children(output.map(|signal| property(crate::tr!("player.output-signal"), signal.label(), ink)))
 }
 
 fn jump(
