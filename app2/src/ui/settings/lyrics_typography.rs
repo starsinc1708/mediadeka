@@ -167,7 +167,7 @@ impl MainView {
                 .children(size_choices),
             )
             .when_some(
-                self.appearance_writes.lyrics_error.as_ref(),
+                self.appearance_writes.save_error(true).map(str::to_owned),
                 |section, error| {
                     section.child(
                         div()
@@ -176,7 +176,7 @@ impl MainView {
                             .role(Role::Alert)
                             .text_size(px(text::BODY))
                             .text_color(rgb(contrast::ACCENT))
-                            .child(error.clone()),
+                            .child(error),
                     )
                 },
             )

@@ -14,11 +14,10 @@ use crate::{
 pub(super) struct Writes {
     pending: VecDeque<LocalChange>,
     writer: Option<Task<()>>,
-    failed: Option<LocalChange>,
+    failed: VecDeque<(LocalChange, String)>,
     deferred: VecDeque<(LocalChange, LocalChangeReceipt)>,
     pub(super) changed_density: bool,
     pub(super) changed_columns: bool,
-    pub(super) lyrics_error: Option<String>,
 }
 
 impl Writes {
@@ -27,7 +26,7 @@ impl Writes {
     }
 
     pub(super) fn has_failed(&self) -> bool {
-        self.failed.is_some()
+        !self.failed.is_empty()
     }
 
     pub(super) fn has_deferred(&self) -> bool {
@@ -40,23 +39,41 @@ impl Writes {
         self.pending.push_back(change);
     }
 
-    fn keep_failed(&mut self, change: LocalChange) {
-        self.failed = Some(change);
+    pub(super) fn save_error(&self, lyrics: bool) -> Option<&str> {
+        self.failed
+            .iter()
+            .rev()
+            .find(|(change, _)| matches!(change, LocalChange::LyricsTypography(_)) == lyrics)
+            .map(|(_, error)| error.as_str())
+    }
+
+    fn has_newer_write(&self, change: &LocalChange) -> bool {
+        self.pending
+            .iter()
+            .chain(self.deferred.iter().map(|(pending, _)| pending))
+            .any(|pending| discriminant(pending) == discriminant(change))
+    }
+
+    fn keep_failed(&mut self, change: LocalChange, error: String) -> bool {
+        self.clear_failed(&change);
+        if self.has_newer_write(&change) {
+            return false;
+        }
+        self.failed.push_back((change, error));
+        true
     }
 
     fn clear_failed(&mut self, change: &LocalChange) {
-        if self
-            .failed
-            .as_ref()
-            .is_some_and(|failed| discriminant(failed) == discriminant(change))
-        {
-            self.failed = None;
-        }
+        self.failed
+            .retain(|(failed, _)| discriminant(failed) != discriminant(change));
     }
 
     fn requeue_failed(&mut self) {
-        if let Some(failed) = self.failed.take() {
-            self.enqueue(failed);
+        let failed = std::mem::take(&mut self.failed);
+        for (change, _) in failed {
+            if !self.has_newer_write(&change) {
+                self.pending.push_back(change);
+            }
         }
     }
 }
@@ -80,11 +97,7 @@ impl super::MainView {
     ) {
         self.settings_saved = false;
         let writes = &mut self.appearance_writes;
-        if matches!(change, LocalChange::LyricsTypography(_)) {
-            writes.lyrics_error = None;
-        } else {
-            self.appearance_error = None;
-        }
+        writes.clear_failed(&change);
         writes.changed_density |= matches!(change, LocalChange::TrackDensity(_));
         writes.changed_columns |= matches!(change, LocalChange::TrackColumns(_));
         writes.enqueue(change);
@@ -124,11 +137,6 @@ impl super::MainView {
                     Ok(LocalChangeState::Applied) => {
                         let _ = view.update(cx, |view, cx| {
                             view.appearance_writes.clear_failed(&retry);
-                            if matches!(retry, LocalChange::LyricsTypography(_)) {
-                                view.appearance_writes.lyrics_error = None;
-                            } else {
-                                view.appearance_error = None;
-                            }
                             view.settings_saved = true;
                             cx.notify();
                         });
@@ -140,20 +148,17 @@ impl super::MainView {
                     }
                     Err(error) => {
                         let _ = view.update(cx, |view, cx| {
-                            view.appearance_writes.keep_failed(retry);
                             let error = if lyrics {
-                                let error = crate::trf!("settings.lyrics.save-error", error);
-                                view.appearance_writes.lyrics_error = Some(error.clone());
-                                error
+                                crate::trf!("settings.lyrics.save-error", error)
                             } else {
-                                let error = crate::trf!("settings.palette.save-error", error);
-                                view.appearance_error = Some(error.clone());
-                                error
+                                crate::trf!("settings.palette.save-error", error)
                             };
                             eprintln!("{error}");
-                            view.player
-                                .update(cx, |player, cx| player.show_notice(error, cx));
-                            cx.notify();
+                            if view.appearance_writes.keep_failed(retry, error.clone()) {
+                                view.player
+                                    .update(cx, |player, cx| player.show_notice(error, cx));
+                                cx.notify();
+                            }
                         });
                     }
                 }
@@ -171,8 +176,8 @@ impl super::MainView {
         if writes.writer.is_some() {
             return;
         }
-        let resume = std::mem::take(&mut writes.deferred);
         writes.requeue_failed();
+        let resume = std::mem::take(&mut writes.deferred);
         self.start_appearance_writer(resume, cx);
         cx.notify();
     }
@@ -360,7 +365,7 @@ mod tests {
         let mut writes = Writes::default();
         let change = LocalChange::TrackDensity(TrackDensity::Comfortable);
         assert!(store.write_local_change(change.clone()).is_err());
-        writes.keep_failed(change);
+        writes.keep_failed(change, "rejected".into());
         assert!(writes.has_failed());
         database(directory.path())
             .execute_batch("DROP TRIGGER reject_density")
@@ -377,12 +382,53 @@ mod tests {
     }
 
     #[test]
-    fn a_late_failure_does_not_beat_a_newer_change() {
+    fn retry_recovers_each_failed_preference_without_replacing_a_newer_edit() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        database(directory.path())
+            .execute_batch(
+                "CREATE TRIGGER reject_palette BEFORE INSERT ON appearance
+                 BEGIN SELECT RAISE(ABORT, 'reject palette'); END;
+                 CREATE TRIGGER reject_density BEFORE INSERT ON track_density
+                 BEGIN SELECT RAISE(ABORT, 'reject density'); END;",
+            )
+            .unwrap();
         let mut writes = Writes::default();
-        writes.keep_failed(LocalChange::TrackDensity(TrackDensity::Comfortable));
+        for change in [
+            LocalChange::TrackDensity(TrackDensity::Comfortable),
+            LocalChange::Palette(GlassPalette::Solar),
+        ] {
+            assert!(store.write_local_change(change.clone()).is_err());
+            assert!(writes.keep_failed(change, "rejected".into()));
+        }
+        assert_eq!(writes.save_error(false), Some("rejected"));
+        writes.enqueue(LocalChange::TrackColumns(visibility().hidden_columns()));
+        database(directory.path())
+            .execute_batch("DROP TRIGGER reject_palette; DROP TRIGGER reject_density;")
+            .unwrap();
+        writes.requeue_failed();
+        apply(&store, &mut writes);
+        let reopened = Store::open(directory.path()).unwrap();
+        assert_eq!(
+            reopened.appearance().unwrap().unwrap().palette,
+            GlassPalette::Solar
+        );
+        assert_eq!(
+            reopened.track_display().unwrap(),
+            (TrackDensity::Comfortable, visibility())
+        );
+
         writes.enqueue(LocalChange::TrackDensity(TrackDensity::Compact));
-        writes.clear_failed(&LocalChange::TrackDensity(TrackDensity::Compact));
-        assert!(!writes.has_failed());
-        assert_eq!(writes.pending.len(), 1);
+        assert!(!writes.keep_failed(
+            LocalChange::TrackDensity(TrackDensity::Comfortable),
+            "old failure".into()
+        ));
+        writes.requeue_failed();
+        apply(&reopened, &mut writes);
+        let reopened = Store::open(directory.path()).unwrap();
+        assert_eq!(
+            reopened.track_display().unwrap(),
+            (TrackDensity::Compact, visibility())
+        );
     }
 }

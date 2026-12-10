@@ -147,17 +147,20 @@ impl MainView {
                     .child(self.editorial_menu_samples.render(glass, _window, cx)),
             );
         }
-        section = section.when_some(self.appearance_error.as_ref(), |section, error| {
-            section.child(
-                div()
-                    .id("appearance-error")
-                    .accessibility_id("appearance-error")
-                    .role(Role::Alert)
-                    .text_size(px(13.))
-                    .text_color(rgb(tokens::contrast::ACCENT))
-                    .child(error.clone()),
-            )
-        });
+        section = section.when_some(
+            self.appearance_writes.save_error(false).map(str::to_owned),
+            |section, error| {
+                section.child(
+                    div()
+                        .id("appearance-error")
+                        .accessibility_id("appearance-error")
+                        .role(Role::Alert)
+                        .text_size(px(13.))
+                        .text_color(rgb(tokens::contrast::ACCENT))
+                        .child(error),
+                )
+            },
+        );
         if !self.fluid_high_contrast(cx) {
             section = section.child(div().text_size(px(12.)).text_color(palette.dimmed()).child(
                 crate::trf!(
