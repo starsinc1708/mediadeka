@@ -534,12 +534,12 @@ impl Playback {
         let mut video = SoftwareVideo::new(&mpv)?;
         apply_audio(&mpv, &self.settings);
         load(&mpv, &input, self.snapshot.position_ms)?;
-        let deadline = Instant::now()
-            + if network {
-                STREAM_OPEN_TIMEOUT
-            } else {
-                OPEN_TIMEOUT
-            };
+        let open_timeout = if network {
+            STREAM_OPEN_TIMEOUT
+        } else {
+            OPEN_TIMEOUT
+        };
+        let mut open_deadline = Instant::now() + open_timeout;
         let mut previous = self.snapshot.clone();
         loop {
             let next_tick = Instant::now() + VIDEO_TICK;
@@ -553,6 +553,7 @@ impl Playback {
                 self.advance_pending = false;
                 if self.next.is_some() {
                     self.advance(&mpv, &store)?;
+                    open_deadline = Instant::now() + open_timeout;
                 }
             }
             self.update_checkpoint();
@@ -586,7 +587,7 @@ impl Playback {
                 self.hardware_sampled = true;
                 self.hardware_dirty = false;
             }
-            if self.snapshot.status == Status::Loading && Instant::now() >= deadline {
+            if self.snapshot.status == Status::Loading && Instant::now() >= open_deadline {
                 return Err(PlaybackError::FrameTimeout);
             }
             if self.snapshot != previous {
