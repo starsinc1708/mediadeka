@@ -32,35 +32,6 @@ impl fmt::Display for AccessError {
     }
 }
 
-pub(crate) fn prepare(
-    store: &Store,
-    profile: &str,
-    cancelled: &AtomicBool,
-) -> Result<(Account, Credentials), AccessError> {
-    prepare_with(
-        store,
-        profile,
-        cancelled,
-        None,
-        refresh_spotify_library_access,
-    )
-}
-
-pub(super) fn prepare_after_expired(
-    store: &Store,
-    profile: &str,
-    cancelled: &AtomicBool,
-    rejected: &Credentials,
-) -> Result<(Account, Credentials), AccessError> {
-    prepare_with(
-        store,
-        profile,
-        cancelled,
-        Some(rejected),
-        refresh_spotify_library_access,
-    )
-}
-
 pub(crate) fn prepare_for_account(
     store: &Store,
     account: &Account,
@@ -77,6 +48,7 @@ pub(crate) fn prepare_for_account(
     )
 }
 
+#[cfg(all(test, windows))]
 fn prepare_with(
     store: &Store,
     profile: &str,

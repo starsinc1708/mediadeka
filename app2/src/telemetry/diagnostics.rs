@@ -168,15 +168,6 @@ pub(crate) fn capture_summary() -> Option<(bool, Duration, Duration, usize, u64)
     })
 }
 
-pub(crate) fn status() -> (bool, bool) {
-    session(|session| {
-        (
-            session.as_ref().is_some_and(|session| !session.stopped),
-            session.is_some(),
-        )
-    })
-}
-
 pub(crate) fn report() -> Option<Vec<u8>> {
     let report = session(|session| {
         let session = session.as_ref()?;

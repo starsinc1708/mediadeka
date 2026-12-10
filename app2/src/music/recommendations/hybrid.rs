@@ -28,7 +28,7 @@ pub(crate) enum Basis {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Pool {
+enum Pool {
     Familiar,
     Genre,
     Explore,
@@ -38,8 +38,6 @@ pub(crate) enum Pool {
 pub(crate) struct Pick {
     pub entry: QueueEntry,
     pub reasons: Vec<Basis>,
-    pub pool: Pool,
-    pub score: f32,
 }
 
 pub(super) struct Rated {
@@ -104,10 +102,8 @@ impl Context<'_> {
         let mut reasons: Vec<_> = evaluation.reasons.into_iter().map(Basis::Taste).collect();
         let confidence = self.profile.confidence.clamp(0.0, 1.0);
         let mut score = evaluation.score.clamp(-2.0, 2.0) * confidence;
-        if observed.likes {
-            if !reasons.contains(&Basis::Taste(taste::Reason::LikedRecording)) {
-                reasons.push(Basis::Taste(taste::Reason::LikedRecording));
-            }
+        if observed.likes && !reasons.contains(&Basis::Taste(taste::Reason::LikedRecording)) {
+            reasons.push(Basis::Taste(taste::Reason::LikedRecording));
         }
         if observed.starts > 0 {
             reasons.push(Basis::History(observed.starts));
@@ -241,7 +237,7 @@ pub(super) fn select(
     limit: usize,
     policy: RankPolicy,
     queued_credits: &[Vec<String>],
-) -> Vec<(usize, usize, Pool, f32, Vec<Basis>)> {
+) -> Vec<(usize, usize, Vec<Basis>)> {
     let mut result = Vec::new();
     let mut counts = BTreeMap::<String, usize>::new();
     for artist in queued_credits.iter().flatten() {
@@ -273,7 +269,7 @@ pub(super) fn select(
                 - if adjacent { 0.85 } else { 0.0 }
                 + if preferred { 0.9 } else { 0.0 }
         };
-        let Some((at, selected_score)) = rows
+        let Some((at, _)) = rows
             .iter()
             .enumerate()
             .filter(|(_, row)| !used.contains(&row.group))
@@ -301,7 +297,7 @@ pub(super) fn select(
             *counts.entry(artist.clone()).or_default() += 1;
         }
         recent = row.artists;
-        result.push((row.index, row.group, row.pool, selected_score, row.reasons));
+        result.push((row.index, row.group, row.reasons));
     }
     result
 }

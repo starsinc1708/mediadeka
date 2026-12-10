@@ -29,7 +29,7 @@ enum Upstream {
         agent: ureq::Agent,
     },
     Jellyfin {
-        stream: crate::providers::jellyfin_video::DirectStream,
+        stream: Box<crate::providers::jellyfin_video::DirectStream>,
         agent: ureq::Agent,
         account: Account,
         store: Store,
@@ -120,7 +120,7 @@ impl Relay {
     ) -> std::io::Result<Self> {
         let agent = Self::video_agent(crate::providers::ProviderId::Jellyfin.as_str());
         Self::start(Upstream::Jellyfin {
-            stream,
+            stream: Box::new(stream),
             account,
             store,
             agent,

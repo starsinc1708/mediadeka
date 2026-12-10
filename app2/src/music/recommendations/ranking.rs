@@ -168,6 +168,7 @@ impl Ranking {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn entries(
         &self,
         candidates: &[QueueEntry],
@@ -306,15 +307,13 @@ impl Ranking {
             .collect();
         let mut positions = HashMap::new();
         let mut picks = Vec::new();
-        for (index, group, pool, score, reasons) in
+        for (index, group, reasons) in
             hybrid::select(rated, limit.min(128), self.policy, &queued_credits)
         {
             positions.insert(group, picks.len());
             picks.push(hybrid::Pick {
                 entry: candidates[index].clone(),
                 reasons,
-                pool,
-                score,
             });
         }
         for (i, &g) in candidate_groups.iter().enumerate() {
