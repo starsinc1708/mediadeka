@@ -79,6 +79,20 @@ impl ShelfLabels {
                 icon: Some(IconName::Repeat),
                 order: 40,
             },
+            Category::ForgottenFavorites => Self {
+                prefix: "home-forgotten-mix",
+                title: tr!("home.forgotten-mix-title"),
+                subtitle: tr!("home.forgotten-mix-local"),
+                play: tr!("home.forgotten-mix-play"),
+                preview: tr!("home.forgotten-mix-preview"),
+                refresh: tr!("home.daily-mix-refresh"),
+                refresh_accessible: tr!("home.forgotten-mix-refresh-accessible"),
+                loading: tr!("home.forgotten-mix-loading"),
+                empty: tr!("home.forgotten-mix-empty"),
+                stale: tr!("home.forgotten-mix-stale"),
+                icon: Some(IconName::Heart),
+                order: 42,
+            },
         }
     }
 
@@ -113,6 +127,9 @@ impl MainView {
             (Category::Daily, Some(count)) => trf!("home.daily-mix-track-count", count),
             (Category::RecentlyAdded, Some(count)) => trf!("home.recent-mix-track-count", count),
             (Category::OnRepeat, Some(count)) => trf!("home.repeat-mix-track-count", count),
+            (Category::ForgottenFavorites, Some(count)) => {
+                trf!("home.forgotten-mix-track-count", count)
+            }
             (_, None) => labels.subtitle.to_owned(),
         };
         let actions = div()
@@ -212,6 +229,9 @@ impl MainView {
                                 let plays = play_count(u64::from(count));
                                 trf!("home.repeat-mix-row-count", plays)
                             }),
+                        Category::ForgottenFavorites => track.last_played.as_deref()
+                            .map(readable_date)
+                            .map(|date| trf!("home.forgotten-mix-last-listened", date)),
                     };
                     preview_track(entry.localized_title(), &entry.artist, reason)
                 }))
