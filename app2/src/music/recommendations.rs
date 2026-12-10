@@ -253,6 +253,17 @@ struct LoadedPlaylist {
     data: Playlist,
 }
 
+fn discard_playlist_profile(
+    loaded: &mut Vec<LoadedPlaylist>,
+    blocked: &mut HashSet<(ProviderId, String)>,
+    profile: (ProviderId, String),
+) {
+    loaded.retain(|playlist| {
+        playlist.key.connected_source() != Some((profile.0, Some(profile.1.as_str())))
+    });
+    blocked.insert(profile);
+}
+
 fn load_source(
     store: &Store,
     region: &str,
@@ -261,13 +272,23 @@ fn load_source(
     read: &impl Fn(&Account, &Selection) -> ReadResult,
 ) -> Result<Vec<LoadedPlaylist>, StoreError> {
     let mut loaded = Vec::new();
+    let mut blocked = HashSet::new();
     for selection in selections {
         if cancelled.load(Ordering::Relaxed) {
             return Ok(Vec::new());
         }
+        let profile = (selection.provider, selection.profile.clone());
+        if blocked.contains(&profile) {
+            continue;
+        }
         let Some(account) = store.account(selection.provider, &selection.profile)? else {
-            return Ok(Vec::new());
+            discard_playlist_profile(&mut loaded, &mut blocked, profile);
+            continue;
         };
+        if store.account_revoked(&account)? {
+            discard_playlist_profile(&mut loaded, &mut blocked, profile);
+            continue;
+        }
         let scope = PlaylistScope::for_source(
             store,
             selection.provider,
@@ -282,18 +303,31 @@ fn load_source(
         let data = match result {
             Ok(data) => {
                 if !scope.save(&data)? {
+                    if scope.require_current().is_err_and(|error| error.kind == crate::providers::ErrorKind::Revoked) {
+                        discard_playlist_profile(&mut loaded, &mut blocked, profile);
+                        continue;
+                    }
                     return Ok(Vec::new());
                 }
                 data
             }
-            Err(error) if error.revokes_account() => return Ok(Vec::new()),
+            Err(error) if error.revokes_account() => {
+                discard_playlist_profile(&mut loaded, &mut blocked, profile);
+                continue;
+            }
             Err(error) => {
                 if !error.can_show_cached() {
                     continue;
                 }
-                let Some(data) = scope.cached()? else {
-                    continue;
-                };
+                let cached = scope.cached()?;
+                if let Err(error) = scope.require_current() {
+                    if error.kind == crate::providers::ErrorKind::Revoked {
+                        discard_playlist_profile(&mut loaded, &mut blocked, profile);
+                        continue;
+                    }
+                    return Ok(Vec::new());
+                }
+                let Some(data) = cached else { continue };
                 data
             }
         };
