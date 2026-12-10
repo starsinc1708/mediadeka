@@ -183,11 +183,14 @@ pub(super) fn track_artist_keys(track: &PlaylistTrack) -> Vec<String> {
 }
 
 pub(super) fn select(
-    mut rows: Vec<Rated>, limit: usize, mode: Mode, queued_artists: &[String],
+    mut rows: Vec<Rated>, limit: usize, mode: Mode, queued_credits: &[Vec<String>],
 ) -> Vec<(usize, usize, Pool, f32, Vec<Basis>)> {
     let mut result = Vec::new();
     let mut counts = BTreeMap::<String, usize>::new();
-    let mut recent = queued_artists.to_vec();
+    for artist in queued_credits.iter().flatten() {
+        *counts.entry(artist.clone()).or_default() += 1;
+    }
+    let mut recent = queued_credits.last().cloned().unwrap_or_default();
     let mut used = HashSet::<usize>::new();
     while result.len() < limit && !rows.is_empty() {
         let slot = result.len();

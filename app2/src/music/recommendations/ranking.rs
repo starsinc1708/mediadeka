@@ -169,12 +169,13 @@ impl Ranking {
                 preferred_artist: preferred.contains(normalized(&entry.track.artist).as_str()),
             }))
         }).collect();
-        let recent = excluded.last()
+        let queued_credits: Vec<_> = excluded[excluded.len().saturating_sub(MIX_LENGTH)..]
+            .iter()
             .map(|entry| hybrid::track_artist_keys(&entry.track))
-            .unwrap_or_default();
+            .collect();
         let mut positions = HashMap::new();
         let mut picks = Vec::new();
-        for (index, group, pool, score, reasons) in hybrid::select(rated, limit.min(128), self.mode, &recent) {
+        for (index, group, pool, score, reasons) in hybrid::select(rated, limit.min(128), self.mode, &queued_credits) {
             positions.insert(group, picks.len());
             picks.push(hybrid::Pick { entry: candidates[index].clone(), reasons, pool, score });
         }
