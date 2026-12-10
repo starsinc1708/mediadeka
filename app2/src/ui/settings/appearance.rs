@@ -18,6 +18,7 @@ use crate::{
     ui::{
         MainView,
         components::{Activate, button, glass_control::Tone},
+        design_system::controls::{ControlState, control_availability},
         fluid_glass::tokens,
         theme::secondary,
     },
@@ -80,9 +81,12 @@ impl MainView {
                 GlassPalette::Rosewood => "appearance-palette-rosewood",
             };
             palette_choices = palette_choices.child(
-                control(id, choice.label(), selected, PALETTE_ORDER + index as isize).on_activate(
-                    cx.listener(move |view, _, _, cx| view.select_glass_palette(choice, cx)),
-                ),
+                control(id, choice.label(), selected, PALETTE_ORDER + index as isize)
+                    .when(interactive, |control| {
+                        control.on_activate(cx.listener(move |view, _, _, cx| {
+                            view.select_glass_palette(choice, cx)
+                        }))
+                    }),
             );
         }
         let palette_row = div()
@@ -117,8 +121,8 @@ impl MainView {
                     .child(crate::tr!("settings.palette.instant")),
             )
             .child(palette_row)
-            .child(self.track_density_control(cx))
-            .child(self.track_columns_control(cx))
+            .child(self.track_density_control(interactive, cx))
+            .child(self.track_columns_control(interactive, cx))
             .child(
                 div()
                     .border_t_1()
@@ -162,7 +166,7 @@ impl MainView {
         section
     }
 
-    fn track_density_control(&self, cx: &Context<Self>) -> Div {
+    fn track_density_control(&self, interactive: bool, cx: &Context<Self>) -> Div {
         let glass = self.glass_controls(cx);
         div()
             .flex()
@@ -191,24 +195,28 @@ impl MainView {
                             .into_iter()
                             .enumerate()
                             .map(|(index, density)| {
-                                super::super::components::section_tab(
+                                let tab = super::super::components::section_tab(
                                     format!("appearance-density-{}", density.as_str()),
                                     density.label(),
                                     self.track_density == density,
                                     PALETTE_ORDER + 25 + index as isize,
                                     glass,
+                                );
+                                control_availability(
+                                    tab,
+                                    ControlState { disabled: !interactive, ..ControlState::default() },
                                 )
-                                .on_activate(cx.listener(
-                                    move |view, _, _, cx| {
+                                .when(interactive, |tab| {
+                                    tab.on_activate(cx.listener(move |view, _, _, cx| {
                                         view.choose_track_density(density, cx);
-                                    },
-                                ))
+                                    }))
+                                })
                             }),
                     ),
             )
     }
 
-    fn track_columns_control(&self, cx: &Context<Self>) -> Div {
+    fn track_columns_control(&self, interactive: bool, cx: &Context<Self>) -> Div {
         div()
             .flex()
             .items_start()
@@ -246,9 +254,11 @@ impl MainView {
                                     .size(Size::Sm)
                                     .tab_order(PALETTE_ORDER + 28 + index as isize)
                                     .checked(self.track_column_visibility.shows(column))
-                                    .on_change(cx.listener(move |view, _, _, cx| {
-                                        view.toggle_track_column(column, cx);
-                                    }))
+                                    .when(interactive, |chip| {
+                                        chip.on_change(cx.listener(move |view, _, _, cx| {
+                                            view.toggle_track_column(column, cx);
+                                        }))
+                                    })
                             }),
                     ),
             )
