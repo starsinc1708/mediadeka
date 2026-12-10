@@ -221,6 +221,11 @@ impl MainView {
         let reconnect = retry.profile.is_some()
             && matches!(issue, Issue::Provider(error) if error.needs_sign_in());
         let label = if reconnect { crate::tr!("home.reconnect") } else { crate::tr!("action.retry") };
+        let accessible_name = if is_combined {
+            format!("{label} · {}", source.provider.display_name())
+        } else {
+            label.to_owned()
+        };
         let retry_id = index.filter(|_| is_combined).map_or_else(
             || "home-retry".to_owned(), |i| format!("home-retry-{}-{i}", source.provider.as_str()),
         );
@@ -230,7 +235,7 @@ impl MainView {
                     .text_button(
                         guise::Button::new(SharedString::from(retry_id), label)
                             .variant(guise::Variant::Default)
-                            .accessible_name(label)
+                            .accessible_name(accessible_name)
                             .size(guise::Size::Xs)
                             .tab_order(31),
                         self.glass_controls(cx),
