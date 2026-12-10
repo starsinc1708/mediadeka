@@ -1,4 +1,7 @@
-use std::sync::Arc;
+use std::{
+    hash::{DefaultHasher, Hash, Hasher},
+    sync::Arc,
+};
 
 use gpui::{
     AnyElement, Context, Div, ElementId, FontWeight, Role, SharedString, Stateful, Window, div,
@@ -195,17 +198,18 @@ impl MainView {
                 )
             })
             .take(layout.quick_columns)
-            .enumerate()
             .peekable();
         items.peek()?;
         let title = crate::tr!("navigation.pinned");
         Some(
             section("home-pinned-shelf", title)
                 .child(section_title(title))
-                .child(tiles().children(items.map(|(index, pin)| {
+                .child(tiles().children(items.map(|pin| {
                     let id = pin.id.clone();
+                    let mut identity = DefaultHasher::new();
+                    id.hash(&mut identity);
                     tile(
-                        format!("home-pinned-card-{index}"),
+                        format!("home-pinned-card-{:x}", identity.finish()),
                         crate::trf!("home.open-item", title = pin.title),
                         layout,
                         Tile {
