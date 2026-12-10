@@ -1110,7 +1110,10 @@ impl Store {
         )?;
         transaction.execute(
             "DELETE FROM catalog_entity
-             WHERE id NOT IN (SELECT entity_id FROM catalog_binding)",
+             WHERE NOT EXISTS (
+                 SELECT 1 FROM catalog_binding
+                 WHERE entity_id = COALESCE(catalog_entity.redirect_to, catalog_entity.id)
+             )",
             [],
         )?;
         Store::delete_queue_account(&transaction, provider, id)?;
