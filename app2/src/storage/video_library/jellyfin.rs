@@ -7,7 +7,7 @@ use crate::{
 
 impl Store {
     pub(crate) fn remember_jellyfin_video(&self, account: &Account, server: &str, info: &Entry, key: &[u8; 32])
-        -> Result<()> {
+        -> Result<Option<TitleId>> {
         if account.provider != ProviderId::Jellyfin { return Err(StoreError::InvalidData); }
         let profile = &account.profile.id;
         let scope = ProfileScope::new(account.provider, profile.clone()).map_err(|_| StoreError::InvalidData)?;
@@ -31,7 +31,7 @@ impl Store {
             Kind::Movie => (TitleKind::Movie, info.id.as_str(), info.name.as_str()),
             Kind::Episode => match (info.series_id.as_deref(), info.series_name.as_deref()) {
                 (Some(id), Some(name)) => (TitleKind::Series, id, name),
-                _ => return Ok(()),
+                _ => return Ok(None),
             },
             _ => return Err(StoreError::InvalidData),
         };
@@ -46,7 +46,7 @@ impl Store {
         )?;
         let (season_id, episode_id) = if info.kind == Kind::Episode {
             let Some((season, number)) = info.season.zip(info.index)
-                .and_then(|(s, e)| Some((u16::try_from(s).ok()?, u16::try_from(e).ok()?))) else { return Ok(()); };
+                .and_then(|(s, e)| Some((u16::try_from(s).ok()?, u16::try_from(e).ok()?))) else { return Ok(None); };
             let season_id = SeasonId::for_season(&title, season);
             let episode_id = EpisodeId::for_episode(&title, season, number);
             tx.execute("INSERT OR IGNORE INTO video_season(id,series_id,number) VALUES(?1,?2,?3)",
@@ -67,23 +67,26 @@ impl Store {
              availability='available',updated_at_ms=excluded.updated_at_ms",
             params![file.as_str(),source_id.as_str(),title.as_str(),season_id,episode_id,locator,key.as_slice(),now])?;
         tx.commit()?;
-        Ok(())
+        Ok(Some(title))
     }
 }
 
 impl Store {
-    pub(crate) fn load_jellyfin_poster(&self, account: &Account, locator: &str, request: api::PosterRequest)
+    pub(crate) fn load_jellyfin_poster(&self, account: &Account, title: &TitleId, request: api::PosterRequest)
         -> Result<()> {
         if !self.account_binding_is_current(account)? { return Ok(()); }
         let profile = &account.profile.id;
         let connection = self.connect()?;
         let target = connection.query_row(
-            "SELECT i.title_id,t.poster_uri FROM video_item i JOIN video_source s ON s.id=i.source_id
-             JOIN video_title t ON t.id=i.title_id WHERE s.kind='jellyfin' AND s.profile_id=?1 AND i.locator=?2",
-            params![profile,locator],|row| Ok((row.get::<_, String>(0)?,row.get::<_, Option<String>>(1)?)),
+            "SELECT t.poster_uri FROM video_title t WHERE t.id=?1 AND EXISTS (
+                SELECT 1 FROM video_item i JOIN video_source s ON s.id=i.source_id
+                WHERE i.title_id=t.id AND s.kind='jellyfin' AND s.provider=?2 AND s.profile_id=?3
+             )",
+            params![title.as_str(), account.provider.as_str(), profile],
+            |row| row.get::<_, Option<String>>(0),
         ).optional()?;
         drop(connection);
-        let Some((title, previous)) = target else { return Ok(()) };
+        let Some(previous) = target else { return Ok(()) };
         if self.resolved_poster(previous).is_some() { return Ok(()); }
         let Some(bytes) = request.read() else { return Ok(()) };
         if !self.account_binding_is_current(account)? { return Ok(()); }
@@ -92,7 +95,7 @@ impl Store {
         let mut connection = self.connect()?;
         let tx = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         if account_binding_is_current(&tx, account)? {
-            tx.execute("UPDATE video_title SET poster_uri=?2 WHERE id=?1", params![title,uri])?;
+            tx.execute("UPDATE video_title SET poster_uri=?2 WHERE id=?1", params![title.as_str(), uri])?;
         }
         tx.commit()?;
         Ok(())

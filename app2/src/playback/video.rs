@@ -482,16 +482,17 @@ impl Playback {
                     return Err(PlaybackError::OpenRelay);
                 }
                 let key = stream.key;
-                if let crate::providers::Credentials::Jellyfin { server, .. } = &credentials {
+                let title = if let crate::providers::Credentials::Jellyfin { server, .. } = &credentials {
                     store.remember_jellyfin_video(&account, server, &stream.info, &key)
-                        .map_err(|e| e.to_string())?;
-                }
-                if let Some(request) = stream.poster.take() {
+                        .map_err(|e| e.to_string())?
+                } else {
+                    None
+                };
+                if let Some((title, request)) = title.zip(stream.poster.take()) {
                     let profile_store = store.clone();
                     let binding = account.clone();
-                    let locator = crate::providers::jellyfin_video::locator(&binding.profile.id, &item);
                     crate::runtime::network().try_spawn_with(crate::runtime::Priority::Background, move || {
-                        let _ = profile_store.load_jellyfin_poster(&binding, &locator, request);
+                        let _ = profile_store.load_jellyfin_poster(&binding, &title, request);
                     });
                 }
                 let relay = Relay::jellyfin(stream, account, store.clone()).map_err(|_| PlaybackError::OpenRelay)?;
