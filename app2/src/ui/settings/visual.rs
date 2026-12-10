@@ -187,6 +187,7 @@ impl MainView {
                 ),
             );
 
+        let refraction_enabled = visual.effects.enabled(VisualFlags::REFRACTION);
         let mut effects_row = div()
             .id("appearance-effects-group")
             .accessibility_id("appearance-effects-group")
@@ -208,8 +209,7 @@ impl MainView {
             })
         {
             let label = crate::localization::text(key);
-            let missing_refraction =
-                flag == VisualFlags::DISPERSION && !visual.effects.enabled(VisualFlags::REFRACTION);
+            let missing_refraction = flag == VisualFlags::DISPERSION && !refraction_enabled;
             let editable = interactive && !missing_refraction;
             let enabled = visual.effects.enabled(flag) && !missing_refraction;
             let id = format!("appearance-effect-{flag}");
@@ -370,7 +370,7 @@ impl MainView {
             )))
             .child(div().flex_1().min_w_0().child(Percentage::Blur.row(
                 visual,
-                material_editable && visual.effects.enabled(VisualFlags::REFRACTION),
+                material_editable && refraction_enabled,
                 cx,
             )));
         let neutral_control = glass
@@ -428,7 +428,23 @@ impl MainView {
             )
             .child(surface_controls)
             .child(div().flex().child(neutral_control))
-            .child(effects_row)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .child(effects_row)
+                    .when(!refraction_enabled, |section| {
+                        section.child(super::presentation::note(
+                            format!(
+                                "{} · {}",
+                                crate::tr!("settings.dispersion"),
+                                crate::tr!("settings.refraction-required"),
+                            ),
+                            cx,
+                        ))
+                    }),
+            )
             .child(self.audio_controls(glass, interactive, cx))
             .child(
                 div()
