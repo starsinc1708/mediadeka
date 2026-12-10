@@ -2159,6 +2159,8 @@
   "video.track-number": "Track {number}",
   "video.track-off": "Off",
   "visual.animated": "Animated",
+  "visual.audio-paused-high-contrast": "Audio visualization is paused while high contrast is on",
+  "visual.audio-paused-neutral-background": "Audio visualization is paused while the background is neutral",
   "visual.audio-paused-quality": "Audio visualization is paused by the quality profile",
   "visual.audio-paused-reduced-motion": "Audio visualization is paused while reduced motion is on",
   "visual.audio-route-unavailable": "This playback route does not supply audio for visualization",

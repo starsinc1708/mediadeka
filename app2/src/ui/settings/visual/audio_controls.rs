@@ -278,11 +278,22 @@ impl RenderOnce for PrecisePercentage {
 struct SignalStatus {
     backdrop: Option<Entity<Backdrop>>,
     enabled: bool,
+    neutral_background: bool,
 }
 
 impl RenderOnce for SignalStatus {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let availability = if !self.enabled {
+        let high_contrast = crate::ui::theme::fluid_high_contrast(cx);
+        let suppressed = if !self.enabled {
+            Some(crate::tr!("settings.audio-response-disabled"))
+        } else if high_contrast {
+            Some(crate::tr!("visual.audio-paused-high-contrast"))
+        } else if self.neutral_background {
+            Some(crate::tr!("visual.audio-paused-neutral-background"))
+        } else {
+            None
+        };
+        let availability = if suppressed.is_some() {
             None
         } else if let Some(backdrop) = self.backdrop {
             let initial = backdrop.read(cx).audio_availability();
@@ -302,12 +313,10 @@ impl RenderOnce for SignalStatus {
         } else {
             Some(AudioAvailability::Unavailable)
         };
-        let status = availability.map_or(
-            crate::tr!("settings.audio-response-disabled"),
-            AudioAvailability::label,
-        );
+        let status = suppressed.or_else(|| availability.map(AudioAvailability::label))
+            .unwrap_or_else(|| AudioAvailability::Unavailable.label());
         let ink = if matches!(availability, Some(AudioAvailability::Unavailable | AudioAvailability::RouteUnavailable))
-            && !crate::ui::theme::fluid_high_contrast(cx)
+            && !high_contrast
         {
             rgb(crate::ui::fluid_glass::tokens::WARNING).into()
         } else {
@@ -530,7 +539,8 @@ impl MainView {
             .child(master)
             .child(SignalStatus {
                 backdrop: self.fluid_backdrop.clone(),
-                enabled: settings.enabled && !self.appearance.visual.surface.neutral,
+                enabled: settings.enabled,
+                neutral_background: self.appearance.visual.surface.neutral,
             })
             .child(presets)
             .child(
