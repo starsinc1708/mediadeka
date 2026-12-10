@@ -311,11 +311,10 @@ fn scanned_video(
         .as_nanos();
     let folders = parent_folders(path, root);
     let folder_names = folders.iter().map(String::as_str).collect::<Vec<_>>();
-    let parsed = parse_name_with_folders(path.file_stem()?.to_str()?, &folder_names);
-    let title_id = TitleId::for_title(
-        parsed.kind,
-        &[&title_key(&parsed.title), &year_key(parsed.year)],
-    );
+    let (parsed, has_title) = parse_local_name(path.file_stem()?.to_str()?, &folder_names);
+    let (id, has_multiple_links) =
+        super::file_identity::catalog_identity(source, path, &metadata, locator);
+    let title_id = local_title_id(&parsed, has_title, &id);
     let (season_id, episode_id) = match (parsed.season, parsed.episode) {
         (Some(season), Some(episode)) => (
             Some(SeasonId::for_season(&title_id, season)),
@@ -323,8 +322,6 @@ fn scanned_video(
         ),
         _ => (None, None),
     };
-    let (id, has_multiple_links) =
-        super::file_identity::catalog_identity(source, path, &metadata, locator);
     let poster = poster_source(path, root);
     Some(ScannedVideo {
         id,
@@ -546,6 +543,10 @@ pub fn parse_name(stem: &str) -> ParsedName {
 }
 
 pub fn parse_name_with_folders(stem: &str, folders: &[&str]) -> ParsedName {
+    parse_local_name(stem, folders).0
+}
+
+fn parse_local_name(stem: &str, folders: &[&str]) -> (ParsedName, bool) {
     let parsed = parse_stem(stem);
     let folder = folders.iter().find_map(|folder| {
         if folder
@@ -566,17 +567,31 @@ pub fn parse_name_with_folders(stem: &str, folders: &[&str]) -> ParsedName {
         .title
         .clone()
         .filter(|title| is_usable_stem_title(title))
-        .or_else(|| folder.as_ref().map(|(title, _)| title.clone()))
-        .unwrap_or_else(|| tr!("video.library.untitled").to_owned());
-    ParsedName {
-        kind: parsed.kind,
-        title,
-        year: parsed
-            .year
-            .or_else(|| folder.as_ref().and_then(|(_, year)| *year)),
-        season: parsed.season,
-        episode: parsed.episode,
-        episode_name: parsed.episode_name,
+        .or_else(|| folder.as_ref().map(|(title, _)| title.clone()));
+    let has_title = title.is_some();
+    (
+        ParsedName {
+            kind: parsed.kind,
+            title: title.unwrap_or_else(|| tr!("video.library.untitled").to_owned()),
+            year: parsed
+                .year
+                .or_else(|| folder.as_ref().and_then(|(_, year)| *year)),
+            season: parsed.season,
+            episode: parsed.episode,
+            episode_name: parsed.episode_name,
+        },
+        has_title,
+    )
+}
+
+fn local_title_id(parsed: &ParsedName, has_title: bool, file: &VideoId) -> TitleId {
+    if has_title {
+        TitleId::for_title(
+            parsed.kind,
+            &[&title_key(&parsed.title), &year_key(parsed.year)],
+        )
+    } else {
+        TitleId::for_title(parsed.kind, &["local-untitled-file-v1", file.as_str()])
     }
 }
 

@@ -1259,6 +1259,59 @@ mod tests {
     }
 
     #[test]
+    fn untitled_files_keep_separate_posters_and_stable_links_after_reopen() {
+        let profile = tempfile::tempdir().unwrap();
+        let library = tempfile::tempdir().unwrap();
+        let root = library.path().join("Media");
+        let movies = root.join("Movies");
+        let series = root.join("Shows");
+        fs::create_dir_all(&movies).unwrap();
+        fs::create_dir_all(&series).unwrap();
+        fs::write(movies.join("01.mkv"), b"first").unwrap();
+        fs::write(movies.join("02.mkv"), b"second").unwrap();
+        fs::write(series.join("S01E01.mkv"), b"third").unwrap();
+        fs::write(series.join("S02E01.mkv"), b"fourth").unwrap();
+        write_png(&movies.join("01.png"), [40, 110, 180, 255]);
+        write_png(&movies.join("02.png"), [180, 40, 110, 255]);
+
+        crate::localization::activate(crate::localization::Locale::Russian);
+        let (store, source) = index_folder(profile.path(), &root);
+        let mut scan = scan_folder(&source, &root).unwrap();
+        crate::video::cache_posters(&mut scan, &store.poster_directory()).unwrap();
+        store.apply_video_scan(&source, &scan).unwrap();
+        assert_eq!(store.video_titles(TitleKind::Movie).unwrap().len(), 2);
+        assert_eq!(store.video_titles(TitleKind::Series).unwrap().len(), 2);
+        let full = Store::open(profile.path()).unwrap();
+        for file in &scan.files {
+            let detail = full.video_detail(&file.title_id, "", "").unwrap().unwrap();
+            if file.kind == TitleKind::Movie {
+                assert_eq!(detail.videos.len(), 1);
+                assert_eq!(detail.videos[0].locator, file.locator);
+                assert_eq!(
+                    detail.poster_uri,
+                    full.resolved_poster(file.poster_uri.clone())
+                );
+                assert!(detail.poster_uri.is_some());
+            } else {
+                assert_eq!(detail.seasons.len(), 1);
+                assert_eq!(detail.seasons[0].episodes.len(), 1);
+                assert_eq!(
+                    detail.seasons[0].episodes[0].locator.as_deref(),
+                    Some(file.locator.as_str())
+                );
+            }
+        }
+        crate::localization::activate(crate::localization::Locale::English);
+        let rescanned = scan_folder(&source, &root).unwrap();
+        assert_eq!(rescanned.files.len(), scan.files.len());
+        for (next, previous) in rescanned.files.iter().zip(&scan.files) {
+            assert_ne!(next.title, previous.title);
+            assert_eq!(next.title_id, previous.title_id);
+            assert_eq!(next.episode_id, previous.episode_id);
+        }
+    }
+
+    #[test]
     fn poster_added_after_the_first_scan_is_synced_and_replaced() {
         let profile = tempfile::tempdir().unwrap();
         let library = tempfile::tempdir().unwrap();
