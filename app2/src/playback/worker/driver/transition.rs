@@ -117,6 +117,7 @@ impl Driver {
     fn transition_current(&self) -> bool {
         self.frame.generation == self.signals.requested.load(Ordering::Acquire)
             && self.transition.revision == self.signals.transition_requested.load(Ordering::Acquire)
+            && !self.listening.mpv_seek_pending()
             && !self.end_sleep_armed()
             && !self
                 .frame
@@ -164,7 +165,6 @@ impl Driver {
         }
         if self.transition.attempted
             || self.frame.status != Status::Playing
-            || self.listening.mpv_seek_pending()
             || self.dlna.active.is_some()
             || self.frame.renderer.is_some()
             || !self.transition_current()
@@ -598,4 +598,52 @@ fn end_timer_blocks_an_uncommitted_transition_before_and_after_ack() {
     driver.ack_transition_configuration();
     driver.set_sleep_timer(Some(SleepTimer::TrackEnd { generation: 0 }));
     assert!(!driver.transition_current());
+}
+
+#[cfg(test)]
+#[test]
+fn observed_local_seek_cancels_staged_transition_before_poll() {
+    use crate::{playback::tests::entry, playlist::Media};
+
+    let folder = tempfile::tempdir().unwrap();
+    let track = folder.path().canonicalize().unwrap().join("next.wav");
+    std::fs::write(&track, []).unwrap();
+    let source = resolve::local_file(&entry(1, Some(Media::File(track))))
+        .unwrap()
+        .unwrap();
+    let mut driver = Driver::default();
+    driver.frame.status = Status::Playing;
+    driver.file = Some(MpvFile {
+        id: 1,
+        started: true,
+        loaded: true,
+        paused: false,
+        buffering: false,
+        relay: None,
+        quality_hint: None,
+    });
+    let staged = || Prepared::Gapless {
+        id: 2,
+        source: source.clone(),
+        handoff: None,
+    };
+    driver.transition.prepared = Some(staged());
+    driver.transition.attempted = true;
+
+    driver.event(Event::Seek).unwrap();
+
+    assert!(driver.transition.prepared.is_none());
+    assert!(!driver.transition.attempted);
+    assert!(!driver.transition_current());
+    assert_eq!(driver.frame.status, Status::Playing);
+    assert!(!driver.frame.completed);
+
+    driver.transition.prepared = Some(staged());
+    assert!(!driver.transition_end().unwrap());
+    driver.poll_transition();
+    assert!(driver.transition.prepared.is_none());
+
+    driver.event(Event::Restarted).unwrap();
+    assert!(driver.transition_current());
+    assert!(driver.frame.handoff.is_none());
 }

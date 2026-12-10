@@ -781,8 +781,8 @@ impl Driver {
                     self.frame.room_ready = true;
                 }
             }
-            Event::Seek if file.loaded && self.opening.is_none() => {
-                self.listening.mpv_seeking();
+            Event::Seek if file.started && file.loaded && self.opening.is_none() => {
+                self.begin_local_seek();
             }
             Event::Restarted
                 if file.loaded
@@ -879,6 +879,11 @@ impl Driver {
         }
     }
 
+    fn begin_local_seek(&mut self) {
+        self.listening.mpv_seeking();
+        self.cancel_transition();
+    }
+
     fn seek(&mut self, seconds: f64) -> Result<(), String> {
         if self.dlna.active.is_some() {
             self.cast_action(cast::Action::Seek(seconds))?;
@@ -890,7 +895,7 @@ impl Driver {
         } else if self.file.is_some() {
             self.mpv()?
                 .command(&["seek", &seconds.to_string(), "absolute+exact"])?;
-            self.listening.mpv_seeking();
+            self.begin_local_seek();
         }
         Ok(())
     }
