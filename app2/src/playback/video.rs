@@ -758,12 +758,13 @@ impl Playback {
 
     fn command(&mut self, mpv: &Mpv, command: Command) -> Result<(), String> {
         match command {
-            Command::TogglePause => {
-                if self.snapshot.ended && self.seek_phase == SeekPhase::Idle {
+            Command::TogglePause if self.snapshot.ended => {
+                if self.seek_phase == SeekPhase::Idle {
                     self.start_seek(0).send(mpv)?;
                 }
-                mpv.video_command(&["cycle", "pause"])
+                mpv.video_command(&["set", "pause", "no"])
             }
+            Command::TogglePause => mpv.video_command(&["cycle", "pause"]),
             Command::Seek(position) if self.snapshot.seekable => {
                 if let Some(action) = self.seek(position) {
                     action.send(mpv)?;
