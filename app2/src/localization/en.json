@@ -1488,6 +1488,7 @@
   "settings.effects": "Effects",
   "settings.empty-accounts": "No connected accounts",
   "settings.eq-assign": "Assign to this output",
+  "settings.eq-output-action-accessible": "{action} · preset ‘{profile}’ · device ‘{output}’",
   "settings.eq-add-band": "Add band",
   "settings.eq-autoeq-failed": "Couldn't read AutoEQ/REW from the clipboard. Only peaking filters within range are supported.",
   "settings.eq-band-count": "Each preset holds 1 to 12 bands with valid frequency, gain and Q.",

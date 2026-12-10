@@ -386,7 +386,6 @@ impl MainView {
             (!valid && notice.is_none()).then(|| crate::tr!("settings.eq-invalid-draft"));
         let peak = preview.peak;
         let assigned = output.and_then(|output| equalizer.preset_for(&output.id));
-        let output_id = output.map(|output| output.id.as_str());
         let selected = editor
             .selected
             .as_ref()
@@ -696,11 +695,17 @@ impl MainView {
                 presentation::actions()
                     .when_some(
                         selected
-                            .zip(output_id)
+                            .zip(output)
                             .filter(|(name, _)| assigned != Some(name.as_str())),
                         |row, (selected, output)| {
+                            let label = crate::trf!(
+                                "settings.eq-output-action-accessible",
+                                action = crate::tr!("settings.eq-assign"),
+                                profile = selected,
+                                output = &output.label,
+                            );
                             let name = selected.clone();
-                            let output = output.to_owned();
+                            let output = output.id.clone();
                             row.child(
                                 option(
                                     glass,
@@ -710,6 +715,7 @@ impl MainView {
                                     None,
                                     editable && !draft_changed,
                                 )
+                                .aria_label(label)
                                 .when(editable && !draft_changed, |row| {
                                     row.on_activate(cx.listener(move |view, _, _, cx| {
                                         view.assign_equalizer(&output, Some(name.clone()), cx);
@@ -718,8 +724,14 @@ impl MainView {
                             )
                         },
                     )
-                    .when_some(output_id.filter(|_| assigned.is_some()), |row, output| {
-                        let output = output.to_owned();
+                    .when_some(output.zip(assigned), |row, (output, profile)| {
+                        let label = crate::trf!(
+                            "settings.eq-output-action-accessible",
+                            action = crate::tr!("settings.eq-disable"),
+                            profile,
+                            output = &output.label,
+                        );
+                        let output = output.id.clone();
                         row.child(
                             option(
                                 glass,
@@ -729,6 +741,7 @@ impl MainView {
                                 None,
                                 editable,
                             )
+                            .aria_label(label)
                             .when(editable, |row| {
                                 row.on_activate(cx.listener(move |view, _, _, cx| {
                                     view.assign_equalizer(&output, None, cx);

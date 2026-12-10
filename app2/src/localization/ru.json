@@ -1488,6 +1488,7 @@
   "settings.effects": "Эффекты",
   "settings.empty-accounts": "Аккаунты не подключены",
   "settings.eq-assign": "Назначить этому выходу",
+  "settings.eq-output-action-accessible": "{action} · пресет «{profile}» · устройство «{output}»",
   "settings.eq-add-band": "Добавить полосу",
   "settings.eq-autoeq-failed": "Не удалось прочитать AutoEQ/REW из буфера. Поддерживаются только пиковые фильтры в допустимом диапазоне.",
   "settings.eq-band-count": "Каждый пресет содержит от 1 до 12 полос с допустимыми частотой, усилением и Q.",
