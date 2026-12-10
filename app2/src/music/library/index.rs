@@ -18,6 +18,7 @@ use crate::{
     providers::{HomeItem, ProviderId, collections::Collection},
     storage::{
         Store, StoreError,
+        cache::TrackAvailability,
         library_projection::{LibraryProjection, ProjectionMember},
     },
 };
@@ -318,6 +319,7 @@ struct Member {
     index: usize,
     cached: bool,
     selectable: bool,
+    offline: Option<TrackAvailability>,
 }
 
 impl Member {
@@ -326,7 +328,10 @@ impl Member {
     }
 
     fn downloaded(&self) -> bool {
-        self.cached || self.entry().downloaded
+        self.offline.map_or_else(
+            || self.cached || self.entry().downloaded,
+            |origin| matches!(origin, TrackAvailability::Original | TrackAvailability::Download | TrackAvailability::Cache),
+        )
     }
 }
 
@@ -350,6 +355,14 @@ impl LibraryRow {
     }
 
     pub(crate) fn entry(&self, scopes: &[Scope]) -> &Entry {
+        self.representative(scopes).entry()
+    }
+
+    pub(crate) fn offline_availability(&self, scopes: &[Scope]) -> Option<TrackAvailability> {
+        self.representative(scopes).offline
+    }
+
+    fn representative(&self, scopes: &[Scope]) -> &Member {
         let mut members = self.members.iter().filter(|member| {
             member.selectable && (scopes.is_empty() || scopes.contains(&member.entry().key.0))
         });
@@ -357,8 +370,7 @@ impl LibraryRow {
             .clone()
             .find(|member| member.downloaded())
             .or_else(|| members.next())
-            .map(Member::entry)
-            .unwrap_or_else(|| self.members[0].entry())
+            .unwrap_or(&self.members[0])
     }
 
     pub(crate) fn playback_entry(&self, scopes: &[Scope], only_downloaded: bool) -> &Entry {
@@ -668,6 +680,7 @@ impl LibraryIndex {
                         index,
                         cached: false,
                         selectable: true,
+                        offline: None,
                     });
                 }
             }
@@ -682,6 +695,7 @@ impl LibraryIndex {
                     index: 0,
                     cached: false,
                     selectable: true,
+                    offline: None,
                 });
             }
         }

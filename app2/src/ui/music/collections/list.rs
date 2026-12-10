@@ -14,7 +14,7 @@ use crate::{
     },
     playback::{QueueEntry, Status, can_resolve},
     playlist::PlaylistKey,
-    storage::CollectionView,
+    storage::{CollectionView, cache::TrackAvailability},
     ui::{
         MainView,
         assets::{mark, provider_mark},
@@ -866,11 +866,17 @@ impl MainView {
         let inline_source = !tracks_table
             && cols.source.is_none()
             && self.track_column_visibility.shows(TrackColumn::Source);
+        let offline_rule = library.row_smart_offline();
         let downloaded = track.is_some() && row.downloaded;
-        let availability_label = if library.row_smart_offline() {
-            crate::tr!("library.listen-offline")
+        let availability = if offline_rule {
+            Some(match row.offline_availability(library.row_sources()) {
+                Some(TrackAvailability::Original) => (crate::tr!("library.offline-original"), IconName::FileAudio2),
+                Some(TrackAvailability::Download) => (crate::tr!("library.offline-download"), IconName::Download),
+                Some(TrackAvailability::Cache) => (crate::tr!("library.offline-cache"), IconName::HardDrive),
+                _ => (crate::tr!("library.offline-unavailable"), IconName::CloudOff),
+            })
         } else {
-            crate::tr!("library.downloaded")
+            downloaded.then(|| (crate::tr!("library.downloaded"), IconName::Download))
         };
         let liked_scopes = if tracks_table {
             self.track_liked_scopes(row)
@@ -921,11 +927,7 @@ impl MainView {
             &marks,
             &added,
             &duration,
-            if downloaded {
-                availability_label
-            } else {
-                ""
-            },
+            availability.map_or("", |(label, _)| label),
         ]
         .into_iter()
         .filter(|text| !text.is_empty() && *text != "—")
@@ -1111,17 +1113,19 @@ impl MainView {
                                     .tooltip(guise::tooltip(crate::tr!("player.playback-unavailable")))
                                     .child(Icon::new(IconName::VolumeX).pixel_size(px(13.)).color(secondary())))
                             })
-                            .when(downloaded, |text| {
+                            .when_some(availability, |text, (label, icon)| {
                                 text.child(
                                     div()
                                         .id(("library-download-mark", index))
                                         .flex_none()
-                                        .tooltip(guise::tooltip(availability_label))
-                                        .child(
-                                            Icon::new(IconName::Download)
-                                                .pixel_size(px(12.))
-                                                .color(secondary()),
-                                        ),
+                                        .tooltip(guise::tooltip(label))
+                                        .when(offline_rule, |badge| {
+                                            badge.flex().items_center().gap(px(4.))
+                                                .text_size(px(fluid::text::CAPTION))
+                                                .text_color(secondary())
+                                                .child(label)
+                                        })
+                                        .child(Icon::new(icon).pixel_size(px(12.)).color(secondary())),
                                 )
                             }),
                     )

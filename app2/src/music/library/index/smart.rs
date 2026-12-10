@@ -10,13 +10,13 @@ use crate::{
     providers::ProviderId,
     storage::{
         SmartHistory, SmartLike, SmartPlaylistFacts, SmartPlaylistRules, SmartSource, Store,
-        StoreError,
+        StoreError, cache::TrackAvailability,
     },
 };
 
 use super::{
     Entry, EntryAction, EntryKey, LibraryGeneration, LibraryIndex, LibraryRow, LibrarySort,
-    MatchLinks, Member, Scope,
+    MatchLinks, Scope,
 };
 
 impl LibraryGeneration {
@@ -31,7 +31,16 @@ impl LibraryGeneration {
     ) -> Result<Self, StoreError> {
         let facts = SmartPlaylistFacts::read(store, rules)?;
         let mut index = smart_index(batches, matches, changes, &facts);
-        index.apply_downloads(&store.cached_recordings()?);
+        if rules.offline_only {
+            let cached = store.cached_recording_retention()?;
+            for row in &mut index.rows {
+                for member in &mut row.members {
+                    member.offline = Some(offline_availability(member.entry(), &cached));
+                }
+            }
+        } else {
+            index.apply_downloads(&store.cached_recordings()?);
+        }
         let next = apply_rules(&mut index, rules, &facts, matches);
         let mut generation = Self::new(index, &[], None, text, rules.offline_only, sort)?;
         generation.smart_offline = rules.offline_only.then(|| store.clone());
@@ -201,16 +210,28 @@ fn history_aliases(
     (groups, known)
 }
 
-fn offline_member(member: &Member) -> bool {
-    let EntryAction::Track(playlist, track) = &member.entry().action else {
-        return false;
+fn offline_availability(
+    entry: &Entry,
+    cached: &HashMap<LikeIdentity, bool>,
+) -> TrackAvailability {
+    let EntryAction::Track(playlist, track) = &entry.action else {
+        return TrackAvailability::Missing;
     };
-    match &track.media {
-        Some(Media::File(path)) => path.is_absolute() && path.to_str().is_some() && path.is_file(),
-        _ => member.cached
-            && !is_opensubsonic_track(playlist, track)
-            && can_resolve(playlist, track),
+    if let Some(Media::File(path)) = &track.media {
+        return if path.is_absolute() && path.to_str().is_some() && path.is_file() {
+            TrackAvailability::Original
+        } else {
+            TrackAvailability::Missing
+        };
     }
+    if !is_opensubsonic_track(playlist, track) && can_resolve(playlist, track) {
+        match entry.identity().and_then(|identity| cached.get(&identity)) {
+            Some(true) => return TrackAvailability::Download,
+            Some(false) => return TrackAvailability::Cache,
+            None => {}
+        }
+    }
+    TrackAvailability::Missing
 }
 
 fn apply_rules(
@@ -235,7 +256,7 @@ fn apply_rules(
         });
         for member in &mut row.members {
             member.selectable = representative(member.entry(), rules.source, artist.as_deref())
-                && (!rules.offline_only || offline_member(member));
+                && (!rules.offline_only || member.downloaded());
         }
         if rules.offline_only {
             row.downloaded = row.members.iter().any(|member| member.selectable);
