@@ -1,5 +1,5 @@
 use gpui::{Context, Div, IntoElement, Role, div, prelude::*, px};
-use guise::{Button, IconName, Size, Variant};
+use guise::IconName;
 
 use crate::{
     music::ObjectKind,
@@ -12,10 +12,11 @@ use crate::{
             music::control,
             scrollbar::{ScrollSurface, scroll_offset},
         },
-        design_system::{controls, icons},
+        design_system::icons,
         fluid_glass::{
             artist_portrait::ArtistPortrait,
             artwork::{self, Seed},
+            tokens::size,
         },
         playlist::popup::MenuKind,
     },
@@ -26,7 +27,10 @@ use super::{
     ReleaseFacts, artist_artwork, artist_banner,
     hero_motion::{HERO_ARTWORK_SPAN, cover_span, shared_artwork},
     playlist_key,
-    sticky_hero::{CollapsingMediaHero, HeroHeader, blend_hero_artwork, scroll_to_hero_top},
+    sticky_hero::{
+        CatalogPlayControl, CollapsingMediaHero, HeroHeader, blend_hero_artwork,
+        catalog_hero_actions, scroll_to_hero_top,
+    },
 };
 
 impl MainView {
@@ -88,7 +92,6 @@ impl MainView {
         } else {
             &page.title
         };
-        let standalone_release = kind == ObjectKind::Album && !self.has_selected_release();
         let kind_label = if kind == ObjectKind::Album {
             detail.release_kind_label()
         } else {
@@ -160,6 +163,8 @@ impl MainView {
             (crate::tr!("status.loading"), icons::GlyphState::Loading)
         } else if playing {
             (crate::tr!("action.pause"), icons::GlyphState::Rest)
+        } else if paused {
+            (crate::tr!("action.continue"), icons::GlyphState::Rest)
         } else {
             (crate::tr!("action.listen"), icons::GlyphState::Rest)
         };
@@ -228,7 +233,7 @@ impl MainView {
         };
         let artwork = shared_artwork(artwork, HERO_ARTWORK_SPAN, self.music_hero_motion());
         let controls = self.glass_controls(cx);
-        let compact = hero.play_size() < 50.;
+        let compact = width - 2. * margin < 700. || hero.play_size() < 50.;
         let mut secondary = Vec::new();
         if playable {
             secondary.push(
@@ -242,7 +247,7 @@ impl MainView {
                         false,
                         false,
                     )
-                    .pixel_size(px(32.)),
+                    .pixel_size(px(size::SM)),
                     controls,
                 )
                 .on_click(
@@ -264,91 +269,30 @@ impl MainView {
             )
             .into_any_element(),
         );
-        let actions = div()
-            .flex()
-            .items_center()
-            .gap(px(7.))
-            .when(playable, |actions| {
-                actions.child(
-                    icons::hero_play_icon(
-                        "music-object-play",
-                        label,
-                        playing,
-                        hero.play_size(),
-                        37,
-                        state,
-                        cx,
-                    )
-                    .when(!loading, |button| {
-                        button.on_activate(cx.listener(move |view, _, _, cx| {
-                            if playing || paused {
-                                view.player.update(cx, |bar, cx| {
-                                    bar.command(cx, crate::playback::Playback::toggle_pause)
-                                });
-                            } else {
-                                view.play_object(None, PlaybackAction::Play, cx);
-                            }
-                        }))
-                    }),
-                )
-            });
-        let actions = actions.child(controls::action_cluster(
-            "music-object-secondary-actions",
-            controls,
-            compact,
-            secondary,
-        ));
-        let ink = detail_style::Ink::new(true, high_contrast);
-        let facts = release_facts
-            .filter(|_| hero.release_has_room_for_links())
-            .and_then(|facts| facts.metadata(ink, compact));
-        let station = crate::ui::station::yandex_radio_target(
-            &page.reference,
-            data.profile.as_deref(),
-            title,
-            image,
-        );
-        let release_links = (standalone_release && hero.release_has_room_for_links())
-            .then(|| self.music_link_actions(detail, title, cx))
-            .flatten();
-        let hero = if standalone_release {
-            let facts_height = if facts.is_some() { 23. } else { 0. };
-            let station_height = if station.is_some() { 32. } else { 0. };
-            let links_height = if release_links.is_none() {
-                0.
-            } else {
-                let lines = if width < 1000. && detail.links.len() > 2 {
-                    2.
-                } else {
-                    1.
-                };
-                lines * 26. + if detail.search_open { 62. } else { 0. }
-            };
-            hero.with_extras_height(facts_height + station_height + links_height)
-        } else {
-            hero
-        };
-        let extras = div()
-            .flex()
-            .flex_col()
-            .gap(px(6.))
-            .children(facts)
-            .children(station.map(|target| {
-                Button::new("music-object-station", crate::tr!("catalog.yandex-station"))
-                    .size(Size::Xs)
-                    .variant(Variant::Subtle)
-                    .on_click(cx.listener(move |view, _, window, cx| {
-                        view.open_and_start_station(target.clone(), window, cx)
+        let play_control = CatalogPlayControl::new(width - 2. * margin, hero.play_size());
+        let primary = playable.then(|| {
+            let play = play_control
+                .render("music-object-play", label, playing, 37, state, cx)
+                .when(!loading, |button| {
+                    button.on_activate(cx.listener(move |view, _, _, cx| {
+                        if playing || paused {
+                            view.player.update(cx, |bar, cx| {
+                                bar.command(cx, crate::playback::Playback::toggle_pause)
+                            });
+                        } else {
+                            view.play_object(None, PlaybackAction::Play, cx);
+                        }
                     }))
-            }))
-            .children(release_links)
-            .when(
-                !standalone_release && !self.has_selected_release(),
-                |extras| match profile {
-                    Some(_) => extras,
-                    None => extras.children(self.music_link_actions(detail, title, cx)),
-                },
-            );
+                });
+            (play_control, play.into_any_element())
+        });
+        let (actions, action_width) = catalog_hero_actions(
+            "music-object-secondary-actions", controls, compact, primary, secondary,
+        );
+        let facts = release_facts
+            .filter(|_| hero.has_room_for_metadata())
+            .and_then(|facts| facts.metadata(detail_style::Ink::new(true, high_contrast), compact));
+        let extras = div().children(facts);
         let surface = ScrollSurface::Area(self.scroll.clone());
         let on_scroll = self.workspace_scroll_input(cx);
         Some(hero.render(
@@ -359,11 +303,7 @@ impl MainView {
                 subtitle: Some(subtitle),
                 width,
                 margin,
-                action_width: if playable {
-                    hero.play_size() + 84.
-                } else {
-                    36.
-                },
+                action_width,
                 high_contrast,
             },
             artwork,

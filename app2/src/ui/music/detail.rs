@@ -580,12 +580,35 @@ impl MainView {
             content = content.child(div().h(collapsing.expanded_height() + columns).flex_none());
             if let Some(profile) = artist {
                 content = content.child(self.artist_sources(profile, detail, cx));
+            } else if !in_release {
+                content = content.children(self.music_link_actions(detail, title, cx));
             }
-            if kind == ObjectKind::Album && !collapsing.release_has_room_for_links() {
+            if kind == ObjectKind::Album && !collapsing.has_room_for_metadata() {
                 content = content.children(ReleaseFacts::from_detail(detail).metadata(ink, true));
-                if !in_release {
-                    content = content.children(self.music_link_actions(detail, title, cx));
-                }
+            }
+            if let Some(station) = detail.data.as_ref().and_then(|data| {
+                crate::ui::station::yandex_radio_target(
+                    &data.page.reference,
+                    data.profile.as_deref(),
+                    title,
+                    artwork,
+                )
+            }) {
+                content = content.child(
+                    div().flex().child(
+                        detail_style::radio_action(
+                            "music-object-station",
+                            crate::tr!("catalog.yandex-station"),
+                            44,
+                            compact,
+                            controls,
+                            Some(crate::providers::ProviderId::YandexMusic),
+                        )
+                        .on_activate(cx.listener(move |view, _, window, cx| {
+                            view.open_and_start_station(station.clone(), window, cx);
+                        })),
+                    ),
+                );
             }
         } else {
             let mut station = detail

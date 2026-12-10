@@ -8,7 +8,6 @@ use crate::{
     playback::Status,
     playlist::PlaylistKey,
     ui::{
-        assets::provider_mark,
         components::{
             Activate, button, entity_link, glass_control::Tone, music::compact_control,
             scrollbar::ScrollSurface,
@@ -22,7 +21,8 @@ use crate::{
         music::{
             detail::hero_motion::{HERO_ARTWORK_SPAN, cover_span, shared_artwork},
             detail::sticky_hero::{
-                CollapsingMediaHero, HeroHeader, blend_hero_artwork, scroll_to_hero_top,
+                CatalogPlayControl, CollapsingMediaHero, HeroHeader, blend_hero_artwork,
+                catalog_hero_actions, scroll_to_hero_top,
             },
             detail_style,
         },
@@ -99,13 +99,13 @@ impl MainView {
         } else {
             icons::GlyphState::Disabled
         };
-        let captioned_play = layout.width - 2. * layout.margin >= 700. || collapsing.is_none();
-        let render_play = if captioned_play { icons::hero_play } else { icons::hero_play_icon };
-        let edge = collapsing.map_or(38., |hero| hero.play_size().min(40.));
-        let play_width = if captioned_play { 122. } else { edge };
-        let play = render_play("playlist-play", play_label, playing, edge, 30, state, cx)
-            .w(px(play_width))
-            .flex_none()
+        let available_width = layout.width - 2. * layout.margin;
+        let play_control = CatalogPlayControl::new(
+            if collapsing.is_none() { 700. } else { available_width },
+            collapsing.map_or(38., CollapsingMediaHero::play_size),
+        );
+        let play = play_control
+            .render("playlist-play", play_label, playing, 30, state, cx)
             .when(play_enabled, |button| {
                 button.on_activate(cx.listener(|view, _, _, cx| view.activate_playlist(cx)))
             })
@@ -267,26 +267,19 @@ impl MainView {
             cx,
         );
         if let Some(hero) = collapsing {
-            const GAP: f32 = 8.;
             let show_play = !needs_connection || playing || loading;
-            let action_width = 3. * metrics::CONTROL + 10.
-                + if show_play { play_width + GAP } else { 0. };
             let secondary = vec![
                 shuffle.into_any_element(),
                 pin_toggle.into_any_element(),
                 more.into_any_element(),
             ];
-            let actions = div()
-                .flex()
-                .items_center()
-                .gap(px(GAP))
-                .when(show_play, |row| row.child(play));
-            let actions = actions.child(controls::action_cluster(
+            let (actions, action_width) = catalog_hero_actions(
                 "playlist-hero-secondary-actions",
                 controls,
-                true,
+                layout.compact || hero.play_size() < 50.,
+                show_play.then_some((play_control, play)),
                 secondary,
-            ));
+            );
             let edge = hero.artwork_size();
             let radius = hero.artwork_radius();
             let art = blend_hero_artwork(

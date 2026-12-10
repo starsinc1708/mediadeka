@@ -6,9 +6,13 @@ use gpui::{
 };
 
 use crate::ui::{
-    components::{Activate, button, scrollbar::ScrollSurface},
-    design_system::motion::{MOTION, out_cubic, smoothstep},
-    fluid_glass::tokens,
+    components::{Activate, button, glass_control::Material, scrollbar::ScrollSurface},
+    design_system::{
+        controls::action_cluster,
+        icons::{self, GlyphState},
+        motion::{MOTION, out_cubic, smoothstep},
+    },
+    fluid_glass::tokens::{self, control, size, space},
 };
 
 use super::detail_style;
@@ -29,7 +33,6 @@ pub(in crate::ui) struct CollapsingMediaHero {
     height: f32,
     progress: f32,
     reduced: bool,
-    extras_height: f32,
 }
 
 pub(in crate::ui) struct HeroHeader<'a> {
@@ -42,6 +45,63 @@ pub(in crate::ui) struct HeroHeader<'a> {
     /// Width of the controls including the play button and their spacing.
     pub action_width: f32,
     pub high_contrast: bool,
+}
+
+#[derive(Clone, Copy)]
+pub(in crate::ui) struct CatalogPlayControl {
+    captioned: bool,
+    edge: f32,
+}
+
+impl CatalogPlayControl {
+    pub(in crate::ui) fn new(available_width: f32, edge: f32) -> Self {
+        Self { captioned: available_width >= 700., edge: edge.min(size::LG) }
+    }
+
+    pub(in crate::ui) fn width(self) -> f32 {
+        if self.captioned { 132. } else { self.edge }
+    }
+
+    pub(in crate::ui) fn render(
+        self,
+        id: &'static str,
+        label: &'static str,
+        playing: bool,
+        order: isize,
+        state: GlyphState,
+        cx: &App,
+    ) -> gpui::Stateful<Div> {
+        let control = if self.captioned { icons::hero_play } else { icons::hero_play_icon };
+        control(id, label, playing, self.edge, order, state, cx)
+            .w(px(self.width()))
+            .flex_none()
+    }
+}
+
+pub(in crate::ui) fn catalog_hero_actions(
+    id: &'static str,
+    material: Material,
+    compact: bool,
+    primary: Option<(CatalogPlayControl, AnyElement)>,
+    secondary: Vec<AnyElement>,
+) -> (Div, f32) {
+    let count = secondary.len();
+    let secondary_width = count as f32 * size::SM
+        + if count > 1 {
+            (count - 1) as f32 * control::DIVIDER_WIDTH + 2. * (control::CLUSTER_INSET + 1.)
+        } else {
+            0.
+        };
+    let width = primary.as_ref().map_or(0., |(layout, _)| {
+        layout.width() + if count > 0 { space::SM } else { 0. }
+    }) + secondary_width;
+    let row = div()
+        .flex()
+        .items_center()
+        .gap(px(space::SM))
+        .children(primary.map(|(_, element)| element))
+        .when(count > 0, |row| row.child(action_cluster(id, material, compact, secondary)));
+    (row, width)
 }
 
 impl CollapsingMediaHero {
@@ -67,7 +127,6 @@ impl CollapsingMediaHero {
             height: expanded_height - offset,
             progress,
             reduced,
-            extras_height: 28.,
         }
     }
 
@@ -94,12 +153,7 @@ impl CollapsingMediaHero {
         )
     }
 
-    pub(super) fn with_extras_height(mut self, height: f32) -> Self {
-        self.extras_height = height;
-        self
-    }
-
-    pub(super) fn release_has_room_for_links(self) -> bool {
+    pub(super) fn has_room_for_metadata(self) -> bool {
         self.expanded_cover >= 120.
     }
 
@@ -168,10 +222,20 @@ impl CollapsingMediaHero {
         } else {
             0.
         };
-        let meta_size = mix(15., 12., t);
-        if self.reduced && t == 0. {
-            // The stacked typography must fit the clipped scroll footprint.
-            let title_space = height - 2. * 4. - meta_size * 1.25 - 3.;
+        let play = self.play_size();
+        let actions_right = (width - props.action_width - space::XS).max(0.);
+        let actions_slide = smoothstep((t - 0.18) / 0.64);
+        let pin_actions_below_title = props.action_width > 0.
+            && actions_right < text_left + MIN_TITLE_SPACE
+            && height < 110.;
+        let text_gap = if pin_actions_below_title { 1. } else { 3. };
+        let mut meta_size = mix(15., 12., t);
+        if pin_actions_below_title {
+            title_size = title_size.min(15.);
+            extra_line = 0.;
+            meta_size = 10.;
+        } else if self.reduced && t == 0. {
+            let title_space = height - 2. * space::XS - meta_size * 1.25 - text_gap;
             if title_size * 1.08 * (1. + extra_line) > title_space {
                 extra_line = 0.;
                 title_size = title_size.min(title_space / 1.08);
@@ -179,37 +243,47 @@ impl CollapsingMediaHero {
         }
         let title_lines = if extra_line > 0.65 { 2 } else { 1 };
         let title_height = title_size * 1.08 * (1. + extra_line);
-        let play = self.play_size();
-        let actions_right = (width - props.action_width - 4.).max(text_left);
-        let actions_slide = smoothstep((t - 0.18) / 0.64);
-        let title_block = title_height + meta_size * 1.25 + 3.;
-        let max_stacked_title_y = (height - title_block - play - 12.).max(4.);
-        let title_y = mix(
-            (height * 0.19).clamp(4., max_stacked_title_y),
-            (height - title_size * 1.08 - 17.) * 0.5,
-            t,
-        );
+        let title_block = title_height + meta_size * 1.25 + text_gap;
+        let max_stacked_title_y = (height - title_block - play - space::MD).max(space::XS);
+        let title_y = if pin_actions_below_title {
+            2.
+        } else {
+            mix(
+                (height * 0.19).clamp(space::XS, max_stacked_title_y),
+                (height - title_size * 1.08 - 17.) * 0.5,
+                t,
+            )
+        };
         let text_bottom = title_y + title_block;
-        let actions_y = mix(
-            (text_bottom + 8.).min(height - play - 4.),
-            (height - play) * 0.5,
-            smoothstep((t - 0.53) / 0.47),
-        );
-        let mut actions_left = mix(text_left, actions_right, actions_slide);
-        if actions_y < text_bottom - 2. && actions_left < text_left + MIN_TITLE_SPACE {
+        let actions_y = if pin_actions_below_title {
+            height - play
+        } else {
+            mix(
+                (text_bottom + space::SM).min(height - play - space::XS),
+                (height - play) * 0.5,
+                smoothstep((t - 0.53) / 0.47),
+            )
+        };
+        let mut actions_left = mix(text_left, actions_right, actions_slide).min(actions_right);
+        if pin_actions_below_title
+            || (actions_y < text_bottom - 2. && actions_left < text_left + MIN_TITLE_SPACE)
+        {
             actions_left = actions_right;
         }
-        let title_width = if actions_y >= text_bottom - 2. || props.action_width == 0. {
+        let title_width = if pin_actions_below_title
+            || actions_y >= text_bottom - 2.
+            || props.action_width == 0.
+        {
             width - text_left
         } else {
-            actions_left - text_left - 8.
+            actions_left - text_left - space::SM
         };
         let ink = detail_style::Ink::new(true, props.high_contrast);
         let surface: Hsla = rgb(tokens::CANVAS).into();
         let extras_top = actions_y + play + 5.;
         let extras_alpha = 1. - smoothstep((t - 0.19) / 0.38);
         let show_extras = extras_alpha > 0.
-            && extras_top + self.extras_height <= height
+            && extras_top + 28. <= height
             && (!self.reduced || self.progress() == 0.);
 
         div()
@@ -271,7 +345,7 @@ impl CollapsingMediaHero {
                             .w(px(title_width.max(1.)))
                             .flex()
                             .flex_col()
-                            .gap(px(3.))
+                            .gap(px(text_gap))
                             .child(
                                 button(
                                     format!("{}-top", props.title_id),
@@ -300,6 +374,7 @@ impl CollapsingMediaHero {
                                     div()
                                         .truncate()
                                         .text_size(px(meta_size))
+                                        .line_height(px(meta_size * 1.2))
                                         .text_color(ink.secondary)
                                         .child(subtitle),
                                 )
