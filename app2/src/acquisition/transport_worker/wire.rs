@@ -102,7 +102,7 @@ pub(super) fn hex<const N: usize>(value: &str) -> Result<[u8; N], String> {
         return Err("The approved BitTorrent worker hash is malformed".into());
     }
     let mut bytes = [0; N];
-    for (out, pair) in bytes.iter_mut().zip(value.as_bytes().chunks_exact(2)) {
+    for (out, pair) in bytes.iter_mut().zip(value.as_bytes().as_chunks::<2>().0) {
         let part =
             std::str::from_utf8(pair).map_err(|_| "The approved BitTorrent hash is malformed")?;
         *out = u8::from_str_radix(part, 16)

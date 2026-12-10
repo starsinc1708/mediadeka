@@ -64,7 +64,20 @@ pub(crate) fn download_selected(
     let _slot = WorkerSlot::acquire(check)?;
     let exact_fd = PathBuf::from(format!("/proc/self/fd/{}", worker.as_raw_fd()));
     let mut command = process::command(exact_fd, &dir, transfer.runner);
-    process::download(&mut command, &frame, request.bytes, check)?;
+    let mut reported = 0;
+    let monotonic_progress = &mut |bytes| {
+        if bytes > reported {
+            reported = bytes;
+            progress(bytes);
+        }
+    };
+    process::download(
+        &mut command,
+        &frame,
+        request.bytes,
+        check,
+        monotonic_progress,
+    )?;
     drop(worker);
     let mut verified = open_plain(
         &dir.join("payload.part"),
@@ -76,7 +89,7 @@ pub(crate) fn download_selected(
         request.bytes,
         request.file_sha256,
         check,
-        &mut progress,
+        monotonic_progress,
     )
 }
 

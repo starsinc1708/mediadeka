@@ -46,7 +46,12 @@ fn worker_replies_only_after_exact_request_is_closed() {
     let (_scratch, mut child) = shell(
         "IFS= read -r line; [ \"$line\" = bounded ] || exit 3; if IFS= read -r extra; then exit 4; fi; printf 'P 7\\nD\\n'",
     );
-    download(&mut child, b"bounded\n", 7, &mut || Ok(())).unwrap();
+    let mut updates = Vec::new();
+    download(&mut child, b"bounded\n", 7, &mut || Ok(()), &mut |value| {
+        updates.push(value)
+    })
+    .unwrap();
+    assert_eq!(updates, [7]);
 }
 
 #[test]
@@ -56,18 +61,24 @@ fn revoked_lease_reaps_worker_without_publishing() {
     let start = Instant::now();
     let path = scratch.path().join("pid");
     let mut seen: Option<String> = None;
-    let result = download(&mut child, b"wait\n", 4, &mut || {
-        if let Ok(pid) = fs::read_to_string(&path)
-            && !pid.is_empty()
-        {
-            seen = Some(pid);
-            return Err("the reviewed lease was revoked".into());
-        }
-        if start.elapsed() >= Duration::from_secs(2) {
-            return Err("fixture did not start".into());
-        }
-        Ok(())
-    });
+    let result = download(
+        &mut child,
+        b"wait\n",
+        4,
+        &mut || {
+            if let Ok(pid) = fs::read_to_string(&path)
+                && !pid.is_empty()
+            {
+                seen = Some(pid);
+                return Err("the reviewed lease was revoked".into());
+            }
+            if start.elapsed() >= Duration::from_secs(2) {
+                return Err("fixture did not start".into());
+            }
+            Ok(())
+        },
+        &mut |_| {},
+    );
     assert_eq!(result.unwrap_err(), "the reviewed lease was revoked");
     let pid = seen.unwrap();
     assert!(!Path::new("/proc").join(pid).exists());
@@ -76,8 +87,15 @@ fn revoked_lease_reaps_worker_without_publishing() {
 
 #[test]
 fn a_nonzero_process_exit_cannot_complete_even_with_done_frame() {
-    let (_scratch, mut child) = shell("IFS= read -r line; printf 'D\\n'; exit 2");
-    assert!(download(&mut child, b"request\n", 10, &mut || Ok(())).is_err());
+    let (_scratch, mut child) = shell("IFS= read -r line; printf 'P 10\\nD\\n'; exit 2");
+    let mut updates = Vec::new();
+    assert!(
+        download(&mut child, b"request\n", 10, &mut || Ok(()), &mut |value| {
+            updates.push(value)
+        })
+        .is_err()
+    );
+    assert_eq!(updates, [10]);
 }
 
 #[test]

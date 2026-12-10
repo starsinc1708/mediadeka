@@ -55,6 +55,7 @@ pub(super) fn download(
     frame: &[u8],
     file_bytes: u64,
     check: &mut impl FnMut() -> Result<(), String>,
+    progress: &mut impl FnMut(u64),
 ) -> Result<(), String> {
     check()?;
     let child = command
@@ -119,7 +120,9 @@ pub(super) fn download(
                 }
                 Ok(n) => {
                     if response.feed(&buffer[..n])? {
+                        check()?;
                         last_advance = Instant::now();
+                        progress(response.last);
                     }
                     worked = true;
                 }
