@@ -121,7 +121,7 @@ async fn capture(scene: Scene, output: &Path, cx: &mut AsyncApp) -> gpui::Result
     evidence["exported"] = frame(window, raw, scene, &directory, "backup-exported", cx)?;
 
     window.update(cx, |view, _, cx| {
-        view.open_backup_for_capture(archive.clone(), false, cx)
+        view.open_backup_for_capture(archive.clone(), cx)
     })?;
     let preview = wait_backup(
         window,
@@ -161,7 +161,7 @@ async fn capture(scene: Scene, output: &Path, cx: &mut AsyncApp) -> gpui::Result
     let junk = directory.join("broken.mediadeka-backup");
     fs::write(&junk, b"not a backup")?;
     window.update(cx, |view, _, cx| {
-        view.open_backup_for_capture(junk.clone(), false, cx)
+        view.open_backup_for_capture(junk.clone(), cx)
     })?;
     wait_backup(
         window,
@@ -189,7 +189,7 @@ async fn capture(scene: Scene, output: &Path, cx: &mut AsyncApp) -> gpui::Result
     evidence["broken"] = broken;
 
     window.update(cx, |view, _, cx| {
-        view.open_backup_for_capture(archive.clone(), false, cx)
+        view.open_backup_for_capture(archive.clone(), cx)
     })?;
     wait_backup(
         window,
@@ -221,7 +221,7 @@ async fn capture(scene: Scene, output: &Path, cx: &mut AsyncApp) -> gpui::Result
     evidence["merged"]["outcome"] = merged["operation"]["outcome"].clone();
 
     window.update(cx, |view, _, cx| {
-        view.open_backup_for_capture(archive.clone(), false, cx)
+        view.open_backup_for_capture(archive.clone(), cx)
     })?;
     wait_backup(
         window,

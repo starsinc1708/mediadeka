@@ -436,7 +436,7 @@ impl Store {
         bytes: &[u8],
         policy: ImportPolicy,
     ) -> Result<BackupPreview> {
-        let parsed = parse_backup(bytes)?;
+        let parsed = parse_backup(bytes, policy)?;
         let mut connection = self.connect()?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
         let existing = read_sections(&transaction)?;
@@ -483,7 +483,7 @@ impl Store {
         bytes: &[u8],
         policy: ImportPolicy,
     ) -> Result<ImportReport> {
-        let parsed = parse_backup(bytes)?;
+        let parsed = parse_backup(bytes, policy)?;
         let mut connection = self.connect()?;
         let current = schema_version(&connection)? as i64;
         let mut warnings = Vec::new();
@@ -593,7 +593,7 @@ impl Store {
     }
 }
 
-fn parse_backup(bytes: &[u8]) -> Result<ParsedBackup> {
+fn parse_backup(bytes: &[u8], policy: ImportPolicy) -> Result<ParsedBackup> {
     if bytes.len() > MAX_BACKUP_BYTES {
         return Err(StoreError::BackupTooLarge);
     }
@@ -628,6 +628,9 @@ fn parse_backup(bytes: &[u8]) -> Result<ParsedBackup> {
         return Err(StoreError::BackupInvalid);
     }
     file.sections.validate()?;
+    if policy == ImportPolicy::Replace && !file.omitted.is_empty() {
+        return Err(StoreError::BackupMergeOnly);
+    }
     Ok(ParsedBackup { file })
 }
 
@@ -4321,13 +4324,19 @@ mod tests {
     }
 
     #[test]
-    fn partial_export_keeps_valid_sections_and_reports_the_omitted_one() {
+    fn partial_backup_refuses_replace_and_merges_into_nonempty_profile() {
         let directory = tempfile::tempdir().unwrap();
         let source = Store::open(directory.path().join("source")).unwrap();
         let track = directory.path().join("first.flac");
         fs::write(&track, b"audio").unwrap();
         let connection = source.connect().unwrap();
         insert_playlist(&connection, "Kept", &track, "One", None);
+        connection
+            .execute(
+                "INSERT INTO credential_cleanup (provider, credential_ref) VALUES ('spotify', 'source-only-marker')",
+                [],
+            )
+            .unwrap();
         connection
             .execute(
                 "INSERT INTO listening_history
@@ -4345,6 +4354,23 @@ mod tests {
             .export_profile_backup_with(ExportPolicy::Partial)
             .unwrap();
         let target = Store::open(directory.path().join("target")).unwrap();
+        assert!(
+            !std::str::from_utf8(&bytes)
+                .unwrap()
+                .contains("source-only-marker")
+        );
+        sample_profile(&target, &track);
+        let before = read_sections(&target.connect().unwrap()).unwrap();
+        assert!(!before.listening_history.is_empty());
+        assert!(matches!(
+            target.preview_profile_backup_with(&bytes, ImportPolicy::Replace),
+            Err(StoreError::BackupMergeOnly)
+        ));
+        assert!(matches!(
+            target.import_profile_backup(&bytes, ImportPolicy::Replace),
+            Err(StoreError::BackupMergeOnly)
+        ));
+        assert_eq!(read_sections(&target.connect().unwrap()).unwrap(), before);
         let preview = target.preview_profile_backup(&bytes).unwrap();
         assert!(preview.warnings.iter().any(|warning| matches!(
             warning,
@@ -4361,14 +4387,16 @@ mod tests {
             1
         );
         target
-            .import_profile_backup(&bytes, ImportPolicy::Replace)
+            .import_profile_backup(&bytes, ImportPolicy::Merge)
             .unwrap();
+        let after = read_sections(&target.connect().unwrap()).unwrap();
+        assert_eq!(after.listening_history, before.listening_history);
         let total: i64 = target
             .connect()
             .unwrap()
             .query_row("SELECT COUNT(*) FROM local_playlist", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(total, 1);
+        assert_eq!(total, 2);
     }
 
     #[test]

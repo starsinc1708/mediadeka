@@ -322,6 +322,7 @@ pub(crate) enum StoreError {
     NoProfileFolder,
     NewerVersion(i64),
     BackupInvalid,
+    BackupMergeOnly,
     BackupUnsupported,
     BackupNewer(i64),
     BackupTooLarge,
@@ -348,6 +349,7 @@ impl fmt::Display for StoreError {
                 formatter.write_str(&crate::trf!("storage.newer-version", version))
             }
             Self::BackupInvalid => formatter.write_str(crate::tr!("backup.invalid")),
+            Self::BackupMergeOnly => formatter.write_str(crate::tr!("backup.merge-only")),
             Self::BackupUnsupported => formatter.write_str(crate::tr!("backup.unsupported")),
             Self::BackupNewer(version) => {
                 formatter.write_str(&crate::trf!("backup.newer", version))
