@@ -657,7 +657,7 @@ impl MainView {
             if group != Some(item.group) {
                 group = Some(item.group);
                 headings += 1;
-                list = list.child(div().id(("search-palette-group", item.group)).role(Role::Heading).aria_label(item.group).flex_none()
+                list = list.child(div().id(("search-palette-group", headings)).role(Role::Heading).aria_label(item.group).flex_none()
                     .px(px(space::SM)).pt(px(space::XS)).pb(px(2.))
                     .text_size(px(text::CAPTION)).text_color(secondary()).child(item.group));
             }
@@ -717,14 +717,16 @@ impl MainView {
         }
         let revealed_child = Rc::clone(&palette.revealed_child);
         let scroll = palette.scroll.clone();
-        let list = list.on_children_prepainted(move |_, window, _| {
-            if revealed_child.replace(selected_child) != selected_child
-                && let Some(child) = selected_child
-            {
-                scroll.scroll_to_item(child);
-                window.request_animation_frame();
-            }
-        });
+        let list = div()
+            .on_children_prepainted(move |_, window, _| {
+                if revealed_child.replace(selected_child) != selected_child
+                    && let Some(child) = selected_child
+                {
+                    scroll.scroll_to_item(child);
+                    window.request_animation_frame();
+                }
+            })
+            .child(list);
         let (status, accessible_status) = live.unwrap_or_else(|| {
             let hint = crate::tr!("search.palette-hint").to_owned();
             (hint.clone(), hint)

@@ -201,7 +201,7 @@ impl Store {
     pub(crate) fn recommendation_files(&self, seed: u64) -> Result<Vec<(i64, usize, PlaylistTrack)>> {
         let connection = self.connect()?;
         let snapshot = connection.unchecked_transaction()?;
-        let count: u64 = snapshot.query_row("SELECT COUNT(*) FROM local_playlist_track", [], |row| row.get(0))?;
+        let count: u64 = snapshot.query_row("SELECT COUNT(*) FROM local_playlist_track", [], |row| super::listening_stats::unsigned_column(row, 0))?;
         if count == 0 { return Ok(Vec::new()); }
         let offset = seed.wrapping_mul(6_364_136_223_846_793_005) % count;
         let window = 384_u64.min(count);
@@ -215,11 +215,11 @@ impl Store {
             let mut seen = HashSet::new();
             for (start, limit) in [(0, 96), (offset, tail), (0, window - tail)] {
                 if limit == 0 { continue; }
-                let mut rows = query.query(params![limit, start])?;
+                let mut rows = query.query(params![i64::try_from(limit).map_err(|_| StoreError::InvalidData)?, i64::try_from(start).map_err(|_| StoreError::InvalidData)?])?;
                 while let Some(row) = rows.next()? {
                     let path: String = row.get(0)?;
                     if seen.insert(path.clone()) {
-                        tracks.push((row.get(6)?, row.get(7)?, file_track_with_path(row, path)?));
+                        tracks.push((row.get(6)?, super::listening_stats::unsigned_column(row, 7)?, file_track_with_path(row, path)?));
                     }
                 }
             }
@@ -249,10 +249,10 @@ impl Store {
              ORDER BY track.added DESC, track.playlist_id DESC, track.ordinal DESC
              LIMIT ?3",
         )?;
-        let mut rows = statement.query(params![oldest, newest, limit])?;
+        let mut rows = statement.query(params![oldest, newest, i64::try_from(limit).map_err(|_| StoreError::InvalidData)?])?;
         let mut tracks = Vec::new();
         while let Some(row) = rows.next()? {
-            tracks.push((row.get(6)?, row.get(7)?, file_track(row)?));
+            tracks.push((row.get(6)?, super::listening_stats::unsigned_column(row, 7)?, file_track(row)?));
         }
         Ok(tracks)
     }
@@ -305,10 +305,10 @@ impl Store {
              SELECT path, title, artist, album, duration, added, playlist_id, ordinal, matched_artist
              FROM matches ORDER BY by_artist, likes DESC, matched_artist, path LIMIT ?1",
         )?;
-        let mut rows = statement.query([limit])?;
+        let mut rows = statement.query([i64::try_from(limit).map_err(|_| StoreError::InvalidData)?])?;
         let mut tracks = Vec::new();
         while let Some(row) = rows.next()? {
-            tracks.push((row.get(6)?, row.get(7)?, file_track(row)?, row.get(8)?));
+            tracks.push((row.get(6)?, super::listening_stats::unsigned_column(row, 7)?, file_track(row)?, row.get(8)?));
         }
         Ok(tracks)
     }

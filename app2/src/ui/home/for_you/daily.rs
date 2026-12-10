@@ -247,7 +247,7 @@ impl MainView {
                 .flex()
                 .flex_col()
                 .gap(px(space::XS))
-                .children(mix.tracks.iter().take(PREVIEW_COUNT).map(|track| {
+                .children(mix.tracks.iter().take(PREVIEW_COUNT).enumerate().map(|(index, track)| {
                     let entry = &track.entry.track;
                     let reason = match category {
                         Category::Daily => explanation(&track.reasons),
@@ -272,7 +272,12 @@ impl MainView {
                     } else {
                         entry.artist.as_str()
                     };
-                    preview_track(entry.localized_title(), artist, reason)
+                    preview_track(
+                        labels.id(&format!("preview-track-{index}")),
+                        entry.localized_title(),
+                        artist,
+                        reason,
+                    )
                 }))
         });
         Some(
@@ -325,7 +330,12 @@ impl MainView {
     }
 }
 
-fn preview_track(title: &str, artist: &str, reason: Option<String>) -> Div {
+fn preview_track(
+    id: String,
+    title: &str,
+    artist: &str,
+    reason: Option<String>,
+) -> Stateful<Div> {
     let details = [(!artist.is_empty()).then_some(artist), reason.as_deref()]
         .into_iter()
         .flatten()
@@ -337,6 +347,8 @@ fn preview_track(title: &str, artist: &str, reason: Option<String>) -> Div {
         format!("{title} · {details}")
     };
     div()
+        .id(id.clone())
+        .accessibility_id(id)
         .role(Role::ListItem)
         .aria_label(label)
         .min_w_0()

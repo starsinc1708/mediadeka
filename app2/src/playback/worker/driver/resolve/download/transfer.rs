@@ -14,7 +14,11 @@ use std::{
 use serde::{Deserialize, Serialize};
 use sha1::Sha1;
 use sha2::{Digest, Sha256};
-use ureq::{Agent, Body, http::Response};
+use ureq::{
+    Agent, Body, SendBody,
+    http::{Request, Response},
+    middleware::MiddlewareNext,
+};
 
 use crate::{
     providers::{downloads::DownloadCandidate, request_limit, response_limit},
@@ -114,17 +118,7 @@ pub(super) fn fetch(
         .timeout_connect(Some(Duration::from_secs(5)))
         .timeout_recv_response(Some(Duration::from_secs(6)))
         .timeout_recv_body(Some(Duration::from_secs(30)))
-        .middleware(|req, next: ureq::middleware::MiddlewareNext<'_>| {
-            crate::providers::http_cooldown_for(
-                req,
-                next,
-                Some(crate::telemetry::diagnostics::caller(
-                    "media_source",
-                    "ureq_download",
-                    "original_download",
-                )),
-            )
-        })
+        .middleware(original_download_request)
         .build()
         .into();
     let mut request = agent
@@ -256,6 +250,21 @@ pub(super) fn fetch(
         let _ = fs::remove_file(&slot.state);
     }
     Ok(ready)
+}
+
+fn original_download_request(
+    request: Request<SendBody>,
+    next: MiddlewareNext<'_>,
+) -> Result<Response<Body>, ureq::Error> {
+    crate::providers::http_cooldown_for(
+        request,
+        next,
+        Some(crate::telemetry::diagnostics::caller(
+            "media_source",
+            "ureq_download",
+            "original_download",
+        )),
+    )
 }
 
 fn acquire_ready(

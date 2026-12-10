@@ -510,6 +510,7 @@ impl Render for MiniPlayer {
                 .min_w_0()
                 .child(
                     div()
+                        .id("mini-track-title")
                         .truncate()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_size(px(if dense { tokens::text::BODY } else { tokens::text::TRACK_TITLE }))

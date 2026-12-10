@@ -780,6 +780,7 @@ fn render_queue_row(
             _ => phase.label(),
         };
         div()
+            .id(("queue-row-phase", id))
             .size(px(metrics::GLYPH))
             .flex_none()
             .tooltip(guise::tooltip(hint))
@@ -897,6 +898,7 @@ fn render_queue_row(
                 .children(artist_node)
                 .children(origin_detail.map(|detail| {
                     div()
+                        .id(("queue-row-origin", id))
                         .truncate()
                         .tooltip(guise::tooltip(detail.clone()))
                         .text_size(px(fluid::text::CAPTION))
@@ -906,7 +908,7 @@ fn render_queue_row(
         )
         .when_some(fluid, |row, style| {
             row.children(provider.map(|provider| {
-                div().flex_none()
+                div().id(("queue-row-provider", id)).flex_none()
                     .tooltip(guise::tooltip(provider.display_name()))
                     .child(provider_mark(provider, 13.))
             })).child(marker(if current && playable { style.title(true) } else { meta }))

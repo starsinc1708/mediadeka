@@ -1127,15 +1127,11 @@ impl Select {
                             .filter(|choice| choice.separator_before)
                             .count();
                         let bounds = layout.geometry(anchor, align_end, (count, rules));
-                        panel.track_scroll(&scroll.handle).on_children_prepainted(
-                            move |_, window, _| {
-                                let target = Some((child, bounds));
-                                if scroll.revealed.replace(target) != target {
-                                    scroll.handle.scroll_to_item(child);
-                                    window.request_animation_frame();
-                                }
-                            },
-                        )
+                        let target = Some((child, bounds));
+                        if scroll.revealed.replace(target) != target {
+                            scroll.handle.scroll_to_item(child);
+                        }
+                        panel.track_scroll(&scroll.handle)
                     })
                     .on_action(cx.listener(move |view, _: &Escape, window, cx| {
                         state(view).close(window, cx);

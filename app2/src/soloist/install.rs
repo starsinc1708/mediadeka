@@ -13,6 +13,11 @@ use std::{io::SeekFrom, os::windows::process::CommandExt, path::Component};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tempfile::{NamedTempFile, TempDir};
+use ureq::{
+    Body, SendBody,
+    http::{Request, Response},
+    middleware::MiddlewareNext,
+};
 use url::Url;
 #[cfg(windows)]
 use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
@@ -180,17 +185,7 @@ fn download(destination: &mut File, cancelled: &AtomicBool) -> Result<(), String
         .timeout_resolve(Some(Duration::from_secs(8)))
         .timeout_per_read(Some(Duration::from_secs(8)))
         .timeout_global(Some(Duration::from_secs(120)))
-        .middleware(|req, next: ureq::middleware::MiddlewareNext<'_>| {
-            crate::telemetry::diagnostics::observe(
-                req,
-                next,
-                crate::telemetry::diagnostics::caller(
-                    "spotify",
-                    "ureq_soloist",
-                    "installer_download",
-                ),
-            )
-        })
+        .middleware(installer_download_request)
         .build()
         .new_agent();
     for _ in 0..=5 {
@@ -236,6 +231,17 @@ fn download(destination: &mut File, cancelled: &AtomicBool) -> Result<(), String
         return Ok(());
     }
     Err(crate::tr!("soloist.cdn-too-many-redirects").into())
+}
+
+fn installer_download_request(
+    request: Request<SendBody>,
+    next: MiddlewareNext<'_>,
+) -> Result<Response<Body>, ureq::Error> {
+    crate::telemetry::diagnostics::observe(
+        request,
+        next,
+        crate::telemetry::diagnostics::caller("spotify", "ureq_soloist", "installer_download"),
+    )
 }
 
 fn trusted(url: &Url) -> bool {

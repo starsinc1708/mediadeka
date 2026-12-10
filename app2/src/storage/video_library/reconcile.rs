@@ -1,4 +1,4 @@
-use std::{path::Path, sync::atomic::{AtomicBool, Ordering}};
+use std::{collections::HashSet, path::Path, sync::atomic::{AtomicBool, Ordering}};
 use super::*;
 
 pub(super) fn apply(

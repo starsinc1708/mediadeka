@@ -9,7 +9,11 @@ use std::{
 };
 
 use serde_json::Value;
-use ureq::{Agent, Body, http::Response};
+use ureq::{
+    Agent, Body, SendBody,
+    http::{Request, Response},
+    middleware::MiddlewareNext,
+};
 use url::Url;
 
 use super::{PublicLink, public_link};
@@ -40,21 +44,26 @@ pub(super) fn client() -> Agent {
                 .max_redirects(0)
                 .max_redirects_will_error(false)
                 .http_status_as_error(false)
-                .middleware(|req, next: ureq::middleware::MiddlewareNext<'_>| {
-                    crate::providers::http_cooldown_for(
-                        req,
-                        next,
-                        Some(crate::telemetry::diagnostics::caller(
-                            "third_party",
-                            "ureq_metadata",
-                            "public_metadata",
-                        )),
-                    )
-                })
+                .middleware(public_metadata_request)
                 .build()
                 .new_agent()
         })
         .clone()
+}
+
+fn public_metadata_request(
+    request: Request<SendBody>,
+    next: MiddlewareNext<'_>,
+) -> std::result::Result<Response<Body>, ureq::Error> {
+    crate::providers::http_cooldown_for(
+        request,
+        next,
+        Some(telemetry::diagnostics::caller(
+            "third_party",
+            "ureq_metadata",
+            "public_metadata",
+        )),
+    )
 }
 
 pub(super) fn json(agent: &Agent, url: &str, cancelled: &AtomicBool) -> Result<Value> {
@@ -72,13 +81,22 @@ pub(super) fn musicbrainz_json(
     user_agent: &str,
     cancelled: &AtomicBool,
 ) -> Result<Value> {
-    if url.scheme() != "https" || url.host_str() != Some("musicbrainz.org")
-        || url.port().is_some() || !url.username().is_empty() || url.password().is_some()
+    if url.scheme() != "https"
+        || url.host_str() != Some("musicbrainz.org")
+        || url.port().is_some()
+        || !url.username().is_empty()
+        || url.password().is_some()
     {
         return Err(LookupError::Unsupported);
     }
     with_public_budget(cancelled, || {
-        let response = get_as(agent, url.as_str(), "application/json", user_agent, cancelled)?;
+        let response = get_as(
+            agent,
+            url.as_str(),
+            "application/json",
+            user_agent,
+            cancelled,
+        )?;
         let mut response = match response.status().as_u16() {
             200 => response,
             404 => return Err(LookupError::Missing),
@@ -159,7 +177,13 @@ fn body(response: &mut Response<Body>) -> impl Read + '_ {
 }
 
 fn get(agent: &Agent, url: &str, accept: &str, cancelled: &AtomicBool) -> Result<Response<Body>> {
-    get_as(agent, url, accept, concat!("Mediadeka/", env!("CARGO_PKG_VERSION")), cancelled)
+    get_as(
+        agent,
+        url,
+        accept,
+        concat!("Mediadeka/", env!("CARGO_PKG_VERSION")),
+        cancelled,
+    )
 }
 
 fn get_as(

@@ -10,7 +10,7 @@ impl Store {
             tx.execute("DELETE FROM listening_outbox WHERE service='listenbrainz' AND lease<=unixepoch()", [])?;
         }
         let counts = tx.query_row("SELECT COUNT(*) FILTER(WHERE state='pending'),COUNT(*) FILTER(WHERE state='blocked')
-            FROM listening_outbox WHERE service='listenbrainz'", [], |row| Ok((row.get(0)?,row.get(1)?)))?;
+            FROM listening_outbox WHERE service='listenbrainz'", [], |row| Ok((super::super::listening_stats::unsigned_column::<usize>(row, 0)?, super::super::listening_stats::unsigned_column::<usize>(row, 1)?)))?;
         tx.commit()?;
         Ok(counts)
     }

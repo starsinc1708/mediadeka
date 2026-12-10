@@ -601,7 +601,7 @@ impl MainView {
             Some(Ok(details)) if details.days.is_empty() => block.child(div().text_color(ink.secondary)
                 .child(tr!("history.stats.no-period-data"))),
             Some(Ok(details)) => block
-                .child(div().role(Role::Status).child(stats_totals(details.listened_ms, details.plays)))
+                .child(div().id("history-stats-detail-totals").role(Role::Status).child(stats_totals(details.listened_ms, details.plays)))
                 .child(div().text_size(px(tokens::text::CAPTION)).text_color(ink.secondary)
                     .child(tr!("history.stats.detail-days-note")))
                 .children(details.days.iter().map(|day| {

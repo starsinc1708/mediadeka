@@ -117,7 +117,7 @@ pub(super) fn enqueue(connection: &Connection, listen: &Listen, historical: bool
         )?;
         if known { return Ok(false); }
     }
-    let count: usize = connection.query_row("SELECT COUNT(*) FROM listening_outbox", [], |row| row.get(0))?;
+    let count: usize = connection.query_row("SELECT COUNT(*) FROM listening_outbox", [], |row| super::super::listening_stats::unsigned_column(row, 0))?;
     if count >= OUTBOX_CAPACITY {
         return Err(StoreError::PlaylistInput(crate::tr!("account.listenbrainz-outbox-full").into()));
     }

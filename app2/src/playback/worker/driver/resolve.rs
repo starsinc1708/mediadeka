@@ -23,8 +23,8 @@ use librespot_core::SpotifyUri;
 use crate::{
     music::sound::{self, AlternateStream},
     playback::{
-        AudioQuality, ExternalPlayback, PlaybackMode, QueueEntry, SoundSource, SourceFallback, SourceKey,
-        SourceOption, SourcePreference, SourcePriority, is_opensubsonic_track,
+        AudioQuality, ExternalPlayback, PlaybackMode, QueueEntry, SoundSource, SourceFallback,
+        SourceKey, SourceOption, SourcePreference, SourcePriority, is_opensubsonic_track,
         soloist::{Preparation, SoloistAudio},
     },
     playlist::Media,
@@ -359,8 +359,14 @@ fn resolve(
     }
     if let SourcePreference::Only(key) = &request.preference {
         let store = open_store().ok();
-        if let SourceKey::Provider { binding: account, .. } = key {
-            if !store.as_ref().is_some_and(|store| store.account_binding_is_current(account).unwrap_or(false)) {
+        if let SourceKey::Provider {
+            binding: account, ..
+        } = key
+        {
+            if !store
+                .as_ref()
+                .is_some_and(|store| store.account_binding_is_current(account).unwrap_or(false))
+            {
                 return Err(crate::tr!("playback.source-binding-changed").into());
             }
             decision.explicit_account = Some(account.as_ref());
@@ -398,7 +404,7 @@ fn resolve(
         });
     }
     if let Some((provider, profile)) = request.preference.strict_target() {
-        return strict_route(request, decision, open_store, provider, profile, download_started);
+        return strict_route(request, open_store, provider, profile, download_started);
     }
     if let Ok(Some(file)) = local_file(&request.entry) {
         return Ok(Route::Ready(Box::new(file)));
@@ -408,7 +414,10 @@ fn resolve(
     let preferred_account = match &request.preference {
         SourcePreference::ProfilePriority(provider, profile) => {
             let account = if SourcePriority::supports_provider(*provider) {
-                store.as_ref().ok().zip(profile.as_deref())
+                store
+                    .as_ref()
+                    .ok()
+                    .zip(profile.as_deref())
                     .and_then(|(store, profile)| active_account(store, *provider, profile))
             } else {
                 None
@@ -519,14 +528,24 @@ fn resolve(
 
 fn strict_route(
     request: &Resolve,
-    mut decision: Decision<'_>,
     open_store: impl FnOnce() -> Result<Store, StoreError>,
     provider: ProviderId,
     profile: Option<&str>,
     download_started: impl FnOnce(),
 ) -> Result<Route, Failure> {
+    let mut decision = Decision::new(
+        &request.cancelled,
+        &request.rejected,
+        request.setup_failed,
+        Preparation::Playback,
+    );
     decision.check_cancelled()?;
-    let unavailable = || crate::trf!("playback.strict-source-unavailable", provider = provider.display_name());
+    let unavailable = || {
+        crate::trf!(
+            "playback.strict-source-unavailable",
+            provider = provider.display_name()
+        )
+    };
     let store = open_store().map_err(|error| format!("{} · {error}", unavailable()))?;
     let account = profile
         .filter(|_| SourcePriority::supports_provider(provider))
@@ -694,7 +713,10 @@ fn cached_selection(
 
 fn active_account(store: &Store, provider: ProviderId, profile: &str) -> Option<Account> {
     let account = store.account(provider, profile).ok().flatten()?;
-    store.account_binding_is_current(&account).ok()?.then_some(account)
+    store
+        .account_binding_is_current(&account)
+        .ok()?
+        .then_some(account)
 }
 
 fn metadata_account(entry: &QueueEntry, store: Option<&Store>) -> Option<Account> {

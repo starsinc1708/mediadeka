@@ -17,6 +17,11 @@ pub(super) use discovery::discover;
 #[cfg(test)]
 use discovery::discover_on;
 use relay::Relay;
+use ureq::{
+    Body, SendBody,
+    http::{Request, Response},
+    middleware::MiddlewareNext,
+};
 use url::Url;
 
 const XML_LIMIT: u64 = 128 * 1024;
@@ -360,15 +365,20 @@ fn lan_agent(timeout: Duration) -> ureq::Agent {
         .max_redirects(0)
         .http_status_as_error(false)
         .timeout_global(Some(timeout))
-        .middleware(|req, next: ureq::middleware::MiddlewareNext<'_>| {
-            crate::telemetry::diagnostics::observe(
-                req,
-                next,
-                crate::telemetry::diagnostics::caller("dlna", "ureq_lan", "renderer_request"),
-            )
-        })
+        .middleware(renderer_request)
         .build()
         .into()
+}
+
+fn renderer_request(
+    request: Request<SendBody>,
+    next: MiddlewareNext<'_>,
+) -> Result<Response<Body>, ureq::Error> {
+    crate::telemetry::diagnostics::observe(
+        request,
+        next,
+        crate::telemetry::diagnostics::caller("dlna", "ureq_lan", "renderer_request"),
+    )
 }
 
 fn parse_time(value: &str) -> Option<f64> {

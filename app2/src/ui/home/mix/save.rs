@@ -1,6 +1,6 @@
 use std::{path::PathBuf, sync::atomic::AtomicBool};
 
-use gpui::{Context, Div, Role, Task, div, prelude::*, px};
+use gpui::{Context, Div, Role, Stateful, Task, div, prelude::*, px};
 use guise::{Button, Size};
 
 use crate::{
@@ -146,7 +146,13 @@ impl MainView {
     }
 }
 
-fn status(message: String) -> Div {
-    div().role(Role::Status).text_size(px(text::CAPTION)).text_color(secondary())
+fn status(message: String) -> Stateful<Div> {
+    div()
+        .id("home-mix-save-status")
+        .accessibility_id("home-mix-save-status")
+        .role(Role::Status)
+        .aria_label(message.clone())
+        .text_size(px(text::CAPTION))
+        .text_color(secondary())
         .child(message)
 }

@@ -51,7 +51,7 @@ impl Store {
                 let scope = super::super::listening_stats::listening_metadata_scope(&entry.key, &entry.track);
                 let (provider, profile) = scope.as_ref().map_or(("", ""), |(provider, profile)| (provider.as_str(), profile.as_ref()));
                 let matches = measure.query_map(params![first, last, entry.track.title, entry.track.artist, provider, profile],
-                    |r| Ok((r.get::<_, String>(0)?, r.get::<_, u64>(1)?)))?
+                    |r| Ok((r.get::<_, String>(0)?, super::super::listening_stats::unsigned_column::<u64>(r, 1)?)))?
                     .collect::<rusqlite::Result<Vec<_>>>()?;
                 let [(play_id, millis)] = matches.as_slice() else { continue; };
                 let Some((timestamp, suffix)) = play_id.split_once('-') else { continue; };

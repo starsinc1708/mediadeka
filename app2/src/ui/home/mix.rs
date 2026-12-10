@@ -319,8 +319,16 @@ impl MainView {
         };
         let activity = active_label.or(radio_notice).map(|label| {
             div().flex().flex_wrap().items_center().gap(px(8.))
-                .child(div().role(Role::Status).text_size(px(12.)).text_color(secondary())
-                    .child(label.to_owned()))
+                .child(
+                    div()
+                        .id("home-recommendation-activity")
+                        .accessibility_id("home-recommendation-activity")
+                        .role(Role::Status)
+                        .aria_label(label)
+                        .text_size(px(12.))
+                        .text_color(secondary())
+                        .child(label.to_owned()),
+                )
                 .when(radio && !queue_open, |status| {
                     status.child(ControlVariant::TextAction.text_button(
                         Button::new("home-radio-stop", crate::tr!("home.radio-stop"))

@@ -118,10 +118,10 @@ impl MainView {
                     view.fetch_jellyfin_shelf(parent.clone(), cx))));
         }
         if shelf.pending.is_some() {
-            block = block.child(div().role(Role::Status).child(tr!("video.library.loading")));
+            block = block.child(div().id("jellyfin-catalog-loading").role(Role::Status).child(tr!("video.library.loading")));
         }
         if let Some(error) = &shelf.error {
-            block = block.child(div().role(Role::Status).text_color(rgb(tokens::ERROR)).child(error.clone()));
+            block = block.child(div().id("jellyfin-catalog-error").role(Role::Status).text_color(rgb(tokens::ERROR)).child(error.clone()));
         }
         if let Some((account, page)) = &shelf.data {
             if page.entries.is_empty() { block = block.child(tr!("video.library.empty")); }

@@ -426,7 +426,7 @@ impl PlayerBar {
                             })),
                     ),
             )
-            .children(fields.into_iter().map(|(field, value)| {
+            .children(fields.into_iter().enumerate().map(|(index, (field, value))| {
                 div()
                     .flex()
                     .h(px(layout.item_height))
@@ -438,6 +438,7 @@ impl PlayerBar {
                     .child(div().flex_none().text_color(secondary()).child(field))
                     .child(
                         div()
+                            .id(("sound-details-field", index))
                             .min_w_0()
                             .truncate()
                             .tooltip(guise::tooltip(value.clone()))

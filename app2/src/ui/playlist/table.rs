@@ -4,7 +4,7 @@ use gpui::{
     AccessibleAction, AnyElement, ClickEvent, Context, Div, FontWeight, IntoElement, Role, Window,
     div, prelude::*, px,
 };
-use guise::IconName;
+use guise::{Icon, IconName};
 
 use crate::playlist::PlaylistTrack;
 use crate::ui::{
@@ -64,6 +64,7 @@ impl MainView {
                     .flex()
                     .items_center()
                     .gap(px(layout.cell_gap))
+                    .id("playlist-track-toolbar")
                     .role(Role::Toolbar)
                     .aria_label(tr!("playlist.track-columns"))
                     .h(px(PINNED_SEARCH_ROW))
