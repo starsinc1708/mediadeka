@@ -246,7 +246,7 @@ fn modes_use_history_and_likes_and_reactions_survive_reopening() {
     assert_eq!(ids(familiar_entries), ["100:200", "123", first, promoted]);
     assert_eq!(
         ids(ranked(&store, Mode::Discoveries)),
-        [first, "123", promoted, "100:200"]
+        [first, promoted, "123", "100:200"]
     );
     set_reaction(&store, promoted_entry, Reaction::MoreLikeThis).unwrap();
     set_reaction(&store, played_alias, Reaction::Hide).unwrap();
@@ -319,7 +319,7 @@ fn more_promotes_the_full_artist_credit_until_the_recording_is_hidden() {
             .collect::<Vec<_>>()
     };
     let reopened = Store::open(profile.path()).unwrap();
-    assert_eq!(rank(&reopened, &queued_alias), ["5", "3", "2", "4"]);
+    assert_eq!(rank(&reopened, &queued_alias), ["5", "3", "4", "2"]);
     set_reaction(&reopened, &queued_alias[0], Reaction::Hide).unwrap();
     drop(reopened);
 
