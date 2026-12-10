@@ -1247,7 +1247,10 @@ impl MainView {
     }
 
     fn video_folders(&self, cx: &Context<Self>) -> Div {
+        use crate::ui::design_system::controls::{ControlState, control_availability};
+
         let sources = &self.video_library.sources;
+        let scanning = self.video_library.busy;
         let block = div()
             .flex()
             .flex_col()
@@ -1272,6 +1275,33 @@ impl MainView {
         block.child(div().flex().flex_col().gap(px(space::SM)).children(
             sources.iter().enumerate().map(|(index, source)| {
                 let source = source.clone();
+                let description = if scanning {
+                    format!("{} · {}", source.location, tr!("video.library.indexing"))
+                } else {
+                    source.location.clone()
+                };
+                let reindex = button(
+                    format!("video-reindex-{}", source.id.as_str()),
+                    format!("{} · {}", tr!("video.library.reindex"), source.name),
+                    70 + index as isize,
+                )
+                .h(px(tokens::size::XS))
+                .px(px(space::SM))
+                .rounded(px(radius::CONTROL))
+                .text_size(px(text::CAPTION))
+                .child(tr!("video.library.reindex"));
+                let reindex = control_availability(
+                    reindex,
+                    ControlState { disabled: scanning, ..ControlState::default() },
+                )
+                .aria_description(description)
+                .when(scanning, |button| button.opacity(0.5))
+                .when(!scanning, |button| {
+                    let source = source.clone();
+                    button.on_activate(cx.listener(move |view, _, window, cx| {
+                        view.reindex_video_source(source.clone(), window, cx);
+                    }))
+                });
                 div()
                     .id(format!("video-folder-{}", source.id.as_str()))
                     .w_full()
@@ -1311,24 +1341,7 @@ impl MainView {
                                 )
                             }),
                     )
-                    .child(
-                        button(
-                            format!("video-reindex-{}", source.id.as_str()),
-                            format!("{} · {}", tr!("video.library.reindex"), source.name),
-                            70 + index as isize,
-                        )
-                        .aria_description(source.location.clone())
-                        .h(px(tokens::size::XS))
-                        .px(px(space::SM))
-                        .rounded(px(radius::CONTROL))
-                        .text_size(px(text::CAPTION))
-                        .child(tr!("video.library.reindex"))
-                        .on_activate(cx.listener(
-                            move |view, _, window, cx| {
-                                view.reindex_video_source(source.clone(), window, cx);
-                            },
-                        )),
-                    )
+                    .child(reindex)
             }),
         ))
     }
