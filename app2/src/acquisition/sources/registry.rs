@@ -7,7 +7,10 @@ use std::{
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
 
-use super::{ApprovedSource, SourceCatalog, endpoints::check_network_endpoint_in_registry, network::NetworkCatalogEndpoint, valid_sha256};
+use super::{
+    ApprovedSource, SourceCatalog, endpoints::check_network_endpoint_in_registry,
+    network::NetworkCatalogEndpoint, valid_sha256,
+};
 use crate::acquisition::torrent::TorrentManifest;
 
 const DIRECTORY: &str = "torrent-source-catalogs";

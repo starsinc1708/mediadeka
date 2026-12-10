@@ -9,8 +9,8 @@ pub(crate) use endpoints::{list_network_catalogs, remove_network_catalog, save_n
 #[cfg(test)]
 pub(crate) use network::TestNetworkClient;
 pub(crate) use network::{
-    NetworkCatalogEndpoint, NetworkSearchFailure, NetworkSearchHit, NetworkSearchResults,
-    approve_network_catalog_hit, search_network_catalogs,
+    NetworkCatalogEndpoint, NetworkSearchHit, NetworkSearchResults, approve_network_catalog_hit,
+    search_network_catalogs,
 };
 pub(crate) use registry::{
     SavedCatalog, check_not_revoked, check_registered, install_catalog, list_catalogs,

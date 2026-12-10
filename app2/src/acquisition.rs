@@ -32,6 +32,10 @@ pub(crate) use search_download::{
     ReleaseAvailability, ReleasePicker, accept_search_hit, release_picker,
 };
 pub(crate) use sources::{
+    NetworkCatalogEndpoint, NetworkSearchHit, NetworkSearchResults, approve_network_catalog_hit,
+    list_network_catalogs, remove_network_catalog, save_network_catalog, search_network_catalogs,
+};
+pub(crate) use sources::{
     RegisteredLocator, SavedCatalog, list_catalogs, resolve_catalog_source, revoke_catalog,
 };
 pub(crate) use sources::{TorrentSearchHit, TorrentSearchQuery, search_authorized_torrents};

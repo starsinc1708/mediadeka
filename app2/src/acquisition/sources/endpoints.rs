@@ -59,9 +59,11 @@ pub(crate) fn save_network_catalog(
         .is_some();
     if !known {
         let count = tx
-            .query_row("SELECT count(*) FROM network_catalog_endpoints", [], |row| {
-                row.get::<_, i64>(0)
-            })
+            .query_row(
+                "SELECT count(*) FROM network_catalog_endpoints",
+                [],
+                |row| row.get::<_, i64>(0),
+            )
             .map_err(error)?;
         if count >= MAX_ENDPOINTS {
             return Err("This profile already uses the maximum number of network catalogs".into());
@@ -91,14 +93,15 @@ pub(super) fn check_network_endpoint_in_registry(
     endpoint: &NetworkCatalogEndpoint,
 ) -> Result<(), String> {
     if configured(db)?
-        && db.query_row(
-            "SELECT 1 FROM network_catalog_endpoints WHERE url = ?1",
-            [endpoint.as_str()],
-            |row| row.get::<_, i64>(0),
-        )
-        .optional()
-        .map_err(error)?
-        .is_some()
+        && db
+            .query_row(
+                "SELECT 1 FROM network_catalog_endpoints WHERE url = ?1",
+                [endpoint.as_str()],
+                |row| row.get::<_, i64>(0),
+            )
+            .optional()
+            .map_err(error)?
+            .is_some()
     {
         Ok(())
     } else {
@@ -150,14 +153,19 @@ mod tests {
         let endpoint = save_network_catalog(first.path(), url).unwrap();
         assert_eq!(save_network_catalog(first.path(), url).unwrap(), endpoint);
         for n in 2..=4 {
-            save_network_catalog(first.path(), &format!("https://example.org/catalog/{n}")).unwrap();
+            save_network_catalog(first.path(), &format!("https://example.org/catalog/{n}"))
+                .unwrap();
         }
         assert!(save_network_catalog(first.path(), "https://example.org/catalog/5").is_err());
         assert_eq!(list_network_catalogs(first.path()).unwrap().len(), 4);
         assert!(list_network_catalogs(other.path()).unwrap().is_empty());
         remove_network_catalog(first.path(), &endpoint).unwrap();
         assert_eq!(list_network_catalogs(first.path()).unwrap().len(), 3);
-        assert!(!list_network_catalogs(first.path()).unwrap().contains(&endpoint));
+        assert!(
+            !list_network_catalogs(first.path())
+                .unwrap()
+                .contains(&endpoint)
+        );
         save_network_catalog(first.path(), "https://example.org/catalog/5").unwrap();
     }
 }
