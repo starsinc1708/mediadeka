@@ -488,16 +488,20 @@ impl LibraryGeneration {
         })
     }
 
-    pub(crate) fn window(&self, range: Range<usize>) -> Result<Vec<LibraryRow>, StoreError> {
-        let projection = self
+    fn ranked_rows(
+        &self,
+        range: Range<usize>,
+    ) -> Result<impl Iterator<Item = (usize, &LibraryRow)> + '_, StoreError> {
+        let rows = self
             .projection
             .lock()
-            .map_err(|_| StoreError::InvalidData)?;
-        let rows = projection.page(range)?;
-        Ok(rows
-            .into_iter()
-            .map(|(_, row, _)| self.index.rows[row].clone())
-            .collect())
+            .map_err(|_| StoreError::InvalidData)?
+            .page(range)?;
+        Ok(rows.into_iter().map(|(rank, row, _)| (rank, &self.index.rows[row])))
+    }
+
+    pub(crate) fn window(&self, range: Range<usize>) -> Result<Vec<LibraryRow>, StoreError> {
+        Ok(self.ranked_rows(range)?.map(|(_, row)| row.clone()).collect())
     }
 
     pub(crate) fn anchor_rank(&self, key: &EntryKey) -> Result<Option<usize>, StoreError> {
@@ -521,7 +525,7 @@ impl LibraryGeneration {
                 return Ok(None);
             }
             let end = start.saturating_add(LIBRARY_PAGE_SIZE).min(self.total);
-            for (rank, row) in (start..end).zip(self.window(start..end)?) {
+            for (rank, row) in self.ranked_rows(start..end)? {
                 let entry = row.playback_entry(&self.scopes, self.only_downloaded);
                 let EntryAction::Track(playlist, track) = &entry.action else {
                     continue;
@@ -554,7 +558,7 @@ impl LibraryGeneration {
                 return Ok(Vec::new());
             }
             let end = start.saturating_add(LIBRARY_PAGE_SIZE).min(self.total);
-            tracks.extend(self.window(start..end)?.into_iter().filter_map(|row| {
+            tracks.extend(self.ranked_rows(start..end)?.filter_map(|(_, row)| {
                 let entry = row.entry(&self.scopes);
                 match &entry.action {
                     EntryAction::Track(key @ PlaylistKey::Local(_), track) if entry.downloaded => {
