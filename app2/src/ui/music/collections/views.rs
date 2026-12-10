@@ -1610,9 +1610,12 @@ mod tests {
         cx.run_until_parked();
         raw.update(&mut cx, |_, window, cx| window.draw(cx).clear(cx))
             .unwrap();
-        window
+        let trigger = window
             .update(&mut cx, |view, window, cx| {
+                view.music.library_source_select.focus_trigger(window, cx);
+                let trigger = window.focused(cx).unwrap();
                 view.open_space_switcher(window, cx);
+                trigger
             })
             .unwrap();
         raw.update(&mut cx, |_, window, cx| window.draw(cx).clear(cx))
@@ -1649,8 +1652,9 @@ mod tests {
             .unwrap();
         press(&mut cx, "escape");
         window
-            .update(&mut cx, |view, _, _| {
+            .update(&mut cx, |view, window, cx| {
                 assert!(!view.music.library_source_select.is_open());
+                assert_eq!(window.focused(cx).as_ref(), Some(&trigger));
             })
             .unwrap();
         press(&mut cx, "down");
@@ -1666,7 +1670,8 @@ mod tests {
                 assert!(view.music.library_source_select.is_open());
             })
             .unwrap();
-        press(&mut cx, "end");
+        press(&mut cx, "home");
+        press(&mut cx, "down");
         press(&mut cx, "space");
         window
             .update(&mut cx, |view, _, _| {

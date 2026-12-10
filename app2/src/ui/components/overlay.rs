@@ -1047,6 +1047,7 @@ impl Select {
             trigger
         };
         let trigger = trigger
+            .debug_selector(|| label.trigger.into())
             .when(label.enabled, |trigger| {
                 trigger.track_focus(&self.trigger).on_toggle(
                     opened,
