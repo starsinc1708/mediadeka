@@ -140,3 +140,37 @@ jobs:
             dist/Mediadeka-*-preview-macos-arm64.zip
             dist/SHA256SUMS-macos-arm64.txt
           if-no-files-found: error
+
+  debian-torrent-worker:
+    if: github.event.pull_request.head.ref == 'implementation/tim-186-torrent-transport-v5'
+    runs-on: ubuntu-24.04
+    container: debian:13
+    timeout-minutes: 18
+    defaults:
+      run:
+        shell: bash
+        working-directory: .
+    steps:
+      - name: Install native dependencies from signed Debian repositories
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            ca-certificates git python3 cmake g++ make pkg-config libboost-dev libssl-dev \
+            libtorrent-rasterbar-dev=2.0.11-1 libtorrent-rasterbar2.0t64=2.0.11-1
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Identify the exact source for the package
+        run: bash scripts/Select-Desktop-Source.sh
+      - name: Build and verify the release-mode native worker
+        run: |
+          cmake -S native/torrent-worker -B "$RUNNER_TEMP/torrent-build" \
+            -DCMAKE_BUILD_TYPE=Release -DMEDIADEKA_TORRENT_LOCAL_TEST_LIBS=OFF
+          cmake --build "$RUNNER_TEMP/torrent-build" --config Release --parallel 2
+          cmake --install "$RUNNER_TEMP/torrent-build" --config Release --prefix "$RUNNER_TEMP/torrent-release"
+          worker="$RUNNER_TEMP/torrent-release/bin/mediadeka-torrent-worker"
+          readelf -d "$worker" > "$RUNNER_TEMP/torrent-dynamic.txt"
+          if grep -Eq '\((RPATH|RUNPATH)\)' "$RUNNER_TEMP/torrent-dynamic.txt"; then exit 1; fi
+          sha256sum "$worker"
+          python3 native/torrent-worker/verify_worker.py "$worker"
