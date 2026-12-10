@@ -19,6 +19,7 @@ use super::presentation::{self, Tone};
 enum Health {
     Disconnected,
     Connected,
+    Saved,
     Loading,
     SigningOut,
     Authorize,
@@ -46,6 +47,7 @@ impl Health {
         match self {
             Self::Disconnected => crate::tr!("settings.disconnected"),
             Self::Connected => crate::tr!("account.connected"),
+            Self::Saved => crate::tr!("settings.connections.saved-account"),
             Self::Loading => crate::tr!("account.syncing"),
             Self::SigningOut => crate::tr!("settings.connections.signing-out"),
             Self::Authorize => crate::tr!("account.sign-in-required"),
@@ -58,7 +60,7 @@ impl Health {
 
     fn tone(self) -> Tone {
         match self {
-            Self::Disconnected => Tone::Neutral,
+            Self::Disconnected | Self::Saved => Tone::Neutral,
             Self::Connected => Tone::Good,
             Self::Authorize | Self::Problem => Tone::Error,
             _ => Tone::Caution,
@@ -81,7 +83,7 @@ fn health(home: &HomeView, provider: ProviderId, profile: Option<&Profile>, scre
     }
     let Some(profile) = profile else { return Health::Disconnected; };
     if !primary(home, provider, profile) {
-        return Health::Connected;
+        return Health::Saved;
     }
     if matches!(screen, Screen::Pending(Intent::Refresh | Intent::Startup | Intent::SwitchAccount)) {
         return Health::Loading;
@@ -157,6 +159,8 @@ impl MainView {
         let connected = profile.is_some();
         let is_primary = profile.is_some_and(|p| primary(home, provider, p));
         let health = health(home, provider, profile, self.state.screen());
+        let saved_content = is_primary && health.can_retry()
+            && matches!(&home.content, HomeContent::Cached { .. } | HomeContent::Partial { .. });
         let palette = theme(cx);
         let glass = self.glass_controls(cx);
         let name = provider.display_name();
@@ -198,7 +202,10 @@ impl MainView {
             .child(div().min_w_0().flex().flex_col().gap(px(2.))
                 .child(div().text_size(px(text::CARD_TITLE)).font_weight(FontWeight::SEMIBOLD).child(name))
                 .when_some(detail, |col, label| col.child(div().text_size(px(text::CAPTION)).text_color(palette.text()).child(label)))
-                .child(presentation::state(format!("settings-provider-state-{}", provider.as_str()), health.label(), health.tone(), cx)));
+                .child(presentation::state(format!("settings-provider-state-{}", provider.as_str()), health.label(), health.tone(), cx))
+                .when(saved_content, |info| {
+                    info.child(presentation::note(crate::tr!("settings.connections.saved-content"), cx))
+                }));
         let actions = div().flex().flex_wrap().items_center().gap(px(space::XS))
             .when_some(profile.filter(|_| !is_primary), |actions, profile| {
                 let profile_id = profile.id.clone();
@@ -210,9 +217,9 @@ impl MainView {
             })
             .when(is_primary && health.can_retry(), |actions| actions.child(
                 ControlVariant::SecondaryButton.text_button(
-                    Button::new(format!("settings-provider-retry-{}", provider.as_str()), crate::tr!("action.retry")).variant(Variant::Default), glass)
+                    Button::new(format!("settings-provider-retry-{}", provider.as_str()), crate::tr!("settings.connections.retry-load")).variant(Variant::Default), glass)
                     .size(Size::Xs).tab_order(order + 1).disabled(!interactive)
-                    .accessible_name(format!("{} · {name}", crate::tr!("action.retry")))
+                    .accessible_name(format!("{} · {name}", crate::tr!("settings.connections.retry-load")))
                     .on_click(cx.listener(|view, _, _, cx| view.run(Intent::Refresh, cx)))))
             .child(action)
             .when(connected && sign_in, |actions| actions.child(

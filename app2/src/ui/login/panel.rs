@@ -5,8 +5,8 @@ use gpui::{
 use guise::{Button, Icon, IconName, Scrollbar, TextInput, Variant, theme};
 
 use crate::{
-    providers::{LoginInput, LoginPrompt, ProviderId},
-    state::Screen,
+    providers::{ErrorKind, LoginInput, LoginPrompt, ProviderId},
+    state::{Issue, Screen},
     ui::{
         MainView,
         components::{
@@ -21,8 +21,8 @@ use crate::{
 };
 
 use super::{
-    Connection, Form, Phase, actions_row, message, open_link, provider_heading, soundcloud_input,
-    status_message, youtube_validation_error,
+    Connection, Form, Phase, actions_row, connection_issue_text, message, open_link,
+    provider_heading, soundcloud_input, status_message, youtube_validation_error,
 };
 
 impl MainView {
@@ -322,19 +322,32 @@ impl MainView {
                     ),
             ),
             Phase::Finished => {
-                let (id, detail, warning) = match self.state.screen() {
+                let (id, detail, warning, action) = match self.state.screen() {
                     Screen::Cancelled(_) => (
                         "login-cancelled",
                         crate::tr!("account.sign-in-canceled").into(),
                         false,
+                        true,
                     ),
-                    Screen::Failed(failure) => ("login-error", failure.issue.to_string(), true),
+                    Screen::Failed(failure) => {
+                        let edit_input = matches!(&failure.issue, Issue::Provider(error)
+                            if matches!(error.kind, ErrorKind::InvalidInput | ErrorKind::Rejected));
+                        (
+                            "login-error",
+                            connection_issue_text(&failure.issue).to_owned(),
+                            true,
+                            entry.form.is_none() || edit_input,
+                        )
+                    },
                     _ => return None,
                 };
                 Some(
                     banner(warning, glass, cx)
-                        .child(status_message(id, detail, cx))
-                        .when(!warning || entry.form.is_none(), |banner| {
+                        .child(message(detail.clone(), cx)
+                            .id(id).accessibility_id(id)
+                            .role(if warning { Role::Alert } else { Role::Status })
+                            .aria_label(detail.clone()).aria_value(detail))
+                        .when(action, |banner| {
                             let label = if entry.form.is_none() {
                                 crate::tr!("action.retry")
                             } else {

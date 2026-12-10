@@ -708,13 +708,32 @@ impl MainView {
             Screen::Pending(intent) => self
                 .route_surface(cx)
                 .child(heading(pending_title(*intent), 25.))
-                .child(message(crate::tr!("account.loading-data"), cx)),
+                .child(status_message(
+                    "account-route-pending",
+                    if *intent == Intent::Guest {
+                        crate::tr!("account.guest-opening")
+                    } else {
+                        crate::tr!("account.loading-data")
+                    }.to_owned(),
+                    cx,
+                ))
+                .when(*intent == Intent::Guest, |panel| {
+                    panel.child(actions_row().child(
+                        ControlVariant::TextAction.text_button(
+                            Button::new("guest-cancel", crate::tr!("action.cancel"))
+                                .variant(Variant::Light).tab_order(19),
+                            self.glass_controls(cx),
+                        )
+                        .disabled(!self.state.can_leave_login())
+                        .on_click(cx.listener(|view, _, window, cx| view.cancel(window, cx))),
+                    ))
+                }),
             Screen::Cancelled(intent) => {
                 self.outcome_panel(crate::tr!("account.cancelled-action"), None, *intent, cx)
             }
             Screen::Failed(fail) => self.outcome_panel(
                 crate::tr!("account.could-not-continue"),
-                Some(fail.issue.to_string()),
+                Some(connection_issue_text(&fail.issue).to_owned()),
                 fail.intent,
                 cx,
             ),
@@ -752,7 +771,11 @@ impl MainView {
     ) -> Div {
         self.route_surface(cx)
             .child(heading(title, 26.))
-            .children(detail.map(|detail| message(detail, cx)))
+            .children(detail.map(|detail| message(detail.clone(), cx)
+                .id("account-route-error")
+                .accessibility_id("account-route-error")
+                .role(Role::Alert)
+                .aria_label(detail)))
             .child(
                 actions_row().child(
                     ControlVariant::DialogAction
@@ -765,7 +788,14 @@ impl MainView {
                         .on_click(
                             cx.listener(move |this, _, window, cx| this.retry(intent, window, cx)),
                         ),
-                ),
+                ).when(intent == Intent::Guest, |actions| actions.child(
+                    ControlVariant::TextAction.text_button(
+                        Button::new("guest-back-to-options", crate::tr!("account.back-to-services"))
+                            .variant(Variant::Light).tab_order(20),
+                        self.glass_controls(cx),
+                    )
+                    .on_click(cx.listener(|view, _, window, cx| view.show_welcome(window, cx))),
+                )),
             )
     }
 
@@ -866,6 +896,22 @@ async fn run_login(
         })
         .await?;
     Some(work.finish_login_async(&store, result).await)
+}
+
+fn connection_issue_text(issue: &Issue) -> &'static str {
+    match issue {
+        Issue::Provider(error) => match error.kind {
+            ErrorKind::Network => crate::tr!("account.problem-offline"),
+            ErrorKind::Unavailable => crate::tr!("account.problem-unavailable"),
+            ErrorKind::RateLimited { .. } => crate::tr!("settings.connections.rate-limited"),
+            ErrorKind::Expired | ErrorKind::Revoked => crate::tr!("account.problem-expired"),
+            ErrorKind::Rejected => crate::tr!("account.problem-rejected"),
+            ErrorKind::InvalidInput => crate::tr!("account.problem-input"),
+            ErrorKind::Cancelled => crate::tr!("account.cancelled-action"),
+            ErrorKind::InvalidResponse => crate::tr!("account.problem-response"),
+        },
+        Issue::Storage(_) => crate::tr!("account.problem-profile"),
+    }
 }
 
 fn pending_title(intent: Intent) -> &'static str {
