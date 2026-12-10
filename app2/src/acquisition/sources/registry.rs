@@ -336,12 +336,15 @@ fn canonical_pin(pin: &str) -> Result<String, String> {
 pub(super) fn connect(profile_dir: &Path, create: bool) -> Result<Option<Connection>, String> {
     let root = profile_dir.canonicalize().map_err(error)?.join(DIRECTORY);
     if create {
-        let mut builder = DirBuilder::new();
+        let builder = DirBuilder::new();
         #[cfg(unix)]
-        {
+        let builder = {
             use std::os::unix::fs::DirBuilderExt;
+
+            let mut builder = builder;
             builder.mode(0o700);
-        }
+            builder
+        };
         if let Err(e) = builder.create(&root)
             && e.kind() != io::ErrorKind::AlreadyExists
         {
