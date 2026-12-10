@@ -318,13 +318,14 @@ fn load_source(
         let has_candidates = |data: &Playlist| {
             data.tracks.iter().take(CANDIDATES_PER_PLAYLIST).any(|track| candidate_track(&key, track))
         };
-        let cached_first = saved_only || saved.as_ref().is_some_and(|snapshot| {
+        let fresh = saved.as_ref().is_some_and(|snapshot| {
             snapshot.receipt.as_ref()
                 .is_some_and(|receipt| playlist_snapshot_fresh(receipt.saved_at_ms))
-                && has_candidates(&snapshot.playlist)
         });
+        let cached_first = saved_only || fresh && saved.as_ref()
+            .is_some_and(|snapshot| has_candidates(&snapshot.playlist));
         let data = if !cached_first {
-            match scope.refresh(true, cancelled) {
+            match scope.refresh(fresh, cancelled) {
                 Ok(loaded) => loaded.playlist,
                 Err(error) if error.revokes_account() => {
                     bindings.insert(selection.profile.clone(), None);
