@@ -691,8 +691,12 @@ impl MainView {
                     && library.series.is_empty()
                     && library.continue_watching.is_empty()
                     && !library.loading
+                    && !library.busy
+                    && library.error.is_none()
+                    && !library.sources.iter().any(|source| source.unreachable)
                 {
-                    body = body.child(empty_state());
+                    let has_folder = library.sources.iter().any(|source| source.kind == SourceKind::LocalFolder);
+                    body = body.child(local_empty_state(!has_folder));
                 }
                 body.into_any_element()
             }
@@ -1388,8 +1392,9 @@ impl MainView {
     }
 }
 
-fn empty_state() -> Div {
+fn local_empty_state(offer_add_folder: bool) -> Div {
     div()
+        .role(Role::Status)
         .flex()
         .flex_col()
         .gap(px(space::XS))
@@ -1398,14 +1403,16 @@ fn empty_state() -> Div {
             div()
                 .text_size(px(text::SECTION_TITLE))
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(tr!("video.library.empty")),
+                .child(tr!("video.library.empty-local")),
         )
-        .child(
-            div()
-                .text_size(px(text::BODY))
-                .text_color(secondary())
-                .child(tr!("video.library.empty-help")),
-        )
+        .when(offer_add_folder, |state| {
+            state.child(
+                div()
+                    .text_size(px(text::BODY))
+                    .text_color(secondary())
+                    .child(tr!("video.library.empty-help")),
+            )
+        })
 }
 
 fn video_row(

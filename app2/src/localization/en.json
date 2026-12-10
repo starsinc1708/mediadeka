@@ -2212,6 +2212,7 @@
   "video.library.empty-continue": "Nothing to continue watching.",
   "video.library.empty-folders": "No folders connected yet.",
   "video.library.empty-help": "Add a folder with movies and series.",
+  "video.library.empty-local": "No videos in the local catalog yet",
   "video.library.episode-label": "Season {season} · episode {number}",
   "video.library.episode-name": "{number}. {name}",
   "video.library.error": "Couldn't load the video library: {error}",

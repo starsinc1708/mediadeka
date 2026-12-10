@@ -2212,6 +2212,7 @@
   "video.library.empty-continue": "Нет незавершённого просмотра.",
   "video.library.empty-folders": "Папки ещё не подключены.",
   "video.library.empty-help": "Добавьте папку с фильмами и сериалами.",
+  "video.library.empty-local": "В локальном каталоге пока нет видео",
   "video.library.episode-label": "Сезон {season} · эпизод {number}",
   "video.library.episode-name": "{number}. {name}",
   "video.library.error": "Не удалось загрузить видеотеку: {error}",
