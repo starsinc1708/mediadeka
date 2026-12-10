@@ -93,6 +93,20 @@ impl ShelfLabels {
                 icon: Some(IconName::Heart),
                 order: 42,
             },
+            Category::FavoriteArtists => Self {
+                prefix: "home-artists-mix",
+                title: tr!("home.artists-mix-title"),
+                subtitle: tr!("home.artists-mix-local"),
+                play: tr!("home.artists-mix-play"),
+                preview: tr!("home.artists-mix-preview"),
+                refresh: tr!("home.daily-mix-refresh"),
+                refresh_accessible: tr!("home.artists-mix-refresh-accessible"),
+                loading: tr!("home.artists-mix-loading"),
+                empty: tr!("home.artists-mix-empty"),
+                stale: tr!("home.artists-mix-stale"),
+                icon: Some(IconName::UserRound),
+                order: 44,
+            },
         }
     }
 
@@ -130,6 +144,7 @@ impl MainView {
             (Category::ForgottenFavorites, Some(count)) => {
                 trf!("home.forgotten-mix-track-count", count)
             }
+            (Category::FavoriteArtists, Some(count)) => trf!("home.artists-mix-track-count", count),
             (_, None) => labels.subtitle.to_owned(),
         };
         let actions = div()
@@ -232,8 +247,16 @@ impl MainView {
                         Category::ForgottenFavorites => track.last_played.as_deref()
                             .map(readable_date)
                             .map(|date| trf!("home.forgotten-mix-last-listened", date)),
+                        Category::FavoriteArtists => track.favorite_artist.as_deref()
+                            .filter(|artist| !artist.trim().is_empty())
+                            .map(|artist| trf!("home.artists-mix-credit", artist)),
                     };
-                    preview_track(entry.localized_title(), &entry.artist, reason)
+                    let artist = if category == Category::FavoriteArtists && reason.is_some() {
+                        ""
+                    } else {
+                        entry.artist.as_str()
+                    };
+                    preview_track(entry.localized_title(), artist, reason)
                 }))
         });
         Some(

@@ -88,16 +88,11 @@ impl MainView {
         let context = self.home_recommendation_context(visible, layout.short, cx);
         let saved_mix = self.home_save_mix(cx);
         let daily_mix = self.home_personal_mix_section(Category::Daily, layout, cx);
-        let recently_added = self.home_personal_mix_section(Category::RecentlyAdded, layout, cx);
-        let on_repeat = self.home_personal_mix_section(Category::OnRepeat, layout, cx);
-        let forgotten_favorites =
-            self.home_personal_mix_section(Category::ForgottenFavorites, layout, cx);
+        let library_shelves = self.home_local_mix_shelves(layout, cx);
         if recommendations.is_none()
             && saved_mix.is_none()
             && daily_mix.is_none()
-            && recently_added.is_none()
-            && on_repeat.is_none()
-            && forgotten_favorites.is_none()
+            && library_shelves.is_none()
             && context.is_none()
             && wave.is_none()
             && candidates.peek().is_none()
@@ -260,13 +255,10 @@ impl MainView {
             )
             .children(recommendations)
             .children(daily_mix)
-            .children(recently_added)
-            .children(on_repeat)
-            .children(forgotten_favorites)
             .children(saved_mix)
             .children(context)
             .children(status);
-        Some(group.child(layout.glass.paint(hero, Tone::Quiet)).when(has_collections, |group| {
+        Some(group.child(layout.glass.paint(hero, Tone::Quiet)).children(library_shelves).when(has_collections, |group| {
             group
                 .child(super::fluid::section_heading(
                     "home-for-you-collections-title",
@@ -274,6 +266,39 @@ impl MainView {
                 ))
                 .child(tiles().children(wave).children(cards))
         }))
+    }
+
+    fn home_local_mix_shelves(&self, layout: Layout, cx: &Context<Self>) -> Option<Stateful<Div>> {
+        let categories = [
+            Category::RecentlyAdded,
+            Category::OnRepeat,
+            Category::ForgottenFavorites,
+            Category::FavoriteArtists,
+        ];
+        let shelves = categories.into_iter().filter_map(|category| {
+            self.home_personal_mix_section(category, layout, cx)
+        }).collect::<Vec<_>>();
+        if shelves.is_empty() {
+            return None;
+        }
+        let title = crate::tr!("home.local-mix-shelves");
+        let columns = usize::from(layout.content_width >= 740.) + 1;
+        let mut shelves = shelves.into_iter();
+        let rows = std::iter::from_fn(|| {
+            let cards = shelves.by_ref().take(columns).collect::<Vec<_>>();
+            (!cards.is_empty()).then(|| {
+                div().w_full().flex().gap(px(space::SM)).children(cards.into_iter().map(|card| {
+                    let card = card
+                        .w_full().min_w_0()
+                        .rounded(px(8.))
+                        .p(px(if layout.short { space::SM } else { space::MD }));
+                    div().flex_1().min_w_0().child(layout.glass.paint(card, Tone::Quiet))
+                }))
+            })
+        });
+        Some(section("home-local-mix-shelves", title)
+            .child(super::fluid::section_heading("home-local-mix-shelves-title", title))
+            .children(rows))
     }
 
     fn reveal_home_station_launch(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
