@@ -25,7 +25,7 @@ use crate::{
         fluid_glass::{artwork::Seed, tokens},
         playlist::navigation::{self, Destination},
         theme::{secondary, surface_border},
-        workspace::{Target, pins},
+        workspace::{Route, Target, pins},
     },
 };
 
@@ -174,7 +174,9 @@ impl MainView {
         ControlVariant::TextAction
             .paint(action, layout.glass, ControlState::default())
             .on_activate(cx.listener(|view, _, window, cx| {
-                view.show_music_page(super::Page::History, window, cx)
+                if !view.is_settings_login() && !view.disconnecting() {
+                    view.navigate(Route::History, window, cx);
+                }
             }))
     }
 
