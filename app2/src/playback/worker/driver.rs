@@ -806,6 +806,7 @@ impl Driver {
                     self.frame.sound.decoded_signal = mpv.decoded_signal();
                     self.frame.sound.output_signal = mpv.output_signal();
                 }
+                self.transition_audio_changed();
                 if std::mem::take(&mut self.skip_audio_change) {
                     return Ok(());
                 }

@@ -362,28 +362,32 @@ impl Driver {
         self.frame.error = Some(error);
     }
 
+    pub(super) fn transition_audio_changed(&mut self) {
+        let Some(Prepared::Crossfade { incoming, .. }) = &self.transition.prepared else {
+            return;
+        };
+        if !matches!(incoming.stage, Stage::Warming(_))
+            && let Err(error) = confirm_blend_output(self.mpv.as_ref(), &incoming.mpv)
+        {
+            self.cancel_failed_incoming(error);
+        }
+    }
+
     fn poll_incoming_events(&mut self) -> Result<(), String> {
         let Some(Prepared::Crossfade { incoming, .. }) = self.transition.prepared.as_mut() else {
             return Ok(());
         };
+        let mut audio_changed = false;
         while let Some(event) = incoming.mpv.next_event() {
             match event {
                 Event::Start(id) => incoming.file.started = id == incoming.file.id,
                 Event::Loaded if incoming.file.started => incoming.file.loaded = true,
                 Event::Buffering(buffering) => incoming.file.buffering = buffering,
+                Event::AudioChanged => audio_changed = true,
                 Event::Restarted if incoming.file.loaded && matches!(incoming.stage, Stage::Warming(_)) => {
-                    let output = incoming.mpv.playback_output();
-                    if output.is_none() || output != self.frame.output {
-                        return Err("Следующий трек не подтвердил тот же звуковой выход.".into());
-                    }
-                    if let Some(outgoing) = &self.mpv {
-                        let current = outgoing.string(c"audio-out-params/channels");
-                        let next = incoming.mpv.string(c"audio-out-params/channels");
-                        if current.is_none() || current != next {
-                            return Err("Не подтверждена одинаковая схема каналов для сведения.".into());
-                        }
-                    }
+                    confirm_blend_output(self.mpv.as_ref(), &incoming.mpv)?;
                     incoming.stage = Stage::Ready;
+                    audio_changed = false;
                 }
                 Event::End { id, result } if id == incoming.file.id => {
                     return Err(result
@@ -399,6 +403,8 @@ impl Driver {
         if incoming.file.buffering && matches!(incoming.stage, Stage::Mixing { .. }) {
             self.cancel_transition();
             self.transition.attempted = true;
+        } else if audio_changed && !matches!(incoming.stage, Stage::Warming(_)) {
+            confirm_blend_output(self.mpv.as_ref(), &incoming.mpv)?;
         }
         Ok(())
     }
@@ -531,6 +537,20 @@ impl Driver {
         self.file = Some(file);
         self.transition_source(plan.entry, source);
     }
+}
+
+fn confirm_blend_output(outgoing: Option<&Mpv>, incoming: &Mpv) -> Result<(), String> {
+    let output = incoming.playback_output();
+    if output.is_none() || output != outgoing.and_then(Mpv::playback_output) {
+        return Err("Следующий трек не подтвердил тот же звуковой выход.".into());
+    }
+    let channels = incoming.string(c"audio-out-params/channels");
+    if channels.is_none()
+        || channels != outgoing.and_then(|mpv| mpv.string(c"audio-out-params/channels"))
+    {
+        return Err("Не подтверждена одинаковая схема каналов для сведения.".into());
+    }
+    Ok(())
 }
 
 #[cfg(test)]
