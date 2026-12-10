@@ -25,6 +25,9 @@ use super::{
     CatalogServer, ReleaseFixture, URL,
 };
 
+#[path = "native_resume.rs"]
+mod native_resume;
+
 const HELPER: &str = "mediadeka-torrent-worker";
 
 fn bundled_helper() -> std::path::PathBuf {
@@ -159,6 +162,7 @@ fn cancelling_a_native_transfer_disconnects_and_does_not_import() {
     wait_idle(path);
     assert!(playable(path, ids[0]).is_err());
     assert!(command(path, ids[0], Action::Resume).is_err());
+    native_resume::assert_no_native_scratch(path);
 }
 
 #[test]
