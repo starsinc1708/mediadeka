@@ -1,4 +1,9 @@
-use std::{collections::BTreeMap, sync::atomic::AtomicBool};
+mod preview;
+
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, atomic::AtomicBool},
+};
 
 use gpui::Context;
 
@@ -35,21 +40,28 @@ impl SelectedTrack {
 
 #[derive(Default)]
 pub(super) struct Remote {
-    epoch: u64,
+    preview: preview::Preview<playlist_destinations::BatchTarget>,
     pub(super) loading: bool,
     pub(super) choices: Option<Result<playlist_destinations::BatchChoices, String>>,
 }
 
 impl Remote {
-    pub(super) fn begin(&mut self) -> u64 {
-        self.epoch += 1;
+    pub(super) fn epoch(&self) -> u64 {
+        self.preview.epoch()
+    }
+
+    pub(super) fn destination(&self) -> Option<&playlist_destinations::BatchTarget> {
+        self.preview.selected()
+    }
+
+    fn begin(&mut self) -> (u64, Arc<AtomicBool>) {
         self.loading = true;
         self.choices = None;
-        self.epoch
+        self.preview.begin()
     }
 
     pub(super) fn cancel(&mut self) {
-        self.epoch += 1;
+        self.preview.cancel();
         self.loading = false;
         self.choices = None;
     }
@@ -236,6 +248,15 @@ impl Library {
 
 impl MainView {
     pub(in crate::ui) fn dismiss_library_selection(&mut self, cx: &mut Context<Self>) -> bool {
+        let library = &mut self.music.collections;
+        if library.selection_playlists_open {
+            let epoch = library.selection_remote.epoch();
+            if library.selection_remote.preview.take(epoch).is_none() {
+                library.dismiss_selection_destinations();
+            }
+            cx.notify();
+            return true;
+        }
         if self.music.collections.selection_clear() {
             cx.notify();
             true
@@ -324,17 +345,14 @@ impl MainView {
 
     fn load_selection_playlists(&mut self, cx: &mut Context<Self>) {
         let recordings = self.music.collections.selection_queue_entries();
-        let epoch = self.music.collections.selection_remote.begin();
+        let (epoch, cancelled) = self.music.collections.selection_remote.begin();
         cx.spawn(async move |view, cx| {
             let result = crate::runtime::network()
-                .spawn(move || {
-                    let cancelled = AtomicBool::new(false);
-                    playlist_destinations::selection_choices(&recordings, &cancelled)
-                })
+                .spawn(move || playlist_destinations::selection_choices(&recordings, &cancelled))
                 .await;
             let _ = view.update(cx, |view, cx| {
                 let remote = &mut view.music.collections.selection_remote;
-                if remote.epoch != epoch {
+                if !remote.preview.finish(epoch) {
                     return;
                 }
                 remote.loading = false;
@@ -345,11 +363,33 @@ impl MainView {
         .detach();
     }
 
-    pub(super) fn selection_add_to_remote_playlist(
+    pub(super) fn selection_choose_remote_playlist(
         &mut self,
-        target: playlist_destinations::BatchTarget,
+        epoch: u64,
+        index: usize,
         cx: &mut Context<Self>,
     ) {
+        let remote = &mut self.music.collections.selection_remote;
+        let target = remote
+            .choices
+            .as_ref()
+            .and_then(|choices| choices.as_ref().ok())
+            .and_then(|choices| choices.targets.get(index));
+        if let Some(target) = target {
+            remote.preview.choose(epoch, target.clone());
+            cx.notify();
+        }
+    }
+
+    pub(super) fn selection_cancel_remote_playlist(&mut self, epoch: u64, cx: &mut Context<Self>) {
+        self.music.collections.selection_remote.preview.take(epoch);
+        cx.notify();
+    }
+
+    pub(super) fn selection_confirm_remote_playlist(&mut self, epoch: u64, cx: &mut Context<Self>) {
+        let Some(target) = self.music.collections.selection_remote.preview.take(epoch) else {
+            return;
+        };
         let total = target.total();
         self.music.collections.selection_playlists_open = false;
         self.music.collections.selection_remote.cancel();

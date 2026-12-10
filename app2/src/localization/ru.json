@@ -958,6 +958,8 @@
   "library.selection-count": "Выбрано: {count}",
   "library.selection-favorite": "Сохранить в избранное",
   "library.selection-playlist": "В плейлист",
+  "library.selection-playlist-confirm": "Подтвердить добавление",
+  "library.selection-playlist-preview": "Плейлист {playlist}. К добавлению: {count}.",
   "library.selection-playlist-failed": "Не удалось добавить в плейлист. {error}",
   "library.selection-playlist-source": "«{title}» · {provider}",
   "library.selection-playlisted": "Добавлено в плейлист: {done} из {total}",

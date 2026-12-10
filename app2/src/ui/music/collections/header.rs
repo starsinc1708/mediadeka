@@ -819,6 +819,60 @@ impl MainView {
     fn selection_playlist_panel(&self, cx: &Context<Self>) -> gpui::Stateful<Div> {
         let playlists = &self.playlist.local;
         let remote = &self.music.collections.selection_remote;
+        let epoch = remote.epoch();
+        if let Some(target) = remote.destination() {
+            let playlist = crate::trf!(
+                "library.selection-playlist-source",
+                title = target.title,
+                provider = target.destination()
+            );
+            return div()
+                .id("library-selection-playlists")
+                .accessibility_id("library-selection-playlists")
+                .role(Role::Group)
+                .aria_label(crate::tr!("library.selection-playlist-confirm"))
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(6.))
+                .px(px(4.))
+                .child(
+                    status(
+                        "library-selection-playlist-preview",
+                        crate::trf!(
+                            "library.selection-playlist-preview",
+                            playlist = playlist,
+                            count = target.total()
+                        ),
+                    )
+                    .w_full()
+                    .text_size(px(text::CAPTION)),
+                )
+                .child(
+                    Button::new(
+                        "library-selection-playlist-cancel",
+                        crate::tr!("action.cancel"),
+                    )
+                    .variant(Variant::Default)
+                    .size(Size::Xs)
+                    .tab_order(45)
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        view.selection_cancel_remote_playlist(epoch, cx);
+                    })),
+                )
+                .child(
+                    Button::new(
+                        "library-selection-playlist-confirm",
+                        crate::tr!("library.selection-playlist-confirm"),
+                    )
+                    .variant(Variant::Filled)
+                    .size(Size::Xs)
+                    .tab_order(46)
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        view.selection_confirm_remote_playlist(epoch, cx);
+                    })),
+                );
+        }
         let remote_choices = remote
             .choices
             .as_ref()
@@ -896,20 +950,19 @@ impl MainView {
                     .flat_map(|choices| choices.targets.iter())
                     .enumerate()
                     .map(|(index, target)| {
-                        let target = target.clone();
                         Button::new(
                             format!("library-selection-playlist-remote-{index}"),
                             crate::trf!(
                                 "library.selection-playlist-source",
                                 title = target.title,
-                                provider = target.platform()
+                                provider = target.destination()
                             ),
                         )
                         .variant(Variant::Default)
                         .size(Size::Xs)
                         .tab_order(46)
                         .on_click(cx.listener(move |view, _, _, cx| {
-                            view.selection_add_to_remote_playlist(target.clone(), cx);
+                            view.selection_choose_remote_playlist(epoch, index, cx);
                         }))
                     }),
             )

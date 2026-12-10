@@ -389,8 +389,8 @@ pub(crate) struct BatchTarget {
 }
 
 impl BatchTarget {
-    pub(crate) fn platform(&self) -> &'static str {
-        self.account.provider.display_name()
+    pub(crate) fn destination(&self) -> String {
+        destination_name(&self.account)
     }
 
     pub(crate) fn total(&self) -> usize {
@@ -407,8 +407,10 @@ pub(crate) fn selection_choices(
     recordings: &[QueueEntry],
     cancelled: &AtomicBool,
 ) -> Result<BatchChoices, String> {
+    crate::providers::check_cancelled(cancelled).map_err(message)?;
     let store = Store::open_default().map_err(message)?;
     let matches = recording_matches(&store, recordings, cancelled)?;
+    crate::providers::check_cancelled(cancelled).map_err(message)?;
 
     let mut targets = Vec::new();
     let mut unavailable = Vec::new();
@@ -447,7 +449,8 @@ pub(crate) fn selection_choices(
             }
         }
     });
-    targets.sort_by_cached_key(|target| (normalized(&target.title), target.platform()));
+    crate::providers::check_cancelled(cancelled).map_err(message)?;
+    targets.sort_by_cached_key(|target| (normalized(&target.title), target.destination()));
     Ok(BatchChoices {
         targets,
         unavailable,

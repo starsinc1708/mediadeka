@@ -958,6 +958,8 @@
   "library.selection-count": "Selected: {count}",
   "library.selection-favorite": "Save to favorites",
   "library.selection-playlist": "Add to playlist",
+  "library.selection-playlist-confirm": "Confirm addition",
+  "library.selection-playlist-preview": "Playlist {playlist}. Planned tracks: {count}.",
   "library.selection-playlist-failed": "Couldn't add to the playlist. {error}",
   "library.selection-playlist-source": "“{title}” · {provider}",
   "library.selection-playlisted": "Added to playlist: {done} of {total}",
