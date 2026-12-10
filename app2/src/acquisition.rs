@@ -1,6 +1,7 @@
 pub(crate) mod import;
 mod jobs;
 pub(crate) mod quality;
+mod search_download;
 mod sources;
 mod torrent;
 
@@ -25,6 +26,8 @@ use sources::{ApprovedSource, SourceCatalog};
 use torrent::TorrentManifest;
 
 pub(crate) use jobs::JobState;
+pub(crate) use search_download::{accept_search_hit, preview_search_hit};
+pub(crate) use sources::{TorrentSearchHit, TorrentSearchQuery, search_authorized_torrents};
 pub(crate) use sources::{
     RegisteredLocator, SavedCatalog, list_catalogs, resolve_catalog_source, revoke_catalog,
 };
