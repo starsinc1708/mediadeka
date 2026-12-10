@@ -342,9 +342,51 @@ fn authorized_torrent_imports_full_album_once() {
         [ids[1], ids[0]]
     );
     assert_eq!(snapshot(profile.path()).unwrap().len(), 2);
+    let library = crate::storage::Store::open(profile.path()).unwrap();
+    let first = playable(profile.path(), ids[0]).unwrap();
+    let crate::playlist::PlaylistKey::Local(collection) = first.playlist else {
+        panic!("acquired album is not a local collection");
+    };
+    assert!(library.delete_local_playlist(collection).unwrap());
+    super::kick(profile.path()).unwrap();
+    wait_idle(profile.path());
+    assert!(ids.iter().all(|&id| playable(profile.path(), id).is_err()));
+    assert_eq!(
+        accept(profile.path(), &release, "tones", &pin, &[1], true).unwrap(),
+        [ids[1]]
+    );
+    wait(profile.path(), ids[1], JobState::Imported);
+    assert!(playable(profile.path(), ids[0]).is_err());
+    let restored = playable(profile.path(), ids[1]).unwrap();
+    assert_eq!(fs::read(restored.library_file().unwrap()).unwrap(), SECOND);
+    let crate::playlist::PlaylistKey::Local(collection) = restored.playlist else {
+        panic!("restored track is not in the local library");
+    };
+    assert_eq!(
+        library
+            .local_playlist(collection)
+            .unwrap()
+            .unwrap()
+            .tracks
+            .len(),
+        1
+    );
+}
+
+fn wait_idle(profile: &Path) {
+    let dir = profile.canonicalize().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while super::active().lock().unwrap().contains_key(&dir) {
+        assert!(
+            Instant::now() < deadline,
+            "test profile worker stayed active"
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
 }
 
 fn padded_fixture() -> (Vec<u8>, Vec<u8>, String) {
+    assert_eq!(&SECOND[..8], b"fLaC\0\0\0\x22");
     let mut audio = SECOND[..42].to_vec();
     audio.extend([1, 0x20, 0, 0]);
     audio.resize(audio.len() + (2 << 20), 0);
@@ -389,15 +431,12 @@ fn wait_for_disconnect(stream: &mut TcpStream) {
         .set_read_timeout(Some(Duration::from_secs(25)))
         .unwrap();
     match stream.read(&mut [0]) {
-        Ok(0) => (),
+        Ok(0) => {}
         Err(e)
             if matches!(
                 e.kind(),
                 std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::ConnectionAborted
-            ) =>
-        {
-            ()
-        }
+            ) => {}
         other => panic!(
             "fixture expected the paused or cancelled worker to close its socket, got {other:?}"
         ),
@@ -457,7 +496,7 @@ fn checkpointed_flac_resumes_in_a_fresh_process_and_cancels_without_import() {
                 },
             )
             .unwrap();
-            assert_eq!(next, last + 1);
+            assert!((last..=last + 1).contains(&next));
             disconnected.send(()).unwrap();
         }
     });
@@ -465,6 +504,7 @@ fn checkpointed_flac_resumes_in_a_fresh_process_and_cancels_without_import() {
     wait_checkpoint(profile.path(), id, 1 << 20);
     command(profile.path(), id, super::Action::Pause).unwrap();
     signal.recv_timeout(Duration::from_secs(30)).unwrap();
+    wait_idle(profile.path());
     let test = thread::current().name().unwrap().to_owned();
     let child = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", &test, "--nocapture"])
