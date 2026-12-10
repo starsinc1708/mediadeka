@@ -88,11 +88,7 @@ fn abrupt_owner_exit_releases_the_inherited_runner_only_after_child_death() {
     let runner_path = scratch.join("runner");
     let mut owner = RunningChild {
         child: Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                &format!("{}::child_owner_fixture", module_path!()),
-                "--ignored",
-            ])
+            .args(["--ignored", "child_owner_fixture"])
             .env("MEDIADEKA_WORKER_OWNER_FIXTURE", scratch)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -160,7 +156,10 @@ fn child_owner_fixture() {
         .unwrap();
     runner.lock().unwrap();
     let mut cmd = command(PathBuf::from("/bin/sh"), &scratch, &runner);
-    cmd.args(["-c", r#"printf '%s' "$$" > child; while :; do :; done"#]);
+    cmd.args([
+        "-c",
+        r#"printf '%s' "$$" > child.partial; /bin/mv child.partial child; while :; do :; done"#,
+    ]);
     let mut helper = RunningChild {
         child: cmd.spawn().unwrap(),
         reaped: false,
