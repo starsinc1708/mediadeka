@@ -450,12 +450,12 @@ impl Render for Backdrop {
             && self.active_audio_support.is_some()
             && !quality.reacts_to_audio()
             && can_present(window);
-        let availability = if quality_paused && reduced_motion {
+        let availability = if unsupported && (quality_paused || (audio_enabled && active)) {
+            AudioAvailability::RouteUnavailable
+        } else if quality_paused && reduced_motion {
             AudioAvailability::ReducedMotion
         } else if quality_paused {
             AudioAvailability::QualityLimited
-        } else if audio_enabled && active && unsupported {
-            AudioAvailability::RouteUnavailable
         } else if audio_enabled && active && self.active_audio_support == Some(AudioSupport::Unknown) {
             AudioAvailability::Starting
         } else {
