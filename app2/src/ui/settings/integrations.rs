@@ -1,3 +1,5 @@
+mod listening_history;
+
 use gpui::{
     AppContext as _, Context, Div, Entity, FocusHandle, FontWeight, Role, Stateful, Toggled, Window, div,
     prelude::*, px,
@@ -303,6 +305,7 @@ impl MainView {
         let connected = integrations.is_connected(service);
         let pending = matches!(account, AccountStatus::Loading | AccountStatus::Connecting);
         let prompt = self.integration_controls.prompt == Some(service) && !pending;
+        let account_controls = interactive && !integrations.preferences_busy();
         let (account_detail, account_tone): (String, _) = match account {
             AccountStatus::Loading => (crate::tr!("settings.integration.connecting").into(), StateTone::Caution),
             AccountStatus::Disconnected => (crate::tr!("settings.integration.disconnected").into(), StateTone::Neutral),
@@ -340,7 +343,7 @@ impl MainView {
                     order - 2,
                 ),
                 scrobble,
-                interactive && !integrations.preferences_busy(),
+                account_controls && !pending,
                 scrobble_change,
                 cx,
             ))
@@ -351,7 +354,7 @@ impl MainView {
                     order - 1,
                 ),
                 now_playing,
-                interactive && !integrations.preferences_busy(),
+                account_controls && !pending,
                 now_playing_change,
                 cx,
             ))
@@ -361,7 +364,7 @@ impl MainView {
             .child(
                 presentation::actions()
                     .when(prompt && service == Service::ListenBrainz, |actions| {
-                        actions.child(listenbrainz_token_action(order + 1, interactive, glass))
+                        actions.child(listenbrainz_token_action(order + 1, account_controls, glass))
                     })
                     .when(!pending, |actions| {
                         actions.child(
@@ -369,11 +372,15 @@ impl MainView {
                                 format!("{prefix}-connect"),
                                 if prompt || !connected {
                                     crate::tr!("settings.integration.connect")
+                                } else if matches!(account, AccountStatus::Failed(error)
+                                    if error == crate::tr!("account.listenbrainz-token-refused"))
+                                {
+                                    crate::tr!("settings.connections.sign-in-again")
                                 } else {
-                                    crate::tr!("settings.integration.reconnect")
+                                    crate::tr!("settings.integration.replace-access")
                                 },
                                 order + 2,
-                                interactive,
+                                account_controls,
                                 glass,
                                 if connected && !prompt && !matches!(account, AccountStatus::Failed(error)
                                     if error == crate::tr!("account.listenbrainz-token-refused"))
@@ -384,7 +391,7 @@ impl MainView {
                                 },
                             )
                             .accessible_name(crate::trf!("settings.integration.connection", name))
-                            .when(interactive, |button| {
+                            .when(account_controls, |button| {
                                 button.track_focus(
                                     &self.integration_controls.connect_focus[service as usize],
                                 )
@@ -406,7 +413,7 @@ impl MainView {
                                 format!("{prefix}-disconnect"),
                                 crate::tr!("settings.integration.remove"),
                                 order + 3,
-                                interactive,
+                                account_controls,
                                 glass,
                                 ControlVariant::TextAction,
                             )
@@ -460,49 +467,16 @@ impl MainView {
                     cx,
                 ))
             })
+            .when(service == Service::ListenBrainz && connected && !pending && !integrations.history_ready(), |section| {
+                section.child(presentation::state(
+                    "settings-listenbrainz-history-unavailable",
+                    crate::tr!("settings.integration.listenbrainz-history-unavailable"),
+                    StateTone::Neutral,
+                    cx,
+                ))
+            })
             .when(service == Service::ListenBrainz && integrations.history_ready(), |section| {
-                let ready = interactive && connected && !pending && !integrations.preferences_busy()
-                    && integrations.history_ready();
-                let consent = preferences.consent(Service::ListenBrainz);
-                let actions_enabled = ready && !integrations.history_busy();
-                section
-                    .child(self.integration_switch(
-                        ("settings-listenbrainz-read-consent", crate::tr!("settings.integration.listenbrainz-read-consent"), 765),
-                        consent.remote_reads, ready,
-                        |prefs| &mut prefs.consent_slot(Service::ListenBrainz).remote_reads, cx,
-                    ))
-                    .child(action("settings-listenbrainz-read", crate::tr!("settings.integration.listenbrainz-read"), 766,
-                        actions_enabled && consent.remote_reads, glass, ControlVariant::SecondaryButton)
-                        .on_click(cx.listener(|view, _, _, cx| view.integrations.update(cx, |state,cx| state.read_history(true,cx)))))
-                    .when_some(integrations.remote_listens(), |section, rows| {
-                        let mut text = crate::trf!("settings.integration.listenbrainz-read-count", count = rows.len());
-                        for listen in rows.iter().take(8) {
-                            if let Some(at) = chrono::DateTime::from_timestamp(listen.listened_at, 0) {
-                                text.push_str(&format!("\n{} · {} · {}", at.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M"),
-                                    listen.artist, listen.title));
-                            }
-                        }
-                        section.child(status("settings-listenbrainz-remote-preview", text))
-                    })
-                    .child(self.integration_switch(
-                        ("settings-listenbrainz-export-consent", crate::tr!("settings.integration.listenbrainz-export-consent"), 767),
-                        consent.publish_history, ready,
-                        |prefs| &mut prefs.consent_slot(Service::ListenBrainz).publish_history, cx,
-                    ))
-                    .child(action("settings-listenbrainz-export", crate::tr!("settings.integration.listenbrainz-export"), 768,
-                        actions_enabled && consent.publish_history, glass, ControlVariant::SecondaryButton)
-                        .on_click(cx.listener(|view, _, _, cx| view.integrations.update(cx, |state,cx| state.export_history(cx)))))
-                    .child(action("settings-listenbrainz-queue", crate::tr!("settings.integration.listenbrainz-queue"), 769,
-                        actions_enabled, glass, ControlVariant::TextAction)
-                        .on_click(cx.listener(|view, _, _, cx| view.integrations.update(cx, |state,cx| state.queue_summary(false,cx)))))
-                    .child(action("settings-listenbrainz-clear-queue", if integrations.confirm_queue_clear() {
-                        crate::tr!("settings.integration.listenbrainz-queue-confirm")
-                    } else { crate::tr!("settings.integration.listenbrainz-queue-clear") }, 770,
-                        actions_enabled, glass, ControlVariant::TextAction)
-                        .on_click(cx.listener(|view, _, _, cx| view.integrations.update(cx, |state,cx| state.queue_summary(true,cx)))))
-                    .when_some(integrations.history_note(), |section, message| {
-                        section.child(status("settings-listenbrainz-history-note", message.to_owned()))
-                    })
+                section.child(self.listenbrainz_history_controls(account_controls && !pending, cx))
             })
     }
 
