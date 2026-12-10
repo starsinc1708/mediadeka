@@ -255,8 +255,8 @@ impl MiniPlayer {
             owner,
             mode,
             pinned,
-            mode_focus: cx.focus_handle(),
-            pin_focus: cx.focus_handle(),
+            mode_focus: cx.focus_handle().tab_index(4).tab_stop(true),
+            pin_focus: cx.focus_handle().tab_index(6).tab_stop(true),
             _subscriptions: subscriptions,
         }
     }
