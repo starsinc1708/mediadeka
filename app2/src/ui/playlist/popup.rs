@@ -674,11 +674,11 @@ impl MainView {
                     .overflow_y_scroll()
                     .track_scroll(scroll)
                     .children(items.into_iter().enumerate().map(|(index, item)| {
-                        if let Command::LikeChoice { choice, .. } = item.command {
+                        if let Command::LikeChoice { choice, enabled } = item.command {
                             return self.track_like_row(
                                 choice,
                                 layout,
-                                index == cursor && focused,
+                                enabled && index == cursor && focused,
                                 cx,
                             );
                         }
@@ -955,16 +955,14 @@ impl MainView {
                             ));
                         }
                     }
-                    let has_playback = !items.is_empty();
-                    items.extend(destination.map(|item| item.separated(has_playback)));
+                    items.extend(destination);
                     if self.is_tracks_table() {
                         items.push(
                             Item::new(
                                 tr!("playlist.membership.title"),
                                 IconName::ListMusic,
                                 Command::LibraryPlaylists,
-                            )
-                            .separated(!items.is_empty()),
+                            ),
                         );
                     }
                     items.into_iter().chain(like)
@@ -1113,17 +1111,12 @@ impl MainView {
                                 tr!("playlist.details"),
                                 IconName::Info,
                                 Command::Details(index),
-                            )
-                            .separated(!items.is_empty()),
+                            ),
                         );
                     }
-                    for (index, link) in track_links(&open.target.key, track).enumerate() {
-                        let separate = index == 0 && !items.is_empty();
-                        items.push(
-                            Item::new(link.label, link.glyph, Command::Navigate(link.destination))
-                                .separated(separate),
-                        );
-                    }
+                    items.extend(track_links(&open.target.key, track).map(|link| {
+                        Item::new(link.label, link.glyph, Command::Navigate(link.destination))
+                    }));
                     if let Some(index) = row
                         && matches!(open.target.key, PlaylistKey::Local(_))
                         && matches!(track.media, Some(Media::File(_)))
@@ -1135,8 +1128,7 @@ impl MainView {
                                 tr!("playlist.remove-track"),
                                 IconName::Trash,
                                 Command::RemoveLocalTrack(index),
-                            )
-                            .separated(true),
+                            ),
                         );
                     }
                 } else if row.is_none() {
@@ -1147,8 +1139,7 @@ impl MainView {
                                 tr!("playlist.owner-profile"),
                                 IconName::UserRound,
                                 Command::Navigate(destination),
-                            )
-                            .separated(!items.is_empty()),
+                            ),
                         );
                     }
                     if matches!(open.target.key, PlaylistKey::Source { .. })
@@ -1156,24 +1147,20 @@ impl MainView {
                         && open.request.is_none()
                     {
                         items.push(
-                            Item::new(tr!("playlist.refresh"), IconName::Repeat, Command::Refresh)
-                                .separated(!items.is_empty()),
+                            Item::new(tr!("playlist.refresh"), IconName::Repeat, Command::Refresh),
                         );
                     }
                     if let PlaylistKey::Local(id) = open.target.key
                         && playlist.is_some()
                     {
-                        let mut separate = !items.is_empty();
                         if !ui.local_busy && !open.is_empty_local() && !open.follows_folder() {
                             items.push(
                                 Item::new(
                                     tr!("playlist.add-files"),
                                     IconName::Plus,
                                     Command::AddFiles(id),
-                                )
-                                .separated(separate),
+                                ),
                             );
-                            separate = false;
                         }
                         if !ui.local_busy {
                             items.push(
@@ -1181,18 +1168,15 @@ impl MainView {
                                     tr!("playlist.export"),
                                     IconName::FileMusic,
                                     Command::ExportLocalPlaylist(id),
-                                )
-                                .separated(separate),
+                                ),
                             );
-                            separate = false;
                         }
                         items.push(
                             Item::new(
                                 tr!("playlist.rename"),
                                 IconName::Pencil,
                                 Command::Edit(Edit::Rename(id)),
-                            )
-                            .separated(separate),
+                            ),
                         );
                         remove = Some(Item::new(
                             if open.follows_folder() {
@@ -1208,14 +1192,12 @@ impl MainView {
                         .and_then(|playlist| playlist.link.as_ref())
                         .or(open.target.link.as_ref())
                     {
-                        let separate = !items.is_empty();
                         items.push(
                             Item::new(
                                 tr!("playlist.copy-link"),
                                 IconName::Link,
                                 Command::CopyLink(link.clone()),
-                            )
-                            .separated(separate),
+                            ),
                         );
                     }
                     let visibility: Option<(SharedString, Command)> =
@@ -1237,8 +1219,7 @@ impl MainView {
                                         visibility_label(current),
                                         IconName::Info,
                                         Command::Unavailable,
-                                    )
-                                    .separated(!items.is_empty()),
+                                    ),
                                 );
                                 Some((
                                     visibility_action(next).into(),
@@ -1248,12 +1229,9 @@ impl MainView {
                             None => None,
                         };
                     if let Some((title, command)) = visibility {
-                        let separate =
-                            !items.is_empty() && !matches!(command, Command::ChangeVisibility(_));
-                        items.push(Item::new(title, IconName::Info, command).separated(separate));
+                        items.push(Item::new(title, IconName::Info, command));
                     }
-                    let separate = !items.is_empty();
-                    items.extend(remove.map(|item| item.separated(separate)));
+                    items.extend(remove);
                 }
                 items
             }
