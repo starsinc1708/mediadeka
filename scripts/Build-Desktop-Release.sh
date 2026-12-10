@@ -44,7 +44,7 @@ if [[ "${3:-}" == --with-torrent-worker ]]; then
     cmake -S "$repository/native/torrent-worker" -B "$work/torrent-build" -DCMAKE_BUILD_TYPE=Release
     cmake --build "$work/torrent-build" --config Release
     cmake --install "$work/torrent-build" --config Release --prefix "$work/torrent-runtime"
-    torrent_worker="$work/torrent-runtime/bin/mediadeka-torrent-worker"
+    torrent_worker="$work/torrent-runtime/mediadeka-torrent-worker"
     test -x "$torrent_worker" && test ! -L "$torrent_worker"
     export MEDIADEKA_BUNDLED_TORRENT_WORKER_SHA256
     MEDIADEKA_BUNDLED_TORRENT_WORKER_SHA256="$(sha256sum "$torrent_worker" | cut -d ' ' -f 1)"
