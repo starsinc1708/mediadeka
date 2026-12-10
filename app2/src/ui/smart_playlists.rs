@@ -2,7 +2,11 @@ mod editor;
 
 use crate::tr;
 
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::{
+    cell::RefCell,
+    rc::Rc,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 
 use gpui::{Context, Div, Task, Window, div, prelude::*, px};
 use guise::{Button, Size, Variant};
@@ -20,13 +24,30 @@ use super::{
 use editor::{Edit, Editor};
 
 pub(super) struct SmartPlaylistsUi {
-    definitions: Vec<SmartPlaylist>,
+    definitions: Vec<Definition>,
+    matches: RefCell<Option<(String, Rc<[usize]>)>>,
     current: Option<SmartPlaylist>,
     editor: Editor,
     issue: Option<String>,
     read: Option<Task<()>>,
     write: Option<Task<()>>,
     expiry: Option<(i64, Task<()>)>,
+}
+
+struct Definition {
+    id: i64,
+    name: String,
+    search_name: String,
+}
+
+impl From<SmartPlaylist> for Definition {
+    fn from(playlist: SmartPlaylist) -> Self {
+        Self {
+            id: playlist.id,
+            search_name: crate::model::normalized(&playlist.name),
+            name: playlist.name,
+        }
+    }
 }
 
 impl SmartPlaylistsUi {
@@ -37,6 +58,7 @@ impl SmartPlaylistsUi {
     pub(super) fn new(cx: &mut Context<MainView>) -> Self {
         Self {
             definitions: Vec::new(),
+            matches: RefCell::default(),
             current: None,
             editor: Editor::new(cx),
             issue: None,
@@ -45,10 +67,26 @@ impl SmartPlaylistsUi {
             expiry: None,
         }
     }
+
+    fn matching(&self, query: &str) -> Rc<[usize]> {
+        if let Some((previous, indices)) = self.matches.borrow().as_ref()
+            && previous == query
+        {
+            return indices.clone();
+        }
+        let needle = crate::model::normalized(query);
+        let indices: Rc<[usize]> = self.definitions.iter().enumerate()
+            .filter(|(_, row)| row.search_name.contains(&needle))
+            .map(|(index, _)| index)
+            .collect::<Vec<_>>().into();
+        self.matches.replace(Some((query.to_owned(), indices.clone())));
+        indices
+    }
+
 }
 
 enum Read {
-    Definitions(Vec<SmartPlaylist>),
+    Definitions(Vec<Definition>),
     Current(i64, Option<SmartPlaylist>),
 }
 
@@ -87,7 +125,9 @@ impl MainView {
                     let store = Store::open_default()?;
                     match id {
                         Some(id) => Ok(Read::Current(id, store.smart_playlist(id)?)),
-                        None => store.smart_playlists().map(Read::Definitions),
+                        None => store.smart_playlists().map(|rows| {
+                            Read::Definitions(rows.into_iter().map(Definition::from).collect())
+                        }),
                     }
                 })
                 .await;
@@ -99,6 +139,7 @@ impl MainView {
                 match result {
                     Ok(Read::Definitions(definitions)) => {
                         view.smart_playlists.definitions = definitions;
+                        view.smart_playlists.matches.get_mut().take();
                     }
                     Ok(Read::Current(_, Some(playlist))) => {
                         view.smart_playlists.current = Some(playlist);
@@ -210,7 +251,12 @@ impl MainView {
                 self.smart_playlists
                     .definitions
                     .retain(|entry| entry.id != id);
-                self.smart_playlists.definitions.push(playlist.clone());
+                self.smart_playlists.definitions.push(Definition {
+                    id,
+                    search_name: crate::model::normalized(&playlist.name),
+                    name: playlist.name.clone(),
+                });
+                self.smart_playlists.matches.get_mut().take();
                 self.smart_playlists
                     .definitions
                     .sort_by_key(|entry| std::cmp::Reverse(entry.id));
@@ -241,6 +287,7 @@ impl MainView {
                 self.smart_playlists
                     .definitions
                     .retain(|entry| entry.id != id);
+                self.smart_playlists.matches.get_mut().take();
                 let current_deleted = self.workspace.routes.current() == &Route::SmartPlaylist(id);
                 self.workspace.routes.remove_smart(id);
                 if current_deleted {
@@ -276,17 +323,7 @@ impl MainView {
     }
 
     pub(in crate::ui) fn smart_playlist_count(&self, query: &str) -> usize {
-        self.matching_smart_playlists(query).count()
-    }
-
-    fn matching_smart_playlists(&self, query: &str) -> impl Iterator<Item = &SmartPlaylist> {
-        let query = crate::model::normalized(query);
-        self.smart_playlists
-            .definitions
-            .iter()
-            .filter(move |playlist| {
-                query.is_empty() || crate::model::normalized(&playlist.name).contains(&query)
-            })
+        self.smart_playlists.matching(query).len()
     }
 
     pub(in crate::ui) fn smart_playlist_definitions(
@@ -295,14 +332,15 @@ impl MainView {
         window: &Window,
         cx: &Context<Self>,
     ) -> Div {
-        let mut entries = self.matching_smart_playlists(query).peekable();
+        let visible = self.smart_playlists.matching(query);
+        let entries = visible.iter().map(|&index| &self.smart_playlists.definitions[index]);
         div()
             .flex()
             .flex_col()
             .gap(px(7.))
             .children(self.smart_editor(window, cx))
             .children(self.smart_definition_issue(cx))
-            .when(entries.peek().is_some(), |section| {
+            .when(!visible.is_empty(), |section| {
                 section
                     .child(
                         heading("smart-playlists-heading", tr!("smart-playlist.heading"))
