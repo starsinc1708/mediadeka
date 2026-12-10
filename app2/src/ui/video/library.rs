@@ -1069,104 +1069,97 @@ impl MainView {
     }
 
     fn video_detail_body(&self, detail: &VideoDetail, cx: &Context<Self>) -> Div {
-        let meta = detail.year.map(|year| year.to_string()).unwrap_or_default();
+        use crate::ui::components::content_state::empty_state;
+        let (provider, profile) = self.video_scope();
+        let kind = if detail.kind == TitleKind::Movie {
+            tr!("video.library.movie-kind")
+        } else {
+            tr!("video.library.series-kind")
+        };
+        let empty = |id, label| empty_state(id, label, None, IconName::Video, cx);
         let mut body = div()
             .flex()
             .flex_col()
+            .min_w_0()
             .gap(px(space::MD))
             .pt(px(space::LG))
             .pb(px(space::BLOCK))
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .items_center()
-                    .gap(px(space::MD))
-                    .child(
-                        div()
-                            .text_size(px(text::BODY))
-                            .text_color(secondary())
-                            .child(meta),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(text::CAPTION))
-                            .text_color(secondary())
-                            .child(if detail.kind == TitleKind::Movie {
-                                tr!("video.library.movie-kind")
-                            } else {
-                                tr!("video.library.series-kind")
-                            }),
-                    ),
+                    .gap(px(space::SM))
+                    .text_size(px(text::CAPTION))
+                    .text_color(secondary())
+                    .child(kind)
+                    .children(detail.year.map(|year| div().child(year.to_string()))),
             );
-        if let Some(overview) = detail.overview.as_deref() {
+        if let Some(overview) = detail.overview.as_deref().map(str::trim).filter(|text| !text.is_empty()) {
             body = body.child(
                 div()
                     .max_w(px(720.))
+                    .min_w_0()
                     .text_size(px(text::BODY))
                     .text_color(secondary())
                     .child(overview.to_owned()),
             );
         }
         if detail.kind == TitleKind::Movie {
-            if detail.videos.is_empty() {
-                return body.child(
-                    div()
-                        .text_size(px(text::BODY))
-                        .text_color(secondary())
-                        .child(tr!("video.library.unavailable")),
-                );
-            }
-            return body.child(div().flex().flex_col().gap(px(space::SM)).children(
-                detail.videos.iter().enumerate().map(|(index, video)| {
-                    let locator = video.locator.clone();
-                    let label = PathBuf::from(&locator)
-                        .file_name()
-                        .and_then(|name| name.to_str())
-                        .map_or_else(|| tr!("video.library.play").to_owned(), str::to_owned);
-                    video_row(
-                        index,
-                        label,
-                        &progress_label(video.position_ms, video.duration_ms),
-                        cx.listener(move |view, _, window, cx| {
-                            view.play_video_locator(&locator, window, cx);
-                        }),
-                    )
-                }),
-            ));
+            return if detail.videos.is_empty() {
+                body.child(empty("video-detail-empty-sources", tr!("video.library.detail-no-source")))
+            } else {
+                body.child(div().flex().flex_col().gap(px(space::SM)).children(
+                    detail.videos.iter().enumerate().map(|(index, video)| {
+                        let target = detail_target(Some(&video.locator), &provider, &profile);
+                        let name = target.filter(|target| target.local)
+                            .and_then(|target| Path::new(target.locator).file_name()?.to_str())
+                            .unwrap_or(&detail.name).to_owned();
+                        detail_video_row(index, name, target, progress_label(video.position_ms, video.duration_ms), cx)
+                    }),
+                ))
+            };
         }
-        for (season_index, season) in detail.seasons.iter().enumerate() {
+        let mut index = 0;
+        for season in detail.seasons.iter().filter(|season| !season.episodes.is_empty()) {
+            let name = season.name.as_deref().map(str::trim).filter(|name| !name.is_empty())
+                .map(str::to_owned)
+                .unwrap_or_else(|| trf!("video.library.season", number = season.number));
             let mut season_block = div()
+                .id(("video-detail-season", season.number as usize))
+                .role(Role::Group)
+                .aria_label(name.clone())
                 .flex()
                 .flex_col()
                 .gap(px(space::XS))
-                .pt(px(space::MD))
+                .pt(px(space::SM))
                 .child(
                     div()
+                        .role(Role::Heading)
+                        .aria_label(name.clone())
                         .text_size(px(text::SECTION_TITLE))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(season.name.clone().unwrap_or_else(|| {
-                            trf!("video.library.season", number = season.number)
-                        })),
+                        .child(name),
                 );
-            for (episode_index, episode) in season.episodes.iter().enumerate() {
-                let index = season_index * 1_000 + episode_index;
-                let locator = episode.locator.clone().unwrap_or_default();
-                let label = progress_label(episode.position_ms, episode.duration_ms);
-                let name = trf!(
-                    "video.library.episode-name",
-                    number = episode.number,
-                    name = episode.name
-                );
-                season_block = season_block.child(video_row(
-                    index,
-                    name,
-                    &label,
-                    cx.listener(move |view, _, window, cx| {
-                        view.play_video_locator(&locator, window, cx);
-                    }),
-                ));
+            for episode in &season.episodes {
+                let target = detail_target(episode.locator.as_deref(), &provider, &profile);
+                let progress = if episode.completed {
+                    tr!("video.library.watched").to_owned()
+                } else {
+                    progress_label(episode.position_ms, episode.duration_ms)
+                };
+                let name = if episode.name.trim().is_empty() {
+                    trf!("video.library.episode-label", season = season.number, number = episode.number)
+                } else {
+                    trf!("video.library.episode-name", number = episode.number, name = episode.name)
+                };
+                season_block = season_block.child(detail_video_row(index, name, target, progress, cx));
+                index += 1;
             }
             body = body.child(season_block);
+        }
+        if index == 0 {
+            body = body.child(empty("video-detail-empty-episodes", tr!("video.library.detail-no-episodes")));
         }
         body
     }
@@ -1415,43 +1408,67 @@ fn local_empty_state(offer_add_folder: bool) -> Div {
         })
 }
 
-fn video_row(
-    index: usize,
-    label: String,
-    detail: &str,
-    activate: impl Fn(&(), &mut Window, &mut gpui::App) + 'static,
+#[derive(Clone, Copy)]
+struct DetailTarget<'a> {
+    locator: &'a str,
+    source: &'static str,
+    local: bool,
+}
+
+fn detail_target<'a>(locator: Option<&'a str>, provider: &str, profile: &str) -> Option<DetailTarget<'a>> {
+    use crate::providers::{ProviderId, jellyfin_video};
+    let locator = locator.filter(|locator| !locator.trim().is_empty())?;
+    if locator.starts_with("jellyfin-item:") {
+        return (provider == ProviderId::Jellyfin.as_str() && !profile.is_empty()
+            && jellyfin_video::parse_locator(profile, locator).is_some())
+        .then_some(DetailTarget { locator, source: ProviderId::Jellyfin.display_name(), local: false });
+    }
+    Path::new(locator).is_absolute().then_some(DetailTarget {
+        locator, source: tr!("library.on-computer"), local: true,
+    })
+}
+
+fn detail_video_row(
+    index: usize, label: String, target: Option<DetailTarget<'_>>, progress: String, cx: &Context<MainView>,
 ) -> AnyElement {
-    button(("video-play", index), label.clone(), 80 + index as isize)
-        .w_full()
+    use crate::ui::design_system::controls::{ControlState, ControlVariant};
+    let status = target.map_or(tr!("video.library.detail-no-source"), |target| target.source);
+    let status = if progress.is_empty() { status.to_owned() } else { format!("{status} · {progress}") };
+    let id = ("video-play", index);
+    let row = if let Some(target) = target {
+        let locator = target.locator.to_owned();
+        ControlVariant::SecondaryButton
+            .paint(button(id, label.clone(), 80 + index as isize), cx.glass_controls(cx), ControlState::default())
+            .aria_description(status.clone())
+            .on_activate(cx.listener(move |view, _, window, cx| view.play_video_locator(&locator, window, cx)))
+    } else {
+        div().id(id).role(Role::ListItem).aria_label(label.clone()).aria_description(status.clone())
+    };
+    row.w_full()
+        .min_w_0()
         .flex()
         .items_center()
-        .gap(px(space::MD))
+        .gap(px(space::SM))
         .p(px(space::SM))
-        .rounded(px(radius::CONTROL))
-        .bg(rgb(tokens::SURFACE))
-        .hover(|row| row.bg(rgb(tokens::HOVER)))
         .child(
             div()
                 .flex_1()
                 .min_w_0()
-                .text_size(px(text::BODY))
-                .truncate()
-                .child(label),
+                .flex()
+                .flex_col()
+                .gap(px(space::XS))
+                .child(
+                    div().truncate().tooltip(guise::tooltip(label.clone()))
+                        .text_size(px(text::BODY)).child(label),
+                )
+                .child(div().truncate().text_size(px(text::CAPTION)).text_color(secondary()).child(status)),
         )
-        .child(
-            div()
-                .text_size(px(text::CAPTION))
-                .text_color(secondary())
-                .child(detail.to_owned()),
-        )
-        .child(
-            div()
-                .flex_none()
-                .text_size(px(text::CAPTION))
-                .text_color(rgb(tokens::ACCENT))
-                .child(tr!("video.library.play")),
-        )
-        .on_activate(activate)
+        .when(target.is_some(), |row| {
+            row.child(
+                div().flex_none()
+                    .child(Icon::new(IconName::Play).pixel_size(px(16.))),
+            )
+        })
         .into_any_element()
 }
 

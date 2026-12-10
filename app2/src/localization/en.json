@@ -2213,6 +2213,8 @@
   "video.library.empty-folders": "No folders connected yet.",
   "video.library.empty-help": "Add a folder with movies and series.",
   "video.library.empty-local": "No videos in the local catalog yet",
+  "video.library.detail-no-source": "No playable source",
+  "video.library.detail-no-episodes": "No episodes in this series yet",
   "video.library.episode-label": "Season {season} · episode {number}",
   "video.library.episode-name": "{number}. {name}",
   "video.library.error": "Couldn't load the video library: {error}",
