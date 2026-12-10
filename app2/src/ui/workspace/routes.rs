@@ -345,11 +345,26 @@ pub(in crate::ui) struct PlaylistLocation {
     pub(in crate::ui) selection: Option<(usize, String)>,
 }
 
+#[derive(Clone, Eq, PartialEq)]
+pub(in crate::ui) enum SearchResultKey {
+    Saved(EntryKey),
+    Catalog(ObjectRef, Option<String>),
+}
+
+#[derive(Clone, Default)]
+pub(in crate::ui) struct SearchLocation {
+    pub(in crate::ui) scroll: Pixels,
+    pub(in crate::ui) session: Option<(ProviderId, String)>,
+    pub(in crate::ui) sources: Option<crate::music::library::SearchSources>,
+    pub(in crate::ui) focus: Option<SearchResultKey>,
+}
+
 /// The single page state kept by a history entry. The variant follows the
 /// route kind, so one entry never carries state for two different pages.
 #[derive(Clone)]
 pub(in crate::ui) enum PageState {
     Scroll(Pixels),
+    Search(SearchLocation),
     Artist(crate::ui::music::artist_profile::ArtistLocation),
     Release(crate::ui::music::release_profile::ReleaseLocation),
     History(ListOffset),
@@ -361,6 +376,7 @@ impl PageState {
     fn for_route(route: &Route) -> Self {
         match route {
             Route::History => Self::History(ListOffset::default()),
+            Route::Search { .. } => Self::Search(SearchLocation::default()),
             Route::Library(_) | Route::SmartPlaylist(_) => {
                 Self::Library(LibraryLocation::default())
             }

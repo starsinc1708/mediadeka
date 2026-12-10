@@ -1,12 +1,11 @@
 use std::{
     cell::RefCell,
-    collections::VecDeque,
     sync::{Arc, atomic::Ordering},
     time::Instant,
 };
 
 use gpui::{
-    App, Context, FocusHandle, IntoElement, Role, SharedString, Window, div, prelude::*, px,
+    App, Context, FocusHandle, IntoElement, Pixels, Role, SharedString, Window, div, prelude::*, px,
 };
 use guise::{Button, IconName, Variant};
 
@@ -30,7 +29,7 @@ use crate::{
         fluid_glass::tokens,
         playlist::navigation::Destination,
         theme::surface_border,
-        workspace::{MusicTarget, Page, Route, Target},
+        workspace::{MusicTarget, Page, PageState, Route, SearchLocation, SearchResultKey, Target},
     },
 };
 
@@ -42,17 +41,11 @@ use super::{
 #[cfg(all(test, windows, feature = "capture"))]
 mod native_soundcloud;
 
-const CONTEXT_LIMIT: usize = 24;
 pub(in crate::ui) type SearchSession = Option<(ProviderId, String)>;
 
-struct CatalogContext {
-    query: String,
-    session: SearchSession,
-    sources: SearchSources,
-}
-
 pub(super) struct Search {
-    scopes: VecDeque<CatalogContext>,
+    arriving: Option<(ObjectKind, String, SearchLocation)>,
+    return_focus: Option<SearchResultKey>,
     active_sources: SearchSources,
     kind: ObjectKind,
     candidates: Vec<ResultRow>,
@@ -84,7 +77,8 @@ struct SavedRow {
 impl Default for Search {
     fn default() -> Self {
         Self {
-            scopes: VecDeque::new(),
+            arriving: None,
+            return_focus: None,
             active_sources: SearchSources::Only(vec![Scope::Local]),
             kind: ObjectKind::Track,
             candidates: Vec::new(),
@@ -100,23 +94,9 @@ impl Default for Search {
 
 impl Search {
     pub(super) fn clear_results(&mut self) {
-        let scopes = std::mem::take(&mut self.scopes);
-        *self = Self { scopes, ..Self::default() };
+        let arriving = self.arriving.take();
+        *self = Self { arriving, ..Self::default() };
     }
-
-    fn remember_scope(&mut self, context: CatalogContext) -> bool {
-        let changed = self.scope(&context.query).is_some_and(|saved|
-            saved.session != context.session || saved.sources != context.sources);
-        self.scopes.retain(|saved| saved.query != context.query);
-        self.scopes.push_front(context);
-        self.scopes.truncate(CONTEXT_LIMIT);
-        changed
-    }
-
-    fn scope(&self, query: &str) -> Option<&CatalogContext> {
-        self.scopes.iter().find(|saved| saved.query == query)
-    }
-
 
     fn append(&mut self, pages: impl IntoIterator<Item = ScopedPage>, cx: &App) {
         for candidate in pages {
@@ -256,20 +236,56 @@ impl MainView {
         SearchSources::Only(sources)
     }
 
+    pub(in crate::ui) fn catalog_search_location(&self, scroll: Pixels) -> SearchLocation {
+        let mut location = match self.workspace.routes.state() {
+            PageState::Search(location) => location.clone(),
+            _ => SearchLocation::default(),
+        };
+        location.scroll = scroll;
+        location
+    }
+
+    fn remember_catalog_result_focus(&mut self, focus: SearchResultKey) {
+        if let PageState::Search(location) = self.workspace.routes.state() {
+            let location = SearchLocation { focus: Some(focus), ..location.clone() };
+            self.workspace.routes.remember(PageState::Search(location));
+        }
+    }
+
+    pub(in crate::ui) fn take_catalog_search_focus(&mut self, allow: bool) -> Option<FocusHandle> {
+        if self.music_page() != Page::Search || self.music.request.is_some() {
+            return None;
+        }
+        let search = &mut self.music.search;
+        let wanted = search.return_focus.take()?;
+        if !allow {
+            return None;
+        }
+        match wanted {
+            SearchResultKey::Saved(key) => search.saved.iter().find(|row| row.entry.key == key)
+                .map(|row| row.focus.clone()),
+            SearchResultKey::Catalog(object, profile) => search.candidates.iter()
+                .find(|row| row.candidate.page.reference == object && row.candidate.profile == profile)
+                .map(|row| row.focus.clone()),
+        }
+    }
+
     pub(in crate::ui) fn retarget_catalog_search(&mut self, scope: Option<&Scope>, cx: &mut Context<Self>) {
         self.music.catalog_address = None;
         let Route::Search { kind, query } = self.workspace.routes.current().clone() else { return };
         let requested = scope.cloned().map_or(SearchSources::All, |scope| SearchSources::Only(vec![scope]));
         let sources = self.connected_search_sources(&requested);
-        let context = CatalogContext {
-            query: query.trim().to_owned(),
-            session: self.catalog_search_session(),
-            sources,
-        };
-        let visible_changed = self.music.search.active_sources != context.sources;
-        let context_changed = self.music.search.remember_scope(context);
+        let session = self.catalog_search_session();
+        let same_scope = matches!(self.workspace.routes.state(),
+            PageState::Search(location) if location.sources.as_ref() == Some(&sources) && location.session == session);
         let was_url = matches!(SearchInput::new(kind, &query), Some(SearchInput::Url(_)));
-        if visible_changed || context_changed || was_url {
+        if !same_scope || was_url {
+            self.workspace.routes.remember(PageState::Search(SearchLocation {
+                session, sources: Some(sources), ..SearchLocation::default()
+            }));
+            self.stop_workspace_scrolling();
+            self.cancel_workspace_scroll_restore();
+            self.reset_scroll();
             self.restart_catalog_search(kind, query, cx);
         }
     }
@@ -346,18 +362,22 @@ impl MainView {
         cx: &mut Context<Self>,
         explicitly_submitted: bool,
     ) {
-        let context = CatalogContext {
-            query: query.trim().to_owned(),
-            session: self.catalog_search_session(),
-            sources: self.catalog_search_origin(cx),
-        };
-        let changed = self.music.search.remember_scope(context);
+        let session = self.catalog_search_session();
+        let sources = self.catalog_search_origin(cx);
         let explicit_url = explicitly_submitted
             && matches!(SearchInput::new(kind, &query), Some(SearchInput::Url(_)));
+        let direct_location = SearchLocation {
+            session,
+            sources: Some(sources),
+            ..SearchLocation::default()
+        };
         if matches!(self.workspace.routes.current(),
             Route::Search { kind: current, query: text } if *current == kind && *text == query)
         {
+            let changed = !matches!(self.workspace.routes.state(), PageState::Search(location)
+                if location.sources == direct_location.sources && location.session == direct_location.session);
             if changed {
+                self.workspace.routes.remember(PageState::Search(direct_location));
                 self.music.request = None;
                 self.music.search.clear_results();
             }
@@ -365,7 +385,9 @@ impl MainView {
                 self.search_music_request(kind, query, explicit_url, cx);
             }
         } else {
+            self.music.search.arriving = Some((kind, query.clone(), direct_location));
             self.navigate(Route::Search { kind, query: query.clone() }, window, cx);
+            self.music.search.arriving = None;
             if explicit_url && matches!(self.workspace.routes.current(),
                 Route::Search { kind: current, query: text } if *current == kind && *text == query)
             {
@@ -393,17 +415,23 @@ impl MainView {
         explicit_url: bool,
         cx: &mut Context<Self>,
     ) {
+        if let Some((wanted_kind, wanted_query, location)) = self.music.search.arriving.take()
+            && wanted_kind == kind && wanted_query == query
+        {
+            self.workspace.routes.remember(PageState::Search(location));
+        }
         let session = self.catalog_search_session();
-        let requested = self.music.search.scope(query.trim()).map_or_else(
-            || SearchSources::Only(vec![Scope::Local]),
-            |context| {
-                if context.session == session {
-                    context.sources.clone()
-                } else {
-                    SearchSources::Only(context.sources.includes_local().then_some(Scope::Local).into_iter().collect())
-                }
-            },
-        );
+        let location = match self.workspace.routes.state() {
+            PageState::Search(location) => location.clone(),
+            _ => SearchLocation::default(),
+        };
+        let matching_session = location.session == session;
+        let requested = match location.sources {
+            Some(sources) if matching_session => sources,
+            Some(sources) => SearchSources::Only(sources.includes_local().then_some(Scope::Local).into_iter().collect()),
+            None => SearchSources::Only(vec![Scope::Local]),
+        };
+        self.music.search.return_focus = matching_session.then_some(location.focus).flatten();
         let sources = self.connected_search_sources(&requested);
         self.music.search.active_sources = sources.clone();
         self.music.search.kind = kind;
@@ -796,6 +824,7 @@ impl MainView {
                         if view.music_page() == Page::Search
                             && let Some(entry) = view.music.search.saved_entry(&key)
                         {
+                            view.remember_catalog_result_focus(SearchResultKey::Saved(key.clone()));
                             view.open_saved_search_entry(&entry, window, cx);
                         }
                     }
@@ -885,6 +914,9 @@ impl MainView {
                             if view.music_page() == Page::Search
                                 && let Some(candidate) = view.music.search.candidate(&candidate).cloned()
                             {
+                                view.remember_catalog_result_focus(SearchResultKey::Catalog(
+                                    candidate.page.reference.clone(), candidate.profile.clone(),
+                                ));
                                 view.open_candidate(&candidate, window, cx);
                             }
                         }
