@@ -102,7 +102,8 @@ jobs:
 
   torrent-worker-candidate:
     if: >-
-      (github.event_name == 'push' && github.ref == 'refs/heads/feature/torrent-acquisition' && contains(github.event.head_commit.message, '[windows-package]')) ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/feature/torrent-acquisition' && (contains(github.event.head_commit.message, '[windows-package]') ||
+       contains(github.event.head_commit.message, '[windows-diagnose-preview]'))) ||
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feature/torrent-acquisition' && inputs.paired) ||
       github.event.pull_request.head.ref == 'implementation/tim-186-torrent-transport-v5' ||
       github.event.pull_request.head.ref == 'implementation/tim-157-music-acquisition-experience'
@@ -112,6 +113,7 @@ jobs:
       contents: read
       actions: read
     env:
+      REUSE_RUN: ${{ inputs.reuse_run || (github.event_name == 'push' && contains(github.event.head_commit.message, '[windows-diagnose-preview]') && '48650419626') || '' }}
       VCPKG_REVISION: 9eec002df1cd109f8f104cd966a763daf9751489
       VCPKG_DISABLE_METRICS: '1'
       VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/app2/target/vcpkg-archives
@@ -119,10 +121,10 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          fetch-depth: ${{ fromJSON(inputs.reuse_run && '0' || '2') }}
+          fetch-depth: ${{ fromJSON(env.REUSE_RUN && '0' || '2') }}
           persist-credentials: false
       - name: Fetch pinned vcpkg tooling
-        if: ${{ !inputs.reuse_run }}
+        if: ${{ !env.REUSE_RUN }}
         shell: pwsh
         run: |
           $vcpkg = Join-Path $env:RUNNER_TEMP 'mediadeka-vcpkg'
@@ -138,7 +140,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'vcpkg bootstrap failed' }
           New-Item -ItemType Directory -Force -Path $env:VCPKG_DEFAULT_BINARY_CACHE | Out-Null
       - uses: actions/cache/restore@v4
-        if: ${{ !inputs.reuse_run }}
+        if: ${{ !env.REUSE_RUN }}
         id: vcpkg-cache
         with:
           path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
@@ -160,7 +162,7 @@ jobs:
           cargo xtask quality --docs --comments
           if ($LASTEXITCODE -ne 0) { throw 'Documentation or source comment gate failed' }
       - name: Assemble paired Windows application with its verified static worker
-        if: ${{ !inputs.reuse_run }}
+        if: ${{ !env.REUSE_RUN }}
         shell: pwsh
         run: |
           $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
@@ -234,7 +236,7 @@ jobs:
             throw 'Packaged application could not open and export an isolated profile'
           }
       - uses: actions/upload-artifact@v7
-        if: ${{ !inputs.reuse_run }}
+        if: ${{ !env.REUSE_RUN }}
         id: paired-artifact
         with:
           name: mediadeka-windows-x64-paired-validation
@@ -244,18 +246,17 @@ jobs:
           if-no-files-found: error
           retention-days: 7
       - uses: actions/download-artifact@v8
-        if: inputs.reuse_run
+        if: env.REUSE_RUN
         with:
           github-token: ${{ github.token }}
-          run-id: ${{ inputs.reuse_run }}
+          run-id: ${{ env.REUSE_RUN }}
           name: mediadeka-windows-x64-paired-validation
           path: ${{ runner.temp }}/mediadeka-torrent-windows-paired
       - name: Verify the reused Windows package
         id: reuse-artifact
-        if: inputs.reuse_run
+        if: env.REUSE_RUN
         env:
           GH_TOKEN: ${{ github.token }}
-          REUSE_RUN: ${{ inputs.reuse_run }}
         shell: pwsh
         run: |
           if ($env:REUSE_RUN -notmatch '^\d+$') { throw 'Expected a numeric Windows run ID' }
@@ -319,10 +320,13 @@ jobs:
               throw "Paired acceptance failed: $suite"
             }
           }
+          $env:MEDIADEKA_ACCEPT_NATIVE_AUDIO = '1'
+          $env:MEDIADEKA_LOCALIZATION_CAPTURE = '1'
           $native = 'acquisition::acceptance::network_acceptance::native'
           $failed = @()
           foreach ($case in @("${native}::windows_worker_exits_with_owner_and_releases_the_exclusive_runner",
                               "${native}::cancelling_a_native_transfer_disconnects_and_does_not_import",
+                              "${native}::enrolled_https_reaches_libtorrent_import_and_native_playback_after_seed_shutdown",
                               "${native}::native_resume::verified_native_pieces_survive_restart_and_are_not_requested_again")) {
             $result = & $acceptance --ignored --exact $case --test-threads=1
             $result | Write-Output
@@ -332,7 +336,7 @@ jobs:
           }
           if ($failed) { throw "Paired acceptance failed: $($failed -join ', ')" }
       - uses: actions/cache/save@v4
-        if: ${{ !cancelled() && !inputs.reuse_run && steps.vcpkg-cache.outputs.cache-hit != 'true' }}
+        if: ${{ !cancelled() && !env.REUSE_RUN && steps.vcpkg-cache.outputs.cache-hit != 'true' }}
         continue-on-error: true
         with:
           path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
@@ -350,7 +354,7 @@ jobs:
             throw 'The Windows runner could not complete the live iTunes probe'
           }
       - name: Capture the native guest and search regression scenario
-        if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && (steps.paired-artifact.outcome == 'success' || steps.reuse-artifact.outcome == 'success') }}
+        if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || env.REUSE_RUN) && (steps.paired-artifact.outcome == 'success' || steps.reuse-artifact.outcome == 'success') }}
         continue-on-error: true
         timeout-minutes: 12
         shell: pwsh
@@ -363,7 +367,7 @@ jobs:
           cargo run --locked --release --config 'profile.release.package.mediadeka.opt-level=0' --target x86_64-pc-windows-msvc --example capture-window --features capture,windows-torrent-worker,embedded-dxbc -- --catalog-ux $output --compact
           if ($LASTEXITCODE -ne 0) { throw 'Native guest and search capture failed' }
       - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && (steps.paired-artifact.outcome == 'success' || steps.reuse-artifact.outcome == 'success') }}
+        if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || env.REUSE_RUN) && (steps.paired-artifact.outcome == 'success' || steps.reuse-artifact.outcome == 'success') }}
         with:
           name: mediadeka-windows-catalog-ux
           path: ${{ runner.temp }}/mediadeka-windows-catalog-ux

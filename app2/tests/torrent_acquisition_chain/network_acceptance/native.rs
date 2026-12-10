@@ -152,6 +152,24 @@ fn enrolled_https_reaches_libtorrent_import_and_native_playback_after_seed_shutd
 }
 
 #[cfg(windows)]
+fn diagnose_owned_failure(path: &Path, id: i64) -> Result<(), String> {
+    use crate::acquisition::{jobs::JobStore, transfer};
+
+    let store = JobStore::open(path)?;
+    if store.get(id)?.state != JobState::Failed {
+        return Err("Job has not reached Failed; synchronous replay skipped".into());
+    }
+    store.retry(id)?;
+    let mut lease = store.claim(id)?;
+    let job = store.get(id)?;
+    let result = transfer(path, &store, &job, &mut lease, &AtomicBool::new(false));
+    if result.is_err() {
+        store.fail(&lease)?;
+    }
+    result
+}
+
+#[cfg(windows)]
 #[test]
 #[ignore = "requires the paired static Windows worker and a private author-owned loopback peer"]
 fn windows_worker_exits_with_owner_and_releases_the_exclusive_runner() {
@@ -205,7 +223,8 @@ fn windows_worker_exits_with_owner_and_releases_the_exclusive_runner() {
                         .map(|job| (job.state, job.error))
                         .collect::<Vec<_>>()
                 });
-                panic!("native peer not observed: {error}; {status:?}")
+                let replay = diagnose_owned_failure(&path, id);
+                panic!("native peer not observed: {error}; {status:?}; transfer replay: {replay:?}")
             })
             .starts_with(b"-LT")
     );

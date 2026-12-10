@@ -38,6 +38,7 @@ related:
 | `workflow_dispatch` | Те же проверки; Windows `candidate` при `full=true` | Управляемый прогон, релиз-кандидат, повтор после инфраструктурного сбоя |
 | Windows `workflow_dispatch` с `paired=true` в `feature/torrent-acquisition` | Только Windows `torrent-worker-candidate` | Адресная упаковка и облачная приёмка одного SHA |
 | Push в `feature/torrent-acquisition` с `[windows-package]` в сообщении HEAD | Только Windows `torrent-worker-candidate` | Комплектный предпросмотр каталога и загрузок на финальном SHA без общего CI |
+| Push в `feature/torrent-acquisition` с `[windows-diagnose-preview]` | Только Windows `torrent-worker-candidate` с `reuse_run=48650419626` | Повтор диагностики опубликованного ZIP без пересборки; проверка происхождения и совпадения продуктовых файлов сохраняется |
 | Прочие push в задачную ветку | Нет исполняемых jobs | Локальные проверки исполнителя |
 | PR задачной ветки в ветку волны | Ничего | Ревью и локальная приёмка |
 | Push в `main` после merge | `Main merge verification` | Детектор: дерево merge-коммита равно дереву головы PR, обязательные check-runs успешны; merge не блокирует |
