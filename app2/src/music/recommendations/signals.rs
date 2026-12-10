@@ -149,7 +149,34 @@ impl Snapshot {
     pub(super) fn load(store: &Store, scope: Option<&Scope>, region: &str, now: i64) -> Result<Self, StoreError> {
         let mut snapshot = Self::default();
         let mut events = Vec::new();
-        let mut likes: HashSet<_> = store.local_like_identities()?.into_iter().filter(|id| allowed(scope, id)).collect();
+        let mut accounts = Vec::new();
+        if scope != Some(&Scope::Local) {
+            for summary in store.accounts()? {
+                if scope.is_some_and(|s| !matches!(s, Scope::Provider { provider, profile }
+                    if *provider == summary.provider && profile == &summary.profile.id))
+                {
+                    continue;
+                }
+                let Some(account) = store.account(summary.provider, &summary.profile.id)? else { continue };
+                if !store.account_binding_is_current(&account)? { continue; }
+                let tracks = remote_liked_tracks(store, &account, region)
+                    .map(|(tracks, _)| tracks)
+                    .unwrap_or_default();
+                if store.account_binding_is_current(&account)? {
+                    accounts.push((account, tracks));
+                }
+            }
+        }
+        let current: HashSet<_> = accounts.iter()
+            .map(|(account, _)| (account.provider, account.profile.id.as_str())).collect();
+        let allows_signal = |id: &LikeIdentity| allowed(scope, id) && match (id.provider, id.profile.as_deref()) {
+            (None, None) => true,
+            (Some(provider), Some(profile)) => current.contains(&(provider, profile)),
+            (Some(provider), None) => !provider.is_profile_scoped(),
+            (None, Some(_)) => false,
+        };
+        let mut likes: HashSet<_> = store.local_like_identities()?.into_iter()
+            .filter(&allows_signal).collect();
         let local = PlaylistKey::Local(0);
         let mut liked_events = HashSet::new();
         for track in store.local_liked_tracks()? {
@@ -172,7 +199,7 @@ impl Snapshot {
             local_listen_measurements(store, &history)
         };
         for row in history {
-            let Some(id) = LikeIdentity::from_track(&row.key, &row.track).filter(|id| allowed(scope, id)) else { continue };
+            let Some(id) = LikeIdentity::from_track(&row.key, &row.track).filter(&allows_signal) else { continue };
             let genres = snapshot.genres(store, region, &id, &row.track);
             let mut event = event(&id, &row.track, TasteEventKind::Started, row.started, genres);
             if row.source == crate::playback::SoundSource::LocalFile
@@ -196,40 +223,31 @@ impl Snapshot {
             events.push(event);
             snapshot.signals.push((id, Signal::Started(row.started)));
         }
-        if scope != Some(&Scope::Local) {
-            for summary in store.accounts()? {
-                let provider = summary.provider;
-                let profile = summary.profile.id;
-                if scope.is_some_and(|s| !matches!(s, Scope::Provider { provider: p, profile: id } if *p == provider && id == &profile)) {
-                    continue;
-                }
-                let Some(account) = store.account(provider, &profile)? else { continue };
-                if store.account_revoked(&account)? { continue; }
-                let Ok((tracks, _)) = remote_liked_tracks(store, &account, region) else { continue };
-                if !store.account_binding_is_current(&account)? { continue; }
-                let playlist = PlaylistKey::Source { provider, profile: Some(profile.clone()), id: String::new() };
-                for track in tracks {
-                    if let Some(id) = LikeIdentity::from_track(&playlist, &track)
-                        .filter(|id| id.provider == Some(provider)
-                            && id.profile.as_deref() == Some(profile.as_str())
-                            && allowed(scope, id))
-                    {
-                        if liked_events.insert(id.clone()) {
-                            events.push(event(&id, &track, TasteEventKind::Like, now, vec![]));
-                        }
-                        likes.insert(id);
+        for (account, tracks) in &accounts {
+            let provider = account.provider;
+            let profile = &account.profile.id;
+            let playlist = PlaylistKey::Source { provider, profile: Some(profile.clone()), id: String::new() };
+            for track in tracks {
+                if let Some(id) = LikeIdentity::from_track(&playlist, track)
+                    .filter(|id| id.provider == Some(provider)
+                        && id.profile.as_deref() == Some(profile.as_str())
+                        && allows_signal(id))
+                {
+                    if liked_events.insert(id.clone()) {
+                        events.push(event(&id, track, TasteEventKind::Like, now, vec![]));
                     }
+                    likes.insert(id);
                 }
             }
         }
         snapshot.signals.extend(likes.into_iter().map(|id| (id, Signal::Liked)));
         snapshot.signals.extend(store.recommendation_reactions()?.into_iter()
-            .filter(|(id, _, _)| allowed(scope, id))
+            .filter(|(id, _, _)| allows_signal(id))
             .map(|(id, reaction, artist)| (id, Signal::Reaction(reaction, artist))));
         {
             let buffer = SKIPS.lock().unwrap_or_else(|e| e.into_inner());
             for skip in buffer.iter().filter(|s| s.directory == store.directory()
-                && now.saturating_sub(s.at) <= SKIP_WINDOW && allowed(scope, &s.identity)) {
+                && now.saturating_sub(s.at) <= SKIP_WINDOW && allows_signal(&s.identity)) {
                 events.push(TasteEvent { kind: TasteEventKind::Skip, recording: key(&skip.identity), title: String::new(),
                     artist: skip.artist.clone(), artists: skip.artists.clone(), genres: vec![], at: skip.at, listened_ms: None, duration_ms: None });
                 snapshot.signals.push((skip.identity.clone(), Signal::Skipped(skip.at)));
