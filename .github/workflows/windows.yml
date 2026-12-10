@@ -2,7 +2,7 @@ name: Windows x64
 
 on:
   push:
-    branches: [feature/torrent-acquisition]
+    branches: [feature/torrent-acquisition, implementation/linear-github-issues]
   pull_request:
     branches: [main, implementation/tim-186-torrent-network-v4, implementation/tim-186-artist-torrent-search]
   workflow_dispatch:
@@ -104,6 +104,7 @@ jobs:
     if: >-
       (github.event_name == 'push' && github.ref == 'refs/heads/feature/torrent-acquisition' && (contains(github.event.head_commit.message, '[windows-package]') ||
        contains(github.event.head_commit.message, '[windows-diagnose-preview]'))) ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/implementation/linear-github-issues' && contains(github.event.head_commit.message, '[windows-package]')) ||
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feature/torrent-acquisition' && inputs.paired) ||
       github.event.pull_request.head.ref == 'implementation/tim-186-torrent-transport-v5' ||
       github.event.pull_request.head.ref == 'implementation/tim-157-music-acquisition-experience'
@@ -366,7 +367,7 @@ jobs:
             throw 'The Windows runner could not complete the live iTunes probe'
           }
       - name: Capture the native guest and search regression scenario
-        if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || env.REUSE_RUN) && (steps.paired-artifact.outcome == 'success' || steps.reuse-artifact.outcome == 'success') }}
+        if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || env.REUSE_RUN || (github.event_name == 'push' && github.ref == 'refs/heads/implementation/linear-github-issues')) && (steps.paired-artifact.outcome == 'success' || steps.reuse-artifact.outcome == 'success') }}
         continue-on-error: true
         timeout-minutes: 12
         shell: pwsh
@@ -379,7 +380,7 @@ jobs:
           cargo run --locked --release --config 'profile.release.package.mediadeka.opt-level=0' --target x86_64-pc-windows-msvc --example capture-window --features capture,windows-torrent-worker,embedded-dxbc -- --catalog-ux $output --compact
           if ($LASTEXITCODE -ne 0) { throw 'Native guest and search capture failed' }
       - name: Capture downloads after verified native import
-        if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || env.REUSE_RUN) && (steps.paired-artifact.outcome == 'success' || steps.reuse-artifact.outcome == 'success') }}
+        if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || env.REUSE_RUN || (github.event_name == 'push' && github.ref == 'refs/heads/implementation/linear-github-issues')) && (steps.paired-artifact.outcome == 'success' || steps.reuse-artifact.outcome == 'success') }}
         continue-on-error: true
         timeout-minutes: 5
         shell: pwsh
@@ -396,7 +397,7 @@ jobs:
           cargo run --locked --release --config 'profile.release.package.mediadeka.opt-level=0' --target x86_64-pc-windows-msvc --example capture-window --features capture,windows-torrent-worker,embedded-dxbc -- --downloads-preview $output
           if ($LASTEXITCODE -ne 0) { throw 'Native downloads panel capture failed' }
       - name: Capture populated native artist and album cards
-        if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || env.REUSE_RUN) && (steps.paired-artifact.outcome == 'success' || steps.reuse-artifact.outcome == 'success') }}
+        if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || env.REUSE_RUN || (github.event_name == 'push' && github.ref == 'refs/heads/implementation/linear-github-issues')) && (steps.paired-artifact.outcome == 'success' || steps.reuse-artifact.outcome == 'success') }}
         continue-on-error: true
         timeout-minutes: 8
         shell: pwsh
@@ -414,7 +415,7 @@ jobs:
           }
           if ($failed) { throw "Native card acceptance incomplete: $($failed -join ', ')" }
       - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || env.REUSE_RUN) && (steps.paired-artifact.outcome == 'success' || steps.reuse-artifact.outcome == 'success') }}
+        if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || env.REUSE_RUN || (github.event_name == 'push' && github.ref == 'refs/heads/implementation/linear-github-issues')) && (steps.paired-artifact.outcome == 'success' || steps.reuse-artifact.outcome == 'success') }}
         with:
           name: mediadeka-windows-catalog-ux
           path: ${{ runner.temp }}/mediadeka-windows-catalog-ux

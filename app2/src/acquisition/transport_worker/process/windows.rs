@@ -1,3 +1,5 @@
+mod environment;
+
 use std::{
     fs::{File, OpenOptions},
     io::{Read, Seek, Write},
@@ -380,7 +382,7 @@ impl Worker {
 
         let path = wide(path)?;
         let scratch = wide(scratch)?;
-        let environment = [0_u16; 2];
+        let environment = environment::worker_environment()?;
         let mut info = PROCESS_INFORMATION::default();
         // SAFETY: absolute NUL-terminated paths and all handles/attributes outlive CreateProcessW.
         if unsafe {

@@ -9,6 +9,26 @@ sources:
 
 # Состояние работы
 
+## Автономная интеграция · 10 декабря
+
+Рабочая ветка `implementation/linear-github-issues` от `f51fa967`
+(содержит `main` `71d881f2`). Код исходных веток не менялся.
+Актуальный [LEAD Control Center](https://linear.app/timofey-argus/document/mediadeka-lead-control-center-i-podklyuchenie-agentov-963e6950dec8).
+
+Срезы и результаты: TIM-78 `0ce8071a` (8 проверок), TIM-64 `a902b528`
+(PowerShell), TIM-190 `4cc46990` (3 проверки), TIM-84 `ebfd19ac` (25),
+TIM-70 `fd2feb10` (3), TIM-193 `16eb4f27` (27, защита неполных
+резервных копий), TIM-80 `e98bacf6` (6 файловых случаев), TIM-156
+`2c637b79` (2 сценария GPUI/SQLite), TIM-93 `d3f08122` (2 и libmpv).
+Это целевые проверки, не приёмка релиза; нативные, аппаратные и
+внешние сценарии ещё открыты. [Блокеры владельца](USER-ACTIONS.md).
+
+TIM-186: A/B на Windows с прежним ZIP показал падение до TCP с пустым
+окружением и подтверждённый FLAC при добавлении только `SystemRoot`.
+Введено ограниченное окружение процесса из Win32 API. Job Object,
+проверка SHA и тайм-ауты не изменены. Новый адресный кандидат собирается
+в интеграционной ветке; импорт, воспроизведение и GUI ещё не приняты.
+
 ## Windows Preview · TIM-192 / TIM-186 / TIM-157
 
 - Целевая ветка `feature/torrent-acquisition`, база
