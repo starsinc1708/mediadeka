@@ -76,7 +76,7 @@ pub(super) fn download_windows(
         file_bytes,
     } = transfer;
     check()?;
-    let (path, _image, _directory) = verify_image(executable, sha256, check)?;
+    let (path, _image, _directories) = verify_image(executable, sha256, check)?;
     check()?;
     let (child, input, output) = Worker::spawn(&path, scratch, runner)?;
     thread::scope(|scope| {
@@ -173,7 +173,7 @@ fn verify_image(
     path: &Path,
     expected: [u8; 32],
     check: &mut impl FnMut() -> Result<(), String>,
-) -> Result<(std::path::PathBuf, File, File), String> {
+) -> Result<(std::path::PathBuf, File, Vec<File>), String> {
     if !path.is_absolute()
         || &path.file_name().unwrap_or_default().to_string_lossy()[..]
             != "mediadeka-torrent-worker.exe"
@@ -186,18 +186,29 @@ fn verify_image(
     let directory = directory
         .canonicalize()
         .map_err(|_| "Cannot resolve the Windows worker directory")?;
-    let directory_guard = OpenOptions::new()
-        .read(true)
-        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
-        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
-        .open(&directory)
-        .map_err(|_| "Cannot pin the Windows worker directory")?;
-    let metadata = directory_guard
-        .metadata()
-        .map_err(|_| "Cannot pin the Windows worker directory")?;
-    use std::os::windows::fs::MetadataExt;
-    if !metadata.is_dir() || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-        return Err("The Windows worker directory must not be a reparse point".into());
+    if !matches!(
+        directory.components().next(),
+        Some(std::path::Component::Prefix(prefix))
+            if matches!(prefix.kind(), std::path::Prefix::Disk(_) | std::path::Prefix::VerbatimDisk(_))
+    ) {
+        return Err("The Windows worker must be on a local disk".into());
+    }
+    let mut directories = Vec::new();
+    for ancestor in directory.ancestors() {
+        let handle = OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
+            .open(ancestor)
+            .map_err(|_| "Cannot pin the Windows worker directory")?;
+        let metadata = handle
+            .metadata()
+            .map_err(|_| "Cannot pin the Windows worker directory")?;
+        use std::os::windows::fs::MetadataExt;
+        if !metadata.is_dir() || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err("The Windows worker directory must not be a reparse point".into());
+        }
+        directories.push(handle);
     }
     let path = directory.join("mediadeka-torrent-worker.exe");
     let mut file = OpenOptions::new()
@@ -256,7 +267,7 @@ fn verify_image(
     if got != length || <[u8; 32]>::from(hasher.finalize()) != expected {
         return Err("The bundled BitTorrent worker does not match this Mediadeka build".into());
     }
-    Ok((path, file, directory_guard))
+    Ok((path, file, directories))
 }
 
 struct AttributeList {

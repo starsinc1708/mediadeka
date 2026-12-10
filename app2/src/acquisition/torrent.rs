@@ -34,7 +34,14 @@ pub(crate) struct TorrentManifest {
     info_hash: [u8; 20],
     metainfo_sha256: String,
     total: u64,
-    #[cfg(all(target_os = "linux", feature = "bundled-torrent-worker"))]
+    #[cfg(any(
+        all(target_os = "linux", feature = "bundled-torrent-worker"),
+        all(
+            target_os = "windows",
+            target_arch = "x86_64",
+            feature = "windows-torrent-worker"
+        )
+    ))]
     native_closed: bool,
     peer: SocketAddr,
 }
@@ -229,7 +236,14 @@ impl TorrentManifest {
             info_hash: hash.into(),
             metainfo_sha256,
             total,
-            #[cfg(all(target_os = "linux", feature = "bundled-torrent-worker"))]
+            #[cfg(any(
+                all(target_os = "linux", feature = "bundled-torrent-worker"),
+                all(
+                    target_os = "windows",
+                    target_arch = "x86_64",
+                    feature = "windows-torrent-worker"
+                )
+            ))]
             native_closed: raw.len() == info.encoded.len() + 8
                 && raw.starts_with(b"d4:info")
                 && raw.ends_with(b"e")
@@ -238,7 +252,14 @@ impl TorrentManifest {
         })
     }
 
-    #[cfg(all(target_os = "linux", feature = "bundled-torrent-worker"))]
+    #[cfg(any(
+        all(target_os = "linux", feature = "bundled-torrent-worker"),
+        all(
+            target_os = "windows",
+            target_arch = "x86_64",
+            feature = "windows-torrent-worker"
+        )
+    ))]
     pub(crate) fn check_bundled_policy(&self) -> Result<(), String> {
         if !self.native_closed {
             return Err("The bundled torrent worker requires private v1 metainfo with only an info dictionary".into());

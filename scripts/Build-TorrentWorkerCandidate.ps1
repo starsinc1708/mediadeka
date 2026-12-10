@@ -57,6 +57,19 @@ if ($actual.Count -eq 0 -or 'KERNEL32.dll' -notin $actual -or @($actual | Where-
     throw "Worker candidate imports a DLL outside the OS allowlist: $($actual -join ', ')."
 }
 
+$notice = New-Item -ItemType Directory -Path (Join-Path $output 'candidate/licenses')
+$dependencyShare = Join-Path $output 'build/vcpkg_installed/x64-windows-static/share'
+foreach ($port in Get-ChildItem -LiteralPath $dependencyShare -Directory) {
+    $license = Join-Path $port.FullName 'copyright'
+    if (Test-Path -LiteralPath $license -PathType Leaf) {
+        Copy-Item -LiteralPath $license -Destination (Join-Path $notice.FullName ("torrent-worker-" + $port.Name + ".txt"))
+    }
+}
+foreach ($license in @('libtorrent', 'openssl')) {
+    if (!(Test-Path -LiteralPath (Join-Path $notice.FullName "torrent-worker-$license.txt") -PathType Leaf)) {
+        throw "The worker candidate is missing the $license notice."
+    }
+}
 $revision = & git -C $root rev-parse --verify HEAD
 if ($LASTEXITCODE -ne 0) { throw 'Could not identify source revision.' }
 $changes = & git -C $root status --porcelain --untracked-files=normal

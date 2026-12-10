@@ -1,9 +1,13 @@
 use std::{
     fs::{self, Metadata},
     io,
-    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
 };
+
+#[cfg(unix)]
+use std::os::unix::fs::MetadataExt as _;
+#[cfg(windows)]
+use std::os::windows::fs::{MetadataExt as _, OpenOptionsExt as _};
 
 use rusqlite::{OptionalExtension, Transaction};
 
@@ -47,7 +51,14 @@ impl Key {
         })
     }
 
-    #[cfg(feature = "bundled-torrent-worker")]
+    #[cfg(any(
+        feature = "bundled-torrent-worker",
+        all(
+            target_os = "windows",
+            target_arch = "x86_64",
+            feature = "windows-torrent-worker"
+        )
+    ))]
     fn for_job(job: &super::Job) -> Self {
         Self {
             id: job.id,
@@ -105,9 +116,39 @@ fn private_directory(path: &Path) -> Result<bool, String> {
     }
 }
 
+#[cfg(unix)]
 fn private_owned(meta: &Metadata) -> bool {
     // SAFETY: geteuid has no pointers or preconditions.
     meta.mode() & 0o077 == 0 && meta.uid() == unsafe { libc::geteuid() }
+}
+
+#[cfg(windows)]
+fn private_owned(meta: &Metadata) -> bool {
+    use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+    meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0
+}
+
+fn owned_file(_path: &Path, meta: &Metadata) -> bool {
+    if !meta.is_file() || !private_owned(meta) {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        meta.nlink() == 1
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+        std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(_path)
+            .is_ok_and(|file| {
+                file.metadata()
+                    .is_ok_and(|metadata| private_owned(&metadata) && metadata.is_file())
+                    && super::super::import::native_file_id(&file).is_ok()
+            })
+    }
 }
 
 fn inspect(stage: &Path, key: &Key) -> Result<Option<Contents>, String> {
@@ -130,11 +171,7 @@ fn inspect(stage: &Path, key: &Key) -> Result<Option<Contents>, String> {
         }
         let leaf = leaf.path();
         let metadata = fs::symlink_metadata(&leaf).map_err(error)?;
-        if !metadata.is_file()
-            || metadata.nlink() != 1
-            // SAFETY: geteuid has no pointers or preconditions.
-            || metadata.uid() != unsafe { libc::geteuid() }
-        {
+        if !owned_file(&leaf, &metadata) {
             return Err("Unsafe bundled torrent checkpoint content".into());
         }
         payload.size = payload.size.saturating_add(metadata.len());
@@ -166,10 +203,15 @@ fn visit(
     Ok(())
 }
 
-#[cfg(feature = "bundled-torrent-worker")]
+#[cfg(any(
+    feature = "bundled-torrent-worker",
+    all(
+        target_os = "windows",
+        target_arch = "x86_64",
+        feature = "windows-torrent-worker"
+    )
+))]
 pub(super) fn prepare(stage: &Path, job: &super::Job) -> Result<PathBuf, String> {
-    use std::os::unix::fs::DirBuilderExt as _;
-
     let key = Key::for_job(job);
     let name = key.name();
     let limit = job.expected_bytes.saturating_add(MAX_ENGINE_OVERHEAD);
@@ -188,14 +230,11 @@ pub(super) fn prepare(stage: &Path, job: &super::Job) -> Result<PathBuf, String>
     }
     let path = stage.join(name);
     if !private_directory(&path)? {
-        fs::DirBuilder::new()
-            .mode(0o700)
-            .create(&path)
-            .map_err(error)?;
+        super::files::private_dir(&path)?;
     }
     let complete = path.join("payload.part");
     match fs::symlink_metadata(&complete) {
-        Ok(meta) if meta.is_file() && meta.nlink() == 1 && meta.len() == job.expected_bytes => {
+        Ok(meta) if owned_file(&complete, &meta) && meta.len() == job.expected_bytes => {
             let selected = path.join(format!("stage-{}", key.index));
             if fs::symlink_metadata(&selected).is_ok() {
                 return Err(
@@ -211,7 +250,14 @@ pub(super) fn prepare(stage: &Path, job: &super::Job) -> Result<PathBuf, String>
     Ok(path)
 }
 
-#[cfg(feature = "bundled-torrent-worker")]
+#[cfg(any(
+    feature = "bundled-torrent-worker",
+    all(
+        target_os = "windows",
+        target_arch = "x86_64",
+        feature = "windows-torrent-worker"
+    )
+))]
 pub(super) fn remove(stage: &Path, job: &super::Job) -> Result<(), String> {
     let key = Key::for_job(job);
     if let Some(contents) = inspect(stage, &key)? {

@@ -1,17 +1,26 @@
+#[cfg(windows)]
+pub(super) mod windows;
+
+use std::time::Duration;
+
+#[cfg(unix)]
+use super::io_error;
+#[cfg(unix)]
 use std::{
     io::{self, Read, Write},
-    os::unix::{
-        io::{AsRawFd, RawFd},
-        process::CommandExt,
-    },
+    os::unix::io::{AsRawFd, RawFd},
+    process::{Child, Command, ExitStatus},
+    time::Instant,
+};
+#[cfg(target_os = "linux")]
+use std::{
+    os::unix::process::CommandExt,
     path::{Path, PathBuf},
-    process::{Child, Command, ExitStatus, Stdio},
-    time::{Duration, Instant},
+    process::Stdio,
 };
 
-use super::io_error;
-
 const POLL_DELAY: Duration = Duration::from_millis(25);
+#[cfg(unix)]
 const SHUTDOWN_GRACE: Duration = Duration::from_millis(300);
 const IDLE_LIMIT: Duration = Duration::from_secs(30);
 const TRANSFER_LIMIT: Duration = Duration::from_secs(10 * 60);
@@ -19,6 +28,7 @@ const MAX_FRAME: usize = 32;
 const MAX_FRAMES: usize = 4096;
 const MAX_READ_BUFFER: usize = 4096;
 
+#[cfg(target_os = "linux")]
 pub(super) fn command(executable: PathBuf, scratch: &Path, runner: &impl AsRawFd) -> Command {
     let mut command = Command::new(executable);
     command
@@ -51,6 +61,7 @@ pub(super) fn command(executable: PathBuf, scratch: &Path, runner: &impl AsRawFd
     command
 }
 
+#[cfg(unix)]
 pub(super) fn download(
     command: &mut Command,
     frame: &[u8],
@@ -157,6 +168,7 @@ pub(super) fn download(
     }
 }
 
+#[cfg(unix)]
 fn deferred(error: &io::Error) -> bool {
     matches!(
         error.kind(),
@@ -164,6 +176,7 @@ fn deferred(error: &io::Error) -> bool {
     )
 }
 
+#[cfg(unix)]
 fn make_nonblocking(fd: RawFd) -> Result<(), String> {
     // SAFETY: fcntl receives an owned pipe fd and two flag values, without borrowed pointers.
     unsafe {
@@ -175,11 +188,13 @@ fn make_nonblocking(fd: RawFd) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(unix)]
 struct RunningChild {
     child: Child,
     reaped: bool,
 }
 
+#[cfg(unix)]
 impl RunningChild {
     fn try_wait(&mut self) -> Result<Option<ExitStatus>, String> {
         let status = self.child.try_wait().map_err(io_error)?;
@@ -188,6 +203,7 @@ impl RunningChild {
     }
 }
 
+#[cfg(unix)]
 impl Drop for RunningChild {
     fn drop(&mut self) {
         if self.reaped {

@@ -1,15 +1,25 @@
 use super::{JobLease, JobStore, changed, error, files};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
-use std::{fs::File, fs::TryLockError};
+use std::fs::File;
+#[cfg(not(windows))]
+use std::fs::TryLockError;
 
 impl JobStore {
     fn try_runner(&self) -> Result<Option<File>, String> {
         files::check_dirs(&self.root, &self.stage, &self.library)?;
-        let lock = files::open_private(&self.root.join("runner.lock"))?;
-        match lock.try_lock() {
-            Ok(()) => Ok(Some(lock)),
-            Err(TryLockError::WouldBlock) => Ok(None),
-            Err(TryLockError::Error(e)) => Err(error(e)),
+        let path = self.root.join("runner.lock");
+        #[cfg(windows)]
+        {
+            files::try_open_runner(&path)
+        }
+        #[cfg(not(windows))]
+        {
+            let lock = files::open_private(&path)?;
+            match lock.try_lock() {
+                Ok(()) => Ok(Some(lock)),
+                Err(TryLockError::WouldBlock) => Ok(None),
+                Err(TryLockError::Error(e)) => Err(error(e)),
+            }
         }
     }
 
@@ -49,7 +59,14 @@ impl JobStore {
         })
     }
 
-    #[cfg(all(target_os = "linux", feature = "bundled-torrent-worker"))]
+    #[cfg(any(
+        all(target_os = "linux", feature = "bundled-torrent-worker"),
+        all(
+            target_os = "windows",
+            target_arch = "x86_64",
+            feature = "windows-torrent-worker"
+        )
+    ))]
     pub(crate) fn prepare_worker_scratch(
         &self,
         lease: &JobLease,
@@ -65,7 +82,14 @@ impl JobStore {
         Ok(path)
     }
 
-    #[cfg(all(target_os = "linux", feature = "bundled-torrent-worker"))]
+    #[cfg(any(
+        all(target_os = "linux", feature = "bundled-torrent-worker"),
+        all(
+            target_os = "windows",
+            target_arch = "x86_64",
+            feature = "windows-torrent-worker"
+        )
+    ))]
     pub(crate) fn finish_worker_scratch(
         &self,
         lease: &JobLease,
@@ -147,7 +171,10 @@ impl JobStore {
             .map_err(error)?;
         files::remove_if_present(&self.stage.join("publishing.tmp"))?;
         files::remove_if_present(&self.stage.join(super::PCM_SCRATCH))?;
-        #[cfg(target_os = "linux")]
+        #[cfg(any(
+            target_os = "linux",
+            all(target_os = "windows", target_arch = "x86_64")
+        ))]
         {
             files::clean_worker_scratch(&self.stage)?;
             super::checkpoints::recover(&self.stage, &tx)?;

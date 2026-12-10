@@ -28,10 +28,14 @@ use super::{
 #[path = "native_resume.rs"]
 mod native_resume;
 
+#[cfg(target_os = "linux")]
 #[path = "installed_debian.rs"]
 mod installed_debian;
 
+#[cfg(target_os = "linux")]
 const HELPER: &str = "mediadeka-torrent-worker";
+#[cfg(windows)]
+const HELPER: &str = "mediadeka-torrent-worker.exe";
 
 fn bundled_helper() -> std::path::PathBuf {
     env::current_exe().unwrap().with_file_name(HELPER)
@@ -145,6 +149,99 @@ fn enrolled_https_reaches_libtorrent_import_and_native_playback_after_seed_shutd
         );
         thread::sleep(Duration::from_millis(10));
     }
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "requires the paired static Windows worker and a private author-owned loopback peer"]
+fn windows_worker_exits_with_owner_and_releases_the_exclusive_runner() {
+    use crate::acquisition::jobs::JobStore;
+    use std::process::Command;
+
+    const CHILD: &str = "MEDIADEKA_TEST_WINDOWS_NATIVE_OWNER";
+    const MARKER: &str = "windows-native-owned";
+    if env::var_os(CHILD).is_some() {
+        let profile = env::current_dir().unwrap().canonicalize().unwrap();
+        assert_eq!(
+            profile.parent(),
+            Some(std::env::temp_dir().canonicalize().unwrap().as_path())
+        );
+        assert!(
+            profile
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("mediadeka-win-worker-")
+        );
+        assert_eq!(fs::read(profile.join(MARKER)).unwrap(), b"private");
+        let jobs = snapshot(&profile).unwrap();
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(jobs[0].state, JobState::Paused);
+        command(&profile, jobs[0].id, Action::Resume).unwrap();
+        thread::sleep(Duration::from_secs(30));
+        panic!("Windows native owner should have been terminated by the fixture");
+    }
+
+    assert!(bundled_helper().is_file(), "missing paired Windows helper");
+    let profile = tempfile::Builder::new()
+        .prefix("mediadeka-win-worker-")
+        .tempdir()
+        .unwrap();
+    let path = profile.path().canonicalize().unwrap();
+    fs::write(path.join(MARKER), b"private").unwrap();
+    let (stand, selected) = approve_from_https(&path);
+    let listener = stand.peer;
+    let first = listener.try_clone().unwrap();
+    let (seed, observed) = seed_libtorrent(first, SeedMode::Hold);
+    let ids = accept_search_hit(&path, &selected, &[1], true).unwrap();
+    assert_eq!(ids.len(), 1);
+    let id = ids[0];
+    assert!(
+        observed
+            .recv_timeout(Duration::from_secs(12))
+            .unwrap()
+            .starts_with(b"-LT")
+    );
+    command(&path, id, Action::Pause).unwrap();
+    seed.join().unwrap();
+    wait_idle(&path);
+    wait(&path, id, JobState::Paused);
+
+    let (seed, observed) = seed_libtorrent(listener, SeedMode::Hold);
+    let name = thread::current().name().unwrap().to_owned();
+    let mut owner = Command::new(env::current_exe().unwrap())
+        .args(["--ignored", "--exact", &name])
+        .env(CHILD, "1")
+        .current_dir(&path)
+        .spawn()
+        .unwrap();
+    let connection = observed.recv_timeout(Duration::from_secs(12));
+    let refused_while_running = JobStore::open(&path).unwrap().get(id).unwrap().state;
+    owner.kill().unwrap();
+    owner.wait().unwrap();
+    assert!(connection.unwrap().starts_with(b"-LT"));
+    assert_eq!(refused_while_running, JobState::Downloading);
+    seed.join().unwrap();
+
+    let deadline = Instant::now() + Duration::from_secs(8);
+    loop {
+        let store = JobStore::open(&path).unwrap();
+        let state = store.get(id).unwrap().state;
+        if state == JobState::Queued {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "abrupt Windows restart did not recover: {state:?}"
+        );
+        thread::sleep(Duration::from_millis(25));
+    }
+    command(&path, id, Action::Cancel).unwrap();
+    assert_eq!(
+        JobStore::open(&path).unwrap().get(id).unwrap().state,
+        JobState::Cancelled
+    );
+    native_resume::assert_no_native_scratch(&path);
 }
 
 #[test]

@@ -1,5 +1,6 @@
 use super::*;
 
+#[cfg(target_os = "linux")]
 #[test]
 fn paired_worker_hash_cannot_be_substituted_by_a_script_or_symlink() {
     let scratch = tempfile::tempdir().unwrap();
@@ -72,6 +73,7 @@ fn helper_revalidates_payload_hash_before_copying() {
     assert_eq!(reports, [8]);
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn exact_verified_elf_descriptor_executes_with_runner_lock() {
     let scratch = tempfile::tempdir().unwrap();

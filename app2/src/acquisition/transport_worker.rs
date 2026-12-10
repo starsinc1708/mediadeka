@@ -4,22 +4,28 @@ mod wire;
 use std::{
     env,
     fs::{self, File, OpenOptions},
-    io::{Read, Seek, SeekFrom, Write},
-    os::unix::{
-        fs::{MetadataExt, OpenOptionsExt},
-        io::AsRawFd,
-    },
+    io::{Read, Seek, Write},
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
 
+#[cfg(target_os = "linux")]
+use std::os::unix::{
+    fs::{MetadataExt, OpenOptionsExt},
+    io::AsRawFd,
+};
+#[cfg(windows)]
+use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+
 use sha2::{Digest, Sha256};
 
 use super::{sources::ApprovedSource, torrent::TorrentManifest};
 
+#[cfg(target_os = "linux")]
 const WORKER_NAME: &str = "mediadeka-torrent-worker";
 const BUNDLED_DIGEST: Option<&str> = option_env!("MEDIADEKA_BUNDLED_TORRENT_WORKER_SHA256");
+#[cfg(target_os = "linux")]
 const MAX_EXECUTABLE_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_FILE_BYTES: u64 = 512 * 1024 * 1024;
 const IO_BUFFER: usize = 64 * 1024;
@@ -60,10 +66,7 @@ pub(crate) fn download_selected(
     let folder = executable
         .parent()
         .ok_or("Cannot locate the Mediadeka installation")?;
-    let worker = open_verified_worker(&folder.join(WORKER_NAME), digest, check)?;
     let _slot = WorkerSlot::acquire(check)?;
-    let exact_fd = PathBuf::from(format!("/proc/self/fd/{}", worker.as_raw_fd()));
-    let mut command = process::command(exact_fd, &dir, transfer.runner);
     let mut reported = 0;
     let monotonic_progress = &mut |bytes| {
         if bytes > reported {
@@ -71,14 +74,32 @@ pub(crate) fn download_selected(
             progress(bytes);
         }
     };
-    process::download(
-        &mut command,
-        &frame,
-        request.bytes,
+    #[cfg(target_os = "linux")]
+    {
+        let worker = open_verified_worker(&folder.join(WORKER_NAME), digest, check)?;
+        let exact_fd = PathBuf::from(format!("/proc/self/fd/{}", worker.as_raw_fd()));
+        let mut command = process::command(exact_fd, &dir, transfer.runner);
+        process::download(
+            &mut command,
+            &frame,
+            request.bytes,
+            check,
+            monotonic_progress,
+        )?;
+    }
+    #[cfg(windows)]
+    process::windows::download_windows(
+        process::windows::WindowsTransfer {
+            executable: &folder.join("mediadeka-torrent-worker.exe"),
+            sha256: wire::hex::<32>(digest)?,
+            scratch: &dir,
+            runner: transfer.runner,
+            frame: &frame,
+            file_bytes: request.bytes,
+        },
         check,
         monotonic_progress,
     )?;
-    drop(worker);
     let mut verified = open_plain(
         &dir.join("payload.part"),
         "The worker returned no regular payload",
@@ -93,6 +114,7 @@ pub(crate) fn download_selected(
     )
 }
 
+#[cfg(target_os = "linux")]
 fn private_directory(path: &Path) -> Result<PathBuf, String> {
     let metadata = fs::symlink_metadata(path)
         .map_err(|_| "The managed worker staging directory is missing")?;
@@ -115,6 +137,7 @@ fn private_directory(path: &Path) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
+#[cfg(target_os = "linux")]
 fn open_plain(path: &Path, missing: &str) -> Result<File, String> {
     let file = OpenOptions::new()
         .read(true)
@@ -134,6 +157,7 @@ fn open_plain(path: &Path, missing: &str) -> Result<File, String> {
     Ok(file)
 }
 
+#[cfg(target_os = "linux")]
 fn open_verified_worker(
     path: &Path,
     expected: &str,
@@ -161,6 +185,44 @@ fn open_verified_worker(
     let (observed, bytes) = hash_bounded(&mut file, MAX_EXECUTABLE_BYTES, check)?;
     if observed != expected || bytes != metadata.len() {
         return Err("The bundled BitTorrent worker does not match this Mediadeka build".into());
+    }
+    Ok(file)
+}
+
+#[cfg(windows)]
+fn private_directory(path: &Path) -> Result<PathBuf, String> {
+    use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+
+    let metadata = fs::symlink_metadata(path)
+        .map_err(|_| "The managed worker staging directory is missing")?;
+    if !path.is_absolute()
+        || !metadata.is_dir()
+        || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    {
+        return Err("The managed worker staging directory must not be redirected".into());
+    }
+    path.canonicalize()
+        .map_err(|_| "Cannot resolve worker staging directory".into())
+}
+
+#[cfg(windows)]
+fn open_plain(path: &Path, missing: &str) -> Result<File, String> {
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ,
+    };
+
+    let file = OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+        .map_err(|_| missing)?;
+    let open = file.metadata().map_err(|_| missing)?;
+    if !open.is_file()
+        || open.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+        || super::import::native_file_id(&file).is_err()
+    {
+        return Err(missing.into());
     }
     Ok(file)
 }

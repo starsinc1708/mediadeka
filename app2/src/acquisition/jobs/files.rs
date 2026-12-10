@@ -109,6 +109,34 @@ pub(super) fn open_private(path: &Path) -> Result<File, String> {
     Ok(file)
 }
 
+#[cfg(windows)]
+pub(super) fn try_open_runner(path: &Path) -> Result<Option<File>, String> {
+    use std::os::windows::fs::OpenOptionsExt as _;
+    use windows_sys::Win32::{
+        Foundation::ERROR_SHARING_VIOLATION, Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT,
+    };
+
+    let mut options = OpenOptions::new();
+    options
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .share_mode(0)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    match options.open(path) {
+        Ok(file) => {
+            if !plain_file(&file.metadata().map_err(error)?) {
+                return Err("Unsafe acquisition runner".into());
+            }
+            super::super::import::native_file_id(&file).map_err(error)?;
+            Ok(Some(file))
+        }
+        Err(cause) if cause.raw_os_error() == Some(ERROR_SHARING_VIOLATION as i32) => Ok(None),
+        Err(cause) => Err(error(cause)),
+    }
+}
+
 pub(super) fn remove_if_present(path: &Path) -> Result<(), String> {
     if regular_if_present(path)? {
         fs::remove_file(path).map_err(error)?;
@@ -116,10 +144,16 @@ pub(super) fn remove_if_present(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(
+    target_os = "linux",
+    all(target_os = "windows", target_arch = "x86_64")
+))]
 const NATIVE_WORKER_SCRATCH: &str = "native-transfer";
 
-#[cfg(target_os = "linux")]
+#[cfg(any(
+    target_os = "linux",
+    all(target_os = "windows", target_arch = "x86_64")
+))]
 pub(super) fn clean_worker_scratch(stage: &Path) -> Result<(), String> {
     let path = stage.join(NATIVE_WORKER_SCRATCH);
     match fs::symlink_metadata(&path) {
@@ -149,7 +183,10 @@ pub(super) fn clean_worker_scratch(stage: &Path) -> Result<(), String> {
     fs::remove_dir(path).map_err(error)
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(
+    target_os = "linux",
+    all(target_os = "windows", target_arch = "x86_64")
+))]
 fn worker_scratch_name(name: &str) -> bool {
     name == "payload.part"
         || name.strip_prefix("stage-").is_some_and(|index| {

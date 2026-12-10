@@ -1,7 +1,14 @@
 #[path = "network_acceptance/fixture.rs"]
 mod fixture;
 
-#[cfg(all(target_os = "linux", feature = "bundled-torrent-worker"))]
+#[cfg(any(
+    all(target_os = "linux", feature = "bundled-torrent-worker"),
+    all(
+        target_os = "windows",
+        target_arch = "x86_64",
+        feature = "windows-torrent-worker"
+    )
+))]
 #[path = "network_acceptance/native.rs"]
 mod native;
 

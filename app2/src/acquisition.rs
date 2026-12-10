@@ -4,7 +4,14 @@ pub(crate) mod quality;
 mod search_download;
 mod sources;
 mod torrent;
-#[cfg(all(target_os = "linux", feature = "bundled-torrent-worker"))]
+#[cfg(any(
+    all(target_os = "linux", feature = "bundled-torrent-worker"),
+    all(
+        target_os = "windows",
+        target_arch = "x86_64",
+        feature = "windows-torrent-worker"
+    )
+))]
 mod transport_worker;
 
 use std::{
@@ -115,7 +122,15 @@ enum TransferBackend {
 
 impl TransferBackend {
     fn for_new_admission(registered: bool) -> Self {
-        if cfg!(all(target_os = "linux", feature = "bundled-torrent-worker")) && registered {
+        if cfg!(any(
+            all(target_os = "linux", feature = "bundled-torrent-worker"),
+            all(
+                target_os = "windows",
+                target_arch = "x86_64",
+                feature = "windows-torrent-worker"
+            )
+        )) && registered
+        {
             Self::BundledLoopback
         } else {
             Self::LegacyLoopback
@@ -277,13 +292,27 @@ pub(crate) fn accept(
         })
         .collect::<Result<Vec<_>, _>>()?;
     let backend = TransferBackend::for_new_admission(registered);
-    #[cfg(all(target_os = "linux", feature = "bundled-torrent-worker"))]
+    #[cfg(any(
+        all(target_os = "linux", feature = "bundled-torrent-worker"),
+        all(
+            target_os = "windows",
+            target_arch = "x86_64",
+            feature = "windows-torrent-worker"
+        )
+    ))]
     let native_policy = if backend == TransferBackend::BundledLoopback {
         torrent.check_bundled_policy()
     } else {
         Ok(())
     };
-    #[cfg(not(all(target_os = "linux", feature = "bundled-torrent-worker")))]
+    #[cfg(not(any(
+        all(target_os = "linux", feature = "bundled-torrent-worker"),
+        all(
+            target_os = "windows",
+            target_arch = "x86_64",
+            feature = "windows-torrent-worker"
+        )
+    )))]
     let native_policy = Ok(());
     let infohash = decode_hash::<20>(approved.info_hash())?;
     let packet = encode_admission(&Admission {
@@ -599,7 +628,14 @@ fn transfer(
             )?;
         }
         TransferBackend::BundledLoopback => {
-            #[cfg(all(target_os = "linux", feature = "bundled-torrent-worker"))]
+            #[cfg(any(
+                all(target_os = "linux", feature = "bundled-torrent-worker"),
+                all(
+                    target_os = "windows",
+                    target_arch = "x86_64",
+                    feature = "windows-torrent-worker"
+                )
+            ))]
             {
                 use transport_worker::{WorkerTransfer, download_selected};
 
@@ -628,7 +664,14 @@ fn transfer(
                 result?;
                 cleanup?;
             }
-            #[cfg(not(all(target_os = "linux", feature = "bundled-torrent-worker")))]
+            #[cfg(not(any(
+                all(target_os = "linux", feature = "bundled-torrent-worker"),
+                all(
+                    target_os = "windows",
+                    target_arch = "x86_64",
+                    feature = "windows-torrent-worker"
+                )
+            )))]
             return Err("This job requires the bundled torrent worker build".into());
         }
     }

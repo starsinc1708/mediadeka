@@ -1,4 +1,7 @@
-#[cfg(target_os = "linux")]
+#[cfg(any(
+    target_os = "linux",
+    all(target_os = "windows", target_arch = "x86_64")
+))]
 mod checkpoints;
 mod files;
 mod lifecycle;
@@ -20,11 +23,24 @@ const MAX_FILES: usize = 4096;
 const MAX_FILE_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_RESERVED_BYTES: u64 = 16 * 1024 * 1024 * 1024;
 pub(crate) const PCM_RESERVATION: u64 = 384 * 1024 * 1024;
-#[cfg(all(target_os = "linux", feature = "bundled-torrent-worker"))]
+#[cfg(any(
+    all(target_os = "linux", feature = "bundled-torrent-worker"),
+    all(
+        target_os = "windows",
+        target_arch = "x86_64",
+        feature = "windows-torrent-worker"
+    )
+))]
 pub(super) const BUNDLED_MAX_TORRENT_BYTES: u64 = MAX_FILE_BYTES;
-#[cfg(target_os = "linux")]
+#[cfg(any(
+    target_os = "linux",
+    all(target_os = "windows", target_arch = "x86_64")
+))]
 const BUNDLED_WORKER_RESERVATION: u64 = MAX_FILE_BYTES + 16 * 1024 * 1024;
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(
+    target_os = "linux",
+    all(target_os = "windows", target_arch = "x86_64")
+)))]
 const BUNDLED_WORKER_RESERVATION: u64 = 0;
 const STORAGE_RESERVATION: u64 = PCM_RESERVATION + BUNDLED_WORKER_RESERVATION;
 const PCM_SCRATCH: &str = "validation.pcm";
@@ -86,7 +102,14 @@ pub(crate) struct JobLease {
     _runner: File,
 }
 
-#[cfg(all(target_os = "linux", feature = "bundled-torrent-worker"))]
+#[cfg(any(
+    all(target_os = "linux", feature = "bundled-torrent-worker"),
+    all(
+        target_os = "windows",
+        target_arch = "x86_64",
+        feature = "windows-torrent-worker"
+    )
+))]
 impl JobLease {
     pub(crate) fn worker_lock(&self) -> &File {
         &self._runner
