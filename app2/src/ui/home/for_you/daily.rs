@@ -287,7 +287,12 @@ impl MainView {
                         } else {
                             entry.artist.as_str()
                         };
-                        preview_track(index, entry.localized_title(), artist, reason)
+                        preview_track(
+                            labels.id(&format!("preview-track-{index}")),
+                            entry.localized_title(),
+                            artist,
+                            reason,
+                        )
                     },
                 ))
         });
@@ -343,7 +348,7 @@ impl MainView {
     }
 }
 
-fn preview_track(index: usize, title: &str, artist: &str, reason: Option<String>) -> Stateful<Div> {
+fn preview_track(id: String, title: &str, artist: &str, reason: Option<String>) -> Stateful<Div> {
     let details = [(!artist.is_empty()).then_some(artist), reason.as_deref()]
         .into_iter()
         .flatten()
@@ -355,7 +360,8 @@ fn preview_track(index: usize, title: &str, artist: &str, reason: Option<String>
         format!("{title} · {details}")
     };
     div()
-        .id(("daily-mix-preview-track", index))
+        .id(id.clone())
+        .accessibility_id(id)
         .role(Role::ListItem)
         .aria_label(label)
         .min_w_0()

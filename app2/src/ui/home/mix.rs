@@ -382,7 +382,9 @@ impl MainView {
                 .child(
                     div()
                         .id("home-wave-activity-status")
+                        .accessibility_id("home-wave-activity-status")
                         .role(Role::Status)
+                        .aria_label(label)
                         .text_size(px(12.))
                         .text_color(secondary())
                         .child(label.to_owned()),

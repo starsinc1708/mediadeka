@@ -221,7 +221,9 @@ impl MainView {
 fn status(message: String) -> Stateful<Div> {
     div()
         .id("home-mix-save-status")
+        .accessibility_id("home-mix-save-status")
         .role(Role::Status)
+        .aria_label(message.clone())
         .text_size(px(text::CAPTION))
         .text_color(secondary())
         .child(message)
