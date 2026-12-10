@@ -352,6 +352,8 @@ impl MainView {
         let notice = mode.notice();
         let (preview, valid) = editor.preview(cx);
         let plot_mode = if valid || !editable { mode } else { eq_plot::Mode::Locked };
+        let invalid_draft_notice =
+            (!valid && notice.is_none()).then(|| crate::tr!("settings.eq-invalid-draft"));
         let peak = preview.peak;
         let assigned = output.and_then(|output| equalizer.preset_for(&output.id));
         let output_id = output.map(|output| output.id.as_str());
@@ -446,15 +448,18 @@ impl MainView {
                         }),
                     ),
             )
-            .child(eq_plot::plot(
-                &preview.bands,
-                Rc::clone(&preview.points),
-                &editor.focus,
-                &editor.drag,
-                plot_mode,
-                MainView::edit_equalizer_band,
-                cx,
-            ))
+            .child(
+                eq_plot::plot(
+                    &preview.bands,
+                    Rc::clone(&preview.points),
+                    &editor.focus,
+                    &editor.drag,
+                    plot_mode,
+                    MainView::edit_equalizer_band,
+                    cx,
+                )
+                .when_some(invalid_draft_notice, |plot, message| plot.aria_description(message)),
+            )
             .child(
                 div()
                     .w_full()
@@ -478,13 +483,8 @@ impl MainView {
                     cx,
                 ))
             })
-            .when(!valid && notice.is_none(), |section| {
-                section.child(inline_notice(
-                    "eq-invalid-draft",
-                    crate::tr!("settings.eq-invalid-draft"),
-                    NoticeTone::Warning,
-                    cx,
-                ))
+            .when_some(invalid_draft_notice, |section, message| {
+                section.child(inline_notice("eq-invalid-draft", message, NoticeTone::Warning, cx))
             })
             .when_some(notice, |section, (id, message)| {
                 section.child(
