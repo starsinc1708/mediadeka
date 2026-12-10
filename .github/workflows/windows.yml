@@ -95,7 +95,7 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 75
     env:
-      VCPKG_REVISION: a11353c6c816809f7bcfb5b3cacc8be9c4bb6b62
+      VCPKG_REVISION: 9eec002df1cd109f8f104cd966a763daf9751489
       VCPKG_DISABLE_METRICS: '1'
     steps:
       - uses: actions/checkout@v6
