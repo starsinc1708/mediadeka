@@ -19,7 +19,7 @@ use crate::{
     storage::{PanelTab, Store, StoreError},
     ui::{
         components::{Activate, section_tab},
-        design_system::controls::ControlVariant,
+        design_system::controls::{ControlState, ControlVariant, control_availability},
         theme::secondary,
     },
 };
@@ -193,13 +193,14 @@ impl MainView {
                 .next()
                 .is_some()
         });
-        let wave = self.home.space.is_all() && (personal
+        let provider_wave = self.home.space.is_all() && (personal
             || visible.iter().any(|source| {
                 !self
                     .home_station_selections(source, active, home, refreshing)
                     .is_empty()
             }));
-        let running = self.home.space.is_all() && self.recommendation_wave_running();
+        let wave = local || provider_wave;
+        let running = self.recommendation_wave_running();
         let radio = self.home.space.is_all() && self.contextual_radio_running();
         let radio_notice = self.home.mix.radio_notice.as_deref().filter(|_| self.home.space.is_all());
         let can_mix = local || personal;
@@ -228,10 +229,13 @@ impl MainView {
         };
         let wave_label = if running {
             crate::tr!("home.wave-stop")
+        } else if local && !provider_wave {
+            crate::tr!("home.wave-local")
         } else {
             crate::tr!("home.wave")
         };
-        let modes = (can_mix || wave).then(|| {
+        let mode_editable = self.home.mix.starting.is_none();
+        let modes = (can_mix || wave || running || radio).then(|| {
             div()
                 .id("home-mix-modes")
                 .accessibility_id("home-mix-modes")
@@ -240,13 +244,16 @@ impl MainView {
                 .flex()
                 .gap(px(4.))
                 .children(modes.into_iter().enumerate().map(|(index, (id, label, option))| {
-                    section_tab(id, label, mode == option, 34 + index as isize, glass)
-                        .on_activate(cx.listener(move |view, _, _, cx| {
-                            view.home.mix.mode = option;
-                            view.sync_home_daily_mix(cx);
-                            cx.notify();
+                    control_availability(
+                        section_tab(id, label, mode == option, 34 + index as isize, glass),
+                        ControlState { disabled: !mode_editable, ..ControlState::default() },
+                    )
+                    .when(mode_editable, |tab| {
+                        tab.on_activate(cx.listener(move |view, _, _, cx| {
+                            view.set_recommendation_mode(option, cx);
                         }))
-                        .into_any_element()
+                    })
+                    .into_any_element()
                 }))
         });
         let actions = div()
@@ -285,7 +292,13 @@ impl MainView {
             })
         } else if running {
             Some(if starting == Some(Start::Wave) {
-                crate::tr!("home.wave-starting")
+                if local && !provider_wave {
+                    crate::tr!("home.wave-local-starting")
+                } else {
+                    crate::tr!("home.wave-starting")
+                }
+            } else if self.local_wave_running() {
+                crate::tr!("home.wave-local-active")
             } else {
                 crate::tr!("home.wave-active")
             })
@@ -307,7 +320,7 @@ impl MainView {
     }
 
     fn start_home_mix(&mut self, kind: Start, window: &Window, cx: &mut Context<Self>) {
-        if (kind != Start::Mix && !self.home.space.is_all())
+        if (kind == Start::Wave && !self.home.space.is_all() && !self.home.space.is_local())
             || self.home.mix.starting.is_some()
             || self.home.mix.feedback.is_saving()
         {
@@ -339,9 +352,13 @@ impl MainView {
                 .flat_map(|source| self.home_station_selections(source, &active, home, refreshing))
                 .collect(),
         };
+        let local = (self.home.space.is_all() || self.home.space.is_local())
+            && self.playlist.local.iter().any(|playlist| playlist.has_files);
+        let local_wave = kind == Start::Wave
+            && local
+            && (self.home.space.is_local() || (selections.is_empty() && stations.is_empty()));
         if selections.is_empty() && stations.is_empty()
-            && (kind != Start::Mix || matches!(scope, Some(Scope::Provider { .. }))
-                || !self.playlist.local.iter().any(|playlist| playlist.has_files))
+            && !(local_wave || kind == Start::Mix && local)
         { return; }
         let cancelled = Arc::new(AtomicBool::new(false));
         let work = cancelled.clone();
@@ -362,6 +379,7 @@ impl MainView {
                         selections,
                         stations,
                         scope,
+                        local_wave,
                         mode,
                         access,
                         &work,
@@ -448,20 +466,34 @@ fn load_first(
     selections: Vec<Selection>,
     stations: Vec<StationSource>,
     scope: Option<Scope>,
+    local_wave: bool,
     mode: Mode,
     access: wave::Access,
     cancelled: &AtomicBool,
 ) -> Result<Started, StoreError> {
     if kind == Start::Wave {
-        let mut batch = wave::start(store, selections, stations, mode, access, &[], cancelled)?;
+        let mut batch = if local_wave {
+            wave::start_local(store, mode, access, cancelled)?
+        } else {
+            wave::start(store, selections, stations, mode, access, &[], cancelled)?
+        };
+        let (entries, reasons) = ranked_entries(batch.take_initial_picks());
         return Ok(Started {
-            reasons: Vec::new(),
-            entries: batch.take_initial_entries(),
+            reasons,
+            entries,
             unavailable: batch.unavailable,
             wave: Some(batch.feed),
         });
     }
     let (picks, unavailable) = recommendations::home_snapshot(store, selections, mode, scope, access, cancelled)?;
+    let (entries, reasons) = ranked_entries(picks);
+    Ok(Started {
+        reasons, entries, unavailable,
+        wave: None,
+    })
+}
+
+fn ranked_entries(picks: Vec<recommendations::hybrid::Pick>) -> (Vec<QueueEntry>, Vec<(LikeIdentity, Vec<Basis>)>) {
     let mut entries = Vec::with_capacity(picks.len());
     let mut reasons = Vec::with_capacity(picks.len());
     for pick in picks {
@@ -470,10 +502,7 @@ fn load_first(
         }
         entries.push(pick.entry);
     }
-    Ok(Started {
-        reasons, entries, unavailable,
-        wave: None,
-    })
+    (entries, reasons)
 }
 
 fn unavailable_notice(unavailable: &[ProviderId]) -> Option<String> {

@@ -72,6 +72,10 @@ impl Ranking {
         Self::load_scoped(store, mode, None, chrono::Utc::now().timestamp())
     }
 
+    pub(super) fn set_mode(&mut self, mode: Mode) {
+        self.mode = mode;
+    }
+
     pub(crate) fn load_scoped(store: &Store, mode: Mode, scope: Option<Scope>, now: i64) -> Result<Self, StoreError> {
         let region = region();
         Ok(Self {

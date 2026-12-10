@@ -235,16 +235,10 @@ pub(crate) fn home_snapshot(
     }?;
     if cancelled.load(Ordering::Relaxed) { return Ok((vec![], mix.unavailable)); }
     let now = chrono::Utc::now().timestamp();
-    let seed = now.div_euclid(86_400) as u64;
     if scope.as_ref().is_none_or(|s| *s == Scope::Local) {
-        for (playlist, index, track) in store.recommendation_files(seed)? {
-            if cancelled.load(Ordering::Relaxed) { return Ok((vec![], mix.unavailable)); }
-            if matches!(&track.media, Some(Media::File(path)) if path.is_file()) {
-                mix.entries.push(QueueEntry { playlist: PlaylistKey::Local(playlist), playlist_revision: None,
-                    index, track, recommendations: vec![] });
-            }
-        }
+        mix.entries.extend(local_candidates(store, now, cancelled)?);
     }
+    if cancelled.load(Ordering::Acquire) { return Ok((vec![], mix.unavailable)); }
     let ranking = Ranking::load_scoped(store, mode, scope, now)?;
     let prepared = antislop::Filter::new(store, access, cancelled)
         .entries(&mut mix.entries, &ranking, &[]);
@@ -257,6 +251,21 @@ pub(crate) fn home_snapshot(
         None => ranking.picks_for_day(&mix.entries, &[], ranking::MIX_LENGTH),
     };
     Ok((picks, mix.unavailable))
+}
+
+fn local_candidates(
+    store: &Store, now: i64, cancelled: &AtomicBool,
+) -> Result<Vec<QueueEntry>, StoreError> {
+    let seed = now.div_euclid(86_400) as u64;
+    let mut entries = Vec::new();
+    for (playlist, index, track) in store.recommendation_files(seed)? {
+        if cancelled.load(Ordering::Acquire) { return Ok(Vec::new()); }
+        if matches!(&track.media, Some(Media::File(path)) if path.is_file()) {
+            entries.push(QueueEntry { playlist: PlaylistKey::Local(playlist), playlist_revision: None,
+                index, track, recommendations: vec![] });
+        }
+    }
+    Ok(entries)
 }
 
 struct LoadedPlaylist {

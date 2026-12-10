@@ -8,15 +8,18 @@ use std::{
 };
 
 use crate::{
-    music::station::recommendations::{
-        self as stations, StationCandidates, StationSessions, StationSource,
+    music::{
+        library::Scope,
+        station::recommendations::{
+            self as stations, StationCandidates, StationSessions, StationSource,
+        },
     },
     playback::QueueEntry,
     providers::ProviderId,
     storage::{Store, StoreError},
 };
 
-use super::{Mix, Mode, Ranking, Selection, antislop, assemble_candidates};
+use super::{Mix, Mode, Ranking, Selection, antislop, assemble_candidates, local_candidates, hybrid::Pick};
 
 const REFILL_REMAINING: usize = 4;
 
@@ -33,6 +36,7 @@ pub(crate) struct Feed {
     stations: Arc<[StationSource]>,
     sessions: StationSessions,
     mode: Mode,
+    local: bool,
     access: Access,
 }
 
@@ -41,7 +45,7 @@ pub(crate) struct Batch {
     pub unavailable: Vec<ProviderId>,
     ranking: Ranking,
     candidates: Vec<QueueEntry>,
-    initial: Vec<QueueEntry>,
+    initial: Vec<Pick>,
 }
 
 pub(crate) fn should_refill(position: Option<usize>, queue_len: usize) -> bool {
@@ -90,18 +94,65 @@ pub(crate) fn start(
         stations: sources.into(),
         sessions: StationSessions::default(),
         mode,
+        local: false,
         access,
     }
     .finish_batch(store, station_batch, queued, cancelled)
 }
 
+pub(crate) fn start_local(
+    store: &Store,
+    mode: Mode,
+    access: Access,
+    cancelled: &AtomicBool,
+) -> Result<Batch, StoreError> {
+    Feed {
+        personal: Arc::new(Mix::default()),
+        stations: Vec::new().into(),
+        sessions: StationSessions::default(),
+        mode,
+        local: true,
+        access,
+    }
+    .refill(store, &[], cancelled)
+}
+
 impl Feed {
+    pub(crate) fn mode(&self) -> Mode {
+        self.mode
+    }
+
+    pub(crate) fn is_local(&self) -> bool {
+        self.local
+    }
+
+    pub(crate) fn set_mode(&mut self, mode: Mode) {
+        self.mode = mode;
+    }
+
     pub(crate) fn refill(
         mut self,
         store: &Store,
         queued: &[QueueEntry],
         cancelled: &AtomicBool,
     ) -> Result<Batch, StoreError> {
+        if self.local {
+            let now = chrono::Utc::now().timestamp();
+            let candidates = if cancelled.load(Ordering::Acquire) {
+                Vec::new()
+            } else {
+                local_candidates(store, now, cancelled)?
+            };
+            let ranking = Ranking::load_scoped(store, self.mode, Some(Scope::Local), now)?;
+            let initial = ranking.picks_for_day(&candidates, queued, super::ranking::MIX_LENGTH);
+            return Ok(Batch {
+                feed: self,
+                unavailable: Vec::new(),
+                ranking,
+                candidates,
+                initial,
+            });
+        }
         let stations = read_stations(
             store,
             &self.stations,
@@ -124,9 +175,11 @@ impl Feed {
         let had_candidates = !batch.candidates.is_empty();
         let prepared = filter.entries(&mut batch.candidates, &batch.ranking, queued);
         batch.initial = match prepared {
-            Some(picks) => picks.into_iter().take(super::ranking::MIX_LENGTH)
-                .map(|pick| pick.entry).collect(),
-            None => batch.entries(queued),
+            Some(mut picks) => {
+                picks.truncate(super::ranking::MIX_LENGTH);
+                picks
+            }
+            None => batch.picks(queued),
         };
         if matches!(batch.feed.access, Access::Live)
             && had_candidates
@@ -142,7 +195,7 @@ impl Feed {
             let _ = filter.entries(&mut entries, &batch.ranking, queued);
             if !entries.is_empty() {
                 batch.candidates.splice(..0, entries);
-                batch.initial = batch.entries(queued);
+                batch.initial = batch.picks(queued);
             }
         }
         Ok(batch)
@@ -214,15 +267,29 @@ impl Feed {
 
 impl Batch {
     pub(crate) fn take_initial_entries(&mut self) -> Vec<QueueEntry> {
+        self.take_initial_picks().into_iter().map(|pick| pick.entry).collect()
+    }
+
+    pub(crate) fn take_initial_picks(&mut self) -> Vec<Pick> {
         std::mem::take(&mut self.initial)
+    }
+
+    pub(crate) fn set_mode(&mut self, mode: Mode) {
+        self.feed.set_mode(mode);
+        self.ranking.set_mode(mode);
+    }
+
+    pub(crate) fn picks(&self, queued: &[QueueEntry]) -> Vec<Pick> {
+        self.ranking.picks_for_day(&self.candidates, queued, super::ranking::MIX_LENGTH)
     }
 
     pub(crate) fn entries(&self, queued: &[QueueEntry]) -> Vec<QueueEntry> {
         // The ordinary queue also contains already played entries until replaced,
         // so using it here excludes both upcoming and recent wave recordings.
-        self.ranking.entries(&self.candidates, queued)
+        self.picks(queued).into_iter().map(|pick| pick.entry).collect()
     }
 
+    #[cfg(all(test, windows))]
     pub(crate) fn continuation(
         &self,
         queue: u64,
