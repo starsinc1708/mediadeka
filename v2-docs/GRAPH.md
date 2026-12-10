@@ -67,6 +67,7 @@ flowchart TD
     ciWave[quality.ci-wave]
     betaReadiness[quality.beta-release-readiness]
     externalAcceptance[quality.external-acceptance]
+    dockerAcceptance[quality.docker-acceptance]
     baseline[quality.performance-baseline]
     testing[quality.testing-strategy]
     provenance[quality.artifact-provenance]
@@ -345,6 +346,10 @@ flowchart TD
     externalAcceptance --> updates
     externalAcceptance --> dlna
     externalAcceptance --> androidCast
+    dockerAcceptance --> auth
+    dockerAcceptance --> openSubsonic
+    dockerAcceptance --> testing
+    dockerAcceptance --> video
     orchestration --> directive
     orchestration --> gates
     orchestration --> agentSkills

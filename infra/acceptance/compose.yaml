@@ -1,0 +1,110 @@
+services:
+  jellyfin:
+    image: ghcr.io/jellyfin/jellyfin:12.4@sha256:fea863d0cd9ec445985d9c75fc6ed64e38a1d2766cf0c250a33d553f4fc1b771
+    volumes:
+      - jellyfin-config:/config
+      - jellyfin-cache:/cache
+      - type: bind
+        source: ${MEDIADEKA_ACCEPTANCE_MEDIA:?Run stand.ps1}
+        target: /fixture
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:8096/health"]
+      interval: 3s
+      timeout: 2s
+      retries: 45
+
+  navidrome:
+    image: navidrome/navidrome:0.65.0@sha256:9e53a54af883627d7c4ca54a7a11c804e4b89844544eb715656fa93badce0ce4
+    environment:
+      ND_ENABLEINSIGHTSCOLLECTOR: "false"
+      ND_ENABLEEXTERNALSERVICES: "false"
+    volumes:
+      - navidrome-data:/data
+      - type: bind
+        source: ${MEDIADEKA_ACCEPTANCE_MEDIA:?Run stand.ps1}/music
+        target: /music
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:4533/ping"]
+      interval: 3s
+      timeout: 2s
+      retries: 45
+
+  torrserver:
+    image: ghcr.io/yourok/torrserver:matrix.152@sha256:3931b898b70cd30364efaebf1432fe4691237f33279653c534ee68dc1a412d4a
+    volumes:
+      - torrserver-config:/opt/ts/config
+    depends_on:
+      seeder:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8090/echo"]
+      interval: 3s
+      timeout: 2s
+      retries: 45
+
+  gateway:
+    image: nginx:1.28.3-alpine@sha256:a8b39bd9cf0f83869a2162827a0caf6137ddf759d50a171451b335cecc87d236
+    ports:
+      - "127.0.0.1:18096:8096"
+      - "127.0.0.1:14533:4533"
+      - "127.0.0.1:18090:8090"
+    networks: [default, ingress]
+    volumes:
+      - type: bind
+        source: ${MEDIADEKA_ACCEPTANCE_MEDIA:?Run stand.ps1}/seed
+        target: /usr/share/nginx/html
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./nginx.conf
+        target: /etc/nginx/conf.d/default.conf
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/fixture.torrent"]
+      interval: 3s
+      timeout: 2s
+      retries: 15
+
+  seeder:
+    image: python:3.14-alpine@sha256:612257d84643cd0004760235eac1b33ca0b4b7d45910a9644033020e9a316487
+    command: ["python", "-I", "/seed-fixture.py"]
+    user: "65534:65534"
+    read_only: true
+    volumes:
+      - type: bind
+        source: ${MEDIADEKA_ACCEPTANCE_MEDIA:?Run stand.ps1}/seed
+        target: /seed
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./seed-fixture.py
+        target: /seed-fixture.py
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:6969/health"]
+      interval: 3s
+      timeout: 2s
+      retries: 15
+
+networks:
+  default:
+    internal: true
+  ingress:
+
+volumes:
+  jellyfin-config:
+  jellyfin-cache:
+  navidrome-data:
+  torrserver-config:
