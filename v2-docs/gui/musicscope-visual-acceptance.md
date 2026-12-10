@@ -8,11 +8,13 @@ sources:
   - v2-docs/quality/artifact-provenance.md
   - app2/examples/capture_window.rs
   - app2/examples/capture_window/home.rs
+  - app2/examples/capture_window/home/listening.rs
   - app2/examples/capture_window/home/shelf_motion.rs
   - app2/examples/capture_window/shell.rs
   - app2/examples/capture_window/liked.rs
   - app2/examples/capture_window/music.rs
   - app2/src/ui/home/sources.rs
+  - app2/src/ui/home/acceptance.rs
   - app2/src/state.rs
   - app2/src/state/home.rs
   - app2/src/ui/music/collections/header.rs
@@ -82,6 +84,29 @@ DPI, состояния, кадры и деревья доступности н�
 `Role::Menu` с пунктами `Role::MenuItem`, выбор профиля Jellyfin, сохранение
 фокуса на триггере и возврат на `All`. Полная матрица A01–A20 и режимы
 `Главная площадки`/`Для вас` требуют отдельного `--musicscope-ux`.
+
+## Подготовленный срез TIM-116: локальный режим «Для вас»
+
+В `capture-window --home <каталог кадров> listening <test.wav>` используйте
+собственный PCM WAV длительностью не менее 20 секунд. Сценарий добавляет
+файл в локальный тестовый плейлист с двумя позициями и подставляет синтетические
+витрины нескольких площадок без токенов. На 800 × 400 DIP при 96/144 DPI
+сначала проверяется восстановление позиции штатным плеером. Затем клавиатурой
+выбираются «На компьютере» → «Для вас»: пункт «Главная площадки» в меню
+объясняет недоступность и не объявляет `Click`; выбор «Для вас» возвращает
+фокус триггеру, не показывает сервисную витрину и не заменяет играющую очередь.
+Прежний сценарий искал кнопку очереди «Для вас» в режиме «Обзор»,
+где этот блок больше не строится.
+
+Фикстура сохраняет пары `home-<scene>-local-{overview,modes,for-you}.{png,json}`
+и `home-<scene>-for-you{,-queue}.{png,json}`, плюс
+`home-<scene>-local-mode-playback.json` со статусом, ревизией очереди,
+её длиной и текущей позицией в очереди до и после выбора режима.
+Сценарий дополняет A06/A09/A10/A14, но не закрывает их полностью.
+Без свежего прогона Windows/D3D11 с парными кадрами, данными о бинаре и
+независимым визуальным просмотром TIM-116 не принят. Остаются другие
+пространства, offline/partial/cold, происхождение внешних рекомендаций,
+наполнение и стабильность всех снимков, редактирование полок и перезапуск.
 
 ## Базовый прогон этой ревизии
 

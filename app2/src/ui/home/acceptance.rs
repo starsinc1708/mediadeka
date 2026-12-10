@@ -353,6 +353,7 @@ impl MainView {
         cx: &mut Context<Self>,
     ) {
         self.show_combined_home_for_capture(cx);
+        self.refresh_local_playlists(cx);
         self.show_playlist(Target::local(id, "Локальный плейлист".into()), window, cx);
     }
 
@@ -362,6 +363,16 @@ impl MainView {
 
     pub fn home_fixture_queue_open(&self) -> bool {
         self.panel_is_open_on_queue()
+    }
+
+    pub fn home_listening_playback_for_capture(&self, cx: &Context<Self>) -> serde_json::Value {
+        let player = self.player.read(cx).snapshot();
+        serde_json::json!({
+            "revision": player.queue_revision,
+            "current_index": player.queue_position,
+            "length": player.queue_len,
+            "playing": player.status == Status::Playing,
+        })
     }
 
     pub fn home_for_you_origin_for_capture(&self) -> f32 {
