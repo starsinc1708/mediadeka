@@ -89,6 +89,7 @@ flowchart TD
     platformsResearch[research.platforms]
     architectureAuditResearch[research.architecture-audit]
     recordingRecognition[research.recording-recognition]
+    fingerprintCandidates[decision.local-fingerprint-candidates]
     musicscopeComposition[research.musicscope-composition]
     providerExtensions[research.provider-extensions]
     deviceSync[research.device-sync]
@@ -416,6 +417,9 @@ flowchart TD
     recordingRecognition --> library
     recordingRecognition --> licenseAudit
     recordingRecognition --> database
+    fingerprintCandidates --> recordingRecognition
+    fingerprintCandidates --> identityDecision
+    fingerprintCandidates --> identity
     musicscopeComposition --> musicScope
     musicscopeComposition --> musicScopeScope
     musicscopeComposition --> model

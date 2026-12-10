@@ -122,3 +122,4 @@
 - [ADR-019: пакет ревью](decisions/ADR-019-review-package.md) — MVP-1, транспорт, свойства и вопросы Security/Architect.
 - [ADR-020](decisions/ADR-020-bundled-torrent-worker.md) — комплектный libtorrent worker, точный loopback-допуск и критерии включения.
 - [ADR-021](decisions/ADR-021-library-source-presets.md) — proposed: локальные именованные фильтры медиатеки, строгий состав источников и жизненный цикл (TIM-146).
+- [ADR-022](decisions/ADR-022-local-fingerprint-candidates.md) — proposed: локальный аудиоотпечаток только как подсказка, без автосвязи и сетевой отправки (TIM-147).
