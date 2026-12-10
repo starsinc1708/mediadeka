@@ -615,6 +615,11 @@ impl Render for VideoWindow {
             .filter(|track| track.kind == TrackKind::Subtitle)
             .cloned()
             .collect();
+        let audio_order = 10;
+        let subtitle_order = audio_order + audio.len() as isize;
+        let add_subtitle_order = subtitle_order + 1 + subtitles.len() as isize;
+        let chapter_order = add_subtitle_order + 1;
+        let ambilight_order = chapter_order + self.status.chapters.len() as isize;
         let mut details = div()
             .id("video-details")
             .flex()
@@ -632,7 +637,7 @@ impl Render for VideoWindow {
                     ("video-audio", index),
                     track_label(track),
                     track.selected,
-                    10 + index as isize,
+                    audio_order + index as isize,
                     cx.listener(move |view, _, _, cx| view.select_audio(Some(id), cx)),
                 ));
             }
@@ -645,7 +650,7 @@ impl Render for VideoWindow {
                     ("video-subtitle", usize::MAX),
                     tr!("video.track-off").to_owned(),
                     self.status.subtitle.is_none(),
-                    40,
+                    subtitle_order,
                     cx.listener(|view, _, _, cx| view.select_subtitle(None, cx)),
                 ));
                 for (index, track) in subtitles.iter().enumerate() {
@@ -654,7 +659,7 @@ impl Render for VideoWindow {
                         ("video-subtitle", index),
                         track_label(track),
                         track.selected,
-                        41 + index as isize,
+                        subtitle_order + 1 + index as isize,
                         cx.listener(move |view, _, _, cx| view.select_subtitle(Some(id), cx)),
                     ));
                 }
@@ -664,7 +669,7 @@ impl Render for VideoWindow {
                     ("video-subtitle", usize::MAX - 1),
                     tr!("video.add-subtitle").to_owned(),
                     false,
-                    60,
+                    add_subtitle_order,
                     cx.listener(|view, _, window, cx| view.add_subtitle(window, cx)),
                 ));
             } else {
@@ -683,7 +688,7 @@ impl Render for VideoWindow {
             for (index, chapter) in self.status.chapters.iter().enumerate() {
                 let id = ("video-chapter", index);
                 let label = chapter_label(chapter);
-                let order = 70 + index as isize;
+                let order = chapter_order + index as isize;
                 row = if self.status.seekable {
                     row.child(self.detail_button(
                         id,
@@ -728,7 +733,7 @@ impl Render for VideoWindow {
                 ("video-ambilight", 0),
                 tr!("video.ambilight").to_owned(),
                 self.ambilight,
-                200,
+                ambilight_order,
             )
             .on_activate(cx.listener(|view, _, _, cx| {
                 view.toggle_ambilight(cx);
