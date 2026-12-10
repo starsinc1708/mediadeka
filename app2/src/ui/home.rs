@@ -552,11 +552,7 @@ impl MainView {
     }
 
     pub(super) fn service_home_supported(&self, home: &crate::state::HomeView) -> bool {
-        self.home
-            .space
-            .feed()
-            .is_some_and(|source| source.profile.is_some())
-            && home.session.space_capabilities().home == crate::state::SpaceSupport::Yes
+        service_home_supported_in(&self.home.space, home)
     }
 
     pub(super) fn for_you_supported(&self) -> bool {
@@ -581,6 +577,30 @@ impl MainView {
                 })
         })
     }
+}
+
+fn service_home_supported_in(space: &HomeSpace, home: &crate::state::HomeView) -> bool {
+    let Some(source) = space.feed() else {
+        return false;
+    };
+    let Some(profile) = source.profile.as_deref() else {
+        return false;
+    };
+    if let crate::state::ActiveSession::Account {
+        provider,
+        profile: active,
+        ..
+    } = &home.session
+        && *provider == source.provider
+        && active.id == profile
+    {
+        return home.session.space_capabilities().home == crate::state::SpaceSupport::Yes;
+    }
+    source.provider.capabilities().home
+        && home
+            .accounts
+            .iter()
+            .any(|account| account.provider == source.provider && account.profile.id == profile)
 }
 
 fn open_track(
@@ -678,6 +698,51 @@ mod tests {
             resolve_home_mode(None, &profile, false, true),
             HomeMode::Overview
         );
+    }
+
+    #[test]
+    fn service_mode_uses_the_selected_provider_and_profile() {
+        use crate::{
+            providers::{Capabilities, Profile},
+            state::{ActiveSession, HomeContent, HomeView},
+            storage::AccountSummary,
+        };
+
+        let profile = Profile {
+            id: "shared-id".into(),
+            name: "Viewer".into(),
+        };
+        let mut home = HomeView {
+            session: ActiveSession::Account {
+                provider: ProviderId::Spotify,
+                profile: profile.clone(),
+                capabilities: Capabilities {
+                    home: false,
+                    profile_selection: false,
+                    device_code: false,
+                },
+            },
+            accounts: vec![AccountSummary {
+                provider: ProviderId::YandexMusic,
+                profile,
+            }],
+            content: HomeContent::Loading,
+            switch_issue: None,
+        };
+        let selected = HomeSpace::Feed(source(ProviderId::YandexMusic, Some("shared-id")));
+        let unavailable = HomeSpace::Feed(source(ProviderId::YandexMusic, Some("missing")));
+        let active = HomeSpace::Feed(source(ProviderId::Spotify, Some("shared-id")));
+        assert!(service_home_supported_in(&selected, &home));
+        assert!(!service_home_supported_in(&active, &home));
+        assert!(!service_home_supported_in(&unavailable, &home));
+        assert!(!service_home_supported_in(&HomeSpace::All, &home));
+        assert!(!service_home_supported_in(&HomeSpace::Local, &home));
+
+        home.session = ActiveSession::Guest;
+        assert!(service_home_supported_in(&selected, &home));
+        assert!(!service_home_supported_in(&active, &home));
+        let guest = HomeSpace::Feed(source(ProviderId::YouTubeMusic, None));
+        assert!(!service_home_supported_in(&guest, &home));
     }
 
     #[test]

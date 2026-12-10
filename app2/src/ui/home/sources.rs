@@ -188,7 +188,9 @@ impl MainView {
     }
 
     fn home_mode_switch_visible(&self, home: &HomeView) -> bool {
-        (!matches!(home.session, crate::state::ActiveSession::Guest) && !self.home.space.is_local())
+        (!self.home.space.is_local()
+            && (!matches!(home.session, crate::state::ActiveSession::Guest)
+                || self.service_home_supported(home)))
             || self.for_you_supported()
     }
 
