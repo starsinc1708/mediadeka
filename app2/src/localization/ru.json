@@ -398,6 +398,7 @@
   "history.stats.week-range": "{first} – {last}",
   "history.tabs": "Разделы истории",
   "history.title": "История",
+  "home.cached-short": "Показаны сохранённые подборки",
   "home.cached-refresh": "Показываем сохранённую подборку. {issue}",
   "home.combined-feed": "Подборки площадок",
   "home.cover": "Обложка",

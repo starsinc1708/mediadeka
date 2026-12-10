@@ -398,6 +398,7 @@
   "history.stats.week-range": "{first} – {last}",
   "history.tabs": "History sections",
   "history.title": "History",
+  "home.cached-short": "Showing saved recommendations",
   "home.cached-refresh": "Showing saved recommendations. {issue}",
   "home.combined-feed": "Service recommendations",
   "home.cover": "Artwork",

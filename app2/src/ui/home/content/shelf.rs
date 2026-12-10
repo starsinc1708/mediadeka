@@ -554,11 +554,31 @@ impl MainView {
             .justify_between()
             .gap(px(8.))
             .child(
-                section_title(shelf.title.to_owned())
-                    .id(source.id("feed-section", id))
-                    .accessibility_id(source.id("home-section", id))
-                    .role(Role::Heading)
-                    .aria_label(shelf.title.to_owned()),
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap(px(crate::ui::fluid_glass::tokens::space::SM))
+                    .when(source.combined, |header| {
+                        header.child(
+                            div()
+                                .id(source.id("shelf-provider", id))
+                                .role(Role::Image)
+                                .aria_label(source.provider.display_name())
+                                .tooltip(guise::tooltip(source.provider.display_name()))
+                                .flex_none()
+                                .child(crate::ui::assets::provider_mark(source.provider, 15.)),
+                        )
+                    })
+                    .child(
+                        section_title(shelf.title.to_owned())
+                            .id(source.id("feed-section", id))
+                            .accessibility_id(source.id("home-section", id))
+                            .role(Role::Heading)
+                            .aria_label(shelf.title.to_owned())
+                            .tooltip(guise::tooltip(shelf.title.to_owned())),
+                    ),
             )
             .when(page.count > 1, |header| {
                 header.child(

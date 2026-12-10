@@ -128,11 +128,12 @@ fn spotlight_action(
     loading: bool,
     layout: Layout,
 ) -> Stateful<Div> {
+    let icon_only = compact && layout.content_width < 360.;
     let label = div()
         .id("home-spotlight-cta-face")
         .self_start()
         .h(px(if compact { 26. } else { 32. }))
-        .px(px(space::MD))
+        .px(px(if icon_only { space::SM } else { space::MD }))
         .flex()
         .items_center()
         .gap(px(space::SM))
@@ -146,7 +147,8 @@ fn spotlight_action(
             })
             .pixel_size(px(16.)),
         )
-        .child(action);
+        .when(!icon_only, |face| face.child(action))
+        .tooltip(guise::tooltip(action));
     let material = layout.glass;
     let state = ControlState {
         loading,

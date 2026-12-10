@@ -46,6 +46,10 @@ impl MainView {
             let feed = self.home.feeds.get(source, active, home, refreshing);
             feed.refreshing && feed.snapshot().is_some()
         });
+        let cached_issue = visible.iter().any(|source| {
+            let feed = self.home.feeds.get(source, active, home, refreshing);
+            feed.snapshot().is_some() && feed.issue().is_some()
+        });
         let guest = matches!(home.session, crate::state::ActiveSession::Guest);
         div()
             .id("home-space-header")
@@ -71,12 +75,24 @@ impl MainView {
                             .flex()
                             .items_center()
                             .gap(px(space::XS))
-                            .when(show_refresh, |row| {
-                                row.child(crate::ui::components::content_state::refresh_indicator(
-                                    "home-heading-refreshing",
-                                    crate::tr!("home.refreshing"),
-                                    cx,
-                                ))
+                            .when(!visible.is_empty(), |row| {
+                                row.child(
+                                    div().w(px(crate::ui::fluid_glass::tokens::size::XS))
+                                        .flex_none().flex().justify_center().items_center()
+                                        .when(show_refresh, |slot| {
+                                            slot.child(crate::ui::components::content_state::refresh_indicator(
+                                                "home-heading-refreshing",
+                                                crate::tr!("home.refreshing"),
+                                                cx,
+                                            ))
+                                        })
+                                        .when(!show_refresh && cached_issue, |slot| {
+                                            let label = crate::tr!("home.cached-short");
+                                            slot.child(div().id("home-heading-cached").role(Role::Status)
+                                                .aria_label(label).tooltip(guise::tooltip(label))
+                                                .child(Icon::new(IconName::CircleAlert).pixel_size(px(15.))))
+                                        }),
+                                )
                             })
                             .when((!guest && !self.home.space.is_local()) || self.for_you_supported(), |row| {
                                 row.child(self.home_mode_switch(home, mode, window, cx))
