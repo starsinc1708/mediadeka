@@ -196,8 +196,12 @@ impl MainView {
                     .home_station_selections(source, active, home, refreshing)
                     .is_empty()
             }));
-        let running = self.recommendation_wave_running();
-        if !local && !personal && !wave && !running && !busy {
+        let running = self.home.space.is_all() && self.recommendation_wave_running();
+        let radio = self.home.space.is_all() && self.contextual_radio_running();
+        let radio_notice = self.home.mix.radio_notice.as_deref().filter(|_| self.home.space.is_all());
+        let can_mix = local || personal;
+        let queue_open = self.panel_is_open_on_queue();
+        if !can_mix && !wave && !running && !radio && radio_notice.is_none() {
             return None;
         }
         let mode = self.home.mix.mode;
@@ -224,72 +228,78 @@ impl MainView {
         } else {
             crate::tr!("home.wave")
         };
-        Some(
+        let modes = (can_mix || wave).then(|| {
             div()
+                .id("home-mix-modes")
+                .accessibility_id("home-mix-modes")
+                .role(Role::TabList)
+                .aria_label(crate::tr!("home.recommendation-mode"))
                 .flex()
-                .flex_wrap()
-                .items_center()
-                .gap(px(8.))
-                .child(
-                    div()
-                        .id("home-mix-modes")
-                        .accessibility_id("home-mix-modes")
-                        .role(Role::TabList)
-                        .aria_label(crate::tr!("home.recommendation-mode"))
-                        .flex()
-                        .gap(px(4.))
-                        .children(modes.into_iter().enumerate().map(
-                            |(index, (id, label, option))| {
-                                let order = 34 + index as isize;
-                                let activate = move |view: &mut Self, cx: &mut Context<Self>| {
-                                    view.home.mix.mode = option;
-                                    cx.notify();
-                                };
-                                section_tab(id, label, mode == option, order, glass)
-                                    .on_activate(
-                                        cx.listener(move |view, _, _, cx| activate(view, cx)),
-                                    )
-                                    .into_any_element()
-                            },
-                        )),
-                )
-                .child(
-                    ControlVariant::PrimaryButton
-                        .dialog_button(
-                            Button::new("home-build-mix", mix_label)
-                                .variant(Variant::Default)
-                                .size(Size::Xs)
-                                .tab_order(36)
-                                .disabled(busy || !(personal || local)),
-                            glass,
-                        )
-                        .on_click(cx.listener(|view, _, window, cx| {
-                            view.start_home_mix(Start::Mix, window, cx)
-                        })),
-                )
-                .child(
-                    ControlVariant::SecondaryButton
-                        .text_button(
-                            Button::new("home-general-wave", wave_label)
-                                .size(Size::Xs)
-                                .variant(if running {
-                                    Variant::Default
-                                } else {
-                                    Variant::Light
-                                })
-                                .tab_order(37)
-                                .disabled(!running && (busy || !wave)),
-                            glass,
-                        )
-                        .on_click(cx.listener(|view, _, window, cx| {
-                            if view.recommendation_wave_running() {
-                                view.stop_recommendation_wave(cx);
-                            } else {
-                                view.start_home_mix(Start::Wave, window, cx);
-                            }
-                        })),
-                ),
-        )
+                .gap(px(4.))
+                .children(modes.into_iter().enumerate().map(|(index, (id, label, option))| {
+                    section_tab(id, label, mode == option, 34 + index as isize, glass)
+                        .on_activate(cx.listener(move |view, _, _, cx| {
+                            view.home.mix.mode = option;
+                            cx.notify();
+                        }))
+                        .into_any_element()
+                }))
+        });
+        let actions = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(8.))
+            .children(modes)
+            .when(can_mix, |row| {
+                row.child(ControlVariant::PrimaryButton.dialog_button(
+                    Button::new("home-build-mix", mix_label).variant(Variant::Default)
+                        .size(Size::Xs).tab_order(36).disabled(busy), glass,
+                ).on_click(cx.listener(|view, _, window, cx| {
+                    view.start_home_mix(Start::Mix, window, cx)
+                })))
+            })
+            .when(wave || running, |row| {
+                row.child(ControlVariant::SecondaryButton.text_button(
+                    Button::new("home-general-wave", wave_label).size(Size::Xs)
+                        .variant(if running { Variant::Default } else { Variant::Light })
+                        .tab_order(37).disabled(!running && busy), glass,
+                ).on_click(cx.listener(|view, _, window, cx| {
+                    if view.recommendation_wave_running() {
+                        view.stop_recommendation_wave(cx);
+                    } else {
+                        view.start_home_mix(Start::Wave, window, cx);
+                    }
+                })))
+            });
+        let starting = self.home.mix.starting.as_ref().map(|(kind, _)| *kind);
+        let active_label = if radio {
+            Some(if starting == Some(Start::Radio) {
+                crate::tr!("home.radio-loading")
+            } else {
+                crate::tr!("home.radio-active")
+            })
+        } else if running {
+            Some(if starting == Some(Start::Wave) {
+                crate::tr!("home.wave-starting")
+            } else {
+                crate::tr!("home.wave-active")
+            })
+        } else {
+            None
+        };
+        let activity = active_label.or(radio_notice).map(|label| {
+            div().flex().flex_wrap().items_center().gap(px(8.))
+                .child(div().role(Role::Status).text_size(px(12.)).text_color(secondary())
+                    .child(label.to_owned()))
+                .when(radio && !queue_open, |status| {
+                    status.child(ControlVariant::TextAction.text_button(
+                        Button::new("home-radio-stop", crate::tr!("home.radio-stop"))
+                            .size(Size::Xs).tab_order(43), glass,
+                    ).on_click(cx.listener(|view, _, _, cx| view.stop_contextual_radio(cx))))
+                })
+        });
+        Some(div().flex().flex_col().gap(px(4.)).child(actions).children(activity))
     }
 
     fn start_home_mix(&mut self, kind: Start, window: &Window, cx: &mut Context<Self>) {
@@ -394,6 +404,7 @@ impl MainView {
             self.home.mix.notice = Some(MIX_EMPTY.into());
             return;
         }
+        let previous = self.player.read(cx).queue_replacement_revision();
         self.home.mix.notice = unavailable_notice(&mix.unavailable);
         self.ensure_playlist_favorites(&mix.entries[0].playlist, cx);
         let entries = std::mem::take(&mut mix.entries);
@@ -402,6 +413,7 @@ impl MainView {
         });
         let bar = self.player.read(cx);
         let revision = bar.queue_replacement_revision();
+        if previous == revision { return; }
         let snapshot: Vec<_> = bar.entries().cloned().collect();
         self.home.mix.save.set_candidate(revision, mode, &snapshot);
         self.home.mix.reasons = (!mix.reasons.is_empty()).then_some((revision, mix.reasons));
