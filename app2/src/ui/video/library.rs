@@ -492,6 +492,7 @@ impl MainView {
         cx: &Context<Self>,
     ) -> gpui::Stateful<Div> {
         let high_contrast = self.fluid_high_contrast(cx);
+        let on_video_page = self.music_page() == crate::ui::workspace::Page::Video;
         div()
             .id("video-navigation")
             .role(Role::Group)
@@ -548,10 +549,11 @@ impl MainView {
                             let link = crate::ui::design_system::controls::ControlVariant::TextAction
                                 .paint(
                                     button(("video-section", index), label, index as isize)
-                                        .aria_toggled(if selected {
-                                            gpui::accesskit::Toggled::True
-                                        } else {
-                                            gpui::accesskit::Toggled::False
+                                        .when(on_video_page, |link| {
+                                            link.aria_toggled(gpui::accesskit::Toggled::from(selected))
+                                        })
+                                        .when(on_video_page && selected, |link| {
+                                            link.aria_description(tr!("navigation.current-section"))
                                         })
                                         .h(px(row_height))
                                         .flex_none()
