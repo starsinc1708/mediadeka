@@ -236,30 +236,49 @@ async fn verify_recent_queries(
     wait_node(raw, "music-search-empty", cx).await?;
     activate(raw, "studio-library", cx)?;
     enter_query(raw, "be", cx)?;
-    key(raw, "down", cx)?;
-    key(raw, "down", cx)?;
+    wait_node(raw, "workspace-search-palette", cx).await?;
+    let option_count = palette_options(&snapshot(raw, cx)?).count();
+    let mut selected = false;
+    for _ in 0..option_count {
+        key(raw, "down", cx)?;
+        if recent_query_selected(&snapshot(raw, cx)?, "beatles") {
+            selected = true;
+            break;
+        }
+    }
     let suggestions = frame(raw, scene, output, "recent-searches", cx)?;
-    require_node(&suggestions, "workspace-search-suggestions")?;
-    let selected = suggestions["nodes"].as_object().is_some_and(|nodes| {
-        nodes.values().any(|entry| {
-            entry["aria"]["role"] == "ListBoxOption"
-                && entry["aria"]["label"] == "beatles"
-                && entry["aria"]["selected"] == true
-        })
-    });
-    if !selected {
+    require_node(&suggestions, "workspace-search-palette")?;
+    if !selected || !recent_query_selected(&suggestions, "beatles") {
         return Err(io::Error::other("Стрелки не выбрали предыдущий запрос.").into());
     }
     key(raw, "enter", cx)?;
     wait_node(raw, "music-search-empty", cx).await?;
     let searched = snapshot(raw, cx)?;
-    require_absent(&searched, "workspace-search-suggestions")?;
+    require_absent(&searched, "workspace-search-palette")?;
     if node(&searched, "home-search").and_then(|field| field["aria"]["value"].as_str())
         != Some("beatles")
     {
         return Err(io::Error::other("Enter не запустил выбранный запрос.").into());
     }
     Ok(())
+}
+
+fn palette_options(tree: &Value) -> impl Iterator<Item = &Value> {
+    tree["nodes"]
+        .as_object()
+        .into_iter()
+        .flat_map(|nodes| nodes.values())
+        .filter(|entry| {
+            entry["aria"]["role"] == "ListBoxOption"
+                && entry["element_id"].as_str().is_some_and(|id| {
+                    id.starts_with("NamedInteger(\"workspace-search-palette-row\"")
+                })
+        })
+}
+
+fn recent_query_selected(tree: &Value, query: &str) -> bool {
+    palette_options(tree)
+        .any(|entry| entry["aria"]["label"] == query && entry["aria"]["selected"] == true)
 }
 
 fn frame(
@@ -367,5 +386,40 @@ fn require_label(tree: &Value, id: &str, text: &str) -> gpui::Result<()> {
             node_label(tree, id)
         ))
         .into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn current_palette_finds_only_the_selected_exact_recent_query() {
+        let mut tree = json!({"nodes": {
+            "palette": {
+                "element_id": "Name(\"workspace-search-palette\")",
+                "aria": {"role": "ListBox"}
+            },
+            "recent": {
+                "element_id": "NamedInteger(\"workspace-search-palette-row\", 14)",
+                "aria": {"role": "ListBoxOption", "label": "beatles", "selected": false}
+            },
+            "search": {
+                "element_id": "NamedInteger(\"workspace-search-palette-row\", 90)",
+                "aria": {"role": "ListBoxOption", "label": "Искать «beatles» · Ctrl+Enter", "selected": true}
+            },
+            "other": {
+                "element_id": "Name(\"other-box\")",
+                "aria": {"role": "ListBoxOption", "label": "beatles", "selected": true}
+            }
+        }});
+        assert!(node(&tree, "workspace-search-palette").is_some());
+        assert_eq!(palette_options(&tree).count(), 2);
+        assert!(!recent_query_selected(&tree, "beatles"));
+        tree["nodes"]["recent"]["aria"]["selected"] = json!(true);
+        tree["nodes"]["search"]["aria"]["selected"] = json!(false);
+        assert!(recent_query_selected(&tree, "beatles"));
     }
 }
