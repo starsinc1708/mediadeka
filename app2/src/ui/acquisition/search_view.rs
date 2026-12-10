@@ -98,6 +98,20 @@ impl MainView {
                             if let Some(year) = hit.year {
                                 details.push(year.to_string());
                             }
+                            if hit.declared_formats.iter().any(Option::is_some) {
+                                let formats = hit
+                                    .declared_formats
+                                    .iter()
+                                    .map(|format| {
+                                        format.as_ref().map_or_else(
+                                            || crate::tr!("acq.search-format-unreported"),
+                                            |format| format.label(),
+                                        )
+                                    })
+                                    .collect::<Vec<_>>()
+                                    .join(", ");
+                                details.push(crate::trf!("acq.search-format-declared", formats));
+                            }
                             if hit.size_bytes != 0 {
                                 details.push(crate::trf!(
                                     "acq.search-result-size",

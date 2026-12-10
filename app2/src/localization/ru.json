@@ -50,6 +50,8 @@
   "acq.search-expired-result": "Допуск для этого результата изменился или больше не действует. Повторите поиск, чтобы проверить доступные источники.",
   "acq.search-verifying": "Сверяем допуск каталога и разрешённые файлы…",
   "acq.search-result-size": "{bytes} байт",
+  "acq.search-format-declared": "Формат по данным каталога: {formats}",
+  "acq.search-format-unreported": "не указан",
   "acq.bits": "{value} бит",
   "acq.hertz": "{value} Гц",
   "acq.lossy": "Спектр указывает на возможное перекодирование из lossy. Происхождение мастера не подтверждено.",

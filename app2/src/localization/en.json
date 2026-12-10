@@ -50,6 +50,8 @@
   "acq.search-expired-result": "This result is no longer authorized or has changed. Search again to review the available sources.",
   "acq.search-verifying": "Rechecking the catalog grant and authorized files…",
   "acq.search-result-size": "{bytes} bytes",
+  "acq.search-format-declared": "Catalog format: {formats}",
+  "acq.search-format-unreported": "not listed",
   "acq.bits": "{value} bit",
   "acq.hertz": "{value} Hz",
   "acq.lossy": "Spectrum suggests a possible lossy transcode. The original mastering is not verified.",
