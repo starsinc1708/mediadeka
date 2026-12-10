@@ -18,7 +18,7 @@ use crate::{
             heading,
             overlay::{Select, SelectChoice, SelectLabel},
         },
-        design_system::controls::switch_color,
+        design_system::controls::{ControlDensity, ControlState, ControlVariant, control_availability, switch_color},
         fluid_glass::tokens::{radius, size, space, text},
         music::status,
         theme::secondary,
@@ -785,6 +785,24 @@ impl MainView {
                 section.child(status("sound-crossfade-inactive", crate::tr!("settings.crossfade-shared")))
             })
     }
+}
+
+fn primary_option(
+    glass: Material,
+    id: &'static str,
+    label: &'static str,
+    order: isize,
+    enabled: bool,
+) -> Stateful<Div> {
+    let variant = ControlVariant::PrimaryButton;
+    let state = ControlState { disabled: !enabled, ..ControlState::default() };
+    let control = variant.with_density(
+        button(id, label, order)
+            .text_size(px(text::METADATA))
+            .child(label),
+        ControlDensity::Standard,
+    );
+    control_availability(variant.paint(control, glass, state), state)
 }
 
 fn option(

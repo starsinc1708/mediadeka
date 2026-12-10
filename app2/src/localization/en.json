@@ -1485,6 +1485,8 @@
   "settings.eq-axis": "Frequency axis is logarithmic, 20 Hz…20 kHz; gain −12…+12 dB.",
   "settings.eq-curve": "Modeled band response at a 48 kHz sample rate. The filter input rate may differ. This is not a device measurement.",
   "settings.eq-delete": "Delete preset",
+  "settings.eq-device-assignment": "{output} · Assigned: {profile}",
+  "settings.eq-save-before-assign": "Save the preset before assigning these changes to the device.",
   "settings.eq-disable": "Disable on this output",
   "settings.eq-enter-numbers": "Enter a number for every band setting.",
   "settings.eq-file-failed": "Couldn't read the AutoEQ/REW file. Only peaking filters within range are supported.",

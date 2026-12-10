@@ -1,4 +1,4 @@
-use std::{cell::{Cell, RefCell}, rc::Rc};
+use std::{cell::{Cell, RefCell}, io::Read, rc::Rc};
 
 use gpui::{
     App, AppContext as _, Context, Div, Entity, FocusHandle, PathPromptOptions, Role, Task, div,
@@ -22,11 +22,13 @@ use crate::{
     },
 };
 
-use super::option;
+use super::{option, primary_option};
+use super::super::presentation;
 
 mod eq_plot;
 
 const DEFAULT_ACTIVE: usize = 3;
+const MAX_IMPORT_BYTES: u64 = 64 * 1024;
 
 const FIELDS: [[&str; 3]; MAX_BANDS] = [
     ["eq-1-hz", "eq-1-db", "eq-1-q"],
@@ -62,6 +64,7 @@ struct EqPreview {
     bands: Vec<EqBand>,
     points: Rc<[f64]>,
     peak: f64,
+    preamp_db: f64,
 }
 
 impl From<EqPreset> for EqPreview {
@@ -69,6 +72,7 @@ impl From<EqPreset> for EqPreview {
         Self {
             points: eq_response::curve(&preset.bands, eq_response::PLOT_POINTS).collect::<Vec<_>>().into(),
             peak: eq_response::peak_db(&preset.bands) + preset.preamp_db,
+            preamp_db: preset.preamp_db,
             bands: preset.bands,
         }
     }
@@ -272,7 +276,7 @@ impl EqEditor {
 }
 
 fn profile_from_fields(preamp: &str, fields: &[[String; 3]]) -> Option<EqPreset> {
-    let preamp_db = preamp_db(preamp)?;
+    let preamp_db = preamp_db(preamp).filter(|value| (-30. ..=12.).contains(value))?;
     let mut bands = Vec::with_capacity(fields.len());
     for fields in fields {
         let mut values = [0.0; 3];
@@ -304,6 +308,15 @@ fn preamp_db(text: &str) -> Option<f64> {
     } else {
         number(text)
     }
+}
+
+fn read_eq_import(path: std::path::PathBuf) -> Option<String> {
+    let file = std::fs::File::open(path).ok()?;
+    let mut bytes = Vec::new();
+    file.take(MAX_IMPORT_BYTES + 1).read_to_end(&mut bytes).ok()?;
+    (bytes.len() as u64 <= MAX_IMPORT_BYTES)
+        .then(|| String::from_utf8(bytes).ok())
+        .flatten()
 }
 
 fn band_parameter_label(index: usize) -> &'static str {
@@ -346,6 +359,11 @@ impl MainView {
             .selected
             .as_ref()
             .filter(|name| equalizer.presets.contains_key(*name));
+        let draft_changed = selected
+            .and_then(|name| equalizer.presets.get(name))
+            .is_some_and(|saved| {
+                !valid || saved.bands != preview.bands || saved.preamp_db != preview.preamp_db
+            });
         div()
             .flex()
             .flex_col()
@@ -365,10 +383,10 @@ impl MainView {
                 capture: None,
             })
             .when_some(output, |section, output| {
-                let title = format!(
-                    "{} · {}",
-                    output.label,
-                    assigned.unwrap_or(crate::tr!("settings.eq-off"))
+                let title = crate::trf!(
+                    "settings.eq-device-assignment",
+                    output = &output.label,
+                    profile = assigned.unwrap_or(crate::tr!("settings.eq-off"))
                 );
                 section.child(
                     div()
@@ -553,10 +571,8 @@ impl MainView {
                     )
             })
             .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap(px(space::XS))
+                presentation::actions()
+                    .items_center()
                     .child(
                         option(
                             glass,
@@ -599,12 +615,11 @@ impl MainView {
                         }),
                     )
                     .child(
-                        option(
+                        primary_option(
                             glass,
                             "eq-save-preset",
                             crate::tr!("settings.eq-save"),
                             1_173,
-                            None,
                             editable && valid,
                         )
                         .when(editable && valid, |row| {
@@ -631,6 +646,15 @@ impl MainView {
                             }),
                         )
                     })
+            )
+            .when(draft_changed && notice.is_none(), |section| {
+                section.child(presentation::note(
+                    crate::tr!("settings.eq-save-before-assign"),
+                    cx,
+                ))
+            })
+            .child(
+                presentation::actions()
                     .when_some(
                         selected
                             .zip(output_id)
@@ -645,9 +669,9 @@ impl MainView {
                                     crate::tr!("settings.eq-assign"),
                                     1_175,
                                     None,
-                                    editable,
+                                    editable && !draft_changed,
                                 )
-                                .when(editable, |row| {
+                                .when(editable && !draft_changed, |row| {
                                     row.on_activate(cx.listener(move |view, _, _, cx| {
                                         view.assign_equalizer(&output, Some(name.clone()), cx);
                                     }))
@@ -737,7 +761,7 @@ impl MainView {
                 });
                 return;
             };
-            let text = crate::runtime::disk().spawn(move || std::fs::read_to_string(path).ok()).await;
+            let text = crate::runtime::disk().spawn(move || read_eq_import(path)).await;
             let _ = view.update(cx, |view, cx| {
                 view.sound_settings.editor.import = None;
                 if !view.can_edit_equalizer() {
@@ -765,7 +789,9 @@ impl MainView {
             return;
         };
         preferences.equalizer.presets.insert(name.clone(), preset);
-        self.sound_settings.editor.selected = Some(name);
+        if preferences.validate().is_ok() {
+            self.sound_settings.editor.selected = Some(name);
+        }
         self.save_sound_settings(preferences, cx);
     }
 
