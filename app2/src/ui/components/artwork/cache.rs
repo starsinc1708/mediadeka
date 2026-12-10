@@ -569,8 +569,7 @@ pub(super) fn present_result(
         .iter()
         .find(|(old, _)| old == request)
         .map(|(_, image)| image.clone());
-    let bytes = stale.as_ref().map_or(0, |artwork| artwork.bytes) + request.edge.byte_bound();
-    (stale.map(Some), bytes)
+    (stale.map(Some), request.edge.byte_bound())
 }
 
 impl Asset for Artwork {
