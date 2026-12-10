@@ -1,4 +1,4 @@
-use gpui::{Context, Div, accesskit::Live, div, prelude::*, px};
+use gpui::{Context, Div, FontWeight, Role, accesskit::Live, div, prelude::*, px};
 use guise::theme;
 
 use crate::{
@@ -86,16 +86,37 @@ impl MainView {
             })
             .when_some(history.filter(|items| !items.is_empty()), |group, items| {
                 group.child(presentation::stack()
-                    .gap(px(space::XS))
-                    .children(items.iter().take(8).map(|listen| {
+                    .id("settings-listenbrainz-history-preview")
+                    .role(Role::List)
+                    .gap(px(space::SM))
+                    .children(items.iter().take(8).enumerate().map(|(index, listen)| {
                         let stamp = chrono::DateTime::from_timestamp(listen.listened_at, 0)
                             .map(|at| at.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string());
-                        div().min_w_0().flex().flex_wrap().justify_between().gap(px(space::SM))
+                        let label = format!("{} · {}", listen.title, listen.artist);
+                        div()
+                            .id(("settings-listenbrainz-listen", index))
+                            .role(Role::ListItem)
+                            .aria_label(label.clone())
+                            .tooltip(guise::tooltip(label))
+                            .flex()
+                            .min_w_0()
+                            .items_start()
+                            .gap(px(space::SM))
                             .text_size(px(text::CAPTION))
-                            .child(div().min_w_0().child(format!("{} · {}", listen.artist, listen.title)))
-                            .when_some(stamp, |row, stamp| row.child(
-                                div().flex_none().text_color(theme(cx).dimmed()).child(stamp)
-                            ))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_col()
+                                    .child(div().truncate().font_weight(FontWeight::MEDIUM).child(listen.title.clone()))
+                                    .child(div().truncate().text_color(theme(cx).dimmed()).child(listen.artist.clone())),
+                            )
+                            .when_some(stamp, |row, stamp| {
+                                row.aria_description(stamp.clone()).child(
+                                    div().flex_none().text_color(theme(cx).dimmed()).child(stamp),
+                                )
+                            })
                     })))
             });
         let publication = presentation::stack()
