@@ -25,7 +25,7 @@ use crate::video::{cache_posters, scan_folder};
 
 use super::super::{
     MainView,
-    components::{Activate, artwork, button},
+    components::{Activate, artwork, button, focus_reveal::RevealFocusedItem},
     fluid_glass::tokens::{self, radius, space, text},
     theme::{primary, secondary},
 };
@@ -1072,6 +1072,21 @@ impl MainView {
         use crate::ui::components::content_state::empty_state;
         let (provider, profile) = self.video_scope();
         let material = self.glass_controls(cx);
+        let detail_row = |key: &str, index, label, target: Option<DetailTarget<'_>>, progress| {
+            let item = detail_video_row(index, label, target, progress, material, cx);
+            if target.is_none() {
+                return item;
+            }
+            RevealFocusedItem {
+                id: format!("video-detail-focus-{key}").into(),
+                item,
+                scroll: self.video_library.scroll.clone(),
+                top_clearance: gpui::Pixels::ZERO,
+                #[cfg(all(test, windows, feature = "capture"))]
+                capture: None,
+            }
+            .into_any_element()
+        };
         let kind = if detail.kind == TitleKind::Movie {
             tr!("video.library.movie-kind")
         } else {
@@ -1116,7 +1131,10 @@ impl MainView {
                         let name = target.filter(|target| target.local)
                             .and_then(|target| Path::new(target.locator).file_name()?.to_str())
                             .unwrap_or(&detail.name).to_owned();
-                        detail_video_row(index, name, target, progress_label(video.position_ms, video.duration_ms), material, cx)
+                        detail_row(
+                            video.video.as_str(), index, name, target,
+                            progress_label(video.position_ms, video.duration_ms),
+                        )
                     }),
                 ))
             };
@@ -1155,7 +1173,7 @@ impl MainView {
                 } else {
                     trf!("video.library.episode-name", number = episode.number, name = episode.name)
                 };
-                season_block = season_block.child(detail_video_row(index, name, target, progress, material, cx));
+                season_block = season_block.child(detail_row(episode.id.as_str(), index, name, target, progress));
                 index += 1;
             }
             body = body.child(season_block);
