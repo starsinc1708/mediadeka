@@ -3,12 +3,21 @@ use std::{collections::BTreeSet, sync::Arc};
 use gpui::Context;
 
 use crate::{
-    acquisition::{self, Preview, TorrentSearchHit},
+    acquisition::{self, Preview, ReleaseAvailability, ReleasePicker, TorrentSearchHit},
     runtime,
     ui::MainView,
 };
 
 use super::{PAGE, Tone, profile};
+
+pub(super) struct PickerSummary {
+    pub(super) title: String,
+    pub(super) artist: String,
+    pub(super) album: Option<String>,
+    pub(super) edition: Option<String>,
+    pub(super) year: Option<u16>,
+    pub(super) availability: ReleaseAvailability,
+}
 
 pub(super) enum SearchState {
     Pending,
@@ -33,6 +42,42 @@ fn selected_files(preview: &Preview, hit: &TorrentSearchHit) -> Option<(usize, B
             .iter()
             .all(|file| selection.contains(&file.index)))
     .then_some((source, selection))
+}
+
+impl super::AcquisitionUi {
+    pub(super) fn show_search_picker(
+        &mut self,
+        picker: ReleasePicker,
+        hit: Arc<TorrentSearchHit>,
+    ) -> bool {
+        let Some((source, file_indices)) = selected_files(&picker.preview, &hit) else {
+            return false;
+        };
+        let ReleasePicker {
+            preview,
+            title,
+            artist,
+            album,
+            edition,
+            year,
+            availability,
+        } = picker;
+        self.reset_selection(source);
+        self.preview_pin = Some(hit.catalog_pin.clone());
+        self.preview = Some(Arc::new(preview));
+        self.selected = file_indices;
+        self.selected_hit = Some(hit);
+        self.picker_summary = Some(PickerSummary {
+            title,
+            artist,
+            album,
+            edition,
+            year,
+            availability,
+        });
+        self.selection_jump = true;
+        true
+    }
 }
 
 impl MainView {
@@ -91,7 +136,7 @@ impl MainView {
         pane.task = Some(cx.spawn(async move |view, cx| {
             let candidate = hit.clone();
             let result = runtime::disk()
-                .spawn(move || acquisition::preview_search_hit(&profile()?, &candidate))
+                .spawn(move || acquisition::release_picker(&profile()?, &candidate))
                 .await;
             let _ = view.update(cx, |view, cx| {
                 let pane = &mut view.acquisition;
@@ -99,15 +144,8 @@ impl MainView {
                 if pane.search_epoch == epoch {
                     pane.pending_hit = false;
                     match result {
-                        Ok(preview) => {
-                            if let Some((source, file_indices)) = selected_files(&preview, &hit) {
-                                pane.reset_selection(source);
-                                pane.preview_pin = Some(hit.catalog_pin.clone());
-                                pane.preview = Some(Arc::new(preview));
-                                pane.selected = file_indices;
-                                pane.selected_hit = Some(hit);
-                                pane.selection_jump = true;
-                            } else {
+                        Ok(picker) => {
+                            if !pane.show_search_picker(picker, hit) {
                                 pane.notice = Some((
                                     crate::tr!("acq.search-expired-result").into(),
                                     Tone::Error,

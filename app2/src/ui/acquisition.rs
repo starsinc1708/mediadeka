@@ -1,5 +1,7 @@
 #[path = "acquisition/catalogs.rs"]
 mod catalogs;
+#[path = "acquisition/network.rs"]
+mod network;
 #[path = "acquisition/search.rs"]
 mod search;
 #[path = "acquisition/view.rs"]
@@ -127,6 +129,7 @@ fn approved_pin(preview_digest: &str, saved_pin: Option<&str>, typed_pin: &str) 
 pub(in crate::ui) struct AcquisitionUi {
     pin: Entity<TextInput>,
     locator: Entity<TextInput>,
+    network: network::NetworkUi,
     focus: FocusHandle,
     request: Option<OriginalRequest>,
     search: Option<search::SearchState>,
@@ -135,6 +138,7 @@ pub(in crate::ui) struct AcquisitionUi {
     search_epoch: u64,
     selected_hit: Option<Arc<TorrentSearchHit>>,
     pending_hit: bool,
+    picker_summary: Option<search::PickerSummary>,
     selection_jump: bool,
     jump: bool,
     catalogs: Vec<SavedCatalog>,
@@ -180,6 +184,7 @@ impl AcquisitionUi {
         Self {
             pin,
             locator,
+            network: network::NetworkUi::new(cx),
             focus: cx.focus_handle(),
             request: None,
             search: None,
@@ -188,6 +193,7 @@ impl AcquisitionUi {
             search_epoch: 0,
             selected_hit: None,
             pending_hit: false,
+            picker_summary: None,
             selection_jump: false,
             jump: false,
             catalogs: Vec::new(),
@@ -219,6 +225,7 @@ impl AcquisitionUi {
 
     fn reset_selection(&mut self, source: usize) {
         self.selected_hit = None;
+        self.picker_summary = None;
         self.source = source;
         self.file_page = 0;
         self.selected.clear();
@@ -247,6 +254,7 @@ impl MainView {
             self.acquisition.version_policy = VersionPolicy::Any;
             self.acquisition.jump = true;
             self.start_original_search(cx);
+            self.start_network_catalog_search(cx);
         }
     }
 
@@ -259,6 +267,17 @@ impl MainView {
             self.acquisition.catalog_page = 0;
             self.acquisition.revoke_pending = None;
             self.acquisition.request = None;
+            self.acquisition.network.cancel();
+            self.acquisition
+                .network
+                .peer
+                .update(cx, |input, cx| input.set_text("", cx));
+            self.acquisition
+                .network
+                .input
+                .update(cx, |input, cx| input.set_text("", cx));
+            self.acquisition.network.claim = None;
+            self.acquisition.network.state = None;
             self.acquisition.search = None;
             self.acquisition.pending_hit = false;
             self.acquisition.selection_jump = false;
@@ -276,6 +295,7 @@ impl MainView {
                 .update(cx, |input, cx| input.set_text("", cx));
             return;
         }
+        self.ensure_network_catalog_endpoints(cx);
         if !self.acquisition.catalogs_loaded {
             self.refresh_acquisition_catalogs(cx);
         }

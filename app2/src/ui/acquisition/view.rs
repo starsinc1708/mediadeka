@@ -1,5 +1,7 @@
 #[path = "catalog_view.rs"]
 mod catalog_view;
+#[path = "network_view.rs"]
+mod network_view;
 #[path = "quality_view.rs"]
 mod quality_view;
 #[path = "search_view.rs"]
@@ -59,6 +61,7 @@ impl MainView {
                     ))
                     .child(self.acquisition_search_results(editable, cx))
             })
+            .child(self.acquisition_network_catalogs(interactive, cx))
             .when_some(pane.notice.as_ref(), |section, (message, tone)| {
                 section.child(presentation::state(
                     "acq-notice",
@@ -316,6 +319,27 @@ impl MainView {
             .iter()
             .any(|(index, fallback)| *fallback && selected.contains(index));
         section
+            .when_some(pane.picker_summary.as_ref(), |section, summary| {
+                let mut detail = vec![summary.title.clone()];
+                if !summary.artist.is_empty() {
+                    detail.push(summary.artist.clone());
+                }
+                if let Some(album) = &summary.album
+                    && album != &summary.title
+                {
+                    detail.push(album.clone());
+                }
+                detail.extend(summary.edition.iter().cloned());
+                detail.extend(summary.year.map(|year| year.to_string()));
+                let availability = match summary.availability {
+                    crate::acquisition::ReleaseAvailability::NotChecked => {
+                        crate::tr!("acq.network-availability-unknown")
+                    }
+                };
+                section
+                    .child(presentation::note(detail.join(" · "), cx))
+                    .child(presentation::note(availability, cx))
+            })
             .child(presentation::note(
                 crate::trf!("acq.rights", authority = &source.authority),
                 cx,
@@ -385,6 +409,14 @@ impl MainView {
                             ),
                             bytes = crate::localization::active().integer(file.bytes)
                         );
+                        let label = if let Some(format) = file.declared_format {
+                            format!(
+                                "{label} · {}",
+                                crate::trf!("acq.search-format-declared", formats = format.label()),
+                            )
+                        } else {
+                            label
+                        };
                         let label = if fallback {
                             crate::trf!("acq.fallback-option", option = label)
                         } else {

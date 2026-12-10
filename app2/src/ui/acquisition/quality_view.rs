@@ -169,6 +169,10 @@ mod tests {
             id: "approved".into(),
             label: "Approved release".into(),
             authority: "Holder".into(),
+            artist: String::new(),
+            album: None,
+            edition: None,
+            year: None,
             allows_participation: true,
             files: [None, Some("clean"), Some("explicit")]
                 .into_iter()
@@ -178,6 +182,7 @@ mod tests {
                     name: "same displayed name".into(),
                     bytes: 42,
                     version: version.map(str::to_owned),
+                    declared_format: None,
                 })
                 .collect(),
         };
