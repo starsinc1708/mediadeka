@@ -349,15 +349,11 @@ pub(crate) fn direct_stream(
     })
 }
 
-pub(crate) fn source_id(profile: &str) -> crate::video::SourceId {
-    crate::video::SourceId::stable(&["jellyfin-account-v1", profile])
+pub(crate) fn locator(source: &str, item: &str) -> String {
+    format!("jellyfin-item:{source}:{item}")
 }
 
-pub(crate) fn locator(profile: &str, item: &str) -> String {
-    format!("jellyfin-item:{}:{item}", source_id(profile))
-}
-
-pub(crate) fn parse_locator<'a>(profile: &str, value: &'a str) -> Option<&'a str> {
+pub(crate) fn parse_locator<'a>(expected_source: &str, value: &'a str) -> Option<&'a str> {
     let (source, item) = value.strip_prefix("jellyfin-item:")?.split_once(':')?;
-    (source == source_id(profile).as_str() && valid_item_id(item)).then_some(item)
+    (source == expected_source && valid_item_id(item)).then_some(item)
 }

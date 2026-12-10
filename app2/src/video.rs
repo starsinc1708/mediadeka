@@ -73,6 +73,12 @@ video_id!(EpisodeId, "episode");
 video_id!(VideoId, "video");
 video_id!(CollectionId, "collection");
 
+impl SourceId {
+    pub(crate) fn for_jellyfin(profile: &str) -> Self {
+        Self::stable(&["jellyfin-account-v1", profile])
+    }
+}
+
 pub fn valid_id(value: &str) -> bool {
     value.len() == 32
         && value

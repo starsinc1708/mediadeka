@@ -278,24 +278,21 @@ impl MainView {
                 let cached = crate::runtime::disk()
                     .spawn(move || daily::load(&Store::open_default()?, key, day, &read))
                     .await;
-                match cached {
-                    Ok(Some(mix)) => {
-                        let ready = mix.day == day;
-                        let _ = view.update(cx, |view, cx| {
-                            if !running.load(Ordering::Acquire)
-                                && view.daily_mix_key(category) == Some(key)
-                            {
-                                view.accept_daily_mix(key, mix, cx);
-                                if ready {
-                                    view.finish_daily_mix(key, day, None, cx);
-                                }
+                if let Ok(Some(mix)) = cached {
+                    let ready = mix.day == day;
+                    let _ = view.update(cx, |view, cx| {
+                        if !running.load(Ordering::Acquire)
+                            && view.daily_mix_key(category) == Some(key)
+                        {
+                            view.accept_daily_mix(key, mix, cx);
+                            if ready {
+                                view.finish_daily_mix(key, day, None, cx);
                             }
-                        });
-                        if ready {
-                            return;
                         }
+                    });
+                    if ready {
+                        return;
                     }
-                    Ok(None) | Err(_) => {}
                 }
             }
             if running.load(Ordering::Acquire) {

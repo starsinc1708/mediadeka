@@ -336,11 +336,6 @@ impl MenuLayout {
         }
     }
 
-    pub(in crate::ui) fn with_max_height(mut self, height: Pixels) -> Self {
-        self.max_height = Some(height);
-        self
-    }
-
     pub(in crate::ui) fn with_viewport_budget(mut self, fraction: f32, maximum: Pixels) -> Self {
         let minimum = px(self.item_height + 2. * self.padding);
         let budget = px(f32::from(self.viewport.height) * fraction.clamp(0., 1.))

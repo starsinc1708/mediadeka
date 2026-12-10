@@ -38,12 +38,14 @@ mod save;
 
 const MIX_EMPTY: &str = "home.mix-empty";
 
+type Reasons = Vec<(LikeIdentity, Vec<Basis>)>;
+
 #[derive(Default)]
 pub(super) struct MixUi {
     mode: Mode,
     local_wave_balance: balance::BalanceUi,
     local_wave_balance_drag: SliderDrag,
-    reasons: Option<(u64, Vec<(LikeIdentity, Vec<Basis>)>)>,
+    reasons: Option<(u64, Reasons)>,
     starting: Option<(Start, Job)>,
     notice: Option<String>,
     radio_notice: Option<String>,
@@ -70,10 +72,20 @@ enum Start {
 }
 
 struct Started {
-    reasons: Vec<(LikeIdentity, Vec<Basis>)>,
+    reasons: Reasons,
     entries: Vec<QueueEntry>,
     unavailable: Vec<ProviderId>,
     wave: Option<wave::Feed>,
+}
+
+struct StartRequest {
+    kind: Start,
+    selections: Vec<Selection>,
+    stations: Vec<StationSource>,
+    scope: Option<Scope>,
+    local_wave: Option<wave::DiscoveryBalance>,
+    mode: Mode,
+    access: wave::Access,
 }
 
 struct Job {
@@ -565,13 +577,15 @@ impl MainView {
                 .spawn(move || {
                     load_first(
                         &Store::open_default()?,
-                        kind,
-                        selections,
-                        stations,
-                        scope,
-                        local_wave.then_some(local_wave_balance),
-                        mode,
-                        access,
+                        StartRequest {
+                            kind,
+                            selections,
+                            stations,
+                            scope,
+                            local_wave: local_wave.then_some(local_wave_balance),
+                            mode,
+                            access,
+                        },
                         &work,
                     )
                 })
@@ -665,15 +679,18 @@ impl MainView {
 
 fn load_first(
     store: &Store,
-    kind: Start,
-    selections: Vec<Selection>,
-    stations: Vec<StationSource>,
-    scope: Option<Scope>,
-    local_wave: Option<wave::DiscoveryBalance>,
-    mode: Mode,
-    access: wave::Access,
+    request: StartRequest,
     cancelled: &AtomicBool,
 ) -> Result<Started, StoreError> {
+    let StartRequest {
+        kind,
+        selections,
+        stations,
+        scope,
+        local_wave,
+        mode,
+        access,
+    } = request;
     if kind == Start::Wave {
         let mut batch = if let Some(balance) = local_wave {
             wave::start_local(store, balance, access, cancelled)?
@@ -699,9 +716,7 @@ fn load_first(
     })
 }
 
-fn ranked_entries(
-    picks: Vec<recommendations::hybrid::Pick>,
-) -> (Vec<QueueEntry>, Vec<(LikeIdentity, Vec<Basis>)>) {
+fn ranked_entries(picks: Vec<recommendations::hybrid::Pick>) -> (Vec<QueueEntry>, Reasons) {
     let mut entries = Vec::with_capacity(picks.len());
     let mut reasons = Vec::with_capacity(picks.len());
     for pick in picks {

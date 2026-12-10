@@ -48,7 +48,7 @@ pub(super) enum RemoteWrite {
     Pending,
     Added,
     Failed {
-        target: playlist_destinations::Target,
+        target: Box<playlist_destinations::Target>,
         failure: playlist_destinations::AppendFailure,
     },
 }
@@ -324,7 +324,9 @@ impl MainView {
             return;
         };
         let target = match remote.write(&original) {
-            Some(RemoteWrite::Failed { target, failure }) if failure.retry => target.clone(),
+            Some(RemoteWrite::Failed { target, failure }) if failure.retry => {
+                target.as_ref().clone()
+            }
             None => original.clone(),
             _ => return,
         };
@@ -372,7 +374,13 @@ impl MainView {
                             error = failure.message
                         );
                         let target = failure.retry_target(target);
-                        (RemoteWrite::Failed { target, failure }, notice)
+                        (
+                            RemoteWrite::Failed {
+                                target: Box::new(target),
+                                failure,
+                            },
+                            notice,
+                        )
                     }
                 };
                 if let Some(remote) = view

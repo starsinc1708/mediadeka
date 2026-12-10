@@ -46,7 +46,12 @@ impl Server {
         .then_some(Self(url))
     }
 
-    pub(crate) fn read(&self, hash: Option<&str>, cancel: &AtomicBool) -> Result<Catalog, String> {
+    pub(crate) fn read(
+        &self,
+        hash: Option<&str>,
+        cancel: &AtomicBool,
+        supports_file: impl Fn(&Path) -> bool,
+    ) -> Result<Catalog, String> {
         check_cancelled(cancel)?;
         let action = match hash {
             Some(hash) if valid_hash(hash) => json!({"action":"get","hash":hash}),
@@ -114,7 +119,7 @@ impl Server {
                     result.partial = true;
                     continue;
                 };
-                if !crate::video::is_video_file(Path::new(name)) {
+                if !supports_file(Path::new(name)) {
                     continue;
                 }
                 let Some(index) = item["id"]

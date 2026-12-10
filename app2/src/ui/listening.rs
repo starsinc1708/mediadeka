@@ -581,24 +581,8 @@ impl MainView {
                     .flex()
                     .flex_none()
                     .gap(px(space::XS))
-                    .child(self.listening_tab(
-                        mode,
-                        ListeningMode::Cover,
-                        "listening-cover",
-                        tr!("listening.artwork-tab"),
-                        COVER_TAB_ORDER,
-                        tab_width,
-                        cx,
-                    ))
-                    .child(self.listening_tab(
-                        mode,
-                        ListeningMode::Lyrics,
-                        "listening-text",
-                        tr!("listening.lyrics-tab"),
-                        LYRICS_TAB_ORDER,
-                        tab_width,
-                        cx,
-                    ))
+                    .child(self.listening_tab(mode, ListeningMode::Cover, tab_width, cx))
+                    .child(self.listening_tab(mode, ListeningMode::Lyrics, tab_width, cx))
                     .relative()
                     .child(self.listening_tab_marker(mode, glass, tab_width, window, cx)),
             )
@@ -648,12 +632,21 @@ impl MainView {
         &self,
         mode: ListeningMode,
         tab: ListeningMode,
-        id: &'static str,
-        label: &'static str,
-        order: isize,
         tab_width: f32,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
+        let (id, label, order) = match tab {
+            ListeningMode::Cover => (
+                "listening-cover",
+                tr!("listening.artwork-tab"),
+                COVER_TAB_ORDER,
+            ),
+            ListeningMode::Lyrics => (
+                "listening-text",
+                tr!("listening.lyrics-tab"),
+                LYRICS_TAB_ORDER,
+            ),
+        };
         let selected = mode == tab;
         let control = button(id, label, order)
             .track_focus(self.listening.tab_focus(tab))

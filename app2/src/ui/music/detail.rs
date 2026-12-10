@@ -835,18 +835,19 @@ impl MainView {
                 && page.is_some();
             let aside = ledger.then(|| {
                 let value = |text: Option<String>| text.unwrap_or_else(|| "—".to_owned());
-                let mut rows = Vec::new();
-                rows.push((
-                    crate::tr!("playlist.caption-tracks"),
-                    value(
-                        track_total
-                            .map(|count| crate::localization::active().integer(count as u64)),
+                let rows = vec![
+                    (
+                        crate::tr!("playlist.caption-tracks"),
+                        value(
+                            track_total
+                                .map(|count| crate::localization::active().integer(count as u64)),
+                        ),
                     ),
-                ));
-                rows.push((
-                    crate::tr!("playlist.caption-duration"),
-                    value(total_seconds.map(detail_style::duration_label)),
-                ));
+                    (
+                        crate::tr!("playlist.caption-duration"),
+                        value(total_seconds.map(detail_style::duration_label)),
+                    ),
+                ];
                 detail_style::catalogue(rows, ink)
             });
             let artist_details = page.and_then(|page| page.artist_details.as_ref());

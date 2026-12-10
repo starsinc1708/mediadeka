@@ -137,20 +137,22 @@ impl MainView {
                     filters,
                     cx,
                 );
-                let types = type_controls.into_iter().enumerate().filter_map(
-                    |(index, (id, name, kind))| {
-                        (detail.discography.kinds[index] || filters.kind == Some(kind)).then(|| {
-                            self.artist_filter(
-                                id,
-                                name,
-                                Filter::Kind(Some(kind)),
-                                383 + index as isize,
-                                filters,
-                                cx,
-                            )
-                        })
-                    },
-                );
+                let types = type_controls
+                    .into_iter()
+                    .enumerate()
+                    .filter(|(index, (_, _, kind))| {
+                        detail.discography.kinds[*index] || filters.kind == Some(*kind)
+                    })
+                    .map(|(index, (id, name, kind))| {
+                        self.artist_filter(
+                            id,
+                            name,
+                            Filter::Kind(Some(kind)),
+                            383 + index as isize,
+                            filters,
+                            cx,
+                        )
+                    });
                 controls.child(filter_row(
                     "artist-filter-types",
                     crate::tr!("catalog.release-type"),

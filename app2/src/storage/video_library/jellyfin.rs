@@ -23,13 +23,13 @@ impl Store {
         let scope = ProfileScope::new(account.provider, profile.clone())
             .map_err(|_| StoreError::InvalidData)?;
         let source = Source::jellyfin(
-            api::source_id(profile),
+            SourceId::for_jellyfin(profile),
             scope,
             server,
             &account.profile.name,
         )
         .map_err(|_| StoreError::InvalidData)?;
-        let locator = api::locator(profile, &info.id);
+        let locator = api::locator(source.id.as_str(), &info.id);
         let mut connection = self.connect()?;
         let tx = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         if !account_binding_is_current(&tx, account)? {

@@ -57,7 +57,7 @@ impl MainView {
         cx.spawn(async move |view, cx| {
             let token = cancel.clone();
             let result = crate::runtime::network()
-                .spawn(move || server.read(hash.as_deref(), &token))
+                .spawn(move || server.read(hash.as_deref(), &token, crate::video::is_video_file))
                 .await;
             let _ = view.update(cx, |view, cx| {
                 if cancel.load(Ordering::Acquire) {

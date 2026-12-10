@@ -1243,11 +1243,13 @@ impl MainView {
             let item = detail_video_row(
                 ("video-play", index),
                 tab_order,
-                label,
-                accessible_label,
-                target,
-                source_path,
-                progress,
+                DetailRow {
+                    label,
+                    accessible_label,
+                    target,
+                    source_path,
+                    progress,
+                },
                 material,
                 detail.kind,
                 cx,
@@ -1731,7 +1733,11 @@ fn detail_target<'a>(
     if locator.starts_with("jellyfin-item:") {
         return (provider == ProviderId::Jellyfin.as_str()
             && !profile.is_empty()
-            && jellyfin_video::parse_locator(profile, locator).is_some())
+            && jellyfin_video::parse_locator(
+                crate::video::SourceId::for_jellyfin(profile).as_str(),
+                locator,
+            )
+            .is_some())
         .then_some(DetailTarget {
             locator,
             source: ProviderId::Jellyfin.display_name(),
@@ -1776,19 +1782,30 @@ impl gpui::RenderOnce for FocusableDetailPlayback {
     }
 }
 
+struct DetailRow<'a> {
+    label: String,
+    accessible_label: Option<String>,
+    target: Option<DetailTarget<'a>>,
+    source_path: Option<&'a Path>,
+    progress: String,
+}
+
 fn detail_video_row(
     id: (&'static str, usize),
     tab_order: isize,
-    label: String,
-    accessible_label: Option<String>,
-    target: Option<DetailTarget<'_>>,
-    source_path: Option<&Path>,
-    progress: String,
+    detail: DetailRow<'_>,
     material: crate::ui::components::glass_control::Material,
     kind: TitleKind,
     cx: &Context<MainView>,
 ) -> Stateful<Div> {
     use crate::ui::design_system::controls::{ControlState, ControlVariant};
+    let DetailRow {
+        label,
+        accessible_label,
+        target,
+        source_path,
+        progress,
+    } = detail;
     let source = target.map_or(tr!("video.library.detail-no-source"), |target| {
         target.source
     });
