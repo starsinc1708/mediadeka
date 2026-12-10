@@ -104,12 +104,15 @@ fn run(
             }
         };
         if stop.load(Ordering::Acquire) { break; }
-        let result = manual(store, &request, &mut folders);
+        let result = manual(store, &request, &mut folders, &mut refresh_pending);
         let _ = request.reply.try_send(result);
     }
 }
 
-fn manual(store: &Store, request: &Request, folders: &mut HashMap<SourceId, Folder>) -> Result<(), String> {
+fn manual(
+    store: &Store, request: &Request, folders: &mut HashMap<SourceId, Folder>,
+    refresh_pending: &mut bool,
+) -> Result<(), String> {
     let source = &request.source;
     check_cancelled(&request.cancelled).map_err(|e| e.to_string())?;
     let root = PathBuf::from(&source.location);
@@ -119,16 +122,26 @@ fn manual(store: &Store, request: &Request, folders: &mut HashMap<SourceId, Fold
             .ok().filter(|s| s.dedup_key() == source.dedup_key()).map(|s| s.id))
         .unwrap_or_else(|| source.id.clone());
     let mut folder = Folder::new(root);
-    let canonical = match folder.root.canonicalize() {
-        Ok(path) => path,
+    let prepared = (|| -> Result<_, ScanError> {
+        let canonical = folder.root.canonicalize().map_err(ScanError::RootUnavailable)?;
+        folder.arm(&canonical);
+        let scan = prepare(store, &id, &canonical, None, &folder.link_paths, &request.cancelled)?;
+        Ok((canonical, scan))
+    })();
+    let (canonical, scan) = match prepared {
+        Ok(prepared) => prepared,
         Err(error) => {
-            store.mark_video_source_unreachable(&id).map_err(|e| e.to_string())?;
+            if error.is_root_unavailable() {
+                check_cancelled(&request.cancelled).map_err(|e| e.to_string())?;
+                *refresh_pending |= if let Some(tracked) = folders.get_mut(&id) {
+                    tracked.unreachable(store, &id)?
+                } else {
+                    store.mark_video_source_unreachable(&id).map_err(|e| e.to_string())?
+                };
+            }
             return Err(error.to_string());
         }
     };
-    folder.arm(&canonical);
-    let scan = prepare(store, &id, &canonical, None, &folder.link_paths, &request.cancelled)
-        .map_err(|error| error.to_string())?;
     check_cancelled(&request.cancelled).map_err(|e| e.to_string())?;
     store.apply_video_scan_cancellable(&id, Some(source), &scan, &request.cancelled).map_err(|e| e.to_string())?;
     folder.remember_link_paths(&scan);
