@@ -178,6 +178,15 @@ PR #115 и ветка V2 не меняются. Первая поставляе�
 границы ответственности, не код GPL, не список индексаторов и не
 воспроизведение неполного файла.
 
+[Выбор издания в Peerlude](https://github.com/ilevs/peerlude/blob/922c9a9e2ccce47e4d19ee8b979e9b9e9f941440/app/src/main/kotlin/io/github/ilevs/peerlude/catalog/CatalogController.kt#L629-L651)
+начинается с артиста и альбома; при необходимости поиск расширяется до
+артиста. [AlbumPicker](https://github.com/ilevs/peerlude/blob/922c9a9e2ccce47e4d19ee8b979e9b9e9f941440/app/src/main/kotlin/io/github/ilevs/peerlude/catalog/AlbumPicker.kt#L14-L70)
+ранжирует с учётом названия, версии и доступности. Это подсказки для выбора,
+не доказательства прав или идентичности. Прямую гонку `.torrent` и magnet
+[после выбора](https://github.com/ilevs/peerlude/blob/922c9a9e2ccce47e4d19ee8b979e9b9e9f941440/app/src/main/kotlin/io/github/ilevs/peerlude/search/TorrentSource.kt#L137-L146)
+не переносим. Переносимость названий, целостность байтов и офлайн-плеер
+проверяются существующими контрактами Mediadeka.
+
 | Этап | Контракт и проверка |
 | --- | --- |
 | Поисковый запрос | Раздельные артист, альбом, трек, год и издание. Не заполнять отсутствующие данные и не выводить CatalogId из текстового совпадения. |
