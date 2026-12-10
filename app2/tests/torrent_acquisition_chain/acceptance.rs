@@ -311,7 +311,10 @@ fn authorized_torrent_imports_full_album_once() {
     let sources = tempfile::tempdir().unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let (path, pin) = catalog(sources.path(), &listener);
-    let release = preview(&path).unwrap();
+    let local = preview(&path).unwrap();
+    super::install_catalog(profile.path(), &local, &pin).unwrap();
+    fs::remove_dir_all(sources.path()).unwrap();
+    let release = super::load_catalog(profile.path(), &pin).unwrap();
     let selection: Vec<_> = release.sources[0]
         .files
         .iter()
