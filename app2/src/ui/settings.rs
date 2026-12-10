@@ -1,3 +1,5 @@
+#[path = "acquisition.rs"]
+mod acquisition;
 mod antislop;
 mod appearance;
 mod artwork_cache;
@@ -34,6 +36,7 @@ use super::{
     components::{Activate, button, glass_control::Tone, scrollbar::set_handle_offset},
     fluid_glass::tokens::{self, radius, size, space, text},
 };
+pub(super) use acquisition::AcquisitionUi;
 pub(super) use antislop::AntislopSettings;
 #[cfg(feature = "capture")]
 pub(super) use appearance::menus::Samples as EditorialMenuSamples;
@@ -189,6 +192,7 @@ impl MainView {
                                     cx,
                                 ))
                                 .child(offline_storage::section(interactive, glass, cx))
+                                .child(self.acquisition_section(interactive, cx))
                                 .child(self.sound_download_settings(interactive, cx))
                                 .child(artwork_cache::section(interactive, glass, cx))
                                 .child(catalog_cache::section(interactive, glass, cx)),

@@ -145,6 +145,16 @@ pub fn run_desktop() {
         }
         match open_window(cx, INITIAL_SIZE, WindowOpening::Visible, None, preferences) {
             Ok(handle) => {
+                cx.spawn(async move |_| {
+                    crate::runtime::disk()
+                        .spawn(|| {
+                            if let Ok(dir) = crate::storage::Store::profile_directory() {
+                                let _ = crate::acquisition::kick(&dir);
+                            }
+                        })
+                        .await;
+                })
+                .detach();
                 let _ = handle.update(cx, |_, window, cx| {
                     cx.on_next_frame(window, |_, window, cx| {
                         cx.on_next_frame(window, |view, window, cx| {
@@ -440,6 +450,7 @@ pub struct MainView {
     editorial_menu_samples: settings::EditorialMenuSamples,
     #[cfg(feature = "capture")]
     editorial_gallery_tab: usize,
+    acquisition: settings::AcquisitionUi,
     sound_download_settings: settings::SoundDownloadSettings,
     genius_settings: settings::GeniusSettings,
     integrations: gpui::Entity<Integrations>,
@@ -726,6 +737,7 @@ impl MainView {
             editorial_menu_samples: settings::EditorialMenuSamples::new(cx),
             #[cfg(feature = "capture")]
             editorial_gallery_tab: 0,
+            acquisition: settings::AcquisitionUi::new(cx),
             sound_download_settings: settings::SoundDownloadSettings::default(),
             sound_settings: settings::SoundSettings::new(cx),
             genius_settings: settings::GeniusSettings::new(cx),
