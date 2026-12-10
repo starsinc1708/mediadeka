@@ -227,41 +227,53 @@ fn remove_known(stage: &Path, key: &Key, contents: Contents) -> Result<(), Strin
     fs::remove_dir(stage.join(key.name())).map_err(error)
 }
 
+struct Owner {
+    torrent: [u8; 20],
+    index: u32,
+    approval: [u8; 32],
+    bytes: u32,
+    state: String,
+    discard: bool,
+}
+
+impl Owner {
+    fn holds(&self, key: &Key) -> bool {
+        matches!(
+            self.state.as_str(),
+            "queued" | "downloading" | "verifying" | "paused"
+        ) && !self.discard
+            && key.torrent == lower_hex(&self.torrent)
+            && key.index == self.index
+            && key.approval == lower_hex(&self.approval)
+    }
+}
+
 pub(super) fn recover(stage: &Path, tx: &Transaction<'_>) -> Result<(), String> {
     let mut total = 0_u64;
     visit(stage, |key, contents| {
-        let owner: Option<([u8; 20], u32, [u8; 32], u32, String, bool)> = tx
+        let owner = tx
             .query_row(
                 "SELECT j.torrent,j.file_index,g.approval,j.expected,j.state,j.discard_part
              FROM jobs j JOIN grants g ON j.torrent=g.torrent WHERE j.id=?1",
                 [key.id],
                 |r| {
-                    Ok((
-                        r.get(0)?,
-                        r.get(1)?,
-                        r.get(2)?,
-                        r.get(3)?,
-                        r.get(4)?,
-                        r.get(5)?,
-                    ))
+                    Ok(Owner {
+                        torrent: r.get(0)?,
+                        index: r.get(1)?,
+                        approval: r.get(2)?,
+                        bytes: r.get(3)?,
+                        state: r.get(4)?,
+                        discard: r.get(5)?,
+                    })
                 },
             )
             .optional()
-            .map_err(error)?;
-        let Some((torrent, index, approval, bytes, state, discard)) = owner else {
-            return Err("A bundled torrent checkpoint has no journal owner".into());
-        };
-        if !matches!(
-            state.as_str(),
-            "queued" | "downloading" | "verifying" | "paused"
-        ) || discard
-            || key.torrent != lower_hex(&torrent)
-            || key.index != index
-            || key.approval != lower_hex(&approval)
-        {
+            .map_err(error)?
+            .ok_or("A bundled torrent checkpoint has no journal owner")?;
+        if !owner.holds(&key) {
             return remove_known(stage, &key, contents);
         }
-        if contents.size > u64::from(bytes) + MAX_ENGINE_OVERHEAD {
+        if contents.size > u64::from(owner.bytes) + MAX_ENGINE_OVERHEAD {
             return Err("Bundled torrent checkpoint exceeds its approved size".into());
         }
         total = total.saturating_add(contents.size);
