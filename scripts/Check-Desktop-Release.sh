@@ -179,6 +179,7 @@ case "$(uname -s):$(uname -m)" in
         [[ "$(file -Lb "$binary")" == *'ELF 64-bit'*'x86-64'* ]]
         info="$work/extracted/usr/share/doc/mediadeka/build-info.json"
         verify_build_info "$binary" "$library" "$info" x86_64-unknown-linux-gnu
+        python3 "$repository/scripts/Check-Desktop-Runtime-Sources.py" linux "$work/extracted"
         package_binary="$(readlink -f "$binary")"
         if [[ -f "$(dirname "$package_binary")/mediadeka-torrent-worker" ]]; then
             source "$repository/scripts/Linux-Torrent-Worker-Release.sh"
@@ -218,6 +219,7 @@ case "$(uname -s):$(uname -m)" in
         codesign --verify --deep --strict --verbose=2 "$app"
         verify_build_info "$binary" "$library" \
             "$work/extracted/build-info.json" aarch64-apple-darwin
+        python3 "$repository/scripts/Check-Desktop-Runtime-Sources.py" macos "$work/extracted"
         if [[ "$mode" != --silent-video-only ]]; then
             run_macos_gui "$binary"
             start_macos_audio
