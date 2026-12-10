@@ -41,6 +41,7 @@ pub(crate) struct Batch {
     pub unavailable: Vec<ProviderId>,
     ranking: Ranking,
     candidates: Vec<QueueEntry>,
+    initial: Vec<QueueEntry>,
 }
 
 pub(crate) fn should_refill(position: Option<usize>, queue_len: usize) -> bool {
@@ -121,11 +122,16 @@ impl Feed {
         let mut batch = self.merge(store, stations)?;
         let mut filter = antislop::Filter::new(store, batch.feed.access, cancelled);
         let had_candidates = !batch.candidates.is_empty();
-        filter.entries(&mut batch.candidates, &batch.ranking, queued);
+        let prepared = filter.entries(&mut batch.candidates, &batch.ranking, queued);
+        batch.initial = match prepared {
+            Some(picks) => picks.into_iter().take(super::ranking::MIX_LENGTH)
+                .map(|pick| pick.entry).collect(),
+            None => batch.entries(queued),
+        };
         if matches!(batch.feed.access, Access::Live)
             && had_candidates
             && !cancelled.load(Ordering::Relaxed)
-            && batch.entries(queued).is_empty()
+            && batch.initial.is_empty()
             && let Some(mut entries) = stations::retry_rotor(
                 store,
                 &batch.feed.stations,
@@ -133,8 +139,11 @@ impl Feed {
                 cancelled,
             )
         {
-            filter.entries(&mut entries, &batch.ranking, queued);
-            batch.candidates.splice(..0, entries);
+            let _ = filter.entries(&mut entries, &batch.ranking, queued);
+            if !entries.is_empty() {
+                batch.candidates.splice(..0, entries);
+                batch.initial = batch.entries(queued);
+            }
         }
         Ok(batch)
     }
@@ -198,11 +207,16 @@ impl Feed {
             feed: self,
             unavailable,
             candidates,
+            initial: Vec::new(),
         })
     }
 }
 
 impl Batch {
+    pub(crate) fn take_initial_entries(&mut self) -> Vec<QueueEntry> {
+        std::mem::take(&mut self.initial)
+    }
+
     pub(crate) fn entries(&self, queued: &[QueueEntry]) -> Vec<QueueEntry> {
         // The ordinary queue also contains already played entries until replaced,
         // so using it here excludes both upcoming and recent wave recordings.

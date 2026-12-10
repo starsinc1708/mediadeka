@@ -453,10 +453,10 @@ fn load_first(
     cancelled: &AtomicBool,
 ) -> Result<Started, StoreError> {
     if kind == Start::Wave {
-        let batch = wave::start(store, selections, stations, mode, access, &[], cancelled)?;
+        let mut batch = wave::start(store, selections, stations, mode, access, &[], cancelled)?;
         return Ok(Started {
             reasons: Vec::new(),
-            entries: batch.entries(&[]),
+            entries: batch.take_initial_entries(),
             unavailable: batch.unavailable,
             wave: Some(batch.feed),
         });

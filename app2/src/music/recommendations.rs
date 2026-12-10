@@ -85,7 +85,7 @@ pub(crate) fn assemble(
 ) -> Result<Mix, StoreError> {
     let mut mix = assemble_candidates(store, selections, cancelled)?;
     let ranking = Ranking::unranked(store)?;
-    antislop::Filter::new(store, wave::Access::Live, cancelled).entries(
+    let _ = antislop::Filter::new(store, wave::Access::Live, cancelled).entries(
         &mut mix.entries,
         &ranking,
         &[],
@@ -110,7 +110,7 @@ pub(crate) fn assemble_cached(
 ) -> Result<Mix, StoreError> {
     let mut mix = assemble_cached_candidates(store, selections, cancelled)?;
     let ranking = Ranking::unranked(store)?;
-    antislop::Filter::new(store, wave::Access::Saved, cancelled).entries(
+    let _ = antislop::Filter::new(store, wave::Access::Saved, cancelled).entries(
         &mut mix.entries,
         &ranking,
         &[],
@@ -246,9 +246,17 @@ pub(crate) fn home_snapshot(
         }
     }
     let ranking = Ranking::load_scoped(store, mode, scope, now)?;
-    antislop::Filter::new(store, access, cancelled).entries(&mut mix.entries, &ranking, &[]);
+    let prepared = antislop::Filter::new(store, access, cancelled)
+        .entries(&mut mix.entries, &ranking, &[]);
     if cancelled.load(Ordering::Relaxed) { return Ok((vec![], mix.unavailable)); }
-    Ok((ranking.picks(&mix.entries, &[], ranking::MIX_LENGTH, seed, &Default::default()), mix.unavailable))
+    let picks = match prepared {
+        Some(mut picks) => {
+            picks.truncate(ranking::MIX_LENGTH);
+            picks
+        }
+        None => ranking.picks_for_day(&mix.entries, &[], ranking::MIX_LENGTH),
+    };
+    Ok((picks, mix.unavailable))
 }
 
 struct LoadedPlaylist {

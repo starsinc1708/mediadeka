@@ -104,17 +104,17 @@ impl Ranking {
         candidates: &[QueueEntry],
         excluded: &[QueueEntry],
     ) -> Vec<QueueEntry> {
-        self.entries_up_to(candidates, excluded, MIX_LENGTH)
+        self.picks_for_day(candidates, excluded, MIX_LENGTH)
+            .into_iter().map(|pick| pick.entry).collect()
     }
 
-    pub(super) fn entries_up_to(
+    pub(super) fn picks_for_day(
         &self,
         candidates: &[QueueEntry],
         excluded: &[QueueEntry],
         limit: usize,
-    ) -> Vec<QueueEntry> {
+    ) -> Vec<hybrid::Pick> {
         self.picks(candidates, excluded, limit, self.now.div_euclid(86_400) as u64, &HashMap::new())
-            .into_iter().map(|pick| pick.entry).collect()
     }
 
     pub(crate) fn picks(

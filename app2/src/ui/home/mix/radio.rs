@@ -182,13 +182,13 @@ impl MainView {
                 .spawn(move || {
                     let store = Store::open_default()?;
                     let queued = if track { queued.as_slice() } else { &[] };
-                    let batch = match provider {
+                    let mut batch = match provider {
                         Some(provider) => {
                             radio::start_on(&store, &seed, provider, mode, access, queued, &work)?
                         }
                         None => radio::start(&store, &seed, mode, access, queued, &work)?,
                     };
-                    let entries = batch.entries(queued);
+                    let entries = batch.take_initial_entries();
                     Ok::<_, crate::storage::StoreError>((batch, entries))
                 })
                 .await;

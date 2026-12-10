@@ -16,7 +16,7 @@ use crate::{
     storage::{AntislopTrack, Store},
 };
 
-use super::{Ranking, wave::Access};
+use super::{Ranking, hybrid::Pick, wave::Access};
 
 #[cfg(test)]
 mod tests;
@@ -66,23 +66,24 @@ impl<'a> Filter<'a> {
         candidates: &mut Vec<QueueEntry>,
         ranking: &Ranking,
         queued: &[QueueEntry],
-    ) -> bool {
+    ) -> Option<Vec<Pick>> {
         let recording = |entry: &QueueEntry| canonical_id(&entry.playlist, &entry.track).is_some();
         if !candidates.iter().any(recording) || !self.enabled() {
-            return false;
+            return None;
         }
-        let priority = ranking.entries_up_to(candidates, queued, MAX_LOOKUPS);
+        let priority = ranking.picks_for_day(candidates, queued, MAX_LOOKUPS);
         let ordered = priority
             .iter()
+            .map(|pick| &pick.entry)
             .chain(candidates.iter())
             .map(|entry| (&entry.playlist, &entry.track));
         let excluded = self.excluded(&EVIDENCE, ordered, &confirmed_ai_generation);
         let kept = |entry: &QueueEntry| {
             !canonical_id(&entry.playlist, &entry.track).is_some_and(|id| excluded.contains(id))
         };
-        let removed_ranked_candidate = priority.iter().any(|entry| !kept(entry));
+        let count = candidates.len();
         candidates.retain(kept);
-        removed_ranked_candidate
+        (candidates.len() == count).then_some(priority)
     }
 
     pub(in crate::music) fn station_tracks(
