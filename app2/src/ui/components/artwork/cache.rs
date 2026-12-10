@@ -384,7 +384,7 @@ impl ArtworkCache {
             .stale_variants
             .iter()
             .position(|(old, _)| old == request)?;
-        let (_, image) = self.stale_variants.swap_remove(index);
+        let (_, image) = self.stale_variants.remove(index);
         self.stale_bytes -= image.bytes;
         Some(image)
     }
