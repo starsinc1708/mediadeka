@@ -1,7 +1,11 @@
 use std::{
     io::Read,
     net::{IpAddr, Ipv4Addr, Ipv6Addr},
-    sync::atomic::AtomicBool,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
+    thread,
     time::Duration,
 };
 
@@ -162,6 +166,9 @@ fn config(tls_config: TlsConfig) -> Config {
         .build()
 }
 
+static DNS_ACTIVE: AtomicBool = AtomicBool::new(false);
+const MAX_DNS_WAIT: Duration = Duration::from_secs(2);
+
 #[derive(Debug)]
 struct PublicResolver;
 
@@ -172,7 +179,16 @@ impl Resolver for PublicResolver {
         config: &Config,
         timeout: NextTimeout,
     ) -> Result<ResolvedSocketAddrs, ureq::Error> {
-        let addresses = DefaultResolver::default().resolve(uri, config, timeout)?;
+        let uri = uri.clone();
+        let config = config.clone();
+        let wait = if timeout.after.is_not_happening() {
+            MAX_DNS_WAIT
+        } else {
+            (*timeout.after).min(MAX_DNS_WAIT)
+        };
+        let addresses = resolve_once(&DNS_ACTIVE, wait, timeout.reason, move || {
+            DefaultResolver::default().resolve(&uri, &config, NextTimeout::default())
+        })?;
         if addresses
             .iter()
             .any(|address| !public_ip(address.ip()) || address.port() != 443)
@@ -180,6 +196,42 @@ impl Resolver for PublicResolver {
             return Err(ureq::Error::HostNotFound);
         }
         Ok(addresses)
+    }
+}
+
+fn resolve_once<T: Send + 'static>(
+    busy: &'static AtomicBool,
+    wait: Duration,
+    timeout: ureq::Timeout,
+    resolve: impl FnOnce() -> Result<T, ureq::Error> + Send + 'static,
+) -> Result<T, ureq::Error> {
+    if wait.is_zero() {
+        return Err(ureq::Error::Timeout(timeout));
+    }
+    busy.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .map_err(|_| ureq::Error::Timeout(timeout))?;
+    let guard = DnsGuard(busy);
+    let (sender, receiver) = mpsc::sync_channel(1);
+    thread::Builder::new()
+        .name("network-catalog-dns".into())
+        .spawn(move || {
+            let result = resolve();
+            drop(guard);
+            let _ = sender.send(result);
+        })
+        .map_err(ureq::Error::Io)?;
+    match receiver.recv_timeout(wait) {
+        Ok(result) => result,
+        Err(mpsc::RecvTimeoutError::Timeout) => Err(ureq::Error::Timeout(timeout)),
+        Err(mpsc::RecvTimeoutError::Disconnected) => Err(ureq::Error::HostNotFound),
+    }
+}
+
+struct DnsGuard(&'static AtomicBool);
+
+impl Drop for DnsGuard {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
     }
 }
 
@@ -243,6 +295,42 @@ impl Resolver for FixtureResolver {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_timed_out_dns_worker_holds_the_single_lookup_slot_until_it_exits() {
+        static BUSY: AtomicBool = AtomicBool::new(false);
+        let (finish, release) = mpsc::sync_channel(1);
+        let reason = NextTimeout::default().reason;
+        assert!(matches!(
+            resolve_once(&BUSY, Duration::from_millis(10), reason, move || {
+                release.recv().unwrap();
+                Ok(())
+            }),
+            Err(ureq::Error::Timeout(_))
+        ));
+        assert!(BUSY.load(Ordering::Acquire));
+        assert!(matches!(
+            resolve_once(
+                &BUSY,
+                Duration::from_secs(1),
+                reason,
+                || -> Result<(), _> {
+                    panic!("a second resolver must not run while the timed-out lookup is alive")
+                }
+            ),
+            Err(ureq::Error::Timeout(_))
+        ));
+        finish.send(()).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(1);
+        while BUSY.load(Ordering::Acquire) && std::time::Instant::now() < deadline {
+            thread::yield_now();
+        }
+        assert!(!BUSY.load(Ordering::Acquire));
+        assert_eq!(
+            resolve_once(&BUSY, Duration::from_secs(1), reason, || Ok(42)).unwrap(),
+            42
+        );
+    }
 
     #[test]
     fn production_resolver_fails_closed_for_non_public_addresses() {
