@@ -327,13 +327,14 @@ impl Store {
         let connection = self.connect()?;
         let mut statement = connection.prepare(
             "SELECT w.id, w.video_id, COALESCE(i.title_id, w.title_id), t.name,
-                    COALESCE(i.episode_id, w.episode_id), e.name,
-                    s.number, e.number, t.poster_uri, w.started_at_ms, w.position_ms,
+                    CASE WHEN i.title_id IS NULL THEN w.episode_id ELSE i.episode_id END,
+                    e.name, s.number, e.number, t.poster_uri, w.started_at_ms, w.position_ms,
                     w.duration_ms, w.completed
              FROM video_watch_event w
              LEFT JOIN video_item i ON i.id = w.video_id
              JOIN video_title t ON t.id = COALESCE(i.title_id, w.title_id)
-             LEFT JOIN video_episode e ON e.id = COALESCE(i.episode_id, w.episode_id)
+             LEFT JOIN video_episode e ON e.id = CASE
+                WHEN i.title_id IS NULL THEN w.episode_id ELSE i.episode_id END
              LEFT JOIN video_season s ON s.id = e.season_id
              WHERE w.provider = ?1 AND w.profile_id = ?2
              ORDER BY w.started_at_ms DESC, w.id DESC
