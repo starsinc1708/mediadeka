@@ -8,7 +8,7 @@ use crate::integrations::{
     scrobble::earned_listen,
 };
 
-use super::{Store, Result, outbox};
+use super::{super::unsigned_column, Result, Store, outbox};
 
 impl Store {
     pub(crate) fn enqueue_listenbrainz_history(&self, revision: &str) -> Result<usize> {
@@ -51,7 +51,7 @@ impl Store {
                 let scope = super::super::listening_stats::listening_metadata_scope(&entry.key, &entry.track);
                 let (provider, profile) = scope.as_ref().map_or(("", ""), |(provider, profile)| (provider.as_str(), profile.as_ref()));
                 let matches = measure.query_map(params![first, last, entry.track.title, entry.track.artist, provider, profile],
-                    |r| Ok((r.get::<_, String>(0)?, r.get::<_, u64>(1)?)))?
+                    |row| Ok((row.get::<_, String>(0)?, unsigned_column::<u64>(row, 1)?)))?
                     .collect::<rusqlite::Result<Vec<_>>>()?;
                 let [(play_id, millis)] = matches.as_slice() else { continue; };
                 let Some((timestamp, suffix)) = play_id.split_once('-') else { continue; };

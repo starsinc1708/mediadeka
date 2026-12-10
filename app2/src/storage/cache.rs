@@ -10,7 +10,9 @@ use crate::{
     playlist::{Media, PlaylistKey, PlaylistTrack},
 };
 
-use super::{BUSY_TIMEOUT, DATABASE, Result, Store, lyrics, music, playlists, sound_cache};
+use super::{
+    BUSY_TIMEOUT, DATABASE, Result, Store, lyrics, music, playlists, sound_cache, unsigned_column,
+};
 
 #[derive(Clone, Copy, Default)]
 pub(crate) enum MeasuredBytes {
@@ -98,7 +100,7 @@ impl OfflineStorageUsage {
 
 fn measure_payload(connection: &Connection, sql: &str) -> MeasuredBytes {
     connection
-        .query_row(sql, [], |row| row.get::<_, u64>(0))
+        .query_row(sql, [], |row| unsigned_column(row, 0))
         .map_or(MeasuredBytes::Unknown, MeasuredBytes::Complete)
 }
 
@@ -121,7 +123,7 @@ fn audio_usage(connection: &Connection, profile: &Path) -> Result<(MeasuredBytes
     let mut incomplete = [false; 2];
     while let Some(row) = rows.next()? {
         let name: String = row.get(0)?;
-        let bytes: u64 = row.get(1)?;
+        let bytes: u64 = unsigned_column(row, 1)?;
         let retained: bool = row.get(2)?;
         let category = usize::from(retained);
         if missing_root || !sound_cache::valid_name(&name) {

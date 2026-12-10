@@ -1138,6 +1138,11 @@ fn restrict_profile_permissions(directory: &Path, database: &Path) -> Result<()>
     Ok(())
 }
 
+fn unsigned_column<T: TryFrom<i64>>(row: &rusqlite::Row<'_>, index: usize) -> rusqlite::Result<T> {
+    let value = row.get(index)?;
+    T::try_from(value).map_err(|_| rusqlite::Error::IntegralValueOutOfRange(index, value))
+}
+
 fn schema_version(connection: &Connection) -> Result<usize> {
     let version =
         connection.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))?;

@@ -19,7 +19,10 @@ use crate::{
     providers::ProviderId,
 };
 
-use super::{Account, Result, SpaceKind, Store, StoreError, account_columns, account_from_columns};
+use super::{
+    Account, Result, SpaceKind, Store, StoreError, account_columns, account_from_columns,
+    unsigned_column,
+};
 
 pub(super) const MIGRATION: &str = "CREATE TABLE listening_stats_play (
     play_id TEXT PRIMARY KEY NOT NULL CHECK (length(play_id) > 0),
@@ -598,11 +601,21 @@ impl Store {
              ORDER BY plays DESC, qualified.last_day DESC, qualified.listened_ms DESC, path
              LIMIT ?3",
         )?;
-        let mut rows = statement.query(params![start.num_days_from_ce(), today.num_days_from_ce(), limit])?;
+        let limit = i64::try_from(limit).map_err(|_| StoreError::InvalidData)?;
+        let mut rows = statement.query(params![
+            start.num_days_from_ce(),
+            today.num_days_from_ce(),
+            limit
+        ])?;
         let mut tracks = Vec::new();
         while let Some(row) = rows.next()? {
             let path: String = row.get(0)?;
-            tracks.push((row.get(6)?, row.get(7)?, super::playlists::file_track_with_path(row, path)?, unsigned_column(row, 8)?));
+            tracks.push((
+                row.get(6)?,
+                unsigned_column(row, 7)?,
+                super::playlists::file_track_with_path(row, path)?,
+                unsigned_column(row, 8)?,
+            ));
         }
         Ok(tracks)
     }
@@ -680,13 +693,24 @@ impl Store {
                AND EXISTS (SELECT 1 FROM local_days WHERE day >= ?3)
              ORDER BY last_day DESC, path LIMIT ?5",
         )?;
-        let mut rows = statement.query(params![oldest.num_days_from_ce(), today.num_days_from_ce(),
-            recent.num_days_from_ce(), recent_start, limit])?;
+        let limit = i64::try_from(limit).map_err(|_| StoreError::InvalidData)?;
+        let mut rows = statement.query(params![
+            oldest.num_days_from_ce(),
+            today.num_days_from_ce(),
+            recent.num_days_from_ce(),
+            recent_start,
+            limit
+        ])?;
         let mut tracks = Vec::new();
         while let Some(row) = rows.next()? {
             let path: String = row.get(0)?;
             let last_seen = NaiveDate::from_num_days_from_ce_opt(row.get(8)?).ok_or(StoreError::InvalidData)?;
-            tracks.push((row.get(6)?, row.get(7)?, super::playlists::file_track_with_path(row, path)?, last_seen));
+            tracks.push((
+                row.get(6)?,
+                unsigned_column(row, 7)?,
+                super::playlists::file_track_with_path(row, path)?,
+                last_seen,
+            ));
         }
         Ok(tracks)
     }
@@ -709,11 +733,6 @@ fn register_local_recording_key(connection: &rusqlite::Connection) -> Result<()>
 
 fn local_file_digest(path: &std::path::Path) -> String {
     format!("{:x}", Sha256::digest(path.as_os_str().as_encoded_bytes()))
-}
-
-fn unsigned_column<T: TryFrom<i64>>(row: &rusqlite::Row<'_>, index: usize) -> rusqlite::Result<T> {
-    let value = row.get(index)?;
-    T::try_from(value).map_err(|_| rusqlite::Error::IntegralValueOutOfRange(index, value))
 }
 
 pub(crate) fn listening_metadata_scope<'a>(

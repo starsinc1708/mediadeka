@@ -7,7 +7,7 @@ use crate::integrations::{
     submission::durable::Claim,
 };
 
-use super::super::{Result, Store, StoreError};
+use super::super::{Result, Store, StoreError, unsigned_column};
 
 pub(super) fn installed(connection: &Connection) -> Result<bool> {
     Ok(connection.query_row(
@@ -117,7 +117,9 @@ pub(super) fn enqueue(connection: &Connection, listen: &Listen, historical: bool
         )?;
         if known { return Ok(false); }
     }
-    let count: usize = connection.query_row("SELECT COUNT(*) FROM listening_outbox", [], |row| row.get(0))?;
+    let count: usize = connection.query_row("SELECT COUNT(*) FROM listening_outbox", [], |row| {
+        unsigned_column(row, 0)
+    })?;
     if count >= OUTBOX_CAPACITY {
         return Err(StoreError::PlaylistInput(crate::tr!("account.listenbrainz-outbox-full").into()));
     }

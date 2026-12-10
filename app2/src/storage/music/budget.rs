@@ -7,15 +7,15 @@ const LEGACY_ASSOCIATION_SLOTS: &str = "slot GLOB 'album:*:equivalent:*'
     OR slot GLOB 'artist:*:linked:*' OR slot GLOB 'artist:*:available:*'";
 
 pub(super) const CATALOG_PAGE_LIMIT: i64 = 1_024;
-pub(super) const CATALOG_DISK_BYTES: i64 = 128 * 1_024 * 1_024;
+pub(in crate::storage) const CATALOG_DISK_BYTES: i64 = 128 * 1_024 * 1_024;
 pub(in crate::storage) const CATALOG_DETAIL_SLOTS: &str =
     "(slot GLOB 'track:*' OR slot GLOB 'album:*' OR slot GLOB 'artist:*'
       OR slot GLOB 'genre:*' OR slot GLOB 'station:*')
      AND NOT (slot GLOB 'album:*:equivalent:*'
            OR slot GLOB 'artist:*:linked:*' OR slot GLOB 'artist:*:available:*')";
-pub(super) const CATALOG_PLAYLIST_SLOTS: &str = "slot GLOB 'playlist:*'";
+pub(in crate::storage) const CATALOG_PLAYLIST_SLOTS: &str = "slot GLOB 'playlist:*'";
 pub(super) const CATALOG_PLAYLIST_LIMIT: i64 = 256;
-pub(super) const CATALOG_PLAYLIST_DISK_BYTES: i64 = 128 * 1_024 * 1_024;
+pub(in crate::storage) const CATALOG_PLAYLIST_DISK_BYTES: i64 = 128 * 1_024 * 1_024;
 const CATALOG_COLLECTION_SLOTS: &str =
     "slot IN ('liked','saved-albums','followed-artists','playlists')";
 const CATALOG_COLLECTION_LIMIT: i64 = 128;
