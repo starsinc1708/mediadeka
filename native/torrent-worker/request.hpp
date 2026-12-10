@@ -142,6 +142,24 @@ inline void validate_checkpoint(
     }
 }
 
+inline bool is_canonical_stage(fs::path const& path) {
+    auto const canonical = fs::canonical(path);
+#ifdef _WIN32
+    auto dos = [](fs::path const& candidate) -> std::wstring_view {
+        std::wstring_view value(candidate.native());
+        if (value.starts_with(LR"(\\?\)")) value.remove_prefix(4);
+        require(value.size() >= 3 &&
+            ((value[0] >= L'A' && value[0] <= L'Z') ||
+             (value[0] >= L'a' && value[0] <= L'z')) &&
+            value[1] == L':' && value[2] == L'\\');
+        return value;
+    };
+    return dos(canonical) == dos(path);
+#else
+    return canonical == path;
+#endif
+}
+
 inline Request read_request() {
     require(read_text(8) == "MDLT0001");
     InfoHash info{};
@@ -167,7 +185,7 @@ inline Request read_request() {
 
     auto const stage = fs::path(std::u8string(path.begin(), path.end()));
     require(stage.is_absolute() && fs::is_directory(fs::symlink_status(stage))
-        && fs::canonical(stage) == stage);
+        && is_canonical_stage(stage));
     auto torrent = std::make_shared<lt::torrent_info>(metadata, lt::from_span);
     auto const identity = torrent->info_hashes();
     auto const& files = torrent->files();

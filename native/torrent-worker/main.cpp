@@ -1,3 +1,12 @@
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#endif
+
 #include "request.hpp"
 #ifdef __APPLE__
 #include "macos_owner.hpp"
@@ -15,8 +24,6 @@
 #include <fcntl.h>
 #include <io.h>
 #include <openssl/crypto.h>
-#define WIN32_LEAN_AND_MEAN
-#define NOMINMAX
 #include <windows.h>
 #endif
 
