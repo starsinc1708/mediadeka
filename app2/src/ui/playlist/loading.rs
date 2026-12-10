@@ -309,6 +309,11 @@ impl MainView {
                     ui.snapshots.forget(&key);
                 }
                 open.content = Content::Error(playlist_failure(&key, &error));
+                open.visible.clear();
+                open.selected = None;
+                open.visible_audio = false;
+                ui.pending_selection = None;
+                ui.pending_offset = None;
                 ui.menu = None;
                 ui.row_focus = Default::default();
                 ui.list.reset(super::page::PREFIX_ROWS);
@@ -341,6 +346,8 @@ impl MainView {
             open.visible.clear();
             open.visible_audio = false;
             open.selected = None;
+            ui.pending_selection = None;
+            ui.pending_offset = None;
             ui.menu = None;
             ui.row_focus = Default::default();
             ui.list.reset(super::page::PREFIX_ROWS);

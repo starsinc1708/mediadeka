@@ -524,6 +524,7 @@ impl MainView {
             .visible_library_issues()
             .partition(|(_, (_, revoked))| *revoked);
         let retry = error.is_some() || !retry_sources.is_empty();
+        let projection_only = smart && library.error.is_none() && retry_sources.is_empty();
         let updated = library.sync.updated && !loading && !retry && reconnect.is_empty();
         let sources = |issues: &[(&ProviderId, &(String, bool))]| {
             issues.iter().map(|(provider, _)| provider.display_name()).collect::<Vec<_>>().join(", ")
@@ -623,7 +624,7 @@ impl MainView {
                                     controls,
                                 )
                                 .on_click(cx.listener(move |view, _, _, cx| {
-                                    if view.music_page() == Page::SmartPlaylist {
+                                    if projection_only {
                                         if view.music.collections.retry_library_projection() {
                                             view.rebuild_active_library(cx);
                                         } else {
