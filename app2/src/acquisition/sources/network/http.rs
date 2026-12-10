@@ -31,20 +31,20 @@ pub(super) struct Client {
 pub(super) enum ResponseKind {
     Package,
     Torznab,
-    Archive,
+    PublicJson,
 }
 
 impl ResponseKind {
     fn accept(&self) -> &'static str {
         match self {
-            Self::Package | Self::Archive => "application/json",
+            Self::Package | Self::PublicJson => "application/json",
             Self::Torznab => "application/rss+xml, application/xml, text/xml",
         }
     }
     fn max_bytes(&self) -> usize {
         match self {
             Self::Package => MAX_WIRE_BYTES,
-            Self::Torznab | Self::Archive => 512 * 1024,
+            Self::Torznab | Self::PublicJson => 512 * 1024,
         }
     }
     fn accepts(&self, value: &str) -> bool {
@@ -100,7 +100,40 @@ impl Client {
         if url.origin() != endpoint.0.origin() || endpoint.0.host_str() != Some("archive.org") {
             return Err("Invalid Internet Archive request origin".into());
         }
-        self.fetch_request(endpoint, url.as_str(), ResponseKind::Archive, stop)
+        self.fetch_request(endpoint, url.as_str(), ResponseKind::PublicJson, stop)
+    }
+
+    pub(super) fn fetch_knaben(
+        &self,
+        endpoint: &NetworkCatalogEndpoint,
+        url: &url::Url,
+        stop: &AtomicBool,
+    ) -> Result<Vec<u8>, String> {
+        if url.origin() != endpoint.0.origin()
+            || url.host_str() != Some("api.knaben.org")
+            || url.path() != "/v2/search"
+        {
+            return Err("Invalid Knaben search endpoint".into());
+        }
+        self.fetch_request(endpoint, url.as_str(), ResponseKind::PublicJson, stop)
+    }
+
+    pub(super) fn fetch_torrents_csv(
+        &self,
+        endpoint: &NetworkCatalogEndpoint,
+        url: &url::Url,
+        stop: &AtomicBool,
+    ) -> Result<Vec<u8>, String> {
+        if endpoint.as_str() != "https://torrents-csv.com/service/search"
+            || url.origin() != endpoint.0.origin()
+            || url.path() != endpoint.0.path()
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || url.fragment().is_some()
+        {
+            return Err("Invalid TorrentsCSV request origin or path".into());
+        }
+        self.fetch_request(endpoint, url.as_str(), ResponseKind::PublicJson, stop)
     }
 
     fn fetch_request(

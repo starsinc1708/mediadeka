@@ -70,7 +70,7 @@ impl MainView {
                         cx,
                     ))
                     .child(self.acquisition_search_results(editable, cx))
-                    .child(self.acquisition_archive(interactive, cx))
+                    .child(self.acquisition_discovery(interactive, cx))
             })
             .child(self.acquisition_network_catalogs(interactive, cx))
             .when_some(pane.notice.as_ref(), |section, (message, tone)| {

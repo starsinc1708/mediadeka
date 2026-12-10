@@ -1,7 +1,7 @@
-#[path = "acquisition/archive.rs"]
-mod archive;
 #[path = "acquisition/catalogs.rs"]
 mod catalogs;
+#[path = "acquisition/discovery.rs"]
+mod discovery;
 #[path = "acquisition/network.rs"]
 mod network;
 #[path = "acquisition/search.rs"]
@@ -144,7 +144,7 @@ pub(in crate::ui) struct AcquisitionUi {
     pin: Entity<TextInput>,
     locator: Entity<TextInput>,
     network: network::NetworkUi,
-    archive: archive::ArchiveUi,
+    discovery: discovery::DiscoveryUi,
     focus: FocusHandle,
     request: Option<OriginalRequest>,
     search: Option<search::SearchState>,
@@ -200,7 +200,7 @@ impl AcquisitionUi {
             pin,
             locator,
             network: network::NetworkUi::new(cx),
-            archive: archive::ArchiveUi::default(),
+            discovery: discovery::DiscoveryUi::default(),
             focus: cx.focus_handle(),
             request: None,
             search: None,
@@ -311,7 +311,7 @@ impl MainView {
     ) {
         self.show_music_page(crate::ui::workspace::Page::Settings, window, cx);
         if self.workspace.on_settings() {
-            self.acquisition.archive.reset();
+            self.acquisition.discovery.reset();
             self.acquisition.request = Some(request);
             self.acquisition.version_policy = VersionPolicy::Any;
             self.acquisition.jump = true;
@@ -329,7 +329,7 @@ impl MainView {
             self.acquisition.catalog_page = 0;
             self.acquisition.revoke_pending = None;
             self.acquisition.request = None;
-            self.acquisition.archive.reset();
+            self.acquisition.discovery.reset();
             self.acquisition.network.cancel();
             self.acquisition
                 .network

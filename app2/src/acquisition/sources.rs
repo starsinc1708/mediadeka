@@ -13,8 +13,9 @@ pub(crate) use endpoints::{
 pub(crate) use network::TestNetworkClient;
 pub(crate) use network::{
     ArchiveTorrentHit, NetworkCatalogEndpoint, NetworkSearchFailure, NetworkSearchHit,
-    NetworkSearchResults, TorznabResults, approve_network_catalog_hit, search_archive_torrents,
-    search_network_catalogs, search_torznab_indexes,
+    NetworkSearchResults, PublicIndexHit, TorznabResults, approve_network_catalog_hit,
+    search_archive_torrents, search_knaben_index, search_network_catalogs, search_torrents_csv,
+    search_torznab_indexes,
 };
 pub(crate) use registry::{
     SavedCatalog, check_not_revoked, check_registered, check_registered_receipt, install_catalog,

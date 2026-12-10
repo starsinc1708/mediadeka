@@ -1,6 +1,12 @@
+mod torrents_csv;
+pub(crate) use torrents_csv::search_torrents_csv;
 mod archive_discovery;
 pub(crate) use archive_discovery::{ArchiveTorrentHit, search_archive_torrents};
 mod http;
+mod knaben;
+mod public_index;
+pub(crate) use knaben::search_knaben_index;
+pub(crate) use public_index::PublicIndexHit;
 mod package;
 mod torznab;
 pub(crate) use torznab::{TorznabResults, search_torznab_indexes};
