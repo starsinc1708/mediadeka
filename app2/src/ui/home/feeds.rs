@@ -347,7 +347,7 @@ impl MainView {
                         cx.notify();
                     }
                 }
-            } else {
+            } else if !self.for_you_sources_paused() {
                 let feed = self.home.feeds.get(&source, &active, home, busy);
                 if !feed.refreshing && feed.content.is_some_and(can_retry_feed) {
                     let update_active = source == active;
@@ -366,6 +366,26 @@ impl MainView {
             .feeds
             .0
             .retain(|source, _| source.provider != provider);
+    }
+
+    pub(super) fn for_you_sources_paused(&self) -> bool {
+        !self.home_personalization_enabled() && self.music_page() == super::Page::Home
+            && self.state.home_view().is_some_and(|(home, _)| {
+                self.home_mode(home) == super::HomeMode::ForYou
+            })
+    }
+
+    pub(super) fn suspend_home_personal_sources(&mut self) {
+        if self.for_you_sources_paused() {
+            self.home.feeds.0.retain(|_, entry| {
+                entry.job = None;
+                entry.deferred = None;
+                if matches!(entry.content, Some(HomeContent::Loading)) {
+                    entry.content = None;
+                }
+                entry.content.is_some()
+            });
+        }
     }
 
     pub(in crate::ui) fn sync_home_sources(&mut self, cx: &mut Context<Self>) {
@@ -393,7 +413,12 @@ impl MainView {
             self.home.space = space;
         }
         if self.music_page() == super::Page::Home {
+            self.load_home_personalization(cx);
             self.sync_home_daily_mix(cx);
+            if self.for_you_sources_paused() {
+                self.suspend_home_personal_sources();
+                return;
+            }
             if self.history.needs_load() {
                 self.load_history(cx);
             }
@@ -411,6 +436,9 @@ impl MainView {
     }
 
     pub(super) fn refresh_home_source(&mut self, source: FeedSource, cx: &mut Context<Self>) {
+        if self.for_you_sources_paused() {
+            return;
+        }
         let Some((home, busy)) = self.state.home_view() else {
             return;
         };

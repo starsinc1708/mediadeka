@@ -107,6 +107,20 @@ impl ShelfLabels {
                 icon: Some(IconName::UserRound),
                 order: 44,
             },
+            Category::WeeklyDiscoveries => Self {
+                prefix: "home-weekly-mix",
+                title: tr!("home.weekly-mix-title"),
+                subtitle: tr!("home.weekly-mix-local"),
+                play: tr!("home.weekly-mix-play"),
+                preview: tr!("home.weekly-mix-preview"),
+                refresh: tr!("home.daily-mix-refresh"),
+                refresh_accessible: tr!("home.weekly-mix-refresh-accessible"),
+                loading: tr!("home.weekly-mix-loading"),
+                empty: tr!("home.weekly-mix-empty"),
+                stale: tr!("home.weekly-mix-stale"),
+                icon: Some(IconName::Sparkles),
+                order: 46,
+            },
         }
     }
 
@@ -145,6 +159,7 @@ impl MainView {
                 trf!("home.forgotten-mix-track-count", count)
             }
             (Category::FavoriteArtists, Some(count)) => trf!("home.artists-mix-track-count", count),
+            (Category::WeeklyDiscoveries, Some(count)) => trf!("home.weekly-mix-track-count", count),
             (_, None) => labels.subtitle.to_owned(),
         };
         let actions = div()
@@ -250,6 +265,7 @@ impl MainView {
                         Category::FavoriteArtists => track.favorite_artist.as_deref()
                             .filter(|artist| !artist.trim().is_empty())
                             .map(|artist| trf!("home.artists-mix-credit", artist)),
+                        Category::WeeklyDiscoveries => Some(tr!("home.weekly-mix-source").to_owned()),
                     };
                     let artist = if category == Category::FavoriteArtists && reason.is_some() {
                         ""

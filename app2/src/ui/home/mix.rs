@@ -374,8 +374,18 @@ impl MainView {
             })
     }
 
+    pub(super) fn stop_home_recommendation_work(&mut self, cx: &mut Context<Self>) {
+        if self.home.mix.starting.as_ref().is_some_and(|(kind, _)| *kind == Start::Mix) {
+            self.home.mix.starting = None;
+        }
+        if self.recommendation_wave_running() {
+            self.stop_recommendation_wave(cx);
+        }
+    }
+
     fn start_home_mix(&mut self, kind: Start, window: &Window, cx: &mut Context<Self>) {
-        if (kind == Start::Wave && !self.home.space.is_all() && !self.home.space.is_local())
+        if (kind != Start::Radio && !self.home_personalization_enabled())
+            || (kind == Start::Wave && !self.home.space.is_all() && !self.home.space.is_local())
             || self.home.mix.starting.is_some()
             || self.home.mix.feedback.is_saving()
         {

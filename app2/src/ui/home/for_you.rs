@@ -46,14 +46,17 @@ impl MainView {
         layout: Layout,
         cx: &Context<Self>,
     ) -> Option<Stateful<Div>> {
-        let wave = visible
+        let enabled = self.home_personalization_enabled();
+        let sources = if enabled { visible } else { &[] };
+        let wave = sources
             .iter()
             .copied()
             .find(|source| source.provider == ProviderId::YandexMusic && source.profile.is_some());
-        let recommendations =
-            self.home_recommendation_controls(visible, active, home, refreshing, cx);
+        let recommendations = enabled.then(|| {
+            self.home_recommendation_controls(visible, active, home, refreshing, cx)
+        }).flatten();
         let mut candidates =
-            visible
+            sources
                 .iter()
                 .filter(|source| source.profile.is_some() && source.provider.capabilities().recommendations)
                 .flat_map(|source| {
@@ -84,11 +87,11 @@ impl MainView {
                 })
                 .take(MAX_SERVICE_CARDS - usize::from(wave.is_some()))
                 .peekable();
-        let status = self.home.mix.status(cx);
-        let context = self.home_recommendation_context(visible, layout.short, cx);
+        let status = enabled.then(|| self.home.mix.status(cx)).flatten();
+        let context = enabled.then(|| self.home_recommendation_context(visible, layout.short, cx)).flatten();
         let saved_mix = self.home_save_mix(cx);
-        let daily_mix = self.home_personal_mix_section(Category::Daily, layout, cx);
-        let library_shelves = self.home_local_mix_shelves(layout, cx);
+        let daily_mix = enabled.then(|| self.home_personal_mix_section(Category::Daily, layout, cx)).flatten();
+        let library_shelves = enabled.then(|| self.home_local_mix_shelves(layout, cx)).flatten();
         if recommendations.is_none()
             && saved_mix.is_none()
             && daily_mix.is_none()
@@ -97,6 +100,7 @@ impl MainView {
             && wave.is_none()
             && candidates.peek().is_none()
             && status.is_none()
+            && (enabled || self.player.read(cx).queue_len() == 0 && !self.panel_is_open_on_queue())
         {
             return None;
         }
@@ -125,6 +129,7 @@ impl MainView {
                 .glass
                 .paint(wave, Tone::Outlined)
                 .on_activate(cx.listener(move |view, _, window, cx| {
+                    if !view.home_personalization_enabled() { return; }
                     view.open_yandex_wave(profile.clone(), window, cx);
                     view.reveal_home_station_launch(window, cx);
                 }))
@@ -163,6 +168,7 @@ impl MainView {
                         },
                     )
                     .on_activate(cx.listener(move |view, _, window, cx| {
+                        if !view.home_personalization_enabled() { return; }
                         if kind == ObjectKind::Station {
                             if view.state.home_view().is_some_and(|(home, _)| {
                                 FeedSource::available(home).contains(&source)
@@ -274,6 +280,7 @@ impl MainView {
             Category::OnRepeat,
             Category::ForgottenFavorites,
             Category::FavoriteArtists,
+            Category::WeeklyDiscoveries,
         ];
         let shelves = categories.into_iter().filter_map(|category| {
             self.home_personal_mix_section(category, layout, cx)

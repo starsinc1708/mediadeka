@@ -180,6 +180,7 @@ impl MainView {
             || self.state.home_view().is_some_and(|(home, _)| {
                 self.home_mode(home) == crate::ui::home::HomeMode::Overview
             });
+        let personalized = self.home_personalization_enabled();
         let mut known = HashSet::new();
         let flat = (matches!(surface, ShelfSurface::Home | ShelfSurface::Combined)
             && home.sections.is_empty()
@@ -190,6 +191,7 @@ impl MainView {
             first: 0,
             items: &home.items,
             kept: None,
+            excluded: Vec::new(),
             active_tab: None,
             tabs: &[],
             quick: false,
@@ -199,7 +201,7 @@ impl MainView {
             .sections
             .iter()
             .enumerate()
-            .filter(move |(_, group)| surface.shows(group.page))
+            .filter(move |(_, group)| surface.shows(group.page) && (personalized || !group.personal))
             .filter_map(move |(index, group)| {
                 let mut shelf = Shelf::new(
                     home,
@@ -221,6 +223,23 @@ impl MainView {
                 Some(shelf)
             });
         flat.into_iter().chain(grouped).filter_map(move |mut shelf| {
+            if !personalized {
+                shelf.excluded = (shelf.first..shelf.first + shelf.items.len())
+                    .filter(|&index| {
+                        crate::providers::personal_mix(home, provider, index)
+                            || crate::music::ObjectRef::from_item(provider, &home.items[index])
+                                .is_some_and(|object| {
+                                    object.kind == crate::music::ObjectKind::Station
+                                        && object.id == crate::music::station::MY_WAVE
+                                })
+                    })
+                    .collect();
+                if !shelf.excluded.is_empty() {
+                    let current = shelf.active_tab;
+                    shelf.select_tab(current);
+                }
+                if shelf.item_count() == 0 { return None; }
+            }
             if overview && shelf.tabs.is_empty() {
                 let kept: Vec<_> = shelf.items().filter_map(|(index, item)| {
                     crate::music::ObjectRef::from_item(provider, item)
@@ -847,6 +866,7 @@ struct Shelf<'a> {
     first: usize,
     items: &'a [HomeItem],
     kept: Option<Vec<usize>>,
+    excluded: Vec<usize>,
     active_tab: Option<usize>,
     tabs: &'a [HomeTab],
     quick: bool,
@@ -870,15 +890,20 @@ impl<'a> Shelf<'a> {
             first: group.start,
             items,
             kept: None,
+            excluded: Vec::new(),
             active_tab: None,
             tabs: &group.tabs,
             quick: group.quick,
             style: group.style,
         };
-        shelf.active_tab = tab
-            .filter(|&index| shelf.tabs.get(index).is_some_and(|tab| shelf.supports(tab)))
-            .or_else(|| shelf.valid_tabs().next().map(|(index, _)| index));
+        shelf.select_tab(tab);
         Some(shelf)
+    }
+
+    fn select_tab(&mut self, tab: Option<usize>) {
+        self.active_tab = tab
+            .filter(|&index| self.tabs.get(index).is_some_and(|tab| self.supports(tab)))
+            .or_else(|| self.valid_tabs().next().map(|(index, _)| index));
     }
 
     fn supports(&self, tab: &HomeTab) -> bool {
@@ -894,6 +919,9 @@ impl<'a> Shelf<'a> {
 
     fn item(&self, index: usize) -> Option<&'a HomeItem> {
         let position = index.checked_sub(self.first)?;
+        if self.excluded.binary_search(&index).is_ok() {
+            return None;
+        }
         self.items.get(position)
     }
 
@@ -910,7 +938,7 @@ impl<'a> Shelf<'a> {
         if self.active_tab.is_some() {
             self.items().count()
         } else {
-            self.kept.as_ref().map_or(self.items.len(), Vec::len)
+            self.kept.as_ref().map_or(self.items.len() - self.excluded.len(), Vec::len)
         }
     }
 

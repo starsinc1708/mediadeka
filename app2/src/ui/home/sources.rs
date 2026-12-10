@@ -42,12 +42,13 @@ impl MainView {
             refreshing,
             ..
         } = header;
+        let show_sources = mode != HomeMode::ForYou || self.home_personalization_enabled();
         let combined_overview = mode == HomeMode::Overview && visible.len() > 1;
         let mut refreshing_visible_state = false;
         let mut cached_issue = false;
         let mut visible_cards = false;
         let mut loading_source = false;
-        for source in visible {
+        for source in visible.iter().filter(|_| show_sources) {
             let feed = self.home.feeds.get(source, active, home, refreshing);
             if let Some(snapshot) = feed.snapshot() {
                 refreshing_visible_state |= feed.refreshing;
@@ -84,7 +85,7 @@ impl MainView {
                             .flex()
                             .items_center()
                             .gap(px(space::XS))
-                            .when(!visible.is_empty(), |row| {
+                            .when(show_sources && !visible.is_empty(), |row| {
                                 row.child(
                                     div().w(px(crate::ui::fluid_glass::tokens::size::XS))
                                         .flex_none().flex().justify_center().items_center()
@@ -244,7 +245,7 @@ impl MainView {
         div()
             .flex()
             .gap(px(space::XS))
-            .when(!visible.is_empty(), |row| {
+            .when(!visible.is_empty() && !self.for_you_sources_paused(), |row| {
                 row.child(
                     header_action(
                         "refresh",
@@ -325,7 +326,7 @@ impl MainView {
         self.reset_scroll();
         self.publish_deferred_home_sources();
         self.publish_deferred_home_daily_mix(cx);
-        self.sync_home_daily_mix(cx);
+        self.sync_home_sources(cx);
         cx.notify();
     }
 

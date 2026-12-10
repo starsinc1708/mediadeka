@@ -6,6 +6,7 @@ mod fluid;
 mod for_you;
 mod listening;
 mod mix;
+mod personalization;
 mod shelf_motion;
 mod skeleton;
 mod sources;
@@ -153,6 +154,7 @@ pub(super) struct HomeUi {
     feeds: Feeds,
     resume: Option<(crate::playback::CollectionKey, gpui::Task<()>)>,
     mix: mix::MixUi,
+    personalization: personalization::Personalization,
     shelf_origins: [Rc<Cell<f32>>; 2],
     pub(super) queue_focus: FocusHandle,
     #[cfg(feature = "capture")]
@@ -221,7 +223,7 @@ impl HomeUi {
 
 
     pub(in crate::ui) fn is_saving(&self) -> bool {
-        self.mix.is_saving()
+        self.mix.is_saving() || self.personalization.is_saving()
     }
     pub(super) fn new(cx: &App) -> Self {
         Self {
@@ -236,6 +238,7 @@ impl HomeUi {
             feeds: Feeds::default(),
             resume: None,
             mix: mix::MixUi::default(),
+            personalization: personalization::Personalization::default(),
             shelf_origins: Default::default(),
             queue_focus: cx
                 .focus_handle()
@@ -313,18 +316,20 @@ impl MainView {
         );
         if mode == HomeMode::ForYou {
             let for_you = self.home_for_you(&visible, &active, home, refreshing, layout, cx);
+            let enabled = self.home_personalization_enabled();
             let sources: Vec<_> = visible.iter().copied()
-                .filter(|source| source.profile.is_some() && source.provider.capabilities().recommendations)
+                .filter(|source| enabled && source.profile.is_some() && source.provider.capabilities().recommendations)
                 .map(|source| (FeedContext::new(source, self.home.space.is_all()),
                     self.home.feeds.get(source, &active, home, refreshing)))
                 .collect();
             let cold = sources.iter().any(|(_, feed)| feed.cold());
             let notices = self.home_feed_notices(&sources, cx);
-            let show_loading = for_you.is_none() && cold;
-            let show_empty = for_you.is_none() && !cold && notices.is_empty();
+            let show_loading = enabled && for_you.is_none() && cold;
+            let show_empty = enabled && for_you.is_none() && !cold && notices.is_empty();
             return div()
                 .w_full().flex().flex_col().gap(px(layout.section_gap()))
                 .child(header)
+                .child(self.home_personalization_panel(layout, cx))
                 .children(for_you)
                 .children(notices)
                 .when(show_loading, |page| {
@@ -377,7 +382,17 @@ impl MainView {
         let has_listening = spotlight.is_some() || continuation.is_some();
         let has_service_content = visible.iter().any(|source| {
             self.home.feeds.get(source, &active, home, refreshing)
-                .snapshot().is_some_and(|snapshot| !snapshot.home.items.is_empty())
+                .snapshot().is_some_and(|snapshot| {
+                    let home = &snapshot.home;
+                    home.items.iter().enumerate().any(|(index, item)| {
+                        self.home_personalization_enabled()
+                            || !crate::providers::personal_mix(home, source.provider, index)
+                                && !ObjectRef::from_item(source.provider, item).is_some_and(|object| {
+                                    object.kind == crate::music::ObjectKind::Station
+                                        && object.id == crate::music::station::MY_WAVE
+                                })
+                    })
+                })
         });
         let show_intro = !has_listening && sections.is_empty() && pins.is_none()
             && !has_service_content;
