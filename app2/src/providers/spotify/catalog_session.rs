@@ -6,7 +6,6 @@ use crate::{
         Credentials, ErrorKind, ProviderError, SpotifySessionCredentials,
         transport::check_cancelled,
     },
-    storage::{Account, Store},
     telemetry::{
         self,
         diagnostics::{self, SpotifyPhase, SpotifyPhases},
@@ -14,6 +13,7 @@ use crate::{
 };
 use std::{
     future::Future,
+    path::{Path, PathBuf},
     sync::{Arc, Condvar, Mutex, PoisonError, atomic::AtomicBool},
     time::Duration,
 };
@@ -27,39 +27,48 @@ const MAX_READS: usize = 4;
 const MAX_PREFETCH: usize = 1;
 
 pub(crate) struct Binding {
-    store: Store,
-    account: Account,
+    namespace: PathBuf,
+    profile: String,
+    version: [u8; 32],
+    is_current: Box<dyn Fn() -> Option<bool> + Send + Sync>,
 }
 
 impl Binding {
+    pub(crate) fn new(
+        namespace: PathBuf,
+        profile: String,
+        version: [u8; 32],
+        is_current: impl Fn() -> Option<bool> + Send + Sync + 'static,
+    ) -> Self {
+        Self { namespace, profile, version, is_current: Box::new(is_current) }
+    }
+
     fn current(&self) -> Result<(), ProviderError> {
-        match self.store.account_binding_is_current(&self.account) {
-            Ok(true) => Ok(()),
-            Ok(false) => Err(obsolete()),
-            Err(_) => Err(unavailable()),
+        match (self.is_current)() {
+            Some(true) => Ok(()),
+            Some(false) => Err(obsolete()),
+            None => Err(unavailable()),
         }
     }
 
     fn matches(&self, other: &Self) -> bool {
-        self.store.directory() == other.store.directory()
-            && self.account.same_binding(&other.account)
+        self.namespace == other.namespace
+            && self.profile == other.profile
+            && self.version == other.version
     }
 }
 
-pub(crate) fn bind_credentials(store: &Store, account: &Account, credentials: &mut Credentials) {
+pub(crate) fn bind_credentials(binding: Binding, credentials: &mut Credentials) {
     if let Credentials::Spotify {
         librespot: Some(saved),
         ..
     } = credentials
     {
-        saved.binding = Some(Arc::new(Binding {
-            store: store.clone(),
-            account: account.clone(),
-        }));
+        saved.binding = Some(Arc::new(binding));
     }
 }
 
-pub(crate) fn refresh_bindings(store: &Store) {
+pub(crate) fn refresh_bindings(namespace: &Path) {
     let engine = REGISTRY
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -71,7 +80,7 @@ pub(crate) fn refresh_bindings(store: &Store) {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .iter()
-            .filter(|e| e.binding.store.directory() == store.directory())
+            .filter(|e| e.binding.namespace == namespace)
             .cloned()
             .collect::<Vec<_>>();
         for entry in entries {
@@ -254,6 +263,12 @@ pub(super) fn run<T>(
         let engine = engine(parent)?;
         let _running = engine.admit()?;
         let background = telemetry::prefetching();
+        let binding = saved.binding.as_ref();
+        if let Some(binding) = binding {
+            if binding.profile != saved.username {
+                return Err(obsolete());
+            }
+        }
         let mut stopping = engine.stopped.subscribe();
         engine.runtime.block_on(async {
             tokio::select! {
@@ -277,15 +292,9 @@ pub(super) fn run<T>(
             .and_then(|r| r);
             queue.finish(category(&permits));
             let _permits = permits?;
-            let slot = if let Some(binding) = &saved.binding {
-                if binding.account.profile.id != saved.username {
-                    return Err(obsolete());
-                }
+            let slot = if let Some(binding) = binding {
                 let slot = engine.slot(binding, client_id)?;
-                if let Err(e) = binding.current() {
-                    engine.retire(&slot);
-                    return Err(e);
-                }
+                check_slot_current(&engine, &slot, cancelled).await?;
                 Some(slot)
             } else {
                 None
@@ -311,11 +320,8 @@ pub(super) fn run<T>(
             };
             let result = super::librespot::interruptible_read(read, cancelled).await.and_then(|r| r);
             read_phase.finish(category(&result));
-            if let Some(slot) = &slot
-                && let Err(e) = slot.binding.current()
-            {
-                engine.retire(slot);
-                return Err(e);
+            if let Some(slot) = &slot {
+                check_slot_current(&engine, slot, cancelled).await?;
             }
             check_cancelled(cancelled).inspect_err(|_| {
                 if result.is_ok() {
@@ -331,6 +337,21 @@ pub(super) fn run<T>(
         trace.operation_result(0, category(&result));
     }
     result
+}
+
+async fn check_slot_current(
+    engine: &Engine,
+    slot: &Arc<flight::Slot>,
+    cancelled: &AtomicBool,
+) -> Result<(), ProviderError> {
+    let binding = slot.binding.clone();
+    let current = interruptible(tokio::task::spawn_blocking(move || binding.current()), Some(cancelled))
+        .await?
+        .map_err(|_| unavailable())?;
+    if current.is_err() {
+        engine.retire(slot);
+    }
+    current
 }
 
 fn category<T>(result: &Result<T, ProviderError>) -> Option<&'static str> {

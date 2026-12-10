@@ -91,6 +91,7 @@ impl PartialEq for SpotifySessionCredentials {
 impl Eq for SpotifySessionCredentials {}
 
 pub(crate) use spotify::catalog_session::{
+    Binding as SpotifyCatalogBinding,
     bind_credentials as bind_spotify_credentials,
     refresh_bindings as refresh_spotify_catalog_bindings, shutdown as shutdown_spotify_catalog,
 };

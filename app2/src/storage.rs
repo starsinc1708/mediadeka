@@ -789,9 +789,29 @@ impl Store {
             if reference != account.credential_ref {
                 return Ok(None);
             }
-            crate::providers::bind_spotify_credentials(self, account, &mut credentials);
+            self.bind_spotify_credentials(account, &mut credentials);
         }
         Ok(Some(credentials))
+    }
+
+    pub(crate) fn bind_spotify_credentials(&self, account: &Account, credentials: &mut Credentials) {
+        use sha2::{Digest, Sha256};
+
+        if account.provider != ProviderId::Spotify
+            || !matches!(credentials, Credentials::Spotify { librespot: Some(_), .. })
+        {
+            return;
+        }
+        let version = Sha256::digest(account.credential_ref.as_bytes()).into();
+        let store = self.clone();
+        let account = account.clone();
+        let binding = crate::providers::SpotifyCatalogBinding::new(
+            self.directory().to_owned(),
+            account.profile.id.clone(),
+            version,
+            move || store.account_binding_is_current(&account).ok(),
+        );
+        crate::providers::bind_spotify_credentials(binding, credentials);
     }
 
     #[cfg(test)]
@@ -975,7 +995,7 @@ impl Store {
         match saved {
             Ok(Some((route, previous_ref))) => {
                 if provider == ProviderId::Spotify {
-                    crate::providers::refresh_spotify_catalog_bindings(self);
+                    crate::providers::refresh_spotify_catalog_bindings(self.directory());
                 }
                 if let Some(previous) = previous_ref {
                     changes.discard_retired(&connection, service, &previous);
@@ -1117,7 +1137,7 @@ impl Store {
             return Ok(None);
         }
         if provider == ProviderId::Spotify {
-            crate::providers::refresh_spotify_catalog_bindings(self);
+            crate::providers::refresh_spotify_catalog_bindings(self.directory());
         }
         credential_cleanup::report(changes.recover(&connection));
         drop(changes);

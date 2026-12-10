@@ -391,7 +391,7 @@ impl Store {
         transaction.commit()?;
         if changed != 0 {
             if account.provider == ProviderId::Spotify {
-                crate::providers::refresh_spotify_catalog_bindings(self);
+                crate::providers::refresh_spotify_catalog_bindings(self.directory());
             }
             telemetry::catalog_invalidated(CatalogInvalidation::CredentialRevoked);
         }
