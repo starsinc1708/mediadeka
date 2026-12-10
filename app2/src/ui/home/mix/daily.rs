@@ -1,3 +1,5 @@
+mod snapshots;
+
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -18,6 +20,7 @@ use crate::{
 
 use super::super::{HomeMode, Page};
 use super::{Job, MainView, Started};
+use snapshots::Snapshots;
 
 #[derive(Default)]
 pub(super) struct DailyUi {
@@ -28,8 +31,7 @@ pub(super) struct DailyUi {
 
 #[derive(Default)]
 struct CategoryUi {
-    visible: Option<(Key, DailyMix)>,
-    deferred: Option<(Key, DailyMix)>,
+    snapshots: Snapshots,
     request: Option<(Key, i64, Job)>,
     attempted: Option<(Key, i64)>,
     notice: Option<(Key, i64, &'static str)>,
@@ -138,10 +140,8 @@ impl MainView {
     ) -> Option<&DailyMix> {
         let key = self.daily_mix_key(category)?;
         self.home.mix.daily.categories[category.index()]
-            .visible
-            .as_ref()
-            .filter(|(visible, _)| *visible == key)
-            .map(|(_, mix)| mix)
+            .snapshots
+            .visible(key, category.today())
     }
 
     pub(in crate::ui::home) fn home_personal_mix_stale(
@@ -229,12 +229,7 @@ impl MainView {
                 continue;
             };
             let state = &mut self.home.mix.daily.categories[category.index()];
-            if state
-                .deferred
-                .as_ref()
-                .is_some_and(|(pending, _)| *pending == key)
-            {
-                state.visible = state.deferred.take();
+            if state.snapshots.publish(key, category.today()) {
                 cx.notify();
             }
         }
@@ -259,13 +254,6 @@ impl MainView {
         state.attempted = None;
         state.request = None;
         state.notice = None;
-        if state
-            .deferred
-            .as_ref()
-            .is_some_and(|(pending, _)| *pending != key)
-        {
-            state.deferred = None;
-        }
         let requested_at = chrono::Utc::now()
             .timestamp_nanos_opt()
             .unwrap_or_default()
@@ -333,8 +321,7 @@ impl MainView {
                     Ok(None) => {
                         if category != Category::Daily {
                             let state = &mut view.home.mix.daily.categories[category.index()];
-                            state.visible = None;
-                            state.deferred = None;
+                            state.snapshots.clear(key);
                         }
                         Some(category_label(category, DailyLabel::Empty))
                     }
@@ -359,16 +346,9 @@ impl MainView {
 
     fn accept_daily_mix(&mut self, key: Key, mix: DailyMix, cx: &mut Context<Self>) {
         let state = &mut self.home.mix.daily.categories[key.category.index()];
-        let has_visible_mix = state
-            .visible
-            .as_ref()
-            .is_some_and(|(visible, _)| *visible == key);
-        if has_visible_mix && self.scroll.offset().y < Pixels::ZERO {
-            state.deferred = Some((key, mix));
-        } else {
-            state.visible = Some((key, mix));
-            state.deferred = None;
-        }
+        state
+            .snapshots
+            .accept(key, mix, self.scroll.offset().y < Pixels::ZERO);
         cx.notify();
     }
 
@@ -438,7 +418,7 @@ impl MainView {
                         let unavailable = other.is_ok();
                         let state = &mut view.home.mix.daily.categories[category.index()];
                         if unavailable {
-                            state.visible = None;
+                            state.snapshots.clear_visible(key);
                         }
                         let kind = if unavailable {
                             DailyLabel::Empty
