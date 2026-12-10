@@ -488,6 +488,7 @@
   "home.restoring-position": "Restoring your playback position",
   "home.resume": "Continue listening",
   "home.resume-failed": "Couldn't resume playback.{detail}",
+  "home.resume-more": "More to resume",
   "home.resume-item": "Resume · {title} · {detail}",
   "home.saved-hide": "Saved · Hide",
   "home.saved-more-like-this": "Saved · More like this",

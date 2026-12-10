@@ -57,7 +57,7 @@ pub(super) fn spotlight(
 ) -> Stateful<Div> {
     let (title_label, detail_label) = content.labels();
     let compact = layout.short || layout.content_width < 500.;
-    let edge = if compact { 64. } else { 108. };
+    let edge = if compact { 56. } else { 96. };
     let control = control
         .group(SPOTLIGHT_ACTION_GROUP)
         .w_full()
@@ -113,8 +113,13 @@ pub(super) fn spotlight(
                     )
                 })
                 .children(progress)
-                .child(spotlight_action(action, compact, loading, layout)),
+                .when(!compact, |details| details.child(spotlight_action(action, false, loading, layout))),
         )
+        .when(compact, |control| control.child(
+            spotlight_action(action, true, loading, layout)
+                .flex_none()
+                .self_center(),
+        ))
 }
 
 fn spotlight_action(
@@ -177,21 +182,16 @@ impl MainView {
         }
         let title = crate::tr!("home.for-you");
         let control = button("home-open-for-you", title, 36)
-            .w_full()
-            .max_w(px(SPOTLIGHT_WIDTH))
-            .min_h(px(if layout.short { 38. } else { 46. }))
-            .rounded(px(8.))
-            .px(px(space::MD))
+            .flex_none()
+            .h(px(tokens::size::SM))
+            .px(px(space::SM))
             .gap(px(space::SM))
-            .child(Icon::new(IconName::Sparkles).pixel_size(px(17.)))
-            .child(div().min_w_0().flex_1().font_weight(FontWeight::SEMIBOLD).child(title))
-            .when(!layout.short && layout.content_width >= 520., |row| {
-                row.child(div().truncate().text_size(px(tokens::text::CAPTION))
-                    .text_color(crate::ui::theme::secondary())
-                    .child(crate::tr!("home.discovery-short")))
-            })
-            .child(Icon::new(IconName::ChevronRight).pixel_size(px(16.)));
-        Some(ControlVariant::SecondaryButton.paint(control, layout.glass, ControlState::default())
+            .tooltip(guise::tooltip(crate::tr!("home.discovery-short")))
+            .text_size(px(tokens::text::BODY))
+            .child(Icon::new(IconName::Sparkles).pixel_size(px(16.)))
+            .child(title)
+            .child(Icon::new(IconName::ChevronRight).pixel_size(px(14.)));
+        Some(ControlVariant::TextAction.paint(control, layout.glass, ControlState::default())
             .on_activate(cx.listener(|view, _, _, cx| view.select_home_mode(HomeMode::ForYou, cx))))
     }
 

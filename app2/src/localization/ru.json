@@ -488,6 +488,7 @@
   "home.restoring-position": "Восстанавливаем позицию прослушивания",
   "home.resume": "Продолжить прослушивание",
   "home.resume-failed": "Не удалось продолжить подборку.{detail}",
+  "home.resume-more": "Ещё можно продолжить",
   "home.resume-item": "Продолжить · {title} · {detail}",
   "home.saved-hide": "Сохранено · Скрыть",
   "home.saved-more-like-this": "Сохранено · Больше такого",

@@ -97,10 +97,10 @@ impl Layout {
         adaptive: AdaptiveContent,
         glass: super::components::glass_control::Material,
     ) -> Self {
-        let content_width = adaptive.width;
+        let content_width = adaptive.width.max(1.);
         let compact = adaptive.compact();
         let short = height < px(500.);
-        let columns = match adaptive.band {
+        let maximum = match adaptive.band {
             LayoutBand::Narrow => 3,
             LayoutBand::Compact if short => 5,
             LayoutBand::Compact => 4,
@@ -108,13 +108,18 @@ impl Layout {
             LayoutBand::Standard => 6,
             LayoutBand::Expanded => 7,
         };
-        let quick_columns = match adaptive.band {
-            LayoutBand::Narrow if content_width < 360. => 1,
+        let quick_maximum = match adaptive.band {
             LayoutBand::Narrow => 2,
             LayoutBand::Compact | LayoutBand::Single => 3,
             _ => 4,
         };
-        let cell_width = |count| (content_width - 12. * (count - 1) as f32) / count as f32;
+        let gap = crate::ui::fluid_glass::tokens::space::MD;
+        let fit = |minimum: f32, maximum: usize| {
+            (((content_width + gap) / (minimum + gap)) as usize).clamp(1, maximum)
+        };
+        let columns = fit(if short { 99. } else { 120. }, maximum);
+        let quick_columns = fit(168., quick_maximum);
+        let cell_width = |count| (content_width - gap * (count - 1) as f32) / count as f32;
         Self {
             glass,
             compact,
@@ -128,7 +133,7 @@ impl Layout {
     }
 
     fn section_gap(self) -> f32 {
-        if self.short { 14. } else { 24. }
+        if self.short { crate::ui::fluid_glass::tokens::space::MD } else { crate::ui::fluid_glass::tokens::space::XL }
     }
 
     fn continuation_rail(self) -> bool {
@@ -354,20 +359,15 @@ impl MainView {
             sections,
         } = self.home_listening(&visible, layout, cx);
         let local = self.home.space.is_local();
-        let discover = self.home_discovery_entry(layout, cx);
         let pins = self.home_pins(&visible, layout, cx);
         let has_listening = spotlight.is_some() || continuation.is_some();
-        let show_intro = !has_listening
-            && sections.is_empty()
-            && pins.is_none()
-            && discover.is_none()
-            && !visible.iter().any(|source| {
-                self.home
-                    .feeds
-                    .get(source, &active, home, refreshing)
-                    .snapshot()
-                    .is_some_and(|snapshot| !snapshot.home.items.is_empty())
-            });
+        let has_service_content = visible.iter().any(|source| {
+            self.home.feeds.get(source, &active, home, refreshing)
+                .snapshot().is_some_and(|snapshot| !snapshot.home.items.is_empty())
+        });
+        let show_intro = !has_listening && sections.is_empty() && pins.is_none()
+            && !has_service_content;
+        let discover = self.home_discovery_entry(layout, cx);
         let content = (!local).then(|| {
             if let [source] = visible.as_slice() {
                 let feed = self.home.feeds.get(source, &active, home, refreshing);
@@ -409,6 +409,20 @@ impl MainView {
                     .children(spotlight)
                     .children(continuation)
             };
+        let discovery = (has_service_content || discover.is_some()).then(|| {
+            div()
+                .id("home-discovery-heading")
+                .w_full()
+                .flex()
+                .items_center()
+                .gap(px(crate::ui::fluid_glass::tokens::space::SM))
+                .when(has_service_content, |row| {
+                    row.child(div().flex_1().min_w_0().child(fluid::section_heading(
+                        "home-discovery-title", crate::tr!("home.combined-feed"),
+                    )))
+                })
+                .children(discover)
+        });
         div()
             .w_full()
             .flex()
@@ -416,13 +430,17 @@ impl MainView {
             .gap(px(layout.section_gap()))
             .child(header)
             .when(has_listening, |page| page.child(listening))
-            .children(discover)
+            .children(pins)
+            .children(sections)
             .when(show_intro, |page| {
                 page.child(self.home_library_intro(layout, cx))
             })
-            .children(sections)
-            .children(pins)
-            .children(content)
+            .when(discovery.is_some() || content.is_some(), |page| {
+                page.child(div().flex().flex_col().min_w_0()
+                    .gap(px(crate::ui::fluid_glass::tokens::space::SM))
+                    .children(discovery)
+                    .children(content))
+            })
             .into_any_element()
     }
 

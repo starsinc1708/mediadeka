@@ -58,7 +58,7 @@ impl MainView {
         let continuation = (additional.peek().is_some()).then(|| {
             let stacked = layout.continuation_rail() && spotlight.is_some();
             let title = if stacked {
-                crate::tr!("home.other-feeds")
+                crate::tr!("home.resume-more")
             } else {
                 crate::tr!("home.resume")
             };
@@ -633,13 +633,13 @@ pub(super) fn tile_base(
     let (title_label, detail_label) = content.labels();
     button(id, label, 38)
         .w(px(layout.quick_width))
-        .h(px(55.))
+        .h(px(if layout.short { 45. } else { 55. }))
         .flex_none()
         .min_w_0()
         .gap(px(8.))
         .px(px(7.))
         .rounded(px(8.))
-        .child(fluid_cover(content.artwork, content.fallback, 36., 5.))
+        .child(fluid_cover(content.artwork, content.fallback, if layout.short { 32. } else { 36. }, 5.))
         .child(
             div()
                 .flex_1()
