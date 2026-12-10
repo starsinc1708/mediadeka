@@ -1,6 +1,9 @@
 //! Layout and actions shared by Fluid Glass musical detail pages.
 
-use gpui::{Div, FontWeight, Hsla, Role, SharedString, Stateful, div, prelude::*, px, rgb};
+use gpui::{
+    Div, FontWeight, Hsla, Role, SharedString, Stateful, div, linear_color_stop,
+    linear_gradient, prelude::*, px, rgb,
+};
 use guise::IconName;
 
 use crate::{
@@ -255,6 +258,89 @@ pub(in crate::ui) fn catalogue(rows: Vec<(&'static str, String)>, ink: Ink) -> D
                         .child(value),
                 )
         }))
+}
+
+pub(in crate::ui) fn catalog_artwork_frame(
+    content: Div,
+    edge: f32,
+    radius: f32,
+    strength: f32,
+    high_contrast: bool,
+) -> Div {
+    let light = strength.clamp(0., 1.);
+    let accent = Hsla::from(rgb(tokens::ACCENT));
+    let spread = (edge * 0.035).clamp(2., space::SM);
+    let rim = if high_contrast {
+        rgb(contrast::RULE).into()
+    } else {
+        Hsla::from(rgb(tokens::PRIMARY)).alpha(0.06 + 0.07 * light)
+    };
+    div()
+        .relative()
+        .size(px(edge))
+        .flex_none()
+        .when(!high_contrast, |frame| {
+            frame.child(
+                div()
+                    .absolute()
+                    .top(px(-spread))
+                    .left(px(-spread))
+                    .right(px(-spread))
+                    .bottom(px(-spread))
+                    .rounded(px(radius + spread))
+                    .bg(linear_gradient(
+                        160.,
+                        linear_color_stop(accent.alpha(0.11 * light), 0.),
+                        linear_color_stop(accent.alpha(0.03 * light), 0.60),
+                        linear_color_stop(accent.alpha(0.), 1.),
+                    )),
+            )
+        })
+        .child(content)
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .rounded(px(radius))
+                .border_1()
+                .border_color(rim),
+        )
+}
+
+pub(in crate::ui) fn catalog_metadata_row() -> Div {
+    div()
+        .flex()
+        .items_center()
+        .min_w_0()
+        .gap(px(space::SM))
+}
+
+pub(in crate::ui) fn catalog_fact(
+    id: &'static str,
+    caption: String,
+    ink: Ink,
+    compact: bool,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .accessibility_id(id)
+        .role(Role::Label)
+        .aria_label(caption.clone())
+        .min_w_0()
+        .text_size(px(if compact { text::CAPTION } else { text::METADATA }))
+        .line_height(px(if compact { 16. } else { 18. }))
+        .text_color(ink.secondary)
+        .truncate()
+        .tooltip(guise::tooltip(caption.clone()))
+        .child(caption)
+}
+
+pub(in crate::ui) fn catalog_duration_label(seconds: u64) -> String {
+    if seconds >= 3600 {
+        duration_label(seconds)
+    } else {
+        crate::trf!("units.minutes-seconds", minutes = seconds / 60, seconds = seconds % 60)
+    }
 }
 
 pub(in crate::ui) fn source_mark(id: &'static str, provider: ProviderId) -> Stateful<Div> {

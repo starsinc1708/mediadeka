@@ -116,11 +116,7 @@ impl MainView {
                     .into_any_element()
             });
         let release_facts = (kind == ObjectKind::Album).then(|| ReleaseFacts::from_detail(detail));
-        let subtitle = div()
-            .flex()
-            .items_center()
-            .min_w_0()
-            .gap(px(6.))
+        let subtitle = detail_style::catalog_metadata_row()
             .children(release_facts.as_ref().map(|facts| facts.source()))
             .child(audience.unwrap_or_else(|| {
                 let label = div().flex_none().child(kind_label);
@@ -231,6 +227,9 @@ impl MainView {
                 .aria_label(crate::tr!("catalog.cover-art"))
                 .into_any_element()
         };
+        let artwork = detail_style::catalog_artwork_frame(
+            div().size_full().child(artwork), edge, radius, hero.hero_light(), high_contrast,
+        );
         let artwork = shared_artwork(artwork, HERO_ARTWORK_SPAN, self.music_hero_motion());
         let controls = self.glass_controls(cx);
         let compact = width - 2. * margin < 700. || hero.play_size() < 50.;

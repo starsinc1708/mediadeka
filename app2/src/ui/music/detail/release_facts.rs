@@ -1,9 +1,6 @@
-use gpui::{Div, Role, Stateful, div, prelude::*, px};
+use gpui::{Div, Stateful, div, prelude::*};
 
-use crate::{
-    providers::ProviderId,
-    ui::fluid_glass::tokens::text,
-};
+use crate::providers::ProviderId;
 
 use super::{Detail, detail_style};
 
@@ -53,23 +50,14 @@ impl ReleaseFacts {
     pub(super) fn metadata(&self, ink: detail_style::Ink, compact: bool) -> Option<Div> {
         let caption = self.year.map(|year| year.to_string()).into_iter()
             .chain(self.count.map(crate::ui::labels::track_count))
-            .chain(self.seconds.map(|seconds| super::time_label(seconds as f64)))
+            .chain(self.seconds.map(detail_style::catalog_duration_label))
             .collect::<Vec<_>>()
             .join(" · ");
         if caption.is_empty() {
             return None;
         }
-        Some(div().min_w_0().child(
-            div()
-                .id("music-release-facts")
-                .accessibility_id("music-release-facts")
-                .role(Role::Label)
-                .aria_label(caption.clone())
-                .text_size(px(if compact { text::CAPTION } else { text::BODY }))
-                .text_color(ink.secondary)
-                .truncate()
-                .tooltip(guise::tooltip(caption.clone()))
-                .child(caption),
-        ))
+        Some(div().min_w_0().child(detail_style::catalog_fact(
+            "music-release-facts", caption, ink, compact,
+        )))
     }
 }

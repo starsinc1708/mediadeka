@@ -161,22 +161,8 @@ impl MainView {
                     || track_count(count),
                     |loaded| crate::trf!("playlist.tracks-loaded", loaded),
                 ));
-                if let Some(seconds) = duration.filter(|_| count > 0) {
-                    meta.push(if stage {
-                        detail_style::duration_label(seconds)
-                    } else if seconds >= 3600 {
-                        crate::trf!(
-                            "units.hours-minutes",
-                            hours = seconds / 3600,
-                            minutes = seconds / 60 % 60
-                        )
-                    } else {
-                        crate::trf!(
-                            "units.minutes-seconds",
-                            minutes = seconds / 60,
-                            seconds = seconds % 60
-                        )
-                    });
+                if let Some(seconds) = duration.filter(|seconds| count > 0 && *seconds > 0) {
+                    meta.push(detail_style::catalog_duration_label(seconds));
                 }
                 meta.join(if stage { " · " } else { "  ·  " })
             });
@@ -297,7 +283,10 @@ impl MainView {
                     .relative()
                     .size(px(edge))
                     .flex_none()
-                    .child(art),
+                    .child(detail_style::catalog_artwork_frame(
+                        div().size_full().child(art),
+                        edge, radius, hero.hero_light(), high_contrast,
+                    )),
                 HERO_ARTWORK_SPAN,
                 motion,
             );
@@ -346,16 +335,18 @@ impl MainView {
                     byline.map_or_else(|| kind.to_owned(), |owner| format!("{owner} · {kind}"));
                 div().child(label).into_any_element()
             };
-            let subtitle = div()
-                .flex()
-                .items_center()
-                .min_w_0()
-                .gap(px(8.))
+            let subtitle = detail_style::catalog_metadata_row()
                 .children(provider.map(playlist_source_mark))
                 .child(div().flex_1().min_w_0().truncate().child(subtitle));
-            let facts = div().children(if layout.compact { None } else { meta.clone() });
+            let facts = div().children(if layout.compact {
+                None
+            } else {
+                meta.clone().map(|facts| detail_style::catalog_fact(
+                    "playlist-hero-metadata", facts, ink, false,
+                ))
+            });
             let subtitle = subtitle.children(meta.filter(|_| layout.compact).map(|facts| {
-                div().min_w_0().truncate().child(facts)
+                detail_style::catalog_fact("playlist-hero-metadata", facts, ink, true)
             }));
             let surface = ScrollSurface::VirtualList(self.playlist.list.clone());
             return hero
@@ -399,7 +390,12 @@ impl MainView {
                     .relative()
                     .flex_none()
                     .child(if let Some(metrics) = layout.fluid_hero {
-                        playlist_hero_cover(art, metrics.cover, (metrics.cover * 0.035).clamp(8., 16.))
+                        let edge = metrics.cover;
+                        let radius = (edge * 0.035).clamp(6., 12.);
+                        detail_style::catalog_artwork_frame(
+                            playlist_hero_cover(art, edge, radius),
+                            edge, radius, 0.72, high_contrast,
+                        )
                     } else {
                         sleeve(art, title_text, layout.cover)
                     }),

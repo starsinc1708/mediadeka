@@ -17,7 +17,6 @@ pub(super) struct Hero {
     artist: bool,
     size: HeroSize,
     stage: bool,
-
 }
 
 pub(super) struct HeroArtwork<'a> {
@@ -106,6 +105,7 @@ impl Hero {
             scale,
         } = art;
         let body = reveal(body, motion);
+        let radius = (size.cover * 0.035).clamp(6., 12.);
         let row = div()
             .relative()
             .w_full()
@@ -134,7 +134,10 @@ impl Hero {
                     .items_center()
                     .justify_center()
                     .layer_scale(scale)
-                    .child(portrait),
+                    .child(detail_style::catalog_artwork_frame(
+                        div().size_full().flex().items_center().justify_center().child(portrait),
+                        edge, radius, 0.72, high_contrast,
+                    )),
                 HERO_ARTWORK_SPAN,
                 motion.filter(|_| image.is_some() || banner.is_some()),
             );
@@ -156,7 +159,9 @@ impl Hero {
             .aria_label(crate::tr!("catalog.cover-art"))
             .layer_scale(scale);
         let artwork = shared_artwork(
-            artwork,
+            detail_style::catalog_artwork_frame(
+                div().size_full().child(artwork), size.cover, radius, 0.72, high_contrast,
+            ),
             HERO_ARTWORK_SPAN,
             motion.filter(|_| image.is_some()),
         );
