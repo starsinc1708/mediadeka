@@ -220,6 +220,7 @@ struct VideoWindow {
     tint: Option<u32>,
     ambilight: bool,
     subtitle_picker: Option<Task<()>>,
+    accepts_external_subtitles: bool,
     details_scroll: ScrollHandle,
     window_title: String,
 }
@@ -293,6 +294,7 @@ impl VideoWindow {
                 feed.send(frame);
             }
         };
+        let accepts_external_subtitles = matches!(&source, VideoSource::File(_));
         let backend = match source {
             VideoSource::File(path) => Session::open(path, settings, publish),
             VideoSource::TorrServer(stream) => Session::open_torrserver(stream, settings, publish),
@@ -370,6 +372,7 @@ impl VideoWindow {
             tint: None,
             ambilight: false,
             subtitle_picker: None,
+            accepts_external_subtitles,
             details_scroll: ScrollHandle::default(),
             window_title: title,
         }
@@ -522,7 +525,7 @@ impl VideoWindow {
     }
 
     fn add_subtitle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.subtitle_picker.is_some() {
+        if !self.accepts_external_subtitles || self.subtitle_picker.is_some() {
             return;
         }
         let paths = cx.prompt_for_paths(PathPromptOptions {
@@ -655,13 +658,23 @@ impl Render for VideoWindow {
                     ));
                 }
             }
-            row = row.child(self.detail_button(
-                ("video-subtitle", usize::MAX - 1),
-                tr!("video.add-subtitle").to_owned(),
-                false,
-                60,
-                cx.listener(|view, _, window, cx| view.add_subtitle(window, cx)),
-            ));
+            if self.accepts_external_subtitles {
+                row = row.child(self.detail_button(
+                    ("video-subtitle", usize::MAX - 1),
+                    tr!("video.add-subtitle").to_owned(),
+                    false,
+                    60,
+                    cx.listener(|view, _, window, cx| view.add_subtitle(window, cx)),
+                ));
+            } else {
+                row = row.child(
+                    div()
+                        .id("video-subtitle-source-limit")
+                        .text_size(px(text::CAPTION))
+                        .text_color(secondary())
+                        .child(tr!("video.subtitle-stream-unsupported")),
+                );
+            }
             details = details.child(row);
         }
         if ready && !self.status.chapters.is_empty() {
