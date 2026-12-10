@@ -10,8 +10,7 @@ use std::{
 use crate::acquisition::{accept, install_catalog, load_catalog, preview};
 
 use super::{
-    super::{FIRST, SECOND, catalog, wait_idle},
-    JobState, SeedMode, digest, playable, seed_libtorrent,
+    super::catalog, FIRST, JobState, SECOND, SeedMode, digest, playable, seed_libtorrent, wait_idle,
 };
 
 const INSTALLED_APP: &str = "/usr/bin/mediadeka";

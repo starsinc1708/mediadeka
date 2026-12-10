@@ -23,7 +23,7 @@ chmod 0700 "$work/runtime"
 cd "$repository/app2"
 export MEDIADEKA_BUNDLED_TORRENT_WORKER_SHA256
 MEDIADEKA_BUNDLED_TORRENT_WORKER_SHA256="$(sha256sum /usr/lib/mediadeka/mediadeka-torrent-worker | cut -d ' ' -f1)"
-cargo test --locked --release --features bundled-torrent-worker --lib --no-run --message-format=json \
+cargo test --locked --release --features capture,bundled-torrent-worker --lib --no-run --message-format=json \
     > "$work/cargo.jsonl"
 test_binary="$(python3 - "$work/cargo.jsonl" <<'PY'
 import json
