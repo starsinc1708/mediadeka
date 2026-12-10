@@ -23,9 +23,19 @@ use super::presentation::{self, Tone};
 
 enum Usage {
     Unmeasured,
-    Loading { _task: Task<()> },
+    Loading { previous: Option<u64>, _task: Task<()> },
     Measured(u64),
-    Failed,
+    Failed { previous: Option<u64> },
+}
+
+impl Usage {
+    fn last_measurement(&self) -> Option<u64> {
+        match self {
+            Self::Unmeasured => None,
+            Self::Measured(bytes) => Some(*bytes),
+            Self::Loading { previous, .. } | Self::Failed { previous } => *previous,
+        }
+    }
 }
 
 impl Global for Usage {}
@@ -36,6 +46,7 @@ pub(in crate::ui) fn load_usage(cx: &mut App) {
     {
         return;
     }
+    let previous = cx.try_global::<Usage>().and_then(Usage::last_measurement);
     let task = cx.spawn(async move |cx| {
         let bytes = disk()
             .spawn_with(Priority::Background, || {
@@ -45,11 +56,11 @@ pub(in crate::ui) fn load_usage(cx: &mut App) {
             })
             .await;
         cx.update(|cx| {
-            cx.set_global(bytes.map_or(Usage::Failed, Usage::Measured));
+            cx.set_global(bytes.map_or(Usage::Failed { previous }, Usage::Measured));
             cx.refresh_windows();
         });
     });
-    cx.set_global(Usage::Loading { _task: task });
+    cx.set_global(Usage::Loading { previous, _task: task });
     cx.refresh_windows();
 }
 
@@ -92,22 +103,26 @@ pub(super) fn section(interactive: bool, glass: Material, cx: &Context<MainView>
 }
 
 fn usage_row(interactive: bool, glass: Material, cx: &Context<MainView>) -> Option<Div> {
-    let row = match cx.try_global::<Usage>()? {
-        Usage::Unmeasured => return None,
-        Usage::Loading { .. } => presentation::actions().child(presentation::state(
+    let usage = cx.try_global::<Usage>()?;
+    if matches!(usage, Usage::Unmeasured) {
+        return None;
+    }
+    let row = presentation::actions().when_some(usage.last_measurement(), |row, bytes| {
+        let size = crate::trf!(
+            "units.bytes",
+            value = crate::localization::active().integer(bytes)
+        );
+        row.child(presentation::note(crate::trf!("settings.artwork.usage", size), cx))
+    });
+    Some(match usage {
+        Usage::Unmeasured | Usage::Measured(_) => row,
+        Usage::Loading { .. } => row.child(presentation::state(
             "settings-artwork-usage",
             crate::tr!("settings.artwork.usage-reading"),
             Tone::Neutral,
             cx,
         )),
-        Usage::Measured(bytes) => {
-            let size = crate::trf!(
-                "units.bytes",
-                value = crate::localization::active().integer(*bytes)
-            );
-            presentation::note(crate::trf!("settings.artwork.usage", size), cx)
-        }
-        Usage::Failed => presentation::actions()
+        Usage::Failed { .. } => row
             .child(presentation::state(
                 "settings-artwork-usage",
                 crate::tr!("settings.artwork.usage-failed"),
@@ -128,8 +143,7 @@ fn usage_row(interactive: bool, glass: Material, cx: &Context<MainView>) -> Opti
                     .disabled(!interactive)
                     .on_click(|_, _, cx| load_usage(cx)),
             ),
-    };
-    Some(row)
+    })
 }
 
 fn request_clear(cx: &mut Context<MainView>) {
