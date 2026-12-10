@@ -188,3 +188,6 @@ fn reordered_authors_converge_without_accepting_reused_sequencing_or_receipts() 
 
 #[path = "sync_protocol_proof/handoff.rs"]
 mod handoff;
+
+#[path = "sync_protocol_proof/admission.rs"]
+mod admission;
