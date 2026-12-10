@@ -70,7 +70,8 @@ impl Store {
         tx.execute(
             "INSERT INTO video_title(id, kind, name, year, overview, added_at_ms, updated_at_ms)
              VALUES(?1,?2,?3,?4,?5,?6,?6) ON CONFLICT(id) DO UPDATE SET
-             name=excluded.name, year=excluded.year, overview=excluded.overview, updated_at_ms=excluded.updated_at_ms",
+             name=excluded.name, year=COALESCE(excluded.year,video_title.year),
+             overview=COALESCE(excluded.overview,video_title.overview), updated_at_ms=excluded.updated_at_ms",
             params![title.as_str(), kind.as_str(), name, year, overview, now],
         )?;
         let (season_id, episode_id) = if info.kind == Kind::Episode {
@@ -90,7 +91,8 @@ impl Store {
             tx.execute(
                 "INSERT INTO video_episode(id,series_id,season_id,number,name,overview,runtime_ms)
                  VALUES(?1,?2,?3,?4,?5,?6,?7) ON CONFLICT(id) DO UPDATE SET
-                 name=excluded.name,overview=excluded.overview,runtime_ms=excluded.runtime_ms",
+                 name=excluded.name, overview=COALESCE(excluded.overview,video_episode.overview),
+                 runtime_ms=COALESCE(excluded.runtime_ms,video_episode.runtime_ms)",
                 params![
                     episode_id.as_str(),
                     title.as_str(),
