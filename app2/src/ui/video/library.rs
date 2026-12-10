@@ -33,6 +33,7 @@ use super::super::{
 const POSTER_WIDTH: f32 = 150.;
 const COMPACT_VIEWPORT: f32 = 340.;
 const COMPACT_MIN_WIDTH: f32 = 36.;
+const DETAIL_COMPACT_WINDOW_WIDTH: f32 = 900.;
 const CARD_ORDER: isize = 40;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -432,7 +433,7 @@ impl MainView {
             .flex_col()
             .font_family(tokens::FONT)
             .text_color(primary())
-            .child(self.video_library_header(cx))
+            .child(self.video_library_header(window, cx))
             .child(
                 div()
                     .id("video-library-scroll")
@@ -561,9 +562,10 @@ impl MainView {
             )
     }
 
-    fn video_library_header(&self, cx: &Context<Self>) -> Div {
+    fn video_library_header(&self, window: &Window, cx: &Context<Self>) -> Div {
         let library = &self.video_library;
         let detail = library.title.is_some();
+        let compact = detail && window.viewport_size().width <= px(DETAIL_COMPACT_WINDOW_WIDTH);
         let unreachable = library.sources.iter().any(|source| source.unreachable);
         let title = library.detail.as_ref().map_or_else(
             || tr!("video.library.title").to_owned(),
@@ -580,15 +582,16 @@ impl MainView {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(space::MD))
+                    .gap(px(if compact { space::SM } else { space::MD }))
                     .when(detail, |header| {
                         header.child(
-                            button("video-back", tr!("video.library.back"), 20)
-                                .h(px(tokens::size::SM))
-                                .px(px(space::SM))
-                                .rounded(px(radius::CONTROL))
-                                .text_size(px(text::BODY))
-                                .child(tr!("video.library.back"))
+                            video_header_action(
+                                "video-back",
+                                tr!("video.library.back"),
+                                20,
+                                IconName::ChevronLeft,
+                                compact,
+                            )
                                 .on_activate(cx.listener(|view, _, _, cx| {
                                     view.video_library.back(cx);
                                 })),
@@ -596,20 +599,26 @@ impl MainView {
                     })
                     .child(
                         div()
+                            .id("video-library-title")
                             .flex_1()
                             .min_w_0()
-                            .text_size(px(text::PAGE_TITLE))
+                            .text_size(px(if compact { text::PAGE_TITLE_COMPACT } else { text::PAGE_TITLE }))
                             .font_weight(FontWeight::SEMIBOLD)
                             .truncate()
+                            .when(detail, |heading| heading
+                                .role(Role::Heading)
+                                .aria_label(title.clone())
+                                .tooltip(guise::tooltip(title.clone())))
                             .child(title),
                     )
                     .child(
-                        button("video-add-folder", tr!("video.library.add-folder"), 21)
-                            .h(px(tokens::size::SM))
-                            .px(px(space::SM))
-                            .rounded(px(radius::CONTROL))
-                            .text_size(px(text::BODY))
-                            .child(tr!("video.library.add-folder"))
+                        video_header_action(
+                            "video-add-folder",
+                            tr!("video.library.add-folder"),
+                            21,
+                            IconName::FolderPlus,
+                            compact,
+                        )
                             .on_activate(cx.listener(|view, _, window, cx| {
                                 view.add_video_folder(window, cx);
                             })),
@@ -1489,6 +1498,28 @@ struct DetailTarget<'a> {
     locator: &'a str,
     source: &'static str,
     local: bool,
+}
+
+fn video_header_action(
+    id: &'static str,
+    label: &'static str,
+    order: isize,
+    icon: IconName,
+    compact: bool,
+) -> Stateful<Div> {
+    button(id, label, order)
+        .flex_none()
+        .h(px(tokens::size::SM))
+        .rounded(px(radius::CONTROL))
+        .text_size(px(text::BODY))
+        .when(compact, |action| {
+            action
+                .w(px(tokens::size::SM))
+                .justify_center()
+                .tooltip(guise::tooltip(label))
+                .child(Icon::new(icon).pixel_size(px(16.)))
+        })
+        .when(!compact, |action| action.px(px(space::SM)).child(label))
 }
 
 fn detail_target<'a>(locator: Option<&'a str>, provider: &str, profile: &str) -> Option<DetailTarget<'a>> {
