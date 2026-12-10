@@ -78,6 +78,7 @@ pub(crate) enum ImportProgress {
 pub(super) struct Staged {
     pub(super) count: usize,
     pub(super) preview: Vec<String>,
+    pub(super) incomplete: bool,
 }
 
 pub(super) fn check_cancelled(cancelled: &AtomicBool) -> Result<()> {
@@ -186,11 +187,11 @@ pub(super) fn stage_changes(
     dirs: &[PathBuf],
     files: &[PathBuf],
     cancelled: &AtomicBool,
-) -> Result<()> {
-    stage(connection, cancelled, &mut |_| {}, |scan| {
+) -> Result<bool> {
+    let staged = stage(connection, cancelled, &mut |_| {}, |scan| {
         for dir in dirs {
             check_cancelled(cancelled)?;
-            let _ = scan.read_folder(dir, true);
+            scan.read_folder(dir, true)?;
         }
         for file in files {
             check_cancelled(cancelled)?;
@@ -203,7 +204,7 @@ pub(super) fn stage_changes(
         }
         Ok(())
     })?;
-    Ok(())
+    Ok(!staged.incomplete)
 }
 
 pub(super) fn stage_folder(
@@ -211,11 +212,11 @@ pub(super) fn stage_folder(
     folder: &Path,
     cancelled: &AtomicBool,
     progress: &mut impl FnMut(ImportProgress),
-) -> Result<()> {
-    stage(connection, cancelled, progress, |scan| {
+) -> Result<bool> {
+    let staged = stage(connection, cancelled, progress, |scan| {
         scan.read_folder(folder, true)
     })?;
-    Ok(())
+    Ok(!staged.incomplete)
 }
 
 fn stage(
@@ -245,12 +246,14 @@ fn stage(
         processed: 0,
         reused: 0,
         unreadable: 0,
+        incomplete: false,
         preview: Vec::with_capacity(PREVIEW_TITLES),
     };
     read(&mut scan)?;
     scan.flush()?;
     Ok(Staged {
         count: scan.processed,
+        incomplete: scan.incomplete,
         preview: scan.preview,
     })
 }
@@ -265,6 +268,7 @@ struct Scan<'a> {
     processed: usize,
     reused: usize,
     unreadable: usize,
+    incomplete: bool,
     preview: Vec<String>,
 }
 
@@ -303,21 +307,35 @@ impl Scan<'_> {
                         tr!("playlist-backend.import.folder-unreadable"),
                     ));
                 }
-                Err(_) => continue,
+                Err(_) => {
+                    self.incomplete |= connected;
+                    continue;
+                }
             };
             for entry in entries {
                 check_cancelled(self.cancelled)?;
-                let Ok(entry) = entry else { continue };
+                let Ok(entry) = entry else {
+                    self.incomplete |= connected;
+                    continue;
+                };
                 let Ok(kind) = entry.file_type() else {
+                    self.incomplete |= connected;
                     continue;
                 };
                 let path = entry.path();
                 // Follow file and directory links; the canonical-path set
                 // above breaks directory cycles such as junctions.
-                let followed = kind
-                    .is_symlink()
-                    .then(|| fs::metadata(&path).ok())
-                    .flatten();
+                let followed = if kind.is_symlink() {
+                    match fs::metadata(&path) {
+                        Ok(metadata) => Some(metadata),
+                        Err(error) => {
+                            self.incomplete |= connected && error.kind() != io::ErrorKind::NotFound;
+                            continue;
+                        }
+                    }
+                } else {
+                    None
+                };
                 let is_dir = kind.is_dir() || followed.as_ref().is_some_and(fs::Metadata::is_dir);
                 let is_file =
                     kind.is_file() || followed.as_ref().is_some_and(fs::Metadata::is_file);

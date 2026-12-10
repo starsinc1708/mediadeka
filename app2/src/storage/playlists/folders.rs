@@ -104,7 +104,7 @@ impl Store {
         let Some(revision) = folder_revision(&connection, id, key)? else {
             return Ok(FolderScan::Unchanged);
         };
-        imports::stage_folder(&mut connection, root, cancelled, &mut |_| {})?;
+        let complete = imports::stage_folder(&mut connection, root, cancelled, &mut |_| {})?;
         // An unreadable or detached folder must never publish an empty or partial scan.
         fs::read_dir(root)?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -114,6 +114,10 @@ impl Store {
         };
         if current != revision {
             return Ok(FolderScan::Retry);
+        }
+        if !complete {
+            let changed = upsert_staged(&transaction, id)?;
+            return finish_changes(transaction, id, changed, cancelled);
         }
         // A network share can disappear while its mount point stays readable
         // and empty. Do not turn that transient state into a playlist wipe;
@@ -243,8 +247,9 @@ impl Store {
         }
 
         let staged = !directories.is_empty() || !files.is_empty();
+        let mut complete = true;
         if staged {
-            imports::stage_changes(&mut connection, &directories, &files, cancelled)?;
+            complete = imports::stage_changes(&mut connection, &directories, &files, cancelled)?;
             connection.execute(
                 "DELETE FROM temp.import_track
                  WHERE rowid NOT IN (
@@ -270,25 +275,36 @@ impl Store {
             changed_rows += delete_path(&transaction, id, path)?;
         }
         if staged {
-            for prefix in &prefixes {
-                changed_rows += prune_staged(&transaction, id, prefix)?;
+            if complete {
+                for prefix in &prefixes {
+                    changed_rows += prune_staged(&transaction, id, prefix)?;
+                }
             }
             changed_rows += upsert_staged(&transaction, id)?;
         }
-        if changed_rows > 0 {
-            transaction.execute(
-                "UPDATE local_playlist SET revision = revision + 1 WHERE id = ?1",
-                [id],
-            )?;
-        }
-        imports::check_cancelled(cancelled)?;
-        transaction.commit()?;
-        Ok(if changed_rows > 0 {
-            FolderScan::Changed
-        } else {
-            FolderScan::Unchanged
-        })
+        finish_changes(transaction, id, changed_rows, cancelled)
     }
+}
+
+fn finish_changes(
+    transaction: Transaction<'_>,
+    id: i64,
+    changed_rows: usize,
+    cancelled: &AtomicBool,
+) -> Result<FolderScan> {
+    if changed_rows > 0 {
+        transaction.execute(
+            "UPDATE local_playlist SET revision = revision + 1 WHERE id = ?1",
+            [id],
+        )?;
+    }
+    imports::check_cancelled(cancelled)?;
+    transaction.commit()?;
+    Ok(if changed_rows > 0 {
+        FolderScan::Changed
+    } else {
+        FolderScan::Unchanged
+    })
 }
 
 fn stored_path(path: &Path, existing: bool) -> Option<String> {
@@ -369,7 +385,10 @@ fn upsert_staged(transaction: &Transaction<'_>, id: i64) -> Result<usize> {
              album = staged.album, duration = staged.duration
          FROM temp.import_track AS staged
          WHERE local_playlist_track.playlist_id = ?1
-           AND staged.path COLLATE NOCASE = local_playlist_track.path COLLATE NOCASE",
+           AND staged.path COLLATE NOCASE = local_playlist_track.path COLLATE NOCASE
+           AND (local_playlist_track.title, local_playlist_track.artist,
+                local_playlist_track.album, local_playlist_track.duration)
+               IS NOT (staged.title, staged.artist, staged.album, staged.duration)",
         [id],
     )?;
     let base: i64 = transaction.query_row(

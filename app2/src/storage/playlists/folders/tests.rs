@@ -137,6 +137,64 @@ fn an_empty_mount_point_keeps_the_last_folder_scan() {
 
 #[cfg(unix)]
 #[test]
+fn partial_directory_walk_preserves_index_until_a_complete_scan() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("share");
+    let child = root.join("Album");
+    fs::create_dir_all(&child).unwrap();
+    let hidden = child.join("Hidden.wav");
+    fs::write(&hidden, b"RIFF").unwrap();
+    let store = Store::open(temp.path().join("profile")).unwrap();
+    let stop = AtomicBool::new(false);
+    let (id, _) = store.connect_local_folder(&root, &stop, |_| {}).unwrap();
+    let count = || {
+        store
+            .connect()
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM local_playlist_track WHERE playlist_id = ?1",
+                [id],
+                |row| row.get::<_, i64>(0),
+            )
+            .unwrap()
+    };
+    let original = fs::metadata(&child).unwrap().permissions();
+    fs::set_permissions(&child, fs::Permissions::from_mode(0)).unwrap();
+    if fs::read_dir(&child).is_ok() {
+        fs::set_permissions(&child, original).unwrap();
+        return;
+    }
+    fs::write(root.join("Visible.wav"), b"RIFF").unwrap();
+    let changed = store.rescan_local_folder(id, &root, &stop).unwrap();
+    let after_full = count();
+    let again = store.rescan_local_folder(id, &root, &stop).unwrap();
+    fs::write(root.join("Another.wav"), b"RIFF").unwrap();
+    let after_event = store
+        .apply_local_folder_changes(
+            id,
+            &root,
+            &HashMap::from([(root.clone(), FolderChange::Updated)]),
+            &stop,
+        )
+        .unwrap();
+    fs::set_permissions(&child, original).unwrap();
+    assert!(matches!(changed, FolderScan::Changed));
+    assert_eq!(after_full, 2);
+    assert!(matches!(again, FolderScan::Unchanged));
+    assert!(matches!(after_event, FolderScan::Changed));
+    assert_eq!(count(), 3);
+    fs::remove_file(hidden).unwrap();
+    assert!(matches!(
+        store.rescan_local_folder(id, &root, &stop).unwrap(),
+        FolderScan::Changed
+    ));
+    assert_eq!(count(), 2);
+}
+
+#[cfg(unix)]
+#[test]
 fn a_directory_symlink_cycle_is_scanned_once() {
     use std::os::unix::fs::symlink;
 
