@@ -252,6 +252,11 @@ impl MainView {
         }
 
         let gallery_open = self.gallery_open;
+        let gallery_action = if gallery_open {
+            crate::tr!("settings.hide-gallery")
+        } else {
+            crate::tr!("settings.shader-gallery")
+        };
         let mut gallery = div()
             .id("appearance-gallery")
             .accessibility_id("appearance-gallery")
@@ -493,7 +498,7 @@ impl MainView {
                             .paint_enabled(
                                 button(
                                     "appearance-gallery-toggle",
-                                    crate::tr!("settings.shader-gallery"),
+                                    gallery_action,
                                     896,
                                 )
                                 .role(Role::Button)
@@ -502,11 +507,7 @@ impl MainView {
                                 .rounded(px(9.))
                                 .text_size(px(12.5))
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .child(if gallery_open {
-                                    crate::tr!("settings.hide-gallery")
-                                } else {
-                                    crate::tr!("settings.shader-gallery")
-                                }),
+                                .child(gallery_action),
                                 Tone::Outlined,
                                 interactive,
                             )
