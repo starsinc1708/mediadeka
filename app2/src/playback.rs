@@ -45,7 +45,7 @@ pub(crate) use sound_preferences::{
     EqBand, EqPreset, EqualizerSettings, MAX_BANDS, Normalization, SoundPreferences,
 };
 use source_choice::SourceStart;
-pub(crate) use source_choice::{SourceKey, SourceOption, SourcePreference, SourcePriority};
+pub(crate) use source_choice::{SourceFallback, SourceKey, SourceOption, SourcePreference, SourcePriority};
 pub(crate) use transitions::{ReplayGain, TransitionPreferences};
 use transitions::{TransitionHandoff, TransitionPlan, same_local_album};
 pub(crate) use worker::available_sources;
@@ -177,6 +177,8 @@ pub(crate) struct SoundDetails {
     pub reason: Option<String>,
     #[serde(skip)]
     pub audio_profile: Option<String>,
+    #[serde(skip)]
+    pub source_fallback: Option<SourceFallback>,
 }
 
 /// The first frame of a generation that actually produced sound.
@@ -292,6 +294,7 @@ pub(crate) struct Playback {
     prefetched_near_end: bool,
     prefer_uncensored: bool,
     source_priority: SourcePriority,
+    source_profile: Option<String>,
     explicit_source: Option<(u64, SourceOption, bool)>,
     transition_preferences: TransitionPreferences,
     output_mode: OutputMode,
@@ -390,8 +393,16 @@ impl Playback {
         self.prefer_uncensored = prefer;
     }
 
-    pub(crate) fn set_source_priority(&mut self, priority: SourcePriority) {
+    pub(crate) fn set_source_priority(&mut self, priority: SourcePriority, profile: Option<&str>) {
+        if self.source_priority == priority && self.source_profile.as_deref() == profile {
+            return;
+        }
         self.source_priority = priority;
+        self.source_profile = profile.map(str::to_owned);
+        if self.worker.is_some() && self.shared_room.is_none() {
+            let plan = self.transition_plan();
+            self.send(Command::TransitionPlan(plan.map(Box::new)));
+        }
     }
 
     pub(crate) fn bit_perfect(&self) -> bool {
@@ -1339,6 +1350,9 @@ impl Playback {
     fn profile_source_preference(&self) -> SourcePreference {
         match self.source_priority {
             SourcePriority::Automatic => SourcePreference::Automatic,
+            SourcePriority::PreferProvider(provider) => {
+                SourcePreference::ProfilePriority(provider, self.source_profile.clone())
+            }
             priority => SourcePreference::Priority(priority),
         }
     }
@@ -1436,6 +1450,7 @@ impl Playback {
             id,
             entry: next.clone(),
             same_local_album: same_local_album(current, next),
+            source_preference: self.profile_source_preference(),
         })
     }
 

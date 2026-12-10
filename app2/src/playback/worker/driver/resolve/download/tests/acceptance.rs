@@ -132,6 +132,7 @@ fn windows_stage5_two_originals_start_then_improve_and_replay_offline() {
                 notes: vec!["Изолированный стенд, прямой поток недоступен".into()],
                 setup_failure: false,
                 explicit_account: None,
+                fallback: None,
             }
             .run(&sender, original);
         });

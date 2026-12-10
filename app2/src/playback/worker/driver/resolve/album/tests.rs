@@ -108,6 +108,7 @@ fn stream(source: SoundSource, quality: Option<AudioQuality>) -> Resolved {
         metadata_account: None,
         statistics_eligible: true,
         quality,
+        fallback: None,
     }
 }
 

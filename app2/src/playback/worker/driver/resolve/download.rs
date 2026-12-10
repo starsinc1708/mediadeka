@@ -21,6 +21,8 @@ use crate::{
     storage::{Account, AudioStaging, Store, StoreError},
 };
 
+use crate::playback::SourceFallback;
+
 use super::{Candidate, Failure, Input, Message, Resolved, bound_credentials, metadata_account};
 
 const IMPROVEMENT_WINDOW: Duration = Duration::from_secs(12);
@@ -35,6 +37,7 @@ pub(super) struct Plan {
     pub notes: Vec<String>,
     pub setup_failure: bool,
     pub explicit_account: Option<Account>,
+    pub fallback: Option<SourceFallback>,
 }
 
 pub(super) struct Downloader(Sender<Plan>);
@@ -55,9 +58,29 @@ pub(super) fn original_for_connection(
         .account(provider, profile)
         .map_err(|error| error.to_string())?
         .ok_or("Профиль отключён.")?;
-    let credentials = bound_credentials(store, &account)?;
+    original_for_binding(store, &account, provider, profile, id, cancelled)
+}
+
+pub(super) fn original_for_binding(
+    store: &Store,
+    account: &Account,
+    provider: ProviderId,
+    profile: &str,
+    id: &str,
+    cancelled: &AtomicBool,
+) -> Result<Original, String> {
+    if cancelled.load(Ordering::Acquire) {
+        return Err("Действие отменено.".into());
+    }
+    if account.provider != provider || account.profile.id != profile {
+        return Err(crate::tr!("playback.source-binding-changed").into());
+    }
+    let credentials = bound_credentials(store, account)?;
     let original = downloads::original(&credentials, profile, id, cancelled)?;
-    Ok((original, Some(account)))
+    if !store.account_binding_is_current(account).map_err(|error| error.to_string())? {
+        return Err(crate::tr!("playback.source-binding-changed").into());
+    }
+    Ok((original, Some(account.clone())))
 }
 
 impl Downloader {
@@ -115,6 +138,7 @@ impl Verified {
             metadata_account,
             statistics_eligible: self.account.is_some(),
             quality: Some(self.quality.clone()),
+            fallback: None,
         })
     }
 
@@ -202,12 +226,7 @@ impl Plan {
                     let Some(account) = self.explicit_account.as_ref() else {
                         return original(store, provider, profile, id, cancelled);
                     };
-                    if account.provider != provider || account.profile.id.as_str() != profile {
-                        return Err(crate::tr!("playback.source-binding-changed").into());
-                    }
-                    let credentials = bound_credentials(store, account)?;
-                    let candidate = downloads::original(&credentials, profile, id, cancelled)?;
-                    Ok((candidate, Some(account.clone())))
+                    original_for_binding(store, account, provider, profile, id, cancelled)
                 })
             },
             |provider, file| {
@@ -222,6 +241,7 @@ impl Plan {
                 if !notes.is_empty() {
                     selection.reason.push_str(&format!(" · {notes}"));
                 }
+                selection.fallback = self.fallback;
                 sender
                     .send(Message::Resolved {
                         generation: self.generation,

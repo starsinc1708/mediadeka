@@ -53,6 +53,7 @@ impl Driver {
         self.dlna.local_entry = (source.source == SoundSource::LocalFile).then(|| entry.clone());
         self.frame.soloist_setup_required = false;
         self.frame.sound.reason = Some(source.reason);
+        self.frame.sound.source_fallback = source.fallback;
         self.opening = Some(started_at);
         self.pending = Some(Pending {
             entry,
@@ -272,6 +273,7 @@ impl Driver {
         }
         binding?;
         self.frame.sound.reason = Some(input.reason);
+        self.frame.sound.source_fallback = input.fallback;
         self.opening = Some(started_at);
         let position = self.frame.position;
         let paused = self

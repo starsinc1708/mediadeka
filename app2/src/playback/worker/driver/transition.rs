@@ -194,7 +194,7 @@ impl Driver {
             return;
         }
         let source = resolve::local_file(&plan.entry).ok().flatten().or_else(|| {
-            crossfade
+            (crossfade && plan.source_preference.allows_prepared_cache())
                 .then(|| self.prefetch.as_ref()?.ready_matching(&plan.entry))
                 .flatten()
         });

@@ -285,6 +285,9 @@ impl MainView {
         checks: Vec<ConnectionCheck>,
         cx: &mut Context<Self>,
     ) {
+        if !checks.is_empty() {
+            self.refresh_sound_source_accounts(cx);
+        }
         for check in checks {
             if check
                 .problem

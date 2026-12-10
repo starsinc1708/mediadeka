@@ -506,7 +506,7 @@ impl PlayerBar {
         self.playback
             .set_prefer_uncensored(preferences.prefer_uncensored);
         self.playback
-            .set_source_priority(preferences.source_priority);
+            .set_source_priority(preferences.source_priority, preferences.source_profile.as_deref());
         self.start_polling(cx);
     }
 

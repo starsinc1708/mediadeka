@@ -23,7 +23,7 @@ use librespot_core::SpotifyUri;
 use crate::{
     music::sound::{self, AlternateStream},
     playback::{
-        AudioQuality, ExternalPlayback, PlaybackMode, QueueEntry, SoundSource, SourceKey,
+        AudioQuality, ExternalPlayback, PlaybackMode, QueueEntry, SoundSource, SourceFallback, SourceKey,
         SourceOption, SourcePreference, SourcePriority, is_opensubsonic_track,
         soloist::{Preparation, SoloistAudio},
     },
@@ -89,6 +89,7 @@ pub(in crate::playback::worker) struct Resolved {
     pub(super) metadata_account: Option<Account>,
     pub(super) statistics_eligible: bool,
     pub(super) quality: Option<AudioQuality>,
+    pub(super) fallback: Option<SourceFallback>,
 }
 
 impl Resolved {
@@ -220,6 +221,7 @@ fn local_selection(
         metadata_account: metadata_account(entry, store),
         statistics_eligible: true,
         quality: None,
+        fallback: None,
     })
 }
 
@@ -381,6 +383,7 @@ fn resolve(
                 notes: decision.notes,
                 setup_failure: decision.setup_failure,
                 explicit_account: decision.explicit_account.cloned(),
+                fallback: None,
             })));
         }
         decision.note(crate::tr!("playback.selected-source-unavailable").into());
@@ -395,7 +398,31 @@ fn resolve(
     }
     decision.check_cancelled()?;
     let store = open_store();
+    let preferred_account = match &request.preference {
+        SourcePreference::ProfilePriority(provider, profile) => {
+            let account = if SourcePriority::supports_provider(*provider) {
+                store.as_ref().ok().zip(profile.as_deref())
+                    .and_then(|(store, profile)| active_account(store, *provider, profile))
+            } else {
+                None
+            };
+            if account.is_some() {
+                decision.priority = SourcePriority::PreferProvider(*provider);
+            } else {
+                decision.preferred_profile_unavailable(*provider);
+            }
+            account
+        }
+        _ => None,
+    };
+    decision.preferred_account = preferred_account.as_ref();
     if is_opensubsonic_track(&request.entry.playlist, &request.entry.track) {
+        if let Some(preferred) = decision.preferred_account.take()
+            && !matches!(request.entry.playlist.connected_source(),
+                Some((provider, Some(profile))) if provider == preferred.provider && profile == preferred.profile.id)
+        {
+            decision.preferred_profile_unavailable(preferred.provider);
+        }
         let store = store.map_err(|error| crate::trf!("playback.source-profile-error", error))?;
         if let Some(stream) = decision.streams(&store, &request.entry, None)? {
             return Ok(Route::Ready(Box::new(decision.accept(stream))));
@@ -428,15 +455,22 @@ fn resolve(
         decision.priority,
         SourcePriority::PreferQuality | SourcePriority::PreferProvider(_)
     ) && let Ok(store) = &store
-        && let Some(route) = album::compare_sources(
+    {
+        let route = album::compare_sources(
             store,
             &request.entry,
             &mut decision,
             prefetched.as_ref(),
             &mut notify_download,
-        )?
-    {
-        return Ok(route);
+        )?;
+        if let Some(route) = route {
+            return Ok(route);
+        }
+        if let Some(account) = decision.preferred_account.take() {
+            decision.preferred_profile_unavailable(account.provider);
+            decision.priority = SourcePriority::Automatic;
+            decision.tried.clear();
+        }
     }
     if let Ok(store) = &store
         && let Some(file) = decision.matching_selection(store, &request.entry)
@@ -566,6 +600,7 @@ fn provider_route(
                 notes: decision.notes,
                 setup_failure: decision.setup_failure,
                 explicit_account: None,
+                fallback: decision.fallback,
             })));
         }
         Ok(_) => {}
@@ -611,12 +646,13 @@ fn cached_selection(
         account,
         metadata_account: metadata_account(entry, Some(store)),
         quality: Some(cached.quality),
+        fallback: None,
     })
 }
 
 fn active_account(store: &Store, provider: ProviderId, profile: &str) -> Option<Account> {
     let account = store.account(provider, profile).ok().flatten()?;
-    (store.account_revoked(&account).ok() == Some(false)).then_some(account)
+    store.account_binding_is_current(&account).ok()?.then_some(account)
 }
 
 fn metadata_account(entry: &QueueEntry, store: Option<&Store>) -> Option<Account> {
@@ -650,6 +686,8 @@ struct Decision<'a> {
     preparation: Preparation,
     room_account: Option<&'a Account>,
     explicit_account: Option<&'a Account>,
+    preferred_account: Option<&'a Account>,
+    fallback: Option<SourceFallback>,
     priority: SourcePriority,
 }
 
@@ -670,6 +708,8 @@ impl<'a> Decision<'a> {
             preparation,
             room_account: None,
             explicit_account: None,
+            preferred_account: None,
+            fallback: None,
             priority: SourcePriority::Automatic,
         }
     }
@@ -689,6 +729,12 @@ impl<'a> Decision<'a> {
         if !self.notes.contains(&note) {
             self.notes.push(note);
         }
+    }
+
+    fn preferred_profile_unavailable(&mut self, provider: ProviderId) {
+        let fallback = SourceFallback::PreferredProfile(provider);
+        self.note(fallback.label());
+        self.fallback = Some(fallback);
     }
 
     fn matching_files(&mut self, store: &Store, entry: &QueueEntry) -> Vec<PathBuf> {
@@ -730,6 +776,7 @@ impl<'a> Decision<'a> {
         if !self.notes.is_empty() {
             selection.reason = format!("{} · {}", selection.reason, self.notes.join(" · "));
         }
+        selection.fallback = self.fallback;
         selection
     }
 
@@ -765,6 +812,7 @@ impl<'a> Decision<'a> {
                 metadata_account: metadata_account(entry, store),
                 statistics_eligible: true,
                 quality: None,
+                fallback: None,
             }),
             Err(error) => {
                 self.note(error);
@@ -1105,6 +1153,7 @@ impl<'a> Decision<'a> {
                 metadata_account,
                 statistics_eligible: true,
                 quality,
+                fallback: None,
             })),
             Err(_) if uncensored => Ok(None),
             Err(error) => {

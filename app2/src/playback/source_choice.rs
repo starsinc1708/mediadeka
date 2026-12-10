@@ -25,7 +25,29 @@ pub(crate) enum SourcePreference {
     #[default]
     Automatic,
     Priority(SourcePriority),
+    ProfilePriority(ProviderId, Option<String>),
     Only(SourceKey),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum SourceFallback {
+    PreferredProfile(ProviderId),
+}
+
+impl SourceFallback {
+    pub(crate) fn label(self) -> String {
+        match self {
+            Self::PreferredProfile(provider) => {
+                crate::trf!("playback.preferred-profile-unavailable", provider = provider.display_name())
+            }
+        }
+    }
+}
+
+impl SourcePreference {
+    pub(super) fn allows_prepared_cache(&self) -> bool {
+        matches!(self, Self::Automatic | Self::Priority(SourcePriority::PreferLocal))
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
@@ -37,6 +59,14 @@ pub(crate) enum SourcePriority {
     PreferQuality,
     PreferLocal,
     PreferProvider(ProviderId),
+}
+
+impl SourcePriority {
+    pub(crate) fn supports_provider(provider: ProviderId) -> bool {
+        matches!(provider,
+            ProviderId::Spotify | ProviderId::YandexMusic | ProviderId::SoundCloud
+                | ProviderId::Jellyfin | ProviderId::OpenSubsonic)
+    }
 }
 
 #[derive(Clone)]

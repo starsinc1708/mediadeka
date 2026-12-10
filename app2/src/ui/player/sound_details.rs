@@ -337,6 +337,9 @@ impl PlayerBar {
                 .map_or(output, |device| device.label.as_str());
             fields.push((crate::tr!("player.active-audio-output"), output.to_owned()));
         }
+        if source.is_some() && let Some(fallback) = details.source_fallback {
+            fields.push((crate::tr!("settings.audio-source-priority"), fallback.label()));
+        }
         if let Some(mode) = self.playback.playback_mode() {
             let label = match mode {
                 PlaybackMode::Internal => crate::tr!("player.playback-internal"),
