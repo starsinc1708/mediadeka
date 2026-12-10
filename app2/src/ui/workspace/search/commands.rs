@@ -161,14 +161,7 @@ impl MainView {
 
     pub(super) fn run_palette_command(&mut self, run: Run, window: &mut Window, cx: &mut Context<Self>) {
         match run {
-            Run::Entry(entry) => match &entry.action {
-                crate::music::library::EntryAction::Track(key, track) => {
-                    if let Some(target) = navigation::track_destination(key, track) {
-                        self.follow_playlist_link(target, window, cx);
-                    }
-                }
-                action => self.activate_library_entry(action, &entry.title, entry.artwork.as_deref(), window, cx),
-            },
+            Run::Entry(entry) => self.open_saved_search_entry(&entry, window, cx),
             Run::Recent(query) => self.choose_search_suggestion(&query, window, cx),
             Run::Queue => self.toggle_queue_panel_from_home(window, cx),
             Run::ClearUpcoming(revision) => {
