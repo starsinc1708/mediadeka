@@ -541,13 +541,20 @@ pub(super) fn evaluate(profile: &TasteProfile, candidate: &Candidate, key: &str)
     evaluation
 }
 
+#[derive(Clone, Copy, Default)]
+struct PairEvidence {
+    weight: f32,
+    freshest: f32,
+    listening_evidence: bool,
+}
+
 fn build_similar(
     events: &[&TasteEvent],
     now: i64,
     artists: &[ArtistAffinity],
 ) -> BTreeMap<String, Vec<SimilarArtist>> {
     let mut names = BTreeMap::<String, String>::new();
-    let mut links = BTreeMap::<(String, String), (f32, bool)>::new();
+    let mut links = BTreeMap::<(String, String), PairEvidence>::new();
     let sessions = events
         .iter()
         .copied()
@@ -571,8 +578,8 @@ fn build_similar(
         if left_credits.is_empty() || right_credits.is_empty() {
             continue;
         }
-        let weight = recency(left.at, now).min(recency(right.at, now))
-            / (left_credits.len() * right_credits.len()) as f32;
+        let freshness = recency(left.at, now).min(recency(right.at, now));
+        let weight = freshness / (left_credits.len() * right_credits.len()) as f32;
         let listened = left.kind == TasteEventKind::Play && right.kind == TasteEventKind::Play;
         for (left_key, left_name) in &left_credits {
             for (right_key, right_name) in &right_credits {
@@ -585,35 +592,36 @@ fn build_similar(
                 names
                     .entry(right_key.clone())
                     .or_insert_with(|| right_name.clone());
-                let pair = ordered_pair(left_key, right_key);
-                let (total, listening_evidence) = links.entry(pair).or_default();
-                *total += weight;
-                *listening_evidence |= listened;
+                let evidence = links.entry(ordered_pair(left_key, right_key)).or_default();
+                evidence.weight += weight;
+                evidence.freshest = evidence.freshest.max(freshness);
+                evidence.listening_evidence |= listened;
             }
         }
     }
 
-    let mut grouped = BTreeMap::<String, Vec<(String, f32, bool)>>::new();
-    for ((left, right), (weight, listened)) in links {
+    let mut grouped = BTreeMap::<String, Vec<(String, PairEvidence)>>::new();
+    for ((left, right), evidence) in links {
         grouped
             .entry(left.clone())
             .or_default()
-            .push((right.clone(), weight, listened));
-        grouped.entry(right).or_default().push((left, weight, listened));
+            .push((right.clone(), evidence));
+        grouped.entry(right).or_default().push((left, evidence));
     }
     let mut normalized = BTreeMap::<String, Vec<(String, f32, bool)>>::new();
     for (source, mut targets) in grouped {
         let max = targets
             .iter()
-            .map(|(_, weight, _)| *weight)
+            .map(|(_, evidence)| evidence.weight)
             .fold(0.0, f32::max)
             .max(f32::EPSILON);
         targets.sort_by(|left, right| left.0.cmp(&right.0));
-        for (target, weight, listened) in targets {
-            normalized
-                .entry(target)
-                .or_default()
-                .push((source.clone(), weight / max, listened));
+        for (target, evidence) in targets {
+            normalized.entry(target).or_default().push((
+                source.clone(),
+                (evidence.weight / max) * evidence.freshest,
+                evidence.listening_evidence,
+            ));
         }
     }
     let scores = artists
