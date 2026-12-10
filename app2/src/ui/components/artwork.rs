@@ -207,6 +207,7 @@ fn use_artwork_variant(
         edge,
         treatment,
     };
+    cache::expire_miss(&request, cx);
     let result = window.use_asset::<Artwork>(&request, cx);
     retain_variant(request, result, cx)
 }
@@ -230,6 +231,7 @@ pub(in crate::ui) fn prefetch(url: &str, edge: ArtworkPrefetch, scale: f32, cx: 
         edge: ArtworkEdge::new(pixels, scale),
         treatment: decode::Treatment::Original,
     };
+    cache::expire_miss(&request, cx);
     let result = cx.fetch_asset::<Artwork>(&request);
     retain_prefetched(request, result, cx);
 }
@@ -263,16 +265,12 @@ fn retain_variant_with(
     prefetch: bool,
     cx: &mut App,
 ) -> Option<Option<ArtworkImage>> {
+    let missed = matches!(&result, Some(None));
     let ready = result.as_ref().and_then(Option::as_ref).cloned();
     let (presented, bytes) = cache::present_result(&request, result, cx);
-    let evicted = {
-        let cache = cx.default_global::<ArtworkCache>();
-        if prefetch {
-            cache.touch_prefetched(request, bytes, ready)
-        } else {
-            cache.touch(request, bytes, ready)
-        }
-    };
+    let evicted = cx
+        .default_global::<ArtworkCache>()
+        .touch_result(request, bytes, ready, prefetch, missed);
     for variant in evicted {
         cache::discard_variant(variant, cx);
     }

@@ -175,6 +175,7 @@ fn install(
             } else {
                 released += variant.bytes;
                 variant.bytes = 0;
+                variant.failed_at = None;
                 Some((variant.request.clone(), variant.ready.take()))
             }
         })

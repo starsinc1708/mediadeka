@@ -219,6 +219,7 @@ pub(super) struct RecentVariant {
     request: ArtworkRequest,
     bytes: usize,
     ready: Option<ArtworkImage>,
+    failed_at: Option<Instant>,
     prefetch: bool,
 }
 
@@ -248,30 +249,33 @@ impl ArtworkCache {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn touch(
         &mut self,
         request: ArtworkRequest,
         bytes: usize,
         ready: Option<ArtworkImage>,
     ) -> Vec<RecentVariant> {
-        self.touch_with(request, bytes, ready, false)
+        self.touch_result(request, bytes, ready, false, false)
     }
 
+    #[cfg(test)]
     pub(super) fn touch_prefetched(
         &mut self,
         request: ArtworkRequest,
         bytes: usize,
         ready: Option<ArtworkImage>,
     ) -> Vec<RecentVariant> {
-        self.touch_with(request, bytes, ready, true)
+        self.touch_result(request, bytes, ready, true, false)
     }
 
-    fn touch_with(
+    pub(super) fn touch_result(
         &mut self,
         request: ArtworkRequest,
         bytes: usize,
         ready: Option<ArtworkImage>,
         prefetch: bool,
+        missed: bool,
     ) -> Vec<RecentVariant> {
         let previous = self
             .recent
@@ -286,6 +290,12 @@ impl ArtworkCache {
         {
             self.trim_originals();
         }
+        let failed_at = missed.then(|| {
+            previous
+                .as_ref()
+                .and_then(|entry| entry.failed_at)
+                .unwrap_or_else(Instant::now)
+        });
         if let Some(previous) = previous {
             self.decoded_bytes -= previous.bytes;
         }
@@ -293,6 +303,7 @@ impl ArtworkCache {
             request,
             bytes,
             ready,
+            failed_at,
             prefetch,
         });
         self.decoded_bytes += bytes;
@@ -522,6 +533,19 @@ pub(super) fn request_revalidation_for_capture(request: &ArtworkRequest, cx: &mu
         return false;
     };
     refresh::request_for_capture(&image, request, cx)
+}
+
+pub(super) fn expire_miss(request: &ArtworkRequest, cx: &mut App) {
+    if let Some(entry) = cx
+        .default_global::<ArtworkCache>()
+        .recent
+        .iter_mut()
+        .find(|entry| &entry.request == request)
+        && entry.failed_at.is_some_and(|at| at.elapsed() >= ORIGINAL_RETRY)
+    {
+        entry.failed_at = None;
+        cx.remove_asset::<Artwork>(request);
+    }
 }
 
 pub(super) fn present_result(
