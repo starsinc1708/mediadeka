@@ -64,12 +64,38 @@ const PERIODS: [(Period, &str, &str); 5] = [
 ];
 
 #[derive(Default)]
-enum Report {
+enum Report<T> {
     #[default]
     Loading,
-    Ready(ListeningStatsReport),
+    Ready(T),
     Failed,
-    Retained(ListeningStatsReport),
+    Retained(T),
+}
+
+impl<T> Report<T> {
+    fn receive(&mut self, result: Result<T, ()>) {
+        *self = match result {
+            Ok(report) => Self::Ready(report),
+            Err(()) => match std::mem::take(self) {
+                Self::Ready(report) | Self::Retained(report) => Self::Retained(report),
+                _ => Self::Failed,
+            },
+        };
+    }
+}
+
+struct DetailData {
+    today: NaiveDate,
+    report: Report<ListeningStatsDetail>,
+}
+
+impl DetailData {
+    fn align_to_report_date(&mut self, today: NaiveDate) {
+        if self.today != today {
+            self.today = today;
+            self.report = Report::Loading;
+        }
+    }
 }
 
 #[derive(Default)]
@@ -82,7 +108,7 @@ pub(super) struct StatisticsUi {
     source: SourceFilter,
     source_choices: Vec<SourceFilter>,
     source_picker: Option<Select>,
-    report: Report,
+    report: Report<ListeningStatsReport>,
     task: Option<Task<()>>,
     detail: Option<DetailView>,
     detail_task: Option<Task<()>>,
@@ -92,10 +118,9 @@ pub(super) struct StatisticsUi {
 struct DetailView {
     entity: ListeningStatsEntity,
     label: String,
-    today: NaiveDate,
+    data: DetailData,
     offset: gpui::Pixels,
     back_focus: FocusHandle,
-    result: Option<Result<ListeningStatsDetail, ()>>,
 }
 
 impl StatisticsUi {
@@ -116,10 +141,23 @@ impl StatisticsUi {
         self.generation
     }
 
-    pub(super) fn clear_detail(&mut self) {
+    fn cancel_detail_load(&mut self) {
         self.detail_generation = self.detail_generation.wrapping_add(1);
         self.detail_task.take();
+    }
+
+    pub(super) fn clear_detail(&mut self) {
+        self.cancel_detail_load();
         self.detail.take();
+    }
+
+    fn refresh_detail_for(&mut self, today: NaiveDate) -> bool {
+        let Some(detail) = &mut self.detail else {
+            return false;
+        };
+        detail.data.align_to_report_date(today);
+        self.cancel_detail_load();
+        true
     }
 
     pub(super) fn reset_source_picker(&mut self) {
@@ -197,7 +235,7 @@ impl MainView {
                     cx.notify();
                     return;
                 }
-                match result {
+                let refresh_detail = match result {
                     Ok(report) => {
                         if stats.source != SourceFilter::All
                             && !report.source_choices.contains(&stats.source)
@@ -211,19 +249,21 @@ impl MainView {
                             return;
                         }
                         stats.source_choices.clone_from(&report.source_choices);
-                        stats.report = Report::Ready(report);
+                        let today = report.today;
+                        stats.report.receive(Ok(report));
+                        stats.refresh_detail_for(today)
                     }
                     Err(error) => {
                         eprintln!("Не удалось прочитать статистику прослушивания: {error}");
-                        stats.report = match std::mem::take(&mut stats.report) {
-                            Report::Ready(report) | Report::Retained(report) => {
-                                Report::Retained(report)
-                            }
-                            _ => Report::Failed,
-                        };
+                        stats.report.receive(Err(()));
+                        false
                     }
+                };
+                if refresh_detail {
+                    view.load_listening_stats_detail(cx);
+                } else {
+                    cx.notify();
                 }
-                cx.notify();
             });
         }));
         cx.notify();
@@ -265,16 +305,21 @@ impl MainView {
         stats.detail = Some(DetailView {
             entity,
             label,
-            today: report.today,
+            data: DetailData {
+                today: report.today,
+                report: Report::Loading,
+            },
             offset,
             back_focus,
-            result: None,
         });
         reset_scroll(self);
         self.load_listening_stats_detail(cx);
     }
 
     fn load_listening_stats_detail(&mut self, cx: &mut Context<Self>) {
+        if self.music_page() != Page::History || !self.listening_stats_scope_matches() {
+            return;
+        }
         let scope = self.history.space_key();
         let stats = &mut self.history.statistics;
         let Some(detail) = stats.detail.as_mut() else {
@@ -283,8 +328,10 @@ impl MainView {
         if stats.detail_task.is_some() {
             return;
         }
-        detail.result = None;
-        let today = detail.today;
+        if matches!(detail.data.report, Report::Failed) {
+            detail.data.report = Report::Loading;
+        }
+        let today = detail.data.today;
         let entity = detail.entity.clone();
         let generation = stats.detail_generation;
         let period = stats.period;
@@ -313,8 +360,9 @@ impl MainView {
                     && stats.open
                     && stats.period == period
                     && let Some(detail) = &mut stats.detail
+                    && detail.data.today == today
                 {
-                    detail.result = Some(result.map_err(|_| ()));
+                    detail.data.report.receive(result.map_err(|_| ()));
                 }
                 cx.notify();
             });
@@ -729,61 +777,92 @@ impl MainView {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(detail.label.clone()),
             );
-        match &detail.result {
-            None => block.child(loading_state(
-                "history-stats-detail-loading",
-                tr!("history.stats.loading"),
-                cx,
-            )),
-            Some(Err(())) => block.child(
-                error_state(
-                    "history-stats-detail-error",
-                    tr!("history.stats.loading-error"),
-                    None,
+        let retry = || {
+            control("history-stats-detail-retry", tr!("history.stats.retry"))
+                .on_activate(cx.listener(|view, _, _, cx| view.load_listening_stats_detail(cx)))
+        };
+        let details = match &detail.data.report {
+            Report::Loading => {
+                return block.child(loading_state(
+                    "history-stats-detail-loading",
+                    tr!("history.stats.loading"),
                     cx,
+                ));
+            }
+            Report::Failed => {
+                return block.child(
+                    error_state(
+                        "history-stats-detail-error",
+                        tr!("history.stats.loading-error"),
+                        None,
+                        cx,
+                    )
+                    .child(retry()),
+                );
+            }
+            Report::Ready(details) | Report::Retained(details) => details,
+        };
+        let block = block.when(matches!(detail.data.report, Report::Retained(_)), |block| {
+            if self.history.statistics.detail_task.is_some() {
+                block.child(refresh_indicator(
+                    "history-stats-detail-refresh",
+                    tr!("history.stats.loading"),
+                    cx,
+                ))
+            } else {
+                block.child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(tokens::space::SM))
+                        .child(inline_notice(
+                            "history-stats-detail-refresh-error",
+                            tr!("history.stats.retained"),
+                            NoticeTone::Warning,
+                            cx,
+                        ))
+                        .child(retry()),
                 )
-                .child(
-                    control("history-stats-detail-retry", tr!("history.stats.retry")).on_activate(
-                        cx.listener(|view, _, _, cx| view.load_listening_stats_detail(cx)),
-                    ),
-                ),
-            ),
-            Some(Ok(details)) if details.days.is_empty() => block.child(
+            }
+        });
+        if details.days.is_empty() {
+            return block.child(
                 div()
                     .text_color(ink.secondary)
                     .child(tr!("history.stats.no-period-data")),
-            ),
-            Some(Ok(details)) => block
-                .child(
-                    div()
-                        .id("history-stats-detail-totals")
-                        .role(Role::Status)
-                        .child(stats_totals(details.listened_ms, details.plays)),
-                )
-                .child(
-                    div()
-                        .text_size(px(tokens::text::CAPTION))
-                        .text_color(ink.secondary)
-                        .child(tr!("history.stats.detail-days-note")),
-                )
-                .children(details.days.iter().map(|day| {
-                    let date = readable_date(&day.date.to_string());
-                    let value = stats_totals(day.listened_ms, day.plays);
-                    div()
-                        .id(format!("history-stats-detail-{}", day.date))
-                        .role(Role::Group)
-                        .aria_label(format!("{date}. {value}"))
-                        .flex()
-                        .flex_wrap()
-                        .justify_between()
-                        .gap(px(tokens::space::SM))
-                        .py(px(tokens::space::XS))
-                        .border_b_1()
-                        .border_color(ink.rule)
-                        .child(date)
-                        .child(div().text_color(ink.secondary).child(value))
-                })),
+            );
         }
+        block
+            .child(
+                div()
+                    .id("history-stats-detail-totals")
+                    .role(Role::Status)
+                    .child(stats_totals(details.listened_ms, details.plays)),
+            )
+            .child(
+                div()
+                    .text_size(px(tokens::text::CAPTION))
+                    .text_color(ink.secondary)
+                    .child(tr!("history.stats.detail-days-note")),
+            )
+            .children(details.days.iter().map(|day| {
+                let date = readable_date(&day.date.to_string());
+                let value = stats_totals(day.listened_ms, day.plays);
+                div()
+                    .id(format!("history-stats-detail-{}", day.date))
+                    .role(Role::Group)
+                    .aria_label(format!("{date}. {value}"))
+                    .flex()
+                    .flex_wrap()
+                    .justify_between()
+                    .gap(px(tokens::space::SM))
+                    .py(px(tokens::space::XS))
+                    .border_b_1()
+                    .border_color(ink.rule)
+                    .child(date)
+                    .child(div().text_color(ink.secondary).child(value))
+            }))
     }
 }
 
@@ -1322,6 +1401,33 @@ fn format_duration(ms: u64) -> String {
 mod tests {
     use super::*;
     use chrono::Days;
+
+    #[test]
+    fn detail_refresh_retains_same_day_results_but_never_the_previous_day() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 31).unwrap();
+        let measured = |listened_ms| ListeningStatsDetail {
+            plays: 1,
+            listened_ms,
+            days: Vec::new(),
+        };
+        let mut detail = DetailData {
+            today,
+            report: Report::Ready(measured(60_000)),
+        };
+        detail.align_to_report_date(today);
+        assert!(matches!(&detail.report, Report::Ready(value) if value.listened_ms == 60_000));
+        detail.report.receive(Err(()));
+        assert!(matches!(&detail.report, Report::Retained(value) if value.listened_ms == 60_000));
+        detail.report.receive(Ok(measured(120_000)));
+        assert!(matches!(&detail.report, Report::Ready(value) if value.listened_ms == 120_000));
+
+        let tomorrow = today.succ_opt().unwrap();
+        detail.align_to_report_date(tomorrow);
+        assert_eq!(detail.today, tomorrow);
+        assert!(matches!(detail.report, Report::Loading));
+        detail.report.receive(Err(()));
+        assert!(matches!(detail.report, Report::Failed));
+    }
 
     #[test]
     fn weekly_labels_distinguish_covered_zero_partial_measurement_and_missing_data() {
