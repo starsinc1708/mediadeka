@@ -106,6 +106,7 @@ pub struct ScannedVideo {
     pub modified_at_ms: u64,
     pub resume_key: ResumeKey,
     pub poster: Option<PathBuf>,
+    poster_video_path: Option<PathBuf>,
     pub poster_uri: Option<String>,
 }
 
@@ -113,6 +114,7 @@ pub struct ScannedVideo {
 pub struct FolderScan {
     pub files: Vec<ScannedVideo>,
     pub(crate) coverage: Option<Vec<PathBuf>>,
+    root: PathBuf,
 }
 
 #[derive(Debug)]
@@ -232,7 +234,7 @@ pub(crate) fn scan_selection(
     }
     fs::read_dir(&root).map_err(ScanError::RootUnavailable)?;
     files.sort_by(|left, right| left.locator.cmp(&right.locator));
-    Ok(FolderScan { files, coverage })
+    Ok(FolderScan { files, coverage, root })
 }
 
 enum PendingPath {
@@ -298,6 +300,7 @@ fn scanned_video(source: &SourceId, root: &Path, path: &Path) -> Option<ScannedV
     };
     let (id, has_multiple_links) =
         super::file_identity::catalog_identity(source, &canonical, &metadata, &locator);
+    let poster = poster_source(path, root);
     Some(ScannedVideo {
         id,
         has_multiple_links,
@@ -314,7 +317,8 @@ fn scanned_video(source: &SourceId, root: &Path, path: &Path) -> Option<ScannedV
         size_bytes: metadata.len(),
         modified_at_ms: u64::try_from(modified_nanos / 1_000_000).unwrap_or(u64::MAX),
         resume_key: file_resume_key(&canonical, metadata.len(), modified_nanos),
-        poster: poster_source(path, root),
+        poster_video_path: poster.as_ref().map(|_| path.to_owned()),
+        poster,
         poster_uri: None,
     })
 }
@@ -334,38 +338,28 @@ fn parent_folders(path: &Path, root: &Path) -> Vec<String> {
     folders
 }
 
-fn poster_candidate(path: &Path) -> bool {
-    fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_file())
+fn poster_candidates<'a>(path: &'a Path, root: &'a Path) -> impl Iterator<Item = PathBuf> + 'a {
+    let stem = path.file_stem().and_then(|stem| stem.to_str());
+    path.ancestors()
+        .skip(1)
+        .take_while(move |directory| directory.starts_with(root))
+        .enumerate()
+        .flat_map(move |(level, directory)| {
+            stem.filter(|_| level == 0)
+                .into_iter()
+                .chain(POSTER_NAMES)
+                .flat_map(move |name| {
+                    POSTER_EXTENSIONS
+                        .into_iter()
+                        .map(move |extension| directory.join(format!("{name}.{extension}")))
+                })
+        })
 }
 
 fn poster_source(path: &Path, root: &Path) -> Option<PathBuf> {
-    let stem = path.file_stem()?.to_str()?;
-    let mut directory = path.parent();
-    let mut own_directory = true;
-    while let Some(current) = directory {
-        if own_directory {
-            for extension in POSTER_EXTENSIONS {
-                let candidate = current.join(format!("{stem}.{extension}"));
-                if poster_candidate(&candidate) {
-                    return Some(candidate);
-                }
-            }
-        }
-        for name in POSTER_NAMES {
-            for extension in POSTER_EXTENSIONS {
-                let candidate = current.join(format!("{name}.{extension}"));
-                if poster_candidate(&candidate) {
-                    return Some(candidate);
-                }
-            }
-        }
-        if current == root {
-            break;
-        }
-        own_directory = false;
-        directory = current.parent();
-    }
-    None
+    poster_candidates(path, root).find(|candidate| {
+        fs::symlink_metadata(candidate).is_ok_and(|metadata| metadata.file_type().is_file())
+    })
 }
 
 pub fn cache_posters(scan: &mut FolderScan, cache_dir: &Path) -> io::Result<()> {
@@ -381,39 +375,53 @@ pub(crate) fn cache_posters_cancellable(
     for file in &mut scan.files {
         check_cancelled(cancelled)?;
         file.poster_uri = None;
+        let video_path = file.poster_video_path.take();
         let Some(source) = file.poster.take() else {
             continue;
         };
-        let extension = source
-            .extension()
-            .and_then(|extension| extension.to_str())
-            .map(str::to_ascii_lowercase)
-            .unwrap_or_default();
-        let Some(expected) = poster_format(&extension) else {
-            continue;
-        };
-        let Ok(metadata) = fs::symlink_metadata(&source) else {
-            continue;
-        };
-        if !metadata.file_type().is_file() || metadata.len() > MAX_POSTER_BYTES {
+        file.poster_uri = cache_local_poster(cache_dir, &source)?;
+        if file.poster_uri.is_some() {
             continue;
         }
-        let Ok(handle) = fs::File::open(&source) else {
+        let Some(video_path) = video_path else {
             continue;
         };
-        let mut bytes = Vec::new();
-        if handle
-            .take(MAX_POSTER_BYTES + 1)
-            .read_to_end(&mut bytes)
-            .is_err()
-            || bytes.is_empty()
-            || bytes.len() as u64 > MAX_POSTER_BYTES
-        {
-            continue;
+        for fallback in poster_candidates(&video_path, &scan.root) {
+            check_cancelled(cancelled)?;
+            if fallback != source {
+                file.poster_uri = cache_local_poster(cache_dir, &fallback)?;
+                if file.poster_uri.is_some() {
+                    break;
+                }
+            }
         }
-        file.poster_uri = cache_poster_bytes(cache_dir, &bytes, &extension, expected)?;
     }
     Ok(())
+}
+
+fn cache_local_poster(cache_dir: &Path, source: &Path) -> io::Result<Option<String>> {
+    let extension = source
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    let Some(expected) = poster_format(&extension) else {
+        return Ok(None);
+    };
+    let Ok(metadata) = fs::symlink_metadata(source) else {
+        return Ok(None);
+    };
+    if !metadata.file_type().is_file() || metadata.len() > MAX_POSTER_BYTES {
+        return Ok(None);
+    }
+    let Ok(handle) = fs::File::open(source) else {
+        return Ok(None);
+    };
+    let mut bytes = Vec::new();
+    if handle.take(MAX_POSTER_BYTES + 1).read_to_end(&mut bytes).is_err() {
+        return Ok(None);
+    }
+    cache_poster_bytes(cache_dir, &bytes, &extension, expected)
 }
 
 pub(crate) fn cache_poster_bytes(
