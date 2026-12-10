@@ -6,8 +6,8 @@ use std::cell::Cell;
 use crate::tr;
 
 use gpui::{
-    AccessibleAction, ClickEvent, Context, Div, FocusHandle, FontWeight, Role, Stateful, Subscription, Task,
-    Window, WindowControlArea, div, point, prelude::*, px, rgb,
+    AccessibleAction, ClickEvent, Context, Div, FocusHandle, FontWeight, Role, Stateful,
+    Subscription, Task, Window, WindowControlArea, div, point, prelude::*, px, rgb,
 };
 #[cfg(windows)]
 use gpui::{Pixels, Size};
@@ -38,7 +38,13 @@ const LYRICS_TAB_ORDER: isize = 10;
 const LISTENING_TAB_WIDTH: f32 = 76.;
 
 fn listening_header_height(compact: bool, short: bool) -> f32 {
-    if short { 38. } else if compact { 50. } else { 72. }
+    if short {
+        38.
+    } else if compact {
+        50.
+    } else {
+        72.
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -203,9 +209,11 @@ impl MainView {
             && !self.reduced_motion
             && !cx.reduce_motion()
             && !self.fluid_high_contrast(cx)
-            && (phase.is_some() || (self.capture_time.is_none()
-                && window.viewport_size().height >= px(450.)
-                && window.is_window_active() && window.is_visible()))
+            && (phase.is_some()
+                || (self.capture_time.is_none()
+                    && window.viewport_size().height >= px(450.)
+                    && window.is_window_active()
+                    && window.is_visible()))
             && self.player.read(cx).current().is_some())
         .then(|| window.rendered_span(source))
         .flatten()
@@ -237,7 +245,8 @@ impl MainView {
                             .listening
                             .artwork_motion
                             .is_some_and(|motion| motion.active() && !motion.sampled())
-                            && !view.reduced_motion && !cx.reduce_motion();
+                            && !view.reduced_motion
+                            && !cx.reduce_motion();
                         if active {
                             cx.notify();
                         }
@@ -277,7 +286,9 @@ impl MainView {
                 self.listening.session = Some(Session {
                     mode,
                     previous_focus: window.focused(cx),
-                    previous_panel: self.panel_contains_focus(window, cx).then_some(self.panel.tab),
+                    previous_panel: self
+                        .panel_contains_focus(window, cx)
+                        .then_some(self.panel.tab),
                     fullscreen_entered,
                     native_seen: Cell::new(false),
                     lyrics_requested: lyrics,
@@ -298,7 +309,8 @@ impl MainView {
                     if let Some(library) = session.library {
                         if still_native && library.viewport != window.viewport_size() {
                             self.restore_library_after_fullscreen(library, window, cx);
-                        } else if session.native_seen.get() && !window.is_fullscreen()
+                        } else if session.native_seen.get()
+                            && !window.is_fullscreen()
                             && window.viewport_size() == library.viewport
                             && self.workspace.routes.selection() == library.selection
                         {
@@ -314,7 +326,6 @@ impl MainView {
                     None
                 }
             }
-
         };
         self.lyrics.update(cx, |view, cx| {
             if lyrics {
@@ -339,9 +350,12 @@ impl MainView {
             let transition = self.listening.transition;
             cx.on_next_frame(window, move |_, window, cx| {
                 cx.on_next_frame(window, move |view, window, cx| {
-                    let focus_unchanged = window.focused(cx).is_none_or(|current| current == view.focus);
+                    let focus_unchanged = window
+                        .focused(cx)
+                        .is_none_or(|current| current == view.focus);
                     let panel_available = panel.is_none_or(|tab| {
-                        view.panel.open && view.panel.tab == tab
+                        view.panel.open
+                            && view.panel.tab == tab
                             && (super::panel::inline(window) || view.panel_replaces_page(window))
                     });
                     if view.listening.transition == transition
@@ -359,14 +373,17 @@ impl MainView {
     }
 
     fn watch_listening_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.listening.native_bounds = Some(cx.observe_window_bounds(window, |view, window, cx| {
-            let Some(session) = view.listening.session.as_ref() else { return };
-            if window.is_fullscreen() {
-                session.native_seen.set(true);
-            } else if session.fullscreen_entered && session.native_seen.get() {
-                view.set_listening_mode(None, window, cx);
-            }
-        }));
+        self.listening.native_bounds =
+            Some(cx.observe_window_bounds(window, |view, window, cx| {
+                let Some(session) = view.listening.session.as_ref() else {
+                    return;
+                };
+                if window.is_fullscreen() {
+                    session.native_seen.set(true);
+                } else if session.fullscreen_entered && session.native_seen.get() {
+                    view.set_listening_mode(None, window, cx);
+                }
+            }));
     }
 
     #[cfg(windows)]
@@ -518,8 +535,20 @@ impl MainView {
             .flex_none()
             .flex()
             .items_center()
-            .gap(px(if icons_only { 4. } else if compact { 10. } else { 24. }))
-            .px(px(if icons_only { 8. } else if compact { 18. } else { 31. }))
+            .gap(px(if icons_only {
+                4.
+            } else if compact {
+                10.
+            } else {
+                24.
+            }))
+            .px(px(if icons_only {
+                8.
+            } else if compact {
+                18.
+            } else {
+                31.
+            }))
             .child(
                 header_wing()
                     .child(
@@ -533,7 +562,9 @@ impl MainView {
                                 Tone::Quiet,
                             )
                             .child(Icon::new(IconName::ChevronLeft).pixel_size(px(18.)))
-                            .when(icons_only, |back| back.tooltip(guise::tooltip(tr!("listening.back-label"))))
+                            .when(icons_only, |back| {
+                                back.tooltip(guise::tooltip(tr!("listening.back-label")))
+                            })
                             .when(!icons_only, |back| back.child(tr!("listening.back")))
                             .on_activate(cx.listener(|view, _, window, cx| {
                                 view.set_listening_mode(None, window, cx);

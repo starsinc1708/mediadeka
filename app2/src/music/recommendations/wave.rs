@@ -276,7 +276,10 @@ impl Feed {
 
 impl Batch {
     pub(crate) fn take_initial_entries(&mut self) -> Vec<QueueEntry> {
-        self.take_initial_picks().into_iter().map(|pick| pick.entry).collect()
+        self.take_initial_picks()
+            .into_iter()
+            .map(|pick| pick.entry)
+            .collect()
     }
 
     pub(crate) fn take_initial_picks(&mut self) -> Vec<Pick> {
@@ -292,13 +295,17 @@ impl Batch {
     }
 
     pub(crate) fn picks(&self, queued: &[QueueEntry]) -> Vec<Pick> {
-        self.ranking.picks_for_day(&self.candidates, queued, super::ranking::MIX_LENGTH)
+        self.ranking
+            .picks_for_day(&self.candidates, queued, super::ranking::MIX_LENGTH)
     }
 
     pub(crate) fn entries(&self, queued: &[QueueEntry]) -> Vec<QueueEntry> {
         // The ordinary queue also contains already played entries until replaced,
         // so using it here excludes both upcoming and recent wave recordings.
-        self.picks(queued).into_iter().map(|pick| pick.entry).collect()
+        self.picks(queued)
+            .into_iter()
+            .map(|pick| pick.entry)
+            .collect()
     }
 
     #[cfg(all(test, windows))]

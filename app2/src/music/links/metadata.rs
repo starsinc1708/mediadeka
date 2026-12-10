@@ -46,7 +46,9 @@ impl PublicMetadata {
         page.duration = self.duration;
         page.isrc = self.isrc;
         page.barcode = self.barcode;
-        if page.reference.kind == Album && let Some(mbid) = self.release_mbid {
+        if page.reference.kind == Album
+            && let Some(mbid) = self.release_mbid
+        {
             page.release_details = Some(crate::model::ReleaseDetails {
                 musicbrainz_release_id: Some(mbid),
                 track_count: Some(self.tracks.len()),

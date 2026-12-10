@@ -1,6 +1,8 @@
 use std::time::{Duration, Instant};
 
-use super::audio::{AnalysisDemand, AudioFeatures, Availability, ENVELOPE_POINTS, Monitor, Signal, approach};
+use super::audio::{
+    AnalysisDemand, AudioFeatures, Availability, ENVELOPE_POINTS, Monitor, Signal, approach,
+};
 
 const ATTACK: f32 = 0.070;
 const WAVEFORM_RELEASE: f32 = 0.095;
@@ -106,7 +108,9 @@ impl Reactivity {
                     features: spectral_features,
                     spectrum: trace_visible && self.mode == TraceMode::Spectrum,
                 });
-                monitor.changed_signal(&mut self.seen).unwrap_or(self.latest)
+                monitor
+                    .changed_signal(&mut self.seen)
+                    .unwrap_or(self.latest)
             }
             _ => Signal::default(),
         };
@@ -150,7 +154,10 @@ impl Reactivity {
             ),
         };
         if self.waveform.mode != self.mode {
-            self.waveform = Waveform { mode: self.mode, ..Waveform::default() };
+            self.waveform = Waveform {
+                mode: self.mode,
+                ..Waveform::default()
+            };
         }
         self.waveform.opacity = approach(
             self.waveform.opacity,

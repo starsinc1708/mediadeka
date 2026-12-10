@@ -182,13 +182,14 @@ fn render_cached_variant_on_compute(
     edge: ArtworkEdge,
     treatment: decode::Treatment,
 ) -> Option<ArtworkImage> {
-    crate::runtime::wait(
-        crate::runtime::compute().spawn_with(crate::runtime::Priority::Interactive, move || {
+    crate::runtime::wait(crate::runtime::compute().spawn_with(
+        crate::runtime::Priority::Interactive,
+        move || {
             let original = slot.ready()?;
             let decoded = decode::decode(&original.image)?;
             Some(ArtworkImage::new(edge.render(decoded, treatment), original))
-        }),
-    )
+        },
+    ))
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -348,7 +349,8 @@ impl ArtworkCache {
     }
 
     fn retain_original(&mut self, source: &ArtworkSource, slot: OriginalSlot) {
-        self.live_originals.retain(|_, slot| slot.strong_count() > 0);
+        self.live_originals
+            .retain(|_, slot| slot.strong_count() > 0);
         self.live_originals
             .insert(source.clone(), Arc::downgrade(&slot));
         self.originals.push_back((source.clone(), slot));
@@ -545,7 +547,9 @@ pub(super) fn expire_miss(request: &ArtworkRequest, cx: &mut App) {
         .recent
         .iter_mut()
         .find(|entry| &entry.request == request)
-        && entry.failed_at.is_some_and(|at| at.elapsed() >= ORIGINAL_RETRY)
+        && entry
+            .failed_at
+            .is_some_and(|at| at.elapsed() >= ORIGINAL_RETRY)
     {
         entry.failed_at = None;
         cx.remove_asset::<Artwork>(request);

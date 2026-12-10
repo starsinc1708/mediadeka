@@ -279,15 +279,20 @@ pub(super) fn compare_sources(
     let candidates = sources(store, entry, decision)
         .into_iter()
         .filter(|(candidate, _)| {
-            let Candidate::Provider { provider, profile, .. } = candidate else {
+            let Candidate::Provider {
+                provider, profile, ..
+            } = candidate
+            else {
                 return false;
             };
             match priority {
                 SourcePriority::PreferInternal => {
                     provider_mode(*provider) == PlaybackMode::Internal
                 }
-                SourcePriority::PreferProvider(provider_id) => *provider == provider_id
-                    && preferred.is_none_or(|account| account.profile.id == *profile),
+                SourcePriority::PreferProvider(provider_id) => {
+                    *provider == provider_id
+                        && preferred.is_none_or(|account| account.profile.id == *profile)
+                }
                 SourcePriority::PreferQuality => true,
                 _ => false,
             }
@@ -309,16 +314,17 @@ pub(super) fn compare_sources(
         priority,
         SourcePriority::PreferQuality | SourcePriority::PreferProvider(_)
     ) {
-        initial.extend(
-            cached_selection(store, entry, decision).filter(|selection| match priority {
-                SourcePriority::PreferProvider(provider) => selection
-                    .account
-                    .as_ref()
-                    .is_some_and(|account| account.provider == provider
-                        && preferred.is_none_or(|preferred| preferred.same_binding(account))),
+        initial.extend(cached_selection(store, entry, decision).filter(
+            |selection| match priority {
+                SourcePriority::PreferProvider(provider) => {
+                    selection.account.as_ref().is_some_and(|account| {
+                        account.provider == provider
+                            && preferred.is_none_or(|preferred| preferred.same_binding(account))
+                    })
+                }
                 _ => true,
-            }),
-        );
+            },
+        ));
     }
     let competition = run_jobs(
         store,
@@ -438,9 +444,13 @@ impl Job {
                     stop,
                     |store, provider, profile, id, cancelled| {
                         if let Some(account) = account.as_deref() {
-                            super::download::original_for_binding(store, account, provider, profile, id, cancelled)
+                            super::download::original_for_binding(
+                                store, account, provider, profile, id, cancelled,
+                            )
                         } else {
-                            super::download::original_for_connection(store, provider, profile, id, cancelled)
+                            super::download::original_for_connection(
+                                store, provider, profile, id, cancelled,
+                            )
                         }
                     },
                 )

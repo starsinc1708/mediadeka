@@ -89,7 +89,8 @@ impl<K: Clone + Eq, T: Clone, P: Clone> SharedReads<K, T, P> {
                         leader.flight.completed.notify_all();
                         notify(&progress);
                     }
-                }).and_then(|value| {
+                })
+                .and_then(|value| {
                     check_cancelled(cancelled)?;
                     Ok(value)
                 });
@@ -106,7 +107,9 @@ impl<K: Clone + Eq, T: Clone, P: Clone> SharedReads<K, T, P> {
                 check_cancelled(cancelled)?;
                 let state = lock(&flight.state);
                 if state.result.as_ref().is_some_and(|result| {
-                    result.as_ref().is_err_and(|error| error.kind == ErrorKind::Cancelled)
+                    result
+                        .as_ref()
+                        .is_err_and(|error| error.kind == ErrorKind::Cancelled)
                 }) {
                     break;
                 }
@@ -204,7 +207,9 @@ impl<K, T, P> Leader<'_, K, T, P> {
     }
 
     fn publish(&mut self, result: ReadResult<T>) {
-        let cancelled = result.as_ref().is_err_and(|error| error.kind == ErrorKind::Cancelled);
+        let cancelled = result
+            .as_ref()
+            .is_err_and(|error| error.kind == ErrorKind::Cancelled);
         let abandoned = {
             let mut pending = lock(&self.reads.pending);
             let mut state = lock(&self.flight.state);

@@ -84,8 +84,12 @@ impl MainView {
                     return;
                 }
                 view.finish_panel_drag(cx);
-                let unused_focus = window.focused(cx).is_none() || view.panel.resize.focus.is_focused(window);
-                if splitter_focused && unused_focus && view.panel.open && !view.panel.compact_suspended
+                let unused_focus =
+                    window.focused(cx).is_none() || view.panel.resize.focus.is_focused(window);
+                if splitter_focused
+                    && unused_focus
+                    && view.panel.open
+                    && !view.panel.compact_suspended
                     && let Some(index) = super::TABS.iter().position(|tab| *tab == view.panel.tab)
                 {
                     window.focus(&view.panel.tab_focus[index], cx);

@@ -138,7 +138,9 @@ fn validate(rules: &SmartPlaylistRules) -> Result<SmartPlaylistRules> {
     }
     if let Some(year) = rules.release_year {
         if !valid_smart_release_year(year) {
-            return Err(StoreError::PlaylistInput(tr!("smart-playlist.year-invalid").into()));
+            return Err(StoreError::PlaylistInput(
+                tr!("smart-playlist.year-invalid").into(),
+            ));
         }
         if rules.source == SmartSource::Local {
             return Err(StoreError::PlaylistInput(

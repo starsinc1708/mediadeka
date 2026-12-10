@@ -75,13 +75,22 @@ pub(super) fn musicbrainz_json(
     user_agent: &str,
     cancelled: &AtomicBool,
 ) -> Result<Value> {
-    if url.scheme() != "https" || url.host_str() != Some("musicbrainz.org")
-        || url.port().is_some() || !url.username().is_empty() || url.password().is_some()
+    if url.scheme() != "https"
+        || url.host_str() != Some("musicbrainz.org")
+        || url.port().is_some()
+        || !url.username().is_empty()
+        || url.password().is_some()
     {
         return Err(LookupError::Unsupported);
     }
     with_public_budget(cancelled, || {
-        let response = get_as(agent, url.as_str(), "application/json", user_agent, cancelled)?;
+        let response = get_as(
+            agent,
+            url.as_str(),
+            "application/json",
+            user_agent,
+            cancelled,
+        )?;
         let mut response = match response.status().as_u16() {
             200 => response,
             404 => return Err(LookupError::Missing),
@@ -162,7 +171,13 @@ fn body(response: &mut Response<Body>) -> impl Read + '_ {
 }
 
 fn get(agent: &Agent, url: &str, accept: &str, cancelled: &AtomicBool) -> Result<Response<Body>> {
-    get_as(agent, url, accept, concat!("Mediadeka/", env!("CARGO_PKG_VERSION")), cancelled)
+    get_as(
+        agent,
+        url,
+        accept,
+        concat!("Mediadeka/", env!("CARGO_PKG_VERSION")),
+        cancelled,
+    )
 }
 
 fn get_as(

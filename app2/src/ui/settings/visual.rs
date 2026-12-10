@@ -435,23 +435,19 @@ impl MainView {
             )
             .child(surface_controls)
             .child(div().flex().child(neutral_control))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.))
-                    .child(effects_row)
-                    .when(!refraction_enabled, |section| {
-                        section.child(super::presentation::note(
-                            format!(
-                                "{} · {}",
-                                crate::tr!("settings.dispersion"),
-                                crate::tr!("settings.refraction-required"),
-                            ),
-                            cx,
-                        ))
-                    }),
-            )
+            .child(div().flex().flex_col().gap(px(4.)).child(effects_row).when(
+                !refraction_enabled,
+                |section| {
+                    section.child(super::presentation::note(
+                        format!(
+                            "{} · {}",
+                            crate::tr!("settings.dispersion"),
+                            crate::tr!("settings.refraction-required"),
+                        ),
+                        cx,
+                    ))
+                },
+            ))
             .child(self.audio_controls(glass, interactive, cx))
             .child(
                 div()
@@ -490,19 +486,15 @@ impl MainView {
                             .child(
                                 glass
                                     .paint_enabled(
-                                        button(
-                                            "appearance-gallery-toggle",
-                                            gallery_action,
-                                            896,
-                                        )
-                                        .role(Role::Button)
-                                        .aria_expanded(gallery_open)
-                                        .h(px(32.))
-                                        .px(px(14.))
-                                        .rounded(px(9.))
-                                        .text_size(px(12.5))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .child(gallery_action),
+                                        button("appearance-gallery-toggle", gallery_action, 896)
+                                            .role(Role::Button)
+                                            .aria_expanded(gallery_open)
+                                            .h(px(32.))
+                                            .px(px(14.))
+                                            .rounded(px(9.))
+                                            .text_size(px(12.5))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .child(gallery_action),
                                         Tone::Outlined,
                                         interactive,
                                     )

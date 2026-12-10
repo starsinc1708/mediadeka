@@ -21,8 +21,8 @@ use crate::{
 };
 
 use super::{
-    Entry, EntryAction, EntryKey, LIBRARY_PAGE_SIZE, LibraryGeneration, LibraryIndex,
-    LibraryRow, LibrarySort, MatchLinks, RankedProjection, Scope,
+    Entry, EntryAction, EntryKey, LIBRARY_PAGE_SIZE, LibraryGeneration, LibraryIndex, LibraryRow,
+    LibrarySort, MatchLinks, RankedProjection, Scope,
 };
 
 pub(crate) struct SmartProjection {
@@ -110,7 +110,10 @@ impl SmartProjection {
     ) -> Result<LibraryGeneration, StoreError> {
         let downloaded = self.offline.is_some();
         let (summary, rows) = {
-            let mut projection = self.projection.lock().map_err(|_| StoreError::InvalidData)?;
+            let mut projection = self
+                .projection
+                .lock()
+                .map_err(|_| StoreError::InvalidData)?;
             let summary = projection.rank(
                 std::iter::empty(),
                 normalized(text).split_whitespace(),
@@ -378,10 +381,7 @@ fn history_aliases(
     (groups, known)
 }
 
-fn offline_availability(
-    entry: &Entry,
-    cached: &HashMap<LikeIdentity, bool>,
-) -> TrackAvailability {
+fn offline_availability(entry: &Entry, cached: &HashMap<LikeIdentity, bool>) -> TrackAvailability {
     let EntryAction::Track(playlist, track) = &entry.action else {
         return TrackAvailability::Missing;
     };

@@ -1,7 +1,11 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use super::{
+    Mode,
+    ranking::RankPolicy,
+    taste::{self, Candidate, TasteProfile},
+};
 use crate::{music::normalized, playback::QueueEntry, playlist::PlaylistTrack};
-use super::{Mode, ranking::RankPolicy, taste::{self, Candidate, TasteProfile}};
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Evidence {
@@ -70,8 +74,13 @@ pub(super) struct Context<'a> {
 
 impl Context<'_> {
     pub(super) fn rate(
-        &self, index: usize, group: usize, entry: &QueueEntry, recording: String,
-        facts: Option<&Evidence>, observed: &Observed,
+        &self,
+        index: usize,
+        group: usize,
+        entry: &QueueEntry,
+        recording: String,
+        facts: Option<&Evidence>,
+        observed: &Observed,
     ) -> Rated {
         let credits = track_credits(&entry.track);
         let candidate = Candidate {
@@ -82,9 +91,16 @@ impl Context<'_> {
             artists: credits,
             genres: facts.map(|f| f.genres.clone()).unwrap_or_default(),
         };
-        let known_recording = observed.starts > 0 || observed.likes || observed.skip.is_some()
+        let known_recording = observed.starts > 0
+            || observed.likes
+            || observed.skip.is_some()
             || matches!(self.policy, RankPolicy::LocalWave(_)) && observed.requested;
-        let evaluation = taste::evaluate(self.profile, &candidate, &candidate.recording, known_recording);
+        let evaluation = taste::evaluate(
+            self.profile,
+            &candidate,
+            &candidate.recording,
+            known_recording,
+        );
         let mut reasons: Vec<_> = evaluation.reasons.into_iter().map(Basis::Taste).collect();
         let confidence = self.profile.confidence.clamp(0.0, 1.0);
         let mut score = evaluation.score.clamp(-2.0, 2.0) * confidence;
@@ -146,7 +162,11 @@ impl Context<'_> {
             }
         }
         let native = !entry.recommendations.is_empty();
-        reasons.push(if native { Basis::NativePlaylist } else { Basis::LocalLibrary });
+        reasons.push(if native {
+            Basis::NativePlaylist
+        } else {
+            Basis::LocalLibrary
+        });
         let pool = if familiar || observed.requested || observed.preferred_artist {
             Pool::Familiar
         } else if evaluation.genre_match {
@@ -160,12 +180,31 @@ impl Context<'_> {
             reasons.push(Basis::Taste(taste::Reason::ColdStart));
         }
         let artists = credit_keys(&candidate.artist, &candidate.artists);
-        let plays_today = artists.iter().filter_map(|artist| self.recent_artists.get(artist)).max().copied().unwrap_or(0);
+        let plays_today = artists
+            .iter()
+            .filter_map(|artist| self.recent_artists.get(artist))
+            .max()
+            .copied()
+            .unwrap_or(0);
         score -= 0.18 * plays_today.saturating_sub(2).min(8) as f32;
-        let tie = candidate.id.bytes().fold(self.seed ^ 0xcbf29ce484222325, |h, byte| {
-            (h ^ u64::from(byte)).wrapping_mul(0x100000001b3)
-        });
-        Rated { index, group, pool, score, reasons, artists, tie, native, familiar, unobserved }
+        let tie = candidate
+            .id
+            .bytes()
+            .fold(self.seed ^ 0xcbf29ce484222325, |h, byte| {
+                (h ^ u64::from(byte)).wrapping_mul(0x100000001b3)
+            });
+        Rated {
+            index,
+            group,
+            pool,
+            score,
+            reasons,
+            artists,
+            tie,
+            native,
+            familiar,
+            unobserved,
+        }
     }
 }
 
@@ -173,7 +212,11 @@ pub(super) fn track_credits(track: &PlaylistTrack) -> Vec<String> {
     if track.artist_credits.is_empty() {
         track.artists.clone()
     } else {
-        track.artist_credits.iter().map(|artist| artist.name.clone()).collect()
+        track
+            .artist_credits
+            .iter()
+            .map(|artist| artist.name.clone())
+            .collect()
     }
 }
 
@@ -194,7 +237,10 @@ pub(super) fn track_artist_keys(track: &PlaylistTrack) -> Vec<String> {
 }
 
 pub(super) fn select(
-    mut rows: Vec<Rated>, limit: usize, policy: RankPolicy, queued_credits: &[Vec<String>],
+    mut rows: Vec<Rated>,
+    limit: usize,
+    policy: RankPolicy,
+    queued_credits: &[Vec<String>],
 ) -> Vec<(usize, usize, Pool, f32, Vec<Basis>)> {
     let mut result = Vec::new();
     let mut counts = BTreeMap::<String, usize>::new();
@@ -207,18 +253,29 @@ pub(super) fn select(
         let slot = result.len();
         let discovery_slot = policy.favors_discovery(slot);
         let adjusted = |r: &Rated| {
-            let fatigue = r.artists.iter().map(|a| counts.get(a).copied().unwrap_or(0)).max().unwrap_or(0);
+            let fatigue = r
+                .artists
+                .iter()
+                .map(|a| counts.get(a).copied().unwrap_or(0))
+                .max()
+                .unwrap_or(0);
             let adjacent = r.artists.iter().any(|a| recent.contains(a));
             let local_turn = slot % 5 == 3 && !r.native;
             let preferred = match policy {
-                RankPolicy::Mode(_) => discovery_slot && matches!(r.pool, Pool::Genre | Pool::Explore),
+                RankPolicy::Mode(_) => {
+                    discovery_slot && matches!(r.pool, Pool::Genre | Pool::Explore)
+                }
                 RankPolicy::LocalWave(_) if discovery_slot => r.unobserved,
                 RankPolicy::LocalWave(_) => r.familiar,
             };
-            r.score + if local_turn { 0.4 } else { 0.0 } - 0.55 * fatigue.min(8) as f32 - if adjacent { 0.85 } else { 0.0 }
+            r.score + if local_turn { 0.4 } else { 0.0 }
+                - 0.55 * fatigue.min(8) as f32
+                - if adjacent { 0.85 } else { 0.0 }
                 + if preferred { 0.9 } else { 0.0 }
         };
-        let Some((at, selected_score)) = rows.iter().enumerate()
+        let Some((at, selected_score)) = rows
+            .iter()
+            .enumerate()
             .filter(|(_, row)| !used.contains(&row.group))
             .map(|(i, row)| (i, adjusted(row)))
             .max_by(|(i, a), (j, b)| {
@@ -226,9 +283,18 @@ pub(super) fn select(
                 let right = &rows[*j];
                 a.total_cmp(b)
                     .then_with(|| left.native.cmp(&right.native))
-                    .then_with(|| if left.native { right.index.cmp(&left.index) } else { left.tie.cmp(&right.tie) })
+                    .then_with(|| {
+                        if left.native {
+                            right.index.cmp(&left.index)
+                        } else {
+                            left.tie.cmp(&right.tie)
+                        }
+                    })
                     .then_with(|| right.index.cmp(&left.index))
-            }) else { break };
+            })
+        else {
+            break;
+        };
         let row = rows.swap_remove(at);
         used.insert(row.group);
         for artist in &row.artists {

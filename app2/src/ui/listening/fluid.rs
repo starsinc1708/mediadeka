@@ -113,7 +113,13 @@ impl MainView {
                         .flex_none()
                         .flex()
                         .flex_col()
-                        .gap(px(if layout.short { 4. } else if compact { 10. } else { 26. }))
+                        .gap(px(if layout.short {
+                            4.
+                        } else if compact {
+                            10.
+                        } else {
+                            26.
+                        }))
                         .children(cover)
                         .child(headings)
                 }))
@@ -196,12 +202,43 @@ impl Stage {
         let compact = width < WIDE_TEXT || short;
         let tight = width < 680.;
         let lyrics = mode == ListeningMode::Lyrics;
-        let gutter = if tight { 14. } else if compact { 26. } else { 76. };
-        let gap = if tight { 12. } else if compact { 24. } else { 66. };
-        let top = if !lyrics || short { 0. } else if compact { 4. } else { 40. };
-        let bottom = if short { 4. } else if compact { 8. } else if lyrics { 20. } else { 40. };
-        let available_height = (height - geometry.player() - geometry.inset()
-            - super::listening_header_height(compact, short) - top - bottom).max(0.);
+        let gutter = if tight {
+            14.
+        } else if compact {
+            26.
+        } else {
+            76.
+        };
+        let gap = if tight {
+            12.
+        } else if compact {
+            24.
+        } else {
+            66.
+        };
+        let top = if !lyrics || short {
+            0.
+        } else if compact {
+            4.
+        } else {
+            40.
+        };
+        let bottom = if short {
+            4.
+        } else if compact {
+            8.
+        } else if lyrics {
+            20.
+        } else {
+            40.
+        };
+        let available_height = (height
+            - geometry.player()
+            - geometry.inset()
+            - super::listening_header_height(compact, short)
+            - top
+            - bottom)
+            .max(0.);
         let available_width = (width - 2. * gutter - gap).max(0.);
         let (fraction, maximum, vertical, title) = match (lyrics, compact, short) {
             (false, _, true) => (0.32, 186., 0.78, 28.),
@@ -216,15 +253,32 @@ impl Stage {
         } else {
             available_width
         };
-        let artwork = (width * fraction).min(available_height * vertical)
-            .min(rail_limit).min(maximum).round();
+        let artwork = (width * fraction)
+            .min(available_height * vertical)
+            .min(rail_limit)
+            .min(maximum)
+            .round();
         let lyrics_caption_width = if compact {
-            artwork.max(if short { 104. } else { COMPACT_LYRICS_CAPTION_WIDTH }).min(rail_limit)
+            artwork
+                .max(if short {
+                    104.
+                } else {
+                    COMPACT_LYRICS_CAPTION_WIDTH
+                })
+                .min(rail_limit)
         } else {
             artwork
         };
         Self {
-            compact, short, artwork, title, gutter, gap, top, bottom, lyrics_caption_width,
+            compact,
+            short,
+            artwork,
+            title,
+            gutter,
+            gap,
+            top,
+            bottom,
+            lyrics_caption_width,
             radius: if compact { 10. } else { 16. },
         }
     }

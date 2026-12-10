@@ -113,7 +113,11 @@ impl Material {
             let focus = material.focus();
             control
                 .bg(rest.flat)
-                .text_color(if enabled { rest.ink } else { rgb(tokens::MUTED).into() })
+                .text_color(if enabled {
+                    rest.ink
+                } else {
+                    rgb(tokens::MUTED).into()
+                })
                 .border_color(rest.edge.unwrap_or_else(transparent_black))
                 .when(enabled, |control| {
                     control

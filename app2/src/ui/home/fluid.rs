@@ -113,13 +113,17 @@ pub(super) fn spotlight(
                     )
                 })
                 .children(progress)
-                .when(!compact, |details| details.child(spotlight_action(action, false, loading, layout))),
+                .when(!compact, |details| {
+                    details.child(spotlight_action(action, false, loading, layout))
+                }),
         )
-        .when(compact, |control| control.child(
-            spotlight_action(action, true, loading, layout)
-                .flex_none()
-                .self_center(),
-        ))
+        .when(compact, |control| {
+            control.child(
+                spotlight_action(action, true, loading, layout)
+                    .flex_none()
+                    .self_center(),
+            )
+        })
 }
 
 fn spotlight_action(
@@ -178,7 +182,11 @@ fn spotlight_action(
 }
 
 impl MainView {
-    pub(super) fn home_discovery_entry(&self, layout: Layout, cx: &Context<Self>) -> Option<Stateful<Div>> {
+    pub(super) fn home_discovery_entry(
+        &self,
+        layout: Layout,
+        cx: &Context<Self>,
+    ) -> Option<Stateful<Div>> {
         if !self.for_you_supported() {
             return None;
         }
@@ -205,7 +213,9 @@ impl MainView {
     pub(super) fn home_overview_action(&self, layout: Layout, cx: &Context<Self>) -> Stateful<Div> {
         let label = crate::tr!("home.discovery-overview");
         let control = button("home-back-overview", label, 36)
-            .h(px(tokens::size::SM)).px(px(space::SM)).child(label);
+            .h(px(tokens::size::SM))
+            .px(px(space::SM))
+            .child(label);
         ControlVariant::SecondaryButton
             .paint(control, layout.glass, ControlState::default())
             .on_activate(cx.listener(|view, _, window, cx| {
@@ -225,21 +235,33 @@ impl MainView {
             .child(crate::tr!("home.open-library"));
         let open =
             ControlVariant::SecondaryButton.paint(open, layout.glass, ControlState::default());
-        div().flex().flex_col().items_start().gap(px(space::XS))
-            .when(self.home.space.is_local() && !self.history_loading() && self.playlist.local.is_empty(), |body| {
-                body.child(div().text_size(px(tokens::text::BODY))
-                    .text_color(crate::ui::theme::secondary())
-                    .child(crate::tr!("home.local-empty-help")))
-            })
+        div()
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap(px(space::XS))
+            .when(
+                self.home.space.is_local()
+                    && !self.history_loading()
+                    && self.playlist.local.is_empty(),
+                |body| {
+                    body.child(
+                        div()
+                            .text_size(px(tokens::text::BODY))
+                            .text_color(crate::ui::theme::secondary())
+                            .child(crate::tr!("home.local-empty-help")),
+                    )
+                },
+            )
             .child(
-            open.flex_none()
-                .on_activate(cx.listener(|view, _, window, cx| {
-                    if view.home.space.is_local() {
-                        view.open_local_tracks(window, cx);
-                    } else {
-                        view.show_music_page(Page::Tracks, window, cx);
-                    }
-                })),
-        )
+                open.flex_none()
+                    .on_activate(cx.listener(|view, _, window, cx| {
+                        if view.home.space.is_local() {
+                            view.open_local_tracks(window, cx);
+                        } else {
+                            view.show_music_page(Page::Tracks, window, cx);
+                        }
+                    })),
+            )
     }
 }

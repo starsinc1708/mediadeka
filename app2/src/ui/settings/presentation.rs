@@ -15,7 +15,12 @@ pub(super) enum Tone {
 }
 
 pub(super) fn stack() -> Div {
-    div().w_full().min_w_0().flex().flex_col().gap(px(space::SM))
+    div()
+        .w_full()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap(px(space::SM))
 }
 
 pub(super) fn subgroup(cx: &Context<MainView>) -> Div {
@@ -27,13 +32,16 @@ pub(super) fn subgroup(cx: &Context<MainView>) -> Div {
 }
 
 pub(super) fn actions() -> Div {
-    div().w_full().min_w_0().flex().flex_wrap().items_center().gap(px(space::SM))
+    div()
+        .w_full()
+        .min_w_0()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(px(space::SM))
 }
 
-pub(super) fn note(
-    label: impl Into<gpui::SharedString>,
-    cx: &Context<MainView>,
-) -> Div {
+pub(super) fn note(label: impl Into<gpui::SharedString>, cx: &Context<MainView>) -> Div {
     let label: gpui::SharedString = label.into();
     div()
         .min_w_0()
@@ -62,7 +70,11 @@ pub(super) fn state(
     div()
         .id(gpui::ElementId::Name(id.clone()))
         .accessibility_id(id)
-        .role(if matches!(tone, Tone::Error) { Role::Alert } else { Role::Status })
+        .role(if matches!(tone, Tone::Error) {
+            Role::Alert
+        } else {
+            Role::Status
+        })
         .aria_label(label.clone())
         .flex()
         .min_w_0()
@@ -70,17 +82,30 @@ pub(super) fn state(
         .gap(px(space::SM))
         .text_size(px(text::CAPTION))
         .line_height(px(text::CAPTION * 1.4))
-        .text_color(if matches!(tone, Tone::Error) { palette.text() } else { palette.dimmed() })
-        .child(div().size(px(6.)).mt(px(5.)).flex_none().rounded_full().bg(dot))
+        .text_color(if matches!(tone, Tone::Error) {
+            palette.text()
+        } else {
+            palette.dimmed()
+        })
+        .child(
+            div()
+                .size(px(6.))
+                .mt(px(5.))
+                .flex_none()
+                .rounded_full()
+                .bg(dot),
+        )
         .child(div().min_w_0().child(label))
 }
 
-pub(super) fn intro(
-    title: &'static str,
-    description: &'static str,
-    cx: &Context<MainView>,
-) -> Div {
-    stack().gap(px(space::XS))
-        .child(div().text_size(px(text::CARD_TITLE)).font_weight(FontWeight::SEMIBOLD).child(title))
+pub(super) fn intro(title: &'static str, description: &'static str, cx: &Context<MainView>) -> Div {
+    stack()
+        .gap(px(space::XS))
+        .child(
+            div()
+                .text_size(px(text::CARD_TITLE))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(title),
+        )
         .child(note(description, cx))
 }

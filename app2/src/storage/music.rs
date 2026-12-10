@@ -18,8 +18,7 @@ pub(super) use budget::{
 };
 use budget::{
     CATALOG_DISCOVERY_INTERVAL_MS, CATALOG_DISCOVERY_SLOTS, CATALOG_IDENTITY_PREFIX,
-    CATALOG_PLAYLIST_LIMIT, derived_match,
-    trim_snapshot_class,
+    CATALOG_PLAYLIST_LIMIT, derived_match, trim_snapshot_class,
 };
 
 #[cfg(test)]
@@ -616,7 +615,10 @@ impl Store {
     }
 }
 
-pub(super) fn account_binding_is_current(connection: &Connection, account: &Account) -> Result<bool> {
+pub(super) fn account_binding_is_current(
+    connection: &Connection,
+    account: &Account,
+) -> Result<bool> {
     Ok(connection.query_row(
         "SELECT EXISTS (SELECT 1 FROM account_source JOIN account USING (provider, profile_id)
          WHERE provider=?1 AND profile_id=?2 AND credential_ref=?3

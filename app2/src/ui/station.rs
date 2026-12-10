@@ -157,21 +157,37 @@ impl MainView {
             Route::Station(target) => Some(self.station_key(target)),
             _ => None,
         };
-        if self.station.starting.as_ref().is_some_and(|starting| Some(&starting.key) != target.as_ref()) {
+        if self
+            .station
+            .starting
+            .as_ref()
+            .is_some_and(|starting| Some(&starting.key) != target.as_ref())
+        {
             self.station.starting = None;
         }
-        if self.station.failure.as_ref().is_some_and(|(key, failure)| {
-            failure.needs_sign_in && Some(key) != target.as_ref()
-        }) {
+        if self
+            .station
+            .failure
+            .as_ref()
+            .is_some_and(|(key, failure)| failure.needs_sign_in && Some(key) != target.as_ref())
+        {
             self.station.failure = None;
         }
     }
 
     fn station_needs_account(&self, key: &PlaylistKey) -> bool {
-        let PlaylistKey::Station { provider, profile, .. } = key else { return false; };
+        let PlaylistKey::Station {
+            provider, profile, ..
+        } = key
+        else {
+            return false;
+        };
         match profile.as_deref() {
             Some(profile) => self.state.home_view().is_none_or(|(home, _)| {
-                !home.accounts.iter().any(|account| account.provider == *provider && account.profile.id == profile)
+                !home
+                    .accounts
+                    .iter()
+                    .any(|account| account.provider == *provider && account.profile.id == profile)
             }),
             None => *provider == ProviderId::YandexMusic,
         }
@@ -379,18 +395,32 @@ impl MainView {
     }
 
     fn station_dislike_available(&self, key: &PlaylistKey, cx: &Context<Self>) -> bool {
-        let Some(active) = self.station.active.as_ref().filter(|active| &active.key == key) else {
+        let Some(active) = self
+            .station
+            .active
+            .as_ref()
+            .filter(|active| &active.key == key)
+        else {
             return false;
         };
-        let Some(radio) = &active.radio else { return false; };
+        let Some(radio) = &active.radio else {
+            return false;
+        };
         self.player.read(cx).current().is_some_and(|entry| {
-            active.owns(entry) && radio.batches.contains_key(&entry.index)
-                && self.player_snapshot.sound_source.and_then(SoundSource::live_provider) == key.provider()
+            active.owns(entry)
+                && radio.batches.contains_key(&entry.index)
+                && self
+                    .player_snapshot
+                    .sound_source
+                    .and_then(SoundSource::live_provider)
+                    == key.provider()
         })
     }
 
     fn dislike_station_track(&self, expected: &PlaylistKey, cx: &Context<Self>) {
-        if !self.station_dislike_available(expected, cx) { return; }
+        if !self.station_dislike_available(expected, cx) {
+            return;
+        }
         let bar = self.player.read(cx);
         if let Some(entry) = bar.current() {
             self.send_station_feedback(

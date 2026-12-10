@@ -20,7 +20,6 @@ impl SearchTerm {
             _ => 2,
         }
     }
-
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -103,18 +102,21 @@ impl SearchQuery {
         let mut total = 0_usize;
         for term in &self.terms {
             let limit = term.fuzzy_limit();
-            let best = term.variants().flat_map(|variant| {
-                let variant_len = variant.chars().count();
-                tokens.iter().copied().filter_map(move |token| {
-                    if token.starts_with(variant) {
-                        return Some(0);
-                    }
-                    if limit == 0 || variant_len.abs_diff(token.chars().count()) > limit {
-                        return None;
-                    }
-                    Some(damerau_levenshtein(variant, token))
+            let best = term
+                .variants()
+                .flat_map(|variant| {
+                    let variant_len = variant.chars().count();
+                    tokens.iter().copied().filter_map(move |token| {
+                        if token.starts_with(variant) {
+                            return Some(0);
+                        }
+                        if limit == 0 || variant_len.abs_diff(token.chars().count()) > limit {
+                            return None;
+                        }
+                        Some(damerau_levenshtein(variant, token))
+                    })
                 })
-            }).min()?;
+                .min()?;
             if best > limit {
                 return None;
             }

@@ -186,7 +186,11 @@ impl MainView {
         cx: &Context<Self>,
     ) -> Option<Div> {
         let local = (self.home.space.is_all() || self.home.space.is_local())
-            && self.playlist.local.iter().any(|playlist| playlist.has_files);
+            && self
+                .playlist
+                .local
+                .iter()
+                .any(|playlist| playlist.has_files);
         let starting_mix = self
             .home
             .mix
@@ -194,22 +198,29 @@ impl MainView {
             .as_ref()
             .is_some_and(|(start, _)| *start == Start::Mix);
         let busy = self.home.mix.starting.is_some() || self.home.mix.feedback.is_saving();
-        let personal = !self.home.space.is_local() && visible.iter().any(|source| {
-            self.home_mix_selections(source, active, home, refreshing)
-                .next()
-                .is_some()
-        });
-        let provider_wave = self.home.space.is_all() && (personal
-            || visible.iter().any(|source| {
-                !self
-                    .home_station_selections(source, active, home, refreshing)
-                    .is_empty()
-            }));
+        let personal = !self.home.space.is_local()
+            && visible.iter().any(|source| {
+                self.home_mix_selections(source, active, home, refreshing)
+                    .next()
+                    .is_some()
+            });
+        let provider_wave = self.home.space.is_all()
+            && (personal
+                || visible.iter().any(|source| {
+                    !self
+                        .home_station_selections(source, active, home, refreshing)
+                        .is_empty()
+                }));
         let wave = local || provider_wave;
         let local_wave_ready = self.home.mix.local_wave_balance.ready;
         let running = self.recommendation_wave_running();
         let radio = self.home.space.is_all() && self.contextual_radio_running();
-        let radio_notice = self.home.mix.radio_notice.as_deref().filter(|_| self.home.space.is_all());
+        let radio_notice = self
+            .home
+            .mix
+            .radio_notice
+            .as_deref()
+            .filter(|_| self.home.space.is_all());
         let can_mix = local || personal;
         let queue_open = self.panel_is_open_on_queue();
         if !can_mix && !wave && !running && !radio && radio_notice.is_none() {
@@ -250,20 +261,32 @@ impl MainView {
                 .aria_label(crate::tr!("home.recommendation-mode"))
                 .flex()
                 .gap(px(4.))
-                .children(modes.into_iter().enumerate().map(|(index, (id, label, option))| {
-                    control_availability(
-                        section_tab(id, label, mode == option, 34 + index as isize, glass),
-                        ControlState { disabled: !mode_editable, ..ControlState::default() },
-                    )
-                    .when(mode_editable, |tab| {
-                        tab.on_activate(cx.listener(move |view, _, _, cx| {
-                            view.set_recommendation_mode(option, cx);
-                        }))
-                    })
-                    .into_any_element()
-                }))
+                .children(
+                    modes
+                        .into_iter()
+                        .enumerate()
+                        .map(|(index, (id, label, option))| {
+                            control_availability(
+                                section_tab(id, label, mode == option, 34 + index as isize, glass),
+                                ControlState {
+                                    disabled: !mode_editable,
+                                    ..ControlState::default()
+                                },
+                            )
+                            .when(mode_editable, |tab| {
+                                tab.on_activate(cx.listener(move |view, _, _, cx| {
+                                    view.set_recommendation_mode(option, cx);
+                                }))
+                            })
+                            .into_any_element()
+                        }),
+                )
         });
-        let starting_wave = self.home.mix.starting.as_ref()
+        let starting_wave = self
+            .home
+            .mix
+            .starting
+            .as_ref()
             .is_some_and(|(start, _)| *start == Start::Wave);
         let wave_balance = (self.local_wave_running()
             || local && !provider_wave && (!running || starting_wave))
@@ -275,25 +298,46 @@ impl MainView {
             .gap(px(8.))
             .children(modes)
             .when(can_mix, |row| {
-                row.child(ControlVariant::PrimaryButton.dialog_button(
-                    Button::new("home-build-mix", mix_label).variant(Variant::Default)
-                        .size(Size::Xs).tab_order(36).disabled(busy), glass,
-                ).on_click(cx.listener(|view, _, window, cx| {
-                    view.start_home_mix(Start::Mix, window, cx)
-                })))
+                row.child(
+                    ControlVariant::PrimaryButton
+                        .dialog_button(
+                            Button::new("home-build-mix", mix_label)
+                                .variant(Variant::Default)
+                                .size(Size::Xs)
+                                .tab_order(36)
+                                .disabled(busy),
+                            glass,
+                        )
+                        .on_click(cx.listener(|view, _, window, cx| {
+                            view.start_home_mix(Start::Mix, window, cx)
+                        })),
+                )
             })
             .when(wave || running, |row| {
-                row.child(ControlVariant::SecondaryButton.text_button(
-                    Button::new("home-general-wave", wave_label).size(Size::Xs)
-                        .variant(if running { Variant::Default } else { Variant::Light })
-                        .tab_order(37).disabled(!running && (busy || !provider_wave && !local_wave_ready)), glass,
-                ).on_click(cx.listener(|view, _, window, cx| {
-                    if view.recommendation_wave_running() {
-                        view.stop_recommendation_wave(cx);
-                    } else {
-                        view.start_home_mix(Start::Wave, window, cx);
-                    }
-                })))
+                row.child(
+                    ControlVariant::SecondaryButton
+                        .text_button(
+                            Button::new("home-general-wave", wave_label)
+                                .size(Size::Xs)
+                                .variant(if running {
+                                    Variant::Default
+                                } else {
+                                    Variant::Light
+                                })
+                                .tab_order(37)
+                                .disabled(
+                                    !running && (busy || !provider_wave && !local_wave_ready),
+                                ),
+                            glass,
+                        )
+                        .on_click(cx.listener(|view, _, window, cx| {
+                            if view.recommendation_wave_running() {
+                                view.stop_recommendation_wave(cx);
+                            } else {
+                                view.start_home_mix(Start::Wave, window, cx);
+                            }
+                        })),
+                )
             });
         let starting = self.home.mix.starting.as_ref().map(|(kind, _)| *kind);
         let active_label = if radio {
@@ -318,19 +362,40 @@ impl MainView {
             None
         };
         let activity = active_label.or(radio_notice).map(|label| {
-            div().flex().flex_wrap().items_center().gap(px(8.))
-                .child(div().id("home-wave-activity-status").role(Role::Status).text_size(px(12.)).text_color(secondary())
-                    .child(label.to_owned()))
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(8.))
+                .child(
+                    div()
+                        .id("home-wave-activity-status")
+                        .role(Role::Status)
+                        .text_size(px(12.))
+                        .text_color(secondary())
+                        .child(label.to_owned()),
+                )
                 .when(radio && !queue_open, |status| {
-                    status.child(ControlVariant::TextAction.text_button(
-                        Button::new("home-radio-stop", crate::tr!("home.radio-stop"))
-                            .size(Size::Xs).tab_order(43), glass,
-                    ).on_click(cx.listener(|view, _, _, cx| view.stop_contextual_radio(cx))))
+                    status.child(
+                        ControlVariant::TextAction
+                            .text_button(
+                                Button::new("home-radio-stop", crate::tr!("home.radio-stop"))
+                                    .size(Size::Xs)
+                                    .tab_order(43),
+                                glass,
+                            )
+                            .on_click(cx.listener(|view, _, _, cx| view.stop_contextual_radio(cx))),
+                    )
                 })
         });
         Some(
-            div().flex().flex_col().gap(px(4.)).child(actions)
-                .children(wave_balance).children(activity),
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .child(actions)
+                .children(wave_balance)
+                .children(activity),
         )
     }
 
@@ -338,15 +403,28 @@ impl MainView {
         let state = &self.home.mix.local_wave_balance;
         let level = state.value.level();
         let title = crate::tr!("home.wave-local-balance");
-        div().w(px(250.)).max_w_full().min_w_0().flex().flex_col().gap(px(2.))
+        div()
+            .w(px(250.))
+            .max_w_full()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
             .child(
-                div().flex().items_center().justify_between().gap(px(6.))
-                    .text_size(px(12.)).text_color(secondary())
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(6.))
+                    .text_size(px(12.))
+                    .text_color(secondary())
                     .child(title)
                     .child(div().flex_none().child(level.to_string())),
             )
             .child(slider_with_live_drag(
-                "home-wave-local-balance", title, 38,
+                "home-wave-local-balance",
+                title,
+                38,
                 Slider {
                     value: f64::from(level),
                     min: 0.,
@@ -361,21 +439,48 @@ impl MainView {
             .when(state.failed, |balance| {
                 let notice = crate::tr!("home.wave-local-balance-write-error");
                 balance.child(
-                    div().flex().flex_wrap().items_center().gap(px(4.))
-                        .child(div().id("home-wave-local-balance-error")
-                            .accessibility_id("home-wave-local-balance-error")
-                            .role(Role::Status).aria_label(notice)
-                            .text_size(px(12.)).text_color(secondary()).child(notice))
-                        .child(ControlVariant::TextAction.text_button(
-                            Button::new("home-wave-local-balance-retry", crate::tr!("home.wave-local-balance-retry"))
-                                .size(Size::Xs).tab_order(39), self.glass_controls(cx),
-                        ).on_click(cx.listener(|view, _, _, cx| view.retry_local_wave_balance(cx)))),
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(4.))
+                        .child(
+                            div()
+                                .id("home-wave-local-balance-error")
+                                .accessibility_id("home-wave-local-balance-error")
+                                .role(Role::Status)
+                                .aria_label(notice)
+                                .text_size(px(12.))
+                                .text_color(secondary())
+                                .child(notice),
+                        )
+                        .child(
+                            ControlVariant::TextAction
+                                .text_button(
+                                    Button::new(
+                                        "home-wave-local-balance-retry",
+                                        crate::tr!("home.wave-local-balance-retry"),
+                                    )
+                                    .size(Size::Xs)
+                                    .tab_order(39),
+                                    self.glass_controls(cx),
+                                )
+                                .on_click(
+                                    cx.listener(|view, _, _, cx| view.retry_local_wave_balance(cx)),
+                                ),
+                        ),
                 )
             })
     }
 
     pub(super) fn stop_home_recommendation_work(&mut self, cx: &mut Context<Self>) {
-        if self.home.mix.starting.as_ref().is_some_and(|(kind, _)| *kind == Start::Mix) {
+        if self
+            .home
+            .mix
+            .starting
+            .as_ref()
+            .is_some_and(|(kind, _)| *kind == Start::Mix)
+        {
             self.home.mix.starting = None;
         }
         if self.recommendation_wave_running() {
@@ -396,14 +501,23 @@ impl MainView {
         };
         let active = FeedSource::active(home);
         let available = FeedSource::available(home);
-        let sources: Vec<_> = self.home_visible_sources(&available).into_iter().cloned().collect();
+        let sources: Vec<_> = self
+            .home_visible_sources(&available)
+            .into_iter()
+            .cloned()
+            .collect();
         let selected_space = self.home.space.clone();
         let scope = match &selected_space {
             super::HomeSpace::All => None,
             super::HomeSpace::Local => Some(Scope::Local),
             super::HomeSpace::Feed(source) => {
-                let Some(profile) = source.profile.clone() else { return };
-                Some(Scope::Provider { provider: source.provider, profile })
+                let Some(profile) = source.profile.clone() else {
+                    return;
+                };
+                Some(Scope::Provider {
+                    provider: source.provider,
+                    profile,
+                })
             }
         };
         let selections = sources
@@ -418,16 +532,23 @@ impl MainView {
                 .collect(),
         };
         let local = (self.home.space.is_all() || self.home.space.is_local())
-            && self.playlist.local.iter().any(|playlist| playlist.has_files);
+            && self
+                .playlist
+                .local
+                .iter()
+                .any(|playlist| playlist.has_files);
         let local_wave = kind == Start::Wave
             && local
             && (self.home.space.is_local() || (selections.is_empty() && stations.is_empty()));
         if local_wave && !self.home.mix.local_wave_balance.ready {
             return;
         }
-        if selections.is_empty() && stations.is_empty()
+        if selections.is_empty()
+            && stations.is_empty()
             && !(local_wave || kind == Start::Mix && local)
-        { return; }
+        {
+            return;
+        }
         let cancelled = Arc::new(AtomicBool::new(false));
         let work = cancelled.clone();
         let applying = cancelled.clone();
@@ -464,13 +585,21 @@ impl MainView {
                     let same_scope = view.home.space == selected_space
                         && view.state.home_view().is_some_and(|(home, _)| {
                             let available = FeedSource::available(home);
-                            view.home_visible_sources(&available).into_iter().eq(sources.iter())
+                            view.home_visible_sources(&available)
+                                .into_iter()
+                                .eq(sources.iter())
                         });
                     if !same_scope || view.player.read(cx).snapshot().queue_revision != before {
                         view.home.mix.notice = Some(crate::tr!("home.mix-stale").into());
                     } else {
                         match result {
-                            Ok(mix) => view.play_home_mix(mix, (kind == Start::Mix).then_some(mode), true, window, cx),
+                            Ok(mix) => view.play_home_mix(
+                                mix,
+                                (kind == Start::Mix).then_some(mode),
+                                true,
+                                window,
+                                cx,
+                            ),
                             Err(error) => {
                                 eprintln!("Не удалось собрать микс Mediadeka: {error}");
                                 view.home.mix.notice = Some(crate::tr!("home.mix-error").into());
@@ -513,10 +642,15 @@ impl MainView {
         });
         let bar = self.player.read(cx);
         let revision = bar.queue_replacement_revision();
-        if previous == revision { return; }
+        if previous == revision {
+            return;
+        }
         let snapshot: Vec<_> = bar.entries().cloned().collect();
         let space = self.home.space.clone();
-        self.home.mix.save.set_candidate(revision, space, mode, &snapshot);
+        self.home
+            .mix
+            .save
+            .set_candidate(revision, space, mode, &snapshot);
         self.home.mix.reasons = (!mix.reasons.is_empty()).then_some((revision, mix.reasons));
         self.home.mix.radio_notice = None;
         self.home
@@ -554,15 +688,20 @@ fn load_first(
             wave: Some(batch.feed),
         });
     }
-    let (picks, unavailable) = recommendations::home_snapshot(store, selections, mode, scope, access, cancelled)?;
+    let (picks, unavailable) =
+        recommendations::home_snapshot(store, selections, mode, scope, access, cancelled)?;
     let (entries, reasons) = ranked_entries(picks);
     Ok(Started {
-        reasons, entries, unavailable,
+        reasons,
+        entries,
+        unavailable,
         wave: None,
     })
 }
 
-fn ranked_entries(picks: Vec<recommendations::hybrid::Pick>) -> (Vec<QueueEntry>, Vec<(LikeIdentity, Vec<Basis>)>) {
+fn ranked_entries(
+    picks: Vec<recommendations::hybrid::Pick>,
+) -> (Vec<QueueEntry>, Vec<(LikeIdentity, Vec<Basis>)>) {
     let mut entries = Vec::with_capacity(picks.len());
     let mut reasons = Vec::with_capacity(picks.len());
     for pick in picks {

@@ -125,9 +125,11 @@ impl MainView {
                         .min_w_0()
                         .gap(px(space::MD))
                         .child(title_element)
-                        .child(status("library-counts", count_label)
-                            .text_size(px(text::CAPTION))
-                            .flex_none())
+                        .child(
+                            status("library-counts", count_label)
+                                .text_size(px(text::CAPTION))
+                                .flex_none(),
+                        )
                         .child(div().flex_1().min_w_0())
                         .when(track_table && count > 0, |row| {
                             row.child(self.track_library_play_actions(cx))
@@ -207,34 +209,48 @@ impl MainView {
                         .child(if selected {
                             self.selection_actions(width < 620., cx).into_any_element()
                         } else {
-                            self.track_table_controls(width, window, cx).into_any_element()
+                            self.track_table_controls(width, window, cx)
+                                .into_any_element()
                         })
                         .when(selected && library.selection_playlists_open, |bar| {
-                            bar.child(deferred(
-                                self.selection_playlist_overlay(cx)
-                                    .max_h(px(128.))
-                                    .overflow_y_scroll()
-                                    .occlude(),
-                            ).priority(1))
+                            bar.child(
+                                deferred(
+                                    self.selection_playlist_overlay(cx)
+                                        .max_h(px(128.))
+                                        .overflow_y_scroll()
+                                        .occlude(),
+                                )
+                                .priority(1),
+                            )
                         }),
                 )
             })
-            .when(!track_table && local_group.is_none() && (tab == LibraryTab::Playlists || filter_controls), |header| {
-                header.child(
-                    div().w_full().flex().flex_wrap().items_center().gap(px(space::SM))
-                        .when(tab == LibraryTab::Playlists, |row| {
-                            row.child(self.local_playlist_toolbar(cx))
-                                .child(self.smart_playlist_commands(cx))
-                        })
-                        .when(filter_controls, |row| {
-                            if let Some(kind) = collection {
-                                row.child(self.collection_menu(kind, !wide, window, cx))
-                            } else {
-                                row.child(self.library_filters_trigger(!wide, cx))
-                            }
-                        }),
-                )
-            })
+            .when(
+                !track_table
+                    && local_group.is_none()
+                    && (tab == LibraryTab::Playlists || filter_controls),
+                |header| {
+                    header.child(
+                        div()
+                            .w_full()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(px(space::SM))
+                            .when(tab == LibraryTab::Playlists, |row| {
+                                row.child(self.local_playlist_toolbar(cx))
+                                    .child(self.smart_playlist_commands(cx))
+                            })
+                            .when(filter_controls, |row| {
+                                if let Some(kind) = collection {
+                                    row.child(self.collection_menu(kind, !wide, window, cx))
+                                } else {
+                                    row.child(self.library_filters_trigger(!wide, cx))
+                                }
+                            }),
+                    )
+                },
+            )
             .when(
                 !self.is_tracks_table() && filter_controls && show_filter_row,
                 |header| {
@@ -306,10 +322,9 @@ impl MainView {
                     .child(self.smart_playlist_definitions(&library.location.query, window, cx))
             })
             .children(self.collection_status(tab, presentation, loading, cx))
-            .when(
-                presentation == ContentPresentation::Empty,
-                |header| header.child(self.library_empty(tab, cx)),
-            )
+            .when(presentation == ContentPresentation::Empty, |header| {
+                header.child(self.library_empty(tab, cx))
+            })
             .when(count > 0 && list, |header| {
                 if group_hero_height.is_some() {
                     header.child(div().h(px(COLUMN_HEADER_HEIGHT)).flex_none())
@@ -503,14 +518,21 @@ impl MainView {
         let library = &self.music.collections;
         let sources = &library.location.sources;
         library.errors.iter().filter(move |&(&provider, _)| {
-            sources.is_empty() || sources.iter().any(|scope| scope.provider() == Some(provider))
+            sources.is_empty()
+                || sources
+                    .iter()
+                    .any(|scope| scope.provider() == Some(provider))
         })
     }
 
     fn collection_presentation(&self, count: usize, loading: bool) -> ContentPresentation {
         let has_issue = self.music.collections.collection_error().is_some()
             || self.visible_library_issues().next().is_some();
-        let notice = has_issue.then_some(if count > 0 { NoticeTone::Warning } else { NoticeTone::Error });
+        let notice = has_issue.then_some(if count > 0 {
+            NoticeTone::Warning
+        } else {
+            NoticeTone::Error
+        });
         ContentPresentation::resolve(
             ContentAvailability::from(count > 0),
             ContentActivity::new(loading, notice),
@@ -535,7 +557,11 @@ impl MainView {
         let projection_only = smart && library.error.is_none() && retry_sources.is_empty();
         let updated = library.sync.updated && !loading && !retry && reconnect.is_empty();
         let sources = |issues: &[(&ProviderId, &(String, bool))]| {
-            issues.iter().map(|(provider, _)| provider.display_name()).collect::<Vec<_>>().join(", ")
+            issues
+                .iter()
+                .map(|(provider, _)| provider.display_name())
+                .collect::<Vec<_>>()
+                .join(", ")
         };
         let status_item = match presentation {
             ContentPresentation::ColdLoading => presentation.render_status(
@@ -554,7 +580,10 @@ impl MainView {
                 let message = if retry_sources.is_empty() {
                     crate::tr!("library.refresh-read-error").to_owned()
                 } else {
-                    crate::trf!("library.refresh-sources-error", providers = sources(&retry_sources))
+                    crate::trf!(
+                        "library.refresh-sources-error",
+                        providers = sources(&retry_sources)
+                    )
                 };
                 presentation.render_status("collection-error", message, None, cx)
             }
@@ -563,9 +592,8 @@ impl MainView {
         if status_item.is_none() && !updated && !retry && reconnect.is_empty() {
             return None;
         }
-        let reconnect_message = (!reconnect.is_empty()).then(|| {
-            crate::trf!("library.sign-in-again", providers = sources(&reconnect))
-        });
+        let reconnect_message = (!reconnect.is_empty())
+            .then(|| crate::trf!("library.sign-in-again", providers = sources(&reconnect)));
         Some(
             div()
                 .flex()
@@ -711,17 +739,45 @@ impl MainView {
                         builder.parent_node().set_live(Live::Polite);
                     }),
             )
-            .child(action("library-selection-queue", crate::tr!("library.selection-queue"), 41, IconName::ListMusic)
-                .on_activate(cx.listener(|view, _, _, cx| view.selection_add_to_queue(cx))))
-            .child(action("library-selection-playlist", crate::tr!("library.selection-playlist"), 42, IconName::Plus)
-                .on_activate(cx.listener(|view, _, _, cx| view.selection_playlists_toggle(cx))))
-            .child(action("library-selection-favorite", crate::tr!("library.selection-favorite"), 43, IconName::Heart)
-                .on_activate(cx.listener(|view, _, _, cx| view.selection_save_favorites(cx))))
-            .child(action("library-selection-clear", crate::tr!("library.selection-clear"), 44, IconName::X)
+            .child(
+                action(
+                    "library-selection-queue",
+                    crate::tr!("library.selection-queue"),
+                    41,
+                    IconName::ListMusic,
+                )
+                .on_activate(cx.listener(|view, _, _, cx| view.selection_add_to_queue(cx))),
+            )
+            .child(
+                action(
+                    "library-selection-playlist",
+                    crate::tr!("library.selection-playlist"),
+                    42,
+                    IconName::Plus,
+                )
+                .on_activate(cx.listener(|view, _, _, cx| view.selection_playlists_toggle(cx))),
+            )
+            .child(
+                action(
+                    "library-selection-favorite",
+                    crate::tr!("library.selection-favorite"),
+                    43,
+                    IconName::Heart,
+                )
+                .on_activate(cx.listener(|view, _, _, cx| view.selection_save_favorites(cx))),
+            )
+            .child(
+                action(
+                    "library-selection-clear",
+                    crate::tr!("library.selection-clear"),
+                    44,
+                    IconName::X,
+                )
                 .on_activate(cx.listener(|view, _, _, cx| {
                     view.music.collections.selection_clear();
                     cx.notify();
-                })))
+                })),
+            )
     }
 
     fn selection_playlist_overlay(&self, cx: &Context<Self>) -> Stateful<Div> {

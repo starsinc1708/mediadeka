@@ -485,7 +485,8 @@ fn playlist_failure(key: &PlaylistKey, error: &ReadError) -> SourceFailure {
             ErrorKind::RateLimited { .. } => tr!("settings.connections.rate-limited").into(),
             _ => tr!("playlist.refresh-provider-error").into(),
         },
-        ReadError::Store(_) | ReadError::Access(crate::playlist::library::AccessError::Store(_)) => {
+        ReadError::Store(_)
+        | ReadError::Access(crate::playlist::library::AccessError::Store(_)) => {
             tr!("playlist.refresh-read-error").into()
         }
         ReadError::Access(_) | ReadError::Removed => error.to_string(),

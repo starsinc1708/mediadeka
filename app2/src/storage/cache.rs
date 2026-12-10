@@ -49,10 +49,8 @@ impl OfflineStorageUsage {
 
     pub(crate) fn read(profile: &Path) -> Result<Self> {
         crate::runtime::assert_not_foreground("offline storage usage");
-        let mut connection = Connection::open_with_flags(
-            profile.join(DATABASE),
-            OpenFlags::SQLITE_OPEN_READ_ONLY,
-        )?;
+        let mut connection =
+            Connection::open_with_flags(profile.join(DATABASE), OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         connection.busy_timeout(BUSY_TIMEOUT)?;
         let snapshot = connection.transaction()?;
         let (audio_downloads, audio_cache) = audio_usage(&snapshot, profile).unwrap_or_default();
@@ -79,7 +77,8 @@ impl OfflineStorageUsage {
                     "SELECT (SELECT COALESCE(SUM(encoded_bytes), 0) FROM music_snapshot
                               WHERE NOT ({}) AND NOT ({}))
                           + (SELECT COALESCE(SUM(octet_length(payload)), 0) FROM home_cache)",
-                    music::CATALOG_DETAIL_SLOTS, music::CATALOG_PLAYLIST_SLOTS,
+                    music::CATALOG_DETAIL_SLOTS,
+                    music::CATALOG_PLAYLIST_SLOTS,
                 ),
             ),
             lyrics: measure_payload(
@@ -117,7 +116,8 @@ fn audio_usage(connection: &Connection, profile: &Path) -> Result<(MeasuredBytes
         Err(error) if error.kind() == io::ErrorKind::NotFound => true,
         _ => return Ok((MeasuredBytes::Unknown, MeasuredBytes::Unknown)),
     };
-    let mut query = connection.prepare("SELECT file_name, byte_count, retained FROM sound_cache")?;
+    let mut query =
+        connection.prepare("SELECT file_name, byte_count, retained FROM sound_cache")?;
     let mut rows = query.query([])?;
     let mut totals = [0_u64; 2];
     let mut incomplete = [false; 2];

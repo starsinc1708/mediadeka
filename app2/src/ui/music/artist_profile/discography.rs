@@ -15,7 +15,10 @@ use crate::{
             music::fluid_cover,
         },
         design_system::controls::{ControlDensity, ControlState, ControlVariant},
-        fluid_glass::{artwork::Seed, tokens::{space, text}},
+        fluid_glass::{
+            artwork::Seed,
+            tokens::{space, text},
+        },
         playlist::navigation::Destination,
         theme::secondary,
         workspace::MusicTarget,
@@ -94,11 +97,20 @@ impl MainView {
             )
         }));
         let type_controls = [
-            ("artist-type-album", crate::tr!("library.albums"), ReleaseKind::Album),
-            ("artist-type-single", crate::tr!("catalog.singles"), ReleaseKind::Single),
+            (
+                "artist-type-album",
+                crate::tr!("library.albums"),
+                ReleaseKind::Album,
+            ),
+            (
+                "artist-type-single",
+                crate::tr!("catalog.singles"),
+                ReleaseKind::Single,
+            ),
             ("artist-type-ep", "EP", ReleaseKind::Ep),
         ];
-        let show_types = filters.kind.is_some() || detail.discography.kinds.into_iter().any(|kind| kind);
+        let show_types =
+            filters.kind.is_some() || detail.discography.kinds.into_iter().any(|kind| kind);
         let releases = detail.discography.indices.clone();
         let release_count = releases.len();
         let controls = div()
@@ -109,9 +121,11 @@ impl MainView {
                 controls.child(filter_row(
                     "artist-filter-sources",
                     crate::tr!("library.services-column"),
-                    source_controls.enumerate().map(|(index, (id, name, filter))| {
-                        self.artist_filter(id, name, filter, 375 + index as isize, filters, cx)
-                    }),
+                    source_controls
+                        .enumerate()
+                        .map(|(index, (id, name, filter))| {
+                            self.artist_filter(id, name, filter, 375 + index as isize, filters, cx)
+                        }),
                 ))
             })
             .when(show_types, |controls| {
@@ -123,11 +137,20 @@ impl MainView {
                     filters,
                     cx,
                 );
-                let types = type_controls.into_iter().enumerate().filter_map(|(index, (id, name, kind))| {
-                    (detail.discography.kinds[index] || filters.kind == Some(kind)).then(|| {
-                        self.artist_filter(id, name, Filter::Kind(Some(kind)), 383 + index as isize, filters, cx)
-                    })
-                });
+                let types = type_controls.into_iter().enumerate().filter_map(
+                    |(index, (id, name, kind))| {
+                        (detail.discography.kinds[index] || filters.kind == Some(kind)).then(|| {
+                            self.artist_filter(
+                                id,
+                                name,
+                                Filter::Kind(Some(kind)),
+                                383 + index as isize,
+                                filters,
+                                cx,
+                            )
+                        })
+                    },
+                );
                 controls.child(filter_row(
                     "artist-filter-types",
                     crate::tr!("catalog.release-type"),
@@ -316,13 +339,27 @@ impl MainView {
             ControlVariant::SecondaryButton
         };
         let button = variant
-            .with_density(button(id.into(), name.clone(), order), ControlDensity::Compact)
+            .with_density(
+                button(id.into(), name.clone(), order),
+                ControlDensity::Compact,
+            )
             .text_size(px(text::CAPTION))
             .when(!matches!(filter, Filter::Reset), |button| {
-                button.aria_toggled(if selected { Toggled::True } else { Toggled::False })
+                button.aria_toggled(if selected {
+                    Toggled::True
+                } else {
+                    Toggled::False
+                })
             });
         variant
-            .paint(button, material, ControlState { active: selected, ..Default::default() })
+            .paint(
+                button,
+                material,
+                ControlState {
+                    active: selected,
+                    ..Default::default()
+                },
+            )
             .child(name)
             .on_activate(cx.listener(move |view, _, _, cx| {
                 if let Some(detail) = view.music.object.as_mut() {

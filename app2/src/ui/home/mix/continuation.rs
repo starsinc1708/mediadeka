@@ -5,7 +5,11 @@ use std::sync::{
 
 use gpui::Context;
 
-use crate::{music::recommendations::{Mode, wave}, storage::Store, ui::MainView};
+use crate::{
+    music::recommendations::{Mode, wave},
+    storage::Store,
+    ui::MainView,
+};
 
 use super::{Job, Start, ranked_entries, unavailable_notice};
 
@@ -48,9 +52,12 @@ impl WaveUi {
 
 impl MainView {
     pub(super) fn local_wave_running(&self) -> bool {
-        self.home.mix.wave.active.as_ref().is_some_and(|active| {
-            active.kind == Start::Wave && active.feed.is_local()
-        })
+        self.home
+            .mix
+            .wave
+            .active
+            .as_ref()
+            .is_some_and(|active| active.kind == Start::Wave && active.feed.is_local())
     }
 
     pub(super) fn set_recommendation_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
@@ -59,7 +66,8 @@ impl MainView {
         }
         self.home.mix.mode = mode;
         let mix = &mut self.home.mix;
-        mix.wave.update_preferences(mode, mix.local_wave_balance.value);
+        mix.wave
+            .update_preferences(mode, mix.local_wave_balance.value);
         self.sync_home_daily_mix(cx);
         cx.notify();
     }
@@ -191,7 +199,8 @@ impl MainView {
                 match batch {
                     Ok((mut batch, draft)) => {
                         let changed = batch.update_preferences(
-                            view.home.mix.mode, view.home.mix.local_wave_balance.value,
+                            view.home.mix.mode,
+                            view.home.mix.local_wave_balance.value,
                         );
                         let picks = if player.snapshot().queue_revision == previous && !changed {
                             draft
@@ -219,7 +228,10 @@ impl MainView {
                             );
                         } else {
                             view.home.mix.wave.begin(Some((kind, batch.feed)), queue);
-                            let reason_snapshot = view.home.mix.reasons
+                            let reason_snapshot = view
+                                .home
+                                .mix
+                                .reasons
                                 .get_or_insert_with(|| (queue, Vec::new()));
                             if reason_snapshot.0 != queue {
                                 *reason_snapshot = (queue, Vec::new());
@@ -237,11 +249,14 @@ impl MainView {
                             view.home.mix.radio_notice =
                                 Some(crate::tr!("home.radio-replenish-failed").into());
                         } else {
-                            view.home.mix.notice = Some(if local {
-                                crate::tr!("home.wave-local-replenish-failed")
-                            } else {
-                                crate::tr!("home.wave-replenish-failed")
-                            }.into());
+                            view.home.mix.notice = Some(
+                                if local {
+                                    crate::tr!("home.wave-local-replenish-failed")
+                                } else {
+                                    crate::tr!("home.wave-replenish-failed")
+                                }
+                                .into(),
+                            );
                         }
                     }
                 }

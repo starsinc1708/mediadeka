@@ -376,7 +376,9 @@ impl MainView {
                         selected,
                     )
                     .child(Icon::new(glyph).pixel_size(px(16.)))
-                    .when(!compact, |tab| tab.child(div().min_w_0().truncate().child(label)))
+                    .when(!compact, |tab| {
+                        tab.child(div().min_w_0().truncate().child(label))
+                    })
                     .on_activate(cx.listener(move |view, _, window, cx| {
                         if view.is_settings_login() || view.disconnecting() {
                             return;
@@ -526,7 +528,9 @@ impl MainView {
             } else {
                 gpui::Hsla::from(rgb(fluid::SECONDARY))
             }))
-            .when(!compact, |link| link.child(div().min_w_0().truncate().child(label)));
+            .when(!compact, |link| {
+                link.child(div().min_w_0().truncate().child(label))
+            });
         let material = self.glass_controls(cx);
         let style = |hovered, pressed, focused| {
             ControlVariant::TextAction.resolve(

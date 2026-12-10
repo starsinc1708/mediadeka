@@ -38,7 +38,11 @@ const WIDE_ACTION_WIDTH: f32 = 105.;
 const COMPACT_ACTION_WIDTH: f32 = 72.;
 
 pub(super) fn track_action_width(width: f32) -> f32 {
-    if width < 620. { COMPACT_ACTION_WIDTH } else { WIDE_ACTION_WIDTH }
+    if width < 620. {
+        COMPACT_ACTION_WIDTH
+    } else {
+        WIDE_ACTION_WIDTH
+    }
 }
 
 const SORTS: [(LibrarySort, &str, &str); 4] = [
@@ -135,13 +139,20 @@ impl MainView {
     pub(super) fn tracks_table_geometry(&self, width: f32) -> Table {
         let [album, artist, source, duration] = self.music.track_table.widths;
         let narrow = width < 620.;
-        let cover = if self.tracks_compact() || narrow { 26. } else { 42. };
+        let cover = if self.tracks_compact() || narrow {
+            26.
+        } else {
+            42.
+        };
         let available = (width - cover - track_action_width(width) - 48.).max(0.);
         let duration = if narrow { 42. } else { duration.min(68.) };
-        let source = if narrow { 34. } else { source.min(available * 0.18).max(36.) };
+        let source = if narrow {
+            34.
+        } else {
+            source.min(available * 0.18).max(36.)
+        };
         let text_room = available - source - duration;
-        let artist = (text_room >= 236. && width >= 620.)
-            .then_some(artist.min(text_room - 144.));
+        let artist = (text_room >= 236. && width >= 620.).then_some(artist.min(text_room - 144.));
         let album = (width >= 790. && text_room - artist.unwrap_or_default() >= 264.)
             .then_some(album.min(text_room - artist.unwrap_or_default() - 144.));
         Table {
@@ -358,7 +369,11 @@ impl MainView {
             .child(track_search)
             .child(self.track_source_filters(cx))
             .child(self.library_download_filter(true, 40, cx))
-            .child(div().flex_none().child(self.track_sort_menu(width, window, cx)))
+            .child(
+                div()
+                    .flex_none()
+                    .child(self.track_sort_menu(width, window, cx)),
+            )
     }
 
     pub(super) fn move_track_column(
@@ -620,19 +635,20 @@ impl MainView {
         let compact = self.tracks_compact();
         let opened = menu.cursor.is_some();
         let material = self.glass_controls(cx);
-        let trigger = self.library_track_order_trigger(width < 850., opened, cx)
+        let trigger = self
+            .library_track_order_trigger(width < 850., opened, cx)
             .on_toggle(
-            opened,
-            cx.listener(|view, _, window, cx| {
-                if !view.dismiss_collection_menu(window, cx) {
-                    let current = view.music.collections.location.sort;
-                    let menu = &mut view.music.collection_menu;
-                    menu.cursor = SORTS.iter().position(|&(sort, _, _)| sort == current);
-                    window.focus(&menu.focus, cx);
-                    cx.notify();
-                }
-            }),
-        );
+                opened,
+                cx.listener(|view, _, window, cx| {
+                    if !view.dismiss_collection_menu(window, cx) {
+                        let current = view.music.collections.location.sort;
+                        let menu = &mut view.music.collection_menu;
+                        menu.cursor = SORTS.iter().position(|&(sort, _, _)| sort == current);
+                        window.focus(&menu.focus, cx);
+                        cx.notify();
+                    }
+                }),
+            );
         menu.bounds
             .capture(trigger)
             .when_some(menu.cursor, |trigger, cursor| {

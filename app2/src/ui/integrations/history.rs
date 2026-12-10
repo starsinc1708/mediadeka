@@ -1,10 +1,17 @@
-use gpui::{Context, Task};
-use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+use super::Integrations;
 use crate::{
-    integrations::{Service, listenbrainz::{API, Client}, personalization::RemoteListen},
+    integrations::{
+        Service,
+        listenbrainz::{API, Client},
+        personalization::RemoteListen,
+    },
     storage::Store,
 };
-use super::Integrations;
+use gpui::{Context, Task};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 
 enum Notice {
     Unavailable,
@@ -18,7 +25,10 @@ enum Notice {
 
 impl Notice {
     fn is_read_failure(&self) -> bool {
-        matches!(self, Self::Unavailable | Self::ReadFailed | Self::CachedReadFailed)
+        matches!(
+            self,
+            Self::Unavailable | Self::ReadFailed | Self::CachedReadFailed
+        )
     }
 
     fn message(&self) -> (String, bool) {
@@ -28,15 +38,23 @@ impl Notice {
             Self::CachedReadFailed => ("settings.integration.history-cache-failed", true),
             Self::QueueFailed => ("settings.integration.history-queue-failed", true),
             Self::ExportFailed => ("settings.integration.history-export-failed", true),
-            Self::Queue { pending, blocked } => return (
-                crate::trf!("settings.integration.listenbrainz-queue-count", pending = *pending, blocked = *blocked),
-                false,
-            ),
+            Self::Queue { pending, blocked } => {
+                return (
+                    crate::trf!(
+                        "settings.integration.listenbrainz-queue-count",
+                        pending = *pending,
+                        blocked = *blocked
+                    ),
+                    false,
+                );
+            }
             Self::Exported(0) => ("settings.integration.history-no-eligible-listens", false),
-            Self::Exported(count) => return (
-                crate::trf!("account.listenbrainz-history-enqueued", count = *count),
-                false,
-            ),
+            Self::Exported(count) => {
+                return (
+                    crate::trf!("account.listenbrainz-history-enqueued", count = *count),
+                    false,
+                );
+            }
         };
         (crate::localization::text(key).to_owned(), warning)
     }
@@ -67,7 +85,9 @@ pub(super) struct History {
 
 impl History {
     pub(super) fn cancel(&mut self) {
-        if let Some(flag) = self.cancelled.take() { flag.store(true, Ordering::Release); }
+        if let Some(flag) = self.cancelled.take() {
+            flag.store(true, Ordering::Release);
+        }
         self.task = None;
         self.confirm_clear = false;
         if self.read_revision.take().is_some() {
@@ -104,15 +124,18 @@ impl History {
 }
 
 impl Drop for History {
-    fn drop(&mut self) { self.cancel(); }
+    fn drop(&mut self) {
+        self.cancel();
+    }
 }
 
 impl Integrations {
     pub(in crate::ui) fn history_read_permitted(&self) -> bool {
         self.preferences.consent(Service::ListenBrainz).remote_reads
-            && self.pending_preferences.as_ref().is_none_or(|preferences| {
-                preferences.consent(Service::ListenBrainz).remote_reads
-            })
+            && self
+                .pending_preferences
+                .as_ref()
+                .is_none_or(|preferences| preferences.consent(Service::ListenBrainz).remote_reads)
     }
 
     pub(in crate::ui) fn history_ready(&self) -> bool {
@@ -128,13 +151,17 @@ impl Integrations {
     }
 
     pub(in crate::ui) fn history_read_note(&self) -> Option<String> {
-        self.history.note.as_ref()
+        self.history
+            .note
+            .as_ref()
             .filter(|notice| notice.is_read_failure())
             .map(|notice| notice.message().0)
     }
 
     pub(in crate::ui) fn history_operation_note(&self) -> Option<(String, bool)> {
-        self.history.note.as_ref()
+        self.history
+            .note
+            .as_ref()
             .filter(|notice| !notice.is_read_failure())
             .map(Notice::message)
     }
@@ -149,12 +176,17 @@ impl Integrations {
         let snapshot = self.history.remote.as_ref()?;
         (self.history_read_permitted()
             && self.history_revision().as_deref() == Some(snapshot.revision.as_str()))
-            .then_some((snapshot.rows.as_slice(), snapshot.stale))
+        .then_some((snapshot.rows.as_slice(), snapshot.stale))
     }
 
     pub(super) fn restore_remote_history(&mut self, cx: &mut Context<Self>) {
         let revision = self.history_revision();
-        if self.history.read_revision.as_deref().is_some_and(|old| Some(old) != revision.as_deref()) {
+        if self
+            .history
+            .read_revision
+            .as_deref()
+            .is_some_and(|old| Some(old) != revision.as_deref())
+        {
             self.history.cancel();
         }
         if let Some(snapshot) = &self.history.remote {
@@ -168,8 +200,12 @@ impl Integrations {
 
     pub(in crate::ui) fn read_history(&mut self, refresh: bool, cx: &mut Context<Self>) {
         let row = &self.rows[Service::ListenBrainz as usize];
-        if !self.history_read_permitted() || !row.supports_history() || self.history_busy() { return; }
-        let Some((revision, name)) = row.read_context() else { return; };
+        if !self.history_read_permitted() || !row.supports_history() || self.history_busy() {
+            return;
+        }
+        let Some((revision, name)) = row.read_context() else {
+            return;
+        };
         let flag = self.history.begin();
         self.history.read_revision = Some(revision.clone());
         let requested_revision = revision.clone();
@@ -177,37 +213,51 @@ impl Integrations {
             let result = if refresh {
                 let cancel = flag.clone();
                 let binding = revision.clone();
-                let outcome = crate::runtime::network().spawn(move || {
-                    let allowed = Store::open_default().and_then(|store| store.may_read_listenbrainz_history(&binding))
-                        .map_err(|_| ())?;
-                    if !allowed || cancel.load(Ordering::Acquire) {
-                        return Ok(ReadOutcome::Superseded);
-                    }
-                    match Client::at(API, None).lookup(&name, None, 100, Some(&cancel)).map_err(|_| ())? {
-                        Some(rows) => Ok(ReadOutcome::Snapshot(rows)),
-                        None => Ok(ReadOutcome::Unavailable),
-                    }
-                }).await;
+                let outcome = crate::runtime::network()
+                    .spawn(move || {
+                        let allowed = Store::open_default()
+                            .and_then(|store| store.may_read_listenbrainz_history(&binding))
+                            .map_err(|_| ())?;
+                        if !allowed || cancel.load(Ordering::Acquire) {
+                            return Ok(ReadOutcome::Superseded);
+                        }
+                        match Client::at(API, None)
+                            .lookup(&name, None, 100, Some(&cancel))
+                            .map_err(|_| ())?
+                        {
+                            Some(rows) => Ok(ReadOutcome::Snapshot(rows)),
+                            None => Ok(ReadOutcome::Unavailable),
+                        }
+                    })
+                    .await;
                 match outcome {
                     Ok(ReadOutcome::Snapshot(rows)) if !flag.load(Ordering::Acquire) => {
-                        crate::runtime::database().spawn(move || {
-                            let saved = Store::open_default()?.cache_listenbrainz_history(&revision, &rows)?;
-                            Ok::<_, crate::storage::StoreError>(if saved {
-                                ReadOutcome::Snapshot(rows)
-                            } else {
-                                ReadOutcome::Superseded
+                        crate::runtime::database()
+                            .spawn(move || {
+                                let saved = Store::open_default()?
+                                    .cache_listenbrainz_history(&revision, &rows)?;
+                                Ok::<_, crate::storage::StoreError>(if saved {
+                                    ReadOutcome::Snapshot(rows)
+                                } else {
+                                    ReadOutcome::Superseded
+                                })
                             })
-                        }).await.map_err(|_| ())
+                            .await
+                            .map_err(|_| ())
                     }
                     other => other,
                 }
             } else {
-                crate::runtime::database().spawn(move || Store::open_default()?.cached_listenbrainz_history(&revision))
-                    .await.map(|rows| rows.map_or(ReadOutcome::CacheMiss, ReadOutcome::Snapshot))
+                crate::runtime::database()
+                    .spawn(move || Store::open_default()?.cached_listenbrainz_history(&revision))
+                    .await
+                    .map(|rows| rows.map_or(ReadOutcome::CacheMiss, ReadOutcome::Snapshot))
                     .map_err(|_| ())
             };
             let _ = this.update(cx, |this, cx| {
-                if flag.load(Ordering::Acquire) { return; }
+                if flag.load(Ordering::Acquire) {
+                    return;
+                }
                 this.history.task = None;
                 this.history.cancelled = None;
                 if !this.history_read_permitted()
@@ -225,7 +275,9 @@ impl Integrations {
                             stale: false,
                         });
                     }
-                    Ok(ReadOutcome::Unavailable) => this.history.note_read_failure(Notice::Unavailable),
+                    Ok(ReadOutcome::Unavailable) => {
+                        this.history.note_read_failure(Notice::Unavailable)
+                    }
                     Ok(ReadOutcome::Superseded | ReadOutcome::CacheMiss) => {}
                     Err(()) if refresh => this.history.note_read_failure(Notice::ReadFailed),
                     Err(()) => this.history.note = Some(Notice::CachedReadFailed),
@@ -241,8 +293,12 @@ impl Integrations {
     }
 
     pub(in crate::ui) fn queue_summary(&mut self, discard: bool, cx: &mut Context<Self>) {
-        if self.history_busy() { return; }
-        let Some(revision) = self.rows[Service::ListenBrainz as usize].export_context() else { return; };
+        if self.history_busy() {
+            return;
+        }
+        let Some(revision) = self.rows[Service::ListenBrainz as usize].export_context() else {
+            return;
+        };
         if discard && !self.history.confirm_clear {
             self.history.confirm_clear = true;
             cx.notify();
@@ -250,11 +306,13 @@ impl Integrations {
         }
         let flag = self.history.begin();
         self.history.task = Some(cx.spawn(async move |this, cx| {
-            let result = crate::runtime::database().spawn(move || {
-                Store::open_default()?.listenbrainz_queue_counts(&revision, discard)
-            }).await;
+            let result = crate::runtime::database()
+                .spawn(move || Store::open_default()?.listenbrainz_queue_counts(&revision, discard))
+                .await;
             let _ = this.update(cx, |this, cx| {
-                if flag.load(Ordering::Acquire) { return; }
+                if flag.load(Ordering::Acquire) {
+                    return;
+                }
                 this.history.task = None;
                 this.history.cancelled = None;
                 this.history.note = Some(match result {
@@ -269,13 +327,26 @@ impl Integrations {
 
     pub(in crate::ui) fn export_history(&mut self, cx: &mut Context<Self>) {
         let row = &self.rows[Service::ListenBrainz as usize];
-        if !self.preferences.consent(Service::ListenBrainz).publish_history || self.history_busy() { return; }
-        let Some(revision) = row.export_context() else { return; };
+        if !self
+            .preferences
+            .consent(Service::ListenBrainz)
+            .publish_history
+            || self.history_busy()
+        {
+            return;
+        }
+        let Some(revision) = row.export_context() else {
+            return;
+        };
         let flag = self.history.begin();
         self.history.task = Some(cx.spawn(async move |this, cx| {
-            let result = crate::runtime::database().spawn(move || Store::open_default()?.enqueue_listenbrainz_history(&revision)).await;
+            let result = crate::runtime::database()
+                .spawn(move || Store::open_default()?.enqueue_listenbrainz_history(&revision))
+                .await;
             let _ = this.update(cx, |this, cx| {
-                if flag.load(Ordering::Acquire) { return; }
+                if flag.load(Ordering::Acquire) {
+                    return;
+                }
                 this.history.task = None;
                 this.history.cancelled = None;
                 this.history.note = Some(match result {

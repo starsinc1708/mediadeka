@@ -331,7 +331,14 @@ impl Member {
     fn downloaded(&self) -> bool {
         self.offline.map_or_else(
             || self.cached || self.entry().downloaded,
-            |origin| matches!(origin, TrackAvailability::Original | TrackAvailability::Download | TrackAvailability::Cache),
+            |origin| {
+                matches!(
+                    origin,
+                    TrackAvailability::Original
+                        | TrackAvailability::Download
+                        | TrackAvailability::Cache
+                )
+            },
         )
     }
 }
@@ -547,7 +554,10 @@ impl LibraryGeneration {
     }
 
     pub(crate) fn window(&self, range: Range<usize>) -> Result<Vec<LibraryRow>, StoreError> {
-        Ok(self.ranked_rows(range)?.map(|(_, row)| row.clone()).collect())
+        Ok(self
+            .ranked_rows(range)?
+            .map(|(_, row)| row.clone())
+            .collect())
     }
 
     pub(crate) fn anchor_rank(&self, key: &EntryKey) -> Result<Option<usize>, StoreError> {
@@ -595,7 +605,9 @@ impl LibraryGeneration {
                 if let Some(cached) = &cached {
                     let still_available = match &track.media {
                         Some(Media::File(path)) => path.is_file(),
-                        _ => entry.identity().is_some_and(|identity| cached.contains(&identity)),
+                        _ => entry
+                            .identity()
+                            .is_some_and(|identity| cached.contains(&identity)),
                     };
                     if !still_available {
                         continue;

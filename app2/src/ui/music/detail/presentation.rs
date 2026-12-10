@@ -40,12 +40,14 @@ impl MainView {
         let state = detail.content_presentation(self.music_request_pending());
         let Some(error) = &detail.error else {
             return (state == ContentPresentation::ColdLoading)
-                .then(|| state.render_status(
-                    "music-object-loading",
-                    crate::tr!("catalog.loading-page"),
-                    None,
-                    cx,
-                ))
+                .then(|| {
+                    state.render_status(
+                        "music-object-loading",
+                        crate::tr!("catalog.loading-page"),
+                        None,
+                        cx,
+                    )
+                })
                 .flatten()
                 .map(|loading| div().child(loading));
         };
@@ -56,12 +58,15 @@ impl MainView {
                 .variant(Variant::Light)
         } else {
             let target = target.clone();
-            quiet_action(Button::new("music-object-retry", crate::tr!("action.retry")))
-                .tab_order(39)
-                .on_click(cx.listener(move |view, _, _, cx| {
-                    crate::music::clear_page_failure(&target.object);
-                    view.load_music_object(target.clone(), cx);
-                }))
+            quiet_action(Button::new(
+                "music-object-retry",
+                crate::tr!("action.retry"),
+            ))
+            .tab_order(39)
+            .on_click(cx.listener(move |view, _, _, cx| {
+                crate::music::clear_page_failure(&target.object);
+                view.load_music_object(target.clone(), cx);
+            }))
         }
         .size(Size::Xs);
         Some(if matches!(state, ContentPresentation::Retained(_)) {

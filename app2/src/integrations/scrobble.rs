@@ -47,7 +47,8 @@ impl Play {
 }
 
 pub(crate) fn earned_listen(duration: Duration, played: Duration) -> bool {
-    duration >= MIN_LENGTH && (played >= FULL_PLAY || played.as_secs_f64() * 2. >= duration.as_secs_f64())
+    duration >= MIN_LENGTH
+        && (played >= FULL_PLAY || played.as_secs_f64() * 2. >= duration.as_secs_f64())
 }
 
 fn read_json<T: DeserializeOwned>(response: &mut Response<Body>) -> Option<T> {

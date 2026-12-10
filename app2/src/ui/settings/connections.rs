@@ -77,21 +77,33 @@ fn primary(home: &HomeView, provider: ProviderId, profile: &Profile) -> bool {
         if *current == provider && active.id == profile.id)
 }
 
-fn health(home: &HomeView, provider: ProviderId, profile: Option<&Profile>, screen: &Screen) -> Health {
+fn health(
+    home: &HomeView,
+    provider: ProviderId,
+    profile: Option<&Profile>,
+    screen: &Screen,
+) -> Health {
     if matches!(screen, Screen::Pending(Intent::Disconnect(current)) if *current == provider) {
         return Health::SigningOut;
     }
-    let Some(profile) = profile else { return Health::Disconnected; };
+    let Some(profile) = profile else {
+        return Health::Disconnected;
+    };
     if !primary(home, provider, profile) {
         return Health::Saved;
     }
-    if matches!(screen, Screen::Pending(Intent::Refresh | Intent::Startup | Intent::SwitchAccount)) {
+    if matches!(
+        screen,
+        Screen::Pending(Intent::Refresh | Intent::Startup | Intent::SwitchAccount)
+    ) {
         return Health::Loading;
     }
     match &home.content {
         HomeContent::Loading => Health::Loading,
         HomeContent::Fresh(_) => Health::Connected,
-        HomeContent::Partial { issue, .. } | HomeContent::Cached { issue, .. } | HomeContent::Empty(issue) => Health::for_issue(issue),
+        HomeContent::Partial { issue, .. }
+        | HomeContent::Cached { issue, .. }
+        | HomeContent::Empty(issue) => Health::for_issue(issue),
     }
 }
 
@@ -104,7 +116,11 @@ impl MainView {
         cx: &Context<Self>,
     ) -> Div {
         div()
-            .w_full().min_w_0().flex().flex_col().gap(px(space::SM))
+            .w_full()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(px(space::SM))
             .child(presentation::intro(
                 crate::tr!("settings.connections.music-sources"),
                 crate::tr!("settings.connections.music-sources-description"),
@@ -115,19 +131,41 @@ impl MainView {
                     Health::Problem => crate::tr!("settings.connections.change-failed"),
                     status => status.label(),
                 };
-                body.child(presentation::state("settings-connection-error", message, Tone::Error, cx))
+                body.child(presentation::state(
+                    "settings-connection-error",
+                    message,
+                    Tone::Error,
+                    cx,
+                ))
             })
-            .child(div().flex().flex_col().children(
-                ProviderId::ALL.into_iter().enumerate().flat_map(|(index, provider)| {
-                    let order = 31 + 8 * index as isize;
-                    let row = self.reveal_connection_focus(provider.as_str(),
-                        self.connection_row(home, provider, interactive, compact, order, cx));
-                    let soloist = (provider == ProviderId::Spotify).then(|| {
-                        self.reveal_connection_focus("soloist", self.soloist_settings(interactive, order + 5, cx))
-                    });
-                    [Some(row), soloist].into_iter().flatten()
-                }),
-            ))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .children(ProviderId::ALL.into_iter().enumerate().flat_map(
+                        |(index, provider)| {
+                            let order = 31 + 8 * index as isize;
+                            let row = self.reveal_connection_focus(
+                                provider.as_str(),
+                                self.connection_row(
+                                    home,
+                                    provider,
+                                    interactive,
+                                    compact,
+                                    order,
+                                    cx,
+                                ),
+                            );
+                            let soloist = (provider == ProviderId::Spotify).then(|| {
+                                self.reveal_connection_focus(
+                                    "soloist",
+                                    self.soloist_settings(interactive, order + 5, cx),
+                                )
+                            });
+                            [Some(row), soloist].into_iter().flatten()
+                        },
+                    )),
+            )
     }
 
     fn reveal_connection_focus(&self, id: &'static str, row: impl IntoElement) -> AnyElement {
@@ -138,7 +176,8 @@ impl MainView {
             top_clearance: Pixels::ZERO,
             #[cfg(all(test, windows, feature = "capture"))]
             capture: None,
-        }.into_any_element()
+        }
+        .into_any_element()
     }
 
     fn connection_row(
@@ -150,17 +189,26 @@ impl MainView {
         order: isize,
         cx: &Context<Self>,
     ) -> Div {
-        let profiles: Vec<_> = home.accounts.iter()
+        let profiles: Vec<_> = home
+            .accounts
+            .iter()
             .filter(|account| account.provider == provider)
             .map(|account| &account.profile)
             .collect();
-        let profile = profiles.iter().copied().find(|p| primary(home, provider, p))
+        let profile = profiles
+            .iter()
+            .copied()
+            .find(|p| primary(home, provider, p))
             .or_else(|| profiles.first().copied());
         let connected = profile.is_some();
         let is_primary = profile.is_some_and(|p| primary(home, provider, p));
         let health = health(home, provider, profile, self.state.screen());
-        let saved_content = is_primary && health.can_retry()
-            && matches!(&home.content, HomeContent::Cached { .. } | HomeContent::Partial { .. });
+        let saved_content = is_primary
+            && health.can_retry()
+            && matches!(
+                &home.content,
+                HomeContent::Cached { .. } | HomeContent::Partial { .. }
+            );
         let palette = theme(cx);
         let glass = self.glass_controls(cx);
         let name = provider.display_name();
@@ -173,80 +221,225 @@ impl MainView {
         } else {
             crate::tr!("settings.sign-in")
         };
-        let control = if sign_in { ControlVariant::SecondaryButton } else { ControlVariant::TextAction };
-        let action = control.text_button(
-            Button::new(format!("settings-{action_id}-{}", provider.as_str()), label).variant(Variant::Default),
-            glass,
-        ).accessible_name(format!("{label} · {name}")).size(Size::Xs)
+        let control = if sign_in {
+            ControlVariant::SecondaryButton
+        } else {
+            ControlVariant::TextAction
+        };
+        let action = control
+            .text_button(
+                Button::new(format!("settings-{action_id}-{}", provider.as_str()), label)
+                    .variant(Variant::Default),
+                glass,
+            )
+            .accessible_name(format!("{label} · {name}"))
+            .size(Size::Xs)
             .disabled(!interactive);
         let action = if interactive {
-            let focus = self.provider_focus[provider_index(provider)].clone().tab_index(order + 2);
-            action.track_focus(&focus).on_click(cx.listener(move |view, _, window, cx| {
-                if sign_in {
-                    view.open_settings_connection(provider, window, cx);
-                } else {
-                    view.run(Intent::Disconnect(provider), cx);
-                }
-            }))
+            let focus = self.provider_focus[provider_index(provider)]
+                .clone()
+                .tab_index(order + 2);
+            action
+                .track_focus(&focus)
+                .on_click(cx.listener(move |view, _, window, cx| {
+                    if sign_in {
+                        view.open_settings_connection(provider, window, cx);
+                    } else {
+                        view.run(Intent::Disconnect(provider), cx);
+                    }
+                }))
         } else {
             action
         };
-        let detail = profile.map(|p| if is_primary {
-            crate::trf!("settings.primary-detail", name = p.name)
-        } else {
-            p.name.clone()
+        let detail = profile.map(|p| {
+            if is_primary {
+                crate::trf!("settings.primary-detail", name = p.name)
+            } else {
+                p.name.clone()
+            }
         });
-        let info = div().flex_1().min_w(px(if compact { 128. } else { 190. }))
-            .flex().items_start().gap(px(space::SM))
-            .child(div().pt(px(3.)).child(provider_mark(provider, if compact { 20. } else { 24. })))
-            .child(div().min_w_0().flex().flex_col().gap(px(2.))
-                .child(div().text_size(px(text::CARD_TITLE)).font_weight(FontWeight::SEMIBOLD).child(name))
-                .when_some(detail, |col, label| col.child(div().text_size(px(text::CAPTION)).text_color(palette.text()).child(label)))
-                .child(presentation::state(format!("settings-provider-state-{}", provider.as_str()), health.label(), health.tone(), cx))
-                .when(saved_content, |info| {
-                    info.child(presentation::note(crate::tr!("settings.connections.saved-content"), cx))
-                }));
-        let actions = div().flex().flex_wrap().items_center().gap(px(space::XS))
+        let info = div()
+            .flex_1()
+            .min_w(px(if compact { 128. } else { 190. }))
+            .flex()
+            .items_start()
+            .gap(px(space::SM))
+            .child(
+                div()
+                    .pt(px(3.))
+                    .child(provider_mark(provider, if compact { 20. } else { 24. })),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(
+                        div()
+                            .text_size(px(text::CARD_TITLE))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(name),
+                    )
+                    .when_some(detail, |col, label| {
+                        col.child(
+                            div()
+                                .text_size(px(text::CAPTION))
+                                .text_color(palette.text())
+                                .child(label),
+                        )
+                    })
+                    .child(presentation::state(
+                        format!("settings-provider-state-{}", provider.as_str()),
+                        health.label(),
+                        health.tone(),
+                        cx,
+                    ))
+                    .when(saved_content, |info| {
+                        info.child(presentation::note(
+                            crate::tr!("settings.connections.saved-content"),
+                            cx,
+                        ))
+                    }),
+            );
+        let actions = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(space::XS))
             .when_some(profile.filter(|_| !is_primary), |actions, profile| {
                 let profile_id = profile.id.clone();
-                actions.child(ControlVariant::TextAction.text_button(
-                    Button::new(format!("settings-primary-{}", provider.as_str()), crate::tr!("settings.make-primary")).variant(Variant::Subtle), glass)
-                    .size(Size::Xs).tab_order(order).disabled(!interactive)
-                    .accessible_name(crate::trf!("settings.make-primary-provider", name))
-                    .on_click(cx.listener(move |view, _, _, cx| view.run_account(provider, profile_id.clone(), cx))))
+                actions.child(
+                    ControlVariant::TextAction
+                        .text_button(
+                            Button::new(
+                                format!("settings-primary-{}", provider.as_str()),
+                                crate::tr!("settings.make-primary"),
+                            )
+                            .variant(Variant::Subtle),
+                            glass,
+                        )
+                        .size(Size::Xs)
+                        .tab_order(order)
+                        .disabled(!interactive)
+                        .accessible_name(crate::trf!("settings.make-primary-provider", name))
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            view.run_account(provider, profile_id.clone(), cx)
+                        })),
+                )
             })
-            .when(is_primary && health.can_retry(), |actions| actions.child(
-                ControlVariant::SecondaryButton.text_button(
-                    Button::new(format!("settings-provider-retry-{}", provider.as_str()), crate::tr!("settings.connections.retry-load")).variant(Variant::Default), glass)
-                    .size(Size::Xs).tab_order(order + 1).disabled(!interactive)
-                    .accessible_name(format!("{} · {name}", crate::tr!("settings.connections.retry-load")))
-                    .on_click(cx.listener(|view, _, _, cx| view.run(Intent::Refresh, cx)))))
+            .when(is_primary && health.can_retry(), |actions| {
+                actions.child(
+                    ControlVariant::SecondaryButton
+                        .text_button(
+                            Button::new(
+                                format!("settings-provider-retry-{}", provider.as_str()),
+                                crate::tr!("settings.connections.retry-load"),
+                            )
+                            .variant(Variant::Default),
+                            glass,
+                        )
+                        .size(Size::Xs)
+                        .tab_order(order + 1)
+                        .disabled(!interactive)
+                        .accessible_name(format!(
+                            "{} · {name}",
+                            crate::tr!("settings.connections.retry-load")
+                        ))
+                        .on_click(cx.listener(|view, _, _, cx| view.run(Intent::Refresh, cx))),
+                )
+            })
             .child(action)
-            .when(connected && sign_in, |actions| actions.child(
-                ControlVariant::TextAction.text_button(
-                    Button::new(format!("settings-sign-out-{}", provider.as_str()), crate::tr!("settings.sign-out")).variant(Variant::Subtle), glass)
-                    .size(Size::Xs).tab_order(order + 3).disabled(!interactive)
-                    .accessible_name(format!("{} · {name}", crate::tr!("settings.sign-out")))
-                    .on_click(cx.listener(move |view, _, _, cx| view.run(Intent::Disconnect(provider), cx)))));
-        div().w_full().min_w_0().flex().flex_col().gap(px(space::XS))
-            .child(div()
-                .id(("settings-provider", provider_index(provider)))
-                .accessibility_id(format!("settings-provider-{}", provider.as_str()))
-                .role(Role::Group).aria_label(name)
-                .w_full().flex().flex_wrap().justify_between().items_center().gap(px(space::SM))
-                .py(px(if compact { space::SM } else { space::MD }))
-                .border_t_1().border_color(palette.border()).child(info).child(actions))
-            .children(profiles.into_iter().filter(|other| profile.is_some_and(|p| p.id != other.id)).enumerate().map(|(index, profile)| {
-                let profile_name = profile.name.clone();
-                let profile_id = profile.id.clone();
-                div().flex().items_center().flex_wrap().justify_between()
-                    .gap(px(space::SM)).pl(px(32.)).pb(px(space::XS))
-                    .child(div().text_size(px(text::CAPTION)).child(profile_name.clone()))
-                    .child(ControlVariant::TextAction.text_button(
-                        Button::new(format!("settings-profile-{}-{index}", provider.as_str()), crate::tr!("settings.make-primary")).variant(Variant::Subtle), glass)
-                        .size(Size::Xs).tab_order(order + 4).disabled(!interactive)
-                        .accessible_name(crate::trf!("settings.make-primary-provider", name = profile_name))
-                        .on_click(cx.listener(move |view, _, _, cx| view.run_account(provider, profile_id.clone(), cx))))
-            }))
+            .when(connected && sign_in, |actions| {
+                actions.child(
+                    ControlVariant::TextAction
+                        .text_button(
+                            Button::new(
+                                format!("settings-sign-out-{}", provider.as_str()),
+                                crate::tr!("settings.sign-out"),
+                            )
+                            .variant(Variant::Subtle),
+                            glass,
+                        )
+                        .size(Size::Xs)
+                        .tab_order(order + 3)
+                        .disabled(!interactive)
+                        .accessible_name(format!("{} · {name}", crate::tr!("settings.sign-out")))
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            view.run(Intent::Disconnect(provider), cx)
+                        })),
+                )
+            });
+        div()
+            .w_full()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(px(space::XS))
+            .child(
+                div()
+                    .id(("settings-provider", provider_index(provider)))
+                    .accessibility_id(format!("settings-provider-{}", provider.as_str()))
+                    .role(Role::Group)
+                    .aria_label(name)
+                    .w_full()
+                    .flex()
+                    .flex_wrap()
+                    .justify_between()
+                    .items_center()
+                    .gap(px(space::SM))
+                    .py(px(if compact { space::SM } else { space::MD }))
+                    .border_t_1()
+                    .border_color(palette.border())
+                    .child(info)
+                    .child(actions),
+            )
+            .children(
+                profiles
+                    .into_iter()
+                    .filter(|other| profile.is_some_and(|p| p.id != other.id))
+                    .enumerate()
+                    .map(|(index, profile)| {
+                        let profile_name = profile.name.clone();
+                        let profile_id = profile.id.clone();
+                        div()
+                            .flex()
+                            .items_center()
+                            .flex_wrap()
+                            .justify_between()
+                            .gap(px(space::SM))
+                            .pl(px(32.))
+                            .pb(px(space::XS))
+                            .child(
+                                div()
+                                    .text_size(px(text::CAPTION))
+                                    .child(profile_name.clone()),
+                            )
+                            .child(
+                                ControlVariant::TextAction
+                                    .text_button(
+                                        Button::new(
+                                            format!(
+                                                "settings-profile-{}-{index}",
+                                                provider.as_str()
+                                            ),
+                                            crate::tr!("settings.make-primary"),
+                                        )
+                                        .variant(Variant::Subtle),
+                                        glass,
+                                    )
+                                    .size(Size::Xs)
+                                    .tab_order(order + 4)
+                                    .disabled(!interactive)
+                                    .accessible_name(crate::trf!(
+                                        "settings.make-primary-provider",
+                                        name = profile_name
+                                    ))
+                                    .on_click(cx.listener(move |view, _, _, cx| {
+                                        view.run_account(provider, profile_id.clone(), cx)
+                                    })),
+                            )
+                    }),
+            )
     }
 }

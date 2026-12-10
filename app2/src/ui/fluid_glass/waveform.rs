@@ -3,11 +3,13 @@
 use std::sync::LazyLock;
 
 use gpui::{
-    Bounds, Corners, Hsla, Pixels, Shader, ShaderError, ShaderInstance, ShaderSource, Window,
-    fill, point, px, size,
+    Bounds, Corners, Hsla, Pixels, Shader, ShaderError, ShaderInstance, ShaderSource, Window, fill,
+    point, px, size,
 };
 
-use super::{Geometry, TraceMode, audio::ENVELOPE_POINTS, palette::Palette, reactivity::Waveform, tokens};
+use super::{
+    Geometry, TraceMode, audio::ENVELOPE_POINTS, palette::Palette, reactivity::Waveform, tokens,
+};
 
 const POINTS_PER_SIDE: usize = ENVELOPE_POINTS / 2;
 const _: () = assert!(POINTS_PER_SIDE == gpui::SHADER_PARAM_COUNT);

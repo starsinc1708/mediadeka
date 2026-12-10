@@ -329,7 +329,11 @@ impl PlayerBar {
         } else if let Some(provider) = failed_strict {
             fields.push((
                 crate::tr!("player.audio-source-failed"),
-                self.playback.sound_details().reason.clone().unwrap_or_else(|| provider.display_name().to_owned()),
+                self.playback
+                    .sound_details()
+                    .reason
+                    .clone()
+                    .unwrap_or_else(|| provider.display_name().to_owned()),
             ));
         } else {
             fields.push((
@@ -338,13 +342,21 @@ impl PlayerBar {
             ));
         }
         if let Some(output) = self.playback.observed_audio_output() {
-            let output = self.playback.devices().iter()
+            let output = self
+                .playback
+                .devices()
+                .iter()
                 .find(|device| device.id == output)
                 .map_or(output, |device| device.label.as_str());
             fields.push((crate::tr!("player.active-audio-output"), output.to_owned()));
         }
-        if source.is_some() && let Some(fallback) = details.source_fallback {
-            fields.push((crate::tr!("settings.audio-source-priority"), fallback.label()));
+        if source.is_some()
+            && let Some(fallback) = details.source_fallback
+        {
+            fields.push((
+                crate::tr!("settings.audio-source-priority"),
+                fallback.label(),
+            ));
         }
         if let Some(mode) = self.playback.playback_mode() {
             let label = match mode {
@@ -380,7 +392,9 @@ impl PlayerBar {
         }
         let can_retry = can_choose_source && failed_source.is_some();
         let can_ignore_strict = can_choose_source && failed_strict.is_some();
-        let items = fields.len() + 4 + usize::from(can_choose_source)
+        let items = fields.len()
+            + 4
+            + usize::from(can_choose_source)
             + 2 * usize::from(can_retry || can_ignore_strict);
         let panel = layout
             .frame(
@@ -448,52 +462,84 @@ impl PlayerBar {
             .when(can_ignore_strict, |panel| {
                 use crate::playback::Playback;
                 let generation = self.playback.generation();
-                panel.children([
-                    ("player-retry-strict-source", crate::tr!("player.retry-strict-source"), Playback::retry_strict_source as fn(&mut Playback)),
-                    ("player-retry-audio-automatic-once", crate::tr!("player.retry-audio-automatic-once"), Playback::retry_audio_automatically_once as fn(&mut Playback)),
-                ].into_iter().enumerate().map(|(index, (id, label, action))| {
-                    ControlVariant::GhostIcon
-                        .paint(button(id, label, QUALITY_ORDER + 2 + index as isize), material, ControlState::default())
-                        .h(px(layout.item_height))
-                        .w_full()
-                        .justify_start()
-                        .px(px(space::SM))
-                        .child(label)
-                        .on_activate(cx.listener(move |bar, _, window, cx| {
-                            if generation == bar.playback.generation() && bar.playback.failed_strict_source().is_some() {
-                                bar.command(cx, action);
-                                bar.dismiss_sound_popover(window, cx);
-                            }
-                        }))
-                }))
+                panel.children(
+                    [
+                        (
+                            "player-retry-strict-source",
+                            crate::tr!("player.retry-strict-source"),
+                            Playback::retry_strict_source as fn(&mut Playback),
+                        ),
+                        (
+                            "player-retry-audio-automatic-once",
+                            crate::tr!("player.retry-audio-automatic-once"),
+                            Playback::retry_audio_automatically_once as fn(&mut Playback),
+                        ),
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, (id, label, action))| {
+                        ControlVariant::GhostIcon
+                            .paint(
+                                button(id, label, QUALITY_ORDER + 2 + index as isize),
+                                material,
+                                ControlState::default(),
+                            )
+                            .h(px(layout.item_height))
+                            .w_full()
+                            .justify_start()
+                            .px(px(space::SM))
+                            .child(label)
+                            .on_activate(cx.listener(move |bar, _, window, cx| {
+                                if generation == bar.playback.generation()
+                                    && bar.playback.failed_strict_source().is_some()
+                                {
+                                    bar.command(cx, action);
+                                    bar.dismiss_sound_popover(window, cx);
+                                }
+                            }))
+                    }),
+                )
             })
             .when(can_retry, |panel| {
                 use crate::playback::Playback;
                 let generation = self.playback.generation();
-                panel.children([
-                    ("player-retry-audio-source", crate::tr!("player.retry-audio-source"), Playback::retry_audio_choice as fn(&mut Playback)),
-                    ("player-retry-audio-policy", crate::tr!("player.retry-audio-policy"), Playback::retry_audio_with_profile_policy as fn(&mut Playback)),
-                ].into_iter().enumerate().map(|(index, (id, label, action))| {
-                    ControlVariant::GhostIcon
-                        .paint(
-                            button(id, label, QUALITY_ORDER + 2 + index as isize),
-                            material,
-                            ControlState::default(),
-                        )
-                        .h(px(layout.item_height))
-                        .w_full()
-                        .justify_start()
-                        .px(px(space::SM))
-                        .child(label)
-                        .on_activate(cx.listener(move |bar, _, window, cx| {
-                            if bar.playback.generation() == generation
-                                && bar.playback.failed_audio_choice().is_some()
-                            {
-                                bar.command(cx, action);
-                            }
-                            bar.dismiss_sound_popover(window, cx);
-                        }))
-                }))
+                panel.children(
+                    [
+                        (
+                            "player-retry-audio-source",
+                            crate::tr!("player.retry-audio-source"),
+                            Playback::retry_audio_choice as fn(&mut Playback),
+                        ),
+                        (
+                            "player-retry-audio-policy",
+                            crate::tr!("player.retry-audio-policy"),
+                            Playback::retry_audio_with_profile_policy as fn(&mut Playback),
+                        ),
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, (id, label, action))| {
+                        ControlVariant::GhostIcon
+                            .paint(
+                                button(id, label, QUALITY_ORDER + 2 + index as isize),
+                                material,
+                                ControlState::default(),
+                            )
+                            .h(px(layout.item_height))
+                            .w_full()
+                            .justify_start()
+                            .px(px(space::SM))
+                            .child(label)
+                            .on_activate(cx.listener(move |bar, _, window, cx| {
+                                if bar.playback.generation() == generation
+                                    && bar.playback.failed_audio_choice().is_some()
+                                {
+                                    bar.command(cx, action);
+                                }
+                                bar.dismiss_sound_popover(window, cx);
+                            }))
+                    }),
+                )
             })
             .when(can_choose_source, |panel| {
                 let label = crate::tr!("player.choose-audio-source");

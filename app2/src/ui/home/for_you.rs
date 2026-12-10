@@ -52,13 +52,15 @@ impl MainView {
             .iter()
             .copied()
             .find(|source| source.provider == ProviderId::YandexMusic && source.profile.is_some());
-        let recommendations = enabled.then(|| {
-            self.home_recommendation_controls(visible, active, home, refreshing, cx)
-        }).flatten();
+        let recommendations = enabled
+            .then(|| self.home_recommendation_controls(visible, active, home, refreshing, cx))
+            .flatten();
         let mut candidates =
             sources
                 .iter()
-                .filter(|source| source.profile.is_some() && source.provider.capabilities().recommendations)
+                .filter(|source| {
+                    source.profile.is_some() && source.provider.capabilities().recommendations
+                })
                 .flat_map(|source| {
                     let feed = self.home.feeds.get(source, active, home, refreshing);
                     let mut seen = HashSet::new();
@@ -71,13 +73,14 @@ impl MainView {
                                     let built_in_wave = wave == Some(*source)
                                         && object.kind == ObjectKind::Station
                                         && object.id == crate::music::station::MY_WAVE;
-                                    (!built_in_wave && (object.kind == ObjectKind::Station
-                                        || object.kind == ObjectKind::Playlist
-                                            && crate::providers::personal_mix(
-                                                &snapshot.home,
-                                                source.provider,
-                                                index,
-                                            )))
+                                    (!built_in_wave
+                                        && (object.kind == ObjectKind::Station
+                                            || object.kind == ObjectKind::Playlist
+                                                && crate::providers::personal_mix(
+                                                    &snapshot.home,
+                                                    source.provider,
+                                                    index,
+                                                )))
                                     .then_some((*source, item, object))
                                 },
                             )
@@ -88,9 +91,13 @@ impl MainView {
                 .take(MAX_SERVICE_CARDS - usize::from(wave.is_some()))
                 .peekable();
         let status = enabled.then(|| self.home.mix.status(cx)).flatten();
-        let context = enabled.then(|| self.home_recommendation_context(visible, layout.short, cx)).flatten();
+        let context = enabled
+            .then(|| self.home_recommendation_context(visible, layout.short, cx))
+            .flatten();
         let saved_mix = self.home_save_mix(cx);
-        let daily_mix = enabled.then(|| self.home_personal_mix_section(Category::Daily, layout, cx)).flatten();
+        let daily_mix = enabled
+            .then(|| self.home_personal_mix_section(Category::Daily, layout, cx))
+            .flatten();
         let library_shelves = self.home_local_mix_shelves(layout, cx);
         if recommendations.is_none()
             && saved_mix.is_none()
@@ -129,58 +136,62 @@ impl MainView {
                 .glass
                 .paint(wave, Tone::Outlined)
                 .on_activate(cx.listener(move |view, _, window, cx| {
-                    if !view.home_personalization_enabled() { return; }
+                    if !view.home_personalization_enabled() {
+                        return;
+                    }
                     view.open_yandex_wave(profile.clone(), window, cx);
                     view.reveal_home_station_launch(window, cx);
                 }))
         });
         let has_collections = wave.is_some() || candidates.peek().is_some();
-        let cards =
-            candidates
-                .map(|(source, item, object)| {
-                    let mut identity = DefaultHasher::new();
-                    (&object, source.profile.as_deref()).hash(&mut identity);
-                    let id = format!("home-for-you-card-{:x}", identity.finish());
-                    let source = source.clone();
-                    let item = item.clone();
-                    let kind = object.kind;
-                    let target = MusicTarget {
-                        object,
-                        profile: source.profile.clone(),
-                        title: item.title.clone(),
-                        artwork: item.artwork.clone(),
-                    };
-                    tile(
-                        id,
-                        format!("{} · {}", kind.label(), item.title),
-                        layout,
-                        Tile {
-                            title: &item.title,
-                            detail: if kind == ObjectKind::Station {
-                                crate::tr!("home.play-station")
-                            } else {
-                                crate::tr!("home.personal-mix")
-                            },
-                            artwork: item.artwork.as_deref(),
-                            fallback: None,
-                            provider: Some(source.provider),
-                            label_elements: None,
-                        },
-                    )
-                    .on_activate(cx.listener(move |view, _, window, cx| {
-                        if !view.home_personalization_enabled() { return; }
-                        if kind == ObjectKind::Station {
-                            if view.state.home_view().is_some_and(|(home, _)| {
-                                FeedSource::available(home).contains(&source)
-                            }) {
-                                view.open_and_start_station(target.clone(), window, cx);
-                                view.reveal_home_station_launch(window, cx);
-                            }
-                        } else {
-                            open_track(&source, item.clone(), view, window, cx);
-                        }
-                    }))
-                });
+        let cards = candidates.map(|(source, item, object)| {
+            let mut identity = DefaultHasher::new();
+            (&object, source.profile.as_deref()).hash(&mut identity);
+            let id = format!("home-for-you-card-{:x}", identity.finish());
+            let source = source.clone();
+            let item = item.clone();
+            let kind = object.kind;
+            let target = MusicTarget {
+                object,
+                profile: source.profile.clone(),
+                title: item.title.clone(),
+                artwork: item.artwork.clone(),
+            };
+            tile(
+                id,
+                format!("{} · {}", kind.label(), item.title),
+                layout,
+                Tile {
+                    title: &item.title,
+                    detail: if kind == ObjectKind::Station {
+                        crate::tr!("home.play-station")
+                    } else {
+                        crate::tr!("home.personal-mix")
+                    },
+                    artwork: item.artwork.as_deref(),
+                    fallback: None,
+                    provider: Some(source.provider),
+                    label_elements: None,
+                },
+            )
+            .on_activate(cx.listener(move |view, _, window, cx| {
+                if !view.home_personalization_enabled() {
+                    return;
+                }
+                if kind == ObjectKind::Station {
+                    if view
+                        .state
+                        .home_view()
+                        .is_some_and(|(home, _)| FeedSource::available(home).contains(&source))
+                    {
+                        view.open_and_start_station(target.clone(), window, cx);
+                        view.reveal_home_station_launch(window, cx);
+                    }
+                } else {
+                    open_track(&source, item.clone(), view, window, cx);
+                }
+            }))
+        });
         let preview = next.map(|entry| crate::trf!("home.queue-next", title = entry.track.title));
         let material = layout.glass;
         let open = self.panel_is_open_on_queue();
@@ -255,7 +266,11 @@ impl MainView {
                     .children(
                         preview
                             .filter(|_| !layout.short && layout.content_width >= 600.)
-                            .map(|title| queue_preview(title).max_w(relative(0.42)).text_color(detail)),
+                            .map(|title| {
+                                queue_preview(title)
+                                    .max_w(relative(0.42))
+                                    .text_color(detail)
+                            }),
                     )
                     .when(queue_count > 0 || open, |row| row.child(queue_control)),
             )
@@ -264,14 +279,19 @@ impl MainView {
             .children(saved_mix)
             .children(context)
             .children(status);
-        Some(group.child(layout.glass.paint(hero, Tone::Quiet)).children(library_shelves).when(has_collections, |group| {
+        Some(
             group
-                .child(super::fluid::section_heading(
-                    "home-for-you-collections-title",
-                    crate::tr!("home.discovery-services"),
-                ))
-                .child(tiles().children(wave).children(cards))
-        }))
+                .child(layout.glass.paint(hero, Tone::Quiet))
+                .children(library_shelves)
+                .when(has_collections, |group| {
+                    group
+                        .child(super::fluid::section_heading(
+                            "home-for-you-collections-title",
+                            crate::tr!("home.discovery-services"),
+                        ))
+                        .child(tiles().children(wave).children(cards))
+                }),
+        )
     }
 
     fn home_local_mix_shelves(&self, layout: Layout, cx: &Context<Self>) -> Option<Stateful<Div>> {
@@ -282,9 +302,12 @@ impl MainView {
             Category::FavoriteArtists,
             Category::WeeklyDiscoveries,
         ];
-        let shelves = categories.into_iter()
-            .filter(|&category| self.home_personalization_enabled()
-                || category == Category::RecentlyAdded && self.home_personalization_known_off())
+        let shelves = categories
+            .into_iter()
+            .filter(|&category| {
+                self.home_personalization_enabled()
+                    || category == Category::RecentlyAdded && self.home_personalization_known_off()
+            })
             .filter_map(|category| self.home_personal_mix_section(category, layout, cx))
             .collect::<Vec<_>>();
         if shelves.is_empty() {
@@ -296,18 +319,31 @@ impl MainView {
         let rows = std::iter::from_fn(|| {
             let cards = shelves.by_ref().take(columns).collect::<Vec<_>>();
             (!cards.is_empty()).then(|| {
-                div().w_full().flex().gap(px(space::SM)).children(cards.into_iter().map(|card| {
-                    let card = card
-                        .w_full().min_w_0()
-                        .rounded(px(8.))
-                        .p(px(if layout.short { space::SM } else { space::MD }));
-                    div().flex_1().min_w_0().child(layout.glass.paint(card, Tone::Quiet))
-                }))
+                div()
+                    .w_full()
+                    .flex()
+                    .gap(px(space::SM))
+                    .children(cards.into_iter().map(|card| {
+                        let card = card
+                            .w_full()
+                            .min_w_0()
+                            .rounded(px(8.))
+                            .p(px(if layout.short { space::SM } else { space::MD }));
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(layout.glass.paint(card, Tone::Quiet))
+                    }))
             })
         });
-        Some(section("home-local-mix-shelves", title)
-            .child(super::fluid::section_heading("home-local-mix-shelves-title", title))
-            .children(rows))
+        Some(
+            section("home-local-mix-shelves", title)
+                .child(super::fluid::section_heading(
+                    "home-local-mix-shelves-title",
+                    title,
+                ))
+                .children(rows),
+        )
     }
 
     fn reveal_home_station_launch(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {

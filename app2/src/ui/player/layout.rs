@@ -1,6 +1,9 @@
 use gpui::Window;
 
-use crate::ui::fluid_glass::{Geometry, tokens::{self, space}};
+use crate::ui::fluid_glass::{
+    Geometry,
+    tokens::{self, space},
+};
 
 const COMPACT_HEIGHT: f32 = 600.;
 const COMPACT_WIDTH: f32 = 1100.;
@@ -42,24 +45,45 @@ impl Layout {
 
     fn resolve(width: f32, height: f32, shell_inset: f32) -> Self {
         let working_width = (width - shell_inset).max(0.);
-        let compact = height < COMPACT_HEIGHT || width < COMPACT_WIDTH
+        let compact = height < COMPACT_HEIGHT
+            || width < COMPACT_WIDTH
             || working_width < COMFORTABLE_WORKSPACE;
         let tight = working_width < TIGHT_WORKSPACE;
         let constrained = working_width < CONSTRAINED_WORKSPACE;
-        let minimum = if tight { TRANSPORT_TIGHT_MIN } else { TRANSPORT_MIN };
+        let minimum = if tight {
+            TRANSPORT_TIGHT_MIN
+        } else {
+            TRANSPORT_MIN
+        };
         Self {
-            compact, tight, constrained,
+            compact,
+            tight,
+            constrained,
             transport_width: (working_width * TRANSPORT_FRACTION).clamp(minimum, TRANSPORT_MAX),
             labeled_metadata: width >= tokens::LISTENING_TOOL_MIN_WIDTH && !tight,
         }
     }
 
     pub(super) fn inset(self) -> f32 {
-        if self.constrained { space::XS } else if self.tight { space::SM } else if self.compact { space::LG } else { space::XL }
+        if self.constrained {
+            space::XS
+        } else if self.tight {
+            space::SM
+        } else if self.compact {
+            space::LG
+        } else {
+            space::XL
+        }
     }
 
     pub(super) fn gap(self) -> f32 {
-        if self.tight { space::XS } else if self.compact { space::SM } else { space::XL }
+        if self.tight {
+            space::XS
+        } else if self.compact {
+            space::SM
+        } else {
+            space::XL
+        }
     }
 
     pub(super) fn metadata_width(self) -> f32 {
@@ -78,11 +102,20 @@ impl Layout {
         }
     }
     pub(super) fn tool_dimensions(self, normal: (f32, f32)) -> (f32, f32) {
-        if self.constrained { (TOOL_CONSTRAINED, GLYPH_CONSTRAINED) } else { normal }
+        if self.constrained {
+            (TOOL_CONSTRAINED, GLYPH_CONSTRAINED)
+        } else {
+            normal
+        }
     }
 
     pub(super) fn tool_gap(self) -> f32 {
-        if self.constrained { space::XS * 0.5 } else if self.compact { space::XS } else { space::SM }
+        if self.constrained {
+            space::XS * 0.5
+        } else if self.compact {
+            space::XS
+        } else {
+            space::SM
+        }
     }
-
 }

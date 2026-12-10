@@ -596,31 +596,32 @@ impl MainView {
                 view.shared_room_transport(*action, cx);
             });
         let mut prefetch_repeat = player.read(cx).repeat_mode();
-        let player_subscription = cx.observe_in(&player, window, move |view, player, window, cx| {
-            let state = player.read(cx).snapshot();
-            let repeat = player.read(cx).repeat_mode();
-            let repeat_changed = std::mem::replace(&mut prefetch_repeat, repeat) != repeat;
-            if view.player_snapshot != state {
-                if view.player_snapshot.queue_revision != state.queue_revision {
-                    view.panel.update_queue_list(player.read(cx), cx);
-                }
-                view.player_snapshot = state;
-                view.refresh_genius_credits(cx);
-                if !player.read(cx).dormant() {
+        let player_subscription =
+            cx.observe_in(&player, window, move |view, player, window, cx| {
+                let state = player.read(cx).snapshot();
+                let repeat = player.read(cx).repeat_mode();
+                let repeat_changed = std::mem::replace(&mut prefetch_repeat, repeat) != repeat;
+                if view.player_snapshot != state {
+                    if view.player_snapshot.queue_revision != state.queue_revision {
+                        view.panel.update_queue_list(player.read(cx), cx);
+                    }
+                    view.player_snapshot = state;
+                    view.refresh_genius_credits(cx);
+                    if !player.read(cx).dormant() {
+                        view.playback_prefetch_changed(cx);
+                    }
+                    view.station_player_changed(cx);
+                    view.recommendation_player_changed(cx);
+                    view.autoplay_player_changed(cx);
+                    view.update_player_favorite(cx);
+                    if view.player_snapshot.soloist_setup_required {
+                        view.open_soloist_on_playback(view.player_snapshot.clone(), window, cx);
+                    }
+                    cx.notify();
+                } else if repeat_changed && !player.read(cx).dormant() {
                     view.playback_prefetch_changed(cx);
                 }
-                view.station_player_changed(cx);
-                view.recommendation_player_changed(cx);
-                view.autoplay_player_changed(cx);
-                view.update_player_favorite(cx);
-                if view.player_snapshot.soloist_setup_required {
-                    view.open_soloist_on_playback(view.player_snapshot.clone(), window, cx);
-                }
-                cx.notify();
-            } else if repeat_changed && !player.read(cx).dormant() {
-                view.playback_prefetch_changed(cx);
-            }
-        });
+            });
         let visibility_subscription = visible.then(|| {
             cx.observe_window_visibility(window, |view, visibility, window, cx| {
                 let hidden = !visibility.is_visible();
@@ -1368,7 +1369,9 @@ fn window_controls(window: &Window, cx: &Context<MainView>) -> Div {
             chrome_button(
                 "close",
                 crate::tr!("window.close"),
-                Icon::new(IconName::X).pixel_size(px(glyph_size)).color(primary()),
+                Icon::new(IconName::X)
+                    .pixel_size(px(glyph_size))
+                    .color(primary()),
                 102,
                 dimensions,
             )

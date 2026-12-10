@@ -29,7 +29,9 @@ use super::{Result, Store, StoreError, unsigned_column};
 pub(super) use folders::LOCAL_FOLDERS_MIGRATION;
 pub(crate) use folders::{FolderChange, FolderScan};
 pub(crate) use imports::{ImportProgress, is_m3u_path};
-pub(super) use imports::{TAG_CACHE_BUDGET_MIGRATION, TAG_CACHE_MAX_BYTES, install_tag_cache_budget};
+pub(super) use imports::{
+    TAG_CACHE_BUDGET_MIGRATION, TAG_CACHE_MAX_BYTES, install_tag_cache_budget,
+};
 
 pub(super) const TAG_CACHE_MIGRATION: &str = imports::TAG_CACHE_MIGRATION;
 pub(super) const LIBRARY_LOOKUP_MIGRATION: &str =
@@ -198,14 +200,19 @@ impl Store {
         Ok(playlists)
     }
 
-    pub(crate) fn recommendation_files(&self, seed: u64) -> Result<Vec<(i64, usize, PlaylistTrack)>> {
+    pub(crate) fn recommendation_files(
+        &self,
+        seed: u64,
+    ) -> Result<Vec<(i64, usize, PlaylistTrack)>> {
         let connection = self.connect()?;
         let snapshot = connection.unchecked_transaction()?;
         let count: u64 =
             snapshot.query_row("SELECT COUNT(*) FROM local_playlist_track", [], |row| {
                 unsigned_column(row, 0)
             })?;
-        if count == 0 { return Ok(Vec::new()); }
+        if count == 0 {
+            return Ok(Vec::new());
+        }
         let offset = seed.wrapping_mul(6_364_136_223_846_793_005) % count;
         let window = 384_u64.min(count);
         let tail = window.min(count - offset);
@@ -217,7 +224,9 @@ impl Store {
             let mut tracks = Vec::new();
             let mut seen = HashSet::new();
             for (start, limit) in [(0, 96), (offset, tail), (0, window - tail)] {
-                if limit == 0 { continue; }
+                if limit == 0 {
+                    continue;
+                }
                 let limit = i64::try_from(limit).map_err(|_| StoreError::InvalidData)?;
                 let start = i64::try_from(start).map_err(|_| StoreError::InvalidData)?;
                 let mut rows = query.query(params![limit, start])?;

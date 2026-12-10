@@ -249,8 +249,7 @@ const CANONICAL_TRACK: &str = "JOIN local_playlist_track AS track ON track.rowid
     ORDER BY occurrence.added, occurrence.playlist_id, occurrence.ordinal
     LIMIT 1
 )";
-const MATCHED_TRACK_COLUMNS: &str =
-    "track.path, track.title, track.artist, track.album, track.duration, track.added, track.playlist_id";
+const MATCHED_TRACK_COLUMNS: &str = "track.path, track.title, track.artist, track.album, track.duration, track.added, track.playlist_id";
 const FUZZY_CANDIDATES: i64 = 400;
 
 impl Store {
@@ -349,7 +348,11 @@ impl Store {
         let mut seen: HashSet<_> = exclude.iter().cloned().collect();
         let mut scored = Vec::new();
         let broad = fuzzy_expression_with_grams(query, true);
-        let batch = if broad != expression { FUZZY_CANDIDATES / 2 } else { FUZZY_CANDIDATES };
+        let batch = if broad != expression {
+            FUZZY_CANDIDATES / 2
+        } else {
+            FUZZY_CANDIDATES
+        };
         for (expression, budget) in [(&expression, batch), (&broad, FUZZY_CANDIDATES - batch)] {
             if budget == 0 || cancelled.load(Ordering::Relaxed) {
                 continue;
@@ -365,7 +368,12 @@ impl Store {
                 }
                 let track = super::playlists::file_track_with_path(row, path.clone())?;
                 seen.insert(path);
-                let text = format!("{} {} {}", track.title, track.artist, track.album.as_deref().unwrap_or_default());
+                let text = format!(
+                    "{} {} {}",
+                    track.title,
+                    track.artist,
+                    track.album.as_deref().unwrap_or_default()
+                );
                 if let Some(score) = query.fuzzy_score(&text) {
                     let id = row.get::<_, i64>(6)?;
                     let ordinal = row.get::<_, i64>(7)?;
@@ -376,7 +384,11 @@ impl Store {
         scored.sort_unstable_by(|a, b| {
             (a.0, &a.3.added, a.2, a.1, &a.3.id).cmp(&(b.0, &b.3.added, b.2, b.1, &b.3.id))
         });
-        Ok(scored.into_iter().take(limit).map(|(_, _, id, track)| (id, track)).collect())
+        Ok(scored
+            .into_iter()
+            .take(limit)
+            .map(|(_, _, id, track)| (id, track))
+            .collect())
     }
 }
 
@@ -414,13 +426,24 @@ fn fuzzy_expression_with_grams(query: &SearchQuery, grams: bool) -> String {
             if grams {
                 let windows = chars.len() - 2;
                 let stride = windows.div_ceil(GRAM_LIMIT);
-                options.extend(chars.windows(3).step_by(stride).map(|gram| gram.iter().collect()));
+                options.extend(
+                    chars
+                        .windows(3)
+                        .step_by(stride)
+                        .map(|gram| gram.iter().collect()),
+                );
                 continue;
             }
             let stride = chars.len().div_ceil(MUTATION_LIMIT);
             for index in (0..chars.len()).step_by(stride) {
-                options.push(chars.iter().enumerate()
-                    .filter(|(pos, _)| *pos != index).map(|(_, ch)| ch).collect());
+                options.push(
+                    chars
+                        .iter()
+                        .enumerate()
+                        .filter(|(pos, _)| *pos != index)
+                        .map(|(_, ch)| ch)
+                        .collect(),
+                );
                 if index + 1 < chars.len() {
                     let mut swapped = chars.clone();
                     swapped.swap(index, index + 1);
@@ -432,7 +455,11 @@ fn fuzzy_expression_with_grams(query: &SearchQuery, grams: bool) -> String {
         options.sort_unstable();
         options.dedup();
         if !options.is_empty() {
-            let variants = options.into_iter().map(|option| format!("\"{option}\"")).collect::<Vec<_>>().join(" OR ");
+            let variants = options
+                .into_iter()
+                .map(|option| format!("\"{option}\""))
+                .collect::<Vec<_>>()
+                .join(" OR ");
             terms.push(format!("({variants})"));
         }
     }

@@ -4,8 +4,8 @@ mod organization;
 use crate::{tr, trf};
 
 use gpui::{
-    AnyWindowHandle, ClipboardItem, Context, Div, ElementId, EntityId, FocusHandle,
-    KeyDownEvent, Role, ScrollHandle, SharedString, Stateful, Toggled, Window, div, prelude::*, px,
+    AnyWindowHandle, ClipboardItem, Context, Div, ElementId, EntityId, FocusHandle, KeyDownEvent,
+    Role, ScrollHandle, SharedString, Stateful, Toggled, Window, div, prelude::*, px,
 };
 use guise::IconName;
 
@@ -353,8 +353,11 @@ impl MainView {
             scroll: ScrollHandle::new(),
             submenu_scroll: ScrollHandle::new(),
         };
-        menu.selected = self.root_menu_items(&menu).iter()
-            .position(|item| item.command.enabled()).unwrap_or_default();
+        menu.selected = self
+            .root_menu_items(&menu)
+            .iter()
+            .position(|item| item.command.enabled())
+            .unwrap_or_default();
         self.playlist.menu = Some(menu);
         window.focus(&self.playlist.menu_focus, cx);
         if kind == MenuKind::Playlist {
@@ -603,8 +606,13 @@ impl MainView {
             None
         };
         let keyboard_actions = actions.clone();
-        let scroll = if child { &menu.submenu_scroll } else { &menu.scroll };
-        layout.pinned()
+        let scroll = if child {
+            &menu.submenu_scroll
+        } else {
+            &menu.scroll
+        };
+        layout
+            .pinned()
             .frame(
                 if likes {
                     "like-destinations-submenu"
@@ -763,10 +771,18 @@ impl MainView {
                             }
                         });
                         let row = if enabled {
-                            overlay::menu_item(row, layout, material, pointed && (focused || !active))
-                                .when(item.command.destructive() && !material.contrast(), |row| {
+                            overlay::menu_item(
+                                row,
+                                layout,
+                                material,
+                                pointed && (focused || !active),
+                            )
+                            .when(
+                                item.command.destructive() && !material.contrast(),
+                                |row| {
                                     row.text_color(gpui::rgb(crate::ui::fluid_glass::tokens::ERROR))
-                                })
+                                },
+                            )
                         } else {
                             overlay::menu_item_disabled(row, layout, material)
                                 .a11y_synthetic_children(|tree| tree.parent_node().set_disabled())
@@ -962,13 +978,11 @@ impl MainView {
                     }
                     items.extend(destination);
                     if self.is_tracks_table() {
-                        items.push(
-                            Item::new(
-                                tr!("playlist.membership.title"),
-                                IconName::ListMusic,
-                                Command::LibraryPlaylists,
-                            ),
-                        );
+                        items.push(Item::new(
+                            tr!("playlist.membership.title"),
+                            IconName::ListMusic,
+                            Command::LibraryPlaylists,
+                        ));
                     }
                     items.into_iter().chain(like)
                 })
@@ -1111,13 +1125,11 @@ impl MainView {
                 items.extend(radio);
                 if let Some(track) = row.and_then(|index| playlist?.tracks.get(index)) {
                     if let Some(index) = row {
-                        items.push(
-                            Item::new(
-                                tr!("playlist.details"),
-                                IconName::Info,
-                                Command::Details(index),
-                            ),
-                        );
+                        items.push(Item::new(
+                            tr!("playlist.details"),
+                            IconName::Info,
+                            Command::Details(index),
+                        ));
                     }
                     items.extend(track_links(&open.target.key, track).map(|link| {
                         Item::new(link.label, link.glyph, Command::Navigate(link.destination))
@@ -1128,61 +1140,53 @@ impl MainView {
                         && !open.follows_folder()
                         && !ui.local_busy
                     {
-                        items.push(
-                            Item::new(
-                                tr!("playlist.remove-track"),
-                                IconName::Trash,
-                                Command::RemoveLocalTrack(index),
-                            ),
-                        );
+                        items.push(Item::new(
+                            tr!("playlist.remove-track"),
+                            IconName::Trash,
+                            Command::RemoveLocalTrack(index),
+                        ));
                     }
                 } else if row.is_none() {
                     let mut remove = None;
                     if let Some(destination) = navigation::owner(open) {
-                        items.push(
-                            Item::new(
-                                tr!("playlist.owner-profile"),
-                                IconName::UserRound,
-                                Command::Navigate(destination),
-                            ),
-                        );
+                        items.push(Item::new(
+                            tr!("playlist.owner-profile"),
+                            IconName::UserRound,
+                            Command::Navigate(destination),
+                        ));
                     }
                     if matches!(open.target.key, PlaylistKey::Source { .. })
                         && playlist.is_some()
                         && open.request.is_none()
                     {
-                        items.push(
-                            Item::new(tr!("playlist.refresh"), IconName::Repeat, Command::Refresh),
-                        );
+                        items.push(Item::new(
+                            tr!("playlist.refresh"),
+                            IconName::Repeat,
+                            Command::Refresh,
+                        ));
                     }
                     if let PlaylistKey::Local(id) = open.target.key
                         && playlist.is_some()
                     {
                         if !ui.local_busy && !open.is_empty_local() && !open.follows_folder() {
-                            items.push(
-                                Item::new(
-                                    tr!("playlist.add-files"),
-                                    IconName::Plus,
-                                    Command::AddFiles(id),
-                                ),
-                            );
+                            items.push(Item::new(
+                                tr!("playlist.add-files"),
+                                IconName::Plus,
+                                Command::AddFiles(id),
+                            ));
                         }
                         if !ui.local_busy {
-                            items.push(
-                                Item::new(
-                                    tr!("playlist.export"),
-                                    IconName::FileMusic,
-                                    Command::ExportLocalPlaylist(id),
-                                ),
-                            );
+                            items.push(Item::new(
+                                tr!("playlist.export"),
+                                IconName::FileMusic,
+                                Command::ExportLocalPlaylist(id),
+                            ));
                         }
-                        items.push(
-                            Item::new(
-                                tr!("playlist.rename"),
-                                IconName::Pencil,
-                                Command::Edit(Edit::Rename(id)),
-                            ),
-                        );
+                        items.push(Item::new(
+                            tr!("playlist.rename"),
+                            IconName::Pencil,
+                            Command::Edit(Edit::Rename(id)),
+                        ));
                         remove = Some(Item::new(
                             if open.follows_folder() {
                                 tr!("playlist.folder.disconnect")
@@ -1197,13 +1201,11 @@ impl MainView {
                         .and_then(|playlist| playlist.link.as_ref())
                         .or(open.target.link.as_ref())
                     {
-                        items.push(
-                            Item::new(
-                                tr!("playlist.copy-link"),
-                                IconName::Link,
-                                Command::CopyLink(link.clone()),
-                            ),
-                        );
+                        items.push(Item::new(
+                            tr!("playlist.copy-link"),
+                            IconName::Link,
+                            Command::CopyLink(link.clone()),
+                        ));
                     }
                     let visibility: Option<(SharedString, Command)> =
                         match self.playlist_visibility_menu() {
@@ -1219,13 +1221,11 @@ impl MainView {
                                 Some((error.into(), Command::Unavailable))
                             }
                             Some(VisibilityMenu::Ready { current, next }) => {
-                                items.push(
-                                    Item::new(
-                                        visibility_label(current),
-                                        IconName::Info,
-                                        Command::Unavailable,
-                                    ),
-                                );
+                                items.push(Item::new(
+                                    visibility_label(current),
+                                    IconName::Info,
+                                    Command::Unavailable,
+                                ));
                                 Some((
                                     visibility_action(next).into(),
                                     Command::ChangeVisibility(next),
@@ -1252,7 +1252,11 @@ impl MainView {
             Command::Unavailable => return,
             Command::Back => return self.close_track_submenu(window, cx),
             Command::LibraryPlaylists => return self.open_track_playlists(window, cx),
-            Command::AddToPlaylist { menu, target, enabled: true } => {
+            Command::AddToPlaylist {
+                menu,
+                target,
+                enabled: true,
+            } => {
                 self.refresh_library_track_menu(cx);
                 let current = self.playlist.menu.as_ref().is_some_and(|open| {
                     matches!((&open.kind, &open.submenu),
@@ -1261,7 +1265,10 @@ impl MainView {
                             && choices.matches_recordings(&self.library_recordings(*rank)))
                 });
                 if !current {
-                    if self.track_playlist_menu_mut().is_some_and(|state| state.search.entity_id() == menu) {
+                    if self
+                        .track_playlist_menu_mut()
+                        .is_some_and(|state| state.search.entity_id() == menu)
+                    {
                         self.close_track_submenu(window, cx);
                     }
                     return;
@@ -1588,26 +1595,23 @@ impl MainView {
                         }
                         Some(Err(error)) => items.push(unavailable(error.clone())),
                         Some(Ok(rows)) => {
-                            items.extend(
-                                rows.visible()
-                                    .map(|row| {
-                                        let title = if local.pending == Some(row.id) {
-                                            trf!("playlist.membership.saving", title = row.title)
-                                        } else {
-                                            row.title.clone()
-                                        };
-                                        Item::new(
-                                            title,
-                                            IconName::ListMusic,
-                                            Command::SetLocalMembership {
-                                                menu: menu_id,
-                                                id: row.id,
-                                                present: !row.present,
-                                                enabled: !self.playlist.local_busy,
-                                            },
-                                        )
-                                    }),
-                            );
+                            items.extend(rows.visible().map(|row| {
+                                let title = if local.pending == Some(row.id) {
+                                    trf!("playlist.membership.saving", title = row.title)
+                                } else {
+                                    row.title.clone()
+                                };
+                                Item::new(
+                                    title,
+                                    IconName::ListMusic,
+                                    Command::SetLocalMembership {
+                                        menu: menu_id,
+                                        id: row.id,
+                                        present: !row.present,
+                                        enabled: !self.playlist.local_busy,
+                                    },
+                                )
+                            }));
                         }
                     }
                     if let Some(error) = &local.error {
@@ -1631,26 +1635,52 @@ impl MainView {
                             let label = match write {
                                 Some(RemoteWrite::Pending) => {
                                     enabled = false;
-                                    trf!("playlist.membership.saving", title = format!("{title} · {name}"))
+                                    trf!(
+                                        "playlist.membership.saving",
+                                        title = format!("{title} · {name}")
+                                    )
                                 }
                                 Some(RemoteWrite::Added) => {
                                     enabled = false;
-                                    trf!("playlist.membership.already-added-to", title = title, provider = name)
+                                    trf!(
+                                        "playlist.membership.already-added-to",
+                                        title = title,
+                                        provider = name
+                                    )
                                 }
                                 Some(RemoteWrite::Failed { failure, .. }) if failure.retry => {
-                                    trf!("playlist.membership.retry-to", title = title, provider = name)
+                                    trf!(
+                                        "playlist.membership.retry-to",
+                                        title = title,
+                                        provider = name
+                                    )
                                 }
                                 Some(RemoteWrite::Failed { .. }) => {
                                     enabled = false;
-                                    trf!("playlist.membership.not-written-to", title = title, provider = name)
+                                    trf!(
+                                        "playlist.membership.not-written-to",
+                                        title = title,
+                                        provider = name
+                                    )
                                 }
-                                None => trf!("playlist.membership.add-provider", title = title, provider = name),
+                                None => trf!(
+                                    "playlist.membership.add-provider",
+                                    title = title,
+                                    provider = name
+                                ),
                             };
-                            items.push(Item::new(label, IconName::ListMusic, Command::AddToPlaylist {
-                                menu: menu_id,
-                                target: target.clone(),
-                                enabled,
-                            }).separated(separate && index == 0));
+                            items.push(
+                                Item::new(
+                                    label,
+                                    IconName::ListMusic,
+                                    Command::AddToPlaylist {
+                                        menu: menu_id,
+                                        target: target.clone(),
+                                        enabled,
+                                    },
+                                )
+                                .separated(separate && index == 0),
+                            );
                             if let Some(RemoteWrite::Failed { failure, .. }) = write {
                                 items.push(unavailable(failure.message.clone()));
                             }
@@ -1674,5 +1704,4 @@ impl MainView {
         }
         items
     }
-
 }

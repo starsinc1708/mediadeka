@@ -87,9 +87,8 @@ impl Store {
     pub(crate) fn cached_recording_retention(&self) -> Result<HashMap<LikeIdentity, bool>> {
         let directory = self.audio_directory();
         let connection = self.connect()?;
-        let mut rows = connection.prepare(
-            "SELECT identity, file_name, byte_count, retained FROM sound_cache",
-        )?;
+        let mut rows = connection
+            .prepare("SELECT identity, file_name, byte_count, retained FROM sound_cache")?;
         let mut recordings = HashMap::new();
         for row in rows.query_map([], |row| {
             Ok((

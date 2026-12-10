@@ -44,7 +44,9 @@ enum Upstream {
 impl Upstream {
     fn account_is_current(&self) -> bool {
         let (account, store) = match self {
-            Self::OpenSubsonic { account, store, .. } | Self::Jellyfin { account, store, .. } => (account, store),
+            Self::OpenSubsonic { account, store, .. } | Self::Jellyfin { account, store, .. } => {
+                (account, store)
+            }
             Self::TorrServer { .. } => return true,
         };
         store.account_binding_is_current(account).unwrap_or(false)
@@ -72,9 +74,10 @@ impl Upstream {
                 }
                 request.call().ok()
             }
-            Self::Jellyfin { stream, agent, .. } => {
-                self.account_is_current().then(|| stream.request(agent, method, range)).flatten()
-            }
+            Self::Jellyfin { stream, agent, .. } => self
+                .account_is_current()
+                .then(|| stream.request(agent, method, range))
+                .flatten(),
             Self::OpenSubsonic { stream, .. } => stream
                 .request(range, stopped, || self.account_is_current())
                 .ok(),

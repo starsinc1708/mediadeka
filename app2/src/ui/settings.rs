@@ -4,13 +4,13 @@ mod artwork_cache;
 mod backup;
 mod catalog_cache;
 mod connections;
-mod presentation;
 mod genius;
 mod integrations;
 mod language;
 mod lyrics_typography;
 mod network_diagnostics;
 mod offline_storage;
+mod presentation;
 #[cfg(feature = "capture")]
 mod shader_debug;
 mod sound;
@@ -22,8 +22,8 @@ mod visual;
 use std::{cell::Cell, rc::Rc};
 
 use gpui::{
-    Context, Div, FontWeight, IntoElement, Pixels, Role, Stateful, Window, canvas, div,
-    prelude::*, px,
+    Context, Div, FontWeight, IntoElement, Pixels, Role, Stateful, Window, canvas, div, prelude::*,
+    px,
 };
 use guise::{Icon, IconName, theme};
 
@@ -31,19 +31,16 @@ use crate::state::{HomeView, Intent, Screen};
 
 use super::{
     MainView,
-    components::{
-        Activate, button,
-        glass_control::Tone, scrollbar::set_handle_offset,
-    },
+    components::{Activate, button, glass_control::Tone, scrollbar::set_handle_offset},
     fluid_glass::tokens::{self, radius, size, space, text},
 };
 pub(super) use antislop::AntislopSettings;
-pub(super) use offline_storage::refresh as refresh_offline_storage;
 #[cfg(feature = "capture")]
 pub(super) use appearance::menus::Samples as EditorialMenuSamples;
 pub(super) use genius::GeniusSettings;
 pub(super) use integrations::IntegrationControls;
 pub(super) use language::{LanguageSettings, install_language};
+pub(super) use offline_storage::refresh as refresh_offline_storage;
 #[cfg(feature = "capture")]
 pub(super) use shader_debug::ShaderDebug;
 pub(super) use sound::SoundSettings;
@@ -215,8 +212,11 @@ impl MainView {
                                 .child(self.suppression_settings(interactive, cx)),
                         )
                         .child(
-                            presentation::subgroup(cx)
-                                .child(network_diagnostics::section(interactive, glass, cx)),
+                            presentation::subgroup(cx).child(network_diagnostics::section(
+                                interactive,
+                                glass,
+                                cx,
+                            )),
                         ),
                 )
                 .child(
@@ -280,12 +280,29 @@ impl MainView {
                 || self.language_settings.has_failed()
                 || integrations.save_failed());
         let saved = self.settings_saved || integrations.saved();
-        let state = SaveStatus::resolve(saving, failed, self.appearance_writes.has_deferred(), saved);
+        let state =
+            SaveStatus::resolve(saving, failed, self.appearance_writes.has_deferred(), saved);
         let (id, label, tone) = match state {
-            SaveStatus::Saving => ("settings-save-saving", crate::tr!("settings.save.saving"), presentation::Tone::Caution),
-            SaveStatus::Deferred => ("settings-save-deferred", crate::tr!("settings.save.deferred"), presentation::Tone::Caution),
-            SaveStatus::Failed => ("settings-save-failed", crate::tr!("settings.save.failed"), presentation::Tone::Error),
-            SaveStatus::Saved => ("settings-save-saved", crate::tr!("settings.save.saved"), presentation::Tone::Good),
+            SaveStatus::Saving => (
+                "settings-save-saving",
+                crate::tr!("settings.save.saving"),
+                presentation::Tone::Caution,
+            ),
+            SaveStatus::Deferred => (
+                "settings-save-deferred",
+                crate::tr!("settings.save.deferred"),
+                presentation::Tone::Caution,
+            ),
+            SaveStatus::Failed => (
+                "settings-save-failed",
+                crate::tr!("settings.save.failed"),
+                presentation::Tone::Error,
+            ),
+            SaveStatus::Saved => (
+                "settings-save-saved",
+                crate::tr!("settings.save.saved"),
+                presentation::Tone::Good,
+            ),
             SaveStatus::Idle => return None,
         };
         let mut row = div()
@@ -506,9 +523,21 @@ mod tests {
 
     #[test]
     fn save_status_prefers_active_writes_and_failures() {
-        assert_eq!(SaveStatus::resolve(false, false, false, false), SaveStatus::Idle);
-        assert_eq!(SaveStatus::resolve(false, false, false, true), SaveStatus::Saved);
-        assert_eq!(SaveStatus::resolve(false, true, false, true), SaveStatus::Failed);
-        assert_eq!(SaveStatus::resolve(true, true, false, true), SaveStatus::Saving);
+        assert_eq!(
+            SaveStatus::resolve(false, false, false, false),
+            SaveStatus::Idle
+        );
+        assert_eq!(
+            SaveStatus::resolve(false, false, false, true),
+            SaveStatus::Saved
+        );
+        assert_eq!(
+            SaveStatus::resolve(false, true, false, true),
+            SaveStatus::Failed
+        );
+        assert_eq!(
+            SaveStatus::resolve(true, true, false, true),
+            SaveStatus::Saving
+        );
     }
 }

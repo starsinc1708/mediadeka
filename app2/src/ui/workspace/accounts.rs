@@ -17,7 +17,6 @@ use crate::{
     },
 };
 
-
 const MARKS: usize = 3;
 
 impl MainView {

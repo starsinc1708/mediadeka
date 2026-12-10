@@ -1,7 +1,7 @@
-mod outbox;
 mod history_export;
-mod remote_history;
+mod outbox;
 mod queue_status;
+mod remote_history;
 
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Serialize, de::DeserializeOwned};
@@ -68,7 +68,9 @@ impl Store {
         &self,
         service: Service,
     ) -> Result<Option<T>> {
-        Ok(self.bound_listening_account(service)?.map(|(_, account)| account))
+        Ok(self
+            .bound_listening_account(service)?
+            .map(|(_, account)| account))
     }
 
     pub(crate) fn bound_listening_account<T: DeserializeOwned>(

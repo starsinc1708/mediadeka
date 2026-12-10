@@ -82,16 +82,24 @@ impl MainView {
                                 .open
                                 .as_ref()
                                 .map(|open| open.presentation())
-                                .filter(|presentation| *presentation == ContentPresentation::Refreshing)
-                                .and_then(|presentation| presentation.render_status(
-                                    "playlist-refreshing",
-                                    tr!("playlist.refreshing"),
-                                    None,
-                                    cx,
-                                )),
+                                .filter(|presentation| {
+                                    *presentation == ContentPresentation::Refreshing
+                                })
+                                .and_then(|presentation| {
+                                    presentation.render_status(
+                                        "playlist-refreshing",
+                                        tr!("playlist.refreshing"),
+                                        None,
+                                        cx,
+                                    )
+                                }),
                         ),
                     )
-                    .child(div().flex_none().child(self.playlist_sort_select(layout.compact, window, cx)))
+                    .child(div().flex_none().child(self.playlist_sort_select(
+                        layout.compact,
+                        window,
+                        cx,
+                    )))
                     .child(self.playlist_menu_trigger(
                         "playlist-columns",
                         tr!("playlist.display-settings"),
@@ -116,7 +124,11 @@ impl MainView {
                     .border_color(ink.rule)
                     .text_size(px(12.))
                     .text_color(ink.secondary)
-                    .children(layout.index_width.map(|width| fixed(width).text_right().child("#")))
+                    .children(
+                        layout
+                            .index_width
+                            .map(|width| fixed(width).text_right().child("#")),
+                    )
                     .child(
                         div()
                             .flex_1()
@@ -144,13 +156,16 @@ impl MainView {
                             .text_right()
                             .child(tr!("playlist.column.time")),
                     )
-                    .child(fixed(SOURCE_WIDTH).flex().justify_center().child(
-                        div().id("playlist-source-column")
-                            .role(Role::ColumnHeader)
-                            .aria_label(tr!("track.source"))
-                            .tooltip(guise::tooltip(tr!("track.source")))
-                            .child(Icon::new(IconName::Layers).pixel_size(px(14.))),
-                    ))
+                    .child(
+                        fixed(SOURCE_WIDTH).flex().justify_center().child(
+                            div()
+                                .id("playlist-source-column")
+                                .role(Role::ColumnHeader)
+                                .aria_label(tr!("track.source"))
+                                .tooltip(guise::tooltip(tr!("track.source")))
+                                .child(Icon::new(IconName::Layers).pixel_size(px(14.))),
+                        ),
+                    )
                     .child(fixed(ACTION_WIDTH)),
             )
     }
@@ -324,35 +339,51 @@ impl MainView {
                             .flex_1()
                             .flex()
                             .flex_col()
-                            .child(div().min_w_0().flex().gap(px(layout.cell_gap)).items_center()
-                                .child(crate::ui::components::entity_link::track(
+                            .child(
                                 div()
                                     .min_w_0()
-                                    .truncate()
-                                    .text_size(px(if !layout.compact {
-                                        text::TRACK_TITLE
-                                    } else {
-                                        14.
-                                    }))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(if active {
-                                        row_style.title(true)
-                                    } else if available {
-                                        ink.primary
-                                    } else {
-                                        ink.secondary
+                                    .flex()
+                                    .gap(px(layout.cell_gap))
+                                    .items_center()
+                                    .child(crate::ui::components::entity_link::track(
+                                        div()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_size(px(if !layout.compact {
+                                                text::TRACK_TITLE
+                                            } else {
+                                                14.
+                                            }))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(if active {
+                                                row_style.title(true)
+                                            } else if available {
+                                                ink.primary
+                                            } else {
+                                                ink.secondary
+                                            }),
+                                        &title_id,
+                                        key,
+                                        track,
+                                        order,
+                                        cx,
+                                    ))
+                                    .when(!available, |line| {
+                                        line.child(
+                                            div()
+                                                .id(("playlist-track-unavailable", index))
+                                                .flex_none()
+                                                .tooltip(guise::tooltip(tr!(
+                                                    "player.playback-unavailable"
+                                                )))
+                                                .child(
+                                                    Icon::new(IconName::VolumeX)
+                                                        .pixel_size(px(13.))
+                                                        .color(ink.secondary),
+                                                ),
+                                        )
                                     }),
-                                &title_id,
-                                key,
-                                track,
-                                order,
-                                cx,
-                            ))
-                            .when(!available, |line| line.child(
-                                div().id(("playlist-track-unavailable", index)).flex_none()
-                                    .tooltip(guise::tooltip(tr!("player.playback-unavailable")))
-                                    .child(Icon::new(IconName::VolumeX).pixel_size(px(13.)).color(ink.secondary)),
-                            )))
+                            )
                             .when(layout.artist.is_none() || layout.album.is_none(), |text| {
                                 let mut attributions = div()
                                     .flex()
@@ -374,7 +405,8 @@ impl MainView {
                                     );
                                 }
                                 if layout.album.is_none()
-                                    && let Some((name, target)) = super::navigation::album(key, track)
+                                    && let Some((name, target)) =
+                                        super::navigation::album(key, track)
                                 {
                                     attributions = attributions.child(
                                         crate::ui::components::entity_link::text(
@@ -476,22 +508,34 @@ fn track_source(index: usize, key: &crate::playlist::PlaylistKey, track: &Playli
         _ => key.provider(),
     };
     let (label, glyph) = if let Some(provider) = provider {
-        (provider.display_name(), provider_mark(provider, 14.).into_any_element())
+        (
+            provider.display_name(),
+            provider_mark(provider, 14.).into_any_element(),
+        )
     } else if matches!(track.media.as_ref(), Some(Media::Url(_))) {
-        (tr!("track.source"), Icon::new(IconName::Link).pixel_size(px(14.)).into_any_element())
+        (
+            tr!("track.source"),
+            Icon::new(IconName::Link)
+                .pixel_size(px(14.))
+                .into_any_element(),
+        )
     } else {
-        (tr!("playlist.local-files"), mark("mediadeka.svg", px(14.)).into_any_element())
+        (
+            tr!("playlist.local-files"),
+            mark("mediadeka.svg", px(14.)).into_any_element(),
+        )
     };
     fixed(SOURCE_WIDTH)
         .flex()
         .justify_center()
         .items_center()
         .child(
-            div().id(("playlist-track-source", index))
+            div()
+                .id(("playlist-track-source", index))
                 .role(Role::Image)
                 .aria_label(label)
                 .tooltip(guise::tooltip(label))
-                .child(glyph)
+                .child(glyph),
         )
 }
 

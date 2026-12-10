@@ -403,8 +403,13 @@ pub(crate) fn check_remote(
     let account = destination.account()?;
     let credentials = credentials_for_account(store, account).map_err(message)?;
     let recording = native_match(store, account, recording, cancelled)?;
-    let saved = likes::contains(&credentials, &account.profile, &recording.reference, cancelled)
-        .map_err(message)?;
+    let saved = likes::contains(
+        &credentials,
+        &account.profile,
+        &recording.reference,
+        cancelled,
+    )
+    .map_err(message)?;
     current_binding(store, account).map_err(message)?;
     Ok(saved)
 }
@@ -450,8 +455,7 @@ pub(crate) fn stage_remote_intent(
         .account()
         .map_err(StageError::Unavailable)?
         .clone();
-    current_binding(store, &account)
-        .map_err(|error| StageError::Unavailable(message(error)))?;
+    current_binding(store, &account).map_err(|error| StageError::Unavailable(message(error)))?;
     let provider = account.provider;
     if recording.reference.provider != provider {
         return Err(StageError::Unavailable(
@@ -459,8 +463,8 @@ pub(crate) fn stage_remote_intent(
         ));
     }
     let resolve = needs_native_match(recording);
-    let mut recording = native_match(store, &account, recording, cancelled)
-        .map_err(StageError::Retryable)?;
+    let mut recording =
+        native_match(store, &account, recording, cancelled).map_err(StageError::Retryable)?;
     if needs_native_match(&recording) {
         return Err(StageError::Unavailable(
             tr!("likes.backend.missing-soundcloud-id").into(),
@@ -672,10 +676,7 @@ fn native_match(
     Ok(recording.clone())
 }
 
-fn current_binding(
-    store: &Store,
-    account: &Account,
-) -> Result<(), spotify_access::AccessError> {
+fn current_binding(store: &Store, account: &Account) -> Result<(), spotify_access::AccessError> {
     if store.account_binding_is_current(account)? {
         Ok(())
     } else {
@@ -693,10 +694,12 @@ fn credentials_for_account(
     current_binding(store, account)?;
     let credentials = store.credentials(account)?;
     current_binding(store, account)?;
-    credentials.ok_or_else(|| spotify_access::AccessError::Provider(ProviderError {
-        kind: ErrorKind::Expired,
-        message: tr!("likes.backend.sign-in-again").into(),
-    }))
+    credentials.ok_or_else(|| {
+        spotify_access::AccessError::Provider(ProviderError {
+            kind: ErrorKind::Expired,
+            message: tr!("likes.backend.sign-in-again").into(),
+        })
+    })
 }
 
 fn remote_account_access(
@@ -807,13 +810,9 @@ fn set_remote_like(
         Err(error)
             if account.provider == ProviderId::Spotify && error.kind == ErrorKind::Expired =>
         {
-            let (fresh_account, fresh_credentials) = spotify_access::prepare_for_account(
-                store,
-                account,
-                cancelled,
-                Some(credentials),
-            )
-            .map_err(access_error)?;
+            let (fresh_account, fresh_credentials) =
+                spotify_access::prepare_for_account(store, account, cancelled, Some(credentials))
+                    .map_err(access_error)?;
             *account = fresh_account;
             *credentials = fresh_credentials;
             likes::set(credentials, &account.profile, reference, liked, cancelled)

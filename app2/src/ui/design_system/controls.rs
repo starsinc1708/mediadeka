@@ -1,6 +1,8 @@
 //! Editorial styles for small interactive surfaces.
 
-use gpui::{AnyElement, App, BoxShadow, Div, Hsla, Stateful, div, prelude::*, px, rgb, transparent_black};
+use gpui::{
+    AnyElement, App, BoxShadow, Div, Hsla, Stateful, div, prelude::*, px, rgb, transparent_black,
+};
 
 use super::materials::{Interaction, Kind, Material, action};
 use crate::ui::fluid_glass::tokens::{self, contrast, control as metrics, radius, size, space};
@@ -116,7 +118,11 @@ pub(in crate::ui) fn action_cluster(
         .flex()
         .items_center()
         .flex_none()
-        .rounded(px(if compact { radius::CONTROL } else { radius::INPUT }))
+        .rounded(px(if compact {
+            radius::CONTROL
+        } else {
+            radius::INPUT
+        }))
         .bg(fill)
         .border_1()
         .border_color(edge)
@@ -187,7 +193,10 @@ impl ControlVariant {
     pub fn with_density(self, control: Stateful<Div>, density: ControlDensity) -> Stateful<Div> {
         let target = density.height();
         let control = control.min_h(px(target));
-        if matches!(self, Self::PrimaryCircle | Self::TransportIcon | Self::GhostIcon) {
+        if matches!(
+            self,
+            Self::PrimaryCircle | Self::TransportIcon | Self::GhostIcon
+        ) {
             control.min_w(px(target))
         } else {
             control.px(px(density.horizontal_padding()))
@@ -421,7 +430,10 @@ impl ControlVariant {
     }
 
     fn is_primary(self) -> bool {
-        matches!(self, Self::PrimaryCircle | Self::PrimaryButton | Self::DialogAction)
+        matches!(
+            self,
+            Self::PrimaryCircle | Self::PrimaryButton | Self::DialogAction
+        )
     }
 
     pub fn paint(
@@ -464,12 +476,10 @@ impl ControlVariant {
             .focus_visible(move |style| {
                 let style = style.text_color(focus.fg);
                 if clear_focus {
-                    style
-                        .border_color(rgb(tokens::CANVAS))
-                        .shadow(vec![
-                            BoxShadow::new(px(0.), px(0.), focus.border)
-                                .spread_radius(px(metrics::FOCUS_SPREAD)),
-                        ])
+                    style.border_color(rgb(tokens::CANVAS)).shadow(vec![
+                        BoxShadow::new(px(0.), px(0.), focus.border)
+                            .spread_radius(px(metrics::FOCUS_SPREAD)),
+                    ])
                 } else {
                     style.border_color(focus.border)
                 }

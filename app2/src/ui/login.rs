@@ -736,22 +736,28 @@ impl MainView {
                         crate::tr!("account.guest-opening")
                     } else {
                         crate::tr!("account.loading-data")
-                    }.to_owned(),
+                    }
+                    .to_owned(),
                     cx,
                 ))
                 .when(*intent == Intent::Guest, |panel| {
-                    panel.child(actions_row().child(
-                        ControlVariant::TextAction.text_button(
-                            Button::new("guest-cancel", crate::tr!("action.cancel"))
-                                .variant(Variant::Light).tab_order(19),
-                            self.glass_controls(cx),
-                        )
-                        .on_click(cx.listener(|view, _, window, cx| {
-                            if matches!(view.state.screen(), Screen::Pending(Intent::Guest)) {
-                                view.cancel(window, cx);
-                            }
-                        })),
-                    ))
+                    panel.child(
+                        actions_row().child(
+                            ControlVariant::TextAction
+                                .text_button(
+                                    Button::new("guest-cancel", crate::tr!("action.cancel"))
+                                        .variant(Variant::Light)
+                                        .tab_order(19),
+                                    self.glass_controls(cx),
+                                )
+                                .on_click(cx.listener(|view, _, window, cx| {
+                                    if matches!(view.state.screen(), Screen::Pending(Intent::Guest))
+                                    {
+                                        view.cancel(window, cx);
+                                    }
+                                })),
+                        ),
+                    )
                 }),
             Screen::Cancelled(intent) => {
                 self.outcome_panel(crate::tr!("account.cancelled-action"), None, *intent, cx)
@@ -796,31 +802,46 @@ impl MainView {
     ) -> Div {
         self.route_surface(cx)
             .child(heading(title, 26.))
-            .children(detail.map(|detail| message(detail.clone(), cx)
-                .id("account-route-error")
-                .accessibility_id("account-route-error")
-                .role(Role::Alert)
-                .aria_label(detail)))
+            .children(detail.map(|detail| {
+                message(detail.clone(), cx)
+                    .id("account-route-error")
+                    .accessibility_id("account-route-error")
+                    .role(Role::Alert)
+                    .aria_label(detail)
+            }))
             .child(
-                actions_row().child(
-                    ControlVariant::DialogAction
-                        .dialog_button(
-                            Button::new("retry", crate::tr!("action.retry"))
-                                .variant(Variant::Light)
-                                .tab_order(1),
-                            self.glass_controls(cx),
-                        )
-                        .on_click(
-                            cx.listener(move |this, _, window, cx| this.retry(intent, window, cx)),
-                        ),
-                ).when(intent == Intent::Guest, |actions| actions.child(
-                    ControlVariant::TextAction.text_button(
-                        Button::new("guest-back-to-options", crate::tr!("account.back-to-services"))
-                            .variant(Variant::Light).tab_order(20),
-                        self.glass_controls(cx),
+                actions_row()
+                    .child(
+                        ControlVariant::DialogAction
+                            .dialog_button(
+                                Button::new("retry", crate::tr!("action.retry"))
+                                    .variant(Variant::Light)
+                                    .tab_order(1),
+                                self.glass_controls(cx),
+                            )
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.retry(intent, window, cx)
+                            })),
                     )
-                    .on_click(cx.listener(|view, _, window, cx| view.show_welcome(window, cx))),
-                )),
+                    .when(intent == Intent::Guest, |actions| {
+                        actions.child(
+                            ControlVariant::TextAction
+                                .text_button(
+                                    Button::new(
+                                        "guest-back-to-options",
+                                        crate::tr!("account.back-to-services"),
+                                    )
+                                    .variant(Variant::Light)
+                                    .tab_order(20),
+                                    self.glass_controls(cx),
+                                )
+                                .on_click(
+                                    cx.listener(|view, _, window, cx| {
+                                        view.show_welcome(window, cx)
+                                    }),
+                                ),
+                        )
+                    }),
             )
     }
 

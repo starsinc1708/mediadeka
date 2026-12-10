@@ -44,7 +44,11 @@ struct Incoming {
 enum Stage {
     Warming(Instant),
     Ready,
-    Mixing { start: f64, duration: f64, held: bool },
+    Mixing {
+        start: f64,
+        duration: f64,
+        held: bool,
+    },
 }
 
 impl Driver {
@@ -387,7 +391,9 @@ impl Driver {
                 Event::Loaded if incoming.file.started => incoming.file.loaded = true,
                 Event::Buffering(buffering) => incoming.file.buffering = buffering,
                 Event::AudioChanged => audio_changed = true,
-                Event::Restarted if incoming.file.loaded && matches!(incoming.stage, Stage::Warming(_)) => {
+                Event::Restarted
+                    if incoming.file.loaded && matches!(incoming.stage, Stage::Warming(_)) =>
+                {
                     confirm_blend_output(self.mpv.as_ref(), &incoming.mpv)?;
                     incoming.stage = Stage::Ready;
                     audio_changed = false;
@@ -432,21 +438,32 @@ impl Driver {
                 if !playing || incoming.file.buffering || remaining > configured {
                     return Ok(());
                 }
-                let enough_audio = incoming.mpv.double(c"duration").is_some_and(|duration| {
-                    duration > remaining + INCOMING_TAIL_MARGIN_SECS
-                });
+                let enough_audio = incoming
+                    .mpv
+                    .double(c"duration")
+                    .is_some_and(|duration| duration > remaining + INCOMING_TAIL_MARGIN_SECS);
                 if !enough_audio || remaining < MIN_FADE_SECS {
                     self.cancel_transition();
                     self.transition.attempted = true;
                     return Ok(());
                 }
                 incoming.mpv.set_option(c"pause", c"no")?;
-                incoming.stage = Stage::Mixing { start, duration: remaining, held: false };
+                incoming.stage = Stage::Mixing {
+                    start,
+                    duration: remaining,
+                    held: false,
+                };
                 (start, remaining)
             }
-            Stage::Mixing { start, duration, held } => {
+            Stage::Mixing {
+                start,
+                duration,
+                held,
+            } => {
                 if *held == playing {
-                    incoming.mpv.set_option(c"pause", if playing { c"no" } else { c"yes" })?;
+                    incoming
+                        .mpv
+                        .set_option(c"pause", if playing { c"no" } else { c"yes" })?;
                     *held = !playing;
                 }
                 if !playing {

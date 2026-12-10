@@ -102,14 +102,18 @@ impl SmartPlaylistsUi {
             return indices.clone();
         }
         let needle = crate::model::normalized(query);
-        let indices: Rc<[usize]> = self.definitions.iter().enumerate()
+        let indices: Rc<[usize]> = self
+            .definitions
+            .iter()
+            .enumerate()
             .filter(|(_, row)| row.search_name.contains(&needle))
             .map(|(index, _)| index)
-            .collect::<Vec<_>>().into();
-        self.matches.replace(Some((query.to_owned(), indices.clone())));
+            .collect::<Vec<_>>()
+            .into();
+        self.matches
+            .replace(Some((query.to_owned(), indices.clone())));
         indices
     }
-
 }
 
 enum Read {
@@ -263,18 +267,23 @@ impl MainView {
                         Some(tr!("smart-playlist.freeze-view-changed").into());
                 } else {
                     match result {
-                        Ok(files) => view.smart_playlists.freeze_draft = Some(FreezeDraft {
-                            omitted: total.saturating_sub(files.len()),
-                            files: files.into(),
-                            actions,
-                        }),
+                        Ok(files) => {
+                            view.smart_playlists.freeze_draft = Some(FreezeDraft {
+                                omitted: total.saturating_sub(files.len()),
+                                files: files.into(),
+                                actions,
+                            })
+                        }
                         Err(error) => view.smart_playlists.issue = Some(error.to_string()),
                     }
                 }
                 cx.notify();
             });
         });
-        self.smart_playlists.freeze_read = Some(FreezeRead { cancelled, _task: task });
+        self.smart_playlists.freeze_read = Some(FreezeRead {
+            cancelled,
+            _task: task,
+        });
     }
 
     fn write_smart_freeze(&mut self, name: String, window: &Window, cx: &mut Context<Self>) {
@@ -464,7 +473,9 @@ impl MainView {
         cx: &Context<Self>,
     ) -> Div {
         let visible = self.smart_playlists.matching(query);
-        let entries = visible.iter().map(|&index| &self.smart_playlists.definitions[index]);
+        let entries = visible
+            .iter()
+            .map(|&index| &self.smart_playlists.definitions[index]);
         div()
             .flex()
             .flex_col()

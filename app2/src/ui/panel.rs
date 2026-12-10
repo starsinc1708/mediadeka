@@ -121,7 +121,11 @@ impl MainView {
                     && window.is_window_active()));
         let now = sample.unwrap_or_else(|| self.panel.dock_clock.elapsed());
         let changing_dock = self.panel.dock.frame(open, now, animate);
-        if changing_dock || self.reduced_motion || cx.reduce_motion() || self.fluid_high_contrast(cx) {
+        if changing_dock
+            || self.reduced_motion
+            || cx.reduce_motion()
+            || self.fluid_high_contrast(cx)
+        {
             self.panel.inspector = track::InspectorTransition::default();
         }
         if changing_dock && sample.is_none() {
@@ -693,7 +697,9 @@ impl MainView {
                     .shadow_lg()
             })
             .child(self.panel_header(
-                page_panel.then_some(body_label), window.viewport_size().height < px(440.), cx,
+                page_panel.then_some(body_label),
+                window.viewport_size().height < px(440.),
+                cx,
             ))
             .child(body)
             .when(inline && dock.strength >= 1., |panel| {
@@ -704,13 +710,7 @@ impl MainView {
                 out_quad((dock.strength - DOCK_CONTENT_REVEAL_START) / DOCK_CONTENT_REVEAL_RANGE);
             return Some(
                 dock_wrapper()
-                    .child(
-                        panel
-                            .absolute()
-                            .top_0()
-                            .right_0()
-                            .opacity(content_alpha),
-                    )
+                    .child(panel.absolute().top_0().right_0().opacity(content_alpha))
                     .into_any_element(),
             );
         }
@@ -790,7 +790,11 @@ impl MainView {
             .flex_none()
             .flex()
             .items_center()
-            .h(px(if compact { size::SM + space::XS } else { size::LG + space::XS }))
+            .h(px(if compact {
+                size::SM + space::XS
+            } else {
+                size::LG + space::XS
+            }))
             .px(px(space::SM))
             .gap(px(space::XS))
             .border_b_1()

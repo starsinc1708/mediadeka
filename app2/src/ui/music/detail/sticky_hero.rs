@@ -55,7 +55,10 @@ pub(in crate::ui) struct CatalogPlayControl {
 
 impl CatalogPlayControl {
     pub(in crate::ui) fn new(available_width: f32, edge: f32) -> Self {
-        Self { captioned: available_width >= 700., edge: edge.min(size::LG) }
+        Self {
+            captioned: available_width >= 700.,
+            edge: edge.min(size::LG),
+        }
     }
 
     pub(in crate::ui) fn width(self) -> f32 {
@@ -71,7 +74,11 @@ impl CatalogPlayControl {
         state: GlyphState,
         cx: &App,
     ) -> gpui::Stateful<Div> {
-        let control = if self.captioned { icons::hero_play } else { icons::hero_play_icon };
+        let control = if self.captioned {
+            icons::hero_play
+        } else {
+            icons::hero_play_icon
+        };
         control(id, label, playing, self.edge, order, state, cx)
             .w(px(self.width()))
             .flex_none()
@@ -100,7 +107,9 @@ pub(in crate::ui) fn catalog_hero_actions(
         .items_center()
         .gap(px(space::SM))
         .children(primary.map(|(_, element)| element))
-        .when(count > 0, |row| row.child(action_cluster(id, material, compact, secondary)));
+        .when(count > 0, |row| {
+            row.child(action_cluster(id, material, compact, secondary))
+        });
     (row, width)
 }
 
@@ -225,9 +234,8 @@ impl CollapsingMediaHero {
         let play = self.play_size();
         let actions_right = (width - props.action_width - space::XS).max(0.);
         let actions_slide = smoothstep((t - 0.18) / 0.64);
-        let pin_actions_below_title = props.action_width > 0.
-            && actions_right < text_left + MIN_TITLE_SPACE
-            && height < 110.;
+        let pin_actions_below_title =
+            props.action_width > 0. && actions_right < text_left + MIN_TITLE_SPACE && height < 110.;
         let text_gap = if pin_actions_below_title { 1. } else { 3. };
         let mut meta_size = mix(15., 12., t);
         if pin_actions_below_title {
@@ -270,14 +278,13 @@ impl CollapsingMediaHero {
         {
             actions_left = actions_right;
         }
-        let title_width = if pin_actions_below_title
-            || actions_y >= text_bottom - 2.
-            || props.action_width == 0.
-        {
-            width - text_left
-        } else {
-            actions_left - text_left - space::SM
-        };
+        let title_width =
+            if pin_actions_below_title || actions_y >= text_bottom - 2. || props.action_width == 0.
+            {
+                width - text_left
+            } else {
+                actions_left - text_left - space::SM
+            };
         let ink = detail_style::Ink::new(true, props.high_contrast);
         let surface: Hsla = rgb(tokens::CANVAS).into();
         let extras_top = actions_y + play + 5.;

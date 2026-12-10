@@ -23,9 +23,7 @@ struct Plan {
 }
 
 static PLAN: LazyLock<Plan> = LazyLock::new(|| {
-    let hann = std::array::from_fn(|i| {
-        (1. - (TAU * i as f32 / (FFT_SIZE - 1) as f32).cos()) * 0.5
-    });
+    let hann = std::array::from_fn(|i| (1. - (TAU * i as f32 / (FFT_SIZE - 1) as f32).cos()) * 0.5);
     let window_energy: f32 = hann.iter().map(|value| value * value).sum();
     Plan {
         hann,
@@ -122,7 +120,9 @@ impl Spectrum {
         let mut energy = 0.;
         let mut peak = 0.0_f32;
         let frequency_needed = self.features_enabled || self.display_enabled;
-        let samples = self.ring[self.next..].iter().chain(self.ring[..self.next].iter());
+        let samples = self.ring[self.next..]
+            .iter()
+            .chain(self.ring[..self.next].iter());
         if frequency_needed {
             let plan = &*PLAN;
             for (i, (&(left, right), weight)) in samples.zip(&plan.hann).enumerate() {
@@ -156,7 +156,11 @@ impl Spectrum {
         let mut bands = [0.; SPECTRUM_BANDS];
         if !frequency_needed {
             return Measurement {
-                features: AudioFeatures { rms: level(rms), peak: level(peak), ..AudioFeatures::default() },
+                features: AudioFeatures {
+                    rms: level(rms),
+                    peak: level(peak),
+                    ..AudioFeatures::default()
+                },
                 envelope_rms: normalize(rms),
                 bands,
             };
@@ -166,7 +170,11 @@ impl Spectrum {
         let (energy, flux, centroid) = self.measure_bins(&mut bands, plan);
         if !self.features_enabled {
             return Measurement {
-                features: AudioFeatures { rms: level(rms), peak: level(peak), ..AudioFeatures::default() },
+                features: AudioFeatures {
+                    rms: level(rms),
+                    peak: level(peak),
+                    ..AudioFeatures::default()
+                },
                 envelope_rms: normalize(rms),
                 bands: bands.map(|power| level(power.sqrt())),
             };
@@ -225,7 +233,11 @@ impl Spectrum {
         }
     }
 
-    fn measure_bins(&mut self, display: &mut [f32; SPECTRUM_BANDS], plan: &Plan) -> ([f32; 6], f32, f32) {
+    fn measure_bins(
+        &mut self,
+        display: &mut [f32; SPECTRUM_BANDS],
+        plan: &Plan,
+    ) -> ([f32; 6], f32, f32) {
         let mut energy = [0.; 6];
         let mut total = 0.;
         let mut weighted_hz = 0.;
@@ -243,7 +255,8 @@ impl Spectrum {
             let bin_power = (power(self.values[bin]) + power(self.values[FFT_SIZE - bin]))
                 * plan.spectral_scale;
             if self.display_enabled {
-                while display_band + 1 < SPECTRUM_BANDS && bin > plan.display_bin_ends[display_band] {
+                while display_band + 1 < SPECTRUM_BANDS && bin > plan.display_bin_ends[display_band]
+                {
                     display_band += 1;
                 }
                 display[display_band] += bin_power;

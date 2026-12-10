@@ -167,7 +167,12 @@ pub(crate) fn matching_tracks(
         ));
     }
     if entries.len() < limit {
-        for (id, track) in store.local_library_fuzzy_matches_cancellable(query, limit - entries.len(), &seen, cancelled)? {
+        for (id, track) in store.local_library_fuzzy_matches_cancellable(
+            query,
+            limit - entries.len(),
+            &seen,
+            cancelled,
+        )? {
             seen.insert(track.id.clone());
             let liked = marked.contains(&track.id) || saved_files.contains(track.id.as_str());
             entries.push(Entry::track(

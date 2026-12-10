@@ -96,7 +96,10 @@ impl Default for Search {
 impl Search {
     pub(super) fn clear_results(&mut self) {
         let arriving = self.arriving.take();
-        *self = Self { arriving, ..Self::default() };
+        *self = Self {
+            arriving,
+            ..Self::default()
+        };
     }
 
     fn append(&mut self, pages: impl IntoIterator<Item = ScopedPage>, cx: &App) {
@@ -130,11 +133,15 @@ impl Search {
     }
 
     fn candidate(&self, wanted: &ScopedPage) -> Option<&ScopedPage> {
-        self.candidates.iter().find(|row| same_result(&row.candidate, wanted)).map(|row| &row.candidate)
+        self.candidates
+            .iter()
+            .find(|row| same_result(&row.candidate, wanted))
+            .map(|row| &row.candidate)
     }
 
     fn saved_entry(&self, key: &EntryKey) -> Option<Arc<Entry>> {
-        self.saved.iter()
+        self.saved
+            .iter()
             .find(|row| &row.entry.key == key)
             .map(|row| Arc::clone(&row.entry))
     }
@@ -178,16 +185,17 @@ impl SavedRow {
         let reference = &candidate.page.reference;
         let same_scope = matches!(&self.entry.key.0, Scope::Provider { provider, profile }
             if *provider == reference.provider && Some(profile.as_str()) == candidate.profile.as_deref());
-        same_scope && self.object.as_ref().is_some_and(|object| {
-            object == reference
-                || (object.provider == ProviderId::YandexMusic
-                    && reference.provider == ProviderId::YandexMusic
-                    && object.kind == ObjectKind::Track
-                    && reference.kind == ObjectKind::Track
-                    && yandex_valid_track_id(&object.id)
-                    && yandex_valid_track_id(&reference.id)
-                    && yandex_track_id(&object.id) == yandex_track_id(&reference.id))
-        })
+        same_scope
+            && self.object.as_ref().is_some_and(|object| {
+                object == reference
+                    || (object.provider == ProviderId::YandexMusic
+                        && reference.provider == ProviderId::YandexMusic
+                        && object.kind == ObjectKind::Track
+                        && reference.kind == ObjectKind::Track
+                        && yandex_valid_track_id(&object.id)
+                        && yandex_valid_track_id(&reference.id)
+                        && yandex_track_id(&object.id) == yandex_track_id(&reference.id))
+            })
     }
 }
 
@@ -207,15 +215,22 @@ impl MainView {
     }
 
     fn has_search_sources(&self, sources: &SearchSources) -> bool {
-        self.state.home_view().is_some_and(|(home, _)| home.accounts.iter().any(|account|
-            sources.includes_account(account.provider, &account.profile.id)))
+        self.state.home_view().is_some_and(|(home, _)| {
+            home.accounts
+                .iter()
+                .any(|account| sources.includes_account(account.provider, &account.profile.id))
+        })
     }
 
     pub(in crate::ui) fn catalog_search_session(&self) -> SearchSession {
-        self.state.home_view().and_then(|(home, _)| match &home.session {
-            crate::state::ActiveSession::Guest => None,
-            crate::state::ActiveSession::Account { provider, profile, .. } => Some((*provider, profile.id.clone())),
-        })
+        self.state
+            .home_view()
+            .and_then(|(home, _)| match &home.session {
+                crate::state::ActiveSession::Guest => None,
+                crate::state::ActiveSession::Account {
+                    provider, profile, ..
+                } => Some((*provider, profile.id.clone())),
+            })
     }
 
     pub(in crate::ui) fn catalog_search_origin(&self, cx: &App) -> SearchSources {
@@ -235,12 +250,23 @@ impl MainView {
     }
 
     fn connected_search_sources(&self, requested: &SearchSources) -> SearchSources {
-        let mut sources: Vec<_> = requested.includes_local().then_some(Scope::Local)
+        let mut sources: Vec<_> = requested
+            .includes_local()
+            .then_some(Scope::Local)
             .into_iter()
-            .chain(self.state.home_view().into_iter()
-                .flat_map(|(home, _)| home.accounts.iter())
-                .filter(|account| requested.includes_account(account.provider, &account.profile.id))
-                .map(|account| Scope::Provider { provider: account.provider, profile: account.profile.id.clone() }))
+            .chain(
+                self.state
+                    .home_view()
+                    .into_iter()
+                    .flat_map(|(home, _)| home.accounts.iter())
+                    .filter(|account| {
+                        requested.includes_account(account.provider, &account.profile.id)
+                    })
+                    .map(|account| Scope::Provider {
+                        provider: account.provider,
+                        profile: account.profile.id.clone(),
+                    }),
+            )
             .collect();
         sources.sort_unstable();
         sources.dedup();
@@ -258,7 +284,10 @@ impl MainView {
 
     fn remember_catalog_result_focus(&mut self, focus: SearchResultKey) {
         if let PageState::Search(location) = self.workspace.routes.state() {
-            let location = SearchLocation { focus: Some(focus), ..location.clone() };
+            let location = SearchLocation {
+                focus: Some(focus),
+                ..location.clone()
+            };
             self.workspace.routes.remember(PageState::Search(location));
         }
     }
@@ -273,27 +302,46 @@ impl MainView {
             return None;
         }
         match wanted {
-            SearchResultKey::Saved(key) => search.saved.iter().find(|row| row.entry.key == key)
+            SearchResultKey::Saved(key) => search
+                .saved
+                .iter()
+                .find(|row| row.entry.key == key)
                 .map(|row| row.focus.clone()),
-            SearchResultKey::Catalog(object, profile) => search.candidates.iter()
-                .find(|row| row.candidate.page.reference == object && row.candidate.profile == profile)
+            SearchResultKey::Catalog(object, profile) => search
+                .candidates
+                .iter()
+                .find(|row| {
+                    row.candidate.page.reference == object && row.candidate.profile == profile
+                })
                 .map(|row| row.focus.clone()),
         }
     }
 
-    pub(in crate::ui) fn retarget_catalog_search(&mut self, scope: Option<&Scope>, cx: &mut Context<Self>) {
+    pub(in crate::ui) fn retarget_catalog_search(
+        &mut self,
+        scope: Option<&Scope>,
+        cx: &mut Context<Self>,
+    ) {
         self.music.catalog_address = None;
-        let Route::Search { kind, query } = self.workspace.routes.current().clone() else { return };
-        let requested = scope.cloned().map_or(SearchSources::All, |scope| SearchSources::Only(vec![scope]));
+        let Route::Search { kind, query } = self.workspace.routes.current().clone() else {
+            return;
+        };
+        let requested = scope
+            .cloned()
+            .map_or(SearchSources::All, |scope| SearchSources::Only(vec![scope]));
         let sources = self.connected_search_sources(&requested);
         let session = self.catalog_search_session();
         let same_scope = matches!(self.workspace.routes.state(),
             PageState::Search(location) if location.sources.as_ref() == Some(&sources) && location.session == session);
         let was_url = matches!(SearchInput::new(kind, &query), Some(SearchInput::Url(_)));
         if !same_scope || was_url {
-            self.workspace.routes.remember(PageState::Search(SearchLocation {
-                session, sources: Some(sources), ..SearchLocation::default()
-            }));
+            self.workspace
+                .routes
+                .remember(PageState::Search(SearchLocation {
+                    session,
+                    sources: Some(sources),
+                    ..SearchLocation::default()
+                }));
             self.stop_workspace_scrolling();
             self.cancel_workspace_scroll_restore();
             self.reset_scroll();
@@ -388,7 +436,9 @@ impl MainView {
             let changed = !matches!(self.workspace.routes.state(), PageState::Search(location)
                 if location.sources == direct_location.sources && location.session == direct_location.session);
             if changed {
-                self.workspace.routes.remember(PageState::Search(direct_location));
+                self.workspace
+                    .routes
+                    .remember(PageState::Search(direct_location));
                 self.music.request = None;
                 self.music.search.clear_results();
             }
@@ -397,9 +447,17 @@ impl MainView {
             }
         } else {
             self.music.search.arriving = Some((kind, query.clone(), direct_location));
-            self.navigate(Route::Search { kind, query: query.clone() }, window, cx);
+            self.navigate(
+                Route::Search {
+                    kind,
+                    query: query.clone(),
+                },
+                window,
+                cx,
+            );
             self.music.search.arriving = None;
-            if explicit_url && matches!(self.workspace.routes.current(),
+            if explicit_url
+                && matches!(self.workspace.routes.current(),
                 Route::Search { kind: current, query: text } if *current == kind && *text == query)
             {
                 self.search_music_request(kind, query, true, cx);
@@ -427,7 +485,8 @@ impl MainView {
         cx: &mut Context<Self>,
     ) {
         if let Some((wanted_kind, wanted_query, location)) = self.music.search.arriving.take()
-            && wanted_kind == kind && wanted_query == query
+            && wanted_kind == kind
+            && wanted_query == query
         {
             self.workspace.routes.remember(PageState::Search(location));
         }
@@ -439,7 +498,13 @@ impl MainView {
         let matching_session = location.session == session;
         let requested = match location.sources {
             Some(sources) if matching_session => sources,
-            Some(sources) => SearchSources::Only(sources.includes_local().then_some(Scope::Local).into_iter().collect()),
+            Some(sources) => SearchSources::Only(
+                sources
+                    .includes_local()
+                    .then_some(Scope::Local)
+                    .into_iter()
+                    .collect(),
+            ),
             None => SearchSources::Only(vec![Scope::Local]),
         };
         self.music.search.return_focus = matching_session.then_some(location.focus).flatten();
@@ -458,7 +523,10 @@ impl MainView {
         self.music.search.errors.clear();
         self.music.search.direct = None;
         self.music.search.unresolved = None;
-        if matches!(&input, SearchInput::Text { .. }) && !sources.includes_local() && !sources.includes_remote() {
+        if matches!(&input, SearchInput::Text { .. })
+            && !sources.includes_local()
+            && !sources.includes_remote()
+        {
             cx.notify();
             return;
         }
@@ -602,7 +670,10 @@ impl MainView {
             _ => String::new(),
         };
         let catalogs = self.searches_connected_catalogs();
-        let no_connected_accounts = self.state.home_view().is_none_or(|(home, _)| home.accounts.is_empty());
+        let no_connected_accounts = self
+            .state
+            .home_view()
+            .is_none_or(|(home, _)| home.accounts.is_empty());
         let has_results = !search.saved.is_empty() || !search.candidates.is_empty();
         let link = matches!(
             SearchInput::new(search.kind, &query),
@@ -727,7 +798,10 @@ impl MainView {
                 |page| {
                     page.child(crate::ui::components::content_state::empty_state(
                         "music-search-empty",
-                        if !search.active_sources.includes_local() && !search.active_sources.includes_remote() && !link {
+                        if !search.active_sources.includes_local()
+                            && !search.active_sources.includes_remote()
+                            && !link
+                        {
                             crate::tr!("search.scope-unavailable")
                         } else if no_connected_accounts && !link {
                             crate::tr!("search.empty-disconnected")
@@ -885,14 +959,28 @@ impl MainView {
                                     if view.music_page() != Page::Search {
                                         return;
                                     }
-                                    if let Some(candidate) = view.music.search.candidate(&candidate).cloned() {
+                                    if let Some(candidate) =
+                                        view.music.search.candidate(&candidate).cloned()
+                                    {
                                         let key = playlist_key(&candidate);
-                                        if let Some(track) = candidate.page.tracks.first()
+                                        if let Some(track) = candidate
+                                            .page
+                                            .tracks
+                                            .first()
                                             .filter(|track| can_resolve(&key, track))
                                         {
-                                            view.play_from_fluid_row(*origin, window, cx, |view, _, cx| {
-                                                view.play_music_tracks([(key.clone(), track)], PlaybackAction::Play, cx);
-                                            });
+                                            view.play_from_fluid_row(
+                                                *origin,
+                                                window,
+                                                cx,
+                                                |view, _, cx| {
+                                                    view.play_music_tracks(
+                                                        [(key.clone(), track)],
+                                                        PlaybackAction::Play,
+                                                        cx,
+                                                    );
+                                                },
+                                            );
                                         }
                                     }
                                 }))
@@ -923,10 +1011,12 @@ impl MainView {
                         let candidate = candidate.clone();
                         move |view, _, window, cx| {
                             if view.music_page() == Page::Search
-                                && let Some(candidate) = view.music.search.candidate(&candidate).cloned()
+                                && let Some(candidate) =
+                                    view.music.search.candidate(&candidate).cloned()
                             {
                                 view.remember_catalog_result_focus(SearchResultKey::Catalog(
-                                    candidate.page.reference.clone(), candidate.profile.clone(),
+                                    candidate.page.reference.clone(),
+                                    candidate.profile.clone(),
                                 ));
                                 view.open_candidate(&candidate, window, cx);
                             }
@@ -1010,11 +1100,18 @@ impl MainView {
     ) {
         match &entry.action {
             EntryAction::Track(key, track) => {
-                if let Some(target) = crate::ui::playlist::navigation::track_destination(key, track) {
+                if let Some(target) = crate::ui::playlist::navigation::track_destination(key, track)
+                {
                     self.follow_playlist_link(target, window, cx);
                 }
             }
-            action => self.activate_library_entry(action, &entry.title, entry.artwork.as_deref(), window, cx),
+            action => self.activate_library_entry(
+                action,
+                &entry.title,
+                entry.artwork.as_deref(),
+                window,
+                cx,
+            ),
         }
     }
 
@@ -1058,7 +1155,14 @@ fn candidate_target(candidate: &ScopedPage) -> MusicTarget {
 fn scoped_candidate_id(candidate: &ScopedPage) -> SharedString {
     let identity = candidate_id(&candidate.page.reference);
     match &candidate.profile {
-        Some(profile) => format!("{identity}-profile-{:x}", std::hash::BuildHasher::hash_one(&std::hash::BuildHasherDefault::<std::collections::hash_map::DefaultHasher>::new(), profile)).into(),
+        Some(profile) => format!(
+            "{identity}-profile-{:x}",
+            std::hash::BuildHasher::hash_one(
+                &std::hash::BuildHasherDefault::<std::collections::hash_map::DefaultHasher>::new(),
+                profile
+            )
+        )
+        .into(),
         None => identity,
     }
 }

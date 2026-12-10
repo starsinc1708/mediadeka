@@ -210,11 +210,18 @@ pub(crate) fn scan_selection(
         }
         if metadata.is_dir() {
             let canonical = path.canonicalize()?;
-            if !canonical.starts_with(&root) || canonical.to_str().is_none() || !visited.insert(canonical) {
+            if !canonical.starts_with(&root)
+                || canonical.to_str().is_none()
+                || !visited.insert(canonical)
+            {
                 continue;
             }
             let entries = fs::read_dir(&path).map_err(|error| {
-                if path == root { ScanError::RootUnavailable(error) } else { error.into() }
+                if path == root {
+                    ScanError::RootUnavailable(error)
+                } else {
+                    error.into()
+                }
             })?;
             for entry in entries {
                 check_cancelled(cancelled)?;
@@ -228,7 +235,9 @@ pub(crate) fn scan_selection(
             if !canonical.starts_with(&root) {
                 continue;
             }
-            let Some(locator) = canonical.to_str() else { continue };
+            let Some(locator) = canonical.to_str() else {
+                continue;
+            };
             let video = scanned_video(source, &root, &canonical, locator)
                 .ok_or_else(|| io::Error::other("video metadata unavailable"))?;
             files.push(video);
@@ -236,7 +245,11 @@ pub(crate) fn scan_selection(
     }
     fs::read_dir(&root).map_err(ScanError::RootUnavailable)?;
     files.sort_by(|left, right| left.locator.cmp(&right.locator));
-    Ok(FolderScan { files, coverage, root })
+    Ok(FolderScan {
+        files,
+        coverage,
+        root,
+    })
 }
 
 enum PendingPath {
@@ -246,9 +259,9 @@ enum PendingPath {
 
 pub(super) fn accepts_change(root: &Path, path: &Path) -> bool {
     path.strip_prefix(root).is_ok_and(|relative| {
-        relative.components().all(|part| {
-            matches!(part, std::path::Component::Normal(name) if visible_name(name))
-        })
+        relative
+            .components()
+            .all(|part| matches!(part, std::path::Component::Normal(name) if visible_name(name)))
     })
 }
 
@@ -278,8 +291,13 @@ pub(crate) fn indirect(metadata: &fs::Metadata) -> bool {
 }
 
 pub(crate) fn is_poster(path: &Path) -> bool {
-    path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext|
-        POSTER_EXTENSIONS.iter().any(|known| ext.eq_ignore_ascii_case(known)))
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| {
+            POSTER_EXTENSIONS
+                .iter()
+                .any(|known| ext.eq_ignore_ascii_case(known))
+        })
 }
 
 pub(crate) fn is_video(path: &Path) -> bool {
@@ -292,10 +310,18 @@ pub(crate) fn is_video(path: &Path) -> bool {
         })
 }
 
-fn scanned_video(source: &SourceId, root: &Path, path: &Path, locator: &str) -> Option<ScannedVideo> {
+fn scanned_video(
+    source: &SourceId,
+    root: &Path,
+    path: &Path,
+    locator: &str,
+) -> Option<ScannedVideo> {
     let metadata = fs::metadata(path).ok()?;
     let modified = metadata.modified().ok()?;
-    let modified_nanos = modified.duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
+    let modified_nanos = modified
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
     let folders = parent_folders(path, root);
     let folder_names = folders.iter().map(String::as_str).collect::<Vec<_>>();
     let parsed = parse_name_with_folders(path.file_stem()?.to_str()?, &folder_names);
@@ -430,24 +456,46 @@ fn cache_local_poster(cache_dir: &Path, source: &Path) -> io::Result<Option<Stri
         return Ok(None);
     };
     let mut bytes = Vec::new();
-    if handle.take(MAX_POSTER_BYTES + 1).read_to_end(&mut bytes).is_err() {
+    if handle
+        .take(MAX_POSTER_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .is_err()
+    {
         return Ok(None);
     }
     cache_poster_bytes(cache_dir, &bytes, &extension, expected)
 }
 
 pub(crate) fn cache_poster_bytes(
-    cache_dir: &Path, bytes: &[u8], extension: &str, expected: ImageFormat,
+    cache_dir: &Path,
+    bytes: &[u8],
+    extension: &str,
+    expected: ImageFormat,
 ) -> io::Result<Option<String>> {
-    if bytes.is_empty() || bytes.len() as u64 > MAX_POSTER_BYTES
-        || image::guess_format(bytes).ok() != Some(expected) || poster_format(extension) != Some(expected)
-    { return Ok(None); }
-    let Ok((width,height)) = image::ImageReader::with_format(Cursor::new(bytes), expected).into_dimensions()
-        else { return Ok(None) };
-    if width == 0 || height == 0 || width > MAX_POSTER_EDGE || height > MAX_POSTER_EDGE
-        || u64::from(width) * u64::from(height) > 64_000_000 { return Ok(None); }
+    if bytes.is_empty()
+        || bytes.len() as u64 > MAX_POSTER_BYTES
+        || image::guess_format(bytes).ok() != Some(expected)
+        || poster_format(extension) != Some(expected)
+    {
+        return Ok(None);
+    }
+    let Ok((width, height)) =
+        image::ImageReader::with_format(Cursor::new(bytes), expected).into_dimensions()
+    else {
+        return Ok(None);
+    };
+    if width == 0
+        || height == 0
+        || width > MAX_POSTER_EDGE
+        || height > MAX_POSTER_EDGE
+        || u64::from(width) * u64::from(height) > 64_000_000
+    {
+        return Ok(None);
+    }
     let key = format!("{:x}.{extension}", Sha256::digest(bytes));
-    if !valid_poster_key(&key) { return Ok(None); }
+    if !valid_poster_key(&key) {
+        return Ok(None);
+    }
     fs::create_dir_all(cache_dir)?;
     let target = cache_dir.join(&key);
     if !target.is_file() {
@@ -455,13 +503,18 @@ pub(crate) fn cache_poster_bytes(
         let mut salt = [0; 8];
         getrandom::fill(&mut salt).map_err(|_| io::Error::other("poster cache unavailable"))?;
         let temp = cache_dir.join(format!("{key}.{}.tmp", u64::from_le_bytes(salt)));
-        let mut file = fs::OpenOptions::new().create_new(true).write(true).open(&temp)?;
+        let mut file = fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(&temp)?;
         let result = file.write_all(bytes);
         drop(file);
         let result = result.and_then(|_| fs::rename(&temp, &target));
         if let Err(error) = result {
             let _ = fs::remove_file(temp);
-            if !target.is_file() { return Err(error); }
+            if !target.is_file() {
+                return Err(error);
+            }
         }
     }
     Ok(Some(format!("{POSTER_URI_PREFIX}{key}")))
@@ -508,9 +561,13 @@ pub fn parse_name(stem: &str) -> ParsedName {
 pub fn parse_name_with_folders(stem: &str, folders: &[&str]) -> ParsedName {
     let parsed = parse_stem(stem);
     let folder = folders.iter().find_map(|folder| {
-        if folder.trim().strip_prefix(['S', 's']).is_some_and(|number| {
-            !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
-        }) {
+        if folder
+            .trim()
+            .strip_prefix(['S', 's'])
+            .is_some_and(|number| {
+                !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
+            })
+        {
             return None;
         }
         let (title, year) = split_year(folder);

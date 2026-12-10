@@ -144,7 +144,9 @@ impl Palette {
         self.highlighted = match &self.selected {
             Some(Choice::Entry(_, key)) => self.rows.iter().position(|entry| &entry.key == key),
             Some(_) => None,
-            None => self.highlighted.and_then(|index| self.rows.len().checked_sub(1).map(|last| index.min(last))),
+            None => self
+                .highlighted
+                .and_then(|index| self.rows.len().checked_sub(1).map(|last| index.min(last))),
         };
     }
 }
@@ -197,7 +199,9 @@ impl SearchBar {
 
     pub(in crate::ui) fn refresh_language(&self, cx: &mut Context<MainView>) {
         let (placeholder, name, compact) = Self::field_labels(self.torrserver_input);
-        self.field.update(cx, |field, cx| field.set_labels(placeholder, name, compact, cx));
+        self.field.update(cx, |field, cx| {
+            field.set_labels(placeholder, name, compact, cx)
+        });
     }
 
     fn set_torrserver_input(&mut self, enabled: bool, cx: &mut Context<MainView>) {
@@ -232,7 +236,10 @@ impl SearchBar {
         self.palette.query.clone_from(&query);
         self.palette.scope = Some(scope.clone());
         if query.starts_with('>')
-            || !matches!(SearchInput::new(ObjectKind::Track, &query), Some(SearchInput::Text { .. }))
+            || !matches!(
+                SearchInput::new(ObjectKind::Track, &query),
+                Some(SearchInput::Text { .. })
+            )
             || (!scope.sources.includes_local() && !scope.sources.includes_remote())
         {
             cx.notify();
@@ -276,14 +283,24 @@ impl SearchBar {
                             view.workspace.search.clear_stale_palette(generation, cx);
                             return;
                         }
-                        let result = result.map(|entries: Vec<Arc<Entry>>| entries.into_iter()
-                            .filter(|entry| scope.sources.contains(&entry.key.0))
-                            .filter(|entry| match &entry.action {
-                                EntryAction::Track(key, track) =>
-                                    crate::ui::playlist::navigation::track_destination(key, track).is_some(),
-                                _ => true,
-                            }).collect());
-                        view.workspace.search.accept_palette(generation, index, result, cx)
+                        let result = result.map(|entries: Vec<Arc<Entry>>| {
+                            entries
+                                .into_iter()
+                                .filter(|entry| scope.sources.contains(&entry.key.0))
+                                .filter(|entry| match &entry.action {
+                                    EntryAction::Track(key, track) => {
+                                        crate::ui::playlist::navigation::track_destination(
+                                            key, track,
+                                        )
+                                        .is_some()
+                                    }
+                                    _ => true,
+                                })
+                                .collect()
+                        });
+                        view.workspace
+                            .search
+                            .accept_palette(generation, index, result, cx)
                     })
                     .is_err()
                 {
@@ -445,8 +462,9 @@ impl SearchBar {
         let text = self.text(cx);
         if let Some(SearchInput::Text { query, .. }) = SearchInput::new(ObjectKind::Track, &text) {
             let normalized = query.to_lowercase();
-            self.history
-                .retain(|previous| previous.scope != scope || previous.query.to_lowercase() != normalized);
+            self.history.retain(|previous| {
+                previous.scope != scope || previous.query.to_lowercase() != normalized
+            });
             self.history.insert(0, HistoryItem { scope, query });
             self.history.truncate(HISTORY_LIMIT);
         }
@@ -533,7 +551,9 @@ impl MainView {
         let query = text.trim();
         if !search.torrserver_input && !search.hide_suggestions && !query.is_empty() {
             let scope = self.history_scope(cx);
-            self.workspace.search.refresh_palette(scope, query.to_owned(), cx);
+            self.workspace
+                .search
+                .refresh_palette(scope, query.to_owned(), cx);
         } else {
             self.workspace.search.reset_palette();
             cx.notify();
@@ -552,38 +572,69 @@ impl MainView {
         let scope = self.history_scope(cx);
         let mut rows = Vec::new();
         if !input.starts_with('>') {
-            let scoped_results = search.palette.query == input && search.palette.scope.as_ref() == Some(&scope);
-            for (group, kind) in PALETTE_KINDS.into_iter().enumerate().filter(|_| scoped_results) {
-                for entry in search.palette.groups[group].iter()
+            let scoped_results =
+                search.palette.query == input && search.palette.scope.as_ref() == Some(&scope);
+            for (group, kind) in PALETTE_KINDS
+                .into_iter()
+                .enumerate()
+                .filter(|_| scoped_results)
+            {
+                for entry in search.palette.groups[group]
+                    .iter()
                     .filter(|entry| scope.sources.contains(&entry.key.0))
                     .take(PALETTE_GROUP_LIMIT)
                 {
                     rows.push(Row {
-                        key: Choice::Entry(kind, entry.key.clone()), group: group_label(kind),
-                        title: entry.title.clone(), detail: match &entry.key.0 {
+                        key: Choice::Entry(kind, entry.key.clone()),
+                        group: group_label(kind),
+                        title: entry.title.clone(),
+                        detail: match &entry.key.0 {
                             Scope::Local => entry.subtitle.clone(),
                             Scope::Provider { provider, profile } => {
-                                let account = self.state.home_view().and_then(|(home, _)| home.accounts.iter().find(|account|
-                                    account.provider == *provider && account.profile.id == *profile));
-                                format!("{} · {} · {}", provider.display_name(), account.map_or(profile.as_str(), |a| a.profile.name.as_str()), entry.subtitle)
+                                let account = self.state.home_view().and_then(|(home, _)| {
+                                    home.accounts.iter().find(|account| {
+                                        account.provider == *provider
+                                            && account.profile.id == *profile
+                                    })
+                                });
+                                format!(
+                                    "{} · {} · {}",
+                                    provider.display_name(),
+                                    account.map_or(profile.as_str(), |a| a.profile.name.as_str()),
+                                    entry.subtitle
+                                )
                             }
                         },
                         run: Run::Entry(Arc::clone(entry)),
                     });
                 }
             }
-            rows.extend(search.suggestions(window, cx).into_iter()
-                .filter(|item| item.scope == scope).take(SUGGESTION_LIMIT)
-                .map(|item| Row {
-                    key: Choice::Recent(item.query.clone()), group: crate::tr!("search.recent"),
-                    title: item.query.clone(), detail: String::new(), run: Run::Recent(item.query.clone()),
-                }));
-
+            rows.extend(
+                search
+                    .suggestions(window, cx)
+                    .into_iter()
+                    .filter(|item| item.scope == scope)
+                    .take(SUGGESTION_LIMIT)
+                    .map(|item| Row {
+                        key: Choice::Recent(item.query.clone()),
+                        group: crate::tr!("search.recent"),
+                        title: item.query.clone(),
+                        detail: String::new(),
+                        run: Run::Recent(item.query.clone()),
+                    }),
+            );
         }
-        rows.extend(self.palette_commands(input.strip_prefix('>').unwrap_or(input).trim(), &scope.sources, cx));
+        rows.extend(self.palette_commands(
+            input.strip_prefix('>').unwrap_or(input).trim(),
+            &scope.sources,
+            cx,
+        ));
         if !input.starts_with('>')
             && (scope.sources.includes_local() || scope.sources.includes_remote())
-            && matches!(SearchInput::new(ObjectKind::Track, input), Some(SearchInput::Text { .. }))
+            && matches!(
+                SearchInput::new(ObjectKind::Track, input),
+                Some(SearchInput::Text { .. })
+            )
         {
             rows.push(Row {
                 key: Choice::FullSearch(input.to_owned()),
@@ -596,8 +647,17 @@ impl MainView {
         rows
     }
 
-    fn activate_palette_choice(&mut self, key: &Choice, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(row) = self.palette_rows(window, cx).into_iter().find(|row| row.key == *key) else {
+    fn activate_palette_choice(
+        &mut self,
+        key: &Choice,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(row) = self
+            .palette_rows(window, cx)
+            .into_iter()
+            .find(|row| row.key == *key)
+        else {
             self.workspace.search.palette.selected = None;
             self.workspace.search.palette.highlighted = None;
             cx.notify();
@@ -619,7 +679,12 @@ impl MainView {
         self.workspace.search.close(&query, cx);
     }
 
-    pub(super) fn palette_results(&self, window: &Window, material: Material, cx: &Context<Self>) -> Option<AnyElement> {
+    pub(super) fn palette_results(
+        &self,
+        window: &Window,
+        material: Material,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
         let search = &self.workspace.search;
         if !search.palette_visible(window, cx) {
             return None;
@@ -630,16 +695,16 @@ impl MainView {
         let has_saved_results = rows.iter().any(|row| matches!(&row.key, Choice::Entry(..)));
         let viewport = window.viewport_size();
         let short = viewport.height < px(500.);
-        let min_width = if viewport.width < px(900.) { 280. } else { 320. };
+        let min_width = if viewport.width < px(900.) {
+            280.
+        } else {
+            320.
+        };
         let row_height = MenuLayout::new(window, min_width).item_height;
         let max_height = (viewport.height - px(if short { 156. } else { 120. }))
             .min(px(420.))
             .max(px(72.));
-        let mut list = div()
-            .max_h(max_height)
-            .flex()
-            .flex_col()
-            .gap(px(1.));
+        let mut list = div().max_h(max_height).flex().flex_col().gap(px(1.));
         let mut group = None;
         let mut headings = 0;
         let mut selected_child = None;
@@ -648,74 +713,147 @@ impl MainView {
             if group != Some(item.group) {
                 group = Some(item.group);
                 headings += 1;
-                list = list.child(div().id(("search-palette-group", headings)).role(Role::Heading).aria_label(item.group).flex_none()
-                    .px(px(space::SM)).pt(px(space::XS)).pb(px(2.))
-                    .text_size(px(text::CAPTION)).text_color(secondary()).child(item.group));
+                list = list.child(
+                    div()
+                        .id(("search-palette-group", headings))
+                        .role(Role::Heading)
+                        .aria_label(item.group)
+                        .flex_none()
+                        .px(px(space::SM))
+                        .pt(px(space::XS))
+                        .pb(px(2.))
+                        .text_size(px(text::CAPTION))
+                        .text_color(secondary())
+                        .child(item.group),
+                );
             }
             let selected = palette.selected.as_ref() == Some(&item.key);
-            let subtitle = item.key.shortcut().map_or_else(|| item.detail.clone(), str::to_owned);
-            let name = if subtitle.is_empty() { item.title.clone() } else { format!("{} · {subtitle}", item.title) };
+            let subtitle = item
+                .key
+                .shortcut()
+                .map_or_else(|| item.detail.clone(), str::to_owned);
+            let name = if subtitle.is_empty() {
+                item.title.clone()
+            } else {
+                format!("{} · {subtitle}", item.title)
+            };
             if selected {
                 selected_child = Some(index + headings);
                 let spoken = format!("{} · {name}", item.group);
                 live = Some((
-                    crate::trf!("search.palette-selected", title = item.title.as_str(), index = index + 1, total),
-                    crate::trf!("search.palette-selected", title = spoken.as_str(), index = index + 1, total),
+                    crate::trf!(
+                        "search.palette-selected",
+                        title = item.title.as_str(),
+                        index = index + 1,
+                        total
+                    ),
+                    crate::trf!(
+                        "search.palette-selected",
+                        title = spoken.as_str(),
+                        index = index + 1,
+                        total
+                    ),
                 ));
             }
-            let row = button(("workspace-search-palette-row", item.key.element_key()), name, 800 + index as isize)
-                .role(Role::ListBoxOption).aria_selected(selected).tab_stop(false)
-                .h(px(row_height)).gap(px(space::SM)).px(px(space::SM)).text_size(px(text::METADATA));
+            let row = button(
+                ("workspace-search-palette-row", item.key.element_key()),
+                name,
+                800 + index as isize,
+            )
+            .role(Role::ListBoxOption)
+            .aria_selected(selected)
+            .tab_stop(false)
+            .h(px(row_height))
+            .gap(px(space::SM))
+            .px(px(space::SM))
+            .text_size(px(text::METADATA));
             let row = active_descendant(row, selected, &search.suggestions_focus, window);
             let key = item.key;
             let icon = key.icon();
-            list = list.child(ControlVariant::MenuItem.paint(row, material, ControlState {
-                active: selected, ..Default::default()
-            }).flex_none()
-                .child(div().flex_none().child(Icon::new(icon).pixel_size(px(16.))))
-                .child(div().flex_1().min_w_0().truncate().child(item.title))
-                .when(!subtitle.is_empty(), |row| row.child(div().max_w(px(if short { 124. } else { 160. })).min_w_0().truncate()
-                    .text_size(px(text::CAPTION)).text_color(secondary()).child(subtitle)))
-                .on_activate(cx.listener(move |view, _, window, cx| view.activate_palette_choice(&key, window, cx))));
+            list = list.child(
+                ControlVariant::MenuItem
+                    .paint(
+                        row,
+                        material,
+                        ControlState {
+                            active: selected,
+                            ..Default::default()
+                        },
+                    )
+                    .flex_none()
+                    .child(div().flex_none().child(Icon::new(icon).pixel_size(px(16.))))
+                    .child(div().flex_1().min_w_0().truncate().child(item.title))
+                    .when(!subtitle.is_empty(), |row| {
+                        row.child(
+                            div()
+                                .max_w(px(if short { 124. } else { 160. }))
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(text::CAPTION))
+                                .text_color(secondary())
+                                .child(subtitle),
+                        )
+                    })
+                    .on_activate(cx.listener(move |view, _, window, cx| {
+                        view.activate_palette_choice(&key, window, cx)
+                    })),
+            );
         }
         let input = search.text(cx);
         let query = input.trim();
         let command_mode = query.starts_with('>');
-        let notice = if matches!(SearchInput::new(ObjectKind::Track, query), Some(SearchInput::Url(_))) {
+        let notice = if matches!(
+            SearchInput::new(ObjectKind::Track, query),
+            Some(SearchInput::Url(_))
+        ) {
             None
         } else {
             palette.error.clone().or_else(|| {
                 if palette.pending {
                     Some(crate::tr!("search.palette-searching").to_owned())
                 } else if total == 0 || (!command_mode && !has_saved_results && !query.is_empty()) {
-                    Some(if command_mode {
-                        crate::tr!("search.palette-empty-actions")
-                    } else {
-                        let sources = self.catalog_search_origin(cx);
-                        if !sources.includes_local() && !sources.includes_remote() {
-                            crate::tr!("search.scope-unavailable")
+                    Some(
+                        if command_mode {
+                            crate::tr!("search.palette-empty-actions")
                         } else {
-                            crate::tr!("search.palette-empty-catalog")
+                            let sources = self.catalog_search_origin(cx);
+                            if !sources.includes_local() && !sources.includes_remote() {
+                                crate::tr!("search.scope-unavailable")
+                            } else {
+                                crate::tr!("search.palette-empty-catalog")
+                            }
                         }
-                    }.to_owned())
-                } else { None }
+                        .to_owned(),
+                    )
+                } else {
+                    None
+                }
             })
         };
         if let Some(message) = notice {
-            list = list.child(div().id("workspace-search-palette-notice").role(Role::Status)
-                .aria_label(message.clone()).flex_none().px(px(space::SM)).text_size(px(text::CAPTION))
-                .text_color(secondary()).child(message));
+            list = list.child(
+                div()
+                    .id("workspace-search-palette-notice")
+                    .role(Role::Status)
+                    .aria_label(message.clone())
+                    .flex_none()
+                    .px(px(space::SM))
+                    .text_size(px(text::CAPTION))
+                    .text_color(secondary())
+                    .child(message),
+            );
         }
         let revealed_child = Rc::clone(&palette.revealed_child);
         let scroll = palette.scroll.clone();
-        let list = list.on_children_prepainted(move |_, window, _| {
-            if revealed_child.replace(selected_child) != selected_child
-                && let Some(child) = selected_child
-            {
-                scroll.scroll_to_item(child);
-                window.request_animation_frame();
-            }
-        })
+        let list = list
+            .on_children_prepainted(move |_, window, _| {
+                if revealed_child.replace(selected_child) != selected_child
+                    && let Some(child) = selected_child
+                {
+                    scroll.scroll_to_item(child);
+                    window.request_animation_frame();
+                }
+            })
             .id("workspace-search-palette")
             .accessibility_id("workspace-search-palette")
             .role(Role::ListBox)
@@ -729,50 +867,100 @@ impl MainView {
             let hint = crate::tr!("search.palette-hint").to_owned();
             (hint.clone(), hint)
         });
-        let panel = div().id("workspace-search-palette-panel")
-            .accessibility_id("workspace-search-palette-panel").role(Role::Group)
-            .absolute().top(relative(1.)).left_0().right_0().mt(px(space::XS))
-            .min_w(px(min_width)).p(px(space::XS)).occlude().border_1().rounded(px(radius::POPOVER))
+        let panel = div()
+            .id("workspace-search-palette-panel")
+            .accessibility_id("workspace-search-palette-panel")
+            .role(Role::Group)
+            .absolute()
+            .top(relative(1.))
+            .left_0()
+            .right_0()
+            .mt(px(space::XS))
+            .min_w(px(min_width))
+            .p(px(space::XS))
+            .occlude()
+            .border_1()
+            .rounded(px(radius::POPOVER))
             .on_mouse_down_out(cx.listener(|view, event: &gpui::MouseDownEvent, _, cx| {
-                if !view.workspace.search.editor_bounds.get().contains(&event.position) {
+                if !view
+                    .workspace
+                    .search
+                    .editor_bounds
+                    .get()
+                    .contains(&event.position)
+                {
                     view.close_palette_without_focus(cx);
                 }
             }))
-            .shadow_lg().child(list)
-            .child(div().id("workspace-search-palette-status").accessibility_id("workspace-search-palette-status")
-                .role(Role::Status).aria_label(accessible_status).px(px(space::SM)).pt(px(space::XS))
-                .text_size(px(text::CAPTION)).text_color(secondary())
-                .child(status));
-        Some(deferred(menu_surface(panel, material)).priority(1).into_any_element())
+            .shadow_lg()
+            .child(list)
+            .child(
+                div()
+                    .id("workspace-search-palette-status")
+                    .accessibility_id("workspace-search-palette-status")
+                    .role(Role::Status)
+                    .aria_label(accessible_status)
+                    .px(px(space::SM))
+                    .pt(px(space::XS))
+                    .text_size(px(text::CAPTION))
+                    .text_color(secondary())
+                    .child(status),
+            );
+        Some(
+            deferred(menu_surface(panel, material))
+                .priority(1)
+                .into_any_element(),
+        )
     }
 
-    pub(super) fn on_search_suggestion_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn on_search_suggestion_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let search = &self.workspace.search;
         let key = event.keystroke.key.as_str();
         let modifiers = event.keystroke.modifiers;
         let group_key = key == "tab" && !modifiers.control && !modifiers.alt && !modifiers.platform;
-        let full_search = key == "enter" && modifiers.control && !modifiers.shift && !modifiers.alt && !modifiers.platform;
-        if !search.palette_visible(window, cx) || (!group_key && !full_search && modifiers.modified()) {
+        let full_search = key == "enter"
+            && modifiers.control
+            && !modifiers.shift
+            && !modifiers.alt
+            && !modifiers.platform;
+        if !search.palette_visible(window, cx)
+            || (!group_key && !full_search && modifiers.modified())
+        {
             return;
         }
-        if !matches!(key, "up" | "down" | "enter" | "escape" | "tab" | "home" | "end") {
+        if !matches!(
+            key,
+            "up" | "down" | "enter" | "escape" | "tab" | "home" | "end"
+        ) {
             return;
         }
         if key == "escape" {
             self.dismiss_global_search(window, cx);
         } else {
             let rows = self.palette_rows(window, cx);
-            let current = search.palette.selected.as_ref().and_then(|current| rows.iter().position(|row| &row.key == current));
-            let group_target = group_key.then(|| match current {
-                Some(index) if modifiers.shift => (0..index).rev().find(|&previous| {
-                    (previous == 0 || rows[previous - 1].group != rows[previous].group)
-                        && rows[previous].group != rows[index].group
-                }),
-                Some(index) => (index + 1..rows.len())
-                    .find(|&next| rows[next].group != rows[index].group),
-                None if !modifiers.shift && !rows.is_empty() => Some(0),
-                None => None,
-            }).flatten();
+            let current = search
+                .palette
+                .selected
+                .as_ref()
+                .and_then(|current| rows.iter().position(|row| &row.key == current));
+            let group_target = group_key
+                .then(|| match current {
+                    Some(index) if modifiers.shift => (0..index).rev().find(|&previous| {
+                        (previous == 0 || rows[previous - 1].group != rows[previous].group)
+                            && rows[previous].group != rows[index].group
+                    }),
+                    Some(index) => {
+                        (index + 1..rows.len()).find(|&next| rows[next].group != rows[index].group)
+                    }
+                    None if !modifiers.shift && !rows.is_empty() => Some(0),
+                    None => None,
+                })
+                .flatten();
 
             match key {
                 "tab" if group_target.is_none() => {
@@ -780,12 +968,17 @@ impl MainView {
                     self.tab_focus(modifiers.shift, window, cx);
                 }
                 "enter" if full_search => {
-                    if let Some(full) = rows.iter().find(|row| matches!(&row.key, Choice::FullSearch(_))) {
+                    if let Some(full) = rows
+                        .iter()
+                        .find(|row| matches!(&row.key, Choice::FullSearch(_)))
+                    {
                         self.activate_palette_choice(&full.key, window, cx);
                     }
                 }
                 "up" | "down" | "tab" | "home" | "end"
-                    if !rows.is_empty() && (!matches!(key, "home" | "end") || current.is_some()) => {
+                    if !rows.is_empty()
+                        && (!matches!(key, "home" | "end") || current.is_some()) =>
+                {
                     let count = rows.len();
                     let next = match (current, key) {
                         (_, "home") => 0,
@@ -799,11 +992,16 @@ impl MainView {
                     let selected = rows[next].key.clone();
                     let palette = &mut self.workspace.search.palette;
                     palette.highlighted = match &selected {
-                        Choice::Entry(_, key) => palette.rows.iter().position(|entry| &entry.key == key),
+                        Choice::Entry(_, key) => {
+                            palette.rows.iter().position(|entry| &entry.key == key)
+                        }
                         _ => None,
                     };
                     palette.selected = Some(selected);
-                    let headings = 1 + rows[..=next].windows(2).filter(|pair| pair[0].group != pair[1].group).count();
+                    let headings = 1 + rows[..=next]
+                        .windows(2)
+                        .filter(|pair| pair[0].group != pair[1].group)
+                        .count();
                     let child = next + headings;
                     palette.revealed_child.set(Some(child));
                     palette.scroll.scroll_to_item(child);

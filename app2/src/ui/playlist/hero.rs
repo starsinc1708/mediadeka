@@ -101,7 +101,11 @@ impl MainView {
         };
         let available_width = layout.width - 2. * layout.margin;
         let play_control = CatalogPlayControl::new(
-            if collapsing.is_none() { 700. } else { available_width },
+            if collapsing.is_none() {
+                700.
+            } else {
+                available_width
+            },
             collapsing.map_or(38., CollapsingMediaHero::play_size),
         );
         let play = play_control
@@ -285,7 +289,10 @@ impl MainView {
                     .flex_none()
                     .child(detail_style::catalog_artwork_frame(
                         div().size_full().child(art),
-                        edge, radius, hero.hero_light(), high_contrast,
+                        edge,
+                        radius,
+                        hero.hero_light(),
+                        high_contrast,
                     )),
                 HERO_ARTWORK_SPAN,
                 motion,
@@ -341,9 +348,9 @@ impl MainView {
             let facts = div().children(if layout.compact {
                 None
             } else {
-                meta.clone().map(|facts| detail_style::catalog_fact(
-                    "playlist-hero-metadata", facts, ink, false,
-                ))
+                meta.clone().map(|facts| {
+                    detail_style::catalog_fact("playlist-hero-metadata", facts, ink, false)
+                })
             });
             let subtitle = subtitle.children(meta.filter(|_| layout.compact).map(|facts| {
                 detail_style::catalog_fact("playlist-hero-metadata", facts, ink, true)
@@ -394,7 +401,10 @@ impl MainView {
                         let radius = (edge * 0.035).clamp(6., 12.);
                         detail_style::catalog_artwork_frame(
                             playlist_hero_cover(art, edge, radius),
-                            edge, radius, 0.72, high_contrast,
+                            edge,
+                            radius,
+                            0.72,
+                            high_contrast,
                         )
                     } else {
                         sleeve(art, title_text, layout.cover)
@@ -432,9 +442,15 @@ impl MainView {
                             })
                             .child(kind.to_uppercase()),
                     )
-                    .child(div().max_w(px(820.)).flex().gap(px(8.)).items_center()
-                        .child(title)
-                        .children(provider.map(playlist_source_mark)))
+                    .child(
+                        div()
+                            .max_w(px(820.))
+                            .flex()
+                            .gap(px(8.))
+                            .items_center()
+                            .child(title)
+                            .children(provider.map(playlist_source_mark)),
+                    )
                     .when_some(
                         stage_byline.filter(|_| stage || owner.is_some()),
                         |details, name| {

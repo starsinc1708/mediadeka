@@ -133,7 +133,9 @@ pub(crate) fn search_saved_in(
     let Some(query) = super::SearchQuery::parse(query) else {
         return Ok(());
     };
-    if cancelled.load(Ordering::Relaxed) || (!sources.includes_local() && !sources.includes_remote()) {
+    if cancelled.load(Ordering::Relaxed)
+        || (!sources.includes_local() && !sources.includes_remote())
+    {
         return Ok(());
     }
     let store = Store::open_default()?;
@@ -147,10 +149,18 @@ pub(crate) fn search_saved_in(
     };
     if sources.includes_local() {
         let local = match kind {
-            CollectionKind::Liked => local::matching_tracks(&store, &query, LOCAL_LIMIT, cancelled)?
-                .into_iter().map(Arc::new).collect(),
+            CollectionKind::Liked => {
+                local::matching_tracks(&store, &query, LOCAL_LIMIT, cancelled)?
+                    .into_iter()
+                    .map(Arc::new)
+                    .collect()
+            }
             CollectionKind::Playlists => matches(
-                store.local_playlists()?.iter().map(playlist_entry).collect(),
+                store
+                    .local_playlists()?
+                    .iter()
+                    .map(playlist_entry)
+                    .collect(),
                 LOCAL_LIMIT,
             ),
             _ => matches(local::read(&store, kind)?, LOCAL_LIMIT),

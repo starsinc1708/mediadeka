@@ -1,10 +1,7 @@
-mod reconcile;
 mod jellyfin;
+mod reconcile;
 
-use std::{
-    collections::HashMap,
-    path::PathBuf,
-};
+use std::{collections::HashMap, path::PathBuf};
 
 use rusqlite::{OptionalExtension, Transaction, params};
 
@@ -470,7 +467,13 @@ impl Store {
         source: &SourceId,
         scan: &FolderScan,
     ) -> Result<VideoScanOutcome> {
-        reconcile::apply(self, source, None, scan, &std::sync::atomic::AtomicBool::new(false))
+        reconcile::apply(
+            self,
+            source,
+            None,
+            scan,
+            &std::sync::atomic::AtomicBool::new(false),
+        )
     }
 
     pub(crate) fn apply_video_scan_cancellable(
@@ -503,39 +506,39 @@ impl Store {
 }
 
 fn register_source(connection: &rusqlite::Connection, source: &Source) -> Result<SourceId> {
-        let (provider, profile_id) = source.profile.as_ref().map_or((None, None), |profile| {
-            (
-                Some(profile.provider.as_str().to_owned()),
-                Some(profile.profile_id.clone()),
-            )
-        });
-        connection.execute(
-            "INSERT INTO video_source
+    let (provider, profile_id) = source.profile.as_ref().map_or((None, None), |profile| {
+        (
+            Some(profile.provider.as_str().to_owned()),
+            Some(profile.profile_id.clone()),
+        )
+    });
+    connection.execute(
+        "INSERT INTO video_source
                 (id, kind, provider, profile_id, dedup_key, location, name, enabled, indexed_at_ms,
                  created_at_ms)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
              ON CONFLICT(dedup_key) DO UPDATE SET
                 name = excluded.name, enabled = excluded.enabled",
-            params![
-                source.id.as_str(),
-                source.kind.as_str(),
-                provider,
-                profile_id,
-                source.dedup_key(),
-                source.location,
-                source.name,
-                source.enabled,
-                source.indexed_at_ms.map(|value| value as i64),
-                now_ms() as i64,
-            ],
-        )?;
-        let id = connection.query_row(
-            "SELECT id FROM video_source WHERE dedup_key = ?1",
-            [source.dedup_key()],
-            |row| row.get::<_, String>(0),
-        )?;
-        SourceId::parse(id).map_err(|_| StoreError::InvalidData)
-    }
+        params![
+            source.id.as_str(),
+            source.kind.as_str(),
+            provider,
+            profile_id,
+            source.dedup_key(),
+            source.location,
+            source.name,
+            source.enabled,
+            source.indexed_at_ms.map(|value| value as i64),
+            now_ms() as i64,
+        ],
+    )?;
+    let id = connection.query_row(
+        "SELECT id FROM video_source WHERE dedup_key = ?1",
+        [source.dedup_key()],
+        |row| row.get::<_, String>(0),
+    )?;
+    SourceId::parse(id).map_err(|_| StoreError::InvalidData)
+}
 
 fn movie_videos(
     connection: &rusqlite::Connection,

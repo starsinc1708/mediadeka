@@ -10,7 +10,9 @@ use crate::{
     music::{
         ObjectKind, ObjectRef,
         likes::{LikeIdentity, Subject},
-        normalized, service::cached_links, spotify_access,
+        normalized,
+        service::cached_links,
+        spotify_access,
     },
     playback::QueueEntry,
     playlist::PlaylistKey,
@@ -83,8 +85,8 @@ pub(crate) fn choices(
                 Some((
                     provider,
                     scope.spawn(move || {
-                        let (account, playlists) = writable(store, &account, cancelled)
-                            .map_err(message)?;
+                        let (account, playlists) =
+                            writable(store, &account, cancelled).map_err(message)?;
                         Ok::<_, String>(
                             playlists
                                 .into_iter()
@@ -133,8 +135,12 @@ fn recording_matches(
     let mut accounts = Vec::new();
     for summary in store.accounts().map_err(message)? {
         if playlist_edit::supports_append(summary.provider)
-            && let Some(account) = store.account(summary.provider, &summary.profile.id).map_err(message)?
-            && store.account_binding_is_current(&account).map_err(message)?
+            && let Some(account) = store
+                .account(summary.provider, &summary.profile.id)
+                .map_err(message)?
+            && store
+                .account_binding_is_current(&account)
+                .map_err(message)?
         {
             accounts.push((account, BTreeMap::new()));
         }
@@ -143,8 +149,14 @@ fn recording_matches(
     let pairs = store.confirmed_track_pairs().map_err(message)?;
     let mut confirmed_by_recording: BTreeMap<_, Vec<_>> = BTreeMap::new();
     for (source, target) in &pairs {
-        confirmed_by_recording.entry(confirmation_key(source)).or_default().push(target);
-        confirmed_by_recording.entry(confirmation_key(target)).or_default().push(source);
+        confirmed_by_recording
+            .entry(confirmation_key(source))
+            .or_default()
+            .push(target);
+        confirmed_by_recording
+            .entry(confirmation_key(target))
+            .or_default()
+            .push(source);
     }
     for entry in recordings {
         if cancelled.load(Ordering::Relaxed) {
@@ -166,7 +178,8 @@ fn recording_matches(
             let profile = account.profile.id.as_str();
             if let Some(native) = reference.as_ref().filter(|native| {
                 native.provider == provider
-                    && (!provider.is_profile_scoped() || subject.identity.profile.as_deref() == Some(profile))
+                    && (!provider.is_profile_scoped()
+                        || subject.identity.profile.as_deref() == Some(profile))
             }) {
                 let direct = subject.identity.profile.as_deref() == Some(profile);
                 let recording = insert_match(tracks, native, direct);
@@ -182,7 +195,8 @@ fn recording_matches(
             }
             let mut candidates = BTreeSet::new();
             for other in confirmed_by_recording.get(&key).into_iter().flatten() {
-                if other.provider == Some(provider) && other.profile.as_deref() == Some(profile)
+                if other.provider == Some(provider)
+                    && other.profile.as_deref() == Some(profile)
                     && let Some(reference) = other.reference()
                 {
                     candidates.insert(reference.id);
@@ -190,14 +204,16 @@ fn recording_matches(
             }
             if candidates.is_empty() && !provider.is_profile_scoped() {
                 for link in &links {
-                    if let Some(reference) = ObjectRef::from_url(&link.url)
-                        .filter(|reference| reference.provider == provider && reference.kind == ObjectKind::Track)
-                    {
+                    if let Some(reference) = ObjectRef::from_url(&link.url).filter(|reference| {
+                        reference.provider == provider && reference.kind == ObjectKind::Track
+                    }) {
                         candidates.insert(reference.id);
                     }
                 }
             }
-            if candidates.len() == 1 && let Some(track) = candidates.into_iter().next() {
+            if candidates.len() == 1
+                && let Some(track) = candidates.into_iter().next()
+            {
                 tracks.entry(track).or_default();
             }
         }
@@ -207,7 +223,9 @@ fn recording_matches(
 }
 
 fn confirmation_key(identity: &LikeIdentity) -> (Option<ProviderId>, Option<String>, String) {
-    let profile = identity.provider.filter(|provider| provider.is_profile_scoped())
+    let profile = identity
+        .provider
+        .filter(|provider| provider.is_profile_scoped())
         .and(identity.profile.clone());
     (identity.provider, profile, identity.id.clone())
 }
@@ -280,10 +298,24 @@ impl From<WriteError> for AppendFailure {
     fn from(error: WriteError) -> Self {
         use crate::providers::ErrorKind;
         match error {
-            WriteError::Unavailable(message) => Self { message, retry: false, binding: None },
-            WriteError::Retryable(message) => Self { message, retry: true, binding: None },
+            WriteError::Unavailable(message) => Self {
+                message,
+                retry: false,
+                binding: None,
+            },
+            WriteError::Retryable(message) => Self {
+                message,
+                retry: true,
+                binding: None,
+            },
             WriteError::Provider(error) => Self {
-                retry: matches!(error.kind, ErrorKind::Network | ErrorKind::RateLimited { .. } | ErrorKind::InvalidResponse | ErrorKind::Unavailable),
+                retry: matches!(
+                    error.kind,
+                    ErrorKind::Network
+                        | ErrorKind::RateLimited { .. }
+                        | ErrorKind::InvalidResponse
+                        | ErrorKind::Unavailable
+                ),
                 message: message(error),
                 binding: None,
             },
@@ -311,9 +343,15 @@ fn append_bound(
     verify_membership: bool,
     cancelled: &AtomicBool,
 ) -> Result<AppendOutcome, WriteError> {
-    let Target { playlist, track, aliases, .. } = target;
+    let Target {
+        playlist,
+        track,
+        aliases,
+        ..
+    } = target;
     let provider = active.provider;
-    let _guard = store.lock_connection(provider, cancelled)
+    let _guard = store
+        .lock_connection(provider, cancelled)
         .map_err(|error| WriteError::Retryable(message(error)))?
         .ok_or_else(|| WriteError::Retryable(tr!("playlist-backend.account-busy").into()))?;
     let verify = || current_binding(store, active).map_err(WriteError::Unavailable);
@@ -324,18 +362,23 @@ fn append_bound(
         id: playlist.clone(),
     };
     let already_present = if verify_membership {
-        let tracks = playlist_edit::present(provider, credentials, playlist, cancelled)
-            .map_err(|error| {
-                WriteError::Retryable(trf!("playlist.membership.check-failed", error = error))
-            })?;
+        let tracks = playlist_edit::present(provider, credentials, playlist, cancelled).map_err(
+            |error| WriteError::Retryable(trf!("playlist.membership.check-failed", error = error)),
+        )?;
         verify()?;
         tracks.contains(&playlist_edit::membership_id(provider, track))
-            || aliases.iter().any(|id| tracks.contains(&playlist_edit::membership_id(provider, id)))
+            || aliases
+                .iter()
+                .any(|id| tracks.contains(&playlist_edit::membership_id(provider, id)))
     } else {
         false
     };
     let cached = super::PlaylistScope::for_source(
-        store, provider, Some(active.clone()), playlist, &crate::music::region(),
+        store,
+        provider,
+        Some(active.clone()),
+        playlist,
+        &crate::music::region(),
     )
     .ok()
     .and_then(|scope| scope.cached().ok().flatten().map(|value| (scope, value)));
@@ -345,18 +388,29 @@ fn append_bound(
         verify()?;
     } else {
         playlist_edit::append_guarded(
-            provider, credentials, &active.profile, playlist, track, cancelled,
-            || current_binding(store, active).map_err(|message| crate::providers::ProviderError {
-                kind: crate::providers::ErrorKind::InvalidInput,
-                message,
-            }),
-        ).map_err(WriteError::Provider)?;
+            provider,
+            credentials,
+            &active.profile,
+            playlist,
+            track,
+            cancelled,
+            || {
+                current_binding(store, active).map_err(|message| crate::providers::ProviderError {
+                    kind: crate::providers::ErrorKind::InvalidInput,
+                    message,
+                })
+            },
+        )
+        .map_err(WriteError::Provider)?;
         verify()?;
     }
     if let Some((scope, previous)) = cached {
         let _ = scope.remove_snapshot(&previous);
     }
-    Ok(AppendOutcome { key, already_present })
+    Ok(AppendOutcome {
+        key,
+        already_present,
+    })
 }
 
 #[derive(Clone)]
@@ -396,15 +450,16 @@ pub(crate) fn selection_choices(
             .into_iter()
             .map(|(account, tracks)| {
                 let provider = account.provider;
-                let tracks = distinct_recordings(provider, tracks).into_iter()
+                let tracks = distinct_recordings(provider, tracks)
+                    .into_iter()
                     .map(|(track, recording)| (track, recording.aliases))
                     .collect::<Vec<_>>();
                 let store = &store;
                 (
                     provider,
                     scope.spawn(move || {
-                        let (account, playlists) = writable(store, &account, cancelled)
-                            .map_err(message)?;
+                        let (account, playlists) =
+                            writable(store, &account, cancelled).map_err(message)?;
                         Ok::<_, String>((account, tracks, playlists))
                     }),
                 )
@@ -442,11 +497,18 @@ fn apply_batch(target: &BatchTarget) -> Result<(usize, Option<String>), String> 
     let store = Store::open_default().map_err(message)?;
     let cancelled = AtomicBool::new(false);
     let (active, credentials) = access(&store, &target.account, &cancelled).map_err(message)?;
-    let present = playlist_edit::present(active.provider, &credentials, &target.playlist, &cancelled)
-        .map_err(|error| trf!("playlist.membership.check-failed", error = error))?;
+    let present =
+        playlist_edit::present(active.provider, &credentials, &target.playlist, &cancelled)
+            .map_err(|error| trf!("playlist.membership.check-failed", error = error))?;
     current_binding(&store, &active)?;
-    playlist_edit::verify_writable(active.provider, &credentials, &active.profile, &target.playlist, &cancelled)
-        .map_err(message)?;
+    playlist_edit::verify_writable(
+        active.provider,
+        &credentials,
+        &active.profile,
+        &target.playlist,
+        &cancelled,
+    )
+    .map_err(message)?;
     let mut done = 0;
     let mut error = None;
     for (track, aliases) in &target.tracks {
@@ -455,7 +517,9 @@ fn apply_batch(target: &BatchTarget) -> Result<(usize, Option<String>), String> 
             break;
         }
         if present.contains(&playlist_edit::membership_id(active.provider, track))
-            || aliases.iter().any(|id| present.contains(&playlist_edit::membership_id(active.provider, id)))
+            || aliases
+                .iter()
+                .any(|id| present.contains(&playlist_edit::membership_id(active.provider, id)))
         {
             done += 1;
             continue;
@@ -483,12 +547,9 @@ fn writable(
     cancelled: &AtomicBool,
 ) -> Result<(Account, Vec<playlist_edit::Playlist>), WriteError> {
     let (account, credentials) = access(store, selected, cancelled)?;
-    let playlists = playlist_edit::writable(
-        account.provider,
-        &credentials,
-        &account.profile,
-        cancelled,
-    ).map_err(WriteError::Provider)?;
+    let playlists =
+        playlist_edit::writable(account.provider, &credentials, &account.profile, cancelled)
+            .map_err(WriteError::Provider)?;
     current_binding(store, &account).map_err(WriteError::Unavailable)?;
     Ok((account, playlists))
 }
@@ -510,16 +571,22 @@ fn access(
 ) -> Result<(Account, Credentials), WriteError> {
     current_binding(store, account).map_err(WriteError::Unavailable)?;
     if account.provider == ProviderId::Spotify {
-        return spotify_access::prepare_for_account(store, account, cancelled, None).map_err(|error| match error {
-            spotify_access::AccessError::Provider(error) => WriteError::Provider(error),
-            spotify_access::AccessError::Store(error) => WriteError::Retryable(message(error)),
-        });
+        return spotify_access::prepare_for_account(store, account, cancelled, None).map_err(
+            |error| match error {
+                spotify_access::AccessError::Provider(error) => WriteError::Provider(error),
+                spotify_access::AccessError::Store(error) => WriteError::Retryable(message(error)),
+            },
+        );
     }
     let credentials = store
         .credentials(account)
         .map_err(|error| WriteError::Retryable(message(error)))?;
     current_binding(store, account).map_err(WriteError::Unavailable)?;
-    Ok((account.clone(), credentials.ok_or_else(|| WriteError::Unavailable(tr!("playlist-backend.reconnect").into()))?))
+    Ok((
+        account.clone(),
+        credentials
+            .ok_or_else(|| WriteError::Unavailable(tr!("playlist-backend.reconnect").into()))?,
+    ))
 }
 
 fn message(error: impl std::fmt::Display) -> String {

@@ -39,7 +39,10 @@ impl SourceFallback {
     pub(crate) fn label(self) -> String {
         match self {
             Self::PreferredProfile(provider) => {
-                crate::trf!("playback.preferred-profile-unavailable", provider = provider.display_name())
+                crate::trf!(
+                    "playback.preferred-profile-unavailable",
+                    provider = provider.display_name()
+                )
             }
         }
     }
@@ -47,7 +50,10 @@ impl SourceFallback {
 
 impl SourcePreference {
     pub(super) fn allows_prepared_cache(&self) -> bool {
-        matches!(self, Self::Automatic | Self::Priority(SourcePriority::PreferLocal))
+        matches!(
+            self,
+            Self::Automatic | Self::Priority(SourcePriority::PreferLocal)
+        )
     }
 
     pub(super) fn uses_direct_local_file(&self) -> bool {
@@ -91,9 +97,14 @@ impl SourcePriority {
     }
 
     pub(crate) fn supports_provider(provider: ProviderId) -> bool {
-        matches!(provider,
-            ProviderId::Spotify | ProviderId::YandexMusic | ProviderId::SoundCloud
-                | ProviderId::Jellyfin | ProviderId::OpenSubsonic)
+        matches!(
+            provider,
+            ProviderId::Spotify
+                | ProviderId::YandexMusic
+                | ProviderId::SoundCloud
+                | ProviderId::Jellyfin
+                | ProviderId::OpenSubsonic
+        )
     }
 }
 

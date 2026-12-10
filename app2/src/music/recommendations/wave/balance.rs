@@ -30,6 +30,7 @@ pub(crate) fn save(balance: DiscoveryBalance) -> Result<(), StoreError> {
     let mut temp = tempfile::NamedTempFile::new_in(&profile)?;
     temp.write_all(&[balance.level()])?;
     temp.as_file().sync_all()?;
-    temp.persist(profile.join(FILE_NAME)).map_err(|error| error.error)?;
+    temp.persist(profile.join(FILE_NAME))
+        .map_err(|error| error.error)?;
     Ok(())
 }

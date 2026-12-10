@@ -39,7 +39,12 @@ impl Hero {
             ObjectKind::Track | ObjectKind::Station => HeroSize::detail(content_width, compact),
             ObjectKind::Collection => HeroSize::fluid(content_width, compact, false),
         };
-        Self { compact, artist: kind == ObjectKind::Artist, size, stage }
+        Self {
+            compact,
+            artist: kind == ObjectKind::Artist,
+            size,
+            stage,
+        }
     }
 
     pub(super) fn is_feature(&self) -> bool {
@@ -135,8 +140,16 @@ impl Hero {
                     .justify_center()
                     .layer_scale(scale)
                     .child(detail_style::catalog_artwork_frame(
-                        div().size_full().flex().items_center().justify_center().child(portrait),
-                        edge, radius, 0.72, high_contrast,
+                        div()
+                            .size_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(portrait),
+                        edge,
+                        radius,
+                        0.72,
+                        high_contrast,
                     )),
                 HERO_ARTWORK_SPAN,
                 motion.filter(|_| image.is_some() || banner.is_some()),
@@ -160,7 +173,11 @@ impl Hero {
             .layer_scale(scale);
         let artwork = shared_artwork(
             detail_style::catalog_artwork_frame(
-                div().size_full().child(artwork), size.cover, radius, 0.72, high_contrast,
+                div().size_full().child(artwork),
+                size.cover,
+                radius,
+                0.72,
+                high_contrast,
             ),
             HERO_ARTWORK_SPAN,
             motion.filter(|_| image.is_some()),

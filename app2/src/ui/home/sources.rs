@@ -59,8 +59,8 @@ impl MainView {
                 loading_source |= feed.cold();
             }
         }
-        let show_refresh = refreshing_visible_state
-            || (combined_overview && visible_cards && loading_source);
+        let show_refresh =
+            refreshing_visible_state || (combined_overview && visible_cards && loading_source);
         div()
             .id("home-space-header")
             .accessibility_id("home-space-header")
@@ -112,23 +112,30 @@ impl MainView {
             )
     }
 
-    pub(in crate::ui) fn sidebar_home_source(&self) -> (
-        Option<crate::music::library::Scope>,
-        Option<ProviderId>,
-    ) {
+    pub(in crate::ui) fn sidebar_home_source(
+        &self,
+    ) -> (Option<crate::music::library::Scope>, Option<ProviderId>) {
         use crate::music::library::Scope;
         match &self.home.space {
             HomeSpace::All => (None, None),
             HomeSpace::Local => (Some(Scope::Local), None),
             HomeSpace::Feed(source) => match &source.profile {
-                Some(profile) => (Some(Scope::Provider { provider: source.provider, profile: profile.clone() }), None),
+                Some(profile) => (
+                    Some(Scope::Provider {
+                        provider: source.provider,
+                        profile: profile.clone(),
+                    }),
+                    None,
+                ),
                 None => (None, Some(source.provider)),
             },
         }
     }
 
     pub(in crate::ui) fn sidebar_guest_source(&self, home: &HomeView) -> Option<ProviderId> {
-        FeedSource::available(home).into_iter().find(|source| source.profile.is_none())
+        FeedSource::available(home)
+            .into_iter()
+            .find(|source| source.profile.is_none())
             .map(|source| source.provider)
     }
 
@@ -138,12 +145,18 @@ impl MainView {
         provider: ProviderId,
         profile: Option<&str>,
     ) -> Option<&'static str> {
-        let source = FeedSource { provider, profile: profile.map(str::to_owned) };
+        let source = FeedSource {
+            provider,
+            profile: profile.map(str::to_owned),
+        };
         let refreshing = matches!(
             self.state.screen(),
             crate::state::Screen::Pending(crate::state::Intent::Refresh)
         );
-        let feed = self.home.feeds.get(&source, &FeedSource::active(home), home, refreshing);
+        let feed = self
+            .home
+            .feeds
+            .get(&source, &FeedSource::active(home), home, refreshing);
         feed.issue().map(|_| feed.status())
     }
 
@@ -160,7 +173,12 @@ impl MainView {
                 provider: *provider,
                 profile: Some(profile.clone()),
             }),
-            None => guest.map_or(HomeSpace::All, |provider| HomeSpace::Feed(FeedSource { provider, profile: None })),
+            None => guest.map_or(HomeSpace::All, |provider| {
+                HomeSpace::Feed(FeedSource {
+                    provider,
+                    profile: None,
+                })
+            }),
         };
         if self.music_page() == crate::ui::workspace::Page::Home {
             self.select_home_space(space, cx);
@@ -240,29 +258,35 @@ impl MainView {
         } = *header;
         let glass = self.glass_controls(cx);
         let can_refresh = visible.iter().any(|source| {
-            self.home.feeds.get(source, active, home, refreshing).can_refresh()
+            self.home
+                .feeds
+                .get(source, active, home, refreshing)
+                .can_refresh()
         });
         div()
             .flex()
             .gap(px(space::XS))
-            .when(!visible.is_empty() && !self.for_you_sources_paused(), |row| {
-                row.child(
-                    header_action(
-                        "refresh",
-                        crate::tr!("home.refresh"),
-                        IconName::RefreshCw,
-                        27,
-                        compact,
-                        can_refresh,
-                        glass,
-                    )
-                    .when(can_refresh, |action| {
-                        action.on_activate(
-                            cx.listener(|view, _, _, cx| view.refresh_visible_home(cx)),
+            .when(
+                !visible.is_empty() && !self.for_you_sources_paused(),
+                |row| {
+                    row.child(
+                        header_action(
+                            "refresh",
+                            crate::tr!("home.refresh"),
+                            IconName::RefreshCw,
+                            27,
+                            compact,
+                            can_refresh,
+                            glass,
                         )
-                    }),
-                )
-            })
+                        .when(can_refresh, |action| {
+                            action.on_activate(
+                                cx.listener(|view, _, _, cx| view.refresh_visible_home(cx)),
+                            )
+                        }),
+                    )
+                },
+            )
             .child(
                 header_action(
                     "home-add-account",
@@ -304,9 +328,10 @@ impl MainView {
         if mode == HomeMode::ForYou && !self.for_you_supported() {
             return;
         }
-        let switch_visible = self.state.home_view().is_some_and(|(home, _)| {
-            self.home_mode_switch_visible(home)
-        });
+        let switch_visible = self
+            .state
+            .home_view()
+            .is_some_and(|(home, _)| self.home_mode_switch_visible(home));
         self.select_home_mode(mode, cx);
         if switch_visible {
             self.home.mode_select.reset();
@@ -315,7 +340,11 @@ impl MainView {
     }
 
     fn select_home_mode(&mut self, mode: HomeMode, cx: &mut Context<Self>) {
-        if self.state.home_view().is_some_and(|(home, _)| self.home_mode(home) == mode) {
+        if self
+            .state
+            .home_view()
+            .is_some_and(|(home, _)| self.home_mode(home) == mode)
+        {
             return;
         }
         self.home.modes.insert(self.home.space.clone(), mode);
@@ -345,11 +374,20 @@ impl MainView {
     }
 
     fn refresh_visible_home(&mut self, cx: &mut Context<Self>) {
-        let Some((home, refreshing)) = self.state.home_view() else { return };
+        let Some((home, refreshing)) = self.state.home_view() else {
+            return;
+        };
         let active = FeedSource::active(home);
         let sources = FeedSource::available(home);
-        let ready: Vec<_> = self.home_visible_sources(&sources).into_iter()
-            .filter(|source| self.home.feeds.get(source, &active, home, refreshing).can_refresh())
+        let ready: Vec<_> = self
+            .home_visible_sources(&sources)
+            .into_iter()
+            .filter(|source| {
+                self.home
+                    .feeds
+                    .get(source, &active, home, refreshing)
+                    .can_refresh()
+            })
             .cloned()
             .collect();
         for source in ready {

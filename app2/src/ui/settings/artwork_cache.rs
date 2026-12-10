@@ -1,19 +1,15 @@
 use gpui::{Context, Div, prelude::*, px};
 use guise::{Button, Variant};
 
-use crate::{
-    ui::{
-        MainView,
-        components::{
-            artwork::{
-                ArtworkClearStatus, artwork_clear_status, clear_artwork_cache_when_finished,
-            },
-            glass_control::Material,
-            heading,
-        },
-        design_system::controls::ControlVariant,
-        music::status,
+use crate::ui::{
+    MainView,
+    components::{
+        artwork::{ArtworkClearStatus, artwork_clear_status, clear_artwork_cache_when_finished},
+        glass_control::Material,
+        heading,
     },
+    design_system::controls::ControlVariant,
+    music::status,
 };
 
 use super::{offline_storage, presentation};

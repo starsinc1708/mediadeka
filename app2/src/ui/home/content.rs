@@ -72,8 +72,11 @@ impl MainView {
     ) -> impl IntoElement {
         if feed.cold() {
             return super::skeleton::loading(
-                layout, Some(source.provider), (!self.reduced_motion).then(|| self.presentation_time()),
-            ).into_any_element();
+                layout,
+                Some(source.provider),
+                (!self.reduced_motion).then(|| self.presentation_time()),
+            )
+            .into_any_element();
         }
         let collection = feed.snapshot().map(|snapshot| &snapshot.home);
         let mut content = section();
@@ -82,19 +85,22 @@ impl MainView {
         } else {
             content.child(self.feed(collection, source, ShelfSurface::Home, layout, cx))
         };
-        content.children(home_switch_notice(view, self.home_notice_rule(cx)))
-            .children(self.feed_notice(source, feed, cx)).when(
-            feed.issue().is_none() && collection.is_some_and(|home| home.items.is_empty()),
-            |body| {
-                body.child(crate::ui::components::content_state::empty_state(
-                    "home-empty-tracks",
-                    crate::tr!("home.feed-empty"),
-                    None,
-                    IconName::Music2,
-                    cx,
-                ))
-            },
-        ).into_any_element()
+        content
+            .children(home_switch_notice(view, self.home_notice_rule(cx)))
+            .children(self.feed_notice(source, feed, cx))
+            .when(
+                feed.issue().is_none() && collection.is_some_and(|home| home.items.is_empty()),
+                |body| {
+                    body.child(crate::ui::components::content_state::empty_state(
+                        "home-empty-tracks",
+                        crate::tr!("home.feed-empty"),
+                        None,
+                        IconName::Music2,
+                        cx,
+                    ))
+                },
+            )
+            .into_any_element()
     }
 
     pub(super) fn combined_music_content(
@@ -110,17 +116,24 @@ impl MainView {
                 .is_some_and(|snapshot| !snapshot.home.items.is_empty())
         });
         let cold = feeds.iter().any(|(_, feed)| feed.cold());
-        let known_empty = !feeds.is_empty() && feeds.iter().all(|(_, feed)| {
-            feed.issue().is_none() && feed.snapshot().is_some_and(|s| s.home.items.is_empty())
-        });
+        let known_empty = !feeds.is_empty()
+            && feeds.iter().all(|(_, feed)| {
+                feed.issue().is_none() && feed.snapshot().is_some_and(|s| s.home.items.is_empty())
+            });
         let switches = home_switch_notice(view, self.home_notice_rule(cx));
         let notices = self.home_feed_notices(&feeds, cx);
         if cold && !has_content {
-            return section().children(switches).children(notices).child(super::skeleton::loading(
-                layout, None, (!self.reduced_motion).then(|| self.presentation_time()),
-            ));
+            return section()
+                .children(switches)
+                .children(notices)
+                .child(super::skeleton::loading(
+                    layout,
+                    None,
+                    (!self.reduced_motion).then(|| self.presentation_time()),
+                ));
         }
-        section().child(
+        section()
+            .child(
                 self.combined_feed(
                     feeds
                         .iter()
@@ -174,10 +187,14 @@ impl MainView {
     }
 
     pub(super) fn home_feed_notices(
-        &self, feeds: &[(FeedContext<'_>, Feed<'_>)], cx: &Context<Self>,
+        &self,
+        feeds: &[(FeedContext<'_>, Feed<'_>)],
+        cx: &Context<Self>,
     ) -> Vec<Div> {
         let partial = feeds.iter().any(|(_, feed)| feed.snapshot().is_some())
-            && feeds.iter().any(|(_, feed)| feed.issue().is_some() && feed.snapshot().is_none());
+            && feeds
+                .iter()
+                .any(|(_, feed)| feed.issue().is_some() && feed.snapshot().is_none());
         let mut notices = Vec::new();
         if partial && feeds.len() > 1 {
             notices.push(notice(
@@ -186,26 +203,43 @@ impl MainView {
                 self.home_notice_rule(cx),
             ));
         }
-        notices.extend(feeds.iter().enumerate().filter_map(|(index, (source, feed))|
-            self.feed_notice_with_id(*source, *feed, Some(index), cx)));
+        notices.extend(
+            feeds
+                .iter()
+                .enumerate()
+                .filter_map(|(index, (source, feed))| {
+                    self.feed_notice_with_id(*source, *feed, Some(index), cx)
+                }),
+        );
         notices
     }
 
-    fn feed_notice(&self, source: FeedContext<'_>, feed: Feed<'_>, cx: &Context<Self>) -> Option<Div> {
+    fn feed_notice(
+        &self,
+        source: FeedContext<'_>,
+        feed: Feed<'_>,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
         self.feed_notice_with_id(source, feed, None, cx)
     }
 
     fn feed_notice_with_id(
-        &self, source: FeedContext<'_>, feed: Feed<'_>, index: Option<usize>, cx: &Context<Self>,
+        &self,
+        source: FeedContext<'_>,
+        feed: Feed<'_>,
+        index: Option<usize>,
+        cx: &Context<Self>,
     ) -> Option<Div> {
         let issue = feed.issue()?;
         let friendly = friendly_issue(issue);
         let (id, detail) = match feed.content? {
             HomeContent::Partial { .. } => (
-                "home-partial-notice", crate::trf!("home.partial-refresh", issue = friendly),
+                "home-partial-notice",
+                crate::trf!("home.partial-refresh", issue = friendly),
             ),
             HomeContent::Cached { .. } => (
-                "home-cache-notice", crate::trf!("home.cached-refresh", issue = friendly),
+                "home-cache-notice",
+                crate::trf!("home.cached-refresh", issue = friendly),
             ),
             _ => ("home-empty-notice", friendly.to_owned()),
         };
@@ -220,36 +254,48 @@ impl MainView {
         let retry = source.key();
         let reconnect = retry.profile.is_some()
             && matches!(issue, Issue::Provider(error) if error.needs_sign_in());
-        let label = if reconnect { crate::tr!("home.reconnect") } else { crate::tr!("action.retry") };
+        let label = if reconnect {
+            crate::tr!("home.reconnect")
+        } else {
+            crate::tr!("action.retry")
+        };
         let accessible_name = if is_combined {
             format!("{label} · {}", source.provider.display_name())
         } else {
             label.to_owned()
         };
         let retry_id = index.filter(|_| is_combined).map_or_else(
-            || "home-retry".to_owned(), |i| format!("home-retry-{}-{i}", source.provider.as_str()),
+            || "home-retry".to_owned(),
+            |i| format!("home-retry-{}-{i}", source.provider.as_str()),
         );
-        Some(notice(id, detail, self.home_notice_rule(cx)).when(!feed.refreshing && (reconnect || feed.can_refresh()), |row| {
-            row.child(
-                ControlVariant::TextAction
-                    .text_button(
-                        guise::Button::new(SharedString::from(retry_id), label)
-                            .variant(guise::Variant::Default)
-                            .accessible_name(accessible_name)
-                            .size(guise::Size::Xs)
-                            .tab_order(31),
-                        self.glass_controls(cx),
-                    )
-                    .on_click(cx.listener(move |view, _, window, cx| {
-                        if reconnect {
-                            view.show_music_page(crate::ui::workspace::Page::Settings, window, cx);
-                            view.open_settings_connection(retry.provider, window, cx);
-                        } else {
-                            view.refresh_home_source(retry.clone(), cx);
-                        }
-                    })),
-            )
-        }))
+        Some(notice(id, detail, self.home_notice_rule(cx)).when(
+            !feed.refreshing && (reconnect || feed.can_refresh()),
+            |row| {
+                row.child(
+                    ControlVariant::TextAction
+                        .text_button(
+                            guise::Button::new(SharedString::from(retry_id), label)
+                                .variant(guise::Variant::Default)
+                                .accessible_name(accessible_name)
+                                .size(guise::Size::Xs)
+                                .tab_order(31),
+                            self.glass_controls(cx),
+                        )
+                        .on_click(cx.listener(move |view, _, window, cx| {
+                            if reconnect {
+                                view.show_music_page(
+                                    crate::ui::workspace::Page::Settings,
+                                    window,
+                                    cx,
+                                );
+                                view.open_settings_connection(retry.provider, window, cx);
+                            } else {
+                                view.refresh_home_source(retry.clone(), cx);
+                            }
+                        })),
+                )
+            },
+        ))
     }
 
     fn home_notice_rule(&self, cx: &Context<Self>) -> Hsla {
@@ -264,7 +310,11 @@ impl MainView {
 
 fn home_switch_notice(view: &HomeView, rule: Hsla) -> Option<Div> {
     view.switch_issue.as_ref().map(|issue| {
-        notice("home-switch-notice".into(), friendly_issue(issue).into(), rule)
+        notice(
+            "home-switch-notice".into(),
+            friendly_issue(issue).into(),
+            rule,
+        )
     })
 }
 

@@ -28,8 +28,7 @@ impl Modulation {
                 || (response.allows(AudioChannel::Dispersion)
                     && effects.enabled(VisualFlags::REFRACTION)
                     && effects.enabled(VisualFlags::DISPERSION))
-                || (response.allows(AudioChannel::Glitch)
-                    && effects.enabled(VisualFlags::GLITCH)))
+                || (response.allows(AudioChannel::Glitch) && effects.enabled(VisualFlags::GLITCH)))
     }
 
     pub(in crate::ui::fluid_glass) fn new(

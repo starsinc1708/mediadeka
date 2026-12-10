@@ -2,7 +2,9 @@ use crate::tr;
 
 use super::{Content, MainView, OpenPlaylist, SourceFailure};
 use crate::ui::components::{
-    content_state::{ContentActivity, ContentAvailability, ContentPresentation, NoticeTone, empty_state},
+    content_state::{
+        ContentActivity, ContentAvailability, ContentPresentation, NoticeTone, empty_state,
+    },
     scroll_viewport::{Density, FluidScrollViewport},
     scrollbar::{ScrollChrome, ScrollSurface, with_list_height_hints},
 };
@@ -94,14 +96,21 @@ impl Layout {
             added: added.filter(|_| date_available),
             album_available,
             date_available,
-            duration: if narrow { 44. } else { columns.map_or(57., |columns| columns.duration) },
+            duration: if narrow {
+                44.
+            } else {
+                columns.map_or(57., |columns| columns.duration)
+            },
             index_width: (!narrow).then_some(28.),
             cell_gap: if narrow { space::XS } else { metrics::PAD },
             compact,
             fluid_hero,
             fluid_ledger,
             row_height: view.track_density.row_height(),
-            row_cover: view.track_density.cover().min(if narrow { 32. } else { 44. }),
+            row_cover: view
+                .track_density
+                .cover()
+                .min(if narrow { 32. } else { 44. }),
             table_width,
         }
     }
@@ -150,7 +159,10 @@ impl OpenPlaylist {
         };
         ContentPresentation::resolve(
             ContentAvailability::from(has_snapshot),
-            ContentActivity::new(matches!(self.content, Content::Loading) || self.request.is_some(), notice),
+            ContentActivity::new(
+                matches!(self.content, Content::Loading) || self.request.is_some(),
+                notice,
+            ),
         )
     }
 
@@ -483,7 +495,11 @@ impl MainView {
                 "playlist-empty",
                 title,
                 None,
-                if filtered { IconName::Search } else { IconName::ListMusic },
+                if filtered {
+                    IconName::Search
+                } else {
+                    IconName::ListMusic
+                },
                 cx,
             )
             .when(filtered, |empty| {
@@ -546,7 +562,8 @@ impl MainView {
                 cx,
             )),
             Content::Error(error) => {
-                let action = self.playlist_error_action("playlist-retry", &open.target.key, error, cx);
+                let action =
+                    self.playlist_error_action("playlist-retry", &open.target.key, error, cx);
                 div().children(
                     presentation
                         .render_status("playlist-unavailable", error.message.clone(), None, cx)

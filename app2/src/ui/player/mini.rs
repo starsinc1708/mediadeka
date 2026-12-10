@@ -1,10 +1,10 @@
 use std::time::Duration;
 
 use gpui::{
-    App, AppContext, Bounds, Context, CursorStyle, Decorations, Div, Entity, FocusHandle, FontWeight,
-    MouseButton, Pixels, ResizeEdge, Role, Subscription, Task, TitlebarOptions, WeakEntity, Window,
-    WindowBounds, WindowDecorations, WindowHandle, WindowOptions, div, point, prelude::*, px, rgb,
-    size,
+    App, AppContext, Bounds, Context, CursorStyle, Decorations, Div, Entity, FocusHandle,
+    FontWeight, MouseButton, Pixels, ResizeEdge, Role, Subscription, Task, TitlebarOptions,
+    WeakEntity, Window, WindowBounds, WindowDecorations, WindowHandle, WindowOptions, div, point,
+    prelude::*, px, rgb, size,
 };
 use guise::{ActionIcon, IconName};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -513,7 +513,11 @@ impl Render for MiniPlayer {
                         .id("mini-player-track-title")
                         .truncate()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_size(px(if dense { tokens::text::BODY } else { tokens::text::TRACK_TITLE }))
+                        .text_size(px(if dense {
+                            tokens::text::BODY
+                        } else {
+                            tokens::text::TRACK_TITLE
+                        }))
                         .tooltip(guise::tooltip(title.clone()))
                         .child(title.clone()),
                 )
@@ -534,15 +538,23 @@ impl Render for MiniPlayer {
                                     .child(artist.clone()),
                             )
                             .when(player.playback.is_uncensored(), |row| {
-                                row.child(sound_details::uncensored_badge("mini-player-uncensored", cx))
+                                row.child(sound_details::uncensored_badge(
+                                    "mini-player-uncensored",
+                                    cx,
+                                ))
                             }),
                     )
                 })
         };
-        let command = |transport| self.transport_button(transport, cx).when(dense, |button| {
-            let dimension = match transport { Transport::PlayPause => 31., _ => 26. };
-            button.pixel_size(px(dimension))
-        });
+        let command = |transport| {
+            self.transport_button(transport, cx).when(dense, |button| {
+                let dimension = match transport {
+                    Transport::PlayPause => 31.,
+                    _ => 26.,
+                };
+                button.pixel_size(px(dimension))
+            })
+        };
         let transport = div()
             .id("mini-player-transport")
             .role(Role::Toolbar)
@@ -550,26 +562,51 @@ impl Render for MiniPlayer {
             .flex()
             .items_center()
             .justify_center()
-            .gap(px(if dense { tokens::space::XS } else { tokens::space::SM }))
+            .gap(px(if dense {
+                tokens::space::XS
+            } else {
+                tokens::space::SM
+            }))
             .child(command(Transport::Previous))
             .child(command(Transport::PlayPause))
             .child(command(Transport::Next));
         let controls = if dense {
-            div().flex().flex_col().min_w_0().gap(px(2.))
-                .when(mode == MiniPlayerMode::Wide && !client_titlebar, |controls| controls.child(metadata()))
+            div()
+                .flex()
+                .flex_col()
+                .min_w_0()
+                .gap(px(2.))
+                .when(
+                    mode == MiniPlayerMode::Wide && !client_titlebar,
+                    |controls| controls.child(metadata()),
+                )
                 .child(
-                    div().flex().min_w_0().items_center()
+                    div()
+                        .flex()
+                        .min_w_0()
+                        .items_center()
                         .child(transport.flex_1().min_w_0())
                         .child(self.mode_control(cx))
                         .child(self.pin_control(cx)),
                 )
         } else {
             let header = div()
-                .flex_none().flex().items_center().gap(px(tokens::space::XS))
-                .child(if mode == MiniPlayerMode::Wide { metadata() } else { div().flex_1() })
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(px(tokens::space::XS))
+                .child(if mode == MiniPlayerMode::Wide {
+                    metadata()
+                } else {
+                    div().flex_1()
+                })
                 .child(self.mode_control(cx))
                 .child(self.pin_control(cx));
-            div().flex().flex_col().min_w_0().gap(px(tokens::space::XS))
+            div()
+                .flex()
+                .flex_col()
+                .min_w_0()
+                .gap(px(tokens::space::XS))
                 .child(header)
                 .child(transport)
         };
@@ -587,7 +624,9 @@ impl Render for MiniPlayer {
             .bg(rgb(canvas))
             .text_color(rgb(primary))
             .font_family(tokens::FONT)
-            .when(client_titlebar, |root| root.child(self.client_titlebar(caption, cx)))
+            .when(client_titlebar, |root| {
+                root.child(self.client_titlebar(caption, cx))
+            })
             .child(
                 div()
                     .flex_1()
@@ -595,13 +634,19 @@ impl Render for MiniPlayer {
                     .min_h_0()
                     .items_center()
                     .m(px(margin))
-                    .gap(px(if dense { tokens::space::XS } else { tokens::space::MD }))
+                    .gap(px(if dense {
+                        tokens::space::XS
+                    } else {
+                        tokens::space::MD
+                    }))
                     .p(px(pad))
                     .rounded(px(tokens::radius::POPOVER))
                     .border_1()
                     .border_color(panel.edge.unwrap_or_else(gpui::transparent_black))
                     .bg(panel.face)
-                    .when(mode != MiniPlayerMode::Minimal && edge >= 24., |card| card.child(cover))
+                    .when(mode != MiniPlayerMode::Minimal && edge >= 24., |card| {
+                        card.child(cover)
+                    })
                     .child(controls.flex_1()),
             )
             .when(client_resize, |root| {

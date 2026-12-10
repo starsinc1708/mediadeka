@@ -106,8 +106,8 @@ impl ProgressPolicy {
             };
         }
         let ratio = position_ms as f64 / duration_ms as f64;
-        let by_tail = ratio >= 0.9
-            && position_ms.saturating_add(self.finished_tail_ms) >= duration_ms;
+        let by_tail =
+            ratio >= 0.9 && position_ms.saturating_add(self.finished_tail_ms) >= duration_ms;
         if by_tail || ratio >= self.finished_ratio {
             return Progress::Finished;
         }

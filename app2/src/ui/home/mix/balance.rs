@@ -35,10 +35,12 @@ impl MainView {
                     DiscoveryBalance::default()
                 });
                 mix.local_wave_balance.ready = true;
-                mix.wave.update_preferences(mix.mode, mix.local_wave_balance.value);
+                mix.wave
+                    .update_preferences(mix.mode, mix.local_wave_balance.value);
                 cx.notify();
             });
-        }).detach();
+        })
+        .detach();
     }
 
     pub(super) fn set_local_wave_balance(&mut self, value: f64, cx: &mut Context<Self>) {
@@ -71,8 +73,12 @@ impl MainView {
                     cx.background_executor().timer(WRITE_INTERVAL).await;
                     let Ok(Some(value)) = view.update(cx, |view, _| {
                         view.home.mix.local_wave_balance.pending.take()
-                    }) else { break };
-                    let result = crate::runtime::disk().spawn(move || wave::balance::save(value)).await;
+                    }) else {
+                        break;
+                    };
+                    let result = crate::runtime::disk()
+                        .spawn(move || wave::balance::save(value))
+                        .await;
                     if let Err(error) = &result {
                         eprintln!("Не удалось сохранить баланс локальной волны Mediadeka: {error}");
                     }

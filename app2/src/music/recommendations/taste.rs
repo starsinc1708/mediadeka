@@ -207,7 +207,9 @@ impl TasteProfile {
                     TasteEventKind::Play if completed => artist.plays += 1,
                     TasteEventKind::Like => artist.likes += 1,
                     TasteEventKind::Skip | TasteEventKind::Hide => artist.skips += 1,
-                    TasteEventKind::Started | TasteEventKind::Play | TasteEventKind::PreferArtist => {}
+                    TasteEventKind::Started
+                    | TasteEventKind::Play
+                    | TasteEventKind::PreferArtist => {}
                 }
             }
             if weight > 0.0 {
@@ -468,7 +470,10 @@ pub(super) struct Evaluation {
 }
 
 pub(super) fn evaluate(
-    profile: &TasteProfile, candidate: &Candidate, key: &str, observed_recording: bool,
+    profile: &TasteProfile,
+    candidate: &Candidate,
+    key: &str,
+    observed_recording: bool,
 ) -> Evaluation {
     let credits = credit_map(&candidate.artist, &candidate.artists);
     let genres = genre_map(&candidate.genres);

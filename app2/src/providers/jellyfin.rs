@@ -1,4 +1,3 @@
-pub(crate) mod video;
 pub(super) mod catalog;
 mod collection;
 mod download;
@@ -6,6 +5,7 @@ pub(super) mod likes;
 mod playlist;
 #[cfg(all(test, windows))]
 mod recovery_tests;
+pub(crate) mod video;
 
 use std::{
     sync::atomic::AtomicBool,

@@ -12,8 +12,8 @@ use gpui::{
     Animation, AnimationExt, AnyElement, App, Bounds, Context, Div, Element, ElementId,
     FocusHandle, FontWeight, Global, GlobalElementId, HitboxBehavior, Hsla, InspectorElementId,
     IntoElement, KeyDownEvent, LayerFilter, LayoutId, MouseDownEvent, Pixels, Point, Role,
-    ScrollHandle, SharedString, Size, SpanId, Stateful, Window, anchored, canvas, deferred, div, fill,
-    linear_color_stop, linear_gradient, point, prelude::*, px, rgb, size,
+    ScrollHandle, SharedString, Size, SpanId, Stateful, Window, anchored, canvas, deferred, div,
+    fill, linear_color_stop, linear_gradient, point, prelude::*, px, rgb, size,
 };
 use guise::{Icon, IconName};
 
@@ -221,7 +221,10 @@ pub(in crate::ui) fn closing_popovers(
             |_, _, _| (),
             move |_, (), window, cx| {
                 let mut closing = closing.0.borrow_mut();
-                let animate = animate && !cx.reduce_motion() && window.is_window_active() && window.is_visible();
+                let animate = animate
+                    && !cx.reduce_motion()
+                    && window.is_window_active()
+                    && window.is_visible();
                 if !animate {
                     closing.clear();
                 }
@@ -431,7 +434,8 @@ impl MenuLayout {
 
     fn capped_height(self) -> Pixels {
         let available = (self.viewport.height - px(2. * WINDOW_INSET)).max(Pixels::ZERO);
-        self.max_height.map_or(available, |cap| cap.clamp(Pixels::ZERO, available))
+        self.max_height
+            .map_or(available, |cap| cap.clamp(Pixels::ZERO, available))
     }
 
     pub(in crate::ui) fn beside(
@@ -654,11 +658,12 @@ fn menu_hover(color: Hsla, radius: f32) -> impl IntoElement {
             let now = origin.elapsed();
             if current != previous {
                 let target = f32::from(u8::from(current));
-                let duration = if cx.reduce_motion() || !window.is_window_active() || !window.is_visible() {
-                    Duration::ZERO
-                } else {
-                    MOTION.instant()
-                };
+                let duration =
+                    if cx.reduce_motion() || !window.is_window_active() || !window.is_visible() {
+                        Duration::ZERO
+                    } else {
+                        MOTION.instant()
+                    };
                 slide = Slide::new(slide.position(now), target, now, duration);
                 state.set((origin, current, slide));
             }
@@ -1075,7 +1080,10 @@ impl Select {
             .when(!label.enabled, |trigger| {
                 super::super::design_system::controls::control_availability(
                     trigger,
-                    ControlState { disabled: true, ..ControlState::default() },
+                    ControlState {
+                        disabled: true,
+                        ..ControlState::default()
+                    },
                 )
             });
         self.bounds
@@ -1102,7 +1110,8 @@ impl Select {
                 {
                     let menu = layout.geometry(anchor, align_end, (count, rules));
                     let inset = px(layout.padding + tokens::control::DIVIDER_WIDTH);
-                    let width = menu.size.width - px(2. * (layout.padding + tokens::control::DIVIDER_WIDTH));
+                    let width = menu.size.width
+                        - px(2. * (layout.padding + tokens::control::DIVIDER_WIDTH));
                     let mut rows = Vec::with_capacity(count);
                     let mut top = menu.origin.y + inset;
                     for (index, choice) in choices.iter().enumerate() {
@@ -1128,22 +1137,21 @@ impl Select {
                 #[cfg(not(feature = "capture"))]
                 let menu_motion = MenuMotion::from(motion);
                 let panel = div().when_some(self.sidebar_scroll.clone(), |panel, scroll| {
-                        let cursor = cursor.min(count - 1);
-                        let child = cursor + choices[..=cursor]
+                    let cursor = cursor.min(count - 1);
+                    let child = cursor
+                        + choices[..=cursor]
                             .iter()
                             .filter(|choice| choice.separator_before)
                             .count();
-                        let bounds = layout.geometry(anchor, align_end, (count, rules));
-                        panel.on_children_prepainted(
-                            move |_, window, _| {
-                                let target = Some((child, bounds));
-                                if scroll.revealed.replace(target) != target {
-                                    scroll.handle.scroll_to_item(child);
-                                    window.request_animation_frame();
-                                }
-                            },
-                        )
-                    });
+                    let bounds = layout.geometry(anchor, align_end, (count, rules));
+                    panel.on_children_prepainted(move |_, window, _| {
+                        let target = Some((child, bounds));
+                        if scroll.revealed.replace(target) != target {
+                            scroll.handle.scroll_to_item(child);
+                            window.request_animation_frame();
+                        }
+                    })
+                });
                 let panel = layout
                     .frame_from(panel, label.menu, label.label, material)
                     .track_focus(&self.menu)
@@ -1231,7 +1239,8 @@ impl Select {
                         let leading = show_icons.then(|| select_choice_icon(leading));
                         let pointed =
                             cursor.min(count - 1) == index && self.menu.is_focused(window);
-                        let separator = separator_before.then(|| layout.rule(rule).into_any_element());
+                        let separator =
+                            separator_before.then(|| layout.rule(rule).into_any_element());
                         let item = if enabled {
                             let row = active_descendant(
                                 button(id, label.clone(), self.order + 1 + index as isize)
@@ -1245,12 +1254,12 @@ impl Select {
                             let row = menu_item(row, layout, material, pointed);
                             let choose = choose.clone();
                             menu_value(row.children(leading), label, checked)
-                                    .on_activate(cx.listener(move |view, _, window, cx| {
-                                        state(view).close(window, cx);
-                                        choose(view, index, window, cx);
-                                        cx.notify();
-                                    }))
-                                    .into_any_element()
+                                .on_activate(cx.listener(move |view, _, window, cx| {
+                                    state(view).close(window, cx);
+                                    choose(view, index, window, cx);
+                                    cx.notify();
+                                }))
+                                .into_any_element()
                         } else {
                             // Keep the row and its explanation in the tree
                             // with a disabled state and no activation action.

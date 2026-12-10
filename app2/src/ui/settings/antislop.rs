@@ -142,24 +142,32 @@ impl MainView {
         let description = crate::tr!("settings.antislop.description");
         let ready = interactive && settings.pending.is_none();
         let toggle_enabled = ready && settings.enabled.is_some();
-        let toggle = ControlVariant::TextAction.with_density(button("settings-antislop-enabled", label, 0)
-            .role(Role::Switch)
-            .aria_description(description)
-            .tab_stop(toggle_enabled)
-            .when_some(settings.enabled, |control, enabled| {
-                control.aria_toggled(Toggled::from(enabled))
-            })
-            .w_full().max_w(px(384.)).justify_between()
-            .gap(px(space::MD))
-            .rounded(px(radius::CONTROL)), ControlDensity::Standard)
+        let toggle = ControlVariant::TextAction
+            .with_density(
+                button("settings-antislop-enabled", label, 0)
+                    .role(Role::Switch)
+                    .aria_description(description)
+                    .tab_stop(toggle_enabled)
+                    .when_some(settings.enabled, |control, enabled| {
+                        control.aria_toggled(Toggled::from(enabled))
+                    })
+                    .w_full()
+                    .max_w(px(384.))
+                    .justify_between()
+                    .gap(px(space::MD))
+                    .rounded(px(radius::CONTROL)),
+                ControlDensity::Standard,
+            )
             .child(div().min_w_0().flex_1().child(label))
-            .child(div().flex_none().child(
-                Switch::new("settings-antislop-indicator")
-                    .size(Size::Sm)
-                    .color(switch_color(glass))
-                    .checked(settings.enabled.unwrap_or(false))
-                    .disabled(!toggle_enabled),
-            ))
+            .child(
+                div().flex_none().child(
+                    Switch::new("settings-antislop-indicator")
+                        .size(Size::Sm)
+                        .color(switch_color(glass))
+                        .checked(settings.enabled.unwrap_or(false))
+                        .disabled(!toggle_enabled),
+                ),
+            )
             .when(toggle_enabled, |control| {
                 control.on_activate(cx.listener(|view, _, _, cx| {
                     if let Some(enabled) = view.antislop.enabled {
@@ -273,9 +281,12 @@ impl MainView {
                             }
                         };
                         section
-                            .child(
-                                presentation::state("settings-antislop-error", message, StateTone::Error, cx),
-                            )
+                            .child(presentation::state(
+                                "settings-antislop-error",
+                                message,
+                                StateTone::Error,
+                                cx,
+                            ))
                             .when(retry, |section| {
                                 let operation = operation.clone();
                                 section.child(

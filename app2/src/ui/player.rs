@@ -505,8 +505,10 @@ impl PlayerBar {
             .apply_transition_preferences(preferences.transitions);
         self.playback
             .set_prefer_uncensored(preferences.prefer_uncensored);
-        self.playback
-            .set_source_priority(preferences.source_priority, preferences.source_profile.as_deref());
+        self.playback.set_source_priority(
+            preferences.source_priority,
+            preferences.source_profile.as_deref(),
+        );
         self.start_polling(cx);
     }
 
@@ -988,7 +990,9 @@ impl PlayerBar {
             entry.track.title.as_str()
         });
         let title_label = current.map_or(idle_label, |_| title);
-        let detail = current.map_or(crate::tr!("player.pick-track"), |entry| entry.track.artist.as_str());
+        let detail = current.map_or(crate::tr!("player.pick-track"), |entry| {
+            entry.track.artist.as_str()
+        });
         let frame = self.fluid_cover.render(
             fluid_cover::Source {
                 revision: self.cover_revision,
@@ -1403,9 +1407,9 @@ impl PlayerBar {
     }
 
     fn transport_section(&self, compact: bool, layout: Layout, cx: &Context<Self>) -> Div {
-        let reveal = self.listening_reveal.filter(|motion| {
-            !self.reduced_motion && !cx.reduce_motion() && motion.active()
-        });
+        let reveal = self
+            .listening_reveal
+            .filter(|motion| !self.reduced_motion && !cx.reduce_motion() && motion.active());
         let controls = self.controls.clone().cached(Controls::style(compact));
         let controls = if let Some(motion) = reveal {
             let (opacity, _) = reveal::transport(Some(motion));

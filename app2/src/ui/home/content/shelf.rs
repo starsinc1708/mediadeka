@@ -201,7 +201,9 @@ impl MainView {
             .sections
             .iter()
             .enumerate()
-            .filter(move |(_, group)| surface.shows(group.page) && (personalized || !group.personal))
+            .filter(move |(_, group)| {
+                surface.shows(group.page) && (personalized || !group.personal)
+            })
             .filter_map(move |(index, group)| {
                 let mut shelf = Shelf::new(
                     home,
@@ -222,47 +224,60 @@ impl MainView {
                 }
                 Some(shelf)
             });
-        flat.into_iter().chain(grouped).filter_map(move |mut shelf| {
-            if !personalized {
-                shelf.excluded = (shelf.first..shelf.first + shelf.items.len())
-                    .filter(|&index| {
-                        crate::providers::personal_mix(home, provider, index)
-                            || crate::music::ObjectRef::from_item(provider, &home.items[index])
-                                .is_some_and(|object| {
-                                    object.kind == crate::music::ObjectKind::Station
-                                        && object.id == crate::music::station::MY_WAVE
-                                })
-                    })
-                    .collect();
-                if !shelf.excluded.is_empty() {
-                    let current = shelf.active_tab;
-                    shelf.select_tab(current);
+        flat.into_iter()
+            .chain(grouped)
+            .filter_map(move |mut shelf| {
+                if !personalized {
+                    shelf.excluded = (shelf.first..shelf.first + shelf.items.len())
+                        .filter(|&index| {
+                            crate::providers::personal_mix(home, provider, index)
+                                || crate::music::ObjectRef::from_item(provider, &home.items[index])
+                                    .is_some_and(|object| {
+                                        object.kind == crate::music::ObjectKind::Station
+                                            && object.id == crate::music::station::MY_WAVE
+                                    })
+                        })
+                        .collect();
+                    if !shelf.excluded.is_empty() {
+                        let current = shelf.active_tab;
+                        shelf.select_tab(current);
+                    }
+                    if shelf.item_count() == 0 {
+                        return None;
+                    }
                 }
-                if shelf.item_count() == 0 { return None; }
-            }
-            if overview && shelf.tabs.is_empty() {
-                let kept: Vec<_> = shelf.items().filter_map(|(index, item)| {
-                    crate::music::ObjectRef::from_item(provider, item)
-                        .is_none_or(|object| known.insert(object)).then_some(index)
-                }).collect();
-                if kept.is_empty() { return None; }
-                if kept.len() != shelf.items.len() { shelf.kept = Some(kept); }
-            }
-            Some(shelf)
-        }).scan(0., move |top, shelf| {
-            let page = self.shelf_page(&source, &shelf, layout);
-            let tabs = TabLayout::new(layout.content_width, shelf.valid_tabs().count());
-            let height = shelf.height(page, tabs);
-            let positioned = PositionedShelf {
-                shelf,
-                page,
-                tabs,
-                top: *top,
-                height,
-            };
-            *top += height + shelf_gap(layout);
-            Some(positioned)
-        })
+                if overview && shelf.tabs.is_empty() {
+                    let kept: Vec<_> = shelf
+                        .items()
+                        .filter_map(|(index, item)| {
+                            crate::music::ObjectRef::from_item(provider, item)
+                                .is_none_or(|object| known.insert(object))
+                                .then_some(index)
+                        })
+                        .collect();
+                    if kept.is_empty() {
+                        return None;
+                    }
+                    if kept.len() != shelf.items.len() {
+                        shelf.kept = Some(kept);
+                    }
+                }
+                Some(shelf)
+            })
+            .scan(0., move |top, shelf| {
+                let page = self.shelf_page(&source, &shelf, layout);
+                let tabs = TabLayout::new(layout.content_width, shelf.valid_tabs().count());
+                let height = shelf.height(page, tabs);
+                let positioned = PositionedShelf {
+                    shelf,
+                    page,
+                    tabs,
+                    top: *top,
+                    height,
+                };
+                *top += height + shelf_gap(layout);
+                Some(positioned)
+            })
     }
 
     #[cfg(feature = "capture")]
@@ -600,7 +615,8 @@ impl MainView {
                             .role(Role::Heading)
                             .aria_label(shelf.title.to_owned())
                             .when(page.compact_header, |title| {
-                                title.text_size(px(crate::ui::fluid_glass::tokens::text::CARD_TITLE))
+                                title
+                                    .text_size(px(crate::ui::fluid_glass::tokens::text::CARD_TITLE))
                                     .line_height(px(20.))
                             })
                             .tooltip(guise::tooltip(shelf.title.to_owned())),
@@ -621,7 +637,11 @@ impl MainView {
                         .gap(px(crate::ui::fluid_glass::tokens::space::XS))
                         .on_key_down(cx.listener(move |view, event: &KeyDownEvent, _, cx| {
                             let modifiers = event.keystroke.modifiers;
-                            if modifiers.control || modifiers.alt || modifiers.platform || modifiers.shift {
+                            if modifiers.control
+                                || modifiers.alt
+                                || modifiers.platform
+                                || modifiers.shift
+                            {
                                 return;
                             }
                             let next = match event.keystroke.key.as_str() {
@@ -638,7 +658,9 @@ impl MainView {
                                 .id(source.id("shelf-page-status", id))
                                 .role(Role::Status)
                                 .aria_label(label.clone())
-                                .a11y_synthetic_children(|tree| tree.parent_node().set_live(Live::Polite))
+                                .a11y_synthetic_children(|tree| {
+                                    tree.parent_node().set_live(Live::Polite)
+                                })
                                 .text_size(px(crate::ui::fluid_glass::tokens::text::CAPTION))
                                 .text_color(secondary())
                                 .flex_none()
@@ -927,7 +949,9 @@ impl<'a> Shelf<'a> {
 
     fn items(&self) -> impl Iterator<Item = (usize, &'a HomeItem)> {
         let tab = self.active_tab.and_then(|index| self.tabs.get(index));
-        let subset = tab.map(|tab| tab.indices.as_slice()).or(self.kept.as_deref());
+        let subset = tab
+            .map(|tab| tab.indices.as_slice())
+            .or(self.kept.as_deref());
         (0..subset.map_or(self.items.len(), <[usize]>::len)).filter_map(move |position| {
             let index = subset.map_or_else(|| self.first + position, |items| items[position]);
             self.item(index).map(|item| (index, item))
@@ -938,7 +962,9 @@ impl<'a> Shelf<'a> {
         if self.active_tab.is_some() {
             self.items().count()
         } else {
-            self.kept.as_ref().map_or(self.items.len() - self.excluded.len(), Vec::len)
+            self.kept
+                .as_ref()
+                .map_or(self.items.len() - self.excluded.len(), Vec::len)
         }
     }
 

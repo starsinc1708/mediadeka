@@ -1,4 +1,8 @@
-use std::{cell::{Cell, RefCell}, io::Read, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    io::Read,
+    rc::Rc,
+};
 
 use gpui::{
     App, AppContext as _, Context, Div, Entity, FocusHandle, PathPromptOptions, Role, Task, div,
@@ -23,8 +27,8 @@ use crate::{
     },
 };
 
-use super::{option, primary_option};
 use super::super::presentation;
+use super::{option, primary_option};
 
 mod eq_plot;
 
@@ -79,7 +83,9 @@ struct EqPreview {
 impl From<EqPreset> for EqPreview {
     fn from(preset: EqPreset) -> Self {
         Self {
-            points: eq_response::curve(&preset.bands, eq_response::PLOT_POINTS).collect::<Vec<_>>().into(),
+            points: eq_response::curve(&preset.bands, eq_response::PLOT_POINTS)
+                .collect::<Vec<_>>()
+                .into(),
             peak: eq_response::peak_db(&preset.bands) + preset.preamp_db,
             preamp_db: preset.preamp_db,
             bands: preset.bands,
@@ -329,7 +335,11 @@ fn profile_from_fields(preamp: &str, fields: &[[String; 3]]) -> Option<EqPreset>
 }
 
 fn number(text: &str) -> Option<f64> {
-    text.trim().replace(',', ".").parse::<f64>().ok().filter(|value| value.is_finite())
+    text.trim()
+        .replace(',', ".")
+        .parse::<f64>()
+        .ok()
+        .filter(|value| value.is_finite())
 }
 
 fn preamp_db(text: &str) -> Option<f64> {
@@ -343,7 +353,9 @@ fn preamp_db(text: &str) -> Option<f64> {
 fn read_eq_import(path: std::path::PathBuf) -> Option<String> {
     let file = std::fs::File::open(path).ok()?;
     let mut bytes = Vec::new();
-    file.take(MAX_IMPORT_BYTES + 1).read_to_end(&mut bytes).ok()?;
+    file.take(MAX_IMPORT_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
     (bytes.len() as u64 <= MAX_IMPORT_BYTES)
         .then(|| String::from_utf8(bytes).ok())
         .flatten()
@@ -363,7 +375,10 @@ fn values(band: EqBand) -> [f64; 3] {
 
 impl MainView {
     pub(in crate::ui) fn equalizer_palette_focus(&self) -> Option<FocusHandle> {
-        self.sound_settings.preferences.as_ref().map(|_| self.sound_settings.editor.heading.clone())
+        self.sound_settings
+            .preferences
+            .as_ref()
+            .map(|_| self.sound_settings.editor.heading.clone())
     }
 
     pub(super) fn equalizer_settings(
@@ -381,7 +396,11 @@ impl MainView {
         let editable = mode.editable();
         let notice = mode.notice();
         let (preview, valid) = editor.preview(cx);
-        let plot_mode = if valid || !editable { mode } else { eq_plot::Mode::Locked };
+        let plot_mode = if valid || !editable {
+            mode
+        } else {
+            eq_plot::Mode::Locked
+        };
         let invalid_draft_notice =
             (!valid && notice.is_none()).then(|| crate::tr!("settings.eq-invalid-draft"));
         let peak = preview.peak;
@@ -491,7 +510,9 @@ impl MainView {
                     MainView::edit_equalizer_band,
                     cx,
                 )
-                .when_some(invalid_draft_notice, |plot, message| plot.aria_description(message))
+                .when_some(invalid_draft_notice, |plot, message| {
+                    plot.aria_description(message)
+                })
                 .into_any_element(),
                 scroll: self.scroll.clone(),
                 top_clearance: px(space::MD),
@@ -522,7 +543,12 @@ impl MainView {
                 ))
             })
             .when_some(invalid_draft_notice, |section, message| {
-                section.child(inline_notice("eq-invalid-draft", message, NoticeTone::Warning, cx))
+                section.child(inline_notice(
+                    "eq-invalid-draft",
+                    message,
+                    NoticeTone::Warning,
+                    cx,
+                ))
             })
             .when_some(notice, |section, (id, message)| {
                 section.child(
@@ -683,7 +709,7 @@ impl MainView {
                                 }))
                             }),
                         )
-                    })
+                    }),
             )
             .when(draft_changed && notice.is_none(), |section| {
                 section.child(presentation::note(
@@ -716,11 +742,14 @@ impl MainView {
                                     editable && !draft_changed,
                                 )
                                 .aria_label(label)
-                                .when(editable && !draft_changed, |row| {
-                                    row.on_activate(cx.listener(move |view, _, _, cx| {
-                                        view.assign_equalizer(&output, Some(name.clone()), cx);
-                                    }))
-                                }),
+                                .when(
+                                    editable && !draft_changed,
+                                    |row| {
+                                        row.on_activate(cx.listener(move |view, _, _, cx| {
+                                            view.assign_equalizer(&output, Some(name.clone()), cx);
+                                        }))
+                                    },
+                                ),
                             )
                         },
                     )
@@ -814,7 +843,9 @@ impl MainView {
                 });
                 return;
             };
-            let text = crate::runtime::disk().spawn(move || read_eq_import(path)).await;
+            let text = crate::runtime::disk()
+                .spawn(move || read_eq_import(path))
+                .await;
             let _ = view.update(cx, |view, cx| {
                 view.sound_settings.editor.import = None;
                 if !view.can_edit_equalizer() || view.sound_settings.editor.draft(cx) != draft {

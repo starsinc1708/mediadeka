@@ -74,25 +74,29 @@ impl FrameHistory {
             refresh_interval
                 .filter(|interval| !interval.is_zero())
                 .map(|budget| {
-                    let over_budget = self.draw_times
+                    let over_budget = self
+                        .draw_times
                         .iter()
                         .filter(|&&duration| duration > budget)
                         .count();
                     100. * over_budget as f64 / self.draw_times.len() as f64
                 });
         self.intervals.clear();
-        self.intervals.extend(self.frames.iter()
-            .zip(self.frames.iter().skip(1))
-            .filter_map(|(previous, current)| {
-                let became_dirty = current.dirty_at.unwrap_or(current.draw_start);
-                if became_dirty.saturating_duration_since(previous.draw_end) > IDLE_GAP {
-                    return None;
-                }
-                let interval = current
-                    .draw_end
-                    .saturating_duration_since(previous.draw_end);
-                (!interval.is_zero()).then_some(interval)
-            }));
+        self.intervals.extend(
+            self.frames
+                .iter()
+                .zip(self.frames.iter().skip(1))
+                .filter_map(|(previous, current)| {
+                    let became_dirty = current.dirty_at.unwrap_or(current.draw_start);
+                    if became_dirty.saturating_duration_since(previous.draw_end) > IDLE_GAP {
+                        return None;
+                    }
+                    let interval = current
+                        .draw_end
+                        .saturating_duration_since(previous.draw_end);
+                    (!interval.is_zero()).then_some(interval)
+                }),
+        );
         FrameSample {
             fps: Some(self.frames.len() as f64 / elapsed.as_secs_f64()),
             cpu_p95_ms: p95_milliseconds(&mut self.draw_times),

@@ -162,18 +162,29 @@ pub(super) fn section(interactive: bool, glass: Material, cx: &Context<MainView>
             cx,
         ))
         .child(presentation::note(
-            crate::trf!("settings.storage.audio-limit", limit = bytes(OfflineStorageUsage::AUDIO_LIMIT)),
+            crate::trf!(
+                "settings.storage.audio-limit",
+                limit = bytes(OfflineStorageUsage::AUDIO_LIMIT)
+            ),
             cx,
         ))
         .children(rows.into_iter().map(|(label, value, limit)| {
             let value = match value {
-                MeasuredBytes::Unknown if loading && last.is_none() => crate::tr!("settings.storage.pending").to_owned(),
+                MeasuredBytes::Unknown if loading && last.is_none() => {
+                    crate::tr!("settings.storage.pending").to_owned()
+                }
                 MeasuredBytes::Unknown => crate::tr!("settings.storage.unknown").to_owned(),
                 MeasuredBytes::Complete(value) => bytes(value),
-                MeasuredBytes::Partial(value) => crate::trf!("settings.storage.lower-bound", size = bytes(value)),
+                MeasuredBytes::Partial(value) => {
+                    crate::trf!("settings.storage.lower-bound", size = bytes(value))
+                }
             };
             let value = if let Some(limit) = limit {
-                crate::trf!("settings.storage.usage-limit", size = value, limit = bytes(limit))
+                crate::trf!(
+                    "settings.storage.usage-limit",
+                    size = value,
+                    limit = bytes(limit)
+                )
             } else {
                 value
             };
@@ -182,21 +193,31 @@ pub(super) fn section(interactive: bool, glass: Material, cx: &Context<MainView>
                 .child(div().min_w_0().child(label))
                 .child(presentation::note(value, cx))
         }))
-        .child(presentation::actions()
-            .child(
-                ControlVariant::SecondaryButton.text_button(
-                    Button::new("settings-storage-refresh", crate::tr!("settings.storage.refresh"))
-                        .variant(Variant::Default)
-                        .size(Size::Xs)
-                        .tab_order(707)
-                        .disabled(!interactive || loading),
-                    glass,
+        .child(
+            presentation::actions()
+                .child(
+                    ControlVariant::SecondaryButton
+                        .text_button(
+                            Button::new(
+                                "settings-storage-refresh",
+                                crate::tr!("settings.storage.refresh"),
+                            )
+                            .variant(Variant::Default)
+                            .size(Size::Xs)
+                            .tab_order(707)
+                            .disabled(!interactive || loading),
+                            glass,
+                        )
+                        .on_click(|_, _, cx| refresh(cx)),
                 )
-                .on_click(|_, _, cx| refresh(cx)),
-            )
-            .when_some(feedback, |row, (label, tone)| {
-                row.child(presentation::state("settings-storage-status", label, tone, cx))
-            }),
+                .when_some(feedback, |row, (label, tone)| {
+                    row.child(presentation::state(
+                        "settings-storage-status",
+                        label,
+                        tone,
+                        cx,
+                    ))
+                }),
         )
 }
 
@@ -206,11 +227,20 @@ fn bytes(value: u64) -> String {
     const MIB: u64 = KIB * 1024;
     const GIB: u64 = MIB * 1024;
     if value >= GIB {
-        crate::trf!("units.gib", value = locale.decimal(value as f64 / GIB as f64, 2))
+        crate::trf!(
+            "units.gib",
+            value = locale.decimal(value as f64 / GIB as f64, 2)
+        )
     } else if value >= MIB {
-        crate::trf!("units.mib", value = locale.decimal(value as f64 / MIB as f64, 2))
+        crate::trf!(
+            "units.mib",
+            value = locale.decimal(value as f64 / MIB as f64, 2)
+        )
     } else if value >= KIB {
-        crate::trf!("units.kib", value = locale.decimal(value as f64 / KIB as f64, 1))
+        crate::trf!(
+            "units.kib",
+            value = locale.decimal(value as f64 / KIB as f64, 1)
+        )
     } else {
         crate::trf!("units.bytes", value = locale.integer(value))
     }

@@ -44,9 +44,15 @@ struct Capture {
 
 impl Capture {
     fn current() -> Option<Self> {
-        diagnostics::capture_summary().map(|(recording, remaining, retention, retained_events, dropped_events)| Self {
-            recording, remaining, retention, retained_events, dropped_events,
-        })
+        diagnostics::capture_summary().map(
+            |(recording, remaining, retention, retained_events, dropped_events)| Self {
+                recording,
+                remaining,
+                retention,
+                retained_events,
+                dropped_events,
+            },
+        )
     }
 
     fn detail(&self, cx: &Context<MainView>) -> Stateful<Div> {
@@ -78,7 +84,9 @@ impl Capture {
 }
 
 fn time_left(duration: Duration) -> String {
-    let seconds = duration.as_secs().saturating_add(if duration.subsec_nanos() > 0 { 1 } else { 0 });
+    let seconds = duration
+        .as_secs()
+        .saturating_add(if duration.subsec_nanos() > 0 { 1 } else { 0 });
     format!("{}:{:02}", seconds / 60, seconds % 60)
 }
 
@@ -117,17 +125,33 @@ pub(super) fn section(interactive: bool, glass: Material, cx: &Context<MainView>
             crate::tr!("settings.netdiag.storage-note"),
             cx,
         ))
-        .child(presentation::note(crate::tr!("settings.netdiag.captured-data"), cx))
+        .child(presentation::note(
+            crate::tr!("settings.netdiag.captured-data"),
+            cx,
+        ))
         .child(presentation::state(
             "settings-netdiag-state",
             hint,
-            if recording { Tone::Caution } else if report { Tone::Good } else { Tone::Neutral },
+            if recording {
+                Tone::Caution
+            } else if report {
+                Tone::Good
+            } else {
+                Tone::Neutral
+            },
             cx,
         ))
-        .when_some(capture.as_ref(), |column, capture| column.child(capture.detail(cx)))
-        .when(exporting, |column| column.child(presentation::state(
-            "settings-netdiag-exporting", crate::tr!("settings.netdiag.exporting"), Tone::Caution, cx,
-        )))
+        .when_some(capture.as_ref(), |column, capture| {
+            column.child(capture.detail(cx))
+        })
+        .when(exporting, |column| {
+            column.child(presentation::state(
+                "settings-netdiag-exporting",
+                crate::tr!("settings.netdiag.exporting"),
+                Tone::Caution,
+                cx,
+            ))
+        })
         .child(
             presentation::actions()
                 .child(
@@ -184,7 +208,12 @@ pub(super) fn section(interactive: bool, glass: Material, cx: &Context<MainView>
             } else {
                 crate::tr!("settings.netdiag.failed")
             };
-            column.child(presentation::state("settings-netdiag-export-result", hint, if saved { Tone::Good } else { Tone::Error }, cx))
+            column.child(presentation::state(
+                "settings-netdiag-export-result",
+                hint,
+                if saved { Tone::Good } else { Tone::Error },
+                cx,
+            ))
         })
 }
 
@@ -197,13 +226,23 @@ fn watch_capture(cx: &mut Context<MainView>) {
             } else {
                 Duration::from_secs(30)
             };
-            let boundary = if capture.recording { capture.remaining } else { capture.retention };
-            cx.background_executor().timer(step.min(boundary.max(Duration::from_millis(100)))).await;
+            let boundary = if capture.recording {
+                capture.remaining
+            } else {
+                capture.retention
+            };
+            cx.background_executor()
+                .timer(step.min(boundary.max(Duration::from_millis(100))))
+                .await;
             let Ok(on_settings) = view.update(cx, |view, cx| {
                 let on_settings = view.workspace.on_settings();
-                if on_settings { cx.notify(); }
+                if on_settings {
+                    cx.notify();
+                }
                 on_settings
-            }) else { break; };
+            }) else {
+                break;
+            };
             visible = on_settings;
         }
     });

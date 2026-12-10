@@ -1,6 +1,8 @@
 use std::borrow::Cow;
 
-use gpui::{Context, Div, IntoElement, SharedString, Stateful, Toggled, Window, div, prelude::*, px, rgb};
+use gpui::{
+    Context, Div, IntoElement, SharedString, Stateful, Toggled, Window, div, prelude::*, px, rgb,
+};
 use guise::{Icon, IconName};
 
 use crate::{
@@ -254,12 +256,19 @@ impl MainView {
                         .justify_center()
                         .aria_toggled(Toggled::from(pinned))
                         .when_some(status, |button, status| {
-                            button.aria_description(status).child(
-                                Icon::new(IconName::LoaderCircle).pixel_size(px(space::LG)),
-                            )
+                            button
+                                .aria_description(status)
+                                .child(Icon::new(IconName::LoaderCircle).pixel_size(px(space::LG)))
                         })
                         .when(status.is_none(), |button| {
-                            button.child(animated_glyph(id, Glyph::Pin, pinned, space::LG, None, cx))
+                            button.child(animated_glyph(
+                                id,
+                                Glyph::Pin,
+                                pinned,
+                                space::LG,
+                                None,
+                                cx,
+                            ))
                         }),
                     material,
                     ControlState {

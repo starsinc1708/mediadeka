@@ -107,13 +107,28 @@ impl Client {
         historical: bool,
         cancelled: &AtomicBool,
     ) -> Result<(), Error> {
-        if item.get("listened_at").and_then(Value::as_i64).is_none_or(|at| at <= 0)
-            || item.pointer("/track_metadata/artist_name").and_then(Value::as_str).is_none_or(str::is_empty)
-            || item.pointer("/track_metadata/track_name").and_then(Value::as_str).is_none_or(str::is_empty) {
+        if item
+            .get("listened_at")
+            .and_then(Value::as_i64)
+            .is_none_or(|at| at <= 0)
+            || item
+                .pointer("/track_metadata/artist_name")
+                .and_then(Value::as_str)
+                .is_none_or(str::is_empty)
+            || item
+                .pointer("/track_metadata/track_name")
+                .and_then(Value::as_str)
+                .is_none_or(str::is_empty)
+        {
             return Err(Error::Rejected);
         }
         let kind = if historical { "import" } else { "single" };
-        self.post_json("/1/submit-listens", &json!({ "listen_type": kind, "payload": [item] }), Some(cancelled)).map(|_| ())
+        self.post_json(
+            "/1/submit-listens",
+            &json!({ "listen_type": kind, "payload": [item] }),
+            Some(cancelled),
+        )
+        .map(|_| ())
     }
 
     pub(crate) fn import(
@@ -625,7 +640,9 @@ pub(crate) fn listen_json(listen: &Listen, timed: bool) -> Value {
 }
 
 fn remote_listen(value: &Value) -> Option<RemoteListen> {
-    let listened_at = value.get("listened_at").and_then(Value::as_i64)
+    let listened_at = value
+        .get("listened_at")
+        .and_then(Value::as_i64)
         .filter(|timestamp| *timestamp > 0)?;
     let (artist, title, recording_mbid, release) = metadata_fields(value)?;
     Some(RemoteListen {
@@ -712,7 +729,9 @@ fn transport_error(error: providers::ProviderError) -> Error {
         ErrorKind::RateLimited { retry_at } => {
             let delay = retry_at.saturating_duration_since(std::time::Instant::now());
             Error::RateLimited {
-                retry_at: Some(now_seconds().saturating_add(delay.as_secs().saturating_add(1) as i64)),
+                retry_at: Some(
+                    now_seconds().saturating_add(delay.as_secs().saturating_add(1) as i64),
+                ),
             }
         }
         ErrorKind::Expired | ErrorKind::Revoked => Error::Revoked,
@@ -733,14 +752,24 @@ fn status_error(response: &Response<Body>) -> Error {
 
 fn retry_at(headers: &HeaderMap) -> Option<i64> {
     let now = now_seconds();
-    [headers.get("x-ratelimit-reset-in"), headers.get(RETRY_AFTER)].into_iter().flatten().filter_map(|header| {
+    [
+        headers.get("x-ratelimit-reset-in"),
+        headers.get(RETRY_AFTER),
+    ]
+    .into_iter()
+    .flatten()
+    .filter_map(|header| {
         let value = header.to_str().ok()?.trim();
         if let Ok(seconds) = value.parse::<u64>() {
             return Some(now.saturating_add(i64::try_from(seconds).unwrap_or(i64::MAX)));
         }
-        let date = httpdate::parse_http_date(value).ok()?.duration_since(UNIX_EPOCH).ok()?;
+        let date = httpdate::parse_http_date(value)
+            .ok()?
+            .duration_since(UNIX_EPOCH)
+            .ok()?;
         Some(i64::try_from(date.as_secs()).unwrap_or(i64::MAX).max(now))
-    }).max()
+    })
+    .max()
 }
 
 fn now_seconds() -> i64 {

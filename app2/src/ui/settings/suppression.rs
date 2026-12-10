@@ -176,7 +176,10 @@ impl MainView {
                 .when_some(open, |section, open| {
                     let enabled = interactive && !self.suppression.writing;
                     section
-                        .child(presentation::note(crate::tr!("settings.suppression.explainer"), cx))
+                        .child(presentation::note(
+                            crate::tr!("settings.suppression.explainer"),
+                            cx,
+                        ))
                         .when(self.suppression.writing, |section| {
                             section.child(presentation::state(
                                 "settings-suppression-saving",
@@ -311,17 +314,26 @@ impl MainView {
                 crate::tr!("settings.suppression.connect-yandex"),
                 StateTone::Neutral,
                 cx,
-            )).child(presentation::actions().child(
-                ControlVariant::TextAction.text_button(
-                    Button::new("settings-suppression-connections", crate::tr!("settings.connections"))
-                        .variant(Variant::Subtle),
-                    self.glass_controls(cx),
-                )
-                .size(Size::Xs)
-                .tab_order(0)
-                .disabled(!enabled)
-                .on_click(cx.listener(|view, _, window, cx| view.show_connections_settings(window, cx))),
             ))
+            .child(
+                presentation::actions().child(
+                    ControlVariant::TextAction
+                        .text_button(
+                            Button::new(
+                                "settings-suppression-connections",
+                                crate::tr!("settings.connections"),
+                            )
+                            .variant(Variant::Subtle),
+                            self.glass_controls(cx),
+                        )
+                        .size(Size::Xs)
+                        .tab_order(0)
+                        .disabled(!enabled)
+                        .on_click(cx.listener(|view, _, window, cx| {
+                            view.show_connections_settings(window, cx)
+                        })),
+                ),
+            )
         })
         .when(open.profile.is_some(), |body| {
             body.children([Kind::Track, Kind::Artist].into_iter().map(|kind| {
@@ -362,7 +374,10 @@ impl MainView {
         let body = group(id, heading, kind_index(kind) as isize, cx).pt(px(space::XS));
         match list {
             None => body.child(presentation::state(
-                loading, crate::tr!("settings.suppression.loading"), StateTone::Caution, cx,
+                loading,
+                crate::tr!("settings.suppression.loading"),
+                StateTone::Caution,
+                cx,
             )),
             Some(Err(_)) => body
                 .child(presentation::state(
@@ -381,7 +396,10 @@ impl MainView {
                     cx,
                 )),
             Some(Ok(list)) if list.rows.is_empty() => body.child(presentation::state(
-                empty, empty_label, StateTone::Neutral, cx,
+                empty,
+                empty_label,
+                StateTone::Neutral,
+                cx,
             )),
             Some(Ok(list)) => {
                 body.children(list.rows.iter().take(list.visible).enumerate().map(
@@ -755,4 +773,3 @@ async fn undo_suppression(action: &Action, binding: Option<Account>) -> Result<b
         _ => Ok(false),
     }
 }
-

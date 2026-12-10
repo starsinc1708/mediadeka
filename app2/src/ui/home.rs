@@ -12,7 +12,10 @@ mod skeleton;
 mod sources;
 
 use std::{
-    cell::Cell, collections::BTreeMap, hash::{DefaultHasher, Hash, Hasher}, rc::Rc,
+    cell::Cell,
+    collections::BTreeMap,
+    hash::{DefaultHasher, Hash, Hasher},
+    rc::Rc,
 };
 
 use gpui::{AnyElement, App, Context, FocusHandle, Window, div, prelude::*, px};
@@ -136,7 +139,11 @@ impl Layout {
     }
 
     fn section_gap(self) -> f32 {
-        if self.short { crate::ui::fluid_glass::tokens::space::MD } else { crate::ui::fluid_glass::tokens::space::XL }
+        if self.short {
+            crate::ui::fluid_glass::tokens::space::MD
+        } else {
+            crate::ui::fluid_glass::tokens::space::XL
+        }
     }
 
     fn continuation_rail(self) -> bool {
@@ -210,17 +217,23 @@ impl HomeUi {
         self.space.feed().map(|feed| feed.provider)
     }
 
-    pub(in crate::ui) fn catalog_search_sources(&self) -> Option<Vec<crate::music::library::Scope>> {
+    pub(in crate::ui) fn catalog_search_sources(
+        &self,
+    ) -> Option<Vec<crate::music::library::Scope>> {
         use crate::music::library::Scope;
         match &self.space {
             HomeSpace::All => None,
             HomeSpace::Local => Some(vec![Scope::Local]),
-            HomeSpace::Feed(source) => Some(source.profile.as_ref().map_or_else(Vec::new, |profile| vec![
-                Scope::Provider { provider: source.provider, profile: profile.clone() },
-            ])),
+            HomeSpace::Feed(source) => {
+                Some(source.profile.as_ref().map_or_else(Vec::new, |profile| {
+                    vec![Scope::Provider {
+                        provider: source.provider,
+                        profile: profile.clone(),
+                    }]
+                }))
+            }
         }
     }
-
 
     pub(in crate::ui) fn is_saving(&self) -> bool {
         self.mix.is_saving() || self.personalization.is_saving()
@@ -317,31 +330,52 @@ impl MainView {
         if mode == HomeMode::ForYou {
             let for_you = self.home_for_you(&visible, &active, home, refreshing, layout, cx);
             let enabled = self.home_personalization_enabled();
-            let sources: Vec<_> = visible.iter().copied()
-                .filter(|source| enabled && source.profile.is_some() && source.provider.capabilities().recommendations)
-                .map(|source| (FeedContext::new(source, self.home.space.is_all()),
-                    self.home.feeds.get(source, &active, home, refreshing)))
+            let sources: Vec<_> = visible
+                .iter()
+                .copied()
+                .filter(|source| {
+                    enabled
+                        && source.profile.is_some()
+                        && source.provider.capabilities().recommendations
+                })
+                .map(|source| {
+                    (
+                        FeedContext::new(source, self.home.space.is_all()),
+                        self.home.feeds.get(source, &active, home, refreshing),
+                    )
+                })
                 .collect();
             let cold = sources.iter().any(|(_, feed)| feed.cold());
             let notices = self.home_feed_notices(&sources, cx);
             let show_loading = enabled && for_you.is_none() && cold;
             let show_empty = enabled && for_you.is_none() && !cold && notices.is_empty();
             return div()
-                .w_full().flex().flex_col().gap(px(layout.section_gap()))
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(px(layout.section_gap()))
                 .child(header)
                 .child(self.home_personalization_panel(layout, cx))
                 .children(for_you)
                 .children(notices)
                 .when(show_loading, |page| {
                     page.child(crate::ui::components::content_state::loading_state(
-                        "home-for-you-loading", crate::tr!("home.feed-loading"), cx,
+                        "home-for-you-loading",
+                        crate::tr!("home.feed-loading"),
+                        cx,
                     ))
                 })
                 .when(show_empty, |page| {
-                    page.child(crate::ui::components::content_state::empty_state(
-                        "home-for-you-empty", crate::tr!("home.feeds-empty"),
-                        Some(crate::tr!("home.discovery-empty-help")), guise::IconName::Sparkles, cx,
-                    ).child(self.home_overview_action(layout, cx)))
+                    page.child(
+                        crate::ui::components::content_state::empty_state(
+                            "home-for-you-empty",
+                            crate::tr!("home.feeds-empty"),
+                            Some(crate::tr!("home.discovery-empty-help")),
+                            guise::IconName::Sparkles,
+                            cx,
+                        )
+                        .child(self.home_overview_action(layout, cx)),
+                    )
                 })
                 .into_any_element();
         }
@@ -381,21 +415,26 @@ impl MainView {
         let pins = self.home_pins(&visible, layout, cx);
         let has_listening = spotlight.is_some() || continuation.is_some();
         let has_service_content = visible.iter().any(|source| {
-            self.home.feeds.get(source, &active, home, refreshing)
-                .snapshot().is_some_and(|snapshot| {
+            self.home
+                .feeds
+                .get(source, &active, home, refreshing)
+                .snapshot()
+                .is_some_and(|snapshot| {
                     let home = &snapshot.home;
                     home.items.iter().enumerate().any(|(index, item)| {
                         self.home_personalization_enabled()
                             || !crate::providers::personal_mix(home, source.provider, index)
-                                && !ObjectRef::from_item(source.provider, item).is_some_and(|object| {
-                                    object.kind == crate::music::ObjectKind::Station
-                                        && object.id == crate::music::station::MY_WAVE
-                                })
+                                && !ObjectRef::from_item(source.provider, item).is_some_and(
+                                    |object| {
+                                        object.kind == crate::music::ObjectKind::Station
+                                            && object.id == crate::music::station::MY_WAVE
+                                    },
+                                )
                     })
                 })
         });
-        let show_intro = !has_listening && sections.is_empty() && pins.is_none()
-            && !has_service_content;
+        let show_intro =
+            !has_listening && sections.is_empty() && pins.is_none() && !has_service_content;
         let discover = self.home_discovery_entry(layout, cx);
         let content = (!local).then(|| {
             if let [source] = visible.as_slice() {
@@ -457,7 +496,8 @@ impl MainView {
                 .gap(px(crate::ui::fluid_glass::tokens::space::SM))
                 .when(has_service_content, |row| {
                     row.child(div().flex_1().min_w_0().child(fluid::section_heading(
-                        "home-discovery-title", crate::tr!("home.combined-feed"),
+                        "home-discovery-title",
+                        crate::tr!("home.combined-feed"),
                     )))
                 })
                 .children(discover)
@@ -475,10 +515,15 @@ impl MainView {
                 page.child(self.home_library_intro(layout, cx))
             })
             .when(discovery.is_some() || content.is_some(), |page| {
-                page.child(div().flex().flex_col().min_w_0()
-                    .gap(px(crate::ui::fluid_glass::tokens::space::SM))
-                    .children(discovery)
-                    .children(content))
+                page.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .min_w_0()
+                        .gap(px(crate::ui::fluid_glass::tokens::space::SM))
+                        .children(discovery)
+                        .children(content),
+                )
             })
             .into_any_element()
     }
@@ -516,7 +561,11 @@ impl MainView {
 
     pub(super) fn for_you_supported(&self) -> bool {
         if (self.home.space.is_local() || self.home.space.is_all())
-            && self.playlist.local.iter().any(|playlist| playlist.has_files)
+            && self
+                .playlist
+                .local
+                .iter()
+                .any(|playlist| playlist.has_files)
         {
             return true;
         }

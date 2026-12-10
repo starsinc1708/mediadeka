@@ -155,7 +155,10 @@ fn inline_translations(node: Node<'_, '_>, original: &str) -> Vec<LyricTranslati
         .children()
         .filter(|child| child.has_tag_name("span") && role(*child) == Some("x-translation"))
     {
-        let Some(language) = span.attribute((XML_NS, "lang")).and_then(translation_language) else {
+        let Some(language) = span
+            .attribute((XML_NS, "lang"))
+            .and_then(translation_language)
+        else {
             continue;
         };
         if translations.iter().any(|entry| entry.language == language) {
@@ -180,7 +183,9 @@ fn translation_language(value: &str) -> Option<String> {
     let language = parts.next()?;
     if !(2..=8).contains(&language.len())
         || !language.bytes().all(|byte| byte.is_ascii_alphabetic())
-        || ["und", "mul", "zxx"].iter().any(|code| language.eq_ignore_ascii_case(code))
+        || ["und", "mul", "zxx"]
+            .iter()
+            .any(|code| language.eq_ignore_ascii_case(code))
         || !parts.all(|part| {
             (1..=8).contains(&part.len()) && part.bytes().all(|byte| byte.is_ascii_alphanumeric())
         })

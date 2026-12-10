@@ -69,7 +69,13 @@ impl MainView {
                 reduced,
             )
         } else {
-            CollapsingMediaHero::new(size.expanded_height(), size.cover, size.title, offset, reduced)
+            CollapsingMediaHero::new(
+                size.expanded_height(),
+                size.cover,
+                size.title,
+                offset,
+                reduced,
+            )
         })
     }
 
@@ -131,19 +137,24 @@ impl MainView {
                     label.into_any_element()
                 }
             }))
-            .when(matches!(kind, ObjectKind::Album | ObjectKind::Artist), |row| {
-                let state = detail.content_presentation(self.music_request_pending());
-                let indicator = (state == ContentPresentation::Refreshing)
-                    .then(|| state.render_status(
-                        "music-object-loading",
-                        crate::tr!("catalog.refreshing"),
-                        None,
-                        cx,
-                    ))
-                    .flatten()
-                    .map(|indicator| indicator.size(px(16.)));
-                row.child(div().size(px(16.)).flex_none().children(indicator))
-            })
+            .when(
+                matches!(kind, ObjectKind::Album | ObjectKind::Artist),
+                |row| {
+                    let state = detail.content_presentation(self.music_request_pending());
+                    let indicator = (state == ContentPresentation::Refreshing)
+                        .then(|| {
+                            state.render_status(
+                                "music-object-loading",
+                                crate::tr!("catalog.refreshing"),
+                                None,
+                                cx,
+                            )
+                        })
+                        .flatten()
+                        .map(|indicator| indicator.size(px(16.)));
+                    row.child(div().size(px(16.)).flex_none().children(indicator))
+                },
+            )
             .when_some(byline, |row, links| {
                 row.child(div().child("·"))
                     .child(div().min_w_0().overflow_hidden().child(links))
@@ -228,7 +239,11 @@ impl MainView {
                 .into_any_element()
         };
         let artwork = detail_style::catalog_artwork_frame(
-            div().size_full().child(artwork), edge, radius, hero.hero_light(), high_contrast,
+            div().size_full().child(artwork),
+            edge,
+            radius,
+            hero.hero_light(),
+            high_contrast,
         );
         let artwork = shared_artwork(artwork, HERO_ARTWORK_SPAN, self.music_hero_motion());
         let controls = self.glass_controls(cx);
@@ -286,7 +301,11 @@ impl MainView {
             (play_control, play.into_any_element())
         });
         let (actions, action_width) = catalog_hero_actions(
-            "music-object-secondary-actions", controls, compact, primary, secondary,
+            "music-object-secondary-actions",
+            controls,
+            compact,
+            primary,
+            secondary,
         );
         let facts = release_facts
             .filter(|_| hero.has_room_for_metadata())

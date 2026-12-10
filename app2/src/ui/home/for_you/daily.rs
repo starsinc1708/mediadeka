@@ -137,12 +137,18 @@ impl MainView {
         cx: &Context<Self>,
     ) -> Option<Stateful<Div>> {
         if !(self.home.space.is_all() || self.home.space.is_local())
-            || !self.playlist.local.iter().any(|playlist| playlist.has_files)
+            || !self
+                .playlist
+                .local
+                .iter()
+                .any(|playlist| playlist.has_files)
         {
             return None;
         }
         let labels = ShelfLabels::for_category(category);
-        let mix = self.home_personal_mix(category, cx).filter(|mix| !mix.tracks.is_empty());
+        let mix = self
+            .home_personal_mix(category, cx)
+            .filter(|mix| !mix.tracks.is_empty());
         let version = mix.map(|mix| (mix.day, mix.generated_at));
         let scope = self.home.space.clone();
         let refresh_scope = scope.clone();
@@ -159,7 +165,9 @@ impl MainView {
                 trf!("home.forgotten-mix-track-count", count)
             }
             (Category::FavoriteArtists, Some(count)) => trf!("home.artists-mix-track-count", count),
-            (Category::WeeklyDiscoveries, Some(count)) => trf!("home.weekly-mix-track-count", count),
+            (Category::WeeklyDiscoveries, Some(count)) => {
+                trf!("home.weekly-mix-track-count", count)
+            }
             (_, None) => labels.subtitle.to_owned(),
         };
         let actions = div()
@@ -180,8 +188,10 @@ impl MainView {
                         )
                         .on_click(cx.listener(move |view, _, window, cx| {
                             if view.home.space == scope
-                                && view.home_personal_mix(category, cx)
-                                    .map(|mix| (mix.day, mix.generated_at)) == version
+                                && view
+                                    .home_personal_mix(category, cx)
+                                    .map(|mix| (mix.day, mix.generated_at))
+                                    == version
                             {
                                 view.play_home_personal_mix(category, window, cx);
                             }
@@ -225,13 +235,8 @@ impl MainView {
             Some(inline_notice(labels.id("notice"), notice, tone, cx).into_any_element())
         } else if stale && mix.is_some() {
             Some(
-                inline_notice(
-                    labels.id("retained"),
-                    labels.stale,
-                    NoticeTone::Neutral,
-                    cx,
-                )
-                .into_any_element(),
+                inline_notice(labels.id("retained"), labels.stale, NoticeTone::Neutral, cx)
+                    .into_any_element(),
             )
         } else {
             None
@@ -247,33 +252,44 @@ impl MainView {
                 .flex()
                 .flex_col()
                 .gap(px(space::XS))
-                .children(mix.tracks.iter().take(PREVIEW_COUNT).enumerate().map(|(index, track)| {
-                    let entry = &track.entry.track;
-                    let reason = match category {
-                        Category::Daily => explanation(&track.reasons),
-                        Category::RecentlyAdded => entry.added.as_deref().map(readable_date)
-                            .map(|date| trf!("home.recent-mix-added-on", date)),
-                        Category::OnRepeat => track.repeat_plays
-                            .filter(|&count| count > 0)
-                            .map(|count| {
-                                let plays = play_count(u64::from(count));
-                                trf!("home.repeat-mix-row-count", plays)
-                            }),
-                        Category::ForgottenFavorites => track.last_played.as_deref()
-                            .map(readable_date)
-                            .map(|date| trf!("home.forgotten-mix-last-listened", date)),
-                        Category::FavoriteArtists => track.favorite_artist.as_deref()
-                            .filter(|artist| !artist.trim().is_empty())
-                            .map(|artist| trf!("home.artists-mix-credit", artist)),
-                        Category::WeeklyDiscoveries => Some(tr!("home.weekly-mix-source").to_owned()),
-                    };
-                    let artist = if category == Category::FavoriteArtists && reason.is_some() {
-                        ""
-                    } else {
-                        entry.artist.as_str()
-                    };
-                    preview_track(index, entry.localized_title(), artist, reason)
-                }))
+                .children(mix.tracks.iter().take(PREVIEW_COUNT).enumerate().map(
+                    |(index, track)| {
+                        let entry = &track.entry.track;
+                        let reason = match category {
+                            Category::Daily => explanation(&track.reasons),
+                            Category::RecentlyAdded => entry
+                                .added
+                                .as_deref()
+                                .map(readable_date)
+                                .map(|date| trf!("home.recent-mix-added-on", date)),
+                            Category::OnRepeat => {
+                                track.repeat_plays.filter(|&count| count > 0).map(|count| {
+                                    let plays = play_count(u64::from(count));
+                                    trf!("home.repeat-mix-row-count", plays)
+                                })
+                            }
+                            Category::ForgottenFavorites => track
+                                .last_played
+                                .as_deref()
+                                .map(readable_date)
+                                .map(|date| trf!("home.forgotten-mix-last-listened", date)),
+                            Category::FavoriteArtists => track
+                                .favorite_artist
+                                .as_deref()
+                                .filter(|artist| !artist.trim().is_empty())
+                                .map(|artist| trf!("home.artists-mix-credit", artist)),
+                            Category::WeeklyDiscoveries => {
+                                Some(tr!("home.weekly-mix-source").to_owned())
+                            }
+                        };
+                        let artist = if category == Category::FavoriteArtists && reason.is_some() {
+                            ""
+                        } else {
+                            entry.artist.as_str()
+                        };
+                        preview_track(index, entry.localized_title(), artist, reason)
+                    },
+                ))
         });
         Some(
             div()
@@ -303,9 +319,11 @@ impl MainView {
                                         .flex()
                                         .items_center()
                                         .gap(px(space::XS))
-                                        .children(labels.icon.map(|name| {
-                                            Icon::new(name).pixel_size(px(14.))
-                                        }))
+                                        .children(
+                                            labels
+                                                .icon
+                                                .map(|name| Icon::new(name).pixel_size(px(14.))),
+                                        )
                                         .text_size(px(text::BODY))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .child(labels.title),

@@ -444,9 +444,10 @@ impl MainView {
         let name = row
             .profile_name()
             .filter(|profile| !profile.trim().is_empty())
-            .map_or_else(|| display_name(provider).to_owned(), |profile| {
-                format!("{} · {profile}", display_name(provider))
-            });
+            .map_or_else(
+                || display_name(provider).to_owned(),
+                |profile| format!("{} · {profile}", display_name(provider)),
+            );
         let id = format!("like-destination-{}", slug(provider));
         let material = self.glass_controls(cx);
         let enabled = self.can_activate_like_destination(dialog, row);
@@ -515,9 +516,10 @@ impl MainView {
                     .gap(px(6.))
                     .text_size(px(if submenu.is_some() { 12. } else { 13. }))
                     .when(liked.is_some(), |side| side.child(like_mark(liked)))
-                    .when(liked.is_none() || retry.is_some() || failed.is_some(), |side| {
-                        side.child(div().text_color(secondary()).child(caption))
-                    }),
+                    .when(
+                        liked.is_none() || retry.is_some() || failed.is_some(),
+                        |side| side.child(div().text_color(secondary()).child(caption)),
+                    ),
             )
             .when(enabled, |element| {
                 element.on_activate(cx.listener(move |view, _, window, cx| {

@@ -870,10 +870,19 @@ impl MainView {
         let downloaded = track.is_some() && row.downloaded;
         let availability = if offline_rule {
             Some(match row.offline_availability(library.row_sources()) {
-                Some(TrackAvailability::Original) => (crate::tr!("library.offline-original"), IconName::FileAudio2),
-                Some(TrackAvailability::Download) => (crate::tr!("library.offline-download"), IconName::Download),
-                Some(TrackAvailability::Cache) => (crate::tr!("library.offline-cache"), IconName::HardDrive),
-                _ => (crate::tr!("library.offline-unavailable"), IconName::CloudOff),
+                Some(TrackAvailability::Original) => {
+                    (crate::tr!("library.offline-original"), IconName::FileAudio2)
+                }
+                Some(TrackAvailability::Download) => {
+                    (crate::tr!("library.offline-download"), IconName::Download)
+                }
+                Some(TrackAvailability::Cache) => {
+                    (crate::tr!("library.offline-cache"), IconName::HardDrive)
+                }
+                _ => (
+                    crate::tr!("library.offline-unavailable"),
+                    IconName::CloudOff,
+                ),
             })
         } else {
             downloaded.then(|| (crate::tr!("library.downloaded"), IconName::Download))
@@ -1027,7 +1036,11 @@ impl MainView {
             .min_w_0()
             .truncate()
             .text_size(px(fluid::text::TRACK_TITLE))
-            .text_color(if track.is_some() && !playable && !current { secondary() } else { row_style.title(current) })
+            .text_color(if track.is_some() && !playable && !current {
+                secondary()
+            } else {
+                row_style.title(current)
+            })
             .font_weight(if current {
                 FontWeight::SEMIBOLD
             } else {

@@ -7,22 +7,32 @@ use std::{
 use super::*;
 
 pub(super) fn apply(
-    store: &Store, source: &SourceId, register: Option<&Source>, scan: &FolderScan, cancelled: &AtomicBool,
+    store: &Store,
+    source: &SourceId,
+    register: Option<&Source>,
+    scan: &FolderScan,
+    cancelled: &AtomicBool,
 ) -> Result<VideoScanOutcome> {
-    let check = || if cancelled.load(Ordering::Acquire) {
-        Err(StoreError::ImportCancelled)
-    } else {
-        Ok(())
+    let check = || {
+        if cancelled.load(Ordering::Acquire) {
+            Err(StoreError::ImportCancelled)
+        } else {
+            Ok(())
+        }
     };
     check()?;
     let mut connection = store.connect()?;
     let tx = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-    if let Some(register) = register && register_source(&tx, register)? != *source {
+    if let Some(register) = register
+        && register_source(&tx, register)? != *source
+    {
         return Err(StoreError::InvalidData);
     }
     let mut existing = existing_items(&tx, source)?;
-    let mut by_id: HashMap<VideoId, String> = existing.iter()
-        .map(|(path, row)| (row.id.clone(), path.clone())).collect();
+    let mut by_id: HashMap<VideoId, String> = existing
+        .iter()
+        .map(|(path, row)| (row.id.clone(), path.clone()))
+        .collect();
     let mut candidates: HashMap<VideoId, &ScannedVideo> = HashMap::new();
     for file in &scan.files {
         check()?;
@@ -30,7 +40,8 @@ pub(super) fn apply(
         let row = existing.get(&file.locator);
         let id = if file.id == path_id {
             row.filter(|row| row.resume_key.as_slice() == file.resume_key.as_bytes())
-                .map(|row| row.id.clone()).unwrap_or(path_id)
+                .map(|row| row.id.clone())
+                .unwrap_or(path_id)
         } else {
             file.id.clone()
         };
@@ -41,11 +52,18 @@ pub(super) fn apply(
     }
 
     let mut outcome = VideoScanOutcome::default();
-    let touched: HashSet<_> = candidates.values().map(|file| file.locator.as_str()).collect();
+    let touched: HashSet<_> = candidates
+        .values()
+        .map(|file| file.locator.as_str())
+        .collect();
     for (id, file) in &candidates {
         check()?;
-        let Some(row) = existing.get_mut(&file.locator) else { continue };
-        if row.id == *id { continue; }
+        let Some(row) = existing.get_mut(&file.locator) else {
+            continue;
+        };
+        if row.id == *id {
+            continue;
+        }
         if row.id == VideoId::for_video(source, &file.locator)
             && row.resume_key.as_slice() == file.resume_key.as_bytes()
             && !by_id.contains_key(id)
@@ -58,7 +76,8 @@ pub(super) fn apply(
         } else {
             tx.execute(
                 "UPDATE video_item SET locator = 'missing-video:' || id, availability = 'missing'
-                 WHERE id = ?1", [row.id.as_str()],
+                 WHERE id = ?1",
+                [row.id.as_str()],
             )?;
         }
     }
@@ -66,24 +85,34 @@ pub(super) fn apply(
         check()?;
         if touched.contains(locator.as_str())
             || row.availability == VideoAvailability::Missing
-            || scan.coverage.as_ref().is_some_and(|paths|
-                !paths.iter().any(|path| Path::new(locator).starts_with(path)))
+            || scan.coverage.as_ref().is_some_and(|paths| {
+                !paths
+                    .iter()
+                    .any(|path| Path::new(locator).starts_with(path))
+            })
         {
             continue;
         }
         outcome.missing += 1;
         if !candidates.contains_key(&row.id) {
-            tx.execute("UPDATE video_item SET availability = 'missing' WHERE id = ?1",
-                [row.id.as_str()])?;
+            tx.execute(
+                "UPDATE video_item SET availability = 'missing' WHERE id = ?1",
+                [row.id.as_str()],
+            )?;
         }
     }
     let mut titles = HashMap::new();
     for file in &scan.files {
         check()?;
-        let id = if candidates.get(&file.id).is_some_and(|chosen| chosen.locator == file.locator) {
+        let id = if candidates
+            .get(&file.id)
+            .is_some_and(|chosen| chosen.locator == file.locator)
+        {
             &file.id
         } else if let Some(row) = existing.get(&file.locator)
-            && candidates.get(&row.id).is_some_and(|chosen| chosen.locator == file.locator)
+            && candidates
+                .get(&row.id)
+                .is_some_and(|chosen| chosen.locator == file.locator)
         {
             &row.id
         } else {
@@ -91,7 +120,8 @@ pub(super) fn apply(
         };
         let row = existing.get(&file.locator);
         if row.is_some_and(|row| {
-            row.id == *id && row.size_bytes == file.size_bytes
+            row.id == *id
+                && row.size_bytes == file.size_bytes
                 && row.modified_at_ms == file.modified_at_ms
                 && row.resume_key.as_slice() == file.resume_key.as_bytes()
                 && row.availability == VideoAvailability::Available
@@ -105,7 +135,11 @@ pub(super) fn apply(
             outcome.unchanged += 1;
             continue;
         }
-        if row.is_some() { outcome.updated += 1; } else { outcome.added += 1; }
+        if row.is_some() {
+            outcome.updated += 1;
+        } else {
+            outcome.added += 1;
+        }
         if let Some(old) = by_id.get(id).filter(|path| **path != file.locator)
             && let Some(previous) = existing.get(old)
         {
@@ -127,8 +161,10 @@ pub(super) fn apply(
         sync_denormalized_links(&tx, source)?;
         migrate_missing_progress(&tx, source)?;
     }
-    tx.execute("UPDATE video_source SET indexed_at_ms=?2 WHERE id=?1",
-        params![source.as_str(), now_ms() as i64])?;
+    tx.execute(
+        "UPDATE video_source SET indexed_at_ms=?2 WHERE id=?1",
+        params![source.as_str(), now_ms() as i64],
+    )?;
     check()?;
     tx.commit()?;
     Ok(outcome)

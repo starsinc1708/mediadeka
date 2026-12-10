@@ -486,7 +486,8 @@ fn late_foreground_like_preserves_the_newer_unlike_for_reconnect_replay() {
     };
     let mut foreground = child("foreground");
     in_flight.recv_timeout(WAIT).unwrap();
-    let mut latest = stage_remote_intent(&store, &destination, &recording, false, &cancelled).unwrap();
+    let mut latest =
+        stage_remote_intent(&store, &destination, &recording, false, &cancelled).unwrap();
     let mut replay = child("replay");
     let timed_out = directory.path().join(TIMED_OUT);
     let deadline = Instant::now() + WAIT;
@@ -526,9 +527,7 @@ fn late_foreground_like_preserves_the_newer_unlike_for_reconnect_replay() {
         reopened.remote_like_override(&current, ID).unwrap(),
         Some(false)
     );
-    assert!(
-        set_remote(&reopened, &native, &mut latest, false, &cancelled).is_err()
-    );
+    assert!(set_remote(&reopened, &native, &mut latest, false, &cancelled).is_err());
     reopened
         .disconnect_account(provider, profile, || Some(()))
         .unwrap();

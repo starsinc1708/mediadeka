@@ -210,15 +210,20 @@ impl Integrations {
     fn persist_preferences(&mut self, preferences: Preferences, cx: &mut Context<Self>) {
         let next = preferences.consent(Service::ListenBrainz);
         let old = self.preferences.consent(Service::ListenBrainz);
-        if (old.scrobble && !next.scrobble) || (old.now_playing && !next.now_playing)
-            || (old.publish_history && !next.publish_history) || (old.remote_reads && !next.remote_reads) {
+        if (old.scrobble && !next.scrobble)
+            || (old.now_playing && !next.now_playing)
+            || (old.publish_history && !next.publish_history)
+            || (old.remote_reads && !next.remote_reads)
+        {
             let row = &mut self.rows[Service::ListenBrainz as usize];
             row.set_consent(next);
             row.set_enabled(false);
             if !next.remote_reads || !self.history_reading() {
                 self.history.cancel();
             }
-            if !next.remote_reads { self.history.clear_remote(); }
+            if !next.remote_reads {
+                self.history.clear_remote();
+            }
         }
         self.pending_preferences = Some(preferences.clone());
         self.saved = false;
@@ -226,11 +231,14 @@ impl Integrations {
             let result = crate::runtime::database()
                 .spawn(move || {
                     let store = Store::open_default().map_err(|error| error.to_string())?;
-                    let state = store.write_local_change(LocalChange::ListeningPreferences(preferences.clone()))
+                    let state = store
+                        .write_local_change(LocalChange::ListeningPreferences(preferences.clone()))
                         .map_err(|error| error.to_string())?;
                     match state {
                         LocalChangeState::Applied => Ok(preferences),
-                        LocalChangeState::Pending(_) => Err(crate::tr!("settings.integration.permissions-pending").to_owned()),
+                        LocalChangeState::Pending(_) => {
+                            Err(crate::tr!("settings.integration.permissions-pending").to_owned())
+                        }
                     }
                 })
                 .await;
@@ -305,7 +313,10 @@ impl Integrations {
     ) {
         let index = service as usize;
         let row = &mut self.rows[index];
-        if !self.initialized || self.preferences_task.is_some() || self.account_tasks[index].is_some() {
+        if !self.initialized
+            || self.preferences_task.is_some()
+            || self.account_tasks[index].is_some()
+        {
             return;
         }
         let cancelled = Arc::new(AtomicBool::new(false));
@@ -354,11 +365,16 @@ impl Integrations {
     fn save_account(&mut self, service: Service, account: Option<Account>, cx: &mut Context<Self>) {
         let index = service as usize;
         let row = &mut self.rows[index];
-        if !self.initialized || self.preferences_task.is_some() || self.account_tasks[index].is_some() {
+        if !self.initialized
+            || self.preferences_task.is_some()
+            || self.account_tasks[index].is_some()
+        {
             return;
         }
         row.set_enabled(false);
-        if service == Service::ListenBrainz { self.history.clear(); }
+        if service == Service::ListenBrainz {
+            self.history.clear();
+        }
         row.status = AccountStatus::Loading;
         self.account_tasks[index] = Some(cx.spawn(async move |this, cx| {
             let result = crate::runtime::database()
@@ -366,7 +382,9 @@ impl Integrations {
                     let store = Store::open_default().map_err(|error| error.to_string())?;
                     Account::save(&store, service, account.as_ref())?;
                     let bound = Account::load(&store, service)?;
-                    let preferences = store.listening_preferences().map_err(|error| error.to_string())?;
+                    let preferences = store
+                        .listening_preferences()
+                        .map_err(|error| error.to_string())?;
                     Ok::<_, String>((bound, preferences))
                 })
                 .await;
@@ -378,7 +396,8 @@ impl Integrations {
                         row.set_account(account);
                         if service == Service::ListenBrainz {
                             this.preferences.listenbrainz = preferences.listenbrainz;
-                            this.preferences.listenbrainz_enabled = preferences.listenbrainz_enabled;
+                            this.preferences.listenbrainz_enabled =
+                                preferences.listenbrainz_enabled;
                         }
                     }
                     Err(error) => {
@@ -387,7 +406,9 @@ impl Integrations {
                     }
                 }
                 this.apply_preferences();
-                if service == Service::ListenBrainz { this.restore_remote_history(cx); }
+                if service == Service::ListenBrainz {
+                    this.restore_remote_history(cx);
+                }
                 cx.notify();
             });
         }));
@@ -397,7 +418,8 @@ impl Integrations {
     fn apply_preferences(&mut self) {
         for row in &mut self.rows {
             let consent = self.preferences.consent(row.service);
-            let enabled = (consent.sends_any() || (row.supports_history() && consent.publish_history))
+            let enabled = (consent.sends_any()
+                || (row.supports_history() && consent.publish_history))
                 && row.status != AccountStatus::Loading;
             row.set_consent(consent);
             row.set_enabled(enabled);

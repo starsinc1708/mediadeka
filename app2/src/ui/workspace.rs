@@ -32,7 +32,8 @@ pub(super) use content_timing::ContentSample;
 use routes::Routes;
 pub(super) use routes::{
     CatalogPromotion, LibraryLocation, LibraryScroll, LibraryTab, LocalTrackTarget, MusicTarget,
-    Page, PageState, PlaylistLocation, Route, SearchLocation, SearchResultKey, SpaceKey, SpaceView, SpaceViewTicket, Target,
+    Page, PageState, PlaylistLocation, Route, SearchLocation, SearchResultKey, SpaceKey, SpaceView,
+    SpaceViewTicket, Target,
 };
 
 #[derive(Clone, Copy)]
@@ -148,7 +149,8 @@ impl MainView {
             .or_else(|| self.take_release_link_focus())
             .or(pending)
             .or_else(|| {
-                let allow = window.focused(cx).is_none() || self.workspace.page_focus.is_focused(window);
+                let allow =
+                    window.focused(cx).is_none() || self.workspace.page_focus.is_focused(window);
                 self.take_catalog_search_focus(allow)
             })
         {
@@ -454,9 +456,13 @@ impl MainView {
                     .or_else(|| self.release_location(offset).map(PageState::Release))
                     .unwrap_or(PageState::Scroll(offset))
             }
-            Page::Search => PageState::Search(self.catalog_search_location(
-                self.workspace.pending_scroll.unwrap_or_else(|| scroll_offset(&self.scroll)),
-            )),
+            Page::Search => PageState::Search(
+                self.catalog_search_location(
+                    self.workspace
+                        .pending_scroll
+                        .unwrap_or_else(|| scroll_offset(&self.scroll)),
+                ),
+            ),
             Page::Home | Page::Station => PageState::Scroll(scroll_offset(&self.scroll)),
             Page::Video | Page::Settings => return,
         };

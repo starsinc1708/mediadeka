@@ -15,8 +15,8 @@ use crate::{
         components::{
             Activate, button,
             content_state::{
-                ContentActivity, ContentAvailability, ContentPresentation, NoticeTone,
-                empty_state, error_state, inline_notice, refresh_indicator,
+                ContentActivity, ContentAvailability, ContentPresentation, NoticeTone, empty_state,
+                error_state, inline_notice, refresh_indicator,
             },
             fluid_current_track_fill,
             overlay::{SelectChoice, SelectLabel},
@@ -69,21 +69,24 @@ impl Render for LyricsView {
             .when(self.fullscreen, |view| view.pt(px(12.)))
             .child(self.header(window, cx))
             .child(self.lyric_scroll(window, cx))
-            .when(!self.fullscreen && self.failed && self.current_text().is_some(), |view| {
-                view.child(
-                    div()
-                        .flex_none()
-                        .w_full()
-                        .max_w(px(LYRICS_CONTENT_WIDTH))
-                        .px(px(fluid::space::MD))
-                        .child(inline_notice(
-                            "lyrics-refresh-error",
-                            tr!("lyrics.refresh-failed"),
-                            NoticeTone::Warning,
-                            cx,
-                        )),
-                )
-            })
+            .when(
+                !self.fullscreen && self.failed && self.current_text().is_some(),
+                |view| {
+                    view.child(
+                        div()
+                            .flex_none()
+                            .w_full()
+                            .max_w(px(LYRICS_CONTENT_WIDTH))
+                            .px(px(fluid::space::MD))
+                            .child(inline_notice(
+                                "lyrics-refresh-error",
+                                tr!("lyrics.refresh-failed"),
+                                NoticeTone::Warning,
+                                cx,
+                            )),
+                    )
+                },
+            )
             .when(self.has_picker_footer(), |view| {
                 view.child(self.picker_footer(window, cx))
             })
@@ -230,14 +233,17 @@ impl LyricsView {
                 .px(px(fluid::space::SM))
                 .text_size(px(fluid::text::CAPTION))
                 .child(label)
-                .on_toggle(self.show_translation, cx.listener(|view, _, _, cx| {
-                    view.show_translation = !view.show_translation;
-                    if view.follow && view.highlight.line.is_some() {
-                        view.follow_current_line(cx);
-                    } else {
-                        cx.notify();
-                    }
-                })),
+                .on_toggle(
+                    self.show_translation,
+                    cx.listener(|view, _, _, cx| {
+                        view.show_translation = !view.show_translation;
+                        if view.follow && view.highlight.line.is_some() {
+                            view.follow_current_line(cx);
+                        } else {
+                            cx.notify();
+                        }
+                    }),
+                ),
         )
     }
 
@@ -276,13 +282,17 @@ impl LyricsView {
                             .line_clamp(2)
                             .text_size(px(fluid::text::CAPTION))
                             .text_color(secondary())
-                            .child(self.resolved_text_caption().unwrap_or_else(|| tr!("lyrics.source").to_owned())),
+                            .child(
+                                self.resolved_text_caption()
+                                    .unwrap_or_else(|| tr!("lyrics.source").to_owned()),
+                            ),
                     )
                     .child(self.source_picker(window, cx)),
             )
-            .children(self.translation_toggle(cx).map(|toggle| {
-                div().px(px(fluid::space::MD)).child(toggle)
-            }))
+            .children(
+                self.translation_toggle(cx)
+                    .map(|toggle| div().px(px(fluid::space::MD)).child(toggle)),
+            )
     }
 
     fn source_picker(&self, window: &Window, cx: &Context<Self>) -> Div {
@@ -580,17 +590,28 @@ impl LyricsView {
         cx: &Context<Self>,
     ) -> Div {
         let active = self.highlight.line == Some(index);
-        let romanization = line.romanization.as_deref().filter(|value| !value.trim().is_empty());
+        let romanization = line
+            .romanization
+            .as_deref()
+            .filter(|value| !value.trim().is_empty());
         let translation = if self.show_translation && !self.fullscreen {
             self.translation_language.as_deref().and_then(|language| {
-                line.translations.iter().find(|entry| entry.language == language)
+                line.translations
+                    .iter()
+                    .find(|entry| entry.language == language)
             })
         } else {
             None
         };
         let mut label = romanization.map_or_else(
             || line.text.clone(),
-            |romanization| format!("{}\n{}: {romanization}", line.text, tr!("lyrics.romanization")),
+            |romanization| {
+                format!(
+                    "{}\n{}: {romanization}",
+                    line.text,
+                    tr!("lyrics.romanization")
+                )
+            },
         );
         if let Some(translation) = translation {
             label.push('\n');

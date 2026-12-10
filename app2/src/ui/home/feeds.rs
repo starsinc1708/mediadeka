@@ -126,12 +126,14 @@ pub(super) struct Feed<'a> {
 
 impl<'a> Feed<'a> {
     pub(super) fn cold(self) -> bool {
-        self.snapshot().is_none() && self.issue().is_none()
+        self.snapshot().is_none()
+            && self.issue().is_none()
             && (self.refreshing || matches!(self.content, Some(HomeContent::Loading)))
     }
 
     pub(super) fn can_refresh(self) -> bool {
-        !self.refreshing && !self.cold()
+        !self.refreshing
+            && !self.cold()
             && !matches!(self.issue(), Some(Issue::Provider(error)) if error.needs_sign_in())
     }
 
@@ -369,10 +371,12 @@ impl MainView {
     }
 
     pub(super) fn for_you_sources_paused(&self) -> bool {
-        !self.home_personalization_enabled() && self.music_page() == super::Page::Home
-            && self.state.home_view().is_some_and(|(home, _)| {
-                self.home_mode(home) == super::HomeMode::ForYou
-            })
+        !self.home_personalization_enabled()
+            && self.music_page() == super::Page::Home
+            && self
+                .state
+                .home_view()
+                .is_some_and(|(home, _)| self.home_mode(home) == super::HomeMode::ForYou)
     }
 
     pub(super) fn suspend_home_personal_sources(&mut self) {

@@ -106,13 +106,19 @@ impl MainView {
                         return;
                     }
                     dialog.status_checks.remove(&provider);
-                    let Some(row) = dialog.choices.iter_mut().flatten().find(|row| {
-                        row.same_binding(&checked)
-                    }) else {
+                    let Some(row) = dialog
+                        .choices
+                        .iter_mut()
+                        .flatten()
+                        .find(|row| row.same_binding(&checked))
+                    else {
                         return;
                     };
                     if let Ok(saved) = result
-                        && let State::Ready { liked: liked @ None, .. } = &mut row.state
+                        && let State::Ready {
+                            liked: liked @ None,
+                            ..
+                        } = &mut row.state
                     {
                         *liked = Some(saved);
                         view.cache_like_status(cx);

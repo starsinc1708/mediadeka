@@ -425,9 +425,13 @@ impl LyricsView {
         let timing = text.map(Lyrics::timing);
         let translation_language = text.and_then(|lyrics| {
             let locale = crate::localization::active().code();
-            let languages = || lyrics.lines.iter()
-                .flat_map(|line| line.translations.iter())
-                .map(|translation| translation.language.as_str());
+            let languages = || {
+                lyrics
+                    .lines
+                    .iter()
+                    .flat_map(|line| line.translations.iter())
+                    .map(|translation| translation.language.as_str())
+            };
             languages()
                 .find(|lang| *lang == locale)
                 .or_else(|| languages().find(|lang| lang.split('-').next() == Some(locale)))

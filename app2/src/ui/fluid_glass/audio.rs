@@ -21,14 +21,22 @@ pub(super) struct AnalysisDemand {
 
 #[cfg(windows)]
 impl AnalysisDemand {
-    pub(super) const INITIAL: Self = Self { envelope: true, features: true, spectrum: false };
+    pub(super) const INITIAL: Self = Self {
+        envelope: true,
+        features: true,
+        spectrum: false,
+    };
 
     pub(super) const fn bits(self) -> u8 {
         (self.envelope as u8) | ((self.features as u8) << 1) | ((self.spectrum as u8) << 2)
     }
 
     pub(super) const fn from_bits(bits: u8) -> Self {
-        Self { envelope: bits & 1 != 0, features: bits & 2 != 0, spectrum: bits & 4 != 0 }
+        Self {
+            envelope: bits & 1 != 0,
+            features: bits & 2 != 0,
+            spectrum: bits & 4 != 0,
+        }
     }
 }
 

@@ -62,19 +62,29 @@ pub(super) struct VisibleRows<T> {
 impl<T> VisibleRows<T> {
     fn new(rows: Vec<T>, tokens_for: impl Fn(&T) -> String) -> Self {
         let tokens = rows.iter().map(tokens_for).collect();
-        Self { rows, tokens, visible: Vec::new() }
+        Self {
+            rows,
+            tokens,
+            visible: Vec::new(),
+        }
     }
 
     fn filter(&mut self, query: &str) {
         self.visible.clear();
         let terms: Vec<_> = query.split_whitespace().collect();
-        self.visible.extend(self.tokens.iter().enumerate()
-            .filter(|(_, key)| terms.iter().all(|&word| key.contains(word)))
-            .map(|(index, _)| index));
+        self.visible.extend(
+            self.tokens
+                .iter()
+                .enumerate()
+                .filter(|(_, key)| terms.iter().all(|&word| key.contains(word)))
+                .map(|(index, _)| index),
+        );
     }
 
     pub(super) fn visible(&self) -> impl Iterator<Item = &T> {
-        self.visible.iter().filter_map(|&index| self.rows.get(index))
+        self.visible
+            .iter()
+            .filter_map(|&index| self.rows.get(index))
     }
 }
 
@@ -94,11 +104,22 @@ impl RemoteMembership {
     }
 
     pub(super) fn write(&self, original: &playlist_destinations::Target) -> Option<&RemoteWrite> {
-        self.writes.iter().find(|(target, _)| target.same_target(original)).map(|(_, write)| write)
+        self.writes
+            .iter()
+            .find(|(target, _)| target.same_target(original))
+            .map(|(_, write)| write)
     }
 
-    pub(super) fn set_write(&mut self, original: playlist_destinations::Target, write: RemoteWrite) {
-        if let Some((_, current)) = self.writes.iter_mut().find(|(target, _)| target.same_target(&original)) {
+    pub(super) fn set_write(
+        &mut self,
+        original: playlist_destinations::Target,
+        write: RemoteWrite,
+    ) {
+        if let Some((_, current)) = self
+            .writes
+            .iter_mut()
+            .find(|(target, _)| target.same_target(&original))
+        {
             *current = write;
         } else {
             self.writes.push((original, write));
@@ -151,10 +172,15 @@ impl PlaylistMembershipMenu {
             )
         });
         let observe = cx.subscribe(&search, |view, editor, event, cx| {
-            let TextInputEvent::Change(value) = event else { return };
-            let Some(menu) = view.track_playlist_menu_mut()
+            let TextInputEvent::Change(value) = event else {
+                return;
+            };
+            let Some(menu) = view
+                .track_playlist_menu_mut()
                 .filter(|menu| menu.search.entity_id() == editor.entity_id())
-            else { return };
+            else {
+                return;
+            };
             let query = crate::music::normalized(value);
             if menu.query != query {
                 menu.query = query;
@@ -180,7 +206,9 @@ impl PlaylistMembershipMenu {
         let task = cx.spawn(async move |view, cx| {
             let check = work.clone();
             let result = crate::runtime::network()
-                .spawn(move || playlist_destinations::choices(&recordings, &check).map(RemoteMembership::new))
+                .spawn(move || {
+                    playlist_destinations::choices(&recordings, &check).map(RemoteMembership::new)
+                })
                 .await;
             let _ = view.update(cx, |view, cx| {
                 let Some(menu) = view.track_playlist_menu_mut() else {
@@ -213,7 +241,8 @@ impl PlaylistMembershipMenu {
 }
 
 fn recording_identities(recordings: &[QueueEntry]) -> HashSet<LikeIdentity> {
-    recordings.iter()
+    recordings
+        .iter()
         .filter_map(|item| LikeIdentity::from_track(&item.playlist, &item.track))
         .collect()
 }
@@ -242,8 +271,12 @@ fn read_local(track: &PlaylistTrack, cx: &mut Context<MainView>) -> Request {
             })
             .await;
         let _ = view.update(cx, |view, cx| {
-            let Some(menu) = view.track_playlist_menu_mut() else { return };
-            let Some(local) = menu.local.as_mut() else { return };
+            let Some(menu) = view.track_playlist_menu_mut() else {
+                return;
+            };
+            let Some(local) = menu.local.as_mut() else {
+                return;
+            };
             if !is_request(&local.query, &work) {
                 return;
             }
@@ -269,17 +302,24 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.playlist.track_playlist_writing || self.disconnecting() || self.is_settings_login() {
+        if self.playlist.track_playlist_writing || self.disconnecting() || self.is_settings_login()
+        {
             return;
         }
         let (provider, profile) = original.provider_profile();
         if self.connected_provider_profile(provider) != Some(profile) {
             return;
         }
-        let Some(remote) = self.track_playlist_menu_mut()
+        let Some(remote) = self
+            .track_playlist_menu_mut()
             .filter(|menu| menu.search.entity_id() == menu_id)
             .and_then(|menu| menu.remote.as_mut()?.as_mut().ok())
-            .filter(|remote| remote.targets.visible().any(|target| target.same_target(&original)))
+            .filter(|remote| {
+                remote
+                    .targets
+                    .visible()
+                    .any(|target| target.same_target(&original))
+            })
         else {
             return;
         };
@@ -310,29 +350,45 @@ impl MainView {
                         let destination = target.destination();
                         let title = &target.title;
                         let notice = if outcome.already_present {
-                            crate::trf!("playlist.membership.already-added-to", title = title, provider = destination)
+                            crate::trf!(
+                                "playlist.membership.already-added-to",
+                                title = title,
+                                provider = destination
+                            )
                         } else {
-                            crate::trf!("playlist.membership.added-to", title = title, provider = destination)
+                            crate::trf!(
+                                "playlist.membership.added-to",
+                                title = title,
+                                provider = destination
+                            )
                         };
                         (RemoteWrite::Added, notice)
                     }
                     Err(failure) => {
-                        let notice = crate::trf!("playlist.membership.add-failed-to", title = target.title, provider = target.destination(), error = failure.message);
+                        let notice = crate::trf!(
+                            "playlist.membership.add-failed-to",
+                            title = target.title,
+                            provider = target.destination(),
+                            error = failure.message
+                        );
                         let target = failure.retry_target(target);
                         (RemoteWrite::Failed { target, failure }, notice)
                     }
                 };
-                if let Some(remote) = view.track_playlist_menu_mut()
+                if let Some(remote) = view
+                    .track_playlist_menu_mut()
                     .filter(|menu| menu.search.entity_id() == menu_id)
                     .and_then(|menu| menu.remote.as_mut()?.as_mut().ok())
                 {
                     remote.set_write(original, state);
                 }
-                view.player.update(cx, |bar, cx| bar.show_notice(notice, cx));
+                view.player
+                    .update(cx, |bar, cx| bar.show_notice(notice, cx));
                 view.finish_shutdown(cx);
                 cx.notify();
             });
-        }).detach();
+        })
+        .detach();
         cx.notify();
     }
 
@@ -387,13 +443,20 @@ impl MainView {
             let _ = view.update(cx, |view, cx| {
                 view.playlist.local_busy = false;
                 if let Some(menu) = view.track_playlist_menu_mut()
-                    && let Some(local) = menu.local.as_mut()
+                    && let Some(local) = menu
+                        .local
+                        .as_mut()
                         .filter(|local| local_path(&local.track) == Some(path.as_str()))
                 {
                     local.pending = None;
                     match (&result, &mut local.rows) {
                         (Ok((snapshot, _)), Some(Ok(rows))) => {
-                            if let Some((index, row)) = rows.rows.iter_mut().enumerate().find(|(_, row)| row.id == id) {
+                            if let Some((index, row)) = rows
+                                .rows
+                                .iter_mut()
+                                .enumerate()
+                                .find(|(_, row)| row.id == id)
+                            {
                                 row.present = present;
                                 if row.title != snapshot.playlist.name {
                                     row.title = snapshot.playlist.name.clone();

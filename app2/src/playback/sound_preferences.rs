@@ -41,7 +41,11 @@ fn source_priority<'de, D: Deserializer<'de>>(deserializer: D) -> Result<SourceP
 }
 
 impl SoundPreferences {
-    pub(crate) fn set_source_priority(&mut self, priority: SourcePriority, profile: Option<String>) {
+    pub(crate) fn set_source_priority(
+        &mut self,
+        priority: SourcePriority,
+        profile: Option<String>,
+    ) {
         self.source_priority = priority;
         self.source_profile = profile;
     }

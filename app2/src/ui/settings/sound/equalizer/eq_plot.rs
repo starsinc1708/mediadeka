@@ -336,7 +336,11 @@ fn node(
     let editable_node = focus.is_some() && mode.editable();
     let node = div()
         .id(("eq-node", index))
-        .role(if editable_node { Role::Slider } else { Role::Group })
+        .role(if editable_node {
+            Role::Slider
+        } else {
+            Role::Group
+        })
         .aria_label(node_label(index, band))
         .when(editable_node, |node| {
             node.aria_min_numeric_value(-GAIN_LIMIT)

@@ -31,12 +31,18 @@ impl Account {
             Service::LastFm => store
                 .listening_account(service)
                 .map(|account| account.map(Self::LastFm)),
-            Service::ListenBrainz => store.bound_listening_account::<ListenBrainzAccount>(service)
-                .and_then(|account| account.map(|(revision, mut account)| {
-                    account.durable = store.prepare_listenbrainz_outbox(&revision, &account.name)?;
-                    account.revision = revision;
-                    Ok(Self::ListenBrainz(account))
-                }).transpose()),
+            Service::ListenBrainz => store
+                .bound_listening_account::<ListenBrainzAccount>(service)
+                .and_then(|account| {
+                    account
+                        .map(|(revision, mut account)| {
+                            account.durable =
+                                store.prepare_listenbrainz_outbox(&revision, &account.name)?;
+                            account.revision = revision;
+                            Ok(Self::ListenBrainz(account))
+                        })
+                        .transpose()
+                }),
         }
         .map_err(|error| error.to_string())
     }
@@ -68,15 +74,25 @@ impl Account {
 
     fn submit(&self, kind: Kind, play: &Play, stop: &AtomicBool) -> Result<(), String> {
         if let (Self::ListenBrainz(account), Kind::NowPlaying) = (self, kind)
-            && account.durable {
+            && account.durable
+        {
             let store = Store::open_default().map_err(|e| e.to_string())?;
-            if !store.listenbrainz_now_playing_allowed(&account.revision).map_err(|e| e.to_string())? {
+            if !store
+                .listenbrainz_now_playing_allowed(&account.revision)
+                .map_err(|e| e.to_string())?
+            {
                 return Err(crate::tr!("account.listenbrainz-delivery-paused").into());
             }
             let item = super::scrobble::listenbrainz::listen(play);
-            let result = account.client().submit(super::personalization::Report::NowPlaying, &[item], Some(stop));
+            let result = account.client().submit(
+                super::personalization::Report::NowPlaying,
+                &[item],
+                Some(stop),
+            );
             if let Err(failure) = &result {
-                store.listenbrainz_transient_failure(&account.revision, failure).map_err(|e| e.to_string())?;
+                store
+                    .listenbrainz_transient_failure(&account.revision, failure)
+                    .map_err(|e| e.to_string())?;
             }
             return result.map_err(super::scrobble::listenbrainz_error);
         }
@@ -220,7 +236,12 @@ impl Row {
     }
 
     pub(crate) fn set_consent(&mut self, consent: Consent) {
-        let previous = self.consent.gate.lock().unwrap_or_else(PoisonError::into_inner).consent;
+        let previous = self
+            .consent
+            .gate
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .consent;
         if consent.scrobble && !previous.scrobble {
             self.scrobble_since = Some(SystemTime::now());
         }
@@ -237,9 +258,20 @@ impl Row {
     }
 
     pub(crate) fn sync_outbox(&mut self, deliveries: &async_channel::Sender<Delivery>) {
-        let (Some(permit), Some(Account::ListenBrainz(account))) = (&self.permit, &self.account) else { return; };
-        let consent = self.consent.gate.lock().unwrap_or_else(PoisonError::into_inner).consent;
-        if !account.durable || !(consent.scrobble || consent.publish_history) || self.outbox.is_some() {
+        let (Some(permit), Some(Account::ListenBrainz(account))) = (&self.permit, &self.account)
+        else {
+            return;
+        };
+        let consent = self
+            .consent
+            .gate
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .consent;
+        if !account.durable
+            || !(consent.scrobble || consent.publish_history)
+            || self.outbox.is_some()
+        {
             return;
         }
         match durable::Worker::start(account.clone(), permit.clone(), deliveries.clone()) {
@@ -249,16 +281,22 @@ impl Row {
     }
 
     pub(crate) fn wake_outbox(&self) {
-        if let Some(worker) = &self.outbox { worker.wake(); }
+        if let Some(worker) = &self.outbox {
+            worker.wake();
+        }
     }
 
     pub(crate) fn export_context(&self) -> Option<String> {
-        let Some(Account::ListenBrainz(account)) = &self.account else { return None; };
+        let Some(Account::ListenBrainz(account)) = &self.account else {
+            return None;
+        };
         account.durable.then(|| account.revision.clone())
     }
 
     pub(crate) fn read_context(&self) -> Option<(String, String)> {
-        let Some(Account::ListenBrainz(account)) = &self.account else { return None; };
+        let Some(Account::ListenBrainz(account)) = &self.account else {
+            return None;
+        };
         (!account.name.is_empty()).then(|| (account.revision.clone(), account.name.clone()))
     }
 
@@ -282,11 +320,16 @@ impl Row {
         let (Some(permit), Some(account)) = (&self.permit, &self.account) else {
             return false;
         };
-        if matches!(kind, Kind::Scrobble) && matches!(account, Account::ListenBrainz(lb) if lb.durable) {
+        if matches!(kind, Kind::Scrobble)
+            && matches!(account, Account::ListenBrainz(lb) if lb.durable)
+        {
             if self.scrobble_since.is_some_and(|since| play.at < since) {
                 return false;
             }
-            return self.outbox.as_mut().is_some_and(|worker| worker.enqueue(play, self.consent.clone()));
+            return self
+                .outbox
+                .as_mut()
+                .is_some_and(|worker| worker.enqueue(play, self.consent.clone()));
         }
         let submission = Submission {
             account: account.clone(),
@@ -366,7 +409,10 @@ fn start_worker(
                 {
                     continue;
                 }
-                let result = submission.account.submit(submission.kind, &submission.play, &submission.stop);
+                let result =
+                    submission
+                        .account
+                        .submit(submission.kind, &submission.play, &submission.stop);
                 if deliveries
                     .try_send(Delivery {
                         service,

@@ -77,7 +77,10 @@ pub(super) fn original_for_binding(
     }
     let credentials = bound_credentials(store, account)?;
     let original = downloads::original(&credentials, profile, id, cancelled)?;
-    if !store.account_binding_is_current(account).map_err(|error| error.to_string())? {
+    if !store
+        .account_binding_is_current(account)
+        .map_err(|error| error.to_string())?
+    {
         return Err(crate::tr!("playback.source-binding-changed").into());
     }
     Ok((original, Some(account.clone())))
@@ -222,12 +225,17 @@ impl Plan {
             self.cancelled.as_ref(),
             IMPROVEMENT_WINDOW,
             |candidates, cancelled| {
-                self.fetch(candidates, &directory, cancelled, |store, provider, profile, id, cancelled| {
-                    let Some(account) = self.explicit_account.as_ref() else {
-                        return original(store, provider, profile, id, cancelled);
-                    };
-                    original_for_binding(store, account, provider, profile, id, cancelled)
-                })
+                self.fetch(
+                    candidates,
+                    &directory,
+                    cancelled,
+                    |store, provider, profile, id, cancelled| {
+                        let Some(account) = self.explicit_account.as_ref() else {
+                            return original(store, provider, profile, id, cancelled);
+                        };
+                        original_for_binding(store, account, provider, profile, id, cancelled)
+                    },
+                )
             },
             |provider, file| {
                 let Some(mut selection) = file.selection(

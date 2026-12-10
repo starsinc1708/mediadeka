@@ -51,7 +51,10 @@ pub(super) fn section_tab(
     order: isize,
     glass: glass_control::Material,
 ) -> Stateful<Div> {
-    use super::{design_system::controls::{ControlDensity, ControlVariant}, fluid_glass::tokens};
+    use super::{
+        design_system::controls::{ControlDensity, ControlVariant},
+        fluid_glass::tokens,
+    };
     let tab = button(id, label, order)
         .role(Role::Tab)
         .aria_selected(selected)

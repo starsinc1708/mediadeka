@@ -1,13 +1,13 @@
 pub(super) mod artist_sections;
 mod collapse;
 mod hero;
-mod identity_facts;
 pub(in crate::ui) mod hero_motion;
+mod identity_facts;
 mod local_track;
 mod presentation;
-mod release_facts;
 #[cfg(all(test, windows, feature = "capture"))]
 mod related_acceptance;
+mod release_facts;
 pub(in crate::ui) mod sticky_hero;
 pub(super) mod track_release;
 
@@ -605,9 +605,11 @@ impl MainView {
                             controls,
                             Some(crate::providers::ProviderId::YandexMusic),
                         )
-                        .on_activate(cx.listener(move |view, _, window, cx| {
-                            view.open_and_start_station(station.clone(), window, cx);
-                        })),
+                        .on_activate(cx.listener(
+                            move |view, _, window, cx| {
+                                view.open_and_start_station(station.clone(), window, cx);
+                            },
+                        )),
                     ),
                 );
             }
@@ -662,7 +664,8 @@ impl MainView {
                 && self
                     .object_radio_entry(0)
                     .is_some_and(|entry| entry.is_playable() && self.can_start_track_radio(&entry));
-            let release_facts = (kind == ObjectKind::Album).then(|| ReleaseFacts::from_detail(detail));
+            let release_facts =
+                (kind == ObjectKind::Album).then(|| ReleaseFacts::from_detail(detail));
             let mut subtitle = page
                 .map(|page| {
                     let mut values = Vec::new();
@@ -909,21 +912,26 @@ impl MainView {
                         .when(page.is_some(), |title| {
                             title.child(div().w(px(24.)).flex_none().children(
                                 if uses_shared_presentation(kind) {
-                                    let state = detail.content_presentation(self.music_request_pending());
+                                    let state =
+                                        detail.content_presentation(self.music_request_pending());
                                     (state == ContentPresentation::Refreshing)
-                                        .then(|| state.render_status(
-                                            "music-object-loading",
-                                            crate::tr!("catalog.refreshing"),
-                                            None,
-                                            cx,
-                                        ))
+                                        .then(|| {
+                                            state.render_status(
+                                                "music-object-loading",
+                                                crate::tr!("catalog.refreshing"),
+                                                None,
+                                                cx,
+                                            )
+                                        })
                                         .flatten()
                                 } else {
-                                    self.music_request_pending().then(|| refresh_indicator(
-                                        "music-object-loading",
-                                        crate::tr!("catalog.refreshing"),
-                                        cx,
-                                    ))
+                                    self.music_request_pending().then(|| {
+                                        refresh_indicator(
+                                            "music-object-loading",
+                                            crate::tr!("catalog.refreshing"),
+                                            cx,
+                                        )
+                                    })
                                 },
                             ))
                         })
@@ -1190,8 +1198,16 @@ impl MainView {
         let mut status = if uses_shared_presentation(kind) {
             self.artist_release_status(detail, cx)
         } else {
-            let loading = (self.music_request_pending() && page.is_none() && detail.error.is_none())
-                .then(|| loading_state("music-object-loading", crate::tr!("catalog.loading-page"), cx));
+            let loading = (self.music_request_pending()
+                && page.is_none()
+                && detail.error.is_none())
+            .then(|| {
+                loading_state(
+                    "music-object-loading",
+                    crate::tr!("catalog.loading-page"),
+                    cx,
+                )
+            });
             let error = detail
                 .error
                 .as_ref()
@@ -1282,50 +1298,52 @@ impl MainView {
                         .iter()
                         .any(|source| source.page.artist_details.is_some())
                 });
-                return content.child(artist_sections::ArtistSections {
-                    tracks: artist_sections::SectionContent::resolve(
-                        tracks.map(IntoElement::into_any_element),
-                        true,
-                        pending,
-                        failed,
-                    ),
-                    related: artist_sections::SectionContent::resolve(
-                        related.map(IntoElement::into_any_element),
-                        related_supported,
-                        pending,
-                        failed,
-                    ),
-                    releases: artist_sections::SectionContent::resolve(
-                        self.artist_releases(detail, compact, content_width, clearance, cx)
-                            .or_else(|| self.object_releases(detail, data, compact, cx))
-                            .map(IntoElement::into_any_element),
-                        true,
-                        pending,
-                        failed,
-                    ),
-                    biography: artist_sections::SectionContent::resolve(
-                        artist.map_or_else(
-                            || {
-                                self.artist_biography(&data.page, cx)
-                                    .map(IntoElement::into_any_element)
-                            },
-                            |profile| {
-                                self.artist_information(profile)
-                                    .map(IntoElement::into_any_element)
-                            },
+                return content
+                    .child(artist_sections::ArtistSections {
+                        tracks: artist_sections::SectionContent::resolve(
+                            tracks.map(IntoElement::into_any_element),
+                            true,
+                            pending,
+                            failed,
                         ),
-                        biography_supported,
-                        pending,
-                        failed,
-                    ),
-                    notice: status.take(),
-                    compact,
-                    section_gap: px(if feature { 28. } else { 13. }),
-                    scroll: self.scroll.clone(),
-                    on_scroll: Rc::new(self.workspace_scroll_input(cx)),
-                    clearance,
-                    material: controls,
-                }).children(identity_facts::section(data, &detail.links, ink));
+                        related: artist_sections::SectionContent::resolve(
+                            related.map(IntoElement::into_any_element),
+                            related_supported,
+                            pending,
+                            failed,
+                        ),
+                        releases: artist_sections::SectionContent::resolve(
+                            self.artist_releases(detail, compact, content_width, clearance, cx)
+                                .or_else(|| self.object_releases(detail, data, compact, cx))
+                                .map(IntoElement::into_any_element),
+                            true,
+                            pending,
+                            failed,
+                        ),
+                        biography: artist_sections::SectionContent::resolve(
+                            artist.map_or_else(
+                                || {
+                                    self.artist_biography(&data.page, cx)
+                                        .map(IntoElement::into_any_element)
+                                },
+                                |profile| {
+                                    self.artist_information(profile)
+                                        .map(IntoElement::into_any_element)
+                                },
+                            ),
+                            biography_supported,
+                            pending,
+                            failed,
+                        ),
+                        notice: status.take(),
+                        compact,
+                        section_gap: px(if feature { 28. } else { 13. }),
+                        scroll: self.scroll.clone(),
+                        on_scroll: Rc::new(self.workspace_scroll_input(cx)),
+                        clearance,
+                        material: controls,
+                    })
+                    .children(identity_facts::section(data, &detail.links, ink));
             }
             let empty_release = kind == ObjectKind::Album
                 && data.page.tracks.is_empty()
@@ -1377,7 +1395,12 @@ impl MainView {
                     .flatten(),
             )
             .children(recording.and_then(|page| self.track_credits_block(page.tracks.first()?, cx)))
-            .children(detail.data.as_ref().and_then(|data| identity_facts::section(data, &detail.links, ink)))
+            .children(
+                detail
+                    .data
+                    .as_ref()
+                    .and_then(|data| identity_facts::section(data, &detail.links, ink)),
+            )
     }
 
     pub(super) fn play_object(

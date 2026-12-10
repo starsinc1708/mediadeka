@@ -376,12 +376,14 @@ impl MainView {
                     .child(provider.display_name()),
             )
             .when(m.spaciousness > 0.62, |row| {
-                row.child(div()
-                    .max_w(px(130.))
-                    .truncate()
-                    .text_size(px(tokens::text::CAPTION))
-                    .text_color(palette.dimmed())
-                    .child(hint))
+                row.child(
+                    div()
+                        .max_w(px(130.))
+                        .truncate()
+                        .text_size(px(tokens::text::CAPTION))
+                        .text_color(palette.dimmed())
+                        .child(hint),
+                )
             })
             .child(
                 div().relative().flex_none().child(
@@ -501,11 +503,13 @@ fn brand(m: Metrics, intro: Option<f32>, cx: &Context<MainView>) -> Div {
                 ),
         )
         .when(intro.is_none(), |brand| {
-            brand.child(div()
-                .text_size(m.span(11., 14.))
-                .line_height(m.span(15., 20.))
-                .text_color(palette.dimmed())
-                .child(crate::tr!("account.welcome-caption")))
+            brand.child(
+                div()
+                    .text_size(m.span(11., 14.))
+                    .line_height(m.span(15., 20.))
+                    .text_color(palette.dimmed())
+                    .child(crate::tr!("account.welcome-caption")),
+            )
         })
         .when_some(
             intro.filter(|visibility| *visibility > 0.08),

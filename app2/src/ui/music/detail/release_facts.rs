@@ -18,7 +18,9 @@ impl ReleaseFacts {
         let provider = data.map_or(detail.target.object.provider, |data| {
             data.page.reference.provider
         });
-        let year = page.and_then(|page| page.year).or_else(|| detail.release_year());
+        let year = page
+            .and_then(|page| page.year)
+            .or_else(|| detail.release_year());
         let count = page.and_then(|page| {
             page.release_details
                 .as_ref()
@@ -36,11 +38,21 @@ impl ReleaseFacts {
                     }
                     page.tracks
                         .iter()
-                        .map(|track| track.duration.filter(|duration| *duration > 0).map(u64::from))
+                        .map(|track| {
+                            track
+                                .duration
+                                .filter(|duration| *duration > 0)
+                                .map(u64::from)
+                        })
                         .sum()
                 })
         });
-        Self { provider, year, count, seconds }
+        Self {
+            provider,
+            year,
+            count,
+            seconds,
+        }
     }
 
     pub(super) fn source(&self) -> Stateful<Div> {
@@ -48,7 +60,10 @@ impl ReleaseFacts {
     }
 
     pub(super) fn metadata(&self, ink: detail_style::Ink, compact: bool) -> Option<Div> {
-        let caption = self.year.map(|year| year.to_string()).into_iter()
+        let caption = self
+            .year
+            .map(|year| year.to_string())
+            .into_iter()
             .chain(self.count.map(crate::ui::labels::track_count))
             .chain(self.seconds.map(detail_style::catalog_duration_label))
             .collect::<Vec<_>>()
@@ -57,7 +72,10 @@ impl ReleaseFacts {
             return None;
         }
         Some(div().min_w_0().child(detail_style::catalog_fact(
-            "music-release-facts", caption, ink, compact,
+            "music-release-facts",
+            caption,
+            ink,
+            compact,
         )))
     }
 }

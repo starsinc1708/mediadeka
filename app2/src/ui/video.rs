@@ -299,7 +299,9 @@ impl VideoWindow {
         let backend = match source {
             VideoSource::File(path) => Session::open(path, settings, publish),
             VideoSource::TorrServer(stream) => Session::open_torrserver(stream, settings, publish),
-            source @ VideoSource::Jellyfin { .. } => Session::open_source(source, settings, publish),
+            source @ VideoSource::Jellyfin { .. } => {
+                Session::open_source(source, settings, publish)
+            }
         };
         let mut status = Snapshot::default();
         let playback = match backend {
@@ -700,7 +702,10 @@ impl Render for VideoWindow {
                 } else {
                     row.child(control_availability(
                         track_button(id, label, false, order).opacity(0.5),
-                        ControlState { disabled: true, ..ControlState::default() },
+                        ControlState {
+                            disabled: true,
+                            ..ControlState::default()
+                        },
                     ))
                 };
             }
@@ -807,12 +812,11 @@ impl Render for VideoWindow {
                     .gap(px(space::SM))
                     .p(px(space::SM))
                     .child(
-                        video_button("video-play", play, 0, ready)
-                            .when(ready, |control| {
-                                control.on_activate(cx.listener(|view, _, _, cx| {
-                                    view.send(Command::TogglePause, cx);
-                                }))
-                            }),
+                        video_button("video-play", play, 0, ready).when(ready, |control| {
+                            control.on_activate(cx.listener(|view, _, _, cx| {
+                                view.send(Command::TogglePause, cx);
+                            }))
+                        }),
                     )
                     .child(
                         div()
@@ -982,10 +986,18 @@ fn video_button(
         .px(px(space::SM))
         .rounded(px(radius::CONTROL))
         .text_size(px(text::BODY))
-        .when(enabled, |button| button.hover(|style| style.bg(rgb(tokens::HOVER))))
+        .when(enabled, |button| {
+            button.hover(|style| style.bg(rgb(tokens::HOVER)))
+        })
         .when(!enabled, |button| button.opacity(0.5))
         .child(label);
-    control_availability(control, ControlState { disabled: !enabled, ..ControlState::default() })
+    control_availability(
+        control,
+        ControlState {
+            disabled: !enabled,
+            ..ControlState::default()
+        },
+    )
 }
 
 #[cfg(test)]

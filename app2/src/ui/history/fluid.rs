@@ -106,8 +106,16 @@ impl MainView {
                 )
             })
             .child(div().flex_1())
-            .child(self.history_space_filter(tr!("history.journal"), tr!("library.on-computer"), cx));
-        let refresh_notice = match (history.rows.is_empty(), history.error.is_some(), history.loading) {
+            .child(self.history_space_filter(
+                tr!("history.journal"),
+                tr!("library.on-computer"),
+                cx,
+            ));
+        let refresh_notice = match (
+            history.rows.is_empty(),
+            history.error.is_some(),
+            history.loading,
+        ) {
             (false, true, _) => Some(
                 content_state::inline_notice(
                     "history-refresh-error",
@@ -220,7 +228,12 @@ impl MainView {
 }
 
 impl MainView {
-    pub(super) fn history_space_filter(&self, label: &str, local_label: &str, cx: &Context<Self>) -> AnyElement {
+    pub(super) fn history_space_filter(
+        &self,
+        label: &str,
+        local_label: &str,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let selected = self.history.space().cloned();
         let accounts = self
             .state

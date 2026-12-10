@@ -10,11 +10,7 @@ use crate::{
         components::{Activate, entity_link, music::time_label},
         design_system::icons::{GlyphState, hero_play},
         fluid_glass::artwork::Seed,
-        music::{
-            PlaybackAction, TRACK_LYRICS_ORDER,
-            detail_style::Ink,
-            heading,
-        },
+        music::{PlaybackAction, TRACK_LYRICS_ORDER, detail_style::Ink, heading},
         playlist::navigation,
         workspace::LocalTrackTarget,
     },

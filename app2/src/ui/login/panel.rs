@@ -152,13 +152,17 @@ impl MainView {
             ),
             _ if !modal && matches!(entry.phase, Phase::Working(_)) => Some(
                 actions_row().child(
-                    ControlVariant::TextAction.text_button(
-                        Button::new("login-cancel-pending", crate::tr!("account.cancel-sign-in"))
+                    ControlVariant::TextAction
+                        .text_button(
+                            Button::new(
+                                "login-cancel-pending",
+                                crate::tr!("account.cancel-sign-in"),
+                            )
                             .variant(Variant::Light)
                             .tab_order(68),
-                        glass,
-                    )
-                    .on_click(cx.listener(|view, _, window, cx| view.escape(window, cx))),
+                            glass,
+                        )
+                        .on_click(cx.listener(|view, _, window, cx| view.escape(window, cx))),
                 ),
             ),
             _ => None,
@@ -248,15 +252,11 @@ impl MainView {
                         header.justify_between().child(
                             glass
                                 .paint(
-                                    button(
-                                        "settings-close-login",
-                                        close_label,
-                                        18,
-                                    )
-                                    .size(px(32.))
-                                    .flex_none()
-                                    .justify_center()
-                                    .rounded(px(6.)),
+                                    button("settings-close-login", close_label, 18)
+                                        .size(px(32.))
+                                        .flex_none()
+                                        .justify_center()
+                                        .rounded(px(6.)),
                                     Tone::Quiet,
                                 )
                                 .child(
@@ -272,11 +272,13 @@ impl MainView {
             )
             .when(entry.save_in_progress, |panel| {
                 let message_text = crate::tr!("account.connection-saving");
-                panel.child(message(message_text, cx)
-                    .id("login-connection-saving")
-                    .accessibility_id("login-connection-saving")
-                    .role(Role::Status)
-                    .aria_label(message_text))
+                panel.child(
+                    message(message_text, cx)
+                        .id("login-connection-saving")
+                        .accessibility_id("login-connection-saving")
+                        .role(Role::Status)
+                        .aria_label(message_text),
+                )
             })
             .child(
                 div()
@@ -323,7 +325,8 @@ impl MainView {
                             crate::tr!("account.no-youtube-profiles")
                         } else {
                             crate::tr!("account.select-youtube-profile")
-                        }.into(),
+                        }
+                        .into(),
                         cx,
                     ))
                     .children(
@@ -348,15 +351,23 @@ impl MainView {
                                     }))
                             }),
                     )
-                    .child(actions_row().child(
-                        ControlVariant::TextAction.text_button(
-                            Button::new("youtube-profile-cancel", crate::tr!("action.cancel"))
-                                .variant(Variant::Light)
-                                .tab_order(24 + choices.profiles().len() as isize),
-                            glass,
-                        )
-                        .on_click(cx.listener(|view, _, window, cx| view.escape(window, cx))),
-                    )),
+                    .child(
+                        actions_row().child(
+                            ControlVariant::TextAction
+                                .text_button(
+                                    Button::new(
+                                        "youtube-profile-cancel",
+                                        crate::tr!("action.cancel"),
+                                    )
+                                    .variant(Variant::Light)
+                                    .tab_order(24 + choices.profiles().len() as isize),
+                                    glass,
+                                )
+                                .on_click(
+                                    cx.listener(|view, _, window, cx| view.escape(window, cx)),
+                                ),
+                        ),
+                    ),
             ),
             Phase::Finished => {
                 let (id, detail, warning, action) = match self.state.screen() {
@@ -375,15 +386,19 @@ impl MainView {
                             true,
                             entry.form.is_none() || edit_input,
                         )
-                    },
+                    }
                     _ => return None,
                 };
                 Some(
                     banner(warning, glass, cx)
-                        .child(message(detail.clone(), cx)
-                            .id(id).accessibility_id(id)
-                            .role(if warning { Role::Alert } else { Role::Status })
-                            .aria_label(detail.clone()).aria_value(detail))
+                        .child(
+                            message(detail.clone(), cx)
+                                .id(id)
+                                .accessibility_id(id)
+                                .role(if warning { Role::Alert } else { Role::Status })
+                                .aria_label(detail.clone())
+                                .aria_value(detail),
+                        )
                         .when(action, |banner| {
                             let label = if entry.form.is_none() {
                                 crate::tr!("action.retry")

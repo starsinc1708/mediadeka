@@ -23,7 +23,9 @@ use std::{
 use gpui::{Context, FocusHandle, Task, Window};
 
 use crate::{
-    music::likes::{self, Destination, LikeIdentity, Match, RemoteIntent, StageError, State, Subject},
+    music::likes::{
+        self, Destination, LikeIdentity, Match, RemoteIntent, StageError, State, Subject,
+    },
     providers::ProviderId,
     storage::Store,
 };
@@ -500,12 +502,16 @@ impl MainView {
             }
         };
         if let Some(dialog) = current {
-            self.likes.failed_writes.retain(|(identity, provider), failure| {
-                *identity != subject.identity
-                    || rows.iter().any(|row| {
-                        row.provider == *provider && row.can_retry() && failure.row.same_binding(row)
-                    })
-            });
+            self.likes
+                .failed_writes
+                .retain(|(identity, provider), failure| {
+                    *identity != subject.identity
+                        || rows.iter().any(|row| {
+                            row.provider == *provider
+                                && row.can_retry()
+                                && failure.row.same_binding(row)
+                        })
+                });
             dialog.choices = Some(rows.clone());
             self.cache_like_status(cx);
         }
@@ -641,7 +647,9 @@ impl MainView {
                     && dialog.subject.identity == subject.identity
             })
             .map_or_else(Vec::new, |dialog| {
-                dialog.recordings.iter()
+                dialog
+                    .recordings
+                    .iter()
                     .filter(|recording| recording.identity != subject.identity)
                     .map(|recording| recording.identity.clone())
                     .collect()
@@ -674,7 +682,11 @@ impl MainView {
                                 let store = Store::open_default()
                                     .map_err(|error| StageError::Retryable(error.to_string()))?;
                                 likes::stage_remote_intent(
-                                    &store, &row, &recording, liked, &stage_flag,
+                                    &store,
+                                    &row,
+                                    &recording,
+                                    liked,
+                                    &stage_flag,
                                 )
                             })
                             .await
@@ -806,18 +818,14 @@ impl MainView {
                     cx.notify();
                     return;
                 }
-                let updated = view
-                    .likes
-                    .dialog
-                    .as_mut()
-                    .filter(|dialog| {
-                        dialog.subject.identity == tracked.0
-                            && dialog.choices.as_ref().is_none_or(|rows| {
-                                rows.iter().any(|row| {
-                                    row.same_binding(&started_row) || row.same_binding(&finished_row)
-                                })
+                let updated = view.likes.dialog.as_mut().filter(|dialog| {
+                    dialog.subject.identity == tracked.0
+                        && dialog.choices.as_ref().is_none_or(|rows| {
+                            rows.iter().any(|row| {
+                                row.same_binding(&started_row) || row.same_binding(&finished_row)
                             })
-                    });
+                        })
+                });
                 if let Err(error) = result {
                     if allow_retry {
                         if view.likes.failed_writes.len() >= 128 {

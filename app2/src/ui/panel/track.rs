@@ -6,8 +6,8 @@ mod controls;
 use std::time::Instant;
 
 use gpui::{
-    AnyElement, Context, Div, FontWeight, IntoElement, Role, SpanId, Stateful, Window, div,
-    point, prelude::*, px,
+    AnyElement, Context, Div, FontWeight, IntoElement, Role, SpanId, Stateful, Window, div, point,
+    prelude::*, px,
 };
 use guise::{Icon, IconName};
 
@@ -70,8 +70,12 @@ struct Subject<'a> {
 impl<'a> Subject<'a> {
     fn from_entry(entry: &'a QueueEntry, playing: bool) -> Self {
         Self {
-            key: &entry.playlist, revision: entry.playlist_revision, index: entry.index,
-            track: &entry.track, playing, list_selection: false,
+            key: &entry.playlist,
+            revision: entry.playlist_revision,
+            index: entry.index,
+            track: &entry.track,
+            playing,
+            list_selection: false,
         }
     }
 }
@@ -128,13 +132,23 @@ impl MainView {
     fn inspector_subject<'a>(&'a self, cx: &'a Context<Self>) -> Option<Subject<'a>> {
         if !self.panel.follow_playing_track {
             if let Some((key, revision, index, track)) = self.selected_playlist_track() {
-                return Some(Subject { key, revision, index, track, playing: false, list_selection: true });
+                return Some(Subject {
+                    key,
+                    revision,
+                    index,
+                    track,
+                    playing: false,
+                    list_selection: true,
+                });
             }
             if let Some(entry) = self.panel.inspected_track.as_ref() {
                 return Some(Subject::from_entry(entry, false));
             }
         }
-        self.player.read(cx).current_entry().map(|entry| Subject::from_entry(entry, true))
+        self.player
+            .read(cx)
+            .current_entry()
+            .map(|entry| Subject::from_entry(entry, true))
     }
 
     pub(super) fn prepare_inspector_scroll(&mut self, cx: &Context<Self>) {
@@ -148,7 +162,8 @@ impl MainView {
             _ => false,
         };
         if !same {
-            self.panel.track_scroll_subject = subject.map(|subject| (subject.key.clone(), subject.track.id.clone()));
+            self.panel.track_scroll_subject =
+                subject.map(|subject| (subject.key.clone(), subject.track.id.clone()));
             self.panel.track_scroll.set_offset(point(px(0.), px(0.)));
         }
     }
@@ -158,7 +173,15 @@ impl MainView {
         let playlist_view = self.music_page() == Page::Playlist;
         let controls = self.glass_controls(cx);
         let ink = Ink::new(true, self.fluid_high_contrast(cx));
-        let Some(Subject { key, revision, index, track, playing, list_selection }) = self.inspector_subject(cx) else {
+        let Some(Subject {
+            key,
+            revision,
+            index,
+            track,
+            playing,
+            list_selection,
+        }) = self.inspector_subject(cx)
+        else {
             return empty_state(
                 "right-panel-track-empty",
                 crate::tr!("track.not-selected"),
@@ -293,63 +316,87 @@ impl MainView {
         let local = matches!(&track.media, Some(Media::File(_)));
         let album = navigation::album(key, track);
         let duration = track.duration.filter(|duration| *duration > 0);
-        let added = track.added.as_deref().filter(|value| !value.trim().is_empty());
-        let details = (album.is_some() || duration.is_some() || added.is_some()
-            || provider.is_some() || local).then(|| {
-            div()
-                .border_t_1()
-                .opacity(opacity)
-                .border_color(ink.rule)
-                .pt(px(space::SM))
-                .flex()
-                .flex_col()
-                .min_w_0()
-                .gap(px(space::XS))
-                .children(album.map(|(name, target)| {
-                    property(
-                        crate::tr!("track.album"),
-                        entity_link::text(
-                            div().truncate(),
-                            "playlist-inspector-album-link",
-                            name,
-                            Some(target),
-                            596,
-                            cx,
-                        ),
-                        ink,
-                    )
-                }))
-                .children(duration.map(|duration| {
-                    property(crate::tr!("track.duration"), time_label(f64::from(duration)), ink)
-                }))
-                .children(added.map(|value| property(crate::tr!("track.added"), readable_date(value), ink)))
-                .children(provider.map(|provider| {
-                    property(
-                        crate::tr!("track.service"),
-                        div().flex().min_w_0().items_center().gap(px(space::XS))
-                            .child(provider_mark(provider, 16.))
-                            .child(div().truncate().child(provider.display_name())),
-                        ink,
-                    )
-                }))
-                .when(local, |details| details.child(property(
-                    crate::tr!("track.source"), crate::tr!("library.on-computer"), ink,
-                )))
-        });
+        let added = track
+            .added
+            .as_deref()
+            .filter(|value| !value.trim().is_empty());
+        let details = (album.is_some()
+            || duration.is_some()
+            || added.is_some()
+            || provider.is_some()
+            || local)
+            .then(|| {
+                div()
+                    .border_t_1()
+                    .opacity(opacity)
+                    .border_color(ink.rule)
+                    .pt(px(space::SM))
+                    .flex()
+                    .flex_col()
+                    .min_w_0()
+                    .gap(px(space::XS))
+                    .children(album.map(|(name, target)| {
+                        property(
+                            crate::tr!("track.album"),
+                            entity_link::text(
+                                div().truncate(),
+                                "playlist-inspector-album-link",
+                                name,
+                                Some(target),
+                                596,
+                                cx,
+                            ),
+                            ink,
+                        )
+                    }))
+                    .children(duration.map(|duration| {
+                        property(
+                            crate::tr!("track.duration"),
+                            time_label(f64::from(duration)),
+                            ink,
+                        )
+                    }))
+                    .children(added.map(|value| {
+                        property(crate::tr!("track.added"), readable_date(value), ink)
+                    }))
+                    .children(provider.map(|provider| {
+                        property(
+                            crate::tr!("track.service"),
+                            div()
+                                .flex()
+                                .min_w_0()
+                                .items_center()
+                                .gap(px(space::XS))
+                                .child(provider_mark(provider, 16.))
+                                .child(div().truncate().child(provider.display_name())),
+                            ink,
+                        )
+                    }))
+                    .when(local, |details| {
+                        details.child(property(
+                            crate::tr!("track.source"),
+                            crate::tr!("library.on-computer"),
+                            ink,
+                        ))
+                    })
+            });
         let audio = if sounding {
             let (source, report) = player.sound_report();
             source.map(|source| current_sound(source, report, ink))
         } else {
             None
         };
-        let split_details = short && !super::inline(window) && window.viewport_size().width >= px(760.);
+        let split_details =
+            short && !super::inline(window) && window.viewport_size().width >= px(760.);
         let metadata = (details.is_some() || audio.is_some()).then(|| {
             div()
                 .flex()
                 .min_w_0()
                 .gap(px(space::MD))
                 .when(!split_details, |metadata| metadata.flex_col())
-                .children(details.map(|details| details.when(split_details, |column| column.flex_1())))
+                .children(
+                    details.map(|details| details.when(split_details, |column| column.flex_1())),
+                )
                 .children(audio.map(|audio| audio.when(split_details, |column| column.flex_1())))
         });
         let mut panel = div()
@@ -477,13 +524,20 @@ fn current_sound(source: SoundSource, details: &SoundDetails, ink: Ink) -> State
     let output = details.output_signal.as_ref().filter(|signal| {
         signal.sample_rate_hz > 0 && signal.channels > 0 && !signal.sample_format.trim().is_empty()
     });
-    let measured = codec.is_some() || bitrate.is_some() || sample_rate.is_some()
-        || decoded.is_some() || output.is_some();
+    let measured = codec.is_some()
+        || bitrate.is_some()
+        || sample_rate.is_some()
+        || decoded.is_some()
+        || output.is_some();
     div()
         .id("track-panel-sound-details")
         .accessibility_id("track-panel-sound-details")
         .role(Role::Group)
-        .aria_label(if measured { crate::tr!("player.sound-quality") } else { source_label })
+        .aria_label(if measured {
+            crate::tr!("player.sound-quality")
+        } else {
+            source_label
+        })
         .min_w_0()
         .border_t_1()
         .border_color(ink.rule)
@@ -498,15 +552,24 @@ fn current_sound(source: SoundSource, details: &SoundDetails, ink: Ink) -> State
                 .min_w_0()
                 .items_center()
                 .gap(px(space::XS))
-                .children(source.provider().map(|provider| provider_mark(provider, 16.)))
+                .children(
+                    source
+                        .provider()
+                        .map(|provider| provider_mark(provider, 16.)),
+                )
                 .child(div().truncate().child(source_label)),
             ink,
         ))
         .children(codec.map(|codec| property(crate::tr!("track.codec"), codec, ink)))
         .children(bitrate.map(|bitrate| property(crate::tr!("track.bitrate"), bitrate, ink)))
         .children(sample_rate.map(|rate| property(crate::tr!("track.sample-rate"), rate, ink)))
-        .children(decoded.map(|signal| property(crate::tr!("player.decoded-signal"), signal.label(), ink)))
-        .children(output.map(|signal| property(crate::tr!("player.output-signal"), signal.label(), ink)))
+        .children(
+            decoded
+                .map(|signal| property(crate::tr!("player.decoded-signal"), signal.label(), ink)),
+        )
+        .children(
+            output.map(|signal| property(crate::tr!("player.output-signal"), signal.label(), ink)),
+        )
 }
 
 fn jump(

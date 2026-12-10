@@ -131,7 +131,12 @@ impl Material {
     }
 
     pub(in crate::ui) fn focus(self) -> Hsla {
-        rgb(if self.high_contrast { glass::contrast::PRIMARY } else { glass::control::FOCUS }).into()
+        rgb(if self.high_contrast {
+            glass::contrast::PRIMARY
+        } else {
+            glass::control::FOCUS
+        })
+        .into()
     }
 
     pub(in crate::ui) fn active_ink(self) -> Hsla {

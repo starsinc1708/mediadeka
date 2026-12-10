@@ -12,7 +12,9 @@ use crate::ui::{
     MainView,
     assets::provider_mark,
     components::{
-        Activate, content_state::{NoticeTone, inline_notice}, music::fluid_cover,
+        Activate,
+        content_state::{NoticeTone, inline_notice},
+        music::fluid_cover,
     },
     design_system::{
         controls::ControlVariant,
@@ -60,9 +62,10 @@ impl MainView {
         let title = station_title(target);
         let player = self.player.read(cx);
         let entry = player.current();
-        let active = self.station.active.as_ref().filter(|active| {
-            active.key == key && entry.is_some_and(|entry| active.owns(entry))
-        });
+        let active =
+            self.station.active.as_ref().filter(|active| {
+                active.key == key && entry.is_some_and(|entry| active.owns(entry))
+            });
         let loading = self
             .station
             .starting
@@ -80,10 +83,11 @@ impl MainView {
         let provider = target.object.provider;
         let controls = self.glass_controls(cx);
         let supported = provider.capabilities().station;
-        let needs_sign_in = supported && (failure.is_some_and(|failure| failure.needs_sign_in)
-            || self.station_needs_account(&key));
-        let dislike_available = supported && !needs_sign_in && !loading
-            && self.station_dislike_available(&key, cx);
+        let needs_sign_in = supported
+            && (failure.is_some_and(|failure| failure.needs_sign_in)
+                || self.station_needs_account(&key));
+        let dislike_available =
+            supported && !needs_sign_in && !loading && self.station_dislike_available(&key, cx);
         let show_refill = active.is_some() && self.station.refill.is_some();
         let back_to_home = !self.workspace.routes.can_step(false);
         let button_label = if playing {
@@ -124,12 +128,22 @@ impl MainView {
             .flex_col()
             .gap(px(space::MD))
             .when(back_to_home, |page| {
-                page.child(icons::text_action(
-                    "station-back-home", crate::tr!("station.back-home"), None, false,
-                    text::BODY, 30, true, cx,
-                ).self_start().on_activate(cx.listener(|view, _, window, cx| {
-                    view.show_music_page(Page::Home, window, cx);
-                })))
+                page.child(
+                    icons::text_action(
+                        "station-back-home",
+                        crate::tr!("station.back-home"),
+                        None,
+                        false,
+                        text::BODY,
+                        30,
+                        true,
+                        cx,
+                    )
+                    .self_start()
+                    .on_activate(cx.listener(|view, _, window, cx| {
+                        view.show_music_page(Page::Home, window, cx);
+                    })),
+                )
             })
             .child(
                 div()
@@ -158,7 +172,8 @@ impl MainView {
                                     .text_color(secondary())
                                     .child(provider_mark(target.object.provider, 18.))
                                     .child(div().min_w_0().truncate().child(format!(
-                                        "{} · {provider_line}", provider.display_name()
+                                        "{} · {provider_line}",
+                                        provider.display_name()
                                     ))),
                             )
                             .child(
@@ -175,32 +190,36 @@ impl MainView {
                     .flex_wrap()
                     .items_center()
                     .gap(px(space::SM))
-                    .children((supported && (!needs_sign_in || loading || playing || paused)).then(|| {
-                        let activate = cx.listener(move |view, _: &(), _, cx| {
-                            if playing || paused {
-                                view.player.update(cx, |bar, cx| {
-                                    bar.command(cx, |playback| playback.toggle_pause())
+                    .children(
+                        (supported && (!needs_sign_in || loading || playing || paused)).then(
+                            || {
+                                let activate = cx.listener(move |view, _: &(), _, cx| {
+                                    if playing || paused {
+                                        view.player.update(cx, |bar, cx| {
+                                            bar.command(cx, |playback| playback.toggle_pause())
+                                        });
+                                    } else {
+                                        view.start_station(play_target.clone(), cx);
+                                    }
                                 });
-                            } else {
-                                view.start_station(play_target.clone(), cx);
-                            }
-                        });
-                        icons::hero_play(
-                            "station-play",
-                            button_label,
-                            playing,
-                            size::LG,
-                            32,
-                            if loading {
-                                GlyphState::Loading
-                            } else {
-                                GlyphState::Rest
+                                icons::hero_play(
+                                    "station-play",
+                                    button_label,
+                                    playing,
+                                    size::LG,
+                                    32,
+                                    if loading {
+                                        GlyphState::Loading
+                                    } else {
+                                        GlyphState::Rest
+                                    },
+                                    cx,
+                                )
+                                .when(!loading, |button| button.on_activate(activate))
+                                .into_any_element()
                             },
-                            cx,
-                        )
-                        .when(!loading, |button| button.on_activate(activate))
-                        .into_any_element()
-                    }))
+                        ),
+                    )
                     .children((needs_sign_in && !loading).then(|| {
                         let button = self
                             .provider_recovery_action("station-connect", provider, 35, cx)
@@ -231,12 +250,23 @@ impl MainView {
                         .into_any_element()
                     }))
                     .when(dislike_available, |toolbar| {
-                        toolbar.child(icons::text_action(
-                            "station-dislike", crate::tr!("station.less-like-this"), None, false,
-                            text::BODY, 34, true, cx,
-                        ).on_activate(cx.listener(move |view, _, _, cx| {
-                            view.dislike_station_track(&key, cx);
-                        })))
+                        toolbar.child(
+                            icons::text_action(
+                                "station-dislike",
+                                crate::tr!("station.less-like-this"),
+                                None,
+                                false,
+                                text::BODY,
+                                34,
+                                true,
+                                cx,
+                            )
+                            .on_activate(cx.listener(
+                                move |view, _, _, cx| {
+                                    view.dislike_station_track(&key, cx);
+                                },
+                            )),
+                        )
                     }),
             )
             .children(current.map(|entry| {
@@ -246,21 +276,58 @@ impl MainView {
                     .id("station-current-track")
                     .role(Role::Group)
                     .aria_label(crate::tr!("station.current-track"))
-                    .flex().min_w_0().items_center().gap(px(space::SM))
-                    .child(fluid_cover(artwork, Seed::track(&entry.track), 40., radius::THUMB))
-                    .child(div().flex().flex_1().min_w_0().flex_col().gap(px(space::XS))
-                        .child(div().text_size(px(text::CAPTION)).text_color(secondary())
-                            .child(crate::tr!("station.current-track")))
-                        .child(div().min_w_0().truncate().text_size(px(text::TRACK_TITLE))
-                            .child(entry.track.localized_title().to_owned()))
-                        .when(!detail.trim().is_empty(), |line| {
-                            line.child(div().min_w_0().truncate().text_size(px(text::CAPTION))
-                                .text_color(secondary()).child(detail.to_owned()))
-                        }))
+                    .flex()
+                    .min_w_0()
+                    .items_center()
+                    .gap(px(space::SM))
+                    .child(fluid_cover(
+                        artwork,
+                        Seed::track(&entry.track),
+                        40.,
+                        radius::THUMB,
+                    ))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_1()
+                            .min_w_0()
+                            .flex_col()
+                            .gap(px(space::XS))
+                            .child(
+                                div()
+                                    .text_size(px(text::CAPTION))
+                                    .text_color(secondary())
+                                    .child(crate::tr!("station.current-track")),
+                            )
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(px(text::TRACK_TITLE))
+                                    .child(entry.track.localized_title().to_owned()),
+                            )
+                            .when(!detail.trim().is_empty(), |line| {
+                                line.child(
+                                    div()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_size(px(text::CAPTION))
+                                        .text_color(secondary())
+                                        .child(detail.to_owned()),
+                                )
+                            }),
+                    )
             }))
-            .children(issue.map(|(message, tone)| inline_notice("station-status", message.to_owned(), tone, cx)))
+            .children(issue.map(|(message, tone)| {
+                inline_notice("station-status", message.to_owned(), tone, cx)
+            }))
             .when(show_refill && issue.is_none(), |page| {
-                page.child(inline_notice("station-refilling", crate::tr!("station.refilling"), NoticeTone::Neutral, cx))
+                page.child(inline_notice(
+                    "station-refilling",
+                    crate::tr!("station.refilling"),
+                    NoticeTone::Neutral,
+                    cx,
+                ))
             })
             .into_any_element()
     }

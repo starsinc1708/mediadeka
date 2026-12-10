@@ -1,8 +1,8 @@
 //! Layout and actions shared by Fluid Glass musical detail pages.
 
 use gpui::{
-    Div, FontWeight, Hsla, Role, SharedString, Stateful, div, linear_color_stop,
-    linear_gradient, prelude::*, px, rgb,
+    Div, FontWeight, Hsla, Role, SharedString, Stateful, div, linear_color_stop, linear_gradient,
+    prelude::*, px, rgb,
 };
 use guise::IconName;
 
@@ -87,7 +87,6 @@ impl ReleasePresentation {
             Self::Ep => "ep",
         }
     }
-
 }
 
 impl HeroSize {
@@ -95,8 +94,16 @@ impl HeroSize {
         let room = hero_room(width);
         Self {
             cover: if compact { 92. } else { 190. + 36. * room },
-            title: if compact { text::PAGE_TITLE_COMPACT } else { 45. + 9. * room },
-            gap: if compact { space::LG } else { space::XL + room * space::SM },
+            title: if compact {
+                text::PAGE_TITLE_COMPACT
+            } else {
+                45. + 9. * room
+            },
+            gap: if compact {
+                space::LG
+            } else {
+                space::XL + room * space::SM
+            },
             vertical_inset: if compact { space::SM } else { space::LG },
         }
     }
@@ -106,7 +113,11 @@ impl HeroSize {
         let edge: f32 = if compact { 92. } else { 178. + 32. * room };
         Self {
             cover: edge.min((width * 0.34).max(44.)),
-            title: if compact { text::PAGE_TITLE_COMPACT } else { 40. + 8. * room },
+            title: if compact {
+                text::PAGE_TITLE_COMPACT
+            } else {
+                40. + 8. * room
+            },
             gap: if compact { space::MD } else { space::XL },
             vertical_inset: if compact { space::MD } else { space::XL },
         }
@@ -307,11 +318,7 @@ pub(in crate::ui) fn catalog_artwork_frame(
 }
 
 pub(in crate::ui) fn catalog_metadata_row() -> Div {
-    div()
-        .flex()
-        .items_center()
-        .min_w_0()
-        .gap(px(space::SM))
+    div().flex().items_center().min_w_0().gap(px(space::SM))
 }
 
 pub(in crate::ui) fn catalog_fact(
@@ -326,7 +333,11 @@ pub(in crate::ui) fn catalog_fact(
         .role(Role::Label)
         .aria_label(caption.clone())
         .min_w_0()
-        .text_size(px(if compact { text::CAPTION } else { text::METADATA }))
+        .text_size(px(if compact {
+            text::CAPTION
+        } else {
+            text::METADATA
+        }))
         .line_height(px(if compact { 16. } else { 18. }))
         .text_color(ink.secondary)
         .truncate()
@@ -338,7 +349,11 @@ pub(in crate::ui) fn catalog_duration_label(seconds: u64) -> String {
     if seconds >= 3600 {
         duration_label(seconds)
     } else {
-        crate::trf!("units.minutes-seconds", minutes = seconds / 60, seconds = seconds % 60)
+        crate::trf!(
+            "units.minutes-seconds",
+            minutes = seconds / 60,
+            seconds = seconds % 60
+        )
     }
 }
 

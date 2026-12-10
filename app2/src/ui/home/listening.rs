@@ -116,15 +116,22 @@ impl MainView {
             sections.push(
                 section("home-recent", crate::tr!("home.recent"))
                     .child(
-                        div().w_full().flex().flex_wrap().justify_between().items_center()
+                        div()
+                            .w_full()
+                            .flex()
+                            .flex_wrap()
+                            .justify_between()
+                            .items_center()
                             .child(section_title(crate::tr!("home.recent")))
                             .child(self.home_history_action(layout, cx)),
                     )
                     .child(
                         tiles()
-                            .children(recent.into_iter().map(|row| {
-                                self.recent_track_tile(row, layout, false, cx)
-                            }))
+                            .children(
+                                recent
+                                    .into_iter()
+                                    .map(|row| self.recent_track_tile(row, layout, false, cx)),
+                            )
                             .children(collections.map(|(index, record)| {
                                 let key = record.key.clone();
                                 let id = format!("home-recent-collection-{index}");
@@ -294,7 +301,11 @@ impl MainView {
         let progress = format!("{}%", (fraction * 100.).floor() as u32);
         let position = time_label(record.progress.position_ms as f64 / 1000.);
         let key = record.key.clone();
-        let pending = self.home.resume.as_ref().is_some_and(|(requested, _)| requested == &key);
+        let pending = self
+            .home
+            .resume
+            .as_ref()
+            .is_some_and(|(requested, _)| requested == &key);
         let mut content = collection_tile(record, layout);
         let detail = if pending {
             crate::tr!("home.restoring-position").to_owned()
@@ -438,7 +449,8 @@ impl MainView {
             let _ = view.update(cx, |view, cx| {
                 view.home.resume = None;
                 cx.notify();
-                if view.player_snapshot != playing_before || view.home.space != scope
+                if view.player_snapshot != playing_before
+                    || view.home.space != scope
                     || view.music_page() != super::Page::Home
                 {
                     return;
@@ -669,7 +681,12 @@ pub(super) fn tile_base(
         .gap(px(8.))
         .px(px(7.))
         .rounded(px(8.))
-        .child(fluid_cover(content.artwork, content.fallback, if layout.short { 32. } else { 36. }, 5.))
+        .child(fluid_cover(
+            content.artwork,
+            content.fallback,
+            if layout.short { 32. } else { 36. },
+            5.,
+        ))
         .child(
             div()
                 .flex_1()

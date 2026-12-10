@@ -45,7 +45,9 @@ pub(crate) use sound_preferences::{
     EqBand, EqPreset, EqualizerSettings, MAX_BANDS, Normalization, SoundPreferences,
 };
 use source_choice::SourceStart;
-pub(crate) use source_choice::{SourceFallback, SourceKey, SourceOption, SourcePreference, SourcePriority};
+pub(crate) use source_choice::{
+    SourceFallback, SourceKey, SourceOption, SourcePreference, SourcePriority,
+};
 pub(crate) use transitions::{ReplayGain, TransitionPreferences};
 use transitions::{TransitionHandoff, TransitionPlan, same_local_album};
 pub(crate) use worker::available_sources;
@@ -455,10 +457,12 @@ impl Playback {
     }
 
     pub(crate) fn failed_audio_choice(&self) -> Option<(&SourceOption, bool)> {
-        self.explicit_source.as_ref().and_then(|(generation, option, paused)| {
-            (*generation == self.generation && matches!(self.frame.status, Status::Failed(_)))
-                .then_some((option, *paused))
-        })
+        self.explicit_source
+            .as_ref()
+            .and_then(|(generation, option, paused)| {
+                (*generation == self.generation && matches!(self.frame.status, Status::Failed(_)))
+                    .then_some((option, *paused))
+            })
     }
 
     pub(crate) fn retry_audio_choice(&mut self) {
@@ -975,7 +979,8 @@ impl Playback {
                 if self.reported_generation == Some(self.generation)
                     && self.shared_room.is_none()
                     && matches!(self.frame.status, Status::Playing | Status::Paused)
-                    && let (Some(entry), Some((_, following))) = (self.current(), self.queue.at(next))
+                    && let (Some(entry), Some((_, following))) =
+                        (self.current(), self.queue.at(next))
                     && !entry.same_recording(following)
                 {
                     crate::music::recommendations::record_skip(entry);
@@ -1337,12 +1342,21 @@ impl Playback {
         {
             return;
         }
-        let Some(started_at) = self.recommendation_started_at.take() else { return };
+        let Some(started_at) = self.recommendation_started_at.take() else {
+            return;
+        };
         let Some(entry) = self.current() else { return };
-        let Some(duration) = self.duration().and_then(|seconds| Duration::try_from_secs_f64(seconds).ok())
-        else { return };
+        let Some(duration) = self
+            .duration()
+            .and_then(|seconds| Duration::try_from_secs_f64(seconds).ok())
+        else {
+            return;
+        };
         crate::music::recommendations::record_local_listen(
-            entry, started_at, self.frame.listened, duration,
+            entry,
+            started_at,
+            self.frame.listened,
+            duration,
         );
     }
 
@@ -1362,7 +1376,7 @@ impl Playback {
         let started_at = chrono::Utc::now().timestamp();
         self.recommendation_started_at = (source == SoundSource::LocalFile
             && matches!(entry.playlist, PlaylistKey::Local(id) if id > 0))
-            .then_some(started_at);
+        .then_some(started_at);
         self.started = Some(SoundStarted {
             generation: self.generation,
             started_at,

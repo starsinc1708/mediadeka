@@ -1,6 +1,6 @@
 use gpui::{
-    AnyElement, App, Context, Div, FontWeight, IntoElement, Role, SharedString,
-    Stateful, Toggled, Window, div, prelude::*, px,
+    AnyElement, App, Context, Div, FontWeight, IntoElement, Role, SharedString, Stateful, Toggled,
+    Window, div, prelude::*, px,
 };
 use guise::{Icon, IconName, Variant};
 
@@ -116,7 +116,11 @@ impl MainView {
                 order: LIBRARY_FILTER_ORDER,
                 label: label.clone(),
                 caption: label,
-                icon: if compact && count > 0 { IconName::ListFilter } else { IconName::SlidersHorizontal },
+                icon: if compact && count > 0 {
+                    IconName::ListFilter
+                } else {
+                    IconName::SlidersHorizontal
+                },
                 compact,
                 expanded,
                 active: count > 0,
@@ -151,7 +155,13 @@ impl MainView {
         let density = ControlDensity::Standard;
         let variant = ControlVariant::SelectTrigger;
         let trigger = button(view.id, view.label.clone(), view.order)
-            .track_focus(&self.music.library_filters_focus.clone().tab_index(view.order))
+            .track_focus(
+                &self
+                    .music
+                    .library_filters_focus
+                    .clone()
+                    .tab_index(view.order),
+            )
             .aria_expanded(view.expanded)
             .h(px(density.height()))
             .flex_none()
@@ -166,8 +176,12 @@ impl MainView {
                 .with_density(trigger, density)
                 .child(view.caption)
                 .child(
-                    Icon::new(if view.expanded { IconName::ChevronUp } else { IconName::ChevronDown })
-                        .pixel_size(px(space::MD)),
+                    Icon::new(if view.expanded {
+                        IconName::ChevronUp
+                    } else {
+                        IconName::ChevronDown
+                    })
+                    .pixel_size(px(space::MD)),
                 )
         };
         variant.paint(
@@ -189,7 +203,11 @@ impl MainView {
     ) -> Stateful<Div> {
         let active = self.music.collections.location.downloaded;
         let label = crate::tr!("library.downloads-only");
-        let variant = if compact { ControlVariant::GhostIcon } else { ControlVariant::TextAction };
+        let variant = if compact {
+            ControlVariant::GhostIcon
+        } else {
+            ControlVariant::TextAction
+        };
         let trigger = button("library-downloaded", label, order)
             .flex_none()
             .role(Role::CheckBox)
@@ -197,20 +215,35 @@ impl MainView {
             .tooltip(guise::tooltip(label))
             .gap(px(space::XS))
             .text_size(px(text::CAPTION))
-            .child(Icon::new(if active { IconName::Check } else { IconName::Download }).pixel_size(px(space::LG)));
+            .child(
+                Icon::new(if active {
+                    IconName::Check
+                } else {
+                    IconName::Download
+                })
+                .pixel_size(px(space::LG)),
+            );
         let trigger = if compact {
             trigger.size(px(size::XS)).justify_center()
         } else {
-            variant.with_density(trigger, ControlDensity::Compact).child(label)
+            variant
+                .with_density(trigger, ControlDensity::Compact)
+                .child(label)
         };
         variant
             .paint(
                 trigger,
                 self.glass_controls(cx),
-                ControlState { active, ..ControlState::default() },
+                ControlState {
+                    active,
+                    ..ControlState::default()
+                },
             )
             .on_activate(cx.listener(|view, _, _, cx| {
-                view.change_library_filters(|location| location.downloaded = !location.downloaded, cx);
+                view.change_library_filters(
+                    |location| location.downloaded = !location.downloaded,
+                    cx,
+                );
             }))
     }
 
@@ -226,7 +259,9 @@ impl MainView {
             },
             cx,
         );
-        self.music.filter.update(cx, |field, cx| field.set_text("", cx));
+        self.music
+            .filter
+            .update(cx, |field, cx| field.set_text("", cx));
     }
 
     pub(super) fn library_applied_filters(&self) -> Option<String> {

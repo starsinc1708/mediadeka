@@ -38,7 +38,11 @@ impl PlayerBar {
         true
     }
 
-    pub(in crate::ui) fn open_palette_devices(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::ui) fn open_palette_devices(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.devices_open {
             window.focus(&self.devices_focus, cx);
         } else {

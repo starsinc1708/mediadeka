@@ -313,10 +313,13 @@ impl RenderOnce for SignalStatus {
         } else {
             Some(AudioAvailability::Unavailable)
         };
-        let status = suppressed.or_else(|| availability.map(AudioAvailability::label))
+        let status = suppressed
+            .or_else(|| availability.map(AudioAvailability::label))
             .unwrap_or_else(|| AudioAvailability::Unavailable.label());
-        let ink = if matches!(availability, Some(AudioAvailability::Unavailable | AudioAvailability::RouteUnavailable))
-            && !high_contrast
+        let ink = if matches!(
+            availability,
+            Some(AudioAvailability::Unavailable | AudioAvailability::RouteUnavailable)
+        ) && !high_contrast
         {
             rgb(crate::ui::fluid_glass::tokens::WARNING).into()
         } else {
@@ -384,27 +387,35 @@ impl MainView {
             .gap(px(5.));
         for (index, mode) in TraceMode::ALL.into_iter().enumerate() {
             let selected = current == Some(mode);
-            let item = button(format!("appearance-audio-trace-{index}"), mode.label(), 887 + index as isize)
-                .role(Role::RadioButton)
-                .tab_stop(enabled)
-                .aria_selected(selected)
-                .aria_toggled(toggled(selected))
-                .h(px(30.))
-                .px(px(9.))
-                .rounded(px(8.))
-                .text_size(px(12.))
-                .child(mode.label())
-                .when(enabled, |item| {
-                    item.on_activate(cx.listener(move |view, _, _, cx| {
-                        if let Some(backdrop) = &view.fluid_backdrop {
-                            backdrop.update(cx, |backdrop, cx| backdrop.set_trace_mode(mode, cx));
-                            cx.notify();
-                        }
-                    }))
-                });
+            let item = button(
+                format!("appearance-audio-trace-{index}"),
+                mode.label(),
+                887 + index as isize,
+            )
+            .role(Role::RadioButton)
+            .tab_stop(enabled)
+            .aria_selected(selected)
+            .aria_toggled(toggled(selected))
+            .h(px(30.))
+            .px(px(9.))
+            .rounded(px(8.))
+            .text_size(px(12.))
+            .child(mode.label())
+            .when(enabled, |item| {
+                item.on_activate(cx.listener(move |view, _, _, cx| {
+                    if let Some(backdrop) = &view.fluid_backdrop {
+                        backdrop.update(cx, |backdrop, cx| backdrop.set_trace_mode(mode, cx));
+                        cx.notify();
+                    }
+                }))
+            });
             choices = choices.child(glass.paint_enabled(
                 item,
-                if selected { Tone::Selected } else { Tone::Quiet },
+                if selected {
+                    Tone::Selected
+                } else {
+                    Tone::Quiet
+                },
                 enabled,
             ));
         }
@@ -412,10 +423,20 @@ impl MainView {
             .flex()
             .flex_col()
             .gap(px(4.))
-            .child(div().text_size(px(12.)).text_color(theme(cx).dimmed()).child(title))
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(theme(cx).dimmed())
+                    .child(title),
+            )
             .child(choices)
             .when_some(size_hint, |group, hint| {
-                group.child(div().text_size(px(12.)).text_color(theme(cx).dimmed()).child(hint))
+                group.child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(theme(cx).dimmed())
+                        .child(hint),
+                )
             })
     }
 
@@ -577,8 +598,13 @@ impl RenderOnce for AudioControls {
         // returns. The debug Windows executable has a 1 MiB main stack.
         self.owner
             .update(cx, |view, cx| {
-                view.render_audio_controls(self.glass, self.interactive, player_trace_fits(window), cx)
-                    .into_any_element()
+                view.render_audio_controls(
+                    self.glass,
+                    self.interactive,
+                    player_trace_fits(window),
+                    cx,
+                )
+                .into_any_element()
             })
             .unwrap_or_else(|_| gpui::Empty.into_any_element())
     }

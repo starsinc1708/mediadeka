@@ -50,15 +50,19 @@ pub(super) fn links(view: &MainView, can_search: bool) -> Vec<Item> {
 
 pub(super) fn hero(view: &MainView, playable: bool) -> Vec<Item> {
     let catalog_header = has_catalog_header(view);
-    let at_object = view.displayed_music_target().is_some_and(|target| {
-        view.workspace.routes.current().music_target() == Some(target)
-    });
+    let at_object = view
+        .displayed_music_target()
+        .is_some_and(|target| view.workspace.routes.current().music_target() == Some(target));
     let radio = view
         .object_radio_label()
         .filter(|_| !catalog_header || at_object)
         .map(|label| Item::new(label, IconName::Radio, Command::ObjectRadio));
     let queue = playable.then(|| {
-        Item::new(tr!("playlist.queue-end"), IconName::ListEnd, Command::ObjectAppend)
+        Item::new(
+            tr!("playlist.queue-end"),
+            IconName::ListEnd,
+            Command::ObjectAppend,
+        )
     });
     let pin = view
         .object_action_target()
@@ -71,20 +75,32 @@ pub(super) fn hero(view: &MainView, playable: bool) -> Vec<Item> {
             };
             Item::new(title, glyph, Command::PinObject(pin))
         });
-    let permalink = if !catalog_header || at_object { view.catalog_permalink() } else { None };
+    let permalink = if !catalog_header || at_object {
+        view.catalog_permalink()
+    } else {
+        None
+    };
     let links = permalink
         .map(|url| {
             Item::new(
                 tr!("playlist.copy-app-link"),
                 IconName::Copy,
-                Command::CopyMusicLink { platform: "mediadeka".into(), url },
+                Command::CopyMusicLink {
+                    platform: "mediadeka".into(),
+                    url,
+                },
             )
         })
         .into_iter()
         .chain(copies(view).filter(|_| at_object));
 
     if !catalog_header {
-        return queue.into_iter().chain(radio).chain(pin).chain(links).collect();
+        return queue
+            .into_iter()
+            .chain(radio)
+            .chain(pin)
+            .chain(links)
+            .collect();
     }
     let mut items = Vec::new();
     append_group(&mut items, radio.into_iter());

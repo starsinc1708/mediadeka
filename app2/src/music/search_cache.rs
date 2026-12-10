@@ -101,7 +101,9 @@ pub(crate) fn search_catalogs_in(
         return Ok(());
     }
     let store = Store::open_default().map_err(|error| error.to_string())?;
-    let accounts: Vec<_> = store.accounts().map_err(|error| error.to_string())?
+    let accounts: Vec<_> = store
+        .accounts()
+        .map_err(|error| error.to_string())?
         .into_iter()
         .filter(|account| sources.includes_account(account.provider, &account.profile.id))
         .collect();
@@ -200,7 +202,10 @@ impl<'a> Search<'a> {
         check_cancelled(cancelled)?;
         let (epoch, cached) = {
             let mut cache = lock_cache();
-            (EPOCH.load(Ordering::Relaxed), cache.read(&self.key, Instant::now()))
+            (
+                EPOCH.load(Ordering::Relaxed),
+                cache.read(&self.key, Instant::now()),
+            )
         };
         let mut had_cached = false;
         if let Some((pages, fresh)) = cached {

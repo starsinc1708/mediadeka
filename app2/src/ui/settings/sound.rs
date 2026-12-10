@@ -7,7 +7,8 @@ use guise::{Size, Switch, theme};
 
 use crate::{
     playback::{
-        AudioSupport, Normalization, OutputMode, Playback, ReplayGain, SoundPreferences, SourcePriority,
+        AudioSupport, Normalization, OutputMode, Playback, ReplayGain, SoundPreferences,
+        SourcePriority,
     },
     providers::ProviderId,
     storage::{Account, LocalChange, LocalChangeReceipt, LocalChangeState, Store, StoreError},
@@ -20,15 +21,17 @@ use crate::{
             heading,
             overlay::{Select, SelectChoice, SelectLabel},
         },
-        design_system::controls::{ControlDensity, ControlState, ControlVariant, control_availability, switch_color},
+        design_system::controls::{
+            ControlDensity, ControlState, ControlVariant, control_availability, switch_color,
+        },
         fluid_glass::tokens::{radius, size, space, text},
         music::status,
         theme::secondary,
     },
 };
 
-use equalizer::EqEditor;
 use super::presentation::{self, Tone as StateTone};
+use equalizer::EqEditor;
 
 pub(in crate::ui) struct SoundSettings {
     preferences: Option<SoundPreferences>,
@@ -93,7 +96,9 @@ struct SourceDraft {
 
 impl SourceDraft {
     fn profile(&self) -> Option<&str> {
-        self.account.as_ref().map(|account| account.profile.id.as_str())
+        self.account
+            .as_ref()
+            .map(|account| account.profile.id.as_str())
     }
 }
 
@@ -143,12 +148,18 @@ impl Work {
     }
 }
 
-fn eligible_draft(store: &Store, provider: ProviderId, account: Option<&Account>) -> Result<bool, StoreError> {
+fn eligible_draft(
+    store: &Store,
+    provider: ProviderId,
+    account: Option<&Account>,
+) -> Result<bool, StoreError> {
     let Some(account) = account.filter(|account| account.provider == provider) else {
         return Ok(false);
     };
-    Ok(matches!(source_eligibility(store, provider, &account.profile.id)?,
-        SourceEligibility::Available(current) if account.same_binding(&current)))
+    Ok(
+        matches!(source_eligibility(store, provider, &account.profile.id)?,
+        SourceEligibility::Available(current) if account.same_binding(&current)),
+    )
 }
 
 fn source_eligibility(
@@ -196,19 +207,21 @@ impl MainView {
             .cloned()
             .collect();
         self.sound_settings.source_accounts_query = Some(cx.spawn(async move |view, cx| {
-            let accounts = crate::runtime::database().spawn(move || {
-                let mut accounts = BTreeMap::new();
-                if let Ok(store) = Store::open_default() {
-                    for summary in visible {
-                        if let Ok(SourceEligibility::Available(account)) =
-                            source_eligibility(&store, summary.provider, &summary.profile.id)
-                        {
-                            accounts.insert(summary.provider, account);
+            let accounts = crate::runtime::database()
+                .spawn(move || {
+                    let mut accounts = BTreeMap::new();
+                    if let Ok(store) = Store::open_default() {
+                        for summary in visible {
+                            if let Ok(SourceEligibility::Available(account)) =
+                                source_eligibility(&store, summary.provider, &summary.profile.id)
+                            {
+                                accounts.insert(summary.provider, account);
+                            }
                         }
                     }
-                }
-                accounts
-            }).await;
+                    accounts
+                })
+                .await;
             let _ = view.update(cx, |view, cx| {
                 view.sound_settings.source_accounts_query = None;
                 if std::mem::take(&mut view.sound_settings.source_accounts_dirty) {
@@ -256,10 +269,12 @@ impl MainView {
             return;
         }
         if let Some(provider) = draft.priority.provider()
-            && (draft.profile().is_none() || self.connected_provider_profile(provider) != draft.profile())
+            && (draft.profile().is_none()
+                || self.connected_provider_profile(provider) != draft.profile())
         {
             self.sound_settings.failed_source = None;
-            self.sound_settings.error = Some(crate::tr!("settings.audio-source-profile-unavailable").into());
+            self.sound_settings.error =
+                Some(crate::tr!("settings.audio-source-profile-unavailable").into());
             cx.notify();
             return;
         }
@@ -309,23 +324,28 @@ impl MainView {
                     Ok(Completed::SourceChanged) => {
                         view.sound_settings.pending_source = None;
                         view.sound_settings.failed_source = None;
-                        view.sound_settings.error = Some(crate::tr!("settings.audio-source-profile-unavailable").into());
+                        view.sound_settings.error =
+                            Some(crate::tr!("settings.audio-source-profile-unavailable").into());
                         view.refresh_sound_source_accounts(cx);
                     }
                     Ok(Completed::ConfirmedSourceNeedsRead) => {
                         view.sound_settings.reread_required = true;
-                        view.sound_settings.error = Some(crate::tr!("settings.sound.load-failed").into());
+                        view.sound_settings.error =
+                            Some(crate::tr!("settings.sound.load-failed").into());
                     }
                     Err(_) => {
                         if !view.sound_settings.reread_required {
                             let source = view.sound_settings.pending_source.take();
                             view.sound_settings.failed_source = source;
                         }
-                        view.sound_settings.error = Some(if loading {
-                            crate::tr!("settings.sound.load-failed")
-                        } else {
-                            crate::tr!("settings.sound.save-failed")
-                        }.into());
+                        view.sound_settings.error = Some(
+                            if loading {
+                                crate::tr!("settings.sound.load-failed")
+                            } else {
+                                crate::tr!("settings.sound.save-failed")
+                            }
+                            .into(),
+                        );
                     }
                 }
                 view.finish_shutdown(cx);
@@ -359,8 +379,14 @@ impl MainView {
                     .child(self.sound_signal_summary(cx))
                     .child(self.output_mode_setting(preferences, enabled, glass, cx))
                     .child(
-                        div().w_full().flex().flex_col().gap(px(space::MD))
-                            .border_t_1().border_color(theme(cx).border()).pt(px(space::LG))
+                        div()
+                            .w_full()
+                            .flex()
+                            .flex_col()
+                            .gap(px(space::MD))
+                            .border_t_1()
+                            .border_color(theme(cx).border())
+                            .pt(px(space::LG))
                             .child(presentation::intro(
                                 crate::tr!("settings.sound.playback-heading"),
                                 crate::tr!("settings.sound.playback-description"),
@@ -372,8 +398,18 @@ impl MainView {
                             .child(self.uncensored_setting(preferences, enabled, glass, cx)),
                     )
                     .child(
-                        div().w_full().border_t_1().border_color(theme(cx).border()).pt(px(space::LG))
-                            .child(self.equalizer_settings(preferences, enabled, interactive, glass, cx)),
+                        div()
+                            .w_full()
+                            .border_t_1()
+                            .border_color(theme(cx).border())
+                            .pt(px(space::LG))
+                            .child(self.equalizer_settings(
+                                preferences,
+                                enabled,
+                                interactive,
+                                glass,
+                                cx,
+                            )),
                     )
             })
             .when(
@@ -387,7 +423,8 @@ impl MainView {
                 },
             )
             .when(
-                (settings.preferences.is_none() || settings.reread_required) && settings.error.is_some(),
+                (settings.preferences.is_none() || settings.reread_required)
+                    && settings.error.is_some(),
                 |section| {
                     let can_reload = interactive && settings.task.is_none();
                     section.child(
@@ -436,10 +473,19 @@ impl MainView {
             .when_some(settings.failed_source.as_ref(), |section, draft| {
                 let draft = draft.clone();
                 section.child(
-                    option(glass, "sound-source-priority-retry", crate::tr!("action.retry-save"), 1_144, None, enabled)
-                        .when(enabled, |row| row.on_activate(cx.listener(move |view, _, _, cx| {
+                    option(
+                        glass,
+                        "sound-source-priority-retry",
+                        crate::tr!("action.retry-save"),
+                        1_144,
+                        None,
+                        enabled,
+                    )
+                    .when(enabled, |row| {
+                        row.on_activate(cx.listener(move |view, _, _, cx| {
                             view.save_source_priority(draft.clone(), cx);
-                        }))),
+                        }))
+                    }),
                 )
             })
             .when(settings.saving, |section| {
@@ -451,7 +497,12 @@ impl MainView {
                 ))
             })
             .when_some(settings.error.as_deref(), |section, error| {
-                section.child(presentation::state("sound-settings-error", error.to_owned(), StateTone::Error, cx))
+                section.child(presentation::state(
+                    "sound-settings-error",
+                    error.to_owned(),
+                    StateTone::Error,
+                    cx,
+                ))
             })
     }
 
@@ -476,12 +527,18 @@ impl MainView {
             .find(|device| device.id == current)
             .map(|device| device.label.as_str())
             .or_else(|| {
-                self.player_snapshot.equalizer_output.as_ref()
+                self.player_snapshot
+                    .equalizer_output
+                    .as_ref()
                     .filter(|device| device.id == current)
                     .map(|device| device.label.as_str())
             });
-        let value = current_label.unwrap_or_else(|| crate::tr!("settings.sound.output-unconfirmed"));
-        let ids = devices.iter().map(|device| device.id.clone()).collect::<Vec<_>>();
+        let value =
+            current_label.unwrap_or_else(|| crate::tr!("settings.sound.output-unconfirmed"));
+        let ids = devices
+            .iter()
+            .map(|device| device.id.clone())
+            .collect::<Vec<_>>();
         let mut row = presentation::actions();
         if !devices.is_empty() {
             row = row.child(
@@ -494,13 +551,16 @@ impl MainView {
                         display: None,
                         enabled: interactive,
                     },
-                    devices.iter().map(|device| {
-                        SelectChoice::new(
-                            format!("sound-output-{}", device.id),
-                            device.label.clone(),
-                            device.id == current,
-                        )
-                    }).collect(),
+                    devices
+                        .iter()
+                        .map(|device| {
+                            SelectChoice::new(
+                                format!("sound-output-{}", device.id),
+                                device.label.clone(),
+                                device.id == current,
+                            )
+                        })
+                        .collect(),
                     |view| &mut view.sound_settings.devices,
                     move |view, index, _, cx| {
                         if let Some(id) = ids.get(index).cloned() {
@@ -533,7 +593,8 @@ impl MainView {
         )
         .when(interactive, |item| {
             item.on_activate(cx.listener(|view, _, _, cx| {
-                view.player.update(cx, |bar, cx| bar.command(cx, Playback::request_devices));
+                view.player
+                    .update(cx, |bar, cx| bar.command(cx, Playback::request_devices));
             }))
         });
         presentation::stack()
@@ -552,15 +613,30 @@ impl MainView {
     fn sound_signal_summary(&self, cx: &Context<Self>) -> Div {
         let (source, details) = self.player.read(cx).sound_report();
         let signal = [
-            (crate::tr!("settings.sound.detected-source"), source.map(|source| source.label().to_owned())),
-            (crate::tr!("settings.sound.detected-quality"), details.quality.as_ref().map(|quality| quality.label())),
-            (crate::tr!("player.decoded-signal"), details.decoded_signal.as_ref().map(|format| format.label())),
-            (crate::tr!("player.output-signal"), details.output_signal.as_ref().map(|format| format.label())),
+            (
+                crate::tr!("settings.sound.detected-source"),
+                source.map(|source| source.label().to_owned()),
+            ),
+            (
+                crate::tr!("settings.sound.detected-quality"),
+                details.quality.as_ref().map(|quality| quality.label()),
+            ),
+            (
+                crate::tr!("player.decoded-signal"),
+                details.decoded_signal.as_ref().map(|format| format.label()),
+            ),
+            (
+                crate::tr!("player.output-signal"),
+                details.output_signal.as_ref().map(|format| format.label()),
+            ),
         ];
         let visible = signal.iter().any(|(_, value)| value.is_some());
         presentation::stack()
             .when(!visible, |section| {
-                section.child(presentation::note(crate::tr!("settings.sound.signal-unreported"), cx))
+                section.child(presentation::note(
+                    crate::tr!("settings.sound.signal-unreported"),
+                    cx,
+                ))
             })
             .children(signal.into_iter().filter_map(|(label, value)| {
                 value.map(|value| presentation::note(format!("{label}: {value}"), cx))
@@ -578,9 +654,14 @@ impl MainView {
         let selected = preferences.source_priority;
         let stored_profile = preferences.source_profile.as_deref();
         let enabled = enabled && !self.state.has_pending_account_change();
-        let accounts = self.sound_settings.source_accounts.values().filter(|account| {
-            self.connected_provider_profile(account.provider) == Some(account.profile.id.as_str())
-        });
+        let accounts = self
+            .sound_settings
+            .source_accounts
+            .values()
+            .filter(|account| {
+                self.connected_provider_profile(account.provider)
+                    == Some(account.profile.id.as_str())
+            });
         let active = match selected.provider() {
             Some(provider) => accounts.clone().find(|account| {
                 account.provider == provider
@@ -610,7 +691,9 @@ impl MainView {
                 crate::tr!("settings.audio-source-local"),
                 SourcePriority::PreferLocal,
             ),
-        ].into_iter().map(|(id, label, priority)| (id.to_owned(), label.to_owned(), priority, None));
+        ]
+        .into_iter()
+        .map(|(id, label, priority)| (id.to_owned(), label.to_owned(), priority, None));
         let providers = accounts
             .filter(|account| SourcePriority::supports_provider(account.provider))
             .flat_map(|account| {
@@ -646,8 +729,13 @@ impl MainView {
                     .gap(px(space::XS))
                     .children(choices.chain(providers).enumerate().map(
                         |(index, (id, label, priority, account))| {
-                            let draft = SourceDraft { priority, account, label };
-                            let selected = selected == priority && stored_profile == draft.profile();
+                            let draft = SourceDraft {
+                                priority,
+                                account,
+                                label,
+                            };
+                            let selected =
+                                selected == priority && stored_profile == draft.profile();
                             option(
                                 glass,
                                 format!("sound-source-priority-{id}"),
@@ -664,35 +752,56 @@ impl MainView {
                         },
                     )),
             )
-            .child(presentation::note(crate::tr!("settings.audio-source-next"), cx))
-            .when(matches!(selected, SourcePriority::StrictProvider(_)), |section| {
-                section.child(presentation::note(crate::tr!("settings.audio-source-strict-summary"), cx))
-            })
-            .when_some(self.sound_settings.pending_source.as_ref(), |section, draft| {
-                section.child(presentation::state(
-                    "sound-source-priority-pending",
-                    if self.sound_settings.reread_required {
-                        crate::trf!("settings.audio-source-verifying", source = draft.label)
+            .child(presentation::note(
+                crate::tr!("settings.audio-source-next"),
+                cx,
+            ))
+            .when(
+                matches!(selected, SourcePriority::StrictProvider(_)),
+                |section| {
+                    section.child(presentation::note(
+                        crate::tr!("settings.audio-source-strict-summary"),
+                        cx,
+                    ))
+                },
+            )
+            .when_some(
+                self.sound_settings.pending_source.as_ref(),
+                |section, draft| {
+                    section.child(presentation::state(
+                        "sound-source-priority-pending",
+                        if self.sound_settings.reread_required {
+                            crate::trf!("settings.audio-source-verifying", source = draft.label)
+                        } else {
+                            crate::trf!("settings.audio-source-saving", source = draft.label)
+                        },
+                        StateTone::Caution,
+                        cx,
+                    ))
+                },
+            )
+            .when_some(
+                selected.provider().filter(|_| active.is_none()),
+                |section, provider| {
+                    let text = if matches!(selected, SourcePriority::StrictProvider(_)) {
+                        crate::trf!(
+                            "settings.audio-source-strict-unavailable",
+                            provider = provider.display_name()
+                        )
                     } else {
-                        crate::trf!("settings.audio-source-saving", source = draft.label)
-                    },
-                    StateTone::Caution,
-                    cx,
-                ))
-            })
-            .when_some(selected.provider().filter(|_| active.is_none()), |section, provider| {
-                let text = if matches!(selected, SourcePriority::StrictProvider(_)) {
-                    crate::trf!("settings.audio-source-strict-unavailable", provider = provider.display_name())
-                } else {
-                    crate::trf!("settings.audio-source-unavailable", provider = provider.display_name())
-                };
-                section.child(presentation::state(
-                    "sound-source-priority-unavailable",
-                    text,
-                    StateTone::Caution,
-                    cx,
-                ))
-            })
+                        crate::trf!(
+                            "settings.audio-source-unavailable",
+                            provider = provider.display_name()
+                        )
+                    };
+                    section.child(presentation::state(
+                        "sound-source-priority-unavailable",
+                        text,
+                        StateTone::Caution,
+                        cx,
+                    ))
+                },
+            )
     }
 
     fn output_mode_setting(
@@ -785,7 +894,9 @@ impl MainView {
                 let (key, tone) = match support {
                     AudioSupport::Available => (yes, StateTone::Good),
                     AudioSupport::Unavailable => (no, StateTone::Caution),
-                    AudioSupport::Unknown => ("settings.sound.mode-unconfirmed", StateTone::Neutral),
+                    AudioSupport::Unknown => {
+                        ("settings.sound.mode-unconfirmed", StateTone::Neutral)
+                    }
                 };
                 section.child(presentation::state(
                     "sound-output-mode-confirmation",
@@ -1007,7 +1118,10 @@ impl MainView {
                     ),
             )
             .when(preferences.output_mode.exclusive(), |section| {
-                section.child(status("sound-crossfade-inactive", crate::tr!("settings.crossfade-shared")))
+                section.child(status(
+                    "sound-crossfade-inactive",
+                    crate::tr!("settings.crossfade-shared"),
+                ))
             })
     }
 }
@@ -1020,7 +1134,10 @@ fn primary_option(
     enabled: bool,
 ) -> Stateful<Div> {
     let variant = ControlVariant::PrimaryButton;
-    let state = ControlState { disabled: !enabled, ..ControlState::default() };
+    let state = ControlState {
+        disabled: !enabled,
+        ..ControlState::default()
+    };
     let control = variant.with_density(
         button(id, label, order)
             .text_size(px(text::METADATA))

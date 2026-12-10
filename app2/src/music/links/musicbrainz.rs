@@ -131,7 +131,9 @@ fn edition(release: &Value, link: &PublicLink, region: &str) -> Option<PublicMet
         artists: credits(&release["artist-credit"]),
         year: year(&release["date"]),
         barcode: Some(barcode),
-        release_mbid: release["id"].as_str().and_then(crate::music::identity::normalize_mbid),
+        release_mbid: release["id"]
+            .as_str()
+            .and_then(crate::music::identity::normalize_mbid),
         tracks,
         ..PublicMetadata::default()
     })
@@ -160,24 +162,45 @@ pub(in crate::music) fn contact_configured() -> bool {
 fn configured_user_agent() -> Option<String> {
     let contact = std::env::var("MEDIADEKA_MUSICBRAINZ_CONTACT").ok()?;
     let value = contact.trim();
-    if value.is_empty() || value.len() > 254 || !value.bytes().all(|byte|
-        byte.is_ascii_graphic() && !matches!(byte, b'(' | b')' | b'\\'))
+    if value.is_empty()
+        || value.len() > 254
+        || !value
+            .bytes()
+            .all(|byte| byte.is_ascii_graphic() && !matches!(byte, b'(' | b')' | b'\\'))
     {
         return None;
     }
-    let valid_host = |domain: &str| domain.contains('.') && domain.split('.').all(|label|
-        !label.is_empty() && label.len() <= 63 && !label.starts_with('-') && !label.ends_with('-')
-            && label.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-'));
+    let valid_host = |domain: &str| {
+        domain.contains('.')
+            && domain.split('.').all(|label| {
+                !label.is_empty()
+                    && label.len() <= 63
+                    && !label.starts_with('-')
+                    && !label.ends_with('-')
+                    && label
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+            })
+    };
     let valid = if let Ok(url) = Url::parse(value) {
-        url.scheme() == "https" && url.username().is_empty() && url.password().is_none()
-            && url.query().is_none() && url.fragment().is_none()
+        url.scheme() == "https"
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.query().is_none()
+            && url.fragment().is_none()
             && url.domain().is_some_and(valid_host)
     } else {
-        value.split_once('@').is_some_and(|(local, domain)|
-            !local.is_empty() && local.len() <= 64 && !local.starts_with('.') && !local.ends_with('.')
-                && !local.contains("..") && local.bytes().all(|byte|
-                    byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'+' | b'-'))
-                && valid_host(domain))
+        value.split_once('@').is_some_and(|(local, domain)| {
+            !local.is_empty()
+                && local.len() <= 64
+                && !local.starts_with('.')
+                && !local.ends_with('.')
+                && !local.contains("..")
+                && local.bytes().all(|byte| {
+                    byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'+' | b'-')
+                })
+                && valid_host(domain)
+        })
     };
     valid.then(|| format!("Mediadeka/{} ({value})", env!("CARGO_PKG_VERSION")))
 }

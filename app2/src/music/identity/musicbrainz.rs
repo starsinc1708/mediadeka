@@ -32,17 +32,26 @@ pub(crate) struct Query {
 
 impl Query {
     pub(crate) fn new(scheme: IdentityScheme, value: &str) -> Option<Self> {
-        if matches!(scheme, IdentityScheme::ReleaseTrackMbid | IdentityScheme::Upc) {
+        if matches!(
+            scheme,
+            IdentityScheme::ReleaseTrackMbid | IdentityScheme::Upc
+        ) {
             return None;
         }
-        Some(Self { scheme, value: normalize_identity_value(scheme, value)? })
+        Some(Self {
+            scheme,
+            value: normalize_identity_value(scheme, value)?,
+        })
     }
 
     fn url(&self) -> Result<Url, Failure> {
         let (kind, includes) = match self.scheme {
             IdentityScheme::ArtistMbid => ("artist", "aliases"),
             IdentityScheme::RecordingMbid => ("recording", "isrcs+artist-credits+aliases"),
-            IdentityScheme::ReleaseMbid => ("release", "recordings+artist-credits+release-groups+aliases"),
+            IdentityScheme::ReleaseMbid => (
+                "release",
+                "recordings+artist-credits+release-groups+aliases",
+            ),
             IdentityScheme::ReleaseGroupMbid => ("release-group", "artist-credits+aliases"),
             IdentityScheme::Isrc => {
                 return Url::parse_with_params(
@@ -53,14 +62,18 @@ impl Query {
                         ("offset", "0".into()),
                         ("fmt", "json".into()),
                     ],
-                ).map_err(|_| Failure::InvalidResponse);
+                )
+                .map_err(|_| Failure::InvalidResponse);
             }
-            IdentityScheme::ReleaseTrackMbid | IdentityScheme::Upc => return Err(Failure::InvalidResponse),
+            IdentityScheme::ReleaseTrackMbid | IdentityScheme::Upc => {
+                return Err(Failure::InvalidResponse);
+            }
         };
         Url::parse_with_params(
             &format!("{PREFIX}{kind}/{}", self.value),
             [("inc", includes), ("fmt", "json")],
-        ).map_err(|_| Failure::InvalidResponse)
+        )
+        .map_err(|_| Failure::InvalidResponse)
     }
 }
 
@@ -88,7 +101,11 @@ pub(crate) struct Candidates {
 
 impl Candidates {
     fn ttl(&self) -> Duration {
-        if self.complete && self.rows.len() == 1 { FOUND_TTL } else { SHORT_TTL }
+        if self.complete && self.rows.len() == 1 {
+            FOUND_TTL
+        } else {
+            SHORT_TTL
+        }
     }
 }
 
@@ -120,20 +137,31 @@ impl LookupBatch {
         }
         let candidates = match transport::lookup(&query.url()?, cancelled) {
             Ok(raw) => entity::parse(query, &raw)?,
-            Err(transport::LookupError::Missing) => Candidates { rows: Vec::new(), complete: true },
+            Err(transport::LookupError::Missing) => Candidates {
+                rows: Vec::new(),
+                complete: true,
+            },
             Err(transport::LookupError::Cancelled) => return Err(Failure::Cancelled),
             Err(transport::LookupError::Unsupported) => return Err(Failure::NotAvailable),
-            Err(transport::LookupError::Temporary(delay)) => return Err(Failure::RetryAfter(delay)),
+            Err(transport::LookupError::Temporary(delay)) => {
+                return Err(Failure::RetryAfter(delay));
+            }
         };
         if cancelled.load(Ordering::Relaxed) {
             return Err(Failure::Cancelled);
         }
         let candidates = Arc::new(candidates);
-        if serde_json::to_vec(candidates.as_ref()).is_ok_and(|bytes| bytes.len() <= MAX_RECEIPT_BYTES) {
+        if serde_json::to_vec(candidates.as_ref())
+            .is_ok_and(|bytes| bytes.len() <= MAX_RECEIPT_BYTES)
+        {
             if self.entries.len() >= MAX_BATCH_ENTRIES {
                 self.entries.pop_front();
             }
-            self.entries.push_back((query.clone(), Instant::now() + candidates.ttl(), Arc::clone(&candidates)));
+            self.entries.push_back((
+                query.clone(),
+                Instant::now() + candidates.ttl(),
+                Arc::clone(&candidates),
+            ));
         }
         Ok(candidates)
     }

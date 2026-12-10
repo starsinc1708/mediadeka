@@ -176,7 +176,12 @@ impl Detail {
         let mut sources = BTreeSet::new();
         let mut kinds = [false; 3];
         for release in &profile.releases {
-            sources.extend(release.variants.iter().map(|variant| variant.object.provider));
+            sources.extend(
+                release
+                    .variants
+                    .iter()
+                    .map(|variant| variant.object.provider),
+            );
             match release.kind {
                 Some(ReleaseKind::Album) => kinds[0] = true,
                 Some(ReleaseKind::Single) => kinds[1] = true,

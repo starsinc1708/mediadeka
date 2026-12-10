@@ -44,7 +44,11 @@ pub(in crate::ui) enum ContentAvailability {
 
 impl From<bool> for ContentAvailability {
     fn from(visible: bool) -> Self {
-        if visible { Self::Visible } else { Self::Missing }
+        if visible {
+            Self::Visible
+        } else {
+            Self::Missing
+        }
     }
 }
 

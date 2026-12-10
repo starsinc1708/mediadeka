@@ -8,7 +8,9 @@ use std::{
 };
 
 use crate::{
-    playback::{ExternalPlayback, PlaybackMode, QueueEntry, SoundSource, SourceStart, relay::Relay},
+    playback::{
+        ExternalPlayback, PlaybackMode, QueueEntry, SoundSource, SourceStart, relay::Relay,
+    },
     storage::{Account, Store},
 };
 
@@ -126,7 +128,9 @@ impl Driver {
             None
         };
         let prefetched = if source_start.preference.allows_prefetch() {
-            self.prefetch.as_mut().and_then(|prefetch| prefetch.take(&entry))
+            self.prefetch
+                .as_mut()
+                .and_then(|prefetch| prefetch.take(&entry))
         } else {
             None
         };
@@ -227,7 +231,9 @@ impl Driver {
     pub(super) fn load(&mut self, mut input: Resolved) -> Result<(), String> {
         let volume = Self::percent(self.frame.volume);
         let internal_volume = self.internal_volume();
-        let strict = self.pending.as_ref()
+        let strict = self
+            .pending
+            .as_ref()
             .and_then(|pending| pending.source_start.preference.strict_target());
         let binding = input.revalidate_account(strict.is_some(), |account| {
             if strict.is_some_and(|(provider, profile)| {
@@ -418,9 +424,15 @@ impl Driver {
             .filter(|_| self.frame.status == Status::Paused)
             .map(|selected| selected.source);
         if matches!(self.frame.status, Status::Paused | Status::Playing)
-            && let Some(selected) = self.pending.as_ref().and_then(|pending| pending.selected.as_ref())
+            && let Some(selected) = self
+                .pending
+                .as_ref()
+                .and_then(|pending| pending.selected.as_ref())
         {
-            self.frame.sound.audio_profile = selected.account.as_ref().map(|account| account.profile.name.clone());
+            self.frame.sound.audio_profile = selected
+                .account
+                .as_ref()
+                .map(|account| account.profile.name.clone());
         }
         if self.frame.status == Status::Playing
             && let Some(pending) = self.pending.take()

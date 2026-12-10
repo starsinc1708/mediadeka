@@ -211,7 +211,10 @@ pub(crate) fn present(
         .into_iter()
         .flat_map(|track| {
             let media = match track.media {
-                Some(Media::Provider { provider: source, id }) if provider == source => Some(id),
+                Some(Media::Provider {
+                    provider: source,
+                    id,
+                }) if provider == source => Some(id),
                 _ => None,
             };
             std::iter::once(track.id).chain(media)
@@ -266,7 +269,9 @@ pub(crate) fn append(
     track: &str,
     cancelled: &AtomicBool,
 ) -> Result<(), ProviderError> {
-    append_guarded(provider, credentials, profile, id, track, cancelled, || Ok(()))
+    append_guarded(provider, credentials, profile, id, track, cancelled, || {
+        Ok(())
+    })
 }
 
 pub(crate) fn append_guarded(

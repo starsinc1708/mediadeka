@@ -11,7 +11,8 @@ use gpui::{Context, Pixels, Point, Task, Window};
 
 use crate::{
     music::library::{
-        EntryKey, LIBRARY_PAGE_SIZE, LibraryGeneration, LibraryIndex, LibraryRow, Scope, SmartProjection,
+        EntryKey, LIBRARY_PAGE_SIZE, LibraryGeneration, LibraryIndex, LibraryRow, Scope,
+        SmartProjection,
     },
     playback::QueuePlaybackRevision,
     storage::StoreError,
@@ -487,7 +488,9 @@ impl MainView {
         }
         pages.current.as_ref().filter(|generation| {
             generation.total > 0
-                && generation.compiled_smart().is_some_and(|compiled| compiled.is_fresh())
+                && generation
+                    .compiled_smart()
+                    .is_some_and(|compiled| compiled.is_fresh())
         })
     }
 
@@ -732,7 +735,12 @@ impl MainView {
         let compiled = pages.compiled_smart.clone();
         let inputs = compiled.is_none().then(|| {
             let batches = std::iter::once(library.local.clone())
-                .chain(library.sources.values().map(|source| source.entries.clone()))
+                .chain(
+                    library
+                        .sources
+                        .values()
+                        .map(|source| source.entries.clone()),
+                )
                 .collect::<Vec<_>>();
             (batches, library.matches.clone(), library.changes.clone())
         });

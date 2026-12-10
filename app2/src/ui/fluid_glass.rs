@@ -394,7 +394,8 @@ impl Render for Backdrop {
         let reduced_motion = cx.reduce_motion();
         let quality = self.quality.effective(window, reduced_motion);
         let optics = self.has_optics(cx);
-        let animated_scene = optics && !matches!(self.scene, Scene::Standalone { player: false, .. });
+        let animated_scene =
+            optics && !matches!(self.scene, Scene::Standalone { player: false, .. });
         let interval = if animated_scene {
             quality.frame_interval()
         } else {
@@ -456,7 +457,10 @@ impl Render for Backdrop {
             AudioAvailability::ReducedMotion
         } else if quality_paused {
             AudioAvailability::QualityLimited
-        } else if audio_enabled && active && self.active_audio_support == Some(AudioSupport::Unknown) {
+        } else if audio_enabled
+            && active
+            && self.active_audio_support == Some(AudioSupport::Unknown)
+        {
             AudioAvailability::Starting
         } else {
             capture_availability

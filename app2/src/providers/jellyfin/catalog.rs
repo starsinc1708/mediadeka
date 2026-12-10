@@ -188,12 +188,17 @@ impl<'a> Client<'a> {
     }
 
     pub(super) fn scoped(
-        credentials: &Credentials, profile: &str, cancelled: &'a AtomicBool,
+        credentials: &Credentials,
+        profile: &str,
+        cancelled: &'a AtomicBool,
     ) -> Result<Self, ProviderError> {
         let client = Self::open(credentials, None, Some(cancelled))?;
         let expected = super::profile_user(&client.address, profile)?;
         if !same_item_id(expected, &client.user) {
-            return Err(ProviderError::new(ErrorKind::Expired, crate::tr!("provider.jellyfin.other-profile")));
+            return Err(ProviderError::new(
+                ErrorKind::Expired,
+                crate::tr!("provider.jellyfin.other-profile"),
+            ));
         }
         Ok(client)
     }

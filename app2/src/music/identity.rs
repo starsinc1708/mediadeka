@@ -1001,7 +1001,10 @@ pub(crate) struct PageIdentityEvidence {
     confidence: IdentityConfidence,
 }
 
-pub(crate) fn page_identity_evidence(page: &MusicPage, profile_scope: Option<&str>) -> Vec<PageIdentityEvidence> {
+pub(crate) fn page_identity_evidence(
+    page: &MusicPage,
+    profile_scope: Option<&str>,
+) -> Vec<PageIdentityEvidence> {
     if page.reference.provider.is_profile_scoped()
         && profile_scope.is_none_or(|scope| scope.trim().is_empty())
     {
@@ -1009,9 +1012,19 @@ pub(crate) fn page_identity_evidence(page: &MusicPage, profile_scope: Option<&st
     }
     let mut evidence = Vec::<PageIdentityEvidence>::new();
     let mut push = |scheme, raw_value: &str, provenance, confidence| {
-        let Some(value) = normalize_identity_value(scheme, raw_value) else { return };
-        if !evidence.iter().any(|entry| entry.scheme == scheme && entry.value == value && entry.provenance == provenance) {
-            evidence.push(PageIdentityEvidence { scheme, value, provenance, raw_value: raw_value.to_owned(), confidence });
+        let Some(value) = normalize_identity_value(scheme, raw_value) else {
+            return;
+        };
+        if !evidence.iter().any(|entry| {
+            entry.scheme == scheme && entry.value == value && entry.provenance == provenance
+        }) {
+            evidence.push(PageIdentityEvidence {
+                scheme,
+                value,
+                provenance,
+                raw_value: raw_value.to_owned(),
+                confidence,
+            });
         }
     };
     use IdentityConfidence::{Decisive, Strong, Supporting};
@@ -1019,11 +1032,17 @@ pub(crate) fn page_identity_evidence(page: &MusicPage, profile_scope: Option<&st
     use IdentityScheme::{ArtistMbid, Isrc, ReleaseMbid, Upc};
     match page.reference.kind {
         ObjectKind::Track => {
-            if let Some(value) = &page.isrc { push(Isrc, value, ProviderField, Strong); }
+            if let Some(value) = &page.isrc {
+                push(Isrc, value, ProviderField, Strong);
+            }
         }
         ObjectKind::Album => {
-            if let Some(value) = &page.barcode { push(Upc, value, ProviderField, Supporting); }
-            if let Some(value) = page.release_details.as_ref()
+            if let Some(value) = &page.barcode {
+                push(Upc, value, ProviderField, Supporting);
+            }
+            if let Some(value) = page
+                .release_details
+                .as_ref()
                 .and_then(|details| details.musicbrainz_release_id.as_deref())
             {
                 push(ReleaseMbid, value, ProviderField, Decisive);
@@ -1031,9 +1050,15 @@ pub(crate) fn page_identity_evidence(page: &MusicPage, profile_scope: Option<&st
         }
         ObjectKind::Artist => {
             if let Some(details) = &page.artist_details {
-                for value in &details.identity_ids { push(ArtistMbid, value, ProviderField, Decisive); }
+                for value in &details.identity_ids {
+                    push(ArtistMbid, value, ProviderField, Decisive);
+                }
             }
-            if let Some(value) = page.url.as_deref().and_then(crate::model::musicbrainz_artist_from_url) {
+            if let Some(value) = page
+                .url
+                .as_deref()
+                .and_then(crate::model::musicbrainz_artist_from_url)
+            {
                 push(ArtistMbid, &value, ProviderLink, Decisive);
             }
         }
@@ -1050,13 +1075,22 @@ pub(crate) fn claims_from_page(
     observed_at_ms: u64,
 ) -> Vec<IdentityClaim> {
     let private = page.reference.provider.is_profile_scoped();
-    page_identity_evidence(page, profile_scope).into_iter().filter_map(|entry| {
-        IdentityClaim::new(
-            subject.clone(), entry.scheme, &entry.raw_value, source, entry.provenance,
-            entry.confidence, IdentityState::Candidate,
-            profile_scope.filter(|_| private).map(str::to_owned), observed_at_ms,
-        )
-    }).collect()
+    page_identity_evidence(page, profile_scope)
+        .into_iter()
+        .filter_map(|entry| {
+            IdentityClaim::new(
+                subject.clone(),
+                entry.scheme,
+                &entry.raw_value,
+                source,
+                entry.provenance,
+                entry.confidence,
+                IdentityState::Candidate,
+                profile_scope.filter(|_| private).map(str::to_owned),
+                observed_at_ms,
+            )
+        })
+        .collect()
 }
 
 pub(crate) fn recording_identity(claims: &[IdentityClaim]) -> RecordingIdentity {

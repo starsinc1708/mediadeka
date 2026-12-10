@@ -15,8 +15,8 @@ pub(crate) use link::{
     public_link, valid_mbid,
 };
 pub(crate) use lyrics::{
-    Line, Lookup, LyricTranslation, Lyrics, LyricsVersions, MAX_LINE_BYTES, MAX_TEXT_BYTES, Recording, Source,
-    Timing, Word,
+    Line, Lookup, LyricTranslation, Lyrics, LyricsVersions, MAX_LINE_BYTES, MAX_TEXT_BYTES,
+    Recording, Source, Timing, Word,
 };
 pub(crate) use page::{
     ArtistDetails, ArtistReleaseMetadata, MusicPage, ReleaseDetails, ReleaseKind,

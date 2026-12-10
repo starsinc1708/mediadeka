@@ -6,8 +6,8 @@ use guise::{Button, Size, TextInput};
 use crate::{
     providers::ProviderId,
     storage::{
-        SmartHistory, SmartHistoryPeriod, SmartLike, SmartPlaylist, SmartPlaylistRules, SmartSource,
-        valid_smart_release_year,
+        SmartHistory, SmartHistoryPeriod, SmartLike, SmartPlaylist, SmartPlaylistRules,
+        SmartSource, valid_smart_release_year,
     },
     ui::{
         Escape, MainView,
@@ -144,7 +144,10 @@ impl Rule {
             Self::Source => ("smart-playlist-source", "smart-playlist-source-menu"),
             Self::History => ("smart-playlist-history", "smart-playlist-history-menu"),
             Self::Like => ("smart-playlist-like", "smart-playlist-like-menu"),
-            Self::Availability => ("smart-playlist-availability", "smart-playlist-availability-menu"),
+            Self::Availability => (
+                "smart-playlist-availability",
+                "smart-playlist-availability-menu",
+            ),
         }
     }
 
@@ -290,7 +293,9 @@ impl MainView {
                 .release_year
                 .map(|year| year.to_string())
                 .unwrap_or_default();
-            editor.year.update(cx, |field, cx| field.set_text(&year, cx));
+            editor
+                .year
+                .update(cx, |field, cx| field.set_text(&year, cx));
         }
         if edit == Edit::Freeze {
             self.prepare_smart_freeze(cx);
@@ -343,7 +348,8 @@ impl MainView {
                 return;
             };
             if rules.release_year.is_some() && rules.source == SmartSource::Local {
-                self.smart_playlists.issue = Some(tr!("smart-playlist.year-local-unsupported").into());
+                self.smart_playlists.issue =
+                    Some(tr!("smart-playlist.year-local-unsupported").into());
                 cx.notify();
                 return;
             }
@@ -369,7 +375,11 @@ impl MainView {
                 &HISTORY,
             ))
             .chain(choice_label(playlist.rules.liked, SmartLike::Any, &LIKED))
-            .chain(choice_label(playlist.rules.offline_only, false, &AVAILABILITY))
+            .chain(choice_label(
+                playlist.rules.offline_only,
+                false,
+                &AVAILABILITY,
+            ))
             .chain(year.as_deref())
             .collect::<Vec<_>>()
             .join(" · ");

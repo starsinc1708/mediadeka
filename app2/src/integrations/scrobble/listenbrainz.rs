@@ -53,7 +53,7 @@ impl ListenBrainzAccount {
         Self {
             token: "fixture-token".into(),
             revision: String::new(),
-        durable: false,
+            durable: false,
             name: "ListenBrainz fixture".into(),
             endpoint: Some(endpoint),
         }

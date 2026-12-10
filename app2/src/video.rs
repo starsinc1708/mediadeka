@@ -7,8 +7,8 @@ mod progress;
 mod scan;
 mod schema;
 
-pub use schema::MIGRATION;
 pub(crate) use scan::{cache_poster_bytes, is_video as is_video_file};
+pub use schema::MIGRATION;
 
 pub use identity::{
     ConflictReason, DuplicateResolution, EpisodeKey, EpisodeMatch, MatchEvidence, TitleKey,

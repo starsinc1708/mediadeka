@@ -80,14 +80,17 @@ impl MainView {
                 GlassPalette::Glacier => "appearance-palette-glacier",
                 GlassPalette::Rosewood => "appearance-palette-rosewood",
             };
-            palette_choices = palette_choices.child(
-                control(id, choice.label(), selected, PALETTE_ORDER + index as isize)
-                    .when(interactive, |control| {
-                        control.on_activate(cx.listener(move |view, _, _, cx| {
-                            view.select_glass_palette(choice, cx)
-                        }))
-                    }),
-            );
+            palette_choices =
+                palette_choices.child(
+                    control(id, choice.label(), selected, PALETTE_ORDER + index as isize).when(
+                        interactive,
+                        |control| {
+                            control.on_activate(cx.listener(move |view, _, _, cx| {
+                                view.select_glass_palette(choice, cx)
+                            }))
+                        },
+                    ),
+                );
         }
         let palette_row = div()
             .id("appearance-palette-group")
@@ -204,7 +207,10 @@ impl MainView {
                                 );
                                 control_availability(
                                     tab,
-                                    ControlState { disabled: !interactive, ..ControlState::default() },
+                                    ControlState {
+                                        disabled: !interactive,
+                                        ..ControlState::default()
+                                    },
                                 )
                                 .when(interactive, |tab| {
                                     tab.on_activate(cx.listener(move |view, _, _, cx| {

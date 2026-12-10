@@ -1,8 +1,7 @@
 //! The workspace toolbar: history, global catalog search and window controls.
 
 use gpui::{
-    Context, Div, IntoElement, Role, Stateful, Window, WindowControlArea,
-    div, prelude::*, px,
+    Context, Div, IntoElement, Role, Stateful, Window, WindowControlArea, div, prelude::*, px,
 };
 use guise::{IconName, Size, Variant};
 
@@ -85,18 +84,16 @@ impl MainView {
                     .children(self.palette_results(window, material, cx)),
             )
             .when(!compact || self.global_search_pending(), |toolbar| {
-                toolbar.child(
-                    div()
-                        .flex_none()
-                        .size(px(24.))
-                        .when(self.global_search_pending(), |slot| {
-                            slot.child(refresh_indicator(
-                                "workspace-search-progress",
-                                crate::tr!("search.loading"),
-                                cx,
-                            ))
-                        }),
-                )
+                toolbar.child(div().flex_none().size(px(24.)).when(
+                    self.global_search_pending(),
+                    |slot| {
+                        slot.child(refresh_indicator(
+                            "workspace-search-progress",
+                            crate::tr!("search.loading"),
+                            cx,
+                        ))
+                    },
+                ))
             })
             .child(
                 div()
@@ -200,5 +197,4 @@ impl MainView {
             control
         }
     }
-
 }

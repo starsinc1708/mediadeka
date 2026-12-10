@@ -520,7 +520,10 @@ impl MainView {
         if self.active_collection_tab() != Some(LibraryTab::Tracks) {
             return;
         }
-        if self.smart_playlist().is_some_and(|playlist| playlist.rules.offline_only) {
+        if self
+            .smart_playlist()
+            .is_some_and(|playlist| playlist.rules.offline_only)
+        {
             self.rebuild_active_library(cx);
             return;
         }
@@ -662,8 +665,8 @@ impl MainView {
             } if self.library_profile_is_current(provider, &profile) => {
                 let library = &mut self.music.collections;
                 library.errors.remove(&provider);
-                let acknowledged = library
-                    .acknowledge_changes(&Scope::Provider { provider, profile }, &entries);
+                let acknowledged =
+                    library.acknowledge_changes(&Scope::Provider { provider, profile }, &entries);
                 if library
                     .sources
                     .get(&provider)
