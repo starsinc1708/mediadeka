@@ -114,6 +114,8 @@ pub(in crate::ui) enum Availability {
     Live,
     Unavailable,
     RouteUnavailable,
+    ReducedMotion,
+    QualityLimited,
 }
 
 impl Availability {
@@ -125,6 +127,8 @@ impl Availability {
             Self::Live => crate::tr!("visual.receiving-audio"),
             Self::Unavailable => crate::tr!("visual.audio-unavailable"),
             Self::RouteUnavailable => crate::tr!("visual.audio-route-unavailable"),
+            Self::ReducedMotion => crate::tr!("visual.audio-paused-reduced-motion"),
+            Self::QualityLimited => crate::tr!("visual.audio-paused-quality"),
         }
     }
 }

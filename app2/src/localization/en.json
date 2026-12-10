@@ -2157,6 +2157,8 @@
   "video.track-number": "Track {number}",
   "video.track-off": "Off",
   "visual.animated": "Animated",
+  "visual.audio-paused-quality": "Audio visualization is paused by the quality profile",
+  "visual.audio-paused-reduced-motion": "Audio visualization is paused while reduced motion is on",
   "visual.audio-route-unavailable": "This playback route does not supply audio for visualization",
   "visual.audio-unavailable": "Audio signal unavailable",
   "visual.auto-pattern": "Auto · {pattern}",

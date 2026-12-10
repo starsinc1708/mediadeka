@@ -387,9 +387,11 @@ impl Render for Backdrop {
                 };
             }
         }
-        let quality = self.quality.effective(window, cx.reduce_motion());
+        let reduced_motion = cx.reduce_motion();
+        let quality = self.quality.effective(window, reduced_motion);
         let optics = self.has_optics(cx);
-        let interval = if optics && !matches!(self.scene, Scene::Standalone { player: false, .. }) {
+        let animated_scene = optics && !matches!(self.scene, Scene::Standalone { player: false, .. });
+        let interval = if animated_scene {
             quality.frame_interval()
         } else {
             None
@@ -427,11 +429,10 @@ impl Render for Backdrop {
         let spectral_features = Modulation::uses_spectrum(settings.audio, settings.effects);
         let lighting = settings.audio.sensitivity() > 0
             && settings.audio.allows(crate::visual::AudioChannel::Lighting);
-        let audio_enabled = motion
-            && quality.reacts_to_audio()
-            && settings.audio.enabled
+        let audio_requested = settings.audio.enabled
             && (trace_visible || spectral_features || lighting)
             && self.sample.is_none_or(|sample| sample.live_audio);
+        let audio_enabled = audio_requested && motion && quality.reacts_to_audio();
         let unsupported = self.active_audio_support == Some(AudioSupport::Unavailable);
         let (features, capture_availability) = self.audio.update(
             audio_enabled && !unsupported,
@@ -440,7 +441,16 @@ impl Render for Backdrop {
             trace_visible,
             spectral_features,
         );
-        let availability = if audio_enabled && active && unsupported {
+        let quality_paused = audio_requested
+            && animated_scene
+            && self.active_audio_support.is_some()
+            && !quality.reacts_to_audio()
+            && can_present(window);
+        let availability = if quality_paused && reduced_motion {
+            AudioAvailability::ReducedMotion
+        } else if quality_paused {
+            AudioAvailability::QualityLimited
+        } else if audio_enabled && active && unsupported {
             AudioAvailability::RouteUnavailable
         } else if audio_enabled && active && self.active_audio_support == Some(AudioSupport::Unknown) {
             AudioAvailability::Starting

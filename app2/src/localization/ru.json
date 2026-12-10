@@ -2157,6 +2157,8 @@
   "video.track-number": "Дорожка {number}",
   "video.track-off": "Выкл",
   "visual.animated": "Динамический",
+  "visual.audio-paused-quality": "Визуализация приостановлена при текущем режиме качества",
+  "visual.audio-paused-reduced-motion": "Визуализация приостановлена: включено уменьшение движения",
   "visual.audio-route-unavailable": "Текущий тракт не предоставляет аудиосигнал для визуализации",
   "visual.audio-unavailable": "Аудиосигнал недоступен",
   "visual.auto-pattern": "Авто · {pattern}",
