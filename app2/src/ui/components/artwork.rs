@@ -8,8 +8,10 @@ use gpui::{
 use crate::providers::soundcloud_card_artwork;
 
 use cache::{Artwork, ArtworkCache, ArtworkImage, ArtworkRequest};
+#[cfg(all(test, feature = "capture", windows))]
+pub(in crate::ui) use cache::clear_artwork_cache;
 pub(in crate::ui) use cache::{
-    ArtworkClearStatus, artwork_clear_status, artwork_disk_usage, clear_artwork_cache,
+    ArtworkClearStatus, artwork_clear_status, artwork_disk_usage, clear_artwork_cache_when_finished,
     retire_unretained_images,
 };
 pub(in crate::ui) use colors::ArtworkColors;

@@ -37,6 +37,7 @@ use super::{
     fluid_glass::tokens::{self, radius, size, space, text},
 };
 pub(super) use antislop::AntislopSettings;
+pub(super) use artwork_cache::load_usage as load_artwork_cache_usage;
 #[cfg(feature = "capture")]
 pub(super) use appearance::menus::Samples as EditorialMenuSamples;
 pub(super) use genius::GeniusSettings;

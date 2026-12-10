@@ -449,13 +449,22 @@ pub(in crate::ui) fn artwork_disk_usage(
     disk::usage(profile_directory)
 }
 
+#[cfg(test)]
 pub(in crate::ui) fn clear_artwork_cache(cx: &mut App) {
+    clear_artwork_cache_when_finished(cx, |_| {});
+}
+
+pub(in crate::ui) fn clear_artwork_cache_when_finished(
+    cx: &mut App,
+    finished: impl FnOnce(&mut App) + 'static,
+) {
     let cache = cx.default_global::<ArtworkCache>();
     if cache.clear_task.is_some() {
         return;
     }
     let Some(profile) = cache.profile_directory.clone() else {
         cache.clear_status = ArtworkClearStatus::Failed;
+        cx.defer(finished);
         cx.refresh_windows();
         return;
     };
@@ -485,6 +494,7 @@ pub(in crate::ui) fn clear_artwork_cache(cx: &mut App) {
                 ArtworkClearStatus::Failed
             };
             cache.clear_task = None;
+            finished(cx);
             cx.refresh_windows();
         });
     });
