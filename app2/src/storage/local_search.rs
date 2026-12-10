@@ -338,6 +338,11 @@ impl Store {
                  FROM local_track_search_fuzzy
                  WHERE local_track_search_fuzzy MATCH ?1
                    AND rank MATCH 'bm25(8.0, 4.0, 1.0, 0.0)'
+                   AND rowid NOT IN (
+                        SELECT document.rowid
+                        FROM json_each(?3) AS skipped
+                        JOIN local_track_search_doc AS document ON document.path = skipped.value
+                   )
                  ORDER BY rank
                  LIMIT ?2
              )
@@ -345,27 +350,34 @@ impl Store {
              FROM matched {CANONICAL_TRACK}"
         );
         let mut statement = connection.prepare(&sql)?;
-        let mut seen: HashSet<_> = exclude.iter().cloned().collect();
+        let mut seen = exclude.clone();
         let mut scored = Vec::new();
         let broad = fuzzy_expression_with_grams(query, true);
-        let batch = if broad != expression {
-            FUZZY_CANDIDATES / 2
+        let phases = if broad != expression {
+            [
+                (expression, FUZZY_CANDIDATES / 2),
+                (broad, FUZZY_CANDIDATES),
+            ]
         } else {
-            FUZZY_CANDIDATES
+            [(expression, FUZZY_CANDIDATES), (broad, 0)]
         };
-        for (expression, budget) in [(&expression, batch), (&broad, FUZZY_CANDIDATES - batch)] {
-            if budget == 0 || cancelled.load(Ordering::Relaxed) {
-                continue;
+        let mut remaining = FUZZY_CANDIDATES;
+        for (expression, phase_cap) in phases {
+            if cancelled.load(Ordering::Relaxed) {
+                return Ok(Vec::new());
             }
-            let mut rows = statement.query(rusqlite::params![expression, budget])?;
+            let budget = remaining.min(phase_cap);
+            if budget == 0 {
+                break;
+            }
+            let skipped = serde_json::to_string(&seen)?;
+            let mut rows = statement.query(rusqlite::params![expression, budget, skipped])?;
             while let Some(row) = rows.next()? {
                 if cancelled.load(Ordering::Relaxed) {
                     return Ok(Vec::new());
                 }
+                remaining -= 1;
                 let path: String = row.get(0)?;
-                if seen.contains(&path) {
-                    continue;
-                }
                 let track = super::playlists::file_track_with_path(row, path.clone())?;
                 seen.insert(path);
                 let text = format!(
@@ -380,6 +392,9 @@ impl Store {
                     scored.push((score, ordinal, id, track));
                 }
             }
+        }
+        if cancelled.load(Ordering::Relaxed) {
+            return Ok(Vec::new());
         }
         scored.sort_unstable_by(|a, b| {
             (a.0, &a.3.added, a.2, a.1, &a.3.id).cmp(&(b.0, &b.3.added, b.2, b.1, &b.3.id))
@@ -581,6 +596,44 @@ mod tests {
                     .unwrap()
             )
             .is_empty()
+        );
+    }
+
+    #[test]
+    fn fuzzy_expansion_spends_budget_on_unseen_paths() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        playlist(&store, 1, "One");
+        store
+            .connect()
+            .unwrap()
+            .execute(
+                "WITH RECURSIVE ids(id) AS (
+                     SELECT 1 UNION ALL SELECT id + 1 FROM ids WHERE id < 202
+                 )
+                 INSERT INTO local_playlist_track
+                     (playlist_id, ordinal, path, title, artist, album, added)
+                 SELECT 1, id, 'C:/fixture/' || id || '.flac',
+                        CASE WHEN id = 201 THEN 'Foobar' WHEN id = 202 THEN 'Foxbar'
+                             ELSE 'Foobadelta' END,
+                        'Artist', 'Album', '2026-12-01'
+                 FROM ids",
+                [],
+            )
+            .unwrap();
+
+        let query = SearchQuery::parse("foobar").unwrap();
+        let exact = store.local_library_matches(&query, 30).unwrap();
+        assert_eq!(exact.len(), 1);
+        assert_eq!(exact[0].1.title, "Foobar");
+        let exclude = exact.into_iter().map(|(_, track)| track.id).collect();
+        assert_eq!(
+            titles(Some(
+                store
+                    .local_library_fuzzy_matches(&query, 29, &exclude)
+                    .unwrap()
+            )),
+            vec!["Foxbar".to_owned()]
         );
     }
 
