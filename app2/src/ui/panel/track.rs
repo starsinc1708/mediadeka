@@ -2,6 +2,7 @@
 //! the sounding record.
 
 mod controls;
+mod report;
 
 use std::time::Instant;
 
@@ -63,18 +64,18 @@ struct Subject<'a> {
     revision: Option<u64>,
     index: usize,
     track: &'a PlaylistTrack,
-    playing: bool,
+    follows_current: bool,
     list_selection: bool,
 }
 
 impl<'a> Subject<'a> {
-    fn from_entry(entry: &'a QueueEntry, playing: bool) -> Self {
+    fn from_entry(entry: &'a QueueEntry, follows_current: bool) -> Self {
         Self {
             key: &entry.playlist,
             revision: entry.playlist_revision,
             index: entry.index,
             track: &entry.track,
-            playing,
+            follows_current,
             list_selection: false,
         }
     }
@@ -137,7 +138,7 @@ impl MainView {
                     revision,
                     index,
                     track,
-                    playing: false,
+                    follows_current: false,
                     list_selection: true,
                 });
             }
@@ -178,7 +179,7 @@ impl MainView {
             revision,
             index,
             track,
-            playing,
+            follows_current,
             list_selection,
         }) = self.inspector_subject(cx)
         else {
@@ -192,12 +193,15 @@ impl MainView {
             .into_any_element();
         };
         let playable = can_resolve(key, track);
-        let sounding = player.current_entry().is_some_and(|entry| {
+        let matches_current = player.current_entry().is_some_and(|entry| {
             &entry.playlist == key
                 && entry.playlist_revision == revision
                 && entry.index == index
                 && entry.track.id == track.id
+                && entry.track.media == track.media
         });
+        let status = player.playback_status();
+        let heading = report::heading(status, matches_current, follows_current);
         let url: Option<String> = track_target(key, track).and_then(|target| target.object.url());
         let entry = (!list_selection).then(|| QueueEntry {
             playlist: key.clone(),
@@ -288,7 +292,7 @@ impl MainView {
             .flex_wrap()
             .items_center()
             .gap(px(space::SM))
-            .child(self.inspector_play(playable, playing, index, entry.as_ref(), cx))
+            .child(self.inspector_play(playable, follows_current, index, entry.as_ref(), cx))
             .child(self.like_control("playlist-inspector-like", 595, key, track, cx))
             .child(self.inspector_enqueue(playable, entry, index, cx));
         let overview = div()
@@ -380,12 +384,9 @@ impl MainView {
                         ))
                     })
             });
-        let audio = if sounding {
-            let (source, report) = player.sound_report();
-            source.map(|source| current_sound(source, report, ink))
-        } else {
-            None
-        };
+        let (source, sound) = player.sound_report();
+        let audio = report::source_for_subject(status, matches_current, source)
+            .map(|source| current_sound(source, sound, ink));
         let split_details =
             short && !super::inline(window) && window.viewport_size().width >= px(760.);
         let metadata = (details.is_some() || audio.is_some()).then(|| {
@@ -403,11 +404,7 @@ impl MainView {
             .id("playlist-inspector")
             .accessibility_id("playlist-inspector")
             .role(Role::Group)
-            .aria_label(if playing {
-                crate::tr!("player.now-playing")
-            } else {
-                crate::tr!("track.selected")
-            })
+            .aria_label(heading)
             .relative()
             .flex()
             .flex_col()
@@ -421,11 +418,7 @@ impl MainView {
                 div()
                     .text_size(px(text::CAPTION))
                     .text_color(ink.secondary)
-                    .child(if playing {
-                        crate::tr!("player.now-playing")
-                    } else {
-                        crate::tr!("track.selected")
-                    }),
+                    .child(heading),
             )
             .child(overview)
             .children(metadata);

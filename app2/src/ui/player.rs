@@ -460,6 +460,10 @@ impl PlayerBar {
         (self.playback.audio_device(), self.playback.devices())
     }
 
+    pub(super) fn playback_status(&self) -> &Status {
+        self.playback.status()
+    }
+
     pub(super) fn is_playing(&self) -> bool {
         matches!(self.playback.status(), Status::Playing)
     }
