@@ -157,6 +157,7 @@ impl Request<'_> {
         let results = match catalog::search(
             target.provider,
             &credentials,
+            &target.profile,
             ObjectKind::Album,
             &query,
             self.cancelled,

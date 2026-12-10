@@ -9,16 +9,21 @@ use crate::{
 use super::playlists::{profile_snapshot, test_profile};
 
 fn saved_catalog_connection(provider: ProviderId) -> Credentials {
+    saved_catalog_profile(provider).1
+}
+
+fn saved_catalog_profile(provider: ProviderId) -> (crate::providers::Profile, Credentials) {
     let snapshot = profile_snapshot("MEDIADEKA_CATALOG_TEST_PROFILE");
     let store = Store::open(snapshot.path()).expect("open isolated profile");
     let account = store
         .preferred_account(provider)
         .expect("read preferred account")
         .expect("provider account in the supplied profile");
-    store
+    let credentials = store
         .credentials(&account)
         .expect("read stored connection")
-        .expect("credentials for the selected account")
+        .expect("credentials for the selected account");
+    (account.profile, credentials)
 }
 
 #[test]
@@ -168,6 +173,7 @@ fn live_catalog_spotify() {
     let search = catalog::search(
         provider,
         &session.credentials,
+        &session.profile,
         ObjectKind::Album,
         "Daft Punk Random Access Memories",
         &cancelled,
@@ -238,6 +244,7 @@ fn live_catalog_spotify() {
     let recordings = catalog::search(
         provider,
         &session.credentials,
+        &session.profile,
         ObjectKind::Track,
         "Daft Punk Get Lucky",
         &cancelled,
@@ -265,10 +272,11 @@ fn live_catalog_spotify() {
 fn live_catalog_soundcloud() {
     let cancelled = AtomicBool::new(false);
     let provider = ProviderId::SoundCloud;
-    let credentials = saved_catalog_connection(provider);
+    let (profile, credentials) = saved_catalog_profile(provider);
     let hits = catalog::search(
         provider,
         &credentials,
+        &profile,
         ObjectKind::Track,
         "Daft Punk Get Lucky",
         &cancelled,
@@ -288,6 +296,7 @@ fn live_catalog_soundcloud() {
     let artists = catalog::search(
         provider,
         &credentials,
+        &profile,
         ObjectKind::Artist,
         "Daft Punk",
         &cancelled,
@@ -328,6 +337,7 @@ fn live_catalog_yandex() {
     let hits = catalog::search(
         provider,
         &session.credentials,
+        &session.profile,
         ObjectKind::Artist,
         "Daft Punk",
         &cancelled,
@@ -363,6 +373,7 @@ fn live_catalog_youtube() {
     let hits = catalog::search(
         provider,
         &session.credentials,
+        &session.profile,
         ObjectKind::Artist,
         "Daft Punk",
         &cancelled,

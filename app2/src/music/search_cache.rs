@@ -241,6 +241,7 @@ impl<'a> Search<'a> {
                 catalog::search(
                     account.provider,
                     &credentials,
+                    &account.profile,
                     self.key.scope.kind,
                     query,
                     cancelled,

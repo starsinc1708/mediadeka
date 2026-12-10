@@ -256,6 +256,7 @@ fn find_isrc(
     let rows = catalog::search(
         provider,
         &credentials,
+        &account.profile,
         ObjectKind::Track,
         query.trim(),
         cancelled,

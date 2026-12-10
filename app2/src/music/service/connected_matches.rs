@@ -62,6 +62,7 @@ pub(super) fn find(
         let candidates = match catalog::search(
             provider,
             &credentials,
+            &account.profile,
             source.reference.kind,
             query.trim(),
             cancelled,

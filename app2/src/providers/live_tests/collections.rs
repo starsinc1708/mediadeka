@@ -58,6 +58,7 @@ fn live_jellyfin_account_collections() {
     let matches = crate::providers::catalog::search(
         session.provider,
         &session.credentials,
+        &session.profile,
         crate::model::ObjectKind::Track,
         &tracks[0].title,
         &cancelled,

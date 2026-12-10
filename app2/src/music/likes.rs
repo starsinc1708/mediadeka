@@ -380,9 +380,16 @@ pub(crate) fn candidates(
         &query
     };
     let search = |query: &str| {
-        let matches = catalog::search(provider, &credentials, ObjectKind::Track, query, cancelled)
-            .map(|pages| pages.into_iter().filter_map(candidate).collect::<Vec<_>>())
-            .map_err(message)?;
+        let matches = catalog::search(
+            provider,
+            &credentials,
+            &account.profile,
+            ObjectKind::Track,
+            query,
+            cancelled,
+        )
+        .map(|pages| pages.into_iter().filter_map(candidate).collect::<Vec<_>>())
+        .map_err(message)?;
         current_binding(store, account).map_err(message)?;
         Ok::<_, String>(matches)
     };
