@@ -465,10 +465,23 @@ fn retain_playlist(error: &ReadError) -> bool {
 
 fn playlist_failure(key: &PlaylistKey, error: &ReadError) -> SourceFailure {
     let needs_sign_in = error.needs_sign_in();
-    let message = if needs_sign_in && matches!(key, PlaylistKey::Source { profile: None, .. }) {
-        tr!("playlist.account-required").into()
-    } else {
-        error.to_string()
+    let message = match error {
+        _ if needs_sign_in && matches!(key, PlaylistKey::Source { profile: None, .. }) => {
+            tr!("playlist.account-required").into()
+        }
+        ReadError::Provider(_) if needs_sign_in => tr!("playlist.source-sign-in").into(),
+        ReadError::Provider(error) => match error.kind {
+            ErrorKind::Network => key.provider().map_or_else(
+                || tr!("playlist.refresh-read-error").into(),
+                |provider| crate::trf!("provider.network", name = provider.display_name()),
+            ),
+            ErrorKind::RateLimited { .. } => tr!("settings.connections.rate-limited").into(),
+            _ => tr!("playlist.refresh-provider-error").into(),
+        },
+        ReadError::Store(_) | ReadError::Access(crate::playlist::library::AccessError::Store(_)) => {
+            tr!("playlist.refresh-read-error").into()
+        }
+        ReadError::Access(_) | ReadError::Removed => error.to_string(),
     };
     SourceFailure {
         message,

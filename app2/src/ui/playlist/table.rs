@@ -11,6 +11,7 @@ use crate::ui::{
     assets::{mark, provider_mark},
     components::{
         Activate, activation_position, button,
+        content_state::ContentPresentation,
         music::{fluid_cover_slot, time_label},
         overlay::{SelectChoice, SelectLabel},
         search_input::{Scope, SearchInput},
@@ -79,14 +80,14 @@ impl MainView {
                             self.playlist
                                 .open
                                 .as_ref()
-                                .filter(|open| open.request.is_some())
-                                .map(|_| {
-                                    crate::ui::components::content_state::refresh_indicator(
-                                        "playlist-refreshing",
-                                        tr!("playlist.refreshing"),
-                                        cx,
-                                    )
-                                }),
+                                .map(|open| open.presentation())
+                                .filter(|presentation| *presentation == ContentPresentation::Refreshing)
+                                .and_then(|presentation| presentation.render_status(
+                                    "playlist-refreshing",
+                                    tr!("playlist.refreshing"),
+                                    None,
+                                    cx,
+                                )),
                         ),
                     )
                     .child(div().flex_none().child(self.playlist_sort_select(layout.compact, window, cx)))

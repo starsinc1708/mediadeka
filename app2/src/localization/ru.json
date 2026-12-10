@@ -978,6 +978,8 @@
   "playlist.queued-next": "Будет играть следующим",
   "playlist.refresh": "Обновить",
   "playlist.refresh-before-retry": "Список изменился. Обновите плейлист и повторите действие.",
+  "playlist.refresh-read-error": "Не удалось прочитать плейлист с диска.",
+  "playlist.refresh-provider-error": "Сервис не смог загрузить плейлист. Попробуйте позже.",
   "playlist.refreshing": "Обновляем плейлист…",
   "playlist.remove-track": "Убрать из плейлиста",
   "playlist.removed-from-library": "Плейлист удалён из медиатеки.",

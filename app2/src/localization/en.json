@@ -978,6 +978,8 @@
   "playlist.queued-next": "Queued to play next",
   "playlist.refresh": "Refresh",
   "playlist.refresh-before-retry": "The list changed. Refresh the playlist and try again.",
+  "playlist.refresh-read-error": "Couldn't read the playlist from disk.",
+  "playlist.refresh-provider-error": "The service couldn't load this playlist. Try again later.",
   "playlist.refreshing": "Refreshing playlist…",
   "playlist.remove-track": "Remove from playlist",
   "playlist.removed-from-library": "The playlist was removed from your library.",
