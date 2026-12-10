@@ -122,6 +122,70 @@ fn smart_playlist_combines_alias_facts_and_keeps_source_artist_on_one_member() {
 }
 
 #[test]
+fn smart_playlist_local_server_tracks_require_the_current_profile() {
+    let saved = |provider: ProviderId, profile: Option<&str>, id: &str| {
+        Entry::track(
+            Scope::Local,
+            PlaylistKey::Source {
+                provider,
+                profile: profile.map(str::to_owned),
+                id: format!("track:{id}"),
+            },
+            track(
+                id,
+                "Saved",
+                "Artist",
+                Some(Media::Provider {
+                    provider,
+                    id: id.into(),
+                }),
+            ),
+            true,
+        )
+    };
+    let entries: Arc<[Entry]> = Arc::from([
+        saved(ProviderId::Jellyfin, None, "unbound-jellyfin"),
+        saved(ProviderId::OpenSubsonic, None, "unbound-opensubsonic"),
+        saved(ProviderId::Jellyfin, Some("home"), "home-track"),
+        saved(ProviderId::Jellyfin, Some("away"), "away-track"),
+        saved(ProviderId::YouTubeMusic, None, "public-track"),
+        local("original.flac", "Original", "Artist"),
+    ]);
+    let visible = |profile: Option<&str>| {
+        let facts = SmartPlaylistFacts {
+            active_profiles: profile
+                .map(|profile| (ProviderId::Jellyfin, profile.to_owned()))
+                .into_iter()
+                .collect(),
+            ..SmartPlaylistFacts::default()
+        };
+        let index = smart_index(
+            [Arc::clone(&entries)],
+            &MatchLinks::default(),
+            &BTreeMap::new(),
+            &facts,
+        );
+        let mut ids: Vec<_> = index
+            .rows
+            .iter()
+            .flat_map(LibraryRow::entries)
+            .map(|entry| entry.identity().unwrap().id)
+            .collect();
+        ids.sort();
+        ids
+    };
+    assert_eq!(
+        visible(Some("home")),
+        ["home-track", "original.flac", "public-track"]
+    );
+    assert_eq!(
+        visible(Some("away")),
+        ["away-track", "original.flac", "public-track"]
+    );
+    assert_eq!(visible(None), ["original.flac", "public-track"]);
+}
+
+#[test]
 fn smart_playlist_matches_saved_guest_likes_and_confirmed_guest_starts() {
     let profile = tempfile::tempdir().unwrap();
     let store = Store::open(profile.path()).unwrap();

@@ -229,9 +229,9 @@ fn smart_index(
     LibraryIndex::build_filtered(batches, &active_links(matches, facts), changes, |entry| {
         matches!(&entry.action, EntryAction::Track(_, _))
             && match &entry.key.0 {
-                Scope::Local => entry.identity().is_none_or(|identity| {
-                    identity.profile.is_none() || active_identity(&identity, facts)
-                }),
+                Scope::Local => entry
+                    .identity()
+                    .is_none_or(|identity| active_identity(&identity, facts)),
                 Scope::Provider { provider, profile } => {
                     facts.active_profiles.get(provider) == Some(profile)
                 }
