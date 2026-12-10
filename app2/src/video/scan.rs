@@ -483,13 +483,13 @@ pub fn parse_name_with_folders(stem: &str, folders: &[&str]) -> ParsedName {
         }
         let (title, year) = split_year(folder);
         title
-            .filter(|title| is_usable_title(title))
+            .filter(|title| is_usable_folder_title(title))
             .map(|title| (title, year))
     });
     let title = parsed
         .title
         .clone()
-        .filter(|title| is_usable_title(title))
+        .filter(|title| is_usable_stem_title(title))
         .or_else(|| folder.as_ref().map(|(title, _)| title.clone()))
         .unwrap_or_else(|| tr!("video.library.untitled").to_owned());
     ParsedName {
@@ -538,7 +538,21 @@ fn parse_stem(stem: &str) -> ParsedStem {
     }
 }
 
-fn is_usable_title(title: &str) -> bool {
+fn is_usable_stem_title(title: &str) -> bool {
+    if !title.chars().any(char::is_alphabetic) {
+        return false;
+    }
+    let (first, rest) = title.split_once(' ').unwrap_or((title, ""));
+    let first = first.to_lowercase();
+    if !GENERIC_FOLDERS.contains(&first.as_str()) {
+        return true;
+    }
+    let numbered_season = matches!(first.as_str(), "season" | "сезон")
+        && rest.bytes().all(|byte| byte.is_ascii_digit());
+    !rest.is_empty() && !numbered_season
+}
+
+fn is_usable_folder_title(title: &str) -> bool {
     if !title.chars().any(char::is_alphabetic) {
         return false;
     }
