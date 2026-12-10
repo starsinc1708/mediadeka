@@ -89,3 +89,52 @@ jobs:
             dist/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 14
+
+  torrent-worker-candidate:
+    if: github.event.pull_request.head.ref == 'implementation/tim-186-torrent-transport-v5'
+    runs-on: windows-2025
+    timeout-minutes: 75
+    env:
+      VCPKG_REVISION: a11353c6c816809f7bcfb5b3cacc8be9c4bb6b62
+      VCPKG_DISABLE_METRICS: '1'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Fetch pinned vcpkg tooling
+        shell: pwsh
+        run: |
+          $vcpkg = Join-Path $env:RUNNER_TEMP 'mediadeka-vcpkg'
+          git init $vcpkg
+          if ($LASTEXITCODE -ne 0) { throw 'git init failed' }
+          git -C $vcpkg fetch --depth 1 https://github.com/microsoft/vcpkg.git $env:VCPKG_REVISION
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned dependency bootstrap fetch failed' }
+          git -C $vcpkg checkout --detach FETCH_HEAD
+          if ($LASTEXITCODE -ne 0 -or (git -C $vcpkg rev-parse HEAD) -ne $env:VCPKG_REVISION) {
+            throw 'Unexpected tooling revision'
+          }
+          & (Join-Path $vcpkg 'bootstrap-vcpkg.bat') -disableMetrics
+          if ($LASTEXITCODE -ne 0) { throw 'vcpkg bootstrap failed' }
+      - name: Build and verify static Windows candidate
+        shell: pwsh
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $install = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$install) { throw 'Missing Visual Studio x64 tools' }
+          Import-Module (Join-Path $install 'Common7/Tools/Microsoft.VisualStudio.DevShell.dll')
+          Enter-VsDevShell -VsInstallPath $install -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
+          $toolchain = Join-Path $env:RUNNER_TEMP 'mediadeka-vcpkg/scripts/buildsystems/vcpkg.cmake'
+          $output = Join-Path $env:RUNNER_TEMP 'mediadeka-torrent-windows-candidate'
+          ./scripts/Build-Release.ps1 -RequireClean -BuildTorrentWorkerCandidate -TorrentWorkerDependencyToolchain $toolchain -OutputDirectory $output
+          $worker = Get-ChildItem -LiteralPath $output -Recurse -Filter mediadeka-torrent-worker.exe |
+            Where-Object { $_.DirectoryName -like '*candidate\bin' } | Select-Object -First 1
+          if (!$worker) { throw 'Missing verified candidate' }
+          python native/torrent-worker/verify_worker.py $worker.FullName
+          if ($LASTEXITCODE -ne 0) { throw 'Native author-owned fixture did not pass' }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mediadeka-torrent-worker-windows-x64-candidate
+          path: ${{ runner.temp }}/mediadeka-torrent-windows-candidate/*/candidate/
+          if-no-files-found: error
+          retention-days: 7
