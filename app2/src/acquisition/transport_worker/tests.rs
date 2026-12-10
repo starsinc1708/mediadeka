@@ -4,16 +4,27 @@ use super::*;
 fn paired_worker_hash_cannot_be_substituted_by_a_script_or_symlink() {
     let scratch = tempfile::tempdir().unwrap();
     let path = scratch.path().join("helper");
-    let current = env::current_exe().unwrap();
-    fs::copy(current, &path).unwrap();
+    let platform_elf = Path::new("/bin/true").canonicalize().unwrap();
+    fs::copy(platform_elf, &path).unwrap();
     let mut body = File::open(&path).unwrap();
-    let (digest, _) = hash_bounded(&mut body, 64 * 1024 * 1024, &mut || Ok(())).unwrap();
+    let (digest, _) = hash_bounded(&mut body, MAX_EXECUTABLE_BYTES, &mut || Ok(())).unwrap();
     let hash = digest
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect::<String>();
     assert!(open_verified_worker(&path, &hash, &mut || Ok(())).is_ok());
     assert!(open_verified_worker(&path, &"0".repeat(64), &mut || Ok(())).is_err());
+    let script_path = scratch.path().join("script");
+    fs::write(&script_path, b"#!/bin/sh\nexit 0\n").unwrap();
+    use std::os::unix::fs::PermissionsExt as _;
+    fs::set_permissions(&script_path, fs::Permissions::from_mode(0o700)).unwrap();
+    let mut script = File::open(&script_path).unwrap();
+    let (digest, _) = hash_bounded(&mut script, MAX_EXECUTABLE_BYTES, &mut || Ok(())).unwrap();
+    let script_hash = digest
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    assert!(open_verified_worker(&script_path, &script_hash, &mut || Ok(())).is_err());
     let link = scratch.path().join("link");
     std::os::unix::fs::symlink(&path, &link).unwrap();
     assert!(open_verified_worker(&link, &hash, &mut || Ok(())).is_err());
