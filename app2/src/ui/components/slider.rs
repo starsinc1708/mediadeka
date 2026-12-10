@@ -2,7 +2,10 @@ mod drag;
 
 use crate::ui::{
     components::glass_control::{Kind, Material},
-    design_system::materials::{self, Interaction, action as editorial},
+    design_system::{
+        controls::{ControlState, control_availability},
+        materials::{self, Interaction, action as editorial},
+    },
     fluid_glass::tokens as fluid,
     theme::fluid_high_contrast,
 };
@@ -196,9 +199,6 @@ fn slider_view<T: 'static>(
         .aria_numeric_value(settings.value)
         .aria_numeric_value_step(settings.step)
         .aria_orientation(Orientation::Horizontal)
-        .when(!settings.enabled, |track| {
-            track.aria_description(crate::tr!("status.unavailable"))
-        })
         .relative()
         .h(px(if preview.is_some() {
             PREVIEW_HIT_HEIGHT
@@ -339,6 +339,13 @@ fn slider_view<T: 'static>(
                     }
                 })
         });
+    let track = control_availability(
+        track,
+        ControlState {
+            disabled: !settings.enabled,
+            ..ControlState::default()
+        },
+    );
     div().min_w_0().flex_1().child(track)
 }
 
