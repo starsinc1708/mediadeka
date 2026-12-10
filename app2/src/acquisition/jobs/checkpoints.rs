@@ -129,25 +129,27 @@ fn private_owned(meta: &Metadata) -> bool {
 }
 
 fn owned_file(_path: &Path, meta: &Metadata) -> bool {
-    if !meta.is_file() || !private_owned(meta) {
+    if !meta.is_file() {
         return false;
     }
     #[cfg(unix)]
     {
-        meta.nlink() == 1
+        // SAFETY: geteuid has no pointers or other preconditions.
+        meta.nlink() == 1 && meta.uid() == unsafe { libc::geteuid() }
     }
     #[cfg(windows)]
     {
         use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
-        std::fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
-            .open(_path)
-            .is_ok_and(|file| {
-                file.metadata()
-                    .is_ok_and(|metadata| private_owned(&metadata) && metadata.is_file())
-                    && super::super::import::native_file_id(&file).is_ok()
-            })
+        private_owned(meta)
+            && std::fs::OpenOptions::new()
+                .read(true)
+                .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+                .open(_path)
+                .is_ok_and(|file| {
+                    file.metadata()
+                        .is_ok_and(|metadata| private_owned(&metadata) && metadata.is_file())
+                        && super::super::import::native_file_id(&file).is_ok()
+                })
     }
 }
 
