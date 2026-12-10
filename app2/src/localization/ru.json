@@ -406,6 +406,8 @@
   "history.start-playing": "Начните воспроизведение в медиатеке, чтобы добавить запись в историю.",
   "history.statistics": "Статистика",
   "history.stats.actual-sources": "Источники звука по замерам",
+  "history.stats.all-audio-sources": "Все источники",
+  "history.stats.audio-source-filter": "Источник звука",
   "history.stats.back-to-summary": "Назад к статистике",
   "history.stats.comparison": "Сравнение равных периодов",
   "history.stats.coverage-from": "Время измеряется с {date}",

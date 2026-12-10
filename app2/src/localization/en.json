@@ -406,6 +406,8 @@
   "history.start-playing": "Play a track from your library to add it to your history.",
   "history.statistics": "Statistics",
   "history.stats.actual-sources": "Measured audio sources",
+  "history.stats.all-audio-sources": "All audio sources",
+  "history.stats.audio-source-filter": "Audio source",
   "history.stats.back-to-summary": "Back to statistics",
   "history.stats.comparison": "Compare equal periods",
   "history.stats.coverage-from": "Listening time is measured from {date}",

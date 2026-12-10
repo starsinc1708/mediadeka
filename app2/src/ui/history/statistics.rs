@@ -10,10 +10,11 @@ use crate::{
     localization,
     providers::ProviderId,
     storage::{AccountSummary, ListeningStatsDetail, ListeningStatsEntity,
-        ListeningStatsPeriod as Period, ListeningStatsReport, Store},
+        ListeningStatsPeriod as Period, ListeningStatsReport, ListeningStatsSourceFilter as SourceFilter, Store},
     ui::{
         components::{
             content_state::{NoticeTone, error_state, inline_notice, loading_state, refresh_indicator},
+            overlay::{Select, SelectChoice, SelectLabel},
             scroll_viewport::{Density, FluidScrollViewport},
             scrollbar::{ScrollChrome, ScrollSurface, scrollbar_element},
             section_tab,
@@ -66,6 +67,9 @@ pub(super) struct StatisticsUi {
     generation: u64,
     accounts: Vec<(ProviderId, String)>,
     scope: Option<SpaceKey>,
+    source: SourceFilter,
+    source_choices: Vec<SourceFilter>,
+    source_picker: Option<Select>,
     report: Report,
     task: Option<Task<()>>,
     detail: Option<DetailView>,
@@ -83,6 +87,13 @@ struct DetailView {
 }
 
 impl StatisticsUi {
+    pub(super) fn new(cx: &Context<MainView>) -> Self {
+        Self {
+            source_picker: Some(Select::new(75, cx).with_trigger_width(216.)),
+            ..Self::default()
+        }
+    }
+
     pub(super) fn is_open(&self) -> bool {
         self.open
     }
@@ -99,9 +110,18 @@ impl StatisticsUi {
         self.detail.take();
     }
 
+    pub(super) fn reset_source_picker(&mut self) {
+        if let Some(picker) = &mut self.source_picker {
+            picker.reset();
+        }
+    }
+
     fn clear(&mut self) {
         self.advance_generation();
         self.clear_detail();
+        self.reset_source_picker();
+        self.source = SourceFilter::All;
+        self.source_choices.clear();
         self.report = Report::Loading;
     }
 }
@@ -128,8 +148,7 @@ impl MainView {
         }
         let scope = self.history.space_key();
         if !self.listening_stats_scope_matches() {
-            self.history.statistics.clear_detail();
-            self.history.statistics.report = Report::Loading;
+            self.history.statistics.clear();
             self.history.statistics.scope = Some(scope.clone());
             self.history.statistics.accounts = self
                 .listening_stats_accounts()
@@ -139,11 +158,12 @@ impl MainView {
         let stats = &mut self.history.statistics;
         let generation = stats.advance_generation();
         let period = stats.period;
+        let source = stats.source.clone();
         let today = Local::now().date_naive();
         stats.task = Some(cx.spawn(async move |view, cx| {
             let result = crate::runtime::database()
                 .spawn(move || Store::open_default()?.listening_stats_in(
-                    period, today, scope.kind, &scope.provider, &scope.profile_id,
+                    period, today, (scope.kind, &scope.provider, &scope.profile_id), &source,
                 ))
                 .await;
             let _ = view.update(cx, |view, cx| {
@@ -159,7 +179,21 @@ impl MainView {
                     return;
                 }
                 match result {
-                    Ok(report) => stats.report = Report::Ready(report),
+                    Ok(report) => {
+                        if stats.source != SourceFilter::All
+                            && !report.source_choices.contains(&stats.source)
+                        {
+                            stats.source = SourceFilter::All;
+                            stats.source_choices = report.source_choices;
+                            stats.clear_detail();
+                            stats.reset_source_picker();
+                            stats.report = Report::Loading;
+                            view.refresh_listening_stats(cx);
+                            return;
+                        }
+                        stats.source_choices.clone_from(&report.source_choices);
+                        stats.report = Report::Ready(report);
+                    }
                     Err(error) => {
                         eprintln!("Не удалось прочитать статистику прослушивания: {error}");
                         stats.report = match std::mem::take(&mut stats.report) {
@@ -208,10 +242,11 @@ impl MainView {
         let entity = detail.entity.clone();
         let generation = stats.detail_generation;
         let period = stats.period;
+        let source = stats.source.clone();
         stats.detail_task = Some(cx.spawn(async move |view, cx| {
             let result = crate::runtime::database().spawn(move || {
                 Store::open_default()?.listening_stats_detail(
-                    period, today, (scope.kind, &scope.provider, &scope.profile_id), &entity,
+                    period, today, (scope.kind, &scope.provider, &scope.profile_id), &source, &entity,
                 )
             }).await;
             let _ = view.update(cx, |view, cx| {
@@ -275,6 +310,7 @@ impl MainView {
                             } else {
                                 view.history.statistics.advance_generation();
                                 view.history.statistics.clear_detail();
+                                view.history.statistics.reset_source_picker();
                                 cx.notify();
                             }
                         },
@@ -421,6 +457,7 @@ impl MainView {
                         tr!("history.stats.scope"), tr!("history.stats.scope-unbound"), cx,
                     )),
             )
+            .children(self.listening_stats_source_picker(margin, accounts, window, cx))
             .child(
                 div()
                     .relative()
@@ -476,6 +513,69 @@ impl MainView {
                     )
                     .child(self.scrollbar_guide(surface, chrome, cx)),
             )
+    }
+
+    fn listening_stats_source_picker(
+        &self, margin: f32, accounts: &[AccountSummary], window: &Window, cx: &Context<Self>,
+    ) -> Option<Div> {
+        let stats = &self.history.statistics;
+        let picker = stats.source_picker.as_ref()?;
+        let current = self.listening_stats_scope_matches();
+        let source = if current { &stats.source } else { &SourceFilter::All };
+        let choices = std::iter::once(SourceFilter::All)
+            .chain(stats.source_choices.iter().filter(|_| current).cloned())
+            .collect::<Vec<_>>();
+        let label = tr!("history.stats.audio-source-filter");
+        let value = source_filter_label(source, accounts);
+        let options = choices.iter().enumerate().map(|(index, choice)| {
+            SelectChoice::new(
+                format!("history-stats-audio-source-{index}"),
+                source_filter_label(choice, accounts),
+                source == choice,
+            )
+        }).collect();
+        Some(div().flex_none().flex().flex_wrap().items_center()
+            .gap(px(tokens::space::SM)).px(px(margin)).pb(px(4.))
+            .child(div().text_size(px(tokens::text::CAPTION))
+                .text_color(ink_secondary(self.fluid_high_contrast(cx))).child(label))
+            .child(picker.view(
+                SelectLabel {
+                    trigger: "history-stats-audio-source",
+                    menu: "history-stats-audio-source-options",
+                    label,
+                    value: value.into(),
+                    display: None,
+                    enabled: choices.len() > 1,
+                },
+                options,
+                |view| view.history.statistics.source_picker.as_mut()
+                    .expect("rendered statistics audio source picker"),
+                move |view, index, _, cx| {
+                    let Some(choice) = choices.get(index) else { return };
+                    view.select_listening_stats_source(choice, cx);
+                },
+                self.glass_controls(cx),
+                !self.reduced_motion && !self.fluid_high_contrast(cx),
+                window,
+                cx,
+            )))
+    }
+
+    fn select_listening_stats_source(&mut self, choice: &SourceFilter, cx: &mut Context<Self>) {
+        if self.music_page() != Page::History || !self.listening_stats_scope_matches() {
+            return;
+        }
+        let stats = &mut self.history.statistics;
+        if !stats.open || stats.source == *choice
+            || (*choice != SourceFilter::All && !stats.source_choices.contains(choice))
+        {
+            return;
+        }
+        stats.clear_detail();
+        stats.source = choice.clone();
+        stats.report = Report::Loading;
+        reset_scroll(self);
+        self.refresh_listening_stats(cx);
     }
 
     fn listening_stats_detail_view(&self, detail: &DetailView, cx: &Context<Self>) -> Div {
@@ -850,6 +950,16 @@ struct MeasurementSpan {
     end: NaiveDate,
     plays: u64,
     listened_ms: u64,
+}
+
+fn source_filter_label(filter: &SourceFilter, accounts: &[AccountSummary]) -> String {
+    match filter {
+        SourceFilter::All => tr!("history.stats.all-audio-sources").to_owned(),
+        SourceFilter::Unbound => tr!("history.stats.source-unbound").to_owned(),
+        SourceFilter::Profile { provider, profile_id } => {
+            source_label(provider.as_str(), profile_id, accounts)
+        }
+    }
 }
 
 fn source_label(provider: &str, profile: &str, accounts: &[AccountSummary]) -> String {

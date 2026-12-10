@@ -729,6 +729,7 @@ impl HistoryUi {
                     .tab_index(fluid::SPACE_FILTER_ORDER)
                     .tab_stop(true),
             ),
+            statistics: statistics::StatisticsUi::new(cx),
             ..Self::default()
         }
     }
@@ -925,6 +926,7 @@ impl MainView {
         self.history.loading = false;
         self.history.error = None;
         self.history.statistics.clear_detail();
+        self.history.statistics.reset_source_picker();
         self.history.pending =
             offset.filter(|offset| offset.item_ix > 0 || offset.offset_in_item > px(0.));
         self.load_history(cx);

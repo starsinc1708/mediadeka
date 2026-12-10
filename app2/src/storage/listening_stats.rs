@@ -70,7 +70,7 @@ CREATE VIEW visible_listening_stats_day AS
     ));";
 
 const RANK_LIMIT: i64 = 10;
-const SCOPED_DAYS: &str = "WITH scoped AS (
+const SCOPED_DAYS: &str = "WITH scope_days AS (
     SELECT day.play_id, day.day, day.listened_ms, day.recording,
            play.transport_provider, play.transport_profile
     FROM visible_listening_stats_day AS day
@@ -83,6 +83,9 @@ const SCOPED_DAYS: &str = "WITH scoped AS (
             (play.metadata_provider = '' AND play.transport_provider = ?4 AND play.transport_profile = ?5)
         )
     )
+), scoped AS (
+    SELECT * FROM scope_days
+    WHERE ?6 IS NULL OR (transport_provider = ?6 AND transport_profile = ?7)
 )";
 
 struct ListeningTimeSum;
@@ -132,6 +135,7 @@ pub(crate) struct ListeningStatsReport {
     pub tracks: Vec<ListeningStatsTrack>,
     pub artists: Vec<ListeningStatsArtist>,
     pub sources: Vec<ListeningStatsSource>,
+    pub source_choices: Vec<ListeningStatsSourceFilter>,
     pub plays: u64,
     pub listened_ms: u64,
     pub comparison: Option<ListeningStatsComparison>,
@@ -177,6 +181,36 @@ pub(crate) struct ListeningStatsSource {
     pub profile_id: String,
     pub plays: u64,
     pub listened_ms: u64,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub(crate) enum ListeningStatsSourceFilter {
+    #[default]
+    All,
+    Unbound,
+    Profile { provider: ProviderId, profile_id: String },
+}
+
+impl ListeningStatsSourceFilter {
+    fn columns(&self) -> (Option<&str>, Option<&str>) {
+        match self {
+            Self::All => (None, None),
+            Self::Unbound => (Some(""), Some("")),
+            Self::Profile { provider, profile_id } => (Some(provider.as_str()), Some(profile_id)),
+        }
+    }
+
+    fn from_columns(provider: String, profile_id: String) -> Result<Self> {
+        if provider.is_empty() && profile_id.is_empty() {
+            return Ok(Self::Unbound);
+        }
+        let provider = ProviderId::ALL.into_iter().find(|value| value.as_str() == provider)
+            .ok_or(StoreError::InvalidData)?;
+        if profile_id.is_empty() {
+            return Err(StoreError::InvalidData);
+        }
+        Ok(Self::Profile { provider, profile_id })
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -296,17 +330,19 @@ impl Store {
         period: ListeningStatsPeriod,
         today: NaiveDate,
     ) -> Result<ListeningStatsReport> {
-        self.listening_stats_in(period, today, SpaceKind::All, "", "")
+        self.listening_stats_in(
+            period, today, (SpaceKind::All, "", ""), &ListeningStatsSourceFilter::All,
+        )
     }
 
     pub(crate) fn listening_stats_in(
         &self,
         period: ListeningStatsPeriod,
         today: NaiveDate,
-        kind: SpaceKind,
-        provider: &str,
-        profile: &str,
+        scope: (SpaceKind, &str, &str),
+        source: &ListeningStatsSourceFilter,
     ) -> Result<ListeningStatsReport> {
+        let (kind, provider, profile) = scope;
         if !super::space_view::valid_key(kind, provider, profile) {
             return Err(StoreError::InvalidData);
         }
@@ -333,20 +369,31 @@ impl Store {
         )?;
         let transaction = connection.transaction()?;
         let scoped = |body: &str| format!("{SCOPED_DAYS} {body}");
+        let (source_provider, source_profile) = source.columns();
+        let source_choices = transaction
+            .prepare(&scoped("SELECT DISTINCT transport_provider, transport_profile
+                FROM scope_days WHERE day <= ?2 ORDER BY 1, 2"))?
+            .query_map(params![first, last, scope, provider, profile, source_provider, source_profile],
+                |row| Ok((row.get(0)?, row.get(1)?)))?
+            .map(|pair| {
+                let (provider, profile_id) = pair?;
+                ListeningStatsSourceFilter::from_columns(provider, profile_id)
+            })
+            .collect::<Result<Vec<_>>>()?;
         let coverage_start = transaction
             .query_row(
                 &scoped("SELECT MIN(day) FROM scoped WHERE day <= ?2"),
-                params![first, last, scope, provider, profile],
+                params![first, last, scope, provider, profile, source_provider, source_profile],
                 |row| row.get::<_, Option<i32>>(0),
             )?
             .and_then(NaiveDate::from_num_days_from_ce_opt);
         {
             let mut statement = transaction.prepare(
-                &scoped("SELECT (day - ?1 + ?6) / 7, listening_time_sum(listened_ms)
+                &scoped("SELECT (day - ?1 + ?8) / 7, listening_time_sum(listened_ms)
                       FROM scoped WHERE day BETWEEN ?1 AND ?2 GROUP BY 1"),
             )?;
             let weekday = start.weekday().num_days_from_monday();
-            let totals = statement.query_map(params![first, last, scope, provider, profile, weekday], |row| {
+            let totals = statement.query_map(params![first, last, scope, provider, profile, source_provider, source_profile, weekday], |row| {
                 Ok((unsigned_column::<usize>(row, 0)?, unsigned_column(row, 1)?))
             })?;
             for total in totals {
@@ -365,13 +412,13 @@ impl Store {
                        listening_time_sum(listened_ms) AS listened_ms
                 FROM scoped
                 WHERE day BETWEEN ?1 AND ?2 GROUP BY recording
-                ORDER BY plays DESC, listened_ms DESC, recording LIMIT ?6
+                ORDER BY plays DESC, listened_ms DESC, recording LIMIT ?8
              )
              SELECT play.title, play.artist, ranked.plays, ranked.listened_ms, ranked.recording
              FROM ranked JOIN listening_stats_play AS play ON play.play_id = ranked.representative
              ORDER BY ranked.plays DESC, ranked.listened_ms DESC, ranked.recording"),
             )?
-            .query_map(params![first, last, scope, provider, profile, RANK_LIMIT], |row| {
+            .query_map(params![first, last, scope, provider, profile, source_provider, source_profile, RANK_LIMIT], |row| {
                 Ok(ListeningStatsTrack {
                     recording: row.get(4)?,
                     title: row.get(0)?,
@@ -388,9 +435,9 @@ impl Store {
              FROM scoped AS day
              JOIN listening_stats_credit AS credit USING (play_id)
              WHERE day.day BETWEEN ?1 AND ?2 GROUP BY credit.credit
-             ORDER BY 2 DESC, 3 DESC, credit.credit LIMIT ?6"),
+             ORDER BY 2 DESC, 3 DESC, credit.credit LIMIT ?8"),
             )?
-            .query_map(params![first, last, scope, provider, profile, RANK_LIMIT], |row| {
+            .query_map(params![first, last, scope, provider, profile, source_provider, source_profile, RANK_LIMIT], |row| {
                 Ok(ListeningStatsArtist {
                     credit: row.get(3)?,
                     name: row.get(0)?,
@@ -404,7 +451,7 @@ impl Store {
                 COUNT(DISTINCT play_id), listening_time_sum(listened_ms)
              FROM scoped WHERE day BETWEEN ?1 AND ?2
              GROUP BY transport_provider, transport_profile ORDER BY 4 DESC, 3 DESC, 1, 2"))?
-            .query_map(params![first, last, scope, provider, profile], |row| {
+            .query_map(params![first, last, scope, provider, profile, source_provider, source_profile], |row| {
                 Ok(ListeningStatsSource {
                     provider: row.get(0)?,
                     profile_id: row.get(1)?,
@@ -421,7 +468,8 @@ impl Store {
                 transaction.query_row(
                     &scoped("SELECT COUNT(DISTINCT play_id), listening_time_sum(listened_ms)
                              FROM scoped WHERE day BETWEEN ?1 AND ?2"),
-                    params![start.num_days_from_ce(), end.num_days_from_ce(), scope, provider, profile],
+                    params![start.num_days_from_ce(), end.num_days_from_ce(), scope, provider, profile,
+                        source_provider, source_profile],
                     |row| Ok(ListeningStatsComparison {
                         start,
                         end,
@@ -436,6 +484,7 @@ impl Store {
             tracks,
             artists,
             sources,
+            source_choices,
             plays,
             listened_ms,
             comparison,
@@ -449,6 +498,7 @@ impl Store {
         period: ListeningStatsPeriod,
         today: NaiveDate,
         scope: (SpaceKind, &str, &str),
+        source: &ListeningStatsSourceFilter,
         entity: &ListeningStatsEntity,
     ) -> Result<ListeningStatsDetail> {
         let (kind, provider, profile) = scope;
@@ -457,10 +507,10 @@ impl Store {
         }
         let start = period.start(today).ok_or(StoreError::InvalidData)?;
         let (key, filter) = match entity {
-            ListeningStatsEntity::Recording(key) => (key, "day.recording = ?6"),
+            ListeningStatsEntity::Recording(key) => (key, "day.recording = ?8"),
             ListeningStatsEntity::Artist(key) => (key,
                 "EXISTS (SELECT 1 FROM listening_stats_credit AS credit
-                         WHERE credit.play_id = day.play_id AND credit.credit = ?6)"),
+                         WHERE credit.play_id = day.play_id AND credit.credit = ?8)"),
         };
         let matched = format!("{SCOPED_DAYS}, matched AS (
             SELECT day.day, day.play_id, day.listened_ms FROM scoped AS day
@@ -469,6 +519,7 @@ impl Store {
         let first = start.num_days_from_ce();
         let last = today.num_days_from_ce();
         let scope = kind.as_str();
+        let (source_provider, source_profile) = source.columns();
         let mut connection = self.connect()?;
         connection.create_aggregate_function(
             "listening_time_sum",
@@ -479,13 +530,13 @@ impl Store {
         let transaction = connection.transaction()?;
         let (plays, listened_ms) = transaction.query_row(
             &format!("{matched} SELECT COUNT(DISTINCT play_id), listening_time_sum(listened_ms) FROM matched"),
-            params![first, last, scope, provider, profile, key],
+            params![first, last, scope, provider, profile, source_provider, source_profile, key],
             |row| Ok((unsigned_column(row, 0)?, unsigned_column(row, 1)?)),
         )?;
         let days = transaction.prepare(&format!(
             "{matched} SELECT day, COUNT(DISTINCT play_id), listening_time_sum(listened_ms)
              FROM matched GROUP BY day ORDER BY day DESC"
-        ))?.query_map(params![first, last, scope, provider, profile, key], |row| {
+        ))?.query_map(params![first, last, scope, provider, profile, source_provider, source_profile, key], |row| {
             let day = row.get(0)?;
             let date = NaiveDate::from_num_days_from_ce_opt(day).ok_or(
                 rusqlite::Error::IntegralValueOutOfRange(0, i64::from(day)),
