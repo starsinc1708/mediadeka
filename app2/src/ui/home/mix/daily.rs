@@ -15,7 +15,7 @@ use super::super::{HomeMode, Page};
 
 #[derive(Default)]
 pub(super) struct DailyUi {
-    categories: [CategoryUi; 4],
+    categories: [CategoryUi; 5],
     play: Option<(Category, Job)>,
     rollover: Option<Task<()>>,
 }
@@ -54,6 +54,9 @@ fn category_label(category: Category, kind: DailyLabel) -> &'static str {
         (Category::ForgottenFavorites, DailyLabel::Title) => "home.forgotten-mix-title",
         (Category::ForgottenFavorites, DailyLabel::Empty) => "home.forgotten-mix-empty",
         (Category::ForgottenFavorites, DailyLabel::Error) => "home.forgotten-mix-error",
+        (Category::FavoriteArtists, DailyLabel::Title) => "home.artists-mix-title",
+        (Category::FavoriteArtists, DailyLabel::Empty) => "home.artists-mix-empty",
+        (Category::FavoriteArtists, DailyLabel::Error) => "home.artists-mix-error",
     }
 }
 

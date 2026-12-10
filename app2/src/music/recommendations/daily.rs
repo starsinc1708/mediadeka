@@ -23,6 +23,7 @@ const RECENT_WINDOW_DAYS: i64 = 30;
 const RECENT_CANDIDATES: usize = 96;
 const REPEAT_CANDIDATES: usize = 96;
 const FORGOTTEN_CANDIDATES: usize = 96;
+const FAVORITE_ARTIST_CANDIDATES: usize = 96;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Space {
@@ -36,11 +37,13 @@ pub(crate) enum Category {
     RecentlyAdded,
     OnRepeat,
     ForgottenFavorites,
+    FavoriteArtists,
 }
 
 impl Category {
-    pub(crate) const ALL: [Self; 4] = [
+    pub(crate) const ALL: [Self; 5] = [
         Self::Daily, Self::RecentlyAdded, Self::OnRepeat, Self::ForgottenFavorites,
+        Self::FavoriteArtists,
     ];
 
     pub(crate) fn index(self) -> usize {
@@ -49,6 +52,7 @@ impl Category {
             Self::RecentlyAdded => 1,
             Self::OnRepeat => 2,
             Self::ForgottenFavorites => 3,
+            Self::FavoriteArtists => 4,
         }
     }
 
@@ -56,7 +60,7 @@ impl Category {
         match self {
             Self::OnRepeat | Self::ForgottenFavorites => chrono::Local::now().date_naive()
                 .signed_duration_since(chrono::DateTime::UNIX_EPOCH.date_naive()).num_days(),
-            Self::Daily | Self::RecentlyAdded => today(),
+            Self::Daily | Self::RecentlyAdded | Self::FavoriteArtists => today(),
         }
     }
 
@@ -89,6 +93,8 @@ impl Key {
             (Category::OnRepeat, Space::Local, _) => "local-on-repeat",
             (Category::ForgottenFavorites, Space::All, _) => "all-forgotten-favorites",
             (Category::ForgottenFavorites, Space::Local, _) => "local-forgotten-favorites",
+            (Category::FavoriteArtists, Space::All, _) => "all-favorite-artists",
+            (Category::FavoriteArtists, Space::Local, _) => "local-favorite-artists",
         }
     }
 }
@@ -101,6 +107,8 @@ pub(crate) struct DailyTrack {
     pub(crate) repeat_plays: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) last_played: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) favorite_artist: Option<String>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -139,6 +147,9 @@ pub(crate) fn available_tracks(
     let forgotten_candidates = (category == Category::ForgottenFavorites)
         .then(|| forgotten_candidates(store, day))
         .transpose()?;
+    let artist_candidates = (category == Category::FavoriteArtists)
+        .then(|| store.local_favorite_artist_files(FAVORITE_ARTIST_CANDIDATES))
+        .transpose()?;
     let mut available = Vec::with_capacity(tracks.len());
     for track in tracks {
         if cancelled.load(Ordering::Acquire) {
@@ -165,6 +176,14 @@ pub(crate) fn available_tracks(
                         .and_then(|date| chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").ok())
                         == Some(*date)
                     && fresh.duration == track.entry.track.duration
+            })
+        {
+            continue;
+        }
+        if let Some(candidates) = &artist_candidates
+            && !candidates.iter().any(|(_, _, fresh, artist)| {
+                fresh.id == track.entry.track.id
+                    && track.favorite_artist.as_deref() == Some(artist.as_str())
             })
         {
             continue;
@@ -196,11 +215,12 @@ pub(crate) fn generate(
                 Access::Live,
                 cancelled,
             )?;
-            picks.into_iter().map(|pick| DailyTrack { entry: pick.entry, reasons: pick.reasons, repeat_plays: None, last_played: None }).collect()
+            picks.into_iter().map(|pick| DailyTrack { entry: pick.entry, reasons: pick.reasons, repeat_plays: None, last_played: None, favorite_artist: None }).collect()
         }
         Category::RecentlyAdded => recently_added(store, day, cancelled)?,
         Category::OnRepeat => on_repeat(store, day, cancelled)?,
         Category::ForgottenFavorites => forgotten_favorites(store, day, cancelled)?,
+        Category::FavoriteArtists => favorite_artists(store, cancelled)?,
     };
     if cancelled.load(Ordering::Acquire) || key.category.today() != day || tracks.is_empty() {
         return Ok(None);
@@ -269,6 +289,7 @@ fn recently_added(store: &Store, day: i64, cancelled: &AtomicBool) -> Result<Vec
             reasons: vec![Basis::LocalLibrary],
             repeat_plays: None,
             last_played: None,
+            favorite_artist: None,
         });
         if tracks.len() == MIX_LENGTH {
             break;
@@ -302,6 +323,7 @@ fn on_repeat(store: &Store, day: i64, cancelled: &AtomicBool) -> Result<Vec<Dail
             reasons: vec![Basis::LocalLibrary],
             repeat_plays: Some(plays),
             last_played: None,
+            favorite_artist: None,
         });
         if tracks.len() == MIX_LENGTH {
             break;
@@ -335,6 +357,31 @@ fn forgotten_favorites(store: &Store, day: i64, cancelled: &AtomicBool) -> Resul
             reasons: vec![Basis::Taste(super::taste::Reason::LikedRecording), Basis::LocalLibrary],
             repeat_plays: None,
             last_played: Some(date.to_string()),
+            favorite_artist: None,
+        });
+        if tracks.len() == MIX_LENGTH {
+            break;
+        }
+    }
+    Ok(tracks)
+}
+
+fn favorite_artists(store: &Store, cancelled: &AtomicBool) -> Result<Vec<DailyTrack>, StoreError> {
+    let mut tracks = Vec::new();
+    for (playlist, index, track, artist) in store.local_favorite_artist_files(FAVORITE_ARTIST_CANDIDATES)? {
+        if cancelled.load(Ordering::Acquire) {
+            return Ok(Vec::new());
+        }
+        if !Path::new(&track.id).is_file() {
+            continue;
+        }
+        tracks.push(DailyTrack {
+            entry: QueueEntry { playlist: PlaylistKey::Local(playlist), playlist_revision: None,
+                index, track, recommendations: Vec::new() },
+            reasons: vec![Basis::Taste(super::taste::Reason::LikedArtist(artist.clone())), Basis::LocalLibrary],
+            repeat_plays: None,
+            last_played: None,
+            favorite_artist: Some(artist),
         });
         if tracks.len() == MIX_LENGTH {
             break;

@@ -257,6 +257,62 @@ impl Store {
         Ok(tracks)
     }
 
+    pub(crate) fn local_favorite_artist_files(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<(i64, usize, PlaylistTrack, String)>> {
+        let connection = self.connect()?;
+        let mut statement = connection.prepare(
+            "WITH liked AS MATERIALIZED (
+                 SELECT track_id AS path FROM favorite_track WHERE kind = 'local'
+                 UNION
+                 SELECT json_extract(identity, '$.id') FROM liked_local_record
+                 WHERE json_type(identity, '$.provider') = 'null'
+                   AND json_type(identity, '$.profile') = 'null'
+             ), hidden AS MATERIALIZED (
+                 SELECT json_extract(identity, '$.id') AS path FROM recommendation_reaction
+                 WHERE reaction = 'hide' AND json_type(identity, '$.provider') = 'null'
+                   AND json_type(identity, '$.profile') = 'null'
+             ), artist_likes AS MATERIALIZED (
+                 SELECT TRIM(track.artist) AS artist, COUNT(*) AS likes
+                 FROM liked JOIN local_playlist_track track ON track.path = liked.path
+                 WHERE TRIM(track.artist) <> ''
+                   AND NOT EXISTS (SELECT 1 FROM hidden WHERE hidden.path = track.path)
+                   AND NOT EXISTS (
+                     SELECT 1 FROM local_playlist_track prior
+                     WHERE prior.path = track.path
+                       AND (prior.added, prior.playlist_id, prior.ordinal) <
+                           (track.added, track.playlist_id, track.ordinal)
+                 )
+                 GROUP BY TRIM(track.artist)
+             ), matches AS (
+                 SELECT track.path, track.title, track.artist, track.album, track.duration,
+                        track.added, track.playlist_id, track.ordinal, artist_likes.likes,
+                        artist_likes.artist AS matched_artist,
+                        ROW_NUMBER() OVER (PARTITION BY artist_likes.artist
+                            ORDER BY track.added DESC, track.path) AS by_artist
+                 FROM local_playlist_track track
+                 JOIN artist_likes ON artist_likes.artist = TRIM(track.artist)
+                 WHERE NOT EXISTS (SELECT 1 FROM liked WHERE liked.path = track.path)
+                   AND NOT EXISTS (SELECT 1 FROM hidden WHERE hidden.path = track.path)
+                   AND NOT EXISTS (
+                     SELECT 1 FROM local_playlist_track prior
+                     WHERE prior.path = track.path
+                       AND (prior.added, prior.playlist_id, prior.ordinal) <
+                           (track.added, track.playlist_id, track.ordinal)
+                 )
+             )
+             SELECT path, title, artist, album, duration, added, playlist_id, ordinal, matched_artist
+             FROM matches ORDER BY by_artist, likes DESC, matched_artist, path LIMIT ?1",
+        )?;
+        let mut rows = statement.query([limit])?;
+        let mut tracks = Vec::new();
+        while let Some(row) = rows.next()? {
+            tracks.push((row.get(6)?, row.get(7)?, file_track(row)?, row.get(8)?));
+        }
+        Ok(tracks)
+    }
+
     pub(crate) fn local_library_tracks(&self) -> Result<Vec<(i64, PlaylistTrack)>> {
         let connection = self.connect()?;
         let mut statement = connection.prepare(&format!(
