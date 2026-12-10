@@ -368,19 +368,36 @@ fn runner_keeps_native_scratch_private_and_recovers_known_files_only() {
 
 #[cfg(all(target_os = "linux", feature = "bundled-torrent-worker"))]
 #[test]
-fn bundled_restart_does_not_claim_resumable_progress() {
+fn bundled_restart_preserves_only_the_owned_checkpoint() {
     let profile = tempfile::tempdir().unwrap();
     let store = JobStore::open(profile.path()).unwrap();
     let id = store.enqueue([8; 20], [9; 32], &[(0, 40)]).unwrap()[0];
     let mut lease = store.claim(id).unwrap();
+    let job = store.get(id).unwrap();
     lease.data.write_all(b"old staging bytes").unwrap();
     store.progress(&lease, 17).unwrap();
-    let path = store.prepare_worker_scratch(&lease).unwrap();
+    let path = store.prepare_worker_scratch(&lease, &job).unwrap();
     assert_eq!(store.get(id).unwrap().received_bytes, 0);
     assert_eq!(lease.data.metadata().unwrap().len(), 0);
     assert_eq!(fs::read_dir(&path).unwrap().count(), 0);
-    fs::write(path.join("payload.part"), b"helper output").unwrap();
-    store.clean_worker_scratch(&lease).unwrap();
+    fs::write(path.join("stage-0"), b"checkpoint, not yet checked").unwrap();
+    store.pause(id).unwrap();
+    store.finish_worker_scratch(&lease, &job, false).unwrap();
+    drop(lease);
+
+    let reopened = JobStore::open(profile.path()).unwrap();
+    reopened.retry(id).unwrap();
+    let lease = reopened.claim(id).unwrap();
+    let job = reopened.get(id).unwrap();
+    let resumed = reopened.prepare_worker_scratch(&lease, &job).unwrap();
+    assert_eq!(resumed, path);
+    assert_eq!(
+        fs::read(resumed.join("stage-0")).unwrap(),
+        b"checkpoint, not yet checked"
+    );
+    assert_eq!(reopened.get(id).unwrap().received_bytes, 0);
+    reopened.cancel(id).unwrap();
+    reopened.finish_worker_scratch(&lease, &job, false).unwrap();
     assert!(!path.exists());
 }
 

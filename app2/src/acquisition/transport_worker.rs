@@ -52,7 +52,7 @@ pub(crate) fn download_selected(
     };
     check()?;
     let request = wire::Request::from_transfer(&transfer)?;
-    let dir = private_empty_directory(transfer.scratch_dir)?;
+    let dir = private_directory(transfer.scratch_dir)?;
     let frame = request.encode(&dir, transfer.raw_metainfo)?;
     let digest = BUNDLED_DIGEST
         .ok_or("The trusted BitTorrent worker is not paired with this Mediadeka build")?;
@@ -93,7 +93,7 @@ pub(crate) fn download_selected(
     )
 }
 
-fn private_empty_directory(path: &Path) -> Result<PathBuf, String> {
+fn private_directory(path: &Path) -> Result<PathBuf, String> {
     let metadata = fs::symlink_metadata(path)
         .map_err(|_| "The managed worker staging directory is missing")?;
     if !path.is_absolute()
@@ -111,13 +111,6 @@ fn private_empty_directory(path: &Path) -> Result<PathBuf, String> {
         fs::symlink_metadata(&dir).map_err(|_| "Cannot verify worker staging directory")?;
     if verified.dev() != metadata.dev() || verified.ino() != metadata.ino() {
         return Err("The managed worker staging directory changed".into());
-    }
-    if fs::read_dir(&dir)
-        .map_err(|_| "Cannot inspect worker staging directory")?
-        .next()
-        .is_some()
-    {
-        return Err("The managed worker staging directory is not empty".into());
     }
     Ok(dir)
 }

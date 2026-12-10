@@ -609,7 +609,7 @@ fn transfer(
                     return Err(torrent::CANCELLED.into());
                 }
                 torrent.check_bundled_policy()?;
-                let scratch_dir = store.prepare_worker_scratch(lease)?;
+                let scratch_dir = store.prepare_worker_scratch(lease, job)?;
                 let result = download_selected(
                     WorkerTransfer {
                         torrent: &torrent,
@@ -624,7 +624,7 @@ fn transfer(
                     check_lease,
                     on_progress,
                 );
-                let cleanup = store.clean_worker_scratch(lease);
+                let cleanup = store.finish_worker_scratch(lease, job, result.is_ok());
                 result?;
                 cleanup?;
             }

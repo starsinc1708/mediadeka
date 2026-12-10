@@ -61,10 +61,6 @@ public:
     }
 };
 
-std::string stage_name(lt::file_index_t index) {
-    return "stage-" + std::to_string(static_cast<int>(index));
-}
-
 void download(Request const& request) {
     require(!cancelled);
     lt::session session(closed_options(request.peer));
@@ -94,22 +90,37 @@ void download(Request const& request) {
     auto handle = session.add_torrent(std::move(options));
     require(!cancelled);
     handle.resume();
-    handle.connect_peer(request.peer, {}, {});
+    handle.force_recheck();
 
     auto const deadline = std::chrono::steady_clock::now() + 30min;
     std::uint64_t reported = 0;
+    bool checked = false;
+    bool peer_requested = false;
     while (std::chrono::steady_clock::now() < deadline) {
         require(!cancelled);
         std::vector<lt::alert*> alerts;
         session.pop_alerts(&alerts);
         for (auto const* alert : alerts) {
             require(lt::alert_cast<lt::listen_succeeded_alert>(alert) == nullptr);
+            if (lt::alert_cast<lt::torrent_checked_alert>(alert) != nullptr) {
+                checked = true;
+            }
             if (auto const* peer = lt::alert_cast<lt::peer_connect_alert>(alert)) {
-                require(peer->endpoint == request.peer);
+                require(peer_requested && peer->endpoint == request.peer);
             }
         }
         auto const status = handle.status();
         require(!status.errc && status.total_payload_upload == 0);
+        if (!checked || status.state == lt::torrent_status::checking_files ||
+                status.state == lt::torrent_status::checking_resume_data) {
+            std::this_thread::sleep_for(50ms);
+            continue;
+        }
+        if (!status.is_finished && !peer_requested) {
+            require(!cancelled);
+            peer_requested = true;
+            handle.connect_peer(request.peer, {}, {});
+        }
         auto const sizes = handle.file_progress(lt::torrent_handle::piece_granularity);
         auto const index = static_cast<std::size_t>(static_cast<int>(request.file));
         require(index < sizes.size() && sizes[index] >= 0);

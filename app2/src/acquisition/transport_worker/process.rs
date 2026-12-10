@@ -12,6 +12,7 @@ use std::{
 use super::io_error;
 
 const POLL_DELAY: Duration = Duration::from_millis(25);
+const SHUTDOWN_GRACE: Duration = Duration::from_millis(300);
 const IDLE_LIMIT: Duration = Duration::from_secs(30);
 const TRANSFER_LIMIT: Duration = Duration::from_secs(10 * 60);
 const MAX_FRAME: usize = 32;
@@ -189,10 +190,23 @@ impl RunningChild {
 
 impl Drop for RunningChild {
     fn drop(&mut self) {
-        if !self.reaped {
-            let _ = self.child.kill();
-            let _ = self.child.wait();
+        if self.reaped {
+            return;
         }
+        // SAFETY: this PID belongs to the unreaped child in this guard.
+        let delivered = unsafe { libc::kill(self.child.id() as libc::pid_t, libc::SIGTERM) } == 0;
+        if delivered {
+            let deadline = Instant::now() + SHUTDOWN_GRACE;
+            while Instant::now() < deadline {
+                match self.try_wait() {
+                    Ok(Some(_)) => return,
+                    Ok(None) => std::thread::sleep(POLL_DELAY),
+                    Err(_) => break,
+                }
+            }
+        }
+        let _ = self.child.kill();
+        let _ = self.child.wait();
     }
 }
 

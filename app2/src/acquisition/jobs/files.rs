@@ -119,18 +119,6 @@ pub(super) fn remove_if_present(path: &Path) -> Result<(), String> {
 #[cfg(target_os = "linux")]
 const NATIVE_WORKER_SCRATCH: &str = "native-transfer";
 
-#[cfg(all(target_os = "linux", feature = "bundled-torrent-worker"))]
-pub(super) fn create_worker_scratch(stage: &Path) -> Result<PathBuf, String> {
-    use std::os::unix::fs::DirBuilderExt;
-
-    let path = stage.join(NATIVE_WORKER_SCRATCH);
-    fs::DirBuilder::new()
-        .mode(0o700)
-        .create(&path)
-        .map_err(error)?;
-    Ok(path)
-}
-
 #[cfg(target_os = "linux")]
 pub(super) fn clean_worker_scratch(stage: &Path) -> Result<(), String> {
     let path = stage.join(NATIVE_WORKER_SCRATCH);

@@ -53,18 +53,34 @@ impl JobStore {
     pub(crate) fn prepare_worker_scratch(
         &self,
         lease: &JobLease,
+        job: &super::Job,
     ) -> Result<std::path::PathBuf, String> {
         self.check_running(lease)?;
+        if lease.id != job.id || lease.expected != job.expected_bytes {
+            return Err("The native checkpoint does not match the acquisition lease".into());
+        }
+        let path = super::checkpoints::prepare(&self.stage, job)?;
         self.progress(lease, 0)?;
         lease.data.set_len(0).map_err(error)?;
-        files::create_worker_scratch(&self.stage)
+        Ok(path)
     }
 
     #[cfg(all(target_os = "linux", feature = "bundled-torrent-worker"))]
-    pub(crate) fn clean_worker_scratch(&self, lease: &JobLease) -> Result<(), String> {
+    pub(crate) fn finish_worker_scratch(
+        &self,
+        lease: &JobLease,
+        job: &super::Job,
+        completed: bool,
+    ) -> Result<(), String> {
         self.check_owner(lease)?;
-        files::check_dirs(&self.root, &self.stage, &self.library)?;
-        files::clean_worker_scratch(&self.stage)
+        if lease.id != job.id {
+            return Err("The native checkpoint does not match the acquisition lease".into());
+        }
+        let state = self.get(job.id)?.state;
+        if !completed && matches!(state, super::JobState::Paused | super::JobState::Queued) {
+            return Ok(());
+        }
+        super::checkpoints::remove(&self.stage, job)
     }
 
     pub(crate) fn check_running(&self, lease: &JobLease) -> Result<(), String> {
@@ -132,7 +148,10 @@ impl JobStore {
         files::remove_if_present(&self.stage.join("publishing.tmp"))?;
         files::remove_if_present(&self.stage.join(super::PCM_SCRATCH))?;
         #[cfg(target_os = "linux")]
-        files::clean_worker_scratch(&self.stage)?;
+        {
+            files::clean_worker_scratch(&self.stage)?;
+            super::checkpoints::recover(&self.stage, &tx)?;
+        }
         let entries = {
             let mut rows=tx.prepare("SELECT id,state,expected,digest,extension,discard_part,pending_quality FROM jobs WHERE state IN ('downloading','verifying') OR discard_part=1").map_err(error)?;
             rows.query_map([], |r| {

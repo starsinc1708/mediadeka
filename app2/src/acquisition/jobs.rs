@@ -1,3 +1,5 @@
+#[cfg(target_os = "linux")]
+mod checkpoints;
 mod files;
 mod lifecycle;
 mod publish;
@@ -20,9 +22,9 @@ const MAX_RESERVED_BYTES: u64 = 16 * 1024 * 1024 * 1024;
 pub(crate) const PCM_RESERVATION: u64 = 384 * 1024 * 1024;
 #[cfg(all(target_os = "linux", feature = "bundled-torrent-worker"))]
 pub(super) const BUNDLED_MAX_TORRENT_BYTES: u64 = MAX_FILE_BYTES;
-#[cfg(all(target_os = "linux", feature = "bundled-torrent-worker"))]
-const BUNDLED_WORKER_RESERVATION: u64 = BUNDLED_MAX_TORRENT_BYTES + 16 * 1024 * 1024;
-#[cfg(not(all(target_os = "linux", feature = "bundled-torrent-worker")))]
+#[cfg(target_os = "linux")]
+const BUNDLED_WORKER_RESERVATION: u64 = MAX_FILE_BYTES + 16 * 1024 * 1024;
+#[cfg(not(target_os = "linux"))]
 const BUNDLED_WORKER_RESERVATION: u64 = 0;
 const STORAGE_RESERVATION: u64 = PCM_RESERVATION + BUNDLED_WORKER_RESERVATION;
 const PCM_SCRATCH: &str = "validation.pcm";

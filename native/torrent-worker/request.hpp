@@ -88,6 +88,60 @@ inline bool exact_envelope(lt::span<char const> metainfo) {
     return info.size() == metainfo.size() - 8 && info.data() == metainfo.data() + 7;
 }
 
+inline std::string stage_name(lt::file_index_t index) {
+    return "stage-" + std::to_string(static_cast<int>(index));
+}
+
+inline std::string part_name(InfoHash const& info) {
+    static constexpr std::string_view digits = "0123456789abcdef";
+    std::string name = ".";
+    for (unsigned char byte : info) {
+        name.push_back(digits[byte >> 4]);
+        name.push_back(digits[byte & 15]);
+    }
+    return name + ".parts";
+}
+
+inline void validate_checkpoint(
+    fs::path const& path, lt::torrent_info const& torrent, InfoHash const& info,
+    lt::file_index_t selected, std::uint64_t bytes
+) {
+    auto const parts = part_name(info);
+    auto const& files = torrent.files();
+    auto const piece = static_cast<std::uint64_t>(files.piece_length());
+    auto const count = static_cast<std::uint64_t>(torrent.num_pieces());
+    auto const header = ((count + 2) * 4 + 1023) / 1024 * 1024;
+    auto const selected_begin = static_cast<std::uint64_t>(files.file_offset(selected));
+    auto const selected_end = selected_begin + bytes;
+    auto const shared_begin = selected_begin / piece * piece;
+    auto const shared_end = (selected_end + piece - 1) / piece * piece;
+    constexpr std::uint64_t max_extra = 16ULL << 20;
+    std::uint64_t total = 0;
+    for (auto const& entry : fs::directory_iterator(path)) {
+        auto const name = entry.path().filename().string();
+        require(fs::is_regular_file(entry.symlink_status()) && fs::hard_link_count(entry.path()) == 1);
+        auto const size = fs::file_size(entry.path());
+        require(size <= bytes + max_extra - total);
+        total += size;
+        if (name == parts) {
+            require(size <= header + 2 * piece);
+            continue;
+        }
+        require(name != "payload.part");
+        auto match = false;
+        for (auto const index : files.file_range()) {
+            if (name != stage_name(index)) continue;
+            auto const start = static_cast<std::uint64_t>(files.file_offset(index));
+            auto const length = static_cast<std::uint64_t>(files.file_size(index));
+            require(size <= length && (index == selected ||
+                (size <= 2 * piece && start < shared_end && start + length > shared_begin)));
+            match = true;
+            break;
+        }
+        require(match);
+    }
+}
+
 inline Request read_request() {
     require(read_text(8) == "MDLT0001");
     InfoHash info{};
@@ -113,7 +167,7 @@ inline Request read_request() {
 
     auto const stage = fs::path(std::u8string(path.begin(), path.end()));
     require(stage.is_absolute() && fs::is_directory(fs::symlink_status(stage))
-        && fs::canonical(stage) == stage && fs::is_empty(stage));
+        && fs::canonical(stage) == stage);
     auto torrent = std::make_shared<lt::torrent_info>(metadata, lt::from_span);
     auto const identity = torrent->info_hashes();
     auto const& files = torrent->files();
@@ -130,6 +184,7 @@ inline Request read_request() {
     for (auto item : files.file_range()) {
         require(!(files.file_flags(item) & (lt::file_storage::flag_symlink | lt::file_storage::flag_pad_file)));
     }
+    validate_checkpoint(stage, *torrent, info, file, file_bytes);
     return {lt::tcp::endpoint(lt::address_v4(static_cast<std::uint32_t>(ip)), static_cast<unsigned short>(port)),
         stage, std::move(torrent), file, file_bytes, file_hash};
 }
