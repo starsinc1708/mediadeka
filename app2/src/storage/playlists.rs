@@ -25,11 +25,13 @@ use crate::{
     providers::ProviderId,
 };
 
-use super::{Result, Store, StoreError};
+use super::{Result, Store, StoreError, unsigned_column};
 pub(super) use folders::LOCAL_FOLDERS_MIGRATION;
 pub(crate) use folders::{FolderChange, FolderScan};
 pub(crate) use imports::{ImportProgress, is_m3u_path};
-pub(super) use imports::{TAG_CACHE_BUDGET_MIGRATION, install_tag_cache_budget};
+pub(super) use imports::{
+    TAG_CACHE_BUDGET_MIGRATION, TAG_CACHE_MAX_BYTES, install_tag_cache_budget,
+};
 
 pub(super) const TAG_CACHE_MIGRATION: &str = imports::TAG_CACHE_MIGRATION;
 pub(super) const LIBRARY_LOOKUP_MIGRATION: &str =
@@ -112,6 +114,18 @@ pub(super) fn library_has_local_file(connection: &Connection, path: &str) -> Res
         .query_row(params![path, identity], |row| row.get(0))?)
 }
 
+#[derive(Eq, PartialEq)]
+pub(crate) struct PlaylistOriginal {
+    path: PathBuf,
+    modified: Option<SystemTime>,
+    size: u64,
+}
+
+enum PlaylistImport<'a> {
+    General(&'a [PathBuf]),
+    Originals(&'a [PlaylistOriginal]),
+}
+
 enum ImportDestination<'a> {
     Create(&'a str),
     Append(i64),
@@ -184,6 +198,144 @@ impl Store {
             }
         }
         Ok(playlists)
+    }
+
+    pub(crate) fn recommendation_files(
+        &self,
+        seed: u64,
+    ) -> Result<Vec<(i64, usize, PlaylistTrack)>> {
+        let connection = self.connect()?;
+        let snapshot = connection.unchecked_transaction()?;
+        let count: u64 =
+            snapshot.query_row("SELECT COUNT(*) FROM local_playlist_track", [], |row| {
+                unsigned_column(row, 0)
+            })?;
+        if count == 0 {
+            return Ok(Vec::new());
+        }
+        let offset = seed.wrapping_mul(6_364_136_223_846_793_005) % count;
+        let window = 384_u64.min(count);
+        let tail = window.min(count - offset);
+        let tracks = {
+            let mut query = snapshot.prepare(
+                "SELECT path, title, artist, album, duration, added, playlist_id, ordinal
+                 FROM local_playlist_track ORDER BY added DESC, playlist_id DESC, ordinal DESC LIMIT ?1 OFFSET ?2"
+            )?;
+            let mut tracks = Vec::new();
+            let mut seen = HashSet::new();
+            for (start, limit) in [(0, 96), (offset, tail), (0, window - tail)] {
+                if limit == 0 {
+                    continue;
+                }
+                let limit = i64::try_from(limit).map_err(|_| StoreError::InvalidData)?;
+                let start = i64::try_from(start).map_err(|_| StoreError::InvalidData)?;
+                let mut rows = query.query(params![limit, start])?;
+                while let Some(row) = rows.next()? {
+                    let path: String = row.get(0)?;
+                    if seen.insert(path.clone()) {
+                        tracks.push((
+                            row.get(6)?,
+                            unsigned_column(row, 7)?,
+                            file_track_with_path(row, path)?,
+                        ));
+                    }
+                }
+            }
+            tracks
+        };
+        snapshot.commit()?;
+        Ok(tracks)
+    }
+
+    pub(crate) fn recently_added_library_files(
+        &self,
+        oldest: &str,
+        newest: &str,
+        limit: usize,
+    ) -> Result<Vec<(i64, usize, PlaylistTrack)>> {
+        let connection = self.connect()?;
+        let mut statement = connection.prepare(
+            "SELECT track.path, track.title, track.artist, track.album, track.duration,
+                    track.added, track.playlist_id, track.ordinal
+             FROM local_playlist_track track
+             WHERE track.added BETWEEN ?1 AND ?2 AND NOT EXISTS (
+                 SELECT 1 FROM local_playlist_track prior
+                 WHERE prior.path = track.path
+                   AND (prior.added, prior.playlist_id, prior.ordinal) <
+                       (track.added, track.playlist_id, track.ordinal)
+             )
+             ORDER BY track.added DESC, track.playlist_id DESC, track.ordinal DESC
+             LIMIT ?3",
+        )?;
+        let limit = i64::try_from(limit).map_err(|_| StoreError::InvalidData)?;
+        let mut rows = statement.query(params![oldest, newest, limit])?;
+        let mut tracks = Vec::new();
+        while let Some(row) = rows.next()? {
+            tracks.push((row.get(6)?, unsigned_column(row, 7)?, file_track(row)?));
+        }
+        Ok(tracks)
+    }
+
+    pub(crate) fn local_favorite_artist_files(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<(i64, usize, PlaylistTrack, String)>> {
+        let connection = self.connect()?;
+        let mut statement = connection.prepare(
+            "WITH liked AS MATERIALIZED (
+                 SELECT track_id AS path FROM favorite_track WHERE kind = 'local'
+                 UNION
+                 SELECT json_extract(identity, '$.id') FROM liked_local_record
+                 WHERE json_type(identity, '$.provider') = 'null'
+                   AND json_type(identity, '$.profile') = 'null'
+             ), hidden AS MATERIALIZED (
+                 SELECT json_extract(identity, '$.id') AS path FROM recommendation_reaction
+                 WHERE reaction = 'hide' AND json_type(identity, '$.provider') = 'null'
+                   AND json_type(identity, '$.profile') = 'null'
+             ), artist_likes AS MATERIALIZED (
+                 SELECT TRIM(track.artist) AS artist, COUNT(*) AS likes
+                 FROM liked JOIN local_playlist_track track ON track.path = liked.path
+                 WHERE TRIM(track.artist) <> ''
+                   AND NOT EXISTS (SELECT 1 FROM hidden WHERE hidden.path = track.path)
+                   AND NOT EXISTS (
+                     SELECT 1 FROM local_playlist_track prior
+                     WHERE prior.path = track.path
+                       AND (prior.added, prior.playlist_id, prior.ordinal) <
+                           (track.added, track.playlist_id, track.ordinal)
+                 )
+                 GROUP BY TRIM(track.artist)
+             ), matches AS (
+                 SELECT track.path, track.title, track.artist, track.album, track.duration,
+                        track.added, track.playlist_id, track.ordinal, artist_likes.likes,
+                        artist_likes.artist AS matched_artist,
+                        ROW_NUMBER() OVER (PARTITION BY artist_likes.artist
+                            ORDER BY track.added DESC, track.path) AS by_artist
+                 FROM local_playlist_track track
+                 JOIN artist_likes ON artist_likes.artist = TRIM(track.artist)
+                 WHERE NOT EXISTS (SELECT 1 FROM liked WHERE liked.path = track.path)
+                   AND NOT EXISTS (SELECT 1 FROM hidden WHERE hidden.path = track.path)
+                   AND NOT EXISTS (
+                     SELECT 1 FROM local_playlist_track prior
+                     WHERE prior.path = track.path
+                       AND (prior.added, prior.playlist_id, prior.ordinal) <
+                           (track.added, track.playlist_id, track.ordinal)
+                 )
+             )
+             SELECT path, title, artist, album, duration, added, playlist_id, ordinal, matched_artist
+             FROM matches ORDER BY by_artist, likes DESC, matched_artist, path LIMIT ?1",
+        )?;
+        let limit = i64::try_from(limit).map_err(|_| StoreError::InvalidData)?;
+        let mut rows = statement.query([limit])?;
+        let mut tracks = Vec::new();
+        while let Some(row) = rows.next()? {
+            tracks.push((
+                row.get(6)?,
+                unsigned_column(row, 7)?,
+                file_track(row)?,
+                row.get(8)?,
+            ));
+        }
+        Ok(tracks)
     }
 
     pub(crate) fn local_library_tracks(&self) -> Result<Vec<(i64, PlaylistTrack)>> {
@@ -325,12 +477,61 @@ impl Store {
     ) -> Result<i64> {
         self.write_local_playlist(
             ImportDestination::Create(playlist_name(name)?),
-            files,
+            PlaylistImport::General(files),
             cancelled,
             progress,
             |_, id| Ok(id),
         )?
         .ok_or(StoreError::InvalidData)
+    }
+
+    pub(crate) fn freeze_local_playlist(
+        &self,
+        name: &str,
+        files: &[PlaylistOriginal],
+        cancelled: &AtomicBool,
+    ) -> Result<i64> {
+        if files.is_empty() {
+            return Err(StoreError::PlaylistInput(
+                tr!("smart-playlist.freeze-empty").into(),
+            ));
+        }
+        self.write_local_playlist(
+            ImportDestination::Create(playlist_name(name)?),
+            PlaylistImport::Originals(files),
+            cancelled,
+            |_| {},
+            |_, id| Ok(id),
+        )?
+        .ok_or(StoreError::InvalidData)
+    }
+
+    pub(crate) fn playlist_original_checker(
+        &self,
+    ) -> impl Fn(&Path) -> Option<PlaylistOriginal> + use<> {
+        let cache = self.audio_directory();
+        let cache = cache.canonicalize().unwrap_or(cache);
+        move |path| {
+            if !path.is_absolute() || path.to_str().is_none() || !imports::is_audio_path(path) {
+                return None;
+            }
+            let resolved = path.canonicalize().ok()?;
+            if !imports::is_audio_path(&resolved) || resolved.starts_with(&cache) {
+                return None;
+            }
+            let metadata = resolved.metadata().ok()?;
+            if !metadata.is_file() || metadata.len() == 0 || std::fs::File::open(&resolved).is_err()
+            {
+                return None;
+            }
+            let display = imports::display_path(&resolved);
+            display.to_str()?;
+            Some(PlaylistOriginal {
+                path: display.into_owned(),
+                modified: metadata.modified().ok(),
+                size: metadata.len(),
+            })
+        }
     }
 
     pub(crate) fn append_local_playlist(
@@ -342,7 +543,7 @@ impl Store {
     ) -> Result<Option<LocalPlaylistSnapshot>> {
         self.write_local_playlist(
             ImportDestination::Append(id),
-            files,
+            PlaylistImport::General(files),
             cancelled,
             progress,
             |transaction, id| {
@@ -354,14 +555,25 @@ impl Store {
     fn write_local_playlist<T>(
         &self,
         destination: ImportDestination<'_>,
-        files: &[PathBuf],
+        input: PlaylistImport<'_>,
         cancelled: &AtomicBool,
         mut progress: impl FnMut(ImportProgress),
         read_result: impl FnOnce(&Connection, i64) -> Result<T>,
     ) -> Result<Option<T>> {
         imports::check_cancelled(cancelled)?;
         let mut connection = self.connect()?;
-        let staged = imports::stage_tracks(&mut connection, files, cancelled, &mut progress)?;
+        let staged = match input {
+            PlaylistImport::Originals(files) => imports::stage_original_tracks(
+                &mut connection,
+                files,
+                cancelled,
+                &mut progress,
+                self.playlist_original_checker(),
+            )?,
+            PlaylistImport::General(files) => {
+                imports::stage_tracks(&mut connection, files, cancelled, &mut progress)?
+            }
+        };
         if matches!(destination, ImportDestination::Append(_)) && staged.count != 0 {
             progress(ImportProgress::Appending {
                 count: staged.count,

@@ -1,3 +1,5 @@
+mod history;
+
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -13,7 +15,7 @@ use crate::{
         submission::{Account, Delivery, Row},
     },
     playback::{ListeningSample, SoundStarted},
-    storage::{LocalChange, Store},
+    storage::{LocalChange, LocalChangeState, Store},
 };
 
 pub(in crate::ui) struct Integrations {
@@ -26,6 +28,7 @@ pub(in crate::ui) struct Integrations {
     initialized: bool,
     rows: [Row; Service::ALL.len()],
     account_tasks: [Option<Task<()>>; Service::ALL.len()],
+    history: history::History,
     listening: Listening,
     deliveries: async_channel::Sender<Delivery>,
     _delivery_task: Task<()>,
@@ -59,6 +62,7 @@ impl Integrations {
             initialized: !load_profile,
             rows: Service::ALL.map(Row::new),
             account_tasks: Default::default(),
+            history: Default::default(),
             listening: Listening::default(),
             deliveries,
             _delivery_task,
@@ -127,6 +131,7 @@ impl Integrations {
                     }
                 }
                 this.apply_preferences();
+                this.restore_remote_history(cx);
                 cx.notify();
             });
         }));
@@ -189,7 +194,7 @@ impl Integrations {
         mut preferences: Preferences,
         cx: &mut Context<Self>,
     ) {
-        if self.preferences_busy() {
+        if self.preferences_busy() || self.account_tasks.iter().any(Option::is_some) {
             return;
         }
         self.preferences_validation_error = preferences.validate().err();
@@ -203,15 +208,38 @@ impl Integrations {
     }
 
     fn persist_preferences(&mut self, preferences: Preferences, cx: &mut Context<Self>) {
+        let next = preferences.consent(Service::ListenBrainz);
+        let old = self.preferences.consent(Service::ListenBrainz);
+        if (old.scrobble && !next.scrobble)
+            || (old.now_playing && !next.now_playing)
+            || (old.publish_history && !next.publish_history)
+            || (old.remote_reads && !next.remote_reads)
+        {
+            let row = &mut self.rows[Service::ListenBrainz as usize];
+            row.set_consent(next);
+            row.set_enabled(false);
+            if !next.remote_reads || !self.history_reading() {
+                self.history.cancel();
+            }
+            if !next.remote_reads {
+                self.history.clear_remote();
+            }
+        }
         self.pending_preferences = Some(preferences.clone());
         self.saved = false;
         self.preferences_task = Some(cx.spawn(async move |this, cx| {
             let result = crate::runtime::database()
                 .spawn(move || {
-                    Store::open_default()?.write_local_change(
-                        LocalChange::ListeningPreferences(preferences.clone()),
-                    )?;
-                    Ok::<_, crate::storage::StoreError>(preferences)
+                    let store = Store::open_default().map_err(|error| error.to_string())?;
+                    let state = store
+                        .write_local_change(LocalChange::ListeningPreferences(preferences.clone()))
+                        .map_err(|error| error.to_string())?;
+                    match state {
+                        LocalChangeState::Applied => Ok(preferences),
+                        LocalChangeState::Pending(_) => {
+                            Err(crate::tr!("settings.integration.permissions-pending").to_owned())
+                        }
+                    }
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -285,7 +313,10 @@ impl Integrations {
     ) {
         let index = service as usize;
         let row = &mut self.rows[index];
-        if !self.initialized || self.account_tasks[index].is_some() {
+        if !self.initialized
+            || self.preferences_task.is_some()
+            || self.account_tasks[index].is_some()
+        {
             return;
         }
         let cancelled = Arc::new(AtomicBool::new(false));
@@ -334,27 +365,50 @@ impl Integrations {
     fn save_account(&mut self, service: Service, account: Option<Account>, cx: &mut Context<Self>) {
         let index = service as usize;
         let row = &mut self.rows[index];
-        if !self.initialized || self.account_tasks[index].is_some() {
+        if !self.initialized
+            || self.preferences_task.is_some()
+            || self.account_tasks[index].is_some()
+        {
             return;
         }
         row.set_enabled(false);
+        if service == Service::ListenBrainz {
+            self.history.clear();
+        }
         row.status = AccountStatus::Loading;
         self.account_tasks[index] = Some(cx.spawn(async move |this, cx| {
             let result = crate::runtime::database()
                 .spawn(move || {
                     let store = Store::open_default().map_err(|error| error.to_string())?;
                     Account::save(&store, service, account.as_ref())?;
-                    Ok::<_, String>(account)
+                    let bound = Account::load(&store, service)?;
+                    let preferences = store
+                        .listening_preferences()
+                        .map_err(|error| error.to_string())?;
+                    Ok::<_, String>((bound, preferences))
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 let row = &mut this.rows[index];
                 this.account_tasks[index] = None;
                 match result {
-                    Ok(account) => row.set_account(account),
-                    Err(error) => row.status = AccountStatus::Failed(error),
+                    Ok((account, preferences)) => {
+                        row.set_account(account);
+                        if service == Service::ListenBrainz {
+                            this.preferences.listenbrainz = preferences.listenbrainz;
+                            this.preferences.listenbrainz_enabled =
+                                preferences.listenbrainz_enabled;
+                        }
+                    }
+                    Err(error) => {
+                        row.set_account(None);
+                        row.status = AccountStatus::Failed(error);
+                    }
                 }
                 this.apply_preferences();
+                if service == Service::ListenBrainz {
+                    this.restore_remote_history(cx);
+                }
                 cx.notify();
             });
         }));
@@ -364,9 +418,12 @@ impl Integrations {
     fn apply_preferences(&mut self) {
         for row in &mut self.rows {
             let consent = self.preferences.consent(row.service);
-            let enabled = consent.sends_any() && row.status != AccountStatus::Loading;
+            let enabled = (consent.sends_any()
+                || (row.supports_history() && consent.publish_history))
+                && row.status != AccountStatus::Loading;
             row.set_consent(consent);
             row.set_enabled(enabled);
+            row.sync_outbox(&self.deliveries);
         }
         self.reconcile_playback();
     }

@@ -1,20 +1,19 @@
 use gpui::{
-    AnyElement, App, Context, Div, ElementId, FontWeight, IntoElement, Role, SharedString,
-    Stateful, Toggled, Window, div, prelude::*, px,
+    AnyElement, App, Context, Div, FontWeight, IntoElement, Role, SharedString, Stateful, Toggled,
+    Window, div, prelude::*, px,
 };
 use guise::{Icon, IconName, Variant};
 
 use crate::{
     music::library::{LibrarySort, Scope},
-    providers::ProviderId,
     ui::{
         MainView,
         components::{
             Activate, button,
-            glass_control::{Material, Tone},
+            glass_control::Material,
             overlay::{SelectChoice, SelectLabel},
         },
-        design_system::controls::{ControlState, ControlVariant},
+        design_system::controls::{ControlDensity, ControlState, ControlVariant},
         fluid_glass::tokens::{size, space, text},
         theme::secondary,
         workspace::{LibraryLocation, SpaceKey, SpaceView},
@@ -40,6 +39,17 @@ pub(super) const SORT_OPTIONS: [(LibrarySort, &str, &str); 3] = [
         "library.artist-column",
     ),
 ];
+
+struct FilterTrigger {
+    id: &'static str,
+    order: isize,
+    label: SharedString,
+    caption: SharedString,
+    icon: IconName,
+    compact: bool,
+    expanded: bool,
+    active: bool,
+}
 
 impl MainView {
     pub(in crate::ui) fn dismiss_library_filters(
@@ -92,58 +102,166 @@ impl MainView {
         expanded: bool,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
-        let controls = self.glass_controls(cx);
-        let icon_only = compact;
         let location = &self.music.collections.location;
         let count = applied_filters(location).iter().flatten().count()
-            + usize::from(!location.query.is_empty());
-        let label = if count > 0 {
-            crate::trf!("library.filters-count", count)
+            + usize::from(!location.query.trim().is_empty());
+        let label: SharedString = if count > 0 {
+            crate::trf!("library.filters-count", count).into()
         } else {
             crate::tr!("library.filters").into()
         };
-        let trigger = button("library-filters", label.clone(), LIBRARY_FILTER_ORDER)
-            .track_focus(&self.music.library_filters_focus)
-            .h(px(size::SM))
-            .flex_none()
-            .px(px(space::SM))
-            .gap(px(space::SM))
-            .rounded(px(6.))
-            .text_size(px(text::METADATA))
-            .child(
-                Icon::new(if icon_only && count > 0 {
+        self.filter_trigger(
+            FilterTrigger {
+                id: "library-filters",
+                order: LIBRARY_FILTER_ORDER,
+                label: label.clone(),
+                caption: label,
+                icon: if compact && count > 0 {
                     IconName::ListFilter
                 } else {
                     IconName::SlidersHorizontal
-                })
-                .pixel_size(px(16.)),
+                },
+                compact,
+                expanded,
+                active: count > 0,
+            },
+            cx,
+        )
+    }
+
+    pub(super) fn library_track_order_trigger(
+        &self,
+        compact: bool,
+        expanded: bool,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let sort = self.music.collections.location.sort;
+        self.filter_trigger(
+            FilterTrigger {
+                id: "tracks-sort-trigger",
+                order: 41,
+                label: crate::trf!("library.sort-and-format-current", label = sort.label()).into(),
+                caption: sort.label().into(),
+                icon: IconName::ListFilter,
+                compact,
+                expanded,
+                active: sort != LibrarySort::default(),
+            },
+            cx,
+        )
+    }
+
+    fn filter_trigger(&self, view: FilterTrigger, cx: &Context<Self>) -> Stateful<Div> {
+        let density = ControlDensity::Standard;
+        let variant = ControlVariant::SelectTrigger;
+        let trigger = button(view.id, view.label.clone(), view.order)
+            .track_focus(
+                &self
+                    .music
+                    .library_filters_focus
+                    .clone()
+                    .tab_index(view.order),
             )
-            .when(icon_only, |trigger| {
-                trigger
-                    .w(px(size::SM))
-                    .justify_center()
-                    .px_0()
-                    .tooltip(guise::tooltip(label.clone()))
-            })
-            .when(!icon_only, |trigger| {
-                trigger.child(label).child(
-                    Icon::new(if expanded {
+            .aria_expanded(view.expanded)
+            .h(px(density.height()))
+            .flex_none()
+            .gap(px(space::SM))
+            .text_size(px(text::METADATA))
+            .tooltip(guise::tooltip(view.label))
+            .child(Icon::new(view.icon).pixel_size(px(space::LG)));
+        let trigger = if view.compact {
+            trigger.w(px(density.height())).justify_center()
+        } else {
+            variant
+                .with_density(trigger, density)
+                .child(view.caption)
+                .child(
+                    Icon::new(if view.expanded {
                         IconName::ChevronUp
                     } else {
                         IconName::ChevronDown
                     })
-                    .pixel_size(px(12.)),
+                    .pixel_size(px(space::MD)),
                 )
-            });
-        ControlVariant::SelectTrigger.paint(
+        };
+        variant.paint(
             trigger,
-            controls,
+            self.glass_controls(cx),
             ControlState {
-                active: count > 0 || expanded,
-                expanded,
-                ..Default::default()
+                active: view.active,
+                expanded: view.expanded,
+                ..ControlState::default()
             },
         )
+    }
+
+    pub(super) fn library_download_filter(
+        &self,
+        compact: bool,
+        order: isize,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let active = self.music.collections.location.downloaded;
+        let label = crate::tr!("library.downloads-only");
+        let variant = if compact {
+            ControlVariant::GhostIcon
+        } else {
+            ControlVariant::TextAction
+        };
+        let trigger = button("library-downloaded", label, order)
+            .flex_none()
+            .role(Role::CheckBox)
+            .aria_toggled(Toggled::from(active))
+            .tooltip(guise::tooltip(label))
+            .gap(px(space::XS))
+            .text_size(px(text::CAPTION))
+            .child(
+                Icon::new(if active {
+                    IconName::Check
+                } else {
+                    IconName::Download
+                })
+                .pixel_size(px(space::LG)),
+            );
+        let trigger = if compact {
+            trigger.size(px(size::XS)).justify_center()
+        } else {
+            variant
+                .with_density(trigger, ControlDensity::Compact)
+                .child(label)
+        };
+        variant
+            .paint(
+                trigger,
+                self.glass_controls(cx),
+                ControlState {
+                    active,
+                    ..ControlState::default()
+                },
+            )
+            .on_activate(cx.listener(|view, _, _, cx| {
+                view.change_library_filters(
+                    |location| location.downloaded = !location.downloaded,
+                    cx,
+                );
+            }))
+    }
+
+    pub(super) fn clear_library_narrowing(&mut self, reset_sort: bool, cx: &mut Context<Self>) {
+        self.change_library_filters(
+            |location| {
+                if reset_sort {
+                    reset_local_filters(location);
+                } else {
+                    location.query.clear();
+                    location.downloaded = false;
+                }
+            },
+            cx,
+        );
+        self.music
+            .filter
+            .update(cx, |field, cx| field.set_text("", cx));
     }
 
     pub(super) fn library_applied_filters(&self) -> Option<String> {
@@ -185,20 +303,8 @@ impl MainView {
                 )
             })
             .child(
-                filter_row(crate::tr!("library.layout-list"))
-                    .child(filter_choice(
-                        "library-downloaded",
-                        crate::tr!("library.downloads-only"),
-                        43,
-                        library.location.downloaded,
-                        controls,
-                        cx.listener(|view, _, _, cx| {
-                            view.change_library_filters(
-                                |location| location.downloaded = !location.downloaded,
-                                cx,
-                            );
-                        }),
-                    ))
+                filter_row(crate::tr!("library.filters"))
+                    .child(self.library_download_filter(false, 43, cx))
                     .when(
                         !library.location.query.is_empty()
                             || self.library_applied_filters().is_some(),
@@ -210,10 +316,7 @@ impl MainView {
                                 Variant::Subtle,
                                 controls,
                                 cx.listener(|view, _, window, cx| {
-                                    view.change_library_filters(reset_local_filters, cx);
-                                    view.music
-                                        .filter
-                                        .update(cx, |field, cx| field.set_text("", cx));
+                                    view.clear_library_narrowing(true, cx);
                                     window.focus(&view.music.library_filters_focus, cx);
                                 }),
                             ))
@@ -248,7 +351,9 @@ impl MainView {
         });
         let before_scroll = self.music.collections.scroll();
         let library = &mut self.music.collections;
+        let before_sources = library.location.sources.clone();
         library.change_filters(change);
+        let sources_changed = library.location.sources != before_sources;
         let key_changed = before
             .as_ref()
             .is_some_and(|(_, key, _)| key != &SpaceKey::from_sources(&library.location.sources));
@@ -278,152 +383,34 @@ impl MainView {
         } else {
             self.music.collections.space_ready = true;
         }
-        self.rebuild_active_library(cx);
+        self.rerank_active_library(cx);
         self.reset_list_prefetch(cx);
+        if sources_changed {
+            self.retarget_search_palette(cx);
+        }
         cx.notify();
     }
 
-    pub(in crate::ui) fn open_library_space_switcher(
+    pub(in crate::ui) fn set_sidebar_library_source(
         &mut self,
-        window: &mut Window,
+        scope: Option<&Scope>,
         cx: &mut Context<Self>,
     ) {
-        let accounts = self
-            .state
-            .home_view()
-            .map(|(home, _)| &home.accounts)
-            .cloned()
-            .unwrap_or_default();
-        let sources = &self.music.collections.location.sources;
-        let selected = (sources.len() == 1).then(|| sources[0].clone());
-        let initial = match selected {
-            None => 0,
-            Some(Scope::Local) => 1,
-            Some(Scope::Provider { provider, profile }) => {
-                2 + accounts
-                    .iter()
-                    .position(|account| {
-                        account.provider == provider && account.profile.id == profile
-                    })
-                    .unwrap_or_default()
-            }
-        };
-        self.music
-            .library_source_select
-            .open_from(initial, None, window, cx);
-    }
-
-    pub(in crate::ui) fn library_space_switcher(
-        &self,
-        window: &Window,
-        cx: &Context<Self>,
-    ) -> impl IntoElement {
-        let library = &self.music.collections;
-        let selected = (library.location.sources.len() == 1).then(|| &library.location.sources[0]);
-        let accounts = self
-            .state
-            .home_view()
-            .into_iter()
-            .flat_map(|(home, _)| &home.accounts)
-            .collect::<Vec<_>>();
-        let mut spaces: Vec<(Option<Scope>, String, String)> = vec![
-            (
-                None,
-                crate::tr!("action.all").to_owned(),
-                "library-space-all".to_owned(),
-            ),
-            (
-                Some(Scope::Local),
-                crate::tr!("library.on-computer").to_owned(),
-                "library-space-local".to_owned(),
-            ),
-        ];
-        let mut provider_totals: std::collections::BTreeMap<ProviderId, usize> =
-            std::collections::BTreeMap::new();
-        for account in &accounts {
-            *provider_totals.entry(account.provider).or_default() += 1;
-        }
-        for account in &accounts {
-            let provider = account.provider;
-            let label = format!("{} · {}", provider.display_name(), account.profile.name);
-            let id = if provider_totals.get(&provider).copied().unwrap_or_default() > 1 {
-                format!("library-space-{}-{}", provider.as_str(), account.profile.id)
-            } else {
-                format!("library-space-{}", provider.as_str())
-            };
-            spaces.push((
-                Some(Scope::Provider {
-                    provider,
-                    profile: account.profile.id.clone(),
-                }),
-                label,
-                id,
-            ));
-        }
-        let value = if library.location.sources.len() > 1 {
-            crate::trf!("space.multiple", count = library.location.sources.len())
-        } else {
-            selected
-                .and_then(|scope| {
-                    spaces
-                        .iter()
-                        .find(|(candidate, _, _)| candidate.as_ref() == Some(scope))
-                        .map(|(_, label, _)| label.clone())
-                })
-                .unwrap_or_else(|| crate::tr!("action.all").to_owned())
-        };
-        let choices = spaces
-            .iter()
-            .map(|(scope, label, id)| {
-                let count = space_count(scope.as_ref(), &library.results);
-                SelectChoice::new(
-                    id.clone(),
-                    format!("{label} · {count}"),
-                    scope.as_slice() == library.location.sources.as_slice(),
-                )
-            })
-            .collect();
-        let scopes = spaces
-            .into_iter()
-            .map(|(scope, _, _)| scope)
-            .collect::<Vec<_>>();
-        let display = format!("{} · {value}", crate::tr!("space.label"));
-        self.music
-            .library_source_select
-            .view(
-                SelectLabel {
-                    trigger: "library-source-select",
-                    menu: "liked-sources",
-                    label: crate::tr!("space.label"),
-                    value: value.into(),
-                    display: Some(display.into()),
-                    enabled: true,
-                },
-                choices,
-                |view| &mut view.music.library_source_select,
-                move |view, index, _, cx| {
-                    let scope = &scopes[index];
-                    if view.music.collections.location.sources.as_slice() != scope.as_slice() {
-                        view.change_library_filters(
-                            |location| {
-                                location.sources = scope.iter().cloned().collect();
-                                if scope != &Some(Scope::Local) {
-                                    location.group = None;
-                                }
-                            },
-                            cx,
-                        );
+        let selected = scope.cloned();
+        if self.music.collections.location.sources.as_slice() != selected.as_slice() {
+            self.change_library_filters(
+                |location| {
+                    location.sources = selected.iter().cloned().collect();
+                    if selected != Some(Scope::Local) {
+                        location.group = None;
                     }
                 },
-                self.glass_controls(cx),
-                !self.reduced_motion && !self.fluid_high_contrast(cx),
-                window,
                 cx,
-            )
-            .into_any_element()
+            );
+        }
     }
 
-    fn library_sort(&self, window: &Window, cx: &Context<Self>) -> Div {
+    pub(super) fn library_sort(&self, window: &Window, cx: &Context<Self>) -> Div {
         let selected = self.music.collections.location.sort;
         self.music.library_sort_select.view(
             SelectLabel {
@@ -442,7 +429,10 @@ impl MainView {
                 .collect(),
             |view| &mut view.music.library_sort_select,
             |view, index, _, cx| {
-                view.change_library_filters(|location| location.sort = SORT_OPTIONS[index].0, cx)
+                let sort = SORT_OPTIONS[index].0;
+                if view.music.collections.location.sort != sort {
+                    view.change_library_filters(|location| location.sort = sort, cx);
+                }
             },
             self.glass_controls(cx),
             !self.reduced_motion && !self.fluid_high_contrast(cx),
@@ -450,39 +440,6 @@ impl MainView {
             cx,
         )
     }
-}
-
-fn filter_choice(
-    id: impl Into<ElementId>,
-    label: impl Into<SharedString>,
-    order: isize,
-    selected: bool,
-    controls: Material,
-    change: impl Fn(&(), &mut Window, &mut App) + 'static,
-) -> AnyElement {
-    let label = label.into();
-    let button = button(id, label.clone(), order)
-        .role(Role::CheckBox)
-        .aria_toggled(Toggled::from(selected))
-        .h(px(24.))
-        .px(px(10.))
-        .gap(px(6.))
-        .rounded(px(6.))
-        .text_size(px(11.))
-        .font_weight(FontWeight::MEDIUM);
-    controls
-        .paint(
-            button,
-            if selected {
-                Tone::Selected
-            } else {
-                Tone::Quiet
-            },
-        )
-        .children(selected.then_some("✓"))
-        .child(label)
-        .on_activate(change)
-        .into_any_element()
 }
 
 fn filter_action(
@@ -538,6 +495,10 @@ fn applied_filters(location: &LibraryLocation) -> [Option<&str>; 2] {
     ]
 }
 
+#[cfg(test)]
+use crate::providers::ProviderId;
+
+#[cfg(test)]
 fn space_count(scope: Option<&Scope>, results: &crate::music::library::LibraryResults) -> usize {
     match scope {
         None => results.unfiltered,

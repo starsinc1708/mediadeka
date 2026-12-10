@@ -92,6 +92,7 @@ impl MainView {
             .complete_snapshot()
             .cloned()
             .or_else(|| ui.snapshots.get(&key));
+        let keep_partial = matches!(open.content, Content::Partial { .. });
         let disk_revision = ui.snapshots.revision_for(&key);
         let revision = ui.snapshots.revision_for(&key);
         if open.snapshot().is_none() {
@@ -119,18 +120,19 @@ impl MainView {
                 }));
             while let Ok(progress) = progress_rx.recv().await {
                 if cancelled.load(Ordering::Relaxed)
-                    || view
-                        .update(cx, |view, cx| {
-                            view.present_playlist_progress(&key, progress, cx)
-                        })
-                        .is_err()
+                    || (!keep_partial
+                        && view
+                            .update(cx, |view, cx| {
+                                view.present_playlist_progress(&key, progress, cx)
+                            })
+                            .is_err())
                 {
                     return;
                 }
             }
             let result = task.await;
             if !cancelled.load(Ordering::Relaxed) {
-                let _ = view.update(cx, |view, cx| view.finish_playlist(key, result, force, cx));
+                let _ = view.update(cx, |view, cx| view.finish_playlist(key, result, cx));
             }
         });
         open.request = Some(Request {
@@ -220,7 +222,6 @@ impl MainView {
         &mut self,
         key: PlaylistKey,
         result: Result<Arc<Snapshot>, ReadError>,
-        force: bool,
         cx: &mut Context<Self>,
     ) {
         let ui = &mut self.playlist;
@@ -252,14 +253,25 @@ impl MainView {
                     .snapshot()
                     .is_some_and(|shown| Arc::ptr_eq(shown, &snapshot));
                 if !unchanged && open.snapshot().is_some() {
-                    if (!force || was_partial)
-                        && ui.pending_selection.is_none()
+                    if ui.pending_selection.is_none()
                         && let Some(index) = open.selected
-                        && let Some(track) = open
-                            .snapshot()
-                            .and_then(|snapshot| snapshot.playlist.tracks.get(index))
+                        && let Some(previous) = open.snapshot()
                     {
-                        ui.pending_selection = Some((index, track.id.clone()));
+                        let tracks = &previous.playlist.tracks;
+                        if let Some(track) = tracks.get(index) {
+                            let occurrence = tracks[..index]
+                                .iter()
+                                .filter(|candidate| candidate.id == track.id)
+                                .count();
+                            ui.pending_selection = snapshot
+                                .playlist
+                                .tracks
+                                .iter()
+                                .enumerate()
+                                .filter(|(_, candidate)| candidate.id == track.id)
+                                .nth(occurrence)
+                                .map(|(index, track)| (index, track.id.clone()));
+                        }
                     }
                     open.selected = None;
                     ui.menu = None;
@@ -297,6 +309,11 @@ impl MainView {
                     ui.snapshots.forget(&key);
                 }
                 open.content = Content::Error(playlist_failure(&key, &error));
+                open.visible.clear();
+                open.selected = None;
+                open.visible_audio = false;
+                ui.pending_selection = None;
+                ui.pending_offset = None;
                 ui.menu = None;
                 ui.row_focus = Default::default();
                 ui.list.reset(super::page::PREFIX_ROWS);
@@ -329,6 +346,8 @@ impl MainView {
             open.visible.clear();
             open.visible_audio = false;
             open.selected = None;
+            ui.pending_selection = None;
+            ui.pending_offset = None;
             ui.menu = None;
             ui.row_focus = Default::default();
             ui.list.reset(super::page::PREFIX_ROWS);
@@ -445,7 +464,7 @@ fn retain_playlist(error: &ReadError) -> bool {
         || matches!(
             error,
             ReadError::Provider(ProviderError {
-                kind: ErrorKind::InvalidResponse,
+                kind: ErrorKind::InvalidResponse | ErrorKind::RateLimited { .. },
                 ..
             })
         )
@@ -453,10 +472,24 @@ fn retain_playlist(error: &ReadError) -> bool {
 
 fn playlist_failure(key: &PlaylistKey, error: &ReadError) -> SourceFailure {
     let needs_sign_in = error.needs_sign_in();
-    let message = if needs_sign_in && matches!(key, PlaylistKey::Source { profile: None, .. }) {
-        tr!("playlist.account-required").into()
-    } else {
-        error.to_string()
+    let message = match error {
+        _ if needs_sign_in && matches!(key, PlaylistKey::Source { profile: None, .. }) => {
+            tr!("playlist.account-required").into()
+        }
+        ReadError::Provider(_) if needs_sign_in => tr!("playlist.source-sign-in").into(),
+        ReadError::Provider(error) => match error.kind {
+            ErrorKind::Network => key.provider().map_or_else(
+                || tr!("playlist.refresh-read-error").into(),
+                |provider| crate::trf!("provider.network", name = provider.display_name()),
+            ),
+            ErrorKind::RateLimited { .. } => tr!("settings.connections.rate-limited").into(),
+            _ => tr!("playlist.refresh-provider-error").into(),
+        },
+        ReadError::Store(_)
+        | ReadError::Access(crate::playlist::library::AccessError::Store(_)) => {
+            tr!("playlist.refresh-read-error").into()
+        }
+        ReadError::Access(_) | ReadError::Removed => error.to_string(),
     };
     SourceFailure {
         message,

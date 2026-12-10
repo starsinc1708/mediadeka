@@ -86,6 +86,7 @@ fn smart_playlist_combines_alias_facts_and_keeps_source_artist_on_one_member() {
         artist: Some("ЕЛКА".into()),
         history: SmartHistory::PlayedWithin(SmartHistoryPeriod::Days7),
         liked: SmartLike::Liked,
+        ..SmartPlaylistRules::default()
     };
     let mut index = smart_index([Arc::clone(&entries)], &links, &BTreeMap::new(), &facts);
     assert_eq!(

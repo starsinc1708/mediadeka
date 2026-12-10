@@ -1,25 +1,21 @@
 //! The workspace toolbar: history, global catalog search and window controls.
 
 use gpui::{
-    AnyElement, Context, Div, IntoElement, Role, Stateful, Window, WindowControlArea, deferred,
-    div, prelude::*, px, relative,
+    Context, Div, IntoElement, Role, Stateful, Window, WindowControlArea, div, prelude::*, px,
 };
-use guise::{Icon, IconName, Size, Variant};
+use guise::{IconName, Size, Variant};
 
 use crate::ui::{
     MainView,
     components::{
-        Activate, button,
         content_state::refresh_indicator,
-        glass_control::Material,
         music::control,
-        overlay::{active_descendant, menu_surface},
         search_input::{Scope, SearchInput},
     },
     design_system::controls::{ControlState, ControlVariant},
     fluid_glass::{
         Geometry,
-        tokens::{self as fluid, radius, size, space, text},
+        tokens::{self as fluid, size, space},
     },
     theme::secondary,
     window_controls,
@@ -41,6 +37,7 @@ impl MainView {
         let geometry = Geometry::for_window(window);
         let search_width = geometry.search_max();
         let gap = geometry.responsive_width(space::XS, space::MD);
+        let editor_bounds = self.workspace.search.editor_bounds.clone();
         let search = SearchInput::new(
             "home-search",
             self.workspace.search.field(),
@@ -78,22 +75,26 @@ impl MainView {
                     .min_w(px(if compact { 120. } else { 200. }))
                     .max_w(px(search_width))
                     .capture_key_down(cx.listener(Self::on_search_suggestion_key))
+                    .on_children_prepainted(move |children, _, _| {
+                        if let Some(&editor) = children.first() {
+                            editor_bounds.set(editor);
+                        }
+                    })
                     .child(search)
-                    .children(self.search_suggestions(window, material, cx))
                     .children(self.palette_results(window, material, cx)),
             )
-            .child(
-                div()
-                    .size(px(24.))
-                    .flex_none()
-                    .when(self.global_search_pending(), |slot| {
+            .when(!compact || self.global_search_pending(), |toolbar| {
+                toolbar.child(div().flex_none().size(px(24.)).when(
+                    self.global_search_pending(),
+                    |slot| {
                         slot.child(refresh_indicator(
                             "workspace-search-progress",
                             crate::tr!("search.loading"),
                             cx,
                         ))
-                    }),
-            )
+                    },
+                ))
+            })
             .child(
                 div()
                     .flex_1()
@@ -195,79 +196,5 @@ impl MainView {
         } else {
             control
         }
-    }
-
-    fn search_suggestions(
-        &self,
-        window: &Window,
-        material: Material,
-        cx: &Context<Self>,
-    ) -> Option<AnyElement> {
-        let search = &self.workspace.search;
-        let suggestions = search.suggestions(window, cx);
-        if suggestions.is_empty() {
-            return None;
-        }
-        let popup = div()
-            .id("workspace-search-suggestions")
-            .accessibility_id("workspace-search-suggestions")
-            .role(Role::ListBox)
-            .aria_label(crate::tr!("search.recent"))
-            .aria_size_of_set(suggestions.len())
-            .track_focus(&search.suggestions_focus)
-            .tab_stop(false)
-            .absolute()
-            .top(relative(1.))
-            .mt(px(space::XS))
-            .w_full()
-            .p(px(space::XS))
-            .border_1()
-            .rounded(px(radius::POPOVER))
-            .occlude()
-            .flex()
-            .flex_col()
-            .shadow_lg()
-            .child(
-                div()
-                    .px(px(space::SM))
-                    .py(px(space::XS))
-                    .text_size(px(text::CAPTION))
-                    .child(crate::tr!("search.recent")),
-            )
-            .children(suggestions.into_iter().enumerate().map(|(index, query)| {
-                let query = query.to_owned();
-                let selected = search.highlighted == Some(index);
-                ControlVariant::MenuItem
-                    .paint(
-                        active_descendant(
-                            button(("workspace-search-suggestion", index), query.clone(), 11)
-                                .role(Role::ListBoxOption)
-                                .aria_selected(selected),
-                            selected,
-                            &search.suggestions_focus,
-                            window,
-                        )
-                        .tab_stop(false)
-                        .h(px(size::SM))
-                        .gap(px(space::SM))
-                        .px(px(space::SM))
-                        .text_size(px(text::METADATA)),
-                        material,
-                        ControlState {
-                            active: selected,
-                            ..Default::default()
-                        },
-                    )
-                    .child(Icon::new(IconName::History).pixel_size(px(16.)))
-                    .child(div().min_w_0().truncate().child(query.clone()))
-                    .on_activate(cx.listener(move |view, _, window, cx| {
-                        view.choose_search_suggestion(&query, window, cx);
-                    }))
-            }));
-        Some(
-            deferred(menu_surface(popup, material))
-                .priority(1)
-                .into_any_element(),
-        )
     }
 }

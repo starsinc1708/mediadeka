@@ -13,6 +13,7 @@ fn smart_playlist_round_trips_updates_and_deletes_across_store_reopens() {
         artist: Some("  Ёлка  ".into()),
         history: SmartHistory::NoRecordWithin(SmartHistoryPeriod::Days30),
         liked: SmartLike::Liked,
+        ..SmartPlaylistRules::default()
     };
     let row = store.create_smart_playlist("  Discover  ", &rules).unwrap();
     assert_eq!(row.name, "Discover");

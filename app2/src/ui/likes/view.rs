@@ -166,7 +166,8 @@ impl MainView {
     }
 
     fn can_activate_like_destination(&self, dialog: &Dialog, row: &Destination) -> bool {
-        !matches!(row.state, State::Error(_))
+        row.can_retry()
+            && row.profile.as_deref() == self.likes.profile(row.provider)
             && dialog
                 .search
                 .as_ref()
@@ -273,16 +274,21 @@ impl MainView {
                 else {
                     return;
                 };
+                if let Some(failed) = self.likes.failed_write(&subject.identity, row).cloned() {
+                    return self.save_like(subject, failed.row, failed.mutation, window, cx);
+                }
                 let mutation = match &row.state {
                     State::Local { liked } => Mutation {
                         recording: None,
                         liked: !liked,
                         explicit_match: false,
+                        resume: None,
                     },
                     State::Ready { recording, liked } => Mutation {
                         recording: Some(recording.clone()),
                         liked: *liked != Some(true),
                         explicit_match: false,
+                        resume: None,
                     },
                     State::Unmatched => return self.search_like_tracks(row.clone(), cx),
                     State::Error(_) => return,
@@ -305,6 +311,7 @@ impl MainView {
                         recording: Some(Arc::new(recording.clone())),
                         liked: true,
                         explicit_match: true,
+                        resume: None,
                     },
                 );
                 self.likes.dialog.as_mut().unwrap().candidates = None;
@@ -388,6 +395,7 @@ impl MainView {
             return div();
         };
         let provider = row.provider;
+        let failed = self.likes.failed_write(&dialog.subject.identity, row);
         let pending =
             self.likes
                 .pending_mark(&dialog.subject.identity, provider, row.profile.as_deref());
@@ -403,6 +411,13 @@ impl MainView {
         let (caption, liked) = match (pending, &row.state) {
             (Some(true), _) => (tr!("playlist.saving-short"), Some(true)),
             (Some(false), _) => (tr!("likes.removing"), Some(false)),
+            _ if failed.is_some() => (
+                tr!("action.retry"),
+                match &row.state {
+                    State::Ready { liked, .. } => *liked,
+                    _ => None,
+                },
+            ),
             _ if searching => (tr!("likes.searching"), None),
             (
                 _,
@@ -426,7 +441,13 @@ impl MainView {
             (Some(_), Some(retry)) => SharedString::from(retry),
             _ => SharedString::from(caption),
         };
-        let name = display_name(provider);
+        let name = row
+            .profile_name()
+            .filter(|profile| !profile.trim().is_empty())
+            .map_or_else(
+                || display_name(provider).to_owned(),
+                |profile| format!("{} · {profile}", display_name(provider)),
+            );
         let id = format!("like-destination-{}", slug(provider));
         let material = self.glass_controls(cx);
         let enabled = self.can_activate_like_destination(dialog, row);
@@ -439,7 +460,9 @@ impl MainView {
                 button.debug_selector(|| "like-destination-mediadeka".into())
             })
             .when(
-                pending.is_none() && matches!(row.state, State::Ready { liked: None, .. }),
+                pending.is_none()
+                    && failed.is_none()
+                    && matches!(row.state, State::Ready { liked: None, .. }),
                 |button| button.aria_description(tr!("likes.unknown-status")),
             )
             .px(px(9.))
@@ -493,9 +516,10 @@ impl MainView {
                     .gap(px(6.))
                     .text_size(px(if submenu.is_some() { 12. } else { 13. }))
                     .when(liked.is_some(), |side| side.child(like_mark(liked)))
-                    .when(liked.is_none() || retry.is_some(), |side| {
-                        side.child(div().text_color(secondary()).child(caption))
-                    }),
+                    .when(
+                        liked.is_none() || retry.is_some() || failed.is_some(),
+                        |side| side.child(div().text_color(secondary()).child(caption)),
+                    ),
             )
             .when(enabled, |element| {
                 element.on_activate(cx.listener(move |view, _, window, cx| {

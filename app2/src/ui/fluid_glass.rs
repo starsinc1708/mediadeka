@@ -50,6 +50,7 @@ pub(super) use geometry::{Geometry, ShellGeometry};
 use palette::{Cover, Field, Palette};
 use quality::{Quality, QualitySelection};
 use reactivity::Reactivity;
+pub(super) use reactivity::TraceMode;
 use track_change::{PALETTE_DELAY, RowLaunch, RowOrigin, TrackChange};
 
 const PALETTE_TRANSITION: Duration = crate::ui::design_system::motion::MOTION.palette();
@@ -229,6 +230,17 @@ impl Backdrop {
         cx.notify();
     }
 
+    pub(super) fn trace_mode(&self) -> TraceMode {
+        self.audio.mode
+    }
+
+    pub(super) fn set_trace_mode(&mut self, mode: TraceMode, cx: &mut Context<Self>) {
+        if self.audio.mode != mode {
+            self.audio.mode = mode;
+            cx.notify();
+        }
+    }
+
     pub(super) fn audio_availability(&self) -> AudioAvailability {
         self.audio_availability
     }
@@ -355,13 +367,15 @@ impl Backdrop {
 }
 
 fn active_audio_support(player: &PlayerBar) -> Option<AudioSupport> {
-    player
-        .is_playing()
-        .then(|| player.playback_capabilities().fft)
+    (player.is_playing() && !player.video_holds_audio()).then(|| player.playback_capabilities().fft)
 }
 
 fn can_present(window: &Window) -> bool {
     window.is_window_active() && window.is_visible()
+}
+
+pub(super) fn player_trace_fits(window: &Window) -> bool {
+    waveform::fits(window.viewport_size())
 }
 
 impl Render for Backdrop {
@@ -377,9 +391,12 @@ impl Render for Backdrop {
                 };
             }
         }
-        let quality = self.quality.effective(window, cx.reduce_motion());
+        let reduced_motion = cx.reduce_motion();
+        let quality = self.quality.effective(window, reduced_motion);
         let optics = self.has_optics(cx);
-        let interval = if optics && !matches!(self.scene, Scene::Standalone { player: false, .. }) {
+        let animated_scene =
+            optics && !matches!(self.scene, Scene::Standalone { player: false, .. });
+        let interval = if animated_scene {
             quality.frame_interval()
         } else {
             None
@@ -413,22 +430,40 @@ impl Render for Backdrop {
             sample => self.clock.phase(sample.map(|sample| sample.wall), active),
         };
         let settings = super::appearance::visual(cx);
-        let audio_enabled = motion
-            && quality.reacts_to_audio()
-            && settings.audio.enabled
+        let trace_visible = player_trace_fits(window) && self.audio.mode != TraceMode::Off;
+        let spectral_features = Modulation::uses_spectrum(settings.audio, settings.effects);
+        let lighting = settings.audio.sensitivity() > 0
+            && settings.audio.allows(crate::visual::AudioChannel::Lighting);
+        let audio_requested = settings.audio.enabled
+            && (trace_visible || spectral_features || lighting)
             && self.sample.is_none_or(|sample| sample.live_audio);
-        let features = self.audio.update(
-            audio_enabled,
+        let audio_enabled = audio_requested && motion && quality.reacts_to_audio();
+        let unsupported = self.active_audio_support == Some(AudioSupport::Unavailable);
+        let (features, capture_availability) = self.audio.update(
+            audio_enabled && !unsupported,
             active,
             self.active_audio_support == Some(AudioSupport::Available),
+            trace_visible,
+            spectral_features,
         );
-        let availability = if audio_enabled
+        let quality_paused = audio_requested
+            && animated_scene
+            && self.active_audio_support.is_some()
+            && !quality.reacts_to_audio()
+            && can_present(window);
+        let availability = if unsupported && (quality_paused || (audio_enabled && active)) {
+            AudioAvailability::RouteUnavailable
+        } else if quality_paused && reduced_motion {
+            AudioAvailability::ReducedMotion
+        } else if quality_paused {
+            AudioAvailability::QualityLimited
+        } else if audio_enabled
             && active
-            && self.active_audio_support == Some(AudioSupport::Unavailable)
+            && self.active_audio_support == Some(AudioSupport::Unknown)
         {
-            AudioAvailability::Unavailable
+            AudioAvailability::Starting
         } else {
-            self.audio.availability()
+            capture_availability
         };
         if self.audio_availability != availability {
             self.audio_availability = availability;

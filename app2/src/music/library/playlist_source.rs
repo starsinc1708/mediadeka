@@ -60,6 +60,14 @@ pub(crate) struct SavedPlaylist {
     pub(crate) encoded_bytes: usize,
 }
 
+impl SavedPlaylist {
+    fn is_fresh(&self) -> bool {
+        self.receipt
+            .as_ref()
+            .is_some_and(|receipt| playlist_snapshot_fresh(receipt.saved_at_ms))
+    }
+}
+
 #[derive(Clone, Eq, PartialEq)]
 pub(crate) struct PlaylistReceipt {
     scope: Key,
@@ -252,15 +260,15 @@ impl PlaylistScope {
         notify: impl Fn(&PlaylistUpdate),
     ) -> Result<SavedPlaylist, ReadError> {
         check_cancelled(cancelled).map_err(ReadError::Provider)?;
-        if !force
-            && let Ok(Some(saved)) = self.saved()
-            && saved
-                .receipt
-                .as_ref()
-                .is_some_and(|receipt| playlist_snapshot_fresh(receipt.saved_at_ms))
-        {
-            return Ok(saved);
-        }
+        let prior = if force {
+            None
+        } else {
+            match self.saved() {
+                Ok(Some(saved)) if saved.is_fresh() => return Ok(saved),
+                Ok(Some(saved)) => saved.receipt,
+                _ => None,
+            }
+        };
         if !force && let Some(error) = NEGATIVE.get(&self.key, Instant::now()) {
             return Err(ReadError::Provider(error));
         }
@@ -274,86 +282,97 @@ impl PlaylistScope {
             },
             |publish| {
                 if !force
-                    && let Ok(Some(saved)) = self.saved()
-                    && saved
-                        .receipt
-                        .as_ref()
-                        .is_some_and(|receipt| playlist_snapshot_fresh(receipt.saved_at_ms))
+                    && let Ok(Some(PlaylistCache::Changed(saved))) =
+                        self.saved_version(prior.as_ref())
+                    && saved.is_fresh()
                 {
+                    NEGATIVE.clear(&self.key);
                     return Ok(saved);
                 }
                 if !force && let Some(error) = NEGATIVE.get(&self.key, Instant::now()) {
                     return Err(error);
                 }
-                self.require_current()?;
-                let account = self.key.account.as_ref();
-                let credentials = account
-                    .map(|account| {
-                        self.store
-                            .credentials(account)
-                            .map_err(store_error)?
-                            .ok_or_else(|| ProviderError {
-                                kind: ErrorKind::Expired,
-                                message: AccessError::MissingCredentials.to_string(),
-                            })
-                    })
-                    .transpose()?;
-                let loaded = trace_source(self.key.provider, cancelled, || {
-                    providers::read_playlist_with_progress(
-                        self.key.provider,
-                        credentials.as_ref(),
-                        &self.key.id,
-                        cancelled,
-                        &mut |page| {
-                            check_cancelled(cancelled)?;
-                            self.require_current()?;
-                            publish(PlaylistUpdate {
-                                playlist: Arc::new(Playlist {
-                                    name: page.playlist.name.clone(),
-                                    owner: page.playlist.owner.clone(),
-                                    artwork: page.playlist.artwork.clone(),
-                                    link: page.playlist.link.clone(),
-                                    tracks: page.tracks.to_vec(),
-                                }),
-                                offset: page.offset,
-                                total: page.total,
-                            });
-                            check_cancelled(cancelled)
-                        },
-                    )
-                });
-                if let (Err(error), Some(account)) = (&loaded, account)
-                    && error.kind == ErrorKind::Revoked
-                {
-                    let _ = self.store.forget_music_account(account);
+                let result = self.read_source(cancelled, publish);
+                match &result {
+                    Ok(_) => NEGATIVE.clear(&self.key),
+                    Err(error) if check_cancelled(cancelled).is_ok() => {
+                        NEGATIVE.remember(self.key.clone(), error);
+                    }
+                    Err(_) => {}
                 }
-                let playlist = loaded?;
-                match self.save_catalog(&playlist).map_err(store_error)? {
-                    CatalogSave::Stored {
-                        saved_at_ms,
-                        encoded_bytes,
-                    } => Ok(SavedPlaylist {
-                        playlist: Arc::new(playlist),
-                        receipt: Some(self.receipt(saved_at_ms, self.key.generation)),
-                        encoded_bytes,
-                    }),
-                    CatalogSave::Uncached { encoded_bytes } => Ok(SavedPlaylist {
-                        playlist: Arc::new(playlist),
-                        receipt: None,
-                        encoded_bytes,
-                    }),
-                    CatalogSave::AccountChanged => Err(account_changed()),
-                    CatalogSave::CacheCleared => Err(cache_cleared()),
-                }
+                result
             },
         );
-        match &result {
-            Ok(_) => NEGATIVE.clear(&self.key),
-            Err(error) => NEGATIVE.remember(self.key.clone(), error),
-        }
         let saved = result.map_err(ReadError::Provider)?;
         self.require_current().map_err(ReadError::Provider)?;
         Ok(saved)
+    }
+
+    fn read_source(
+        &self,
+        cancelled: &AtomicBool,
+        publish: &dyn Fn(PlaylistUpdate),
+    ) -> Result<SavedPlaylist, ProviderError> {
+        self.require_current()?;
+        let account = self.key.account.as_ref();
+        let credentials = account
+            .map(|account| {
+                self.store
+                    .credentials(account)
+                    .map_err(store_error)?
+                    .ok_or_else(|| ProviderError {
+                        kind: ErrorKind::Expired,
+                        message: AccessError::MissingCredentials.to_string(),
+                    })
+            })
+            .transpose()?;
+        let loaded = trace_source(self.key.provider, cancelled, || {
+            providers::read_playlist_with_progress(
+                self.key.provider,
+                credentials.as_ref(),
+                &self.key.id,
+                cancelled,
+                &mut |page| {
+                    check_cancelled(cancelled)?;
+                    self.require_current()?;
+                    publish(PlaylistUpdate {
+                        playlist: Arc::new(Playlist {
+                            name: page.playlist.name.clone(),
+                            owner: page.playlist.owner.clone(),
+                            artwork: page.playlist.artwork.clone(),
+                            link: page.playlist.link.clone(),
+                            tracks: page.tracks.to_vec(),
+                        }),
+                        offset: page.offset,
+                        total: page.total,
+                    });
+                    check_cancelled(cancelled)
+                },
+            )
+        });
+        if let (Err(error), Some(account)) = (&loaded, account)
+            && error.kind == ErrorKind::Revoked
+        {
+            let _ = self.store.forget_music_account(account);
+        }
+        let playlist = loaded?;
+        match self.save_catalog(&playlist).map_err(store_error)? {
+            CatalogSave::Stored {
+                saved_at_ms,
+                encoded_bytes,
+            } => Ok(SavedPlaylist {
+                playlist: Arc::new(playlist),
+                receipt: Some(self.receipt(saved_at_ms, self.key.generation)),
+                encoded_bytes,
+            }),
+            CatalogSave::Uncached { encoded_bytes } => Ok(SavedPlaylist {
+                playlist: Arc::new(playlist),
+                receipt: None,
+                encoded_bytes,
+            }),
+            CatalogSave::AccountChanged => Err(account_changed()),
+            CatalogSave::CacheCleared => Err(cache_cleared()),
+        }
     }
 
     pub(crate) fn require_current(&self) -> Result<(), ProviderError> {

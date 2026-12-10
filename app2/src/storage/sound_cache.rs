@@ -2,16 +2,18 @@ mod publish;
 pub(super) mod staging;
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     time::{Duration, SystemTime},
 };
 
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 
 use crate::{music::likes::LikeIdentity, providers::ProviderId};
 
 use super::{Result, Store, parse_provider};
+
+pub(super) const MAX_CACHE_BYTES: i64 = 2 * 1024 * 1024 * 1024;
 
 pub(super) const MIGRATION: &str = "CREATE TABLE sound_cache (
     identity TEXT PRIMARY KEY NOT NULL,
@@ -46,7 +48,7 @@ pub(crate) struct CachedAudio {
 }
 
 impl Store {
-    fn audio_directory(&self) -> PathBuf {
+    pub(super) fn audio_directory(&self) -> PathBuf {
         self.database.with_file_name("sound-cache")
     }
 
@@ -79,31 +81,56 @@ impl Store {
     }
 
     pub(crate) fn cached_recordings(&self) -> Result<HashSet<LikeIdentity>> {
+        Ok(self.cached_recording_retention()?.into_keys().collect())
+    }
+
+    pub(crate) fn cached_recording_retention(&self) -> Result<HashMap<LikeIdentity, bool>> {
         let directory = self.audio_directory();
         let connection = self.connect()?;
-        let mut rows =
-            connection.prepare("SELECT identity, file_name, byte_count FROM sound_cache")?;
-        let mut recordings = HashSet::new();
+        let mut rows = connection
+            .prepare("SELECT identity, file_name, byte_count, retained FROM sound_cache")?;
+        let mut recordings = HashMap::new();
         for row in rows.query_map([], |row| {
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
                 row.get::<_, i64>(2)?,
+                row.get::<_, bool>(3)?,
             ))
         })? {
-            let (identity, name, size) = row?;
+            let (identity, name, size, retained) = row?;
             if existing_file(&directory, &name, size) {
-                recordings.insert(serde_json::from_str(&identity)?);
+                recordings.insert(serde_json::from_str(&identity)?, retained);
             }
         }
         Ok(recordings)
+    }
+
+    pub(super) fn cached_audio_retention(&self, identity: &LikeIdentity) -> Result<Option<bool>> {
+        let identity = serde_json::to_string(identity)?;
+        let cached = self
+            .connect()?
+            .query_row(
+                "SELECT file_name, byte_count, retained FROM sound_cache WHERE identity=?1",
+                [&identity],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, i64>(1)?,
+                        row.get::<_, bool>(2)?,
+                    ))
+                },
+            )
+            .optional()?;
+        Ok(cached.and_then(|(name, size, retained)| {
+            existing_file(&self.audio_directory(), &name, size).then_some(retained)
+        }))
     }
 
     pub(crate) fn cached_audio(
         &self,
         entry: &crate::playback::QueueEntry,
     ) -> Result<Option<CachedAudio>> {
-        use rusqlite::OptionalExtension;
         let Some(identity) = LikeIdentity::from_track(&entry.playlist, &entry.track) else {
             return Ok(None);
         };
@@ -173,7 +200,7 @@ fn existing_file(directory: &Path, name: &str, size: i64) -> bool {
             .is_ok_and(|metadata| metadata.is_file() && i64::try_from(metadata.len()) == Ok(size))
 }
 
-fn valid_name(name: &str) -> bool {
+pub(super) fn valid_name(name: &str) -> bool {
     name.starts_with("audio-")
         && name
             .bytes()

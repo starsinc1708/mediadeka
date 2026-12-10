@@ -14,6 +14,13 @@ use crate::{
 use gpui::{Context, Div, FontWeight, Role, Stateful, Window, div, prelude::*, px};
 
 impl PlayerBar {
+    pub(in crate::ui) fn settings_audio_devices(
+        &self,
+    ) -> Option<(&str, &[crate::playback::AudioDevice])> {
+        (!self.in_shared_room() && self.playback.can_select_device())
+            .then(|| (self.playback.audio_device(), self.playback.devices()))
+    }
+
     pub(in crate::ui) fn dismiss_devices(
         &mut self,
         window: &mut Window,
@@ -29,6 +36,18 @@ impl PlayerBar {
         }
         cx.notify();
         true
+    }
+
+    pub(in crate::ui) fn open_palette_devices(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.devices_open {
+            window.focus(&self.devices_focus, cx);
+        } else {
+            self.show_devices(window, cx);
+        }
     }
 
     pub(super) fn show_devices(&mut self, window: &mut Window, cx: &mut Context<Self>) {

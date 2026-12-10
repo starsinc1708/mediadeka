@@ -19,13 +19,20 @@ use super::{Mode, wave};
 #[cfg(all(test, windows))]
 mod acceptance;
 
+const MAX_COLLECTION_STATIONS: usize = 3;
+
 pub(crate) enum Seed {
     Track(Box<QueueEntry>),
     Artist(ScopedPage),
+    Collection(ScopedPage),
 }
 
 pub(crate) fn has_track_radio(provider: ProviderId) -> bool {
     provider.capabilities().track_radio
+}
+
+pub(crate) fn has_collection_radio(data: &ScopedPage) -> bool {
+    data.profile.is_some() && collection_station_ids(data).next().is_some()
 }
 
 pub(crate) fn start(
@@ -78,6 +85,27 @@ fn sources(store: &Store, seed: &Seed) -> Result<Vec<StationSource>, StoreError>
                 &entry.track,
             )?);
         }
+        Seed::Collection(data) => {
+            let Some(profile) = data.profile.as_deref() else {
+                return Ok(sources);
+            };
+            let provider = data.page.reference.provider;
+            let Some(account) = store.account(provider, profile)? else {
+                return Ok(sources);
+            };
+            if store.account_revoked(&account)? {
+                return Ok(sources);
+            }
+            let title = crate::trf!("catalog.collection-radio-source", title = &data.page.title);
+            sources.extend(collection_station_ids(data).map(|id| StationSource {
+                key: PlaylistKey::Station {
+                    provider,
+                    profile: Some(account.profile.id.clone()),
+                    id,
+                },
+                title: title.clone(),
+            }));
+        }
         Seed::Artist(data) => {
             let page = &data.page;
             let artist = &page.reference;
@@ -122,6 +150,41 @@ fn sources(store: &Store, seed: &Seed) -> Result<Vec<StationSource>, StoreError>
         }
     }
     Ok(sources)
+}
+
+fn collection_station_ids(data: &ScopedPage) -> impl Iterator<Item = String> + '_ {
+    let reference = &data.page.reference;
+    let provider = reference.provider;
+    let supported = matches!(
+        reference.kind,
+        ObjectKind::Album | ObjectKind::Playlist | ObjectKind::Collection
+    ) && has_track_radio(provider);
+    let key = PlaylistKey::Source {
+        provider,
+        profile: data.profile.clone(),
+        id: crate::model::scoped_key(reference.kind, &reference.id),
+    };
+    let mut seen = HashSet::new();
+    data.page
+        .tracks
+        .iter()
+        .take(if supported { data.page.tracks.len() } else { 0 })
+        .filter_map(move |track| {
+            if !crate::playback::can_resolve(&key, track) {
+                return None;
+            }
+            let identity = LikeIdentity::from_track(&key, track)?;
+            if identity.provider != Some(provider) {
+                return None;
+            }
+            let original = ObjectRef::native(provider, ObjectKind::Track, track.id.clone());
+            let id = original
+                .as_ref()
+                .and_then(station_id)
+                .or_else(|| identity.reference().as_ref().and_then(station_id))?;
+            seen.insert(identity.id).then_some(id)
+        })
+        .take(MAX_COLLECTION_STATIONS)
 }
 
 fn track_sources(

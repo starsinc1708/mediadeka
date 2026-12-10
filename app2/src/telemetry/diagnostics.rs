@@ -1,3 +1,11 @@
+mod classification;
+mod privacy;
+mod spotify;
+
+use classification::normalize;
+use privacy::PrivateIds;
+pub(crate) use spotify::{SpotifyPhase, SpotifyPhases};
+
 use std::{
     cell::Cell,
     collections::VecDeque,
@@ -22,14 +30,17 @@ static SESSION: Mutex<Option<Session>> = Mutex::new(None);
 
 thread_local! {
     static OPERATION: Cell<Option<OperationState>> = const { Cell::new(None) };
+    static REASON: Cell<Option<&'static str>> = const { Cell::new(None) };
     static ACTION: Cell<Option<Action>> = const { Cell::new(None) };
 }
 
 struct Session {
     generation: u64,
     started: Instant,
+    private: PrivateIds,
     stopped: bool,
     dropped_events: u64,
+    artwork_body_bytes_read: u64,
     events: VecDeque<Event>,
 }
 
@@ -48,6 +59,14 @@ struct Event {
     correlation_id: u64,
     action_id: Option<u64>,
     flight_id: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    object_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    auth_reason: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    previously_rejected: Option<bool>,
     duration_us: u64,
     #[serde(flatten)]
     endpoint: Endpoint,
@@ -67,6 +86,7 @@ struct Report {
     version: u8,
     recording: bool,
     dropped_events: u64,
+    artwork_body_bytes_read: u64,
     events: VecDeque<Event>,
 }
 
@@ -92,8 +112,10 @@ pub(crate) fn start() {
         *session = Some(Session {
             generation,
             started: Instant::now(),
+            private: PrivateIds::default(),
             stopped: false,
             dropped_events: 0,
+            artwork_body_bytes_read: 0,
             events: VecDeque::new(),
         });
         GENERATION.store(generation, Ordering::Relaxed);
@@ -116,12 +138,33 @@ pub(crate) fn clear() {
     });
 }
 
-pub(crate) fn status() -> (bool, bool) {
-    session(|session| {
-        (
-            session.as_ref().is_some_and(|session| !session.stopped),
-            session.is_some(),
-        )
+pub(crate) fn artwork_bytes_read(bytes: u64) {
+    if GENERATION.load(Ordering::Relaxed) != 0 {
+        session(|active| {
+            if let Some(s) = active.as_mut().filter(|s| !s.stopped) {
+                s.artwork_body_bytes_read = s.artwork_body_bytes_read.saturating_add(bytes);
+            }
+        });
+    }
+}
+
+pub(crate) fn capture_summary() -> Option<(bool, Duration, Duration, usize, u64)> {
+    session(|active| {
+        let active = active.as_ref()?;
+        let age = active.started.elapsed();
+        let recording = !active.stopped;
+        let remaining = if recording {
+            RECORD_FOR.saturating_sub(age)
+        } else {
+            Duration::ZERO
+        };
+        Some((
+            recording,
+            remaining,
+            RETAIN_FOR.saturating_sub(age),
+            active.events.len(),
+            active.dropped_events,
+        ))
     })
 }
 
@@ -129,9 +172,10 @@ pub(crate) fn report() -> Option<Vec<u8>> {
     let report = session(|session| {
         let session = session.as_ref()?;
         Some(Report {
-            version: 1,
+            version: 2,
             recording: !session.stopped,
             dropped_events: session.dropped_events,
+            artwork_body_bytes_read: session.artwork_body_bytes_read,
             events: session.events.clone(),
         })
     })?;
@@ -178,7 +222,37 @@ pub(crate) fn spawn_with_action<'scope, 'env: 'scope, T: Send + 'scope>(
     work: impl FnOnce() -> T + Send + 'scope,
 ) -> std::thread::ScopedJoinHandle<'scope, T> {
     let action = ACTION.get();
-    scope.spawn(move || with_action(action, work))
+    let cause = REASON.get();
+    scope.spawn(move || {
+        let _restore = Reason::enter(cause);
+        with_action(action, work)
+    })
+}
+
+#[must_use]
+pub(crate) struct Reason(
+    Option<&'static str>,
+    std::marker::PhantomData<std::rc::Rc<()>>,
+);
+
+impl Reason {
+    fn enter(cause: Option<&'static str>) -> Self {
+        Self(REASON.replace(cause), std::marker::PhantomData)
+    }
+}
+
+impl Drop for Reason {
+    fn drop(&mut self) {
+        REASON.set(self.0);
+    }
+}
+
+pub(crate) fn reason(cause: &'static str) -> Reason {
+    Reason::enter(Some(cause))
+}
+
+pub(crate) fn default_reason(cause: &'static str) -> Option<Reason> {
+    (REASON.get().is_none() && !super::prefetching()).then(|| reason(cause))
 }
 
 pub(crate) fn with_action<T>(action: Option<Action>, work: impl FnOnce() -> T) -> T {
@@ -245,83 +319,6 @@ pub(crate) fn transport_operation(
     operation: &'static str,
 ) -> Option<Trace> {
     Trace::standalone(endpoint(provider, transport, operation, "redacted"))
-}
-
-fn spotify_endpoint(mut parts: std::str::Split<'_, char>) -> Endpoint {
-    let (operation, path) = match (parts.next(), parts.next(), parts.next()) {
-        (Some("search"), _, _) => ("search", "/v1/search"),
-        (Some("albums"), Some(_), Some("tracks")) => ("album_tracks", "/v1/albums/{id}/tracks"),
-        (Some("albums"), _, _) => ("album", "/v1/albums/{id}"),
-        (Some("artists"), Some(_), Some("albums")) => ("artist_albums", "/v1/artists/{id}/albums"),
-        (Some("artists"), _, _) => ("artist", "/v1/artists/{id}"),
-        (Some("playlists"), Some(_), Some("tracks" | "items")) => {
-            ("playlist_tracks", "/v1/playlists/{id}/items")
-        }
-        (Some("playlists"), _, _) => ("playlist", "/v1/playlists/{id}"),
-        (Some("tracks"), None, _) => ("track_batch", "/v1/tracks"),
-        (Some("tracks"), _, _) => ("track", "/v1/tracks/{id}"),
-        (Some("me"), Some("tracks"), Some("contains")) => ("check_likes", "/v1/me/tracks/contains"),
-        (Some("me"), Some("library"), Some("contains")) => {
-            ("check_likes", "/v1/me/library/contains")
-        }
-        (Some("me"), Some("library"), None) => ("like_write", "/v1/me/library"),
-        (Some("me"), Some("tracks"), _) => ("library_tracks", "/v1/me/tracks"),
-        (Some("me"), Some("playlists"), _) => ("library_playlists", "/v1/me/playlists"),
-        (Some("me"), None, _) => ("profile", "/v1/me"),
-        _ => ("other", "redacted"),
-    };
-    endpoint("spotify", "spotify_web_api", operation, path)
-}
-
-fn yandex_endpoint(mut parts: std::str::Split<'_, char>) -> Endpoint {
-    let (operation, path) = match (parts.next(), parts.next(), parts.next(), parts.next()) {
-        (Some("search"), _, _, _) => ("search", "/search"),
-        (Some("tracks"), Some(_), Some("lyrics"), _) => ("lyrics", "/tracks/{id}/lyrics"),
-        (Some("tracks"), Some(_), Some("credits"), _) => ("credits", "/tracks/{id}/credits"),
-        (Some("tracks"), None, _, _) => ("track_batch", "/tracks"),
-        (Some("tracks"), Some(_), None, _) => ("track", "/tracks/{id}"),
-        (Some("albums"), Some(_), Some("with-tracks"), _) => ("album", "/albums/{id}/with-tracks"),
-        (Some("artists"), Some(_), Some("brief-info"), _) => ("artist", "/artists/{id}/brief-info"),
-        (Some("artists"), Some(_), Some("direct-albums"), _) => {
-            ("artist_albums", "/artists/{id}/direct-albums")
-        }
-        (Some("users"), Some(_), Some("likes"), Some("tracks")) => {
-            ("library_tracks", "/users/{id}/likes/tracks")
-        }
-        (Some("users"), Some(_), Some("likes"), Some("playlists")) => {
-            ("liked_playlists", "/users/{id}/likes/playlists")
-        }
-        (Some("users"), Some(_), Some("playlists"), Some("list")) => {
-            ("library_playlists", "/users/{id}/playlists/list")
-        }
-        (Some("users"), Some(_), Some("playlists"), Some(_)) => {
-            ("playlist", "/users/{id}/playlists/{id}")
-        }
-        (Some("landing3"), _, _, _) => ("home", "/landing3"),
-        _ => ("other", "redacted"),
-    };
-    endpoint("yandex", "yandex_api", operation, path)
-}
-
-fn normalize(uri: &Uri) -> Endpoint {
-    let host = uri.host().unwrap_or_default();
-    let mut parts = uri.path().trim_start_matches('/').split('/');
-    match host {
-        "api.spotify.com" if parts.next() == Some("v1") => spotify_endpoint(parts),
-        "accounts.spotify.com" if uri.path() == "/api/token" => {
-            endpoint("spotify", "ureq", "oauth_token", "/api/token")
-        }
-        "api.music.yandex.net" => yandex_endpoint(parts),
-        "lrclib.net" => endpoint("lrclib", "ureq", "lyrics", "redacted"),
-        "lrc.red" => endpoint("lrc_red", "ureq", "lyrics", "redacted"),
-        "api.genius.com" => endpoint("genius", "ureq", "lyrics_metadata", "redacted"),
-        "open.spotify.com" | "open.spotifycdn.com" => {
-            endpoint("spotify", "ureq", "pathfinder_discovery", "redacted")
-        }
-        "i.scdn.co" | "dailymix-images.scdn.co" => artwork("spotify"),
-        "avatars.yandex.net" | "avatars.mds.yandex.net" => artwork("yandex"),
-        _ => UNKNOWN,
-    }
 }
 
 pub(crate) const fn artwork(provider: &'static str) -> Endpoint {
@@ -401,6 +398,8 @@ pub(crate) struct Trace {
     generation: u64,
     started: Instant,
     event: Event,
+    credential: Option<u64>,
+    rejected_at_start: bool,
 }
 
 pub(crate) struct PendingHttp(Option<Trace>);
@@ -450,6 +449,8 @@ impl Trace {
         Self {
             generation,
             started,
+            credential: None,
+            rejected_at_start: false,
             event: Event {
                 kind: "",
                 endpoint,
@@ -460,17 +461,23 @@ impl Trace {
                 ),
                 action_id: action.map(|action| action.id),
                 flight_id: None,
+                object_id: None,
+                source_id: None,
+                auth_reason: None,
+                previously_rejected: None,
                 duration_us: 0,
                 priority: parent
                     .map(|parent| parent.priority)
                     .or(action.map(|_| "interactive")),
-                reason: if action.is_some() {
+                reason: REASON.get().unwrap_or(if super::prefetching() {
+                    "prefetch"
+                } else if action.is_some() {
                     "catalog_open"
                 } else if parent.is_some() {
                     "provider_request"
                 } else {
                     "unspecified"
-                },
+                }),
                 retry_count: parent.map_or(0, |parent| parent.retry_count),
                 status: None,
                 error: None,
@@ -482,7 +489,16 @@ impl Trace {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn http(uri: &Uri) -> Option<Self> {
+        Self::request(uri, &HeaderMap::new(), None)
+    }
+
+    pub(crate) fn request(
+        uri: &Uri,
+        headers: &HeaderMap,
+        caller: Option<Endpoint>,
+    ) -> Option<Self> {
         let generation = GENERATION.load(Ordering::Relaxed);
         if generation == 0 {
             return None;
@@ -491,20 +507,56 @@ impl Trace {
             .get()
             .filter(|parent| parent.generation == generation);
         let mut endpoint = normalize(uri);
-        if endpoint.operation == "other"
+        let unclassified_host = endpoint.provider == "unknown";
+        if unclassified_host {
+            endpoint = caller
+                .or_else(|| parent.map(|p| p.endpoint))
+                .unwrap_or(endpoint);
+            endpoint = classification::private_route(endpoint, uri.path());
+        } else if let Some(caller) = caller {
+            endpoint.transport = caller.transport;
+            endpoint.operation = caller.operation;
+        } else if endpoint.operation == "other"
             && let Some(parent) = parent
+            && parent.endpoint.provider == endpoint.provider
         {
             endpoint = parent.endpoint;
         }
         if let Some(parent) = parent {
             OPERATION.set(Some(OperationState { endpoint, ..parent }));
         }
-        Some(Self::new(generation, endpoint, parent, Instant::now()))
+        let mut trace = Self::new(generation, endpoint, parent, Instant::now());
+        session(|active| {
+            if let Some(active) = active
+                .as_ref()
+                .filter(|s| !s.stopped && s.generation == generation)
+            {
+                active
+                    .private
+                    .identify(&mut trace, uri, headers, unclassified_host);
+            }
+        });
+        Some(trace)
     }
 
     pub(crate) fn standalone(endpoint: Endpoint) -> Option<Self> {
         let generation = GENERATION.load(Ordering::Relaxed);
         (generation != 0).then(|| Self::new(generation, endpoint, None, Instant::now()))
+    }
+
+    pub(crate) fn response_headers(mut self, status: u16, headers: &HeaderMap) -> Self {
+        if matches!(status, 401 | 403) {
+            self.event.auth_reason = classification::challenge(headers);
+        }
+        self
+    }
+
+    pub(crate) fn receipt(&self) -> HttpReceipt {
+        HttpReceipt {
+            generation: self.generation,
+            correlation: self.event.correlation_id,
+            attempt: self.event.retry_count,
+        }
     }
 
     pub(crate) fn http_response(
@@ -515,6 +567,17 @@ impl Trace {
     ) {
         self.event.status = Some(status);
         self.event.error = status_error(status);
+        if status == 401 {
+            self.event
+                .auth_reason
+                .get_or_insert(match self.event.endpoint.operation {
+                    "artwork" => "artwork_unauthorized",
+                    "public_metadata" | "lyrics_metadata" | "lyrics" => "metadata_unauthorized",
+                    "oauth_token" | "oauth_device" => "oauth_unauthorized",
+                    _ => "service_unauthorized",
+                });
+            self.event.previously_rejected = self.credential.map(|_| self.rejected_at_start);
+        }
         self.event.retry_after_us = retry_after.map(micros);
         self.event.response_bytes = bytes;
         self.record("http_response");
@@ -573,14 +636,53 @@ impl Trace {
                 session.events.pop_front();
                 session.dropped_events += 1;
             }
+            if kind == "http_response"
+                && self.event.status == Some(401)
+                && let Some(key) = self.credential
+            {
+                session.private.reject(key);
+            }
             session.events.push_back(self.event);
         });
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct HttpReceipt {
+    generation: u64,
+    correlation: u64,
+    attempt: u8,
+}
+
+pub(crate) fn oauth_error(response: &ureq::http::Response<ureq::Body>, body: &serde_json::Value) {
+    let Some(tag) = response.extensions().get::<HttpReceipt>() else {
+        return;
+    };
+    let Some(cause) = body
+        .get("error")
+        .and_then(|v| v.as_str())
+        .and_then(classification::auth_code)
+    else {
+        return;
+    };
+    session(|active| {
+        if let Some(s) = active
+            .as_mut()
+            .filter(|s| s.generation == tag.generation && !s.stopped)
+            && let Some(event) = s.events.iter_mut().rev().find(|e| {
+                e.kind == "http_response"
+                    && e.correlation_id == tag.correlation
+                    && e.retry_count == tag.attempt
+            })
+        {
+            event.auth_reason = Some(cause);
+        }
+    });
+}
+
 pub(crate) fn status_error(status: u16) -> Option<&'static str> {
     match status {
-        401 => Some("expired"),
+        401 => Some("unauthorized"),
         403 => Some("rejected"),
         429 => Some("rate_limited"),
         400..=499 => Some("http_client"),
@@ -594,7 +696,10 @@ pub(crate) fn catalog(kind: &'static str) {
         || endpoint("multiple", "local", "catalog", "none"),
         |action| action.endpoint,
     );
-    if let Some(trace) = Trace::standalone(endpoint) {
+    if let Some(mut trace) = Trace::standalone(endpoint) {
+        if matches!(kind, "cache_hit" | "cache_stale") {
+            trace.event.reason = "cache_restore";
+        }
         trace.record(kind);
     }
 }
@@ -624,6 +729,52 @@ impl FlightId {
         let mut trace = Trace::new(self.generation, endpoint, None, Instant::now());
         trace.event.flight_id = Some(self.id);
         trace.record(kind);
+    }
+}
+
+pub(crate) const fn caller(
+    provider: &'static str,
+    transport: &'static str,
+    operation: &'static str,
+) -> Endpoint {
+    endpoint(provider, transport, operation, "redacted")
+}
+
+pub(crate) fn observe(
+    request: ureq::http::Request<ureq::SendBody>,
+    next: ureq::middleware::MiddlewareNext<'_>,
+    caller: Endpoint,
+) -> Result<ureq::http::Response<ureq::Body>, ureq::Error> {
+    let trace = Trace::request(request.uri(), request.headers(), Some(caller));
+    let mut result = next.handle(request);
+    observed(trace, &mut result);
+    result
+}
+
+pub(crate) fn observed(
+    trace: Option<Trace>,
+    result: &mut Result<ureq::http::Response<ureq::Body>, ureq::Error>,
+) {
+    let Some(trace) = trace else { return };
+    match result {
+        Ok(response) => {
+            let status = response.status().as_u16();
+            if matches!(status, 400 | 401 | 403) {
+                response.extensions_mut().insert(trace.receipt());
+            }
+            let headers = response.headers();
+            trace.response_headers(status, headers).http_response(
+                status,
+                crate::providers::diagnostic_retry_after(headers, std::time::SystemTime::now()),
+                content_length(headers),
+            );
+        }
+        Err(error) => trace.failed(match error {
+            ureq::Error::Timeout(_) => "timeout",
+            ureq::Error::HostNotFound => "dns",
+            ureq::Error::ConnectionFailed => "connection",
+            _ => "network",
+        }),
     }
 }
 

@@ -9,8 +9,9 @@ fn save_remote_for_test(
     explicit_match: bool,
     cancelled: &AtomicBool,
 ) -> Result<super::super::library::LikeChange, String> {
-    let intent = stage_remote_intent(store, destination, recording, liked, cancelled)?;
-    set_remote(store, subject, intent, explicit_match, cancelled)
+    let mut intent = stage_remote_intent(store, destination, recording, liked, cancelled)
+        .map_err(|error| error.into_failure().0)?;
+    set_remote(store, subject, &mut intent, explicit_match, cancelled)
         .map_err(|error| error.message)?
         .ok_or("the fixture like was superseded".into())
 }
@@ -271,6 +272,7 @@ fn remote_like_intent_survives_the_first_network_failure() {
     let destination = Destination {
         provider: Some(provider),
         profile: Some(profile_id.clone()),
+        account: Some(Arc::new(account.clone())),
         state: State::Ready {
             recording: Arc::new(recording.clone()),
             liked: Some(false),
@@ -340,9 +342,10 @@ fn late_foreground_like_preserves_the_newer_unlike_for_reconnect_replay() {
     const STORE: &str = "MEDIADEKA_TEST_LIKE_RACE_STORE";
     const TIMED_OUT: &str = "replay-lock-timed-out";
     let provider = ProviderId::Jellyfin;
-    let destination_for = |profile: &str| Destination {
+    let destination_for = |account: &Account| Destination {
         provider: Some(provider),
-        profile: Some(profile.into()),
+        profile: Some(account.profile.id.clone()),
+        account: Some(Arc::new(account.clone())),
         state: State::Unmatched,
     };
     let recording = Match {
@@ -366,11 +369,11 @@ fn late_foreground_like_preserves_the_newer_unlike_for_reconnect_replay() {
                     &track("local-copy", Some(Media::File("fixture.wav".into()))),
                 )
                 .unwrap();
-                let row = destination_for(&account.profile.id);
-                let first =
+                let row = destination_for(&account);
+                let mut first =
                     stage_remote_intent(&store, &row, &recording, true, &cancelled).unwrap();
                 assert!(
-                    set_remote(&store, &source, first, false, &cancelled)
+                    set_remote(&store, &source, &mut first, false, &cancelled)
                         .unwrap()
                         .is_none()
                 );
@@ -424,7 +427,7 @@ fn late_foreground_like_preserves_the_newer_unlike_for_reconnect_replay() {
         &recording.track,
     )
     .unwrap();
-    let destination = destination_for(profile);
+    let destination = destination_for(&account);
     let (sent, in_flight) = mpsc::channel();
     let (finish, release) = mpsc::channel();
     let server = thread::spawn(move || {
@@ -483,7 +486,8 @@ fn late_foreground_like_preserves_the_newer_unlike_for_reconnect_replay() {
     };
     let mut foreground = child("foreground");
     in_flight.recv_timeout(WAIT).unwrap();
-    let latest = stage_remote_intent(&store, &destination, &recording, false, &cancelled).unwrap();
+    let mut latest =
+        stage_remote_intent(&store, &destination, &recording, false, &cancelled).unwrap();
     let mut replay = child("replay");
     let timed_out = directory.path().join(TIMED_OUT);
     let deadline = Instant::now() + WAIT;
@@ -523,11 +527,7 @@ fn late_foreground_like_preserves_the_newer_unlike_for_reconnect_replay() {
         reopened.remote_like_override(&current, ID).unwrap(),
         Some(false)
     );
-    assert!(
-        set_remote(&reopened, &native, latest, false, &cancelled)
-            .unwrap()
-            .is_some()
-    );
+    assert!(set_remote(&reopened, &native, &mut latest, false, &cancelled).is_err());
     reopened
         .disconnect_account(provider, profile, || Some(()))
         .unwrap();
@@ -649,6 +649,7 @@ fn spotify_like_refreshes_once_after_a_rejected_access_token() {
             librespot: Some(SpotifySessionCredentials {
                 username: PROFILE.into(),
                 auth_data: vec![1],
+                binding: None,
             }),
         },
         capabilities: Capabilities {
@@ -686,6 +687,7 @@ fn spotify_like_refreshes_once_after_a_rejected_access_token() {
     let destination = Destination {
         provider: Some(ProviderId::Spotify),
         profile: Some(PROFILE.into()),
+        account: Some(Arc::new(before.clone())),
         state: State::Ready {
             recording: Arc::new(recording.clone()),
             liked: Some(false),
@@ -830,8 +832,7 @@ fn live_jellyfin_and_mediadeka_favorites() {
     };
     let destination = remote();
     assert!(matches!(destination.state, State::Unmatched));
-    let candidates =
-        candidates(&store, &subject, provider, &session.profile.id, &cancelled).unwrap();
+    let candidates = candidates(&store, &subject, &destination, &cancelled).unwrap();
     let recording = candidates
         .into_iter()
         .find(|recording| recording.reference.id == id)

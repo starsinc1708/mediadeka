@@ -27,9 +27,9 @@ pub(crate) use budget::{Priority, Service, current_priority};
 pub(super) use cooldown::DEFAULT_DELAY;
 use cooldown::Limit;
 pub(super) use cooldown::display_delay;
-pub(super) use cooldown::header_retry_after;
-pub(crate) use cooldown::http_cooldown;
+pub(crate) use cooldown::header_retry_after;
 pub(crate) use cooldown::retry_delay;
+pub(crate) use cooldown::{http_cooldown, http_cooldown_for};
 pub(crate) use flight::Flight;
 pub(crate) use retry::{
     ATTEMPTS as RETRY_ATTEMPTS, Idempotency, MAX_RETRY_AFTER, response_delay,
@@ -203,6 +203,18 @@ pub(crate) fn with_budget<T>(
     Ok(work())
 }
 
+fn external_endpoint(service: Service) -> telemetry::diagnostics::Endpoint {
+    let (source, operation) = match service {
+        Service::Genius => ("genius", "lyrics_metadata"),
+        Service::Lrclib => ("lrclib", "lyrics"),
+        Service::LrcRed => ("lrc_red", "lyrics"),
+        Service::LastFm => ("lastfm", "scrobble_api"),
+        Service::ListenBrainz => ("listenbrainz", "listenbrainz_api"),
+        Service::PublicLinks => ("third_party", "public_metadata"),
+    };
+    telemetry::diagnostics::caller(source, "ureq", operation)
+}
+
 pub(crate) fn request_external(
     service: Service,
     label: &'static str,
@@ -213,6 +225,7 @@ pub(crate) fn request_external(
     retry::send_with(
         budget::service(service),
         label,
+        Some(external_endpoint(service)),
         cancelled,
         idempotency,
         request,
@@ -230,6 +243,7 @@ pub(crate) fn request_external_until(
     retry::send_until(
         budget::service(service),
         label,
+        Some(external_endpoint(service)),
         cancelled,
         idempotency,
         Some(deadline),

@@ -1,5 +1,6 @@
 mod audioscrobbler;
-mod listenbrainz;
+pub(super) mod listenbrainz;
+pub(crate) use listenbrainz::error_message as listenbrainz_error;
 
 #[cfg(test)]
 pub(super) mod tests;
@@ -28,11 +29,10 @@ pub(super) struct Play {
 
 impl Play {
     pub(super) fn earned(&self, played: Duration) -> bool {
-        self.duration >= MIN_LENGTH
-            && (played >= FULL_PLAY || played.as_secs_f64() * 2. >= self.duration.as_secs_f64())
+        earned_listen(self.duration, played)
     }
 
-    fn timestamp(&self) -> i64 {
+    pub(super) fn timestamp(&self) -> i64 {
         let seconds = self
             .at
             .duration_since(UNIX_EPOCH)
@@ -44,6 +44,11 @@ impl Play {
     fn release(&self) -> Option<&str> {
         self.album.as_deref().filter(|album| !album.is_empty())
     }
+}
+
+pub(crate) fn earned_listen(duration: Duration, played: Duration) -> bool {
+    duration >= MIN_LENGTH
+        && (played >= FULL_PLAY || played.as_secs_f64() * 2. >= duration.as_secs_f64())
 }
 
 fn read_json<T: DeserializeOwned>(response: &mut Response<Body>) -> Option<T> {

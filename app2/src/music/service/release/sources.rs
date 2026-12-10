@@ -43,6 +43,7 @@ impl Request<'_> {
         known: Option<Association>,
         send: &mpsc::Sender<Update>,
     ) {
+        let _cause = crate::telemetry::diagnostics::reason("cross_service_match");
         let provider = target.provider;
         let mut addresses = current
             .into_iter()

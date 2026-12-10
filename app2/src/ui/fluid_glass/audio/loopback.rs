@@ -2,7 +2,7 @@ use std::{
     io,
     sync::{
         Arc, Mutex, OnceLock, PoisonError, TryLockError,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering},
     },
     thread,
     time::{Duration, Instant},
@@ -11,11 +11,13 @@ use std::{
 use wasapi::{AudioClient, Direction, SampleType, StreamMode, WasapiError, WaveFormat};
 
 use super::{
-    Availability, ENVELOPE_POINTS, Signal,
-    spectrum::{FRAME_BYTES, SAMPLE_RATE, Spectrum},
+    AnalysisDemand, Availability, ENVELOPE_POINTS, Signal,
+    spectrum::{FFT_SIZE, FRAME_BYTES, SAMPLE_RATE, Spectrum},
 };
 
 const EVENT_WAIT_MS: u32 = 35;
+const PUBLISH_INTERVAL: Duration = Duration::from_millis(34);
+const MAX_ANALYSIS_BYTES: usize = 2 * FFT_SIZE * FRAME_BYTES;
 const SIGNAL_TIMEOUT: Duration = Duration::from_millis(120);
 const MAX_PACKET_FRAMES: usize = SAMPLE_RATE;
 const TRACE_REPORT_INTERVAL: Duration = Duration::from_millis(250);
@@ -28,12 +30,15 @@ fn audio_trace() -> bool {
 }
 
 struct Shared {
+    demand: AtomicU8,
     cancelled: AtomicBool,
     signal: Mutex<Signal>,
+    signal_revision: AtomicU64,
     active: AtomicBool,
     ended: AtomicBool,
     started: Instant,
     last_signal_ms: AtomicU64,
+    last_packet_ms: AtomicU64,
     #[cfg(any(test, feature = "capture"))]
     packets: AtomicU64,
     #[cfg(any(test, feature = "capture"))]
@@ -49,12 +54,15 @@ struct Shared {
 impl Default for Shared {
     fn default() -> Self {
         Self {
+            demand: AtomicU8::new(AnalysisDemand::INITIAL.bits()),
             cancelled: AtomicBool::new(false),
             signal: Mutex::new(Signal::default()),
+            signal_revision: AtomicU64::new(0),
             active: AtomicBool::new(false),
             ended: AtomicBool::new(false),
             started: Instant::now(),
             last_signal_ms: AtomicU64::new(u64::MAX),
+            last_packet_ms: AtomicU64::new(u64::MAX),
             #[cfg(any(test, feature = "capture"))]
             packets: AtomicU64::new(0),
             #[cfg(any(test, feature = "capture"))]
@@ -80,7 +88,9 @@ pub(in crate::ui::fluid_glass) struct Health {
 
 impl Shared {
     fn publish(&self, signal: Signal) {
-        *self.signal.lock().unwrap_or_else(PoisonError::into_inner) = signal;
+        let mut current = self.signal.lock().unwrap_or_else(PoisonError::into_inner);
+        *current = signal;
+        self.signal_revision.fetch_add(1, Ordering::Release);
     }
 }
 
@@ -142,12 +152,30 @@ impl Monitor {
         Ok(Self { shared })
     }
 
-    pub(in crate::ui::fluid_glass) fn signal(&self) -> Option<Signal> {
-        match self.shared.signal.try_lock() {
-            Ok(signal) => Some(*signal),
-            Err(TryLockError::WouldBlock) => None,
-            Err(TryLockError::Poisoned(error)) => Some(*error.into_inner()),
+    pub(in crate::ui::fluid_glass) fn request_analysis(&self, demand: AnalysisDemand) {
+        let bits = demand.bits();
+        if self.shared.demand.load(Ordering::Relaxed) != bits {
+            self.shared.demand.store(bits, Ordering::Relaxed);
         }
+    }
+
+    pub(in crate::ui::fluid_glass) fn changed_signal(&self, seen: &mut u64) -> Option<Signal> {
+        if self.shared.signal_revision.load(Ordering::Acquire) == *seen {
+            return None;
+        }
+        let signal = match self.shared.signal.try_lock() {
+            Ok(signal) => signal,
+            Err(TryLockError::WouldBlock) => return None,
+            Err(TryLockError::Poisoned(error)) => error.into_inner(),
+        };
+        *seen = self.shared.signal_revision.load(Ordering::Relaxed);
+        Some(*signal)
+    }
+
+    #[cfg(test)]
+    pub(in crate::ui::fluid_glass) fn signal(&self) -> Option<Signal> {
+        let mut unseen = u64::MAX;
+        self.changed_signal(&mut unseen)
     }
 
     pub(in crate::ui::fluid_glass) fn availability(&self) -> Availability {
@@ -156,6 +184,10 @@ impl Monitor {
         }
         let age = self.shared.started.elapsed().as_millis() as u64;
         let last = self.shared.last_signal_ms.load(Ordering::Relaxed);
+        let packet = self.shared.last_packet_ms.load(Ordering::Relaxed);
+        if packet == u64::MAX || age.saturating_sub(packet) > ACTIVE_SIGNAL_MS {
+            return Availability::Starting;
+        }
         if last != u64::MAX && age.saturating_sub(last) <= ACTIVE_SIGNAL_MS {
             Availability::Live
         } else if self.shared.active.load(Ordering::Relaxed) && age >= ACTIVE_SIGNAL_MS {
@@ -243,13 +275,7 @@ impl Trace {
         }
     }
 
-    fn packet(&mut self, frames: usize, info: &wasapi::BufferInfo, pcm: &[u8], signal: &Signal) {
-        let peak = pcm
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|sample| f32::from_le_bytes([sample[0], sample[1], sample[2], sample[3]]).abs())
-            .fold(0.0_f32, f32::max);
+    fn packet(&mut self, frames: usize, info: &wasapi::BufferInfo, peak: f32, signal: &Signal) {
         self.packets += 1;
         self.frames += frames as u64;
         self.interval_packets += 1;
@@ -320,6 +346,17 @@ impl Trace {
     }
 }
 
+fn packet_peak(pcm: &[u8], silent: bool) -> f32 {
+    if silent {
+        return 0.;
+    }
+    pcm.as_chunks::<4>()
+        .0
+        .iter()
+        .map(|sample| f32::from_le_bytes(*sample).abs())
+        .fold(0., f32::max)
+}
+
 fn capture(pid: u32, shared: &Shared) -> Result<(), WasapiError> {
     let mut trace = audio_trace().then(Trace::new);
     if audio_trace() {
@@ -354,6 +391,8 @@ fn capture(pid: u32, shared: &Shared) -> Result<(), WasapiError> {
     let mut spectrum = Spectrum::new();
     let mut signal = Signal::default();
     let mut envelope_step = false;
+    let mut demand = AnalysisDemand::INITIAL;
+    let mut last_publish: Option<Instant> = None;
     let mut last_packet: Option<Instant> = None;
     client.start_stream()?;
     if audio_trace() {
@@ -383,56 +422,89 @@ fn capture(pid: u32, shared: &Shared) -> Result<(), WasapiError> {
             if info.flags.data_discontinuity {
                 spectrum.reset();
                 signal = Signal::default();
+                shared.last_signal_ms.store(u64::MAX, Ordering::Relaxed);
                 shared.publish(signal);
+                last_publish = None;
+                envelope_step = false;
             }
             if frames != 0 {
-                last_packet = Some(Instant::now());
-                let pcm = &mut buffer[..frames as usize * FRAME_BYTES];
+                let now = Instant::now();
+                let age = now.duration_since(shared.started).as_millis() as u64;
+                last_packet = Some(now);
+                shared.last_packet_ms.store(age, Ordering::Relaxed);
+                let pcm = &buffer[..frames as usize * FRAME_BYTES];
+                let peak = if trace.is_some() || cfg!(any(test, feature = "capture")) {
+                    packet_peak(pcm, info.flags.silent)
+                } else {
+                    0.
+                };
                 #[cfg(any(test, feature = "capture"))]
                 {
-                    let peak = pcm
-                        .as_chunks::<4>()
-                        .0
-                        .iter()
-                        .map(|sample| f32::from_le_bytes(*sample).abs())
-                        .fold(0.0_f32, f32::max);
                     shared.packets.fetch_add(1, Ordering::Relaxed);
                     if info.flags.silent {
                         shared.silent_packets.fetch_add(1, Ordering::Relaxed);
                     }
                     if peak > NONZERO_EPSILON {
                         shared.nonzero_packets.fetch_add(1, Ordering::Relaxed);
-                        let elapsed = shared.started.elapsed().as_millis() as u64;
-                        shared.last_nonzero_ms.store(elapsed, Ordering::Relaxed);
+                        shared.last_nonzero_ms.store(age, Ordering::Relaxed);
                     }
                 }
                 if let Some(trace) = &mut trace {
-                    trace.packet(frames as usize, &info, pcm, &signal);
+                    trace.packet(frames as usize, &info, peak, &signal);
                 }
                 let mut updated = false;
                 let mut has_audio = false;
-                spectrum.push(pcm, |measurement| {
-                    signal.features = signal.features.follow(measurement.features, Spectrum::HOP);
-                    if !envelope_step {
-                        signal.envelope.rotate_left(1);
-                        signal.envelope[ENVELOPE_POINTS - 1] = measurement.envelope_rms;
+                let latest = if pcm.len() > MAX_ANALYSIS_BYTES {
+                    spectrum.reset();
+                    signal = Signal::default();
+                    envelope_step = false;
+                    &pcm[pcm.len() - FFT_SIZE * FRAME_BYTES..]
+                } else {
+                    pcm
+                };
+                let requested = AnalysisDemand::from_bits(shared.demand.load(Ordering::Relaxed));
+                if demand != requested {
+                    if demand.envelope && !requested.envelope {
+                        signal.envelope.fill(0.);
+                        envelope_step = false;
                     }
-                    envelope_step = !envelope_step;
+                    if demand.spectrum && !requested.spectrum {
+                        signal.spectrum.fill(0.);
+                    }
+                    demand = requested;
+                    spectrum.set_demand(demand.features, demand.spectrum);
+                }
+                spectrum.push(latest, |measurement| {
+                    signal.features = signal.features.follow(measurement.features, Spectrum::HOP);
+                    if demand.spectrum {
+                        for (band, target) in signal.spectrum.iter_mut().zip(measurement.bands) {
+                            *band = super::approach(*band, target, Spectrum::HOP, 0.045, 0.19);
+                        }
+                    }
+                    if demand.envelope {
+                        if !envelope_step {
+                            signal.envelope.rotate_left(1);
+                            signal.envelope[ENVELOPE_POINTS - 1] = measurement.envelope_rms;
+                        }
+                        envelope_step = !envelope_step;
+                    }
                     has_audio |= measurement.features.rms > 0.;
                     updated = true;
                 });
-                pcm.fill(0);
-                if updated {
+                if updated && last_publish.is_none_or(|last| last.elapsed() >= PUBLISH_INTERVAL) {
                     shared.publish(signal);
+                    last_publish = Some(Instant::now());
                 }
                 if has_audio {
-                    let age = shared.started.elapsed().as_millis() as u64;
                     shared.last_signal_ms.store(age, Ordering::Relaxed);
                 }
             }
         }
         if last_packet.is_some_and(|time| time.elapsed() >= SIGNAL_TIMEOUT) {
             last_packet = None;
+            last_publish = None;
+            envelope_step = false;
+            shared.last_signal_ms.store(u64::MAX, Ordering::Relaxed);
             spectrum.reset();
             signal = Signal::default();
             shared.publish(signal);

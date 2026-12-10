@@ -5,9 +5,13 @@ use std::sync::{
 
 use gpui::Context;
 
-use crate::{music::recommendations::wave, storage::Store, ui::MainView};
+use crate::{
+    music::recommendations::{Mode, wave},
+    storage::Store,
+    ui::MainView,
+};
 
-use super::{Job, Start, unavailable_notice};
+use super::{Job, Start, ranked_entries, unavailable_notice};
 
 #[derive(Default)]
 pub(super) struct WaveUi {
@@ -38,9 +42,36 @@ impl WaveUi {
     pub(super) fn cancel_refill(&mut self) {
         self.refill = None;
     }
+
+    pub(super) fn update_preferences(&mut self, mode: Mode, balance: wave::DiscoveryBalance) {
+        if let Some(active) = &mut self.active {
+            active.feed.update_preferences(mode, balance);
+        }
+    }
 }
 
 impl MainView {
+    pub(super) fn local_wave_running(&self) -> bool {
+        self.home
+            .mix
+            .wave
+            .active
+            .as_ref()
+            .is_some_and(|active| active.kind == Start::Wave && active.feed.is_local())
+    }
+
+    pub(super) fn set_recommendation_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
+        if self.home.mix.mode == mode || self.home.mix.starting.is_some() {
+            return;
+        }
+        self.home.mix.mode = mode;
+        let mix = &mut self.home.mix;
+        mix.wave
+            .update_preferences(mode, mix.local_wave_balance.value);
+        self.sync_home_daily_mix(cx);
+        cx.notify();
+    }
+
     pub(in crate::ui) fn recommendation_manages_queue(&self, queue: u64) -> bool {
         self.home.mix.wave.managed_queue == Some(queue)
             || self.contextual_radio_running()
@@ -139,6 +170,7 @@ impl MainView {
             return;
         }
         let feed = active.feed.clone();
+        let local = feed.is_local();
         let kind = active.kind;
         let queue = active.queue;
         let previous = player.snapshot().queue_revision;
@@ -149,9 +181,9 @@ impl MainView {
         let task = cx.spawn(async move |view, cx| {
             let batch = crate::runtime::network()
                 .spawn(move || {
-                    let batch = feed.refill(&Store::open_default()?, &queued, &work)?;
-                    let entries = batch.entries(&queued);
-                    Ok::<_, crate::storage::StoreError>((batch, entries))
+                    let mut batch = feed.refill(&Store::open_default()?, &queued, &work)?;
+                    let picks = batch.take_initial_picks();
+                    Ok::<_, crate::storage::StoreError>((batch, picks))
                 })
                 .await;
             let _ = view.update(cx, |view, cx| {
@@ -165,20 +197,17 @@ impl MainView {
                     return;
                 }
                 match batch {
-                    Ok((batch, draft)) => {
-                        let entries = if player.snapshot().queue_revision == previous {
+                    Ok((mut batch, draft)) => {
+                        let changed = batch.update_preferences(
+                            view.home.mix.mode,
+                            view.home.mix.local_wave_balance.value,
+                        );
+                        let picks = if player.snapshot().queue_revision == previous && !changed {
                             draft
                         } else {
-                            let Some(entries) = batch.continuation(
-                                queue,
-                                player.queue_replacement_revision(),
-                                player.entries().cloned(),
-                                &applying,
-                            ) else {
-                                return;
-                            };
-                            entries
+                            batch.picks(&player.entries().cloned().collect::<Vec<_>>())
                         };
+                        let (entries, reasons) = ranked_entries(picks);
                         let notice = if kind == Start::Radio {
                             &mut view.home.mix.radio_notice
                         } else {
@@ -190,6 +219,8 @@ impl MainView {
                             *notice = Some(
                                 if kind == Start::Radio {
                                     crate::tr!("home.radio-no-new")
+                                } else if local {
+                                    crate::tr!("home.wave-local-no-new")
                                 } else {
                                     crate::tr!("home.wave-no-new")
                                 }
@@ -197,6 +228,15 @@ impl MainView {
                             );
                         } else {
                             view.home.mix.wave.begin(Some((kind, batch.feed)), queue);
+                            let reason_snapshot = view
+                                .home
+                                .mix
+                                .reasons
+                                .get_or_insert_with(|| (queue, Vec::new()));
+                            if reason_snapshot.0 != queue {
+                                *reason_snapshot = (queue, Vec::new());
+                            }
+                            reason_snapshot.1.extend(reasons);
                             view.player.update(cx, |bar, cx| {
                                 bar.command(cx, |playback| playback.append_continuation(entries));
                             });
@@ -209,8 +249,14 @@ impl MainView {
                             view.home.mix.radio_notice =
                                 Some(crate::tr!("home.radio-replenish-failed").into());
                         } else {
-                            view.home.mix.notice =
-                                Some(crate::tr!("home.wave-replenish-failed").into());
+                            view.home.mix.notice = Some(
+                                if local {
+                                    crate::tr!("home.wave-local-replenish-failed")
+                                } else {
+                                    crate::tr!("home.wave-replenish-failed")
+                                }
+                                .into(),
+                            );
                         }
                     }
                 }

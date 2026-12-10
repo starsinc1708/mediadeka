@@ -474,6 +474,7 @@ fn confirmed_spotify_session_opens_home_and_uses_only_its_own_cache_after_429() 
             librespot: Some(SpotifySessionCredentials {
                 username: profile.id.clone(),
                 auth_data: vec![1, 2, 3],
+                binding: None,
             }),
         },
         capabilities: Capabilities {

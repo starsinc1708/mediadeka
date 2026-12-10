@@ -32,6 +32,7 @@ impl Request<'_> {
         known: Option<Association>,
         send: &mpsc::Sender<Update>,
     ) {
+        let _cause = crate::telemetry::diagnostics::reason("cross_service_match");
         let provider = account.provider;
         let mut direct: Vec<_> = profile_links(&origin.page, provider).cloned().collect();
         direct.sort_by(|a, b| a.id.cmp(&b.id));

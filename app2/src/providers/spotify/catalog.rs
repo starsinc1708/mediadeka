@@ -18,6 +18,7 @@ use crate::{
     providers::{Credentials, ErrorKind, HomeItem, ProviderError, catalog, transport::*},
 };
 
+use super::catalog_session::detail;
 use super::{PROVIDER, librespot::with_session, pathfinder, playlist};
 
 const METADATA_TIMEOUT: Duration = Duration::from_secs(12);
@@ -148,10 +149,21 @@ async fn read_album(
     reference: &ObjectRef,
     uri: &SpotifyUri,
 ) -> Result<MusicPage, ProviderError> {
-    let (mut page, counts) =
-        tokio::try_join!(read_album_metadata(session, reference, uri), async {
-            Ok::<_, ProviderError>(album_play_counts(session, reference).await)
-        },)?;
+    let (mut page, counts) = tokio::try_join!(
+        detail(
+            "album_metadata",
+            read_album_metadata(session, reference, uri)
+        ),
+        async {
+            Ok::<_, ProviderError>(
+                detail(
+                    "supplemental_album_counts",
+                    album_play_counts(session, reference),
+                )
+                .await,
+            )
+        },
+    )?;
     set_track_play_counts(&mut page, counts);
     Ok(page)
 }

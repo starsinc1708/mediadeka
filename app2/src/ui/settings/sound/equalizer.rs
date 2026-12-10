@@ -1,8 +1,14 @@
+use std::{
+    cell::{Cell, RefCell},
+    io::Read,
+    rc::Rc,
+};
+
 use gpui::{
     App, AppContext as _, Context, Div, Entity, FocusHandle, PathPromptOptions, Role, Task, div,
     prelude::*, px,
 };
-use guise::{Size, TextInput, theme};
+use guise::{Size, TextInput, TextInputEvent, theme};
 #[cfg(all(windows, feature = "capture"))]
 use serde_json::{Value, json};
 
@@ -10,16 +16,24 @@ use crate::{
     playback::{EqBand, EqPreset, MAX_BANDS, SoundPreferences, eq_response},
     ui::{
         MainView,
-        components::{Activate, glass_control::Material, heading},
+        components::{
+            Activate,
+            content_state::{NoticeTone, inline_notice},
+            focus_reveal::RevealFocusedItem,
+            glass_control::Material,
+            heading,
+        },
         fluid_glass::tokens::{space, text},
     },
 };
 
-use super::option;
+use super::super::presentation;
+use super::{option, primary_option};
 
 mod eq_plot;
 
 const DEFAULT_ACTIVE: usize = 3;
+const MAX_IMPORT_BYTES: u64 = 64 * 1024;
 
 const FIELDS: [[&str; 3]; MAX_BANDS] = [
     ["eq-1-hz", "eq-1-db", "eq-1-q"],
@@ -37,6 +51,7 @@ const FIELDS: [[&str; 3]; MAX_BANDS] = [
 ];
 
 pub(super) struct EqEditor {
+    heading: FocusHandle,
     name: Entity<TextInput>,
     preamp: Entity<TextInput>,
     bands: Vec<[Entity<TextInput>; 3]>,
@@ -44,7 +59,38 @@ pub(super) struct EqEditor {
     active: usize,
     selected: Option<String>,
     drag: eq_plot::BandDrag,
+    preview: RefCell<Option<Rc<EqPreview>>>,
+    preview_dirty: Cell<bool>,
+    preview_valid: Cell<bool>,
     import: Option<Task<()>>,
+}
+
+#[derive(PartialEq)]
+struct EqDraft {
+    selected: Option<String>,
+    name: String,
+    preamp: String,
+    bands: Vec<[String; 3]>,
+}
+
+struct EqPreview {
+    bands: Vec<EqBand>,
+    points: Rc<[f64]>,
+    peak: f64,
+    preamp_db: f64,
+}
+
+impl From<EqPreset> for EqPreview {
+    fn from(preset: EqPreset) -> Self {
+        Self {
+            points: eq_response::curve(&preset.bands, eq_response::PLOT_POINTS)
+                .collect::<Vec<_>>()
+                .into(),
+            peak: eq_response::peak_db(&preset.bands) + preset.preamp_db,
+            preamp_db: preset.preamp_db,
+            bands: preset.bands,
+        }
+    }
 }
 
 impl EqEditor {
@@ -85,6 +131,7 @@ impl EqEditor {
             })
             .collect();
         let editor = Self {
+            heading: cx.focus_handle().tab_index(1_112),
             name: cx.new(|cx| {
                 TextInput::new(cx)
                     .id("eq-preset-name")
@@ -107,15 +154,28 @@ impl EqEditor {
             active: DEFAULT_ACTIVE,
             selected: None,
             drag: eq_plot::BandDrag::default(),
+            preview: RefCell::new(None),
+            preview_dirty: Cell::new(true),
+            preview_valid: Cell::new(false),
             import: None,
         };
+        cx.subscribe(&editor.name, |_, _, event, cx| {
+            if matches!(event, TextInputEvent::Change(_)) {
+                cx.notify();
+            }
+        })
+        .detach();
         for field in editor
             .bands
             .iter()
             .flatten()
             .chain(std::iter::once(&editor.preamp))
         {
-            cx.observe(field, |_, _, cx| cx.notify()).detach();
+            cx.observe(field, |view, _, cx| {
+                view.sound_settings.editor.preview_dirty.set(true);
+                cx.notify();
+            })
+            .detach();
         }
         editor
     }
@@ -147,6 +207,11 @@ impl EqEditor {
         self.name.update(cx, |field, cx| {
             field.set_text(selected.as_deref().unwrap_or_default(), cx)
         });
+        self.selected = selected;
+        self.set_response(preset, cx);
+    }
+
+    fn set_response(&mut self, preset: EqPreset, cx: &mut App) {
         self.preamp.update(cx, |field, cx| {
             field.set_text(&preset.preamp_db.to_string(), cx)
         });
@@ -161,7 +226,7 @@ impl EqEditor {
                 field.update(cx, |field, cx| field.set_text(&value.to_string(), cx));
             }
         }
-        self.selected = selected;
+        self.preview_dirty.set(true);
         self.drag.cancel();
     }
 
@@ -174,6 +239,7 @@ impl EqEditor {
             gain_db: (band.gain_db * 10.).round() / 10.,
             ..band
         };
+        self.preview_dirty.set(true);
         for (field, value) in self.bands[index].iter().zip(values(band)) {
             field.update(cx, |field, cx| field.set_text(&value.to_string(), cx));
         }
@@ -193,11 +259,13 @@ impl EqEditor {
             field.update(cx, |field, cx| field.set_text(&value.to_string(), cx));
         }
         self.active += 1;
+        self.preview_dirty.set(true);
     }
 
     fn remove_band(&mut self) {
         if self.active > 1 {
             self.active -= 1;
+            self.preview_dirty.set(true);
         }
     }
 
@@ -205,27 +273,57 @@ impl EqEditor {
         let Ok(preset) = crate::playback::autoeq::parse(text) else {
             return false;
         };
-        let selected = self.selected.clone();
-        self.edit(selected, preset, cx);
+        self.set_response(preset, cx);
         true
     }
 
-    fn read_profile(&self, cx: &App) -> Option<EqPreset> {
-        let fields: Vec<[String; 3]> = self.bands[..self.active]
+    fn preview(&self, cx: &App) -> (Rc<EqPreview>, bool) {
+        let mut preview = self.preview.borrow_mut();
+        if self.preview_dirty.replace(false) {
+            let profile = self.read_profile(cx);
+            self.preview_valid.set(profile.is_some());
+            if let Some(profile) = profile {
+                *preview = Some(Rc::new(profile.into()));
+            }
+        }
+        let preview = preview.get_or_insert_with(|| Rc::new(EqPreset::flat().into()));
+        (Rc::clone(preview), self.preview_valid.get())
+    }
+
+    fn band_text(&self, cx: &App) -> Vec<[String; 3]> {
+        self.bands[..self.active]
             .iter()
             .map(|fields| std::array::from_fn(|index| fields[index].read(cx).text()))
-            .collect();
-        profile_from_fields(&self.preamp.read(cx).text(), &fields)
+            .collect()
+    }
+
+    fn draft(&self, cx: &App) -> EqDraft {
+        EqDraft {
+            selected: self.selected.clone(),
+            name: self.name.read(cx).text(),
+            preamp: self.preamp.read(cx).text(),
+            bands: self.band_text(cx),
+        }
+    }
+
+    fn read_profile(&self, cx: &App) -> Option<EqPreset> {
+        profile_from_fields(&self.preamp.read(cx).text(), &self.band_text(cx))
     }
 }
 
 fn profile_from_fields(preamp: &str, fields: &[[String; 3]]) -> Option<EqPreset> {
-    let preamp_db = preamp_db(preamp)?;
+    let preamp_db = preamp_db(preamp).filter(|value| (-30. ..=12.).contains(value))?;
     let mut bands = Vec::with_capacity(fields.len());
     for fields in fields {
         let mut values = [0.0; 3];
         for (index, text) in fields.iter().enumerate() {
             values[index] = number(text)?;
+        }
+        if !(20. ..=20_000.).contains(&values[0])
+            || !(-12. ..=12.).contains(&values[1])
+            || !(0.1..=12.).contains(&values[2])
+        {
+            return None;
         }
         bands.push(EqBand {
             frequency_hz: values[0],
@@ -237,7 +335,11 @@ fn profile_from_fields(preamp: &str, fields: &[[String; 3]]) -> Option<EqPreset>
 }
 
 fn number(text: &str) -> Option<f64> {
-    text.trim().replace(',', ".").parse::<f64>().ok()
+    text.trim()
+        .replace(',', ".")
+        .parse::<f64>()
+        .ok()
+        .filter(|value| value.is_finite())
 }
 
 fn preamp_db(text: &str) -> Option<f64> {
@@ -246,6 +348,17 @@ fn preamp_db(text: &str) -> Option<f64> {
     } else {
         number(text)
     }
+}
+
+fn read_eq_import(path: std::path::PathBuf) -> Option<String> {
+    let file = std::fs::File::open(path).ok()?;
+    let mut bytes = Vec::new();
+    file.take(MAX_IMPORT_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    (bytes.len() as u64 <= MAX_IMPORT_BYTES)
+        .then(|| String::from_utf8(bytes).ok())
+        .flatten()
 }
 
 fn band_parameter_label(index: usize) -> &'static str {
@@ -261,6 +374,13 @@ fn values(band: EqBand) -> [f64; 3] {
 }
 
 impl MainView {
+    pub(in crate::ui) fn equalizer_palette_focus(&self) -> Option<FocusHandle> {
+        self.sound_settings
+            .preferences
+            .as_ref()
+            .map(|_| self.sound_settings.editor.heading.clone())
+    }
+
     pub(super) fn equalizer_settings(
         &self,
         preferences: &SoundPreferences,
@@ -275,24 +395,51 @@ impl MainView {
         let mode = eq_plot::Mode::for_output(preferences.output_mode, output.is_some(), enabled);
         let editable = mode.editable();
         let notice = mode.notice();
-        let profile = editor.read_profile(cx).unwrap_or_else(EqPreset::flat);
-        let peak = eq_response::peak_db(&profile.bands) + profile.preamp_db;
+        let (preview, valid) = editor.preview(cx);
+        let plot_mode = if valid || !editable {
+            mode
+        } else {
+            eq_plot::Mode::Locked
+        };
+        let invalid_draft_notice =
+            (!valid && notice.is_none()).then(|| crate::tr!("settings.eq-invalid-draft"));
+        let peak = preview.peak;
         let assigned = output.and_then(|output| equalizer.preset_for(&output.id));
-        let output_id = output.map(|output| output.id.as_str());
         let selected = editor
             .selected
             .as_ref()
             .filter(|name| equalizer.presets.contains_key(*name));
+        let draft_changed = selected
+            .and_then(|name| equalizer.presets.get_key_value(name))
+            .is_some_and(|(name, saved)| {
+                editor.name.read(cx).text().trim() != name.as_str()
+                    || !valid
+                    || saved.bands != preview.bands
+                    || saved.preamp_db != preview.preamp_db
+            });
         div()
             .flex()
             .flex_col()
             .gap(px(space::SM))
-            .child(heading(crate::tr!("settings.eq-title"), 18.))
+            .child(RevealFocusedItem {
+                id: "eq-heading-reveal".into(),
+                item: div()
+                    .id("eq-heading")
+                    .track_focus(&editor.heading)
+                    .role(Role::Heading)
+                    .aria_label(crate::tr!("settings.eq-title"))
+                    .child(heading(crate::tr!("settings.eq-title"), 18.))
+                    .into_any_element(),
+                scroll: self.scroll.clone(),
+                top_clearance: px(space::MD),
+                #[cfg(all(test, windows, feature = "capture"))]
+                capture: None,
+            })
             .when_some(output, |section, output| {
-                let title = format!(
-                    "{} · {}",
-                    output.label,
-                    assigned.unwrap_or(crate::tr!("settings.eq-off"))
+                let title = crate::trf!(
+                    "settings.eq-device-assignment",
+                    output = &output.label,
+                    profile = assigned.unwrap_or(crate::tr!("settings.eq-off"))
                 );
                 section.child(
                     div()
@@ -352,14 +499,26 @@ impl MainView {
                         }),
                     ),
             )
-            .child(eq_plot::plot(
-                &profile.bands,
-                &editor.focus,
-                &editor.drag,
-                mode,
-                MainView::edit_equalizer_band,
-                cx,
-            ))
+            .child(RevealFocusedItem {
+                id: "eq-plot-reveal".into(),
+                item: eq_plot::plot(
+                    &preview.bands,
+                    Rc::clone(&preview.points),
+                    &editor.focus,
+                    &editor.drag,
+                    plot_mode,
+                    MainView::edit_equalizer_band,
+                    cx,
+                )
+                .when_some(invalid_draft_notice, |plot, message| {
+                    plot.aria_description(message)
+                })
+                .into_any_element(),
+                scroll: self.scroll.clone(),
+                top_clearance: px(space::MD),
+                #[cfg(all(test, windows, feature = "capture"))]
+                capture: None,
+            })
             .child(
                 div()
                     .w_full()
@@ -374,13 +533,21 @@ impl MainView {
                     .text_color(theme(cx).dimmed())
                     .child(crate::tr!("settings.eq-axis")),
             )
-            .when(peak > 0.0 && notice.is_none(), |section| {
+            .when(valid && peak > 0.0 && notice.is_none(), |section| {
                 let peak = crate::localization::active().decimal(peak, 1);
-                section.child(div().w_full().text_size(px(text::METADATA)).child(
-                    crate::ui::music::status(
-                        "eq-clipping",
-                        crate::trf!("settings.eq-clipping", peak = peak),
-                    ),
+                section.child(inline_notice(
+                    "eq-clipping",
+                    crate::trf!("settings.eq-clipping", peak = peak),
+                    NoticeTone::Warning,
+                    cx,
+                ))
+            })
+            .when_some(invalid_draft_notice, |section, message| {
+                section.child(inline_notice(
+                    "eq-invalid-draft",
+                    message,
+                    NoticeTone::Warning,
+                    cx,
                 ))
             })
             .when_some(notice, |section, (id, message)| {
@@ -396,9 +563,10 @@ impl MainView {
                     .child(
                         div()
                             .flex()
+                            .flex_wrap()
                             .gap(px(space::SM))
-                            .child(div().w(px(280.)).child(editor.name.clone()))
-                            .child(div().w(px(140.)).child(editor.preamp.clone())),
+                            .child(div().w_full().max_w(px(280.)).child(editor.name.clone()))
+                            .child(div().w_full().max_w(px(140.)).child(editor.preamp.clone())),
                     )
                     .children(editor.bands.iter().take(editor.active).enumerate().map(
                         |(index, fields)| {
@@ -467,10 +635,8 @@ impl MainView {
                     )
             })
             .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap(px(space::XS))
+                presentation::actions()
+                    .items_center()
                     .child(
                         option(
                             glass,
@@ -513,15 +679,14 @@ impl MainView {
                         }),
                     )
                     .child(
-                        option(
+                        primary_option(
                             glass,
                             "eq-save-preset",
                             crate::tr!("settings.eq-save"),
                             1_173,
-                            None,
-                            editable,
+                            editable && valid,
                         )
-                        .when(editable, |row| {
+                        .when(editable && valid, |row| {
                             row.on_activate(cx.listener(|view, _, _, cx| {
                                 view.save_equalizer_preset(cx);
                             }))
@@ -544,14 +709,29 @@ impl MainView {
                                 }))
                             }),
                         )
-                    })
+                    }),
+            )
+            .when(draft_changed && notice.is_none(), |section| {
+                section.child(presentation::note(
+                    crate::tr!("settings.eq-save-before-assign"),
+                    cx,
+                ))
+            })
+            .child(
+                presentation::actions()
                     .when_some(
                         selected
-                            .zip(output_id)
+                            .zip(output)
                             .filter(|(name, _)| assigned != Some(name.as_str())),
                         |row, (selected, output)| {
+                            let label = crate::trf!(
+                                "settings.eq-output-action-accessible",
+                                action = crate::tr!("settings.eq-assign"),
+                                profile = selected,
+                                output = &output.label,
+                            );
                             let name = selected.clone();
-                            let output = output.to_owned();
+                            let output = output.id.clone();
                             row.child(
                                 option(
                                     glass,
@@ -559,18 +739,28 @@ impl MainView {
                                     crate::tr!("settings.eq-assign"),
                                     1_175,
                                     None,
-                                    editable,
+                                    editable && !draft_changed,
                                 )
-                                .when(editable, |row| {
-                                    row.on_activate(cx.listener(move |view, _, _, cx| {
-                                        view.assign_equalizer(&output, Some(name.clone()), cx);
-                                    }))
-                                }),
+                                .aria_label(label)
+                                .when(
+                                    editable && !draft_changed,
+                                    |row| {
+                                        row.on_activate(cx.listener(move |view, _, _, cx| {
+                                            view.assign_equalizer(&output, Some(name.clone()), cx);
+                                        }))
+                                    },
+                                ),
                             )
                         },
                     )
-                    .when_some(output_id.filter(|_| assigned.is_some()), |row, output| {
-                        let output = output.to_owned();
+                    .when_some(output.zip(assigned), |row, (output, profile)| {
+                        let label = crate::trf!(
+                            "settings.eq-output-action-accessible",
+                            action = crate::tr!("settings.eq-disable"),
+                            profile,
+                            output = &output.label,
+                        );
+                        let output = output.id.clone();
                         row.child(
                             option(
                                 glass,
@@ -580,6 +770,7 @@ impl MainView {
                                 None,
                                 editable,
                             )
+                            .aria_label(label)
                             .when(editable, |row| {
                                 row.on_activate(cx.listener(move |view, _, _, cx| {
                                     view.assign_equalizer(&output, None, cx);
@@ -631,6 +822,7 @@ impl MainView {
         if !self.can_edit_equalizer() || self.sound_settings.editor.import.is_some() {
             return;
         }
+        let draft = self.sound_settings.editor.draft(cx);
         let paths = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -644,12 +836,20 @@ impl MainView {
                 .and_then(Result::ok)
                 .flatten()
                 .and_then(|paths| paths.into_iter().next());
+            let Some(path) = path else {
+                let _ = view.update(cx, |view, cx| {
+                    view.sound_settings.editor.import = None;
+                    cx.notify();
+                });
+                return;
+            };
             let text = crate::runtime::disk()
-                .spawn(move || path.and_then(|path| std::fs::read_to_string(path).ok()))
+                .spawn(move || read_eq_import(path))
                 .await;
             let _ = view.update(cx, |view, cx| {
                 view.sound_settings.editor.import = None;
-                if !view.can_edit_equalizer() {
+                if !view.can_edit_equalizer() || view.sound_settings.editor.draft(cx) != draft {
+                    cx.notify();
                     return;
                 }
                 let imported =
@@ -674,7 +874,9 @@ impl MainView {
             return;
         };
         preferences.equalizer.presets.insert(name.clone(), preset);
-        self.sound_settings.editor.selected = Some(name);
+        if preferences.validate().is_ok() {
+            self.sound_settings.editor.selected = Some(name);
+        }
         self.save_sound_settings(preferences, cx);
     }
 
@@ -878,6 +1080,7 @@ mod tests {
 
     fn editor_with(cx: &mut App, preamp: &str, rows: &[[&str; 3]]) -> EqEditor {
         EqEditor {
+            heading: cx.focus_handle(),
             name: cx.new(TextInput::new),
             preamp: cx.new(|cx| TextInput::new(cx).value(preamp)),
             bands: rows
@@ -890,6 +1093,9 @@ mod tests {
             active: rows.len(),
             selected: None,
             drag: super::eq_plot::BandDrag::default(),
+            preview: Default::default(),
+            preview_dirty: true.into(),
+            preview_valid: false.into(),
             import: None,
         }
     }

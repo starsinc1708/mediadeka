@@ -10,11 +10,7 @@ use crate::{
         components::{Activate, entity_link, music::time_label},
         design_system::icons::{GlyphState, hero_play},
         fluid_glass::artwork::Seed,
-        music::{
-            PlaybackAction, TRACK_LYRICS_ORDER,
-            detail_style::{Ink, ReleasePresentation},
-            heading,
-        },
+        music::{PlaybackAction, TRACK_LYRICS_ORDER, detail_style::Ink, heading},
         playlist::navigation,
         workspace::LocalTrackTarget,
     },
@@ -56,13 +52,7 @@ impl MainView {
         };
         let high_contrast = self.fluid_high_contrast(cx);
         let ink = Ink::new(true, high_contrast);
-        let hero = Hero::new(
-            ObjectKind::Track,
-            content_width,
-            compact,
-            short,
-            ReleasePresentation::Album,
-        );
+        let hero = Hero::new(ObjectKind::Track, content_width, compact || short);
         let current = self.player.read(cx).recording_status(key, track).is_some();
         let playing = current && self.player_snapshot.status == Status::Playing;
         let paused = current && self.player_snapshot.status == Status::Paused;

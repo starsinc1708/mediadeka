@@ -153,15 +153,51 @@ impl MainView {
     }
 
     pub(super) fn station_route_changed(&mut self, route: &Route) {
-        if let Some(starting) = &self.station.starting
-            && !matches!(route, Route::Station(target) if self.station_key(target) == starting.key)
+        let target = match route {
+            Route::Station(target) => Some(self.station_key(target)),
+            _ => None,
+        };
+        if self
+            .station
+            .starting
+            .as_ref()
+            .is_some_and(|starting| Some(&starting.key) != target.as_ref())
         {
             self.station.starting = None;
+        }
+        if self
+            .station
+            .failure
+            .as_ref()
+            .is_some_and(|(key, failure)| failure.needs_sign_in && Some(key) != target.as_ref())
+        {
+            self.station.failure = None;
+        }
+    }
+
+    fn station_needs_account(&self, key: &PlaylistKey) -> bool {
+        let PlaylistKey::Station {
+            provider, profile, ..
+        } = key
+        else {
+            return false;
+        };
+        match profile.as_deref() {
+            Some(profile) => self.state.home_view().is_none_or(|(home, _)| {
+                !home
+                    .accounts
+                    .iter()
+                    .any(|account| account.provider == *provider && account.profile.id == profile)
+            }),
+            None => *provider == ProviderId::YandexMusic,
         }
     }
 
     fn start_station(&mut self, target: MusicTarget, cx: &mut Context<Self>) {
         let key = self.station_key(&target);
+        if !target.object.provider.capabilities().station || self.station_needs_account(&key) {
+            return;
+        }
         if self
             .station
             .starting
@@ -226,11 +262,14 @@ impl MainView {
             radio,
         };
         let entries = active.entries(feed);
-        self.station.active = Some(active);
         self.ensure_playlist_favorites(&key, cx);
+        let previous = self.player.read(cx).queue_replacement_revision();
         self.player.update(cx, |bar, cx| {
             bar.command(cx, |playback| playback.play(entries, 0));
         });
+        if self.player.read(cx).queue_replacement_revision() != previous {
+            self.station.active = Some(active);
+        }
     }
 
     pub(super) fn station_player_changed(&mut self, cx: &Context<Self>) {
@@ -355,7 +394,33 @@ impl MainView {
         }
     }
 
-    fn dislike_station_track(&self, cx: &Context<Self>) {
+    fn station_dislike_available(&self, key: &PlaylistKey, cx: &Context<Self>) -> bool {
+        let Some(active) = self
+            .station
+            .active
+            .as_ref()
+            .filter(|active| &active.key == key)
+        else {
+            return false;
+        };
+        let Some(radio) = &active.radio else {
+            return false;
+        };
+        self.player.read(cx).current().is_some_and(|entry| {
+            active.owns(entry)
+                && radio.batches.contains_key(&entry.index)
+                && self
+                    .player_snapshot
+                    .sound_source
+                    .and_then(SoundSource::live_provider)
+                    == key.provider()
+        })
+    }
+
+    fn dislike_station_track(&self, expected: &PlaylistKey, cx: &Context<Self>) {
+        if !self.station_dislike_available(expected, cx) {
+            return;
+        }
         let bar = self.player.read(cx);
         if let Some(entry) = bar.current() {
             self.send_station_feedback(

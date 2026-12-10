@@ -28,13 +28,13 @@ use crate::storage::FolderChange;
 
 const BUFFER_BYTES: usize = 64 * 1024;
 
-pub(super) enum WatchEvent {
+pub(crate) enum WatchEvent {
     Quiet,
     Changed(Vec<(PathBuf, FolderChange)>),
     Overflow,
 }
 
-pub(super) struct DirectoryWatch {
+pub(crate) struct DirectoryWatch {
     root: PathBuf,
     handle: HANDLE,
     event: HANDLE,
@@ -44,7 +44,7 @@ pub(super) struct DirectoryWatch {
 }
 
 impl DirectoryWatch {
-    pub(super) fn open(root: &Path) -> Option<Self> {
+    pub(crate) fn open(root: &Path) -> Option<Self> {
         let path: Vec<u16> = root.as_os_str().encode_wide().chain([0]).collect();
         let handle = unsafe {
             CreateFileW(
@@ -79,7 +79,7 @@ impl DirectoryWatch {
         Some(watch)
     }
 
-    pub(super) fn poll(&mut self) -> io::Result<WatchEvent> {
+    pub(crate) fn poll(&mut self) -> io::Result<WatchEvent> {
         if !self.pending {
             self.issue()?;
         }

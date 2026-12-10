@@ -1,0 +1,61 @@
+use super::{Command, Edit, Item, QueueAction};
+
+#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+enum Group {
+    Playback,
+    Queue,
+    Navigate,
+    Collection,
+    Information,
+    Destructive,
+}
+
+impl Command {
+    fn group(&self) -> Group {
+        match self {
+            Self::Queue(QueueAction::Play | QueueAction::Shuffle, _)
+            | Self::TrackRadio
+            | Self::LibraryRadioMenu
+            | Self::LibraryRadio(_)
+            | Self::ObjectRadio => Group::Playback,
+            Self::Queue(..) | Self::LibraryQueue { .. } | Self::ObjectAppend => Group::Queue,
+            Self::Back | Self::Navigate(_) | Self::ToggleMusicPlatformSearch => Group::Navigate,
+            Self::LibraryPlaylists
+            | Self::AddToPlaylist { .. }
+            | Self::SetLocalMembership { .. }
+            | Self::LibraryLikeDestinations
+            | Self::LikeChoice { .. }
+            | Self::PinObject(_)
+            | Self::ChangeVisibility(_)
+            | Self::Unavailable
+            | Self::AddFiles(_)
+            | Self::Import(_)
+            | Self::Edit(Edit::Create | Edit::Rename(_)) => Group::Collection,
+            Self::Details(_)
+            | Self::OpenSource(_)
+            | Self::Density(_)
+            | Self::Album
+            | Self::Date
+            | Self::CopyLink(_)
+            | Self::CopyMusicLink { .. }
+            | Self::Refresh
+            | Self::ExportLocalPlaylist(_) => Group::Information,
+            Self::RemoveLocalTrack(_) | Self::Edit(Edit::Delete(_)) => Group::Destructive,
+        }
+    }
+
+    pub(super) fn destructive(&self) -> bool {
+        self.group() == Group::Destructive
+    }
+}
+
+pub(super) fn group_actions(mut items: Vec<Item>) -> Vec<Item> {
+    items.sort_by_key(|item| item.command.group());
+    let mut previous = None;
+    for item in &mut items {
+        let group = item.command.group();
+        item.separator = previous.is_some_and(|previous| previous != group);
+        previous = Some(group);
+    }
+    items
+}

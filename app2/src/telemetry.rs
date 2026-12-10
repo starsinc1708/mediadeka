@@ -320,6 +320,7 @@ impl<R: Read> Read for CountedReader<R> {
                 }
                 BodyKind::Artwork => {
                     ARTWORK_BYTES.fetch_add(bytes, Ordering::Relaxed);
+                    diagnostics::artwork_bytes_read(bytes);
                 }
             }
         }

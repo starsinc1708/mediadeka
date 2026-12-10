@@ -1,11 +1,22 @@
 use gpui::Window;
 
-use crate::ui::fluid_glass::tokens::{self, space};
+use crate::ui::fluid_glass::{
+    Geometry,
+    tokens::{self, space},
+};
 
 const COMPACT_HEIGHT: f32 = 600.;
 const COMPACT_WIDTH: f32 = 1100.;
 const TRANSPORT_FRACTION: f32 = 0.34;
 const TRANSPORT_MIN: f32 = 196.;
+const TRANSPORT_TIGHT_MIN: f32 = 176.;
+const COMFORTABLE_WORKSPACE: f32 = 780.;
+const TIGHT_WORKSPACE: f32 = 640.;
+const CONSTRAINED_WORKSPACE: f32 = 480.;
+const VOLUME_TIGHT: f32 = 48.;
+const VOLUME_CONSTRAINED: f32 = 38.;
+const TOOL_CONSTRAINED: f32 = 24.;
+const GLYPH_CONSTRAINED: f32 = 14.;
 const TRANSPORT_MAX: f32 = 520.;
 const METADATA_MAX: f32 = 360.;
 const VOLUME_COMPACT: f32 = 64.;
@@ -16,28 +27,63 @@ pub(super) struct Layout {
     pub compact: bool,
     pub transport_width: f32,
     pub labeled_metadata: bool,
+    pub tight: bool,
+    constrained: bool,
 }
 
 impl Layout {
     pub(super) fn for_window(window: &Window) -> Self {
         let viewport = window.viewport_size();
-        Self::resolve(viewport.width.into(), viewport.height.into())
+        let viewport_width = f32::from(viewport.width);
+        let shell = Geometry::for_window(window);
+        Self::resolve(
+            viewport_width,
+            f32::from(viewport.height),
+            shell.rail() + shell.inset() * 2.,
+        )
     }
 
-    fn resolve(width: f32, height: f32) -> Self {
+    fn resolve(width: f32, height: f32, shell_inset: f32) -> Self {
+        let working_width = (width - shell_inset).max(0.);
+        let compact = height < COMPACT_HEIGHT
+            || width < COMPACT_WIDTH
+            || working_width < COMFORTABLE_WORKSPACE;
+        let tight = working_width < TIGHT_WORKSPACE;
+        let constrained = working_width < CONSTRAINED_WORKSPACE;
+        let minimum = if tight {
+            TRANSPORT_TIGHT_MIN
+        } else {
+            TRANSPORT_MIN
+        };
         Self {
-            compact: height < COMPACT_HEIGHT || width < COMPACT_WIDTH,
-            transport_width: (width * TRANSPORT_FRACTION).clamp(TRANSPORT_MIN, TRANSPORT_MAX),
-            labeled_metadata: width >= tokens::LISTENING_TOOL_MIN_WIDTH,
+            compact,
+            tight,
+            constrained,
+            transport_width: (working_width * TRANSPORT_FRACTION).clamp(minimum, TRANSPORT_MAX),
+            labeled_metadata: width >= tokens::LISTENING_TOOL_MIN_WIDTH && !tight,
         }
     }
 
     pub(super) fn inset(self) -> f32 {
-        if self.compact { space::LG } else { space::XL }
+        if self.constrained {
+            space::XS
+        } else if self.tight {
+            space::SM
+        } else if self.compact {
+            space::LG
+        } else {
+            space::XL
+        }
     }
 
     pub(super) fn gap(self) -> f32 {
-        if self.compact { space::SM } else { space::XL }
+        if self.tight {
+            space::XS
+        } else if self.compact {
+            space::SM
+        } else {
+            space::XL
+        }
     }
 
     pub(super) fn metadata_width(self) -> f32 {
@@ -45,10 +91,31 @@ impl Layout {
     }
 
     pub(super) fn volume_width(self) -> f32 {
-        if self.compact {
+        if self.constrained {
+            VOLUME_CONSTRAINED
+        } else if self.tight {
+            VOLUME_TIGHT
+        } else if self.compact {
             VOLUME_COMPACT
         } else {
             VOLUME_STANDARD
+        }
+    }
+    pub(super) fn tool_dimensions(self, normal: (f32, f32)) -> (f32, f32) {
+        if self.constrained {
+            (TOOL_CONSTRAINED, GLYPH_CONSTRAINED)
+        } else {
+            normal
+        }
+    }
+
+    pub(super) fn tool_gap(self) -> f32 {
+        if self.constrained {
+            space::XS * 0.5
+        } else if self.compact {
+            space::XS
+        } else {
+            space::SM
         }
     }
 }

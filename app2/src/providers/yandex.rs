@@ -106,7 +106,7 @@ pub fn home(token: &str, user: &str, cancelled: &AtomicBool) -> Result<Home, Pro
     check_access(token)?;
     let agent = agent();
     let (playlists, wheel, editorial) = std::thread::scope(|scope| {
-        let playlists = scope.spawn(|| {
+        let playlists = crate::telemetry::diagnostics::spawn_with_action(scope, || {
             get(
                 &agent,
                 &format!("/users/{user}/playlists/list"),
@@ -114,7 +114,7 @@ pub fn home(token: &str, user: &str, cancelled: &AtomicBool) -> Result<Home, Pro
                 Some(cancelled),
             )
         });
-        let wheel = scope.spawn(|| {
+        let wheel = crate::telemetry::diagnostics::spawn_with_action(scope, || {
             fetch_once(PROVIDER, Some(cancelled), || {
                 agent
                     .post(&format!("{API}/wheel/new"))

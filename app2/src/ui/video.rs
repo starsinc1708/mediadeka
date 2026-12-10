@@ -7,10 +7,10 @@ use std::{
 };
 
 use gpui::{
-    App, AppContext, Bounds, Context, Div, Entity, FocusHandle, Hsla, PathPromptOptions,
-    PromptLevel, Role, ScrollHandle, Subscription, Task, TitlebarOptions, WeakEntity, Window,
-    WindowBounds, WindowHandle, WindowOptions, div, linear_color_stop, linear_gradient, prelude::*,
-    px, rgb, size,
+    App, AppContext, Bounds, Context, Div, Entity, FocusHandle, Hsla, KeyDownEvent,
+    PathPromptOptions, PromptLevel, Role, ScrollHandle, Subscription, Task, TitlebarOptions,
+    Toggled, WeakEntity, Window, WindowBounds, WindowHandle, WindowOptions, div, linear_color_stop,
+    linear_gradient, prelude::*, px, rgb, size,
 };
 use guise::{VideoFrame, VideoView};
 
@@ -21,12 +21,14 @@ use crate::playback::video::{
 };
 
 use super::{
-    Escape, MainView, ShiftTab, Tab,
+    MainView, ShiftTab, Tab,
     components::{
         Activate, button,
+        focus_reveal::RevealFocusedItem,
         music::time_label,
         slider::{Slider, slider},
     },
+    design_system::controls::{ControlState, control_availability},
     fluid_glass::tokens::{self, radius, size as control_size, space, text},
     player::PlayerBar,
     theme::{primary, secondary},
@@ -219,6 +221,7 @@ struct VideoWindow {
     tint: Option<u32>,
     ambilight: bool,
     subtitle_picker: Option<Task<()>>,
+    accepts_external_subtitles: bool,
     details_scroll: ScrollHandle,
     window_title: String,
 }
@@ -237,6 +240,7 @@ impl VideoWindow {
                 .and_then(|name| name.to_str())
                 .unwrap_or(tr!("video.local-title")),
             VideoSource::TorrServer(_) => "TorrServer",
+            VideoSource::Jellyfin { .. } => "Jellyfin",
         }
         .to_owned();
         let bounds = Bounds::centered(None, size(px(880.), px(560.)), cx);
@@ -291,9 +295,13 @@ impl VideoWindow {
                 feed.send(frame);
             }
         };
+        let accepts_external_subtitles = matches!(&source, VideoSource::File(_));
         let backend = match source {
             VideoSource::File(path) => Session::open(path, settings, publish),
             VideoSource::TorrServer(stream) => Session::open_torrserver(stream, settings, publish),
+            source @ VideoSource::Jellyfin { .. } => {
+                Session::open_source(source, settings, publish)
+            }
         };
         let mut status = Snapshot::default();
         let playback = match backend {
@@ -367,6 +375,7 @@ impl VideoWindow {
             tint: None,
             ambilight: false,
             subtitle_picker: None,
+            accepts_external_subtitles,
             details_scroll: ScrollHandle::default(),
             window_title: title,
         }
@@ -485,6 +494,26 @@ impl VideoWindow {
         self.send(Command::SeekChapter(index), cx);
     }
 
+    fn detail_button(
+        &self,
+        id: (&'static str, usize),
+        label: String,
+        selected: Option<bool>,
+        order: isize,
+        activate: impl Fn(&(), &mut Window, &mut App) + 'static,
+    ) -> RevealFocusedItem {
+        RevealFocusedItem {
+            id: format!("{}-focus-{}", id.0, id.1).into(),
+            item: track_button(id, label, selected, order)
+                .on_activate(activate)
+                .into_any_element(),
+            scroll: self.details_scroll.clone(),
+            top_clearance: gpui::Pixels::ZERO,
+            #[cfg(all(test, windows, feature = "capture"))]
+            capture: None,
+        }
+    }
+
     fn toggle_ambilight(&mut self, cx: &mut Context<Self>) {
         self.ambilight = !self.ambilight;
         if !self.ambilight {
@@ -499,7 +528,7 @@ impl VideoWindow {
     }
 
     fn add_subtitle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.subtitle_picker.is_some() {
+        if !self.accepts_external_subtitles || self.subtitle_picker.is_some() {
             return;
         }
         let paths = cx.prompt_for_paths(PathPromptOptions {
@@ -546,15 +575,10 @@ impl Render for VideoWindow {
                 Status::Loading => Some(tr!("video.loading").to_owned()),
                 Status::Error(error) => Some(video_error_label(error)),
                 _ => self
-                    .status
-                    .notice
+                    .save_error
                     .as_ref()
-                    .map(notice_label)
-                    .or_else(|| {
-                        self.save_error
-                            .as_ref()
-                            .map(|error| trf!("video.save-error", error))
-                    })
+                    .map(|error| trf!("video.save-error", error))
+                    .or_else(|| self.status.notice.as_ref().map(notice_label))
                     .or_else(|| self.busy.then(|| tr!("video.busy").to_owned())),
             }
         };
@@ -593,6 +617,11 @@ impl Render for VideoWindow {
             .filter(|track| track.kind == TrackKind::Subtitle)
             .cloned()
             .collect();
+        let audio_order = 10;
+        let subtitle_order = audio_order + audio.len() as isize;
+        let add_subtitle_order = subtitle_order + 1 + subtitles.len() as isize;
+        let chapter_order = add_subtitle_order + 1;
+        let ambilight_order = chapter_order + self.status.chapters.len() as isize;
         let mut details = div()
             .id("video-details")
             .flex()
@@ -606,74 +635,79 @@ impl Render for VideoWindow {
             let mut row = detail_row(tr!("video.audio-track"));
             for (index, track) in audio.iter().enumerate() {
                 let id = track.id;
-                row = row.child(
-                    track_button(
-                        ("video-audio", index),
-                        track_label(track),
-                        track.selected,
-                        10 + index as isize,
-                    )
-                    .on_activate(cx.listener(move |view, _, _, cx| {
-                        view.select_audio(Some(id), cx);
-                    })),
-                );
+                row = row.child(self.detail_button(
+                    ("video-audio", index),
+                    track_label(track),
+                    Some(track.selected),
+                    audio_order + index as isize,
+                    cx.listener(move |view, _, _, cx| view.select_audio(Some(id), cx)),
+                ));
             }
             details = details.child(row);
         }
         if ready {
             let mut row = detail_row(tr!("video.subtitle-track"));
             if !subtitles.is_empty() {
-                row = row.child(
-                    track_button(
-                        ("video-subtitle", usize::MAX),
-                        tr!("video.track-off").to_owned(),
-                        self.status.subtitle.is_none(),
-                        40,
-                    )
-                    .on_activate(cx.listener(|view, _, _, cx| view.select_subtitle(None, cx))),
-                );
+                row = row.child(self.detail_button(
+                    ("video-subtitle", usize::MAX),
+                    tr!("video.track-off").to_owned(),
+                    Some(self.status.subtitle.is_none()),
+                    subtitle_order,
+                    cx.listener(|view, _, _, cx| view.select_subtitle(None, cx)),
+                ));
                 for (index, track) in subtitles.iter().enumerate() {
                     let id = track.id;
-                    row = row.child(
-                        track_button(
-                            ("video-subtitle", index),
-                            track_label(track),
-                            track.selected,
-                            41 + index as isize,
-                        )
-                        .on_activate(cx.listener(move |view, _, _, cx| {
-                            view.select_subtitle(Some(id), cx);
-                        })),
-                    );
+                    row = row.child(self.detail_button(
+                        ("video-subtitle", index),
+                        track_label(track),
+                        Some(track.selected),
+                        subtitle_order + 1 + index as isize,
+                        cx.listener(move |view, _, _, cx| view.select_subtitle(Some(id), cx)),
+                    ));
                 }
             }
-            row = row.child(
-                track_button(
+            if self.accepts_external_subtitles {
+                row = row.child(self.detail_button(
                     ("video-subtitle", usize::MAX - 1),
                     tr!("video.add-subtitle").to_owned(),
-                    false,
-                    60,
-                )
-                .on_activate(cx.listener(|view, _, window, cx| {
-                    view.add_subtitle(window, cx);
-                })),
-            );
+                    None,
+                    add_subtitle_order,
+                    cx.listener(|view, _, window, cx| view.add_subtitle(window, cx)),
+                ));
+            } else {
+                row = row.child(
+                    div()
+                        .id("video-subtitle-source-limit")
+                        .text_size(px(text::CAPTION))
+                        .text_color(secondary())
+                        .child(tr!("video.subtitle-stream-unsupported")),
+                );
+            }
             details = details.child(row);
         }
         if ready && !self.status.chapters.is_empty() {
             let mut row = detail_row(tr!("video.chapters"));
             for (index, chapter) in self.status.chapters.iter().enumerate() {
-                row = row.child(
-                    track_button(
-                        ("video-chapter", index),
-                        chapter_label(chapter),
-                        false,
-                        70 + index as isize,
-                    )
-                    .on_activate(cx.listener(move |view, _, _, cx| {
-                        view.seek_chapter(index, cx);
-                    })),
-                );
+                let id = ("video-chapter", index);
+                let label = chapter_label(chapter);
+                let order = chapter_order + index as isize;
+                row = if self.status.seekable {
+                    row.child(self.detail_button(
+                        id,
+                        label,
+                        None,
+                        order,
+                        cx.listener(move |view, _, _, cx| view.seek_chapter(index, cx)),
+                    ))
+                } else {
+                    row.child(control_availability(
+                        track_button(id, label, None, order).opacity(0.5),
+                        ControlState {
+                            disabled: true,
+                            ..ControlState::default()
+                        },
+                    ))
+                };
             }
             details = details.child(row);
         }
@@ -703,8 +737,8 @@ impl Render for VideoWindow {
             track_button(
                 ("video-ambilight", 0),
                 tr!("video.ambilight").to_owned(),
-                self.ambilight,
-                200,
+                Some(self.ambilight),
+                ambilight_order,
             )
             .on_activate(cx.listener(|view, _, _, cx| {
                 view.toggle_ambilight(cx);
@@ -725,7 +759,14 @@ impl Render for VideoWindow {
             .bg(background)
             .on_action(cx.listener(|_, _: &Tab, window, cx| window.focus_next(cx)))
             .on_action(cx.listener(|_, _: &ShiftTab, window, cx| window.focus_prev(cx)))
-            .on_action(cx.listener(|view, _: &Escape, window, cx| {
+            .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key != "escape" || event.keystroke.modifiers.modified() {
+                    return;
+                }
+                cx.stop_propagation();
+                if event.is_held {
+                    return;
+                }
                 if window.is_fullscreen() {
                     window.toggle_fullscreen();
                 } else if view.begin_close(window, cx) {
@@ -755,6 +796,7 @@ impl Render for VideoWindow {
                             "video-close-without-saving",
                             tr!("video.close-without-saving"),
                             4,
+                            true,
                         )
                         .on_activate(
                             cx.listener(|view, _, window, _| view.close_without_saving(window)),
@@ -770,13 +812,11 @@ impl Render for VideoWindow {
                     .gap(px(space::SM))
                     .p(px(space::SM))
                     .child(
-                        video_button("video-play", play, 0)
-                            .when(!ready, |control| control.tab_stop(false).opacity(0.5))
-                            .when(ready, |control| {
-                                control.on_activate(cx.listener(|view, _, _, cx| {
-                                    view.send(Command::TogglePause, cx);
-                                }))
-                            }),
+                        video_button("video-play", play, 0, ready).when(ready, |control| {
+                            control.on_activate(cx.listener(|view, _, _, cx| {
+                                view.send(Command::TogglePause, cx);
+                            }))
+                        }),
                     )
                     .child(
                         div()
@@ -805,7 +845,7 @@ impl Render for VideoWindow {
                             .child(time_label(duration)),
                     )
                     .child(
-                        video_button("video-fullscreen", fullscreen, 2)
+                        video_button("video-fullscreen", fullscreen, 2, true)
                             .on_activate(|_event, window, _| window.toggle_fullscreen()),
                     )
                     .child(
@@ -817,8 +857,8 @@ impl Render for VideoWindow {
                                 tr!("video.close")
                             },
                             3,
+                            !self.closing,
                         )
-                        .when(self.closing, |control| control.tab_stop(false).opacity(0.5))
                         .when(!self.closing, |control| {
                             control.on_activate(cx.listener(|view, _, window, cx| {
                                 if view.begin_close(window, cx) {
@@ -849,7 +889,7 @@ fn detail_row(label: &'static str) -> Div {
 fn track_button(
     id: (&'static str, usize),
     label: String,
-    selected: bool,
+    selected: Option<bool>,
     order: isize,
 ) -> gpui::Stateful<gpui::Div> {
     button(id, label.clone(), order)
@@ -858,8 +898,11 @@ fn track_button(
         .px(px(space::XS))
         .rounded(px(radius::CONTROL))
         .text_size(px(text::CAPTION))
-        .aria_selected(selected)
-        .when(selected, |control| control.bg(rgb(tokens::ACTIVE)))
+        .when_some(selected, |control, selected| {
+            control
+                .aria_toggled(Toggled::from(selected))
+                .when(selected, |control| control.bg(rgb(tokens::ACTIVE)))
+        })
         .hover(|style| style.bg(rgb(tokens::HOVER)))
         .child(label)
 }
@@ -934,15 +977,30 @@ fn ambient_tint(bgra: &[u8]) -> Option<u32> {
     Some(((red / count) as u32) << 16 | ((green / count) as u32) << 8 | ((blue / count) as u32))
 }
 
-fn video_button(id: &'static str, label: &'static str, order: isize) -> gpui::Stateful<gpui::Div> {
-    button(id, label, order)
+fn video_button(
+    id: &'static str,
+    label: &'static str,
+    order: isize,
+    enabled: bool,
+) -> gpui::Stateful<gpui::Div> {
+    let control = button(id, label, order)
         .flex_none()
         .h(px(control_size::SM))
         .px(px(space::SM))
         .rounded(px(radius::CONTROL))
         .text_size(px(text::BODY))
-        .hover(|style| style.bg(rgb(tokens::HOVER)))
-        .child(label)
+        .when(enabled, |button| {
+            button.hover(|style| style.bg(rgb(tokens::HOVER)))
+        })
+        .when(!enabled, |button| button.opacity(0.5))
+        .child(label);
+    control_availability(
+        control,
+        ControlState {
+            disabled: !enabled,
+            ..ControlState::default()
+        },
+    )
 }
 
 #[cfg(test)]

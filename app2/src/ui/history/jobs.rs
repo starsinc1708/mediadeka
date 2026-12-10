@@ -192,7 +192,9 @@ impl MainView {
                         }
                     }
                     Err(error) => {
-                        view.history.error = Some(error.to_string());
+                        if tracks {
+                            view.history.error = Some(error.to_string());
+                        }
                         eprintln!("Не удалось прочитать историю Mediadeka: {error}");
                     }
                 }

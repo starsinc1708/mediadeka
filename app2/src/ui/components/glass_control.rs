@@ -5,7 +5,7 @@ use gpui::{App, Div, Hsla, Stateful, prelude::*, rgb, transparent_black};
 
 use crate::ui::{
     MainView,
-    design_system::controls::{ControlState, ControlVariant},
+    design_system::controls::{ControlState, ControlVariant, control_availability},
     design_system::materials::{self, Interaction},
     fluid_glass::tokens,
 };
@@ -80,16 +80,13 @@ impl Material {
         enabled: bool,
     ) -> Stateful<Div> {
         let material = tone.material(self);
+        let state = ControlState {
+            active: matches!(tone, Tone::Selected),
+            disabled: !enabled,
+            ..ControlState::default()
+        };
         let control = if !matches!(tone, Tone::Outlined) {
-            ControlVariant::TextAction.paint(
-                control,
-                material,
-                ControlState {
-                    active: matches!(tone, Tone::Selected),
-                    disabled: !enabled,
-                    ..ControlState::default()
-                },
-            )
+            ControlVariant::TextAction.paint(control, material, state)
         } else if material.contrast() {
             let Contrast {
                 rest,
@@ -103,29 +100,33 @@ impl Material {
                 .bg(rest)
                 .text_color(ink)
                 .border_color(edge)
-                .hover(move |style| style.bg(hover))
-                .active(move |style| style.bg(pressed))
-                .focus_visible(move |style| style.border_color(focus))
+                .when(enabled, |control| {
+                    control
+                        .hover(move |style| style.bg(hover))
+                        .active(move |style| style.bg(pressed))
+                        .focus_visible(move |style| style.border_color(focus))
+                })
         } else {
             let rest = material.style(Interaction::Rest);
             let hover = material.style(Interaction::Hover);
             let pressed = material.style(Interaction::Pressed);
             let focus = material.focus();
             control
-                .bg(rest.face)
-                .text_color(rest.ink)
+                .bg(rest.flat)
+                .text_color(if enabled {
+                    rest.ink
+                } else {
+                    rgb(tokens::MUTED).into()
+                })
                 .border_color(rest.edge.unwrap_or_else(transparent_black))
-                .hover(move |style| style.bg(hover.face))
-                .active(move |style| style.bg(pressed.face))
-                .focus_visible(move |style| style.border_color(focus))
+                .when(enabled, |control| {
+                    control
+                        .hover(move |style| style.bg(hover.flat))
+                        .active(move |style| style.bg(pressed.flat))
+                        .focus_visible(move |style| style.border_color(focus))
+                })
         };
-        control.when(!enabled, |control| {
-            control
-                .tab_stop(false)
-                .cursor_default()
-                .opacity(0.6)
-                .aria_description(crate::tr!("status.unavailable"))
-        })
+        control_availability(control, state)
     }
 
     pub(in crate::ui) fn group<T: gpui::Styled>(self, surface: T) -> T {

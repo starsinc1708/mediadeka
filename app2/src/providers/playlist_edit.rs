@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 
 use crate::model::{
     Media, ObjectKind,
-    reference::{playlist_id, valid_id, valid_playlist_id},
+    reference::{playlist_id, valid_id, valid_playlist_id, yandex_track_id},
 };
 
 use super::{
@@ -209,16 +209,58 @@ pub(crate) fn present(
     Ok(playlist
         .tracks
         .into_iter()
-        .filter_map(|track| match track.media {
-            Some(Media::Provider {
-                provider: source,
-                id,
-            }) if source == provider => Some(id),
-            _ => None,
+        .flat_map(|track| {
+            let media = match track.media {
+                Some(Media::Provider {
+                    provider: source,
+                    id,
+                }) if provider == source => Some(id),
+                _ => None,
+            };
+            std::iter::once(track.id).chain(media)
         })
+        .filter(|id| valid_id(provider, ObjectKind::Track, id))
+        .map(|id| membership_id(provider, &id))
         .collect())
 }
 
+pub(crate) fn membership_id(provider: ProviderId, id: &str) -> String {
+    if provider == ProviderId::YandexMusic {
+        return yandex_track_id(id).to_owned();
+    }
+    id.to_owned()
+}
+
+pub(crate) fn verify_writable(
+    provider: ProviderId,
+    credentials: &Credentials,
+    profile: &Profile,
+    id: &str,
+    cancelled: &AtomicBool,
+) -> Result<(), ProviderError> {
+    check_cancelled(cancelled)?;
+    let allowed = match provider {
+        ProviderId::Spotify => {
+            let token = spotify::library_access_token(credentials, profile, cancelled)?;
+            spotify_can_write(&agent(), token, profile, id, cancelled)?
+        }
+        ProviderId::YouTubeMusic => {
+            let session = youtube::restore(&mut credentials.clone(), profile, cancelled)?;
+            has_access(provider, &session.credentials, profile, id, cancelled)?
+        }
+        _ => has_access(provider, credentials, profile, id, cancelled)?,
+    };
+    allowed.then_some(()).ok_or_else(write_denied)
+}
+
+fn write_denied() -> ProviderError {
+    ProviderError::new(
+        ErrorKind::Rejected,
+        crate::tr!("provider.playlist.write-forbidden"),
+    )
+}
+
+#[cfg(test)]
 pub(crate) fn append(
     provider: ProviderId,
     credentials: &Credentials,
@@ -226,6 +268,20 @@ pub(crate) fn append(
     id: &str,
     track: &str,
     cancelled: &AtomicBool,
+) -> Result<(), ProviderError> {
+    append_guarded(provider, credentials, profile, id, track, cancelled, || {
+        Ok(())
+    })
+}
+
+pub(crate) fn append_guarded(
+    provider: ProviderId,
+    credentials: &Credentials,
+    profile: &Profile,
+    id: &str,
+    track: &str,
+    cancelled: &AtomicBool,
+    verify_binding: impl Fn() -> Result<(), ProviderError>,
 ) -> Result<(), ProviderError> {
     if !supports_append(provider) {
         return Err(ProviderError::new(
@@ -236,19 +292,15 @@ pub(crate) fn append(
     if !valid_playlist_id(provider, id) || !valid_id(provider, ObjectKind::Track, track) {
         return Err(invalid_response(provider));
     }
+    verify_binding()?;
     let agent = agent();
-    let denied = || {
-        ProviderError::new(
-            ErrorKind::Rejected,
-            crate::tr!("provider.playlist.write-forbidden"),
-        )
-    };
     match (provider, credentials) {
         (ProviderId::Spotify, Credentials::Spotify { .. }) => {
             let token = spotify::library_access_token(credentials, profile, cancelled)?;
             if !spotify_can_write(&agent, token, profile, id, cancelled)? {
-                return Err(denied());
+                return Err(write_denied());
             }
+            verify_binding()?;
             let _: Value = fetch_once(provider, Some(cancelled), || {
                 agent
                     .post(spotify::api_url(&format!("/v1/playlists/{id}/items")))
@@ -257,7 +309,7 @@ pub(crate) fn append(
             })?;
         }
         (ProviderId::YandexMusic, Credentials::YandexMusic { access_token, .. }) => {
-            let kind = yandex_kind(&profile.id, id).ok_or_else(denied)?;
+            let kind = yandex_kind(&profile.id, id).ok_or_else(write_denied)?;
             let path = format!("/users/{}/playlists/{kind}", profile.id);
             let playlist = yandex::get(&agent, &path, access_token, Some(cancelled))?;
             let revision = yandex::numeric_id(&playlist["result"]["revision"])
@@ -287,6 +339,7 @@ pub(crate) fn append(
                 .unwrap_or_default();
             let diff = json!([{"op":"insert","at":index,"tracks":[{"id":track,"albumId":album}]}])
                 .to_string();
+            verify_binding()?;
             let data: Value = fetch_once(provider, Some(cancelled), || {
                 agent
                     .post(yandex::api_endpoint(&format!("{path}/change-relative")))
@@ -301,8 +354,9 @@ pub(crate) fn append(
             let credentials =
                 youtube::restore(&mut credentials.clone(), profile, cancelled)?.credentials;
             if !youtube::playlist::writable(&credentials, id, cancelled)? {
-                return Err(denied());
+                return Err(write_denied());
             }
+            verify_binding()?;
             youtube::playlist::append(&credentials, id, track, cancelled)?;
         }
         (
@@ -314,12 +368,13 @@ pub(crate) fn append(
             },
         ) => {
             if !has_access(provider, credentials, profile, id, cancelled)? {
-                return Err(denied());
+                return Err(write_denied());
             }
             let server = jellyfin::server(server)?;
             let user = jellyfin::profile_user(&server, &profile.id)?;
             let auth = jellyfin::auth(device, Some(access_token))?;
             let url = jellyfin::at(&server, &format!("Playlists/{id}/Items"));
+            verify_binding()?;
             let response = request(
                 provider,
                 Some(cancelled),

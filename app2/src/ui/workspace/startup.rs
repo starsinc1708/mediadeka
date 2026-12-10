@@ -215,6 +215,12 @@ impl MainView {
                         view.workspace.startup.last_route = Some(route.clone());
                         view.workspace.routes.restore(route);
                     }
+                    if let Some(key) = view.workspace.startup.restored_space_selection.as_ref()
+                        && view.space_key_connected(key)
+                    {
+                        let restored = key.to_sources().into_iter().next();
+                        view.set_sidebar_home_source(restored.as_ref(), None, cx);
+                    }
                     view.show_route_with(true, cx);
                 }
                 #[cfg(feature = "capture")]
@@ -228,6 +234,7 @@ impl MainView {
                     cx.on_next_frame(window, move |view, _, cx| {
                         view.workspace.startup.waiting_for_frame = false;
                         view.start_local_folder_watch(store.clone(), cx);
+                        view.start_video_folder_watch(Some(store.clone()), cx);
                         view.connection_worker = Some(ConnectionWorker::start(cx));
                         view.start_soloist_on_startup(cx);
                         view.sync_home_sources(cx);

@@ -1,8 +1,16 @@
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+mod remote;
+mod torrents;
 
 use gpui::{
-    AnyElement, Context, Div, FontWeight, Role, ScrollHandle, Window, div, prelude::*, px,
-    relative, rgb,
+    AnyElement, App, Context, Div, FontWeight, Role, ScrollHandle, Stateful, Window, div,
+    prelude::*, px, relative, rgb,
 };
 use guise::{Icon, IconName};
 
@@ -11,17 +19,19 @@ use crate::{
     storage::{ContinueRow, Store, VideoDetail, VideoHistoryRow, VideoSourceRow, VideoTitleRow},
     tr, trf,
     video::{
-        ScanError, Source, SourceId, SourceKind, TitleId, TitleKind, VideoSection, cache_posters,
-        prune_posters, scan_folder,
+        Source, SourceId, SourceKind, TitleId, TitleKind, VideoSection, folder_watch,
+        has_jellyfin_locator_prefix,
     },
 };
 
 #[cfg(test)]
 use crate::video::VideoRoute;
+#[cfg(all(feature = "capture", windows))]
+use crate::video::{cache_posters, scan_folder};
 
 use super::super::{
     MainView,
-    components::{Activate, artwork, button},
+    components::{Activate, artwork, button, focus_reveal::RevealFocusedItem},
     fluid_glass::tokens::{self, radius, space, text},
     theme::{primary, secondary},
 };
@@ -29,6 +39,7 @@ use super::super::{
 const POSTER_WIDTH: f32 = 150.;
 const COMPACT_VIEWPORT: f32 = 340.;
 const COMPACT_MIN_WIDTH: f32 = 36.;
+const DETAIL_COMPACT_WINDOW_WIDTH: f32 = 900.;
 const CARD_ORDER: isize = 40;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -74,6 +85,9 @@ struct VideoLibraryData {
 
 #[derive(Default)]
 pub(in crate::ui) struct VideoLibrary {
+    remote: remote::Shelf,
+    torrents: torrents::Shelf,
+    data_scope: Option<(String, String)>,
     section: VideoSection,
     title: Option<(TitleId, TitleKind)>,
     movies: Vec<VideoTitleRow>,
@@ -82,11 +96,24 @@ pub(in crate::ui) struct VideoLibrary {
     history: Vec<VideoHistoryRow>,
     sources: Vec<VideoSourceRow>,
     detail: Option<VideoDetail>,
+    local_open: Option<gpui::Task<()>>,
+    sidebar_scroll: ScrollHandle,
     scroll: ScrollHandle,
+    detail_scroll: ScrollHandle,
     loading: bool,
     reload: bool,
     busy: bool,
+    watch: Option<folder_watch::Watch>,
+    scan_cancel: Option<ScanCancellation>,
     error: Option<String>,
+}
+
+struct ScanCancellation(Arc<AtomicBool>);
+
+impl Drop for ScanCancellation {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Release);
+    }
 }
 
 impl VideoLibrary {
@@ -112,6 +139,7 @@ impl VideoLibrary {
     }
 
     fn select_section(&mut self, section: VideoSection, cx: &mut Context<MainView>) {
+        self.local_open = None;
         self.section = section;
         self.title = None;
         self.detail = None;
@@ -120,21 +148,40 @@ impl VideoLibrary {
     }
 
     fn open_title(&mut self, id: TitleId, kind: TitleKind, cx: &mut Context<MainView>) {
+        self.local_open = None;
         self.title = Some((id, kind));
         self.detail = None;
-        self.reset_scroll();
+        self.detail_scroll
+            .set_offset(gpui::point(gpui::px(0.), gpui::px(0.)));
         cx.notify();
     }
 
     fn back(&mut self, cx: &mut Context<MainView>) {
+        self.local_open = None;
         self.title = None;
         self.detail = None;
         cx.notify();
     }
 
+    fn content_scroll(&self) -> &ScrollHandle {
+        if self.title.is_some() {
+            &self.detail_scroll
+        } else {
+            &self.scroll
+        }
+    }
+
     fn reset_scroll(&mut self) {
         self.scroll
             .set_offset(gpui::point(gpui::px(0.), gpui::px(0.)));
+    }
+
+    fn can_report_empty_list(&self) -> bool {
+        !self.loading && !self.busy && self.error.is_none()
+    }
+
+    fn can_report_empty_catalog(&self) -> bool {
+        self.can_report_empty_list() && !self.sources.iter().any(|source| source.unreachable)
     }
 
     fn title_rows(&self, kind: TitleKind) -> &[VideoTitleRow] {
@@ -165,6 +212,17 @@ impl MainView {
     }
 
     pub(in crate::ui) fn load_video_library(&mut self, cx: &mut Context<Self>) {
+        let scope = self.video_scope();
+        if self.video_library.data_scope.as_ref() != Some(&scope) {
+            self.video_library.local_open = None;
+            self.video_library.history.clear();
+            self.video_library.continue_watching.clear();
+            self.video_library.title = None;
+            self.video_library.detail = None;
+            self.video_library.remote = remote::Shelf::default();
+            self.video_library.torrents = torrents::Shelf::default();
+            self.video_library.data_scope = Some(scope.clone());
+        }
         if self.video_library.loading {
             self.video_library.reload = true;
             return;
@@ -230,6 +288,10 @@ impl MainView {
             };
             let _ = view.update(cx, |view, cx| {
                 view.video_library.loading = false;
+                if view.video_scope() != scope {
+                    view.load_video_library(cx);
+                    return;
+                }
                 match result {
                     Ok(data) => {
                         view.video_library.receive(requested.as_ref(), data);
@@ -279,16 +341,12 @@ impl MainView {
     }
 
     fn index_video_folder(&mut self, path: PathBuf, window: &Window, cx: &mut Context<Self>) {
-        let Some(name) = path
+        let locator = path.to_string_lossy().into_owned();
+        let name = path
             .file_name()
             .and_then(|name| name.to_str())
-            .map(str::to_owned)
-        else {
-            self.video_library.error = Some(tr!("video.library.invalid-folder").to_owned());
-            cx.notify();
-            return;
-        };
-        let locator = path.to_string_lossy().into_owned();
+            .unwrap_or(&locator)
+            .to_owned();
         let source = match Source::local_folder(SourceId::stable(&[&locator]), &path, name) {
             Ok(source) => source,
             Err(error) => {
@@ -314,110 +372,141 @@ impl MainView {
         self.run_video_scan(source, window, cx);
     }
 
-    fn run_video_scan(&mut self, source: Source, window: &Window, cx: &mut Context<Self>) {
+    pub(in crate::ui) fn start_video_folder_watch(
+        &mut self,
+        store: Option<Store>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.video_library.watch.is_some() {
+            return;
+        }
+        let (watch, updates) = match folder_watch::start(store) {
+            Ok(started) => started,
+            Err(error) => {
+                self.video_library.error = Some(error.to_string());
+                cx.notify();
+                return;
+            }
+        };
+        self.video_library.watch = Some(watch);
+        cx.spawn(async move |view, cx| {
+            while let Ok(update) = updates.recv().await {
+                if view
+                    .update(cx, |view, cx| match update {
+                        Ok(()) if view.music_page() == super::super::workspace::Page::Video => {
+                            view.load_video_library(cx)
+                        }
+                        Ok(()) => {}
+                        Err(error) => {
+                            view.video_library.error = Some(error);
+                            cx.notify();
+                        }
+                    })
+                    .is_err()
+                {
+                    return;
+                }
+            }
+            let _ = view.update(cx, |view, _| {
+                view.video_library.watch = None;
+            });
+        })
+        .detach();
+    }
+
+    fn run_video_scan(&mut self, source: Source, _: &Window, cx: &mut Context<Self>) {
         if self.video_library.busy {
             return;
         }
+        self.start_video_folder_watch(None, cx);
+        let Some(watch) = &self.video_library.watch else {
+            return;
+        };
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let (reply, result) = async_channel::bounded(1);
+        if !watch.scan(folder_watch::Request {
+            source,
+            cancelled: cancelled.clone(),
+            reply,
+        }) {
+            self.video_library.error = Some(tr!("video.library.source-unavailable").to_owned());
+            cx.notify();
+            return;
+        }
         self.video_library.busy = true;
+        self.video_library.scan_cancel = Some(ScanCancellation(cancelled.clone()));
         self.video_library.error = None;
         cx.notify();
-        cx.spawn_in(window, async move |view, cx| {
-            enum ScanRun {
-                Done,
-                Unavailable,
-            }
-            let scan_source = source.clone();
-            let scan_root = PathBuf::from(&source.location);
-            let scanned = crate::runtime::disk()
-                .spawn(move || scan_folder(&scan_source.id, &scan_root))
-                .await;
-            let result = match scanned {
-                Ok(mut scan) => {
-                    let cache_directory = match Store::profile_directory() {
-                        Ok(directory) => directory.join("video-posters"),
-                        Err(error) => {
-                            let _ = view.update_in(cx, |view, _, cx| {
-                                view.video_library.busy = false;
-                                view.video_library.error = Some(error.to_string());
-                                cx.notify();
-                            });
-                            return;
-                        }
-                    };
-                    let poster_directory = cache_directory.clone();
-                    let cached = crate::runtime::disk()
-                        .spawn(move || cache_posters(&mut scan, &poster_directory).map(|()| scan))
-                        .await;
-                    match cached {
-                        Err(error) => Err(error.to_string()),
-                        Ok(scan) => {
-                            let source = source.clone();
-                            let outcome = crate::runtime::database()
-                                .spawn(move || -> Result<Vec<String>, String> {
-                                    let store =
-                                        Store::open_default().map_err(|error| error.to_string())?;
-                                    let id = store
-                                        .upsert_video_source(&source)
-                                        .map_err(|error| error.to_string())?;
-                                    store
-                                        .apply_video_scan(&id, &scan)
-                                        .map_err(|error| error.to_string())?;
-                                    store.video_poster_keys().map_err(|error| error.to_string())
-                                })
-                                .await;
-                            match outcome {
-                                Ok(keys) => {
-                                    let _ = crate::runtime::disk()
-                                        .spawn(move || {
-                                            let _ = prune_posters(&cache_directory, &keys);
-                                        })
-                                        .await;
-                                    Ok(ScanRun::Done)
-                                }
-                                Err(error) => Err(error),
-                            }
-                        }
-                    }
-                }
-                Err(ScanError::RootUnavailable(_)) => {
-                    let source = source.clone();
-                    crate::runtime::database()
-                        .spawn(move || -> Result<(), String> {
-                            let store = Store::open_default().map_err(|error| error.to_string())?;
-                            store
-                                .mark_video_source_unreachable(&source.id)
-                                .map_err(|error| error.to_string())?;
-                            Ok(())
-                        })
-                        .await
-                        .map(|()| ScanRun::Unavailable)
-                }
-                Err(ScanError::Io(error)) => Err(error.to_string()),
-            };
-            let _ = view.update_in(cx, |view, _, cx| {
+        cx.spawn(async move |view, cx| {
+            let result = result
+                .recv()
+                .await
+                .unwrap_or_else(|_| Err(tr!("video.library.source-unavailable").to_owned()));
+            let _ = view.update(cx, |view, cx| {
                 view.video_library.busy = false;
+                let was_cancelled = cancelled.load(Ordering::Acquire);
+                view.video_library.scan_cancel = None;
                 match result {
-                    Ok(ScanRun::Done) => view.load_video_library(cx),
-                    Ok(ScanRun::Unavailable) => {
-                        view.video_library.error =
-                            Some(tr!("video.library.source-unavailable").to_owned());
-                        view.load_video_library(cx);
-                    }
-                    Err(error) => {
-                        view.video_library.error = Some(error);
-                        cx.notify();
-                    }
+                    Ok(()) => view.load_video_library(cx),
+                    Err(_) if was_cancelled => {}
+                    Err(error) => view.video_library.error = Some(error),
                 }
+                cx.notify();
             });
         })
         .detach();
     }
 
     fn play_video_locator(&mut self, locator: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.video_library.local_open = None;
         if locator.is_empty() {
             return;
         }
-        self.open_selected_video(PathBuf::from(locator), window, cx);
+        if has_jellyfin_locator_prefix(locator) {
+            self.open_saved_jellyfin(locator, window, cx);
+            return;
+        }
+        let Some(title) = self
+            .video_library
+            .detail
+            .as_ref()
+            .map(|detail| detail.id.clone())
+        else {
+            return;
+        };
+        let selection = self.workspace.routes.selection().0;
+        let scope = self.video_scope();
+        let path = PathBuf::from(locator);
+        let locator = locator.to_owned();
+        self.video_library.local_open = Some(cx.spawn_in(window, async move |view, cx| {
+            let probe = path.clone();
+            let available = crate::runtime::disk().spawn(move || probe.is_file()).await;
+            let _ = view.update_in(cx, |view, window, cx| {
+                view.video_library.local_open = None;
+                if view.workspace.routes.selection().0 != selection || view.video_scope() != scope {
+                    return;
+                }
+                let still_listed = view.video_library.detail.as_ref().is_some_and(|detail| {
+                    detail.id == title
+                        && (detail.videos.iter().any(|video| video.locator == locator)
+                            || detail
+                                .seasons
+                                .iter()
+                                .flat_map(|season| &season.episodes)
+                                .any(|episode| {
+                                    episode.locator.as_deref() == Some(locator.as_str())
+                                }))
+                });
+                if !still_listed {
+                    return;
+                }
+                if available {
+                    view.open_selected_video(path, window, cx);
+                } else {
+                    super::open_error(window, cx, tr!("video.library.unavailable"));
+                }
+            });
+        }));
     }
 
     pub(in crate::ui) fn video_library_view(
@@ -426,7 +515,8 @@ impl MainView {
         window: &Window,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let measured = f32::from(self.video_library.scroll.bounds().size.height);
+        let scroll = self.video_library.content_scroll();
+        let measured = f32::from(scroll.bounds().size.height);
         let fallback = f32::from(window.viewport_size().height) * 0.45;
         let sizing = card_sizing(if measured > 0. { measured } else { fallback });
         div()
@@ -438,14 +528,14 @@ impl MainView {
             .flex_col()
             .font_family(tokens::FONT)
             .text_color(primary())
-            .child(self.video_library_header(cx))
+            .child(self.video_library_header(window, cx))
             .child(
                 div()
                     .id("video-library-scroll")
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .track_scroll(&self.video_library.scroll)
+                    .track_scroll(scroll)
                     .px(px(margin))
                     .child(self.video_library_body(sizing, cx)),
             )
@@ -460,6 +550,7 @@ impl MainView {
         cx: &Context<Self>,
     ) -> gpui::Stateful<Div> {
         let high_contrast = self.fluid_high_contrast(cx);
+        let on_video_page = self.music_page() == crate::ui::workspace::Page::Video;
         div()
             .id("video-navigation")
             .role(Role::Group)
@@ -469,92 +560,106 @@ impl MainView {
             .tab_stop(false)
             .flex()
             .flex_col()
-            .gap(px(gap))
-            .children(
-                [
-                    (
-                        VideoSection::Overview,
-                        tr!("video.library.overview"),
-                        IconName::House,
-                    ),
-                    (
-                        VideoSection::Movies,
-                        tr!("video.library.movies"),
-                        IconName::Video,
-                    ),
-                    (
-                        VideoSection::Series,
-                        tr!("video.library.series"),
-                        IconName::Library,
-                    ),
-                    (
-                        VideoSection::Continue,
-                        tr!("video.library.continue"),
-                        IconName::Play,
-                    ),
-                    (
-                        VideoSection::History,
-                        tr!("video.library.history"),
-                        IconName::History,
-                    ),
-                    (
-                        VideoSection::Folders,
-                        tr!("video.library.local-files"),
-                        IconName::Folder,
-                    ),
-                ]
-                .into_iter()
-                .enumerate()
-                .map(|(index, (section, label, glyph))| {
-                    let selected = self.video_library.section == section;
-                    crate::ui::design_system::controls::ControlVariant::TextAction
-                        .paint(
-                            button(("video-section", index), label, index as isize)
-                                .aria_toggled(if selected {
-                                    gpui::accesskit::Toggled::True
-                                } else {
-                                    gpui::accesskit::Toggled::False
-                                })
-                                .h(px(row_height))
-                                .flex_none()
-                                .gap(px(space::SM))
-                                .rounded(px(radius::CONTROL))
-                                .text_size(px(text::NAVIGATION))
-                                .when(compact, |link| {
-                                    link.justify_center().tooltip(guise::tooltip(label))
-                                })
-                                .when(!compact, |link| link.px(px(space::MD)))
-                                .child(Icon::new(glyph).pixel_size(px(18.)))
-                                .when(!compact, |link| link.child(label)),
-                            self.glass_controls(cx),
-                            Default::default(),
-                        )
-                        .when(selected, |link| {
-                            link.relative()
-                                .bg(rgb(if high_contrast {
-                                    tokens::contrast::SELECTED
-                                } else {
-                                    tokens::ACTIVE
-                                }))
-                                .child(crate::ui::components::fluid_selection_marker(high_contrast))
-                        })
-                        .on_activate(cx.listener(move |view, _, window, cx| {
-                            if view.music_page() != crate::ui::workspace::Page::Video {
-                                view.show_video_page(window, cx);
-                            }
-                            if view.video_library.section != section
-                                || view.video_library.title.is_some()
-                            {
-                                view.video_library.select_section(section, cx);
-                            }
-                        }))
-                }),
+            .track_scroll(&self.video_library.sidebar_scroll)
+            .child(
+                div().flex_none().flex().flex_col().gap(px(gap)).children(
+                    [
+                        (
+                            VideoSection::Overview,
+                            tr!("video.library.overview"),
+                            IconName::House,
+                        ),
+                        (
+                            VideoSection::Movies,
+                            tr!("video.library.movies"),
+                            IconName::Video,
+                        ),
+                        (
+                            VideoSection::Series,
+                            tr!("video.library.series"),
+                            IconName::Library,
+                        ),
+                        (
+                            VideoSection::Continue,
+                            tr!("video.library.continue"),
+                            IconName::Play,
+                        ),
+                        (
+                            VideoSection::History,
+                            tr!("video.library.history"),
+                            IconName::History,
+                        ),
+                        (
+                            VideoSection::Folders,
+                            tr!("video.library.local-files"),
+                            IconName::Folder,
+                        ),
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, (section, label, glyph))| {
+                        let selected = self.video_library.section == section;
+                        let link = crate::ui::design_system::controls::ControlVariant::TextAction
+                            .paint(
+                                button(("video-section", index), label, index as isize)
+                                    .when(on_video_page, |link| {
+                                        link.aria_toggled(gpui::accesskit::Toggled::from(selected))
+                                    })
+                                    .when(on_video_page && selected, |link| {
+                                        link.aria_description(tr!("navigation.current-section"))
+                                    })
+                                    .h(px(row_height))
+                                    .flex_none()
+                                    .gap(px(space::SM))
+                                    .rounded(px(radius::CONTROL))
+                                    .text_size(px(text::NAVIGATION))
+                                    .when(compact, |link| {
+                                        link.justify_center().tooltip(guise::tooltip(label))
+                                    })
+                                    .when(!compact, |link| link.px(px(space::MD)))
+                                    .child(Icon::new(glyph).pixel_size(px(18.)))
+                                    .when(!compact, |link| link.child(label)),
+                                self.glass_controls(cx),
+                                Default::default(),
+                            )
+                            .when(selected, |link| {
+                                link.relative()
+                                    .bg(rgb(if high_contrast {
+                                        tokens::contrast::SELECTED
+                                    } else {
+                                        tokens::ACTIVE
+                                    }))
+                                    .child(crate::ui::components::fluid_selection_marker(
+                                        high_contrast,
+                                    ))
+                            })
+                            .on_activate(cx.listener(move |view, _, window, cx| {
+                                if view.music_page() != crate::ui::workspace::Page::Video {
+                                    view.show_video_page(window, cx);
+                                }
+                                if view.video_library.section != section
+                                    || view.video_library.title.is_some()
+                                {
+                                    view.video_library.select_section(section, cx);
+                                }
+                            }));
+                        RevealFocusedItem {
+                            id: ("video-section-focus", index).into(),
+                            item: link.into_any_element(),
+                            scroll: self.video_library.sidebar_scroll.clone(),
+                            top_clearance: gpui::Pixels::ZERO,
+                            #[cfg(all(test, windows, feature = "capture"))]
+                            capture: None,
+                        }
+                    }),
+                ),
             )
     }
 
-    fn video_library_header(&self, cx: &Context<Self>) -> Div {
+    fn video_library_header(&self, window: &Window, cx: &Context<Self>) -> Div {
         let library = &self.video_library;
         let detail = library.title.is_some();
+        let compact = detail && window.viewport_size().width <= px(DETAIL_COMPACT_WINDOW_WIDTH);
         let unreachable = library.sources.iter().any(|source| source.unreachable);
         let title = library.detail.as_ref().map_or_else(
             || tr!("video.library.title").to_owned(),
@@ -571,39 +676,54 @@ impl MainView {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(space::MD))
+                    .gap(px(if compact { space::SM } else { space::MD }))
                     .when(detail, |header| {
                         header.child(
-                            button("video-back", tr!("video.library.back"), 20)
-                                .h(px(tokens::size::SM))
-                                .px(px(space::SM))
-                                .rounded(px(radius::CONTROL))
-                                .text_size(px(text::BODY))
-                                .child(tr!("video.library.back"))
-                                .on_activate(cx.listener(|view, _, _, cx| {
+                            video_header_action(
+                                "video-back",
+                                tr!("video.library.back"),
+                                20,
+                                IconName::ChevronLeft,
+                                compact,
+                            )
+                            .on_activate(cx.listener(
+                                |view, _, _, cx| {
                                     view.video_library.back(cx);
-                                })),
+                                },
+                            )),
                         )
                     })
                     .child(
                         div()
+                            .id("video-library-title")
                             .flex_1()
                             .min_w_0()
-                            .text_size(px(text::PAGE_TITLE))
+                            .text_size(px(if compact {
+                                text::PAGE_TITLE_COMPACT
+                            } else {
+                                text::PAGE_TITLE
+                            }))
                             .font_weight(FontWeight::SEMIBOLD)
                             .truncate()
+                            .when(detail, |heading| {
+                                heading
+                                    .role(Role::Heading)
+                                    .aria_label(title.clone())
+                                    .tooltip(guise::tooltip(title.clone()))
+                            })
                             .child(title),
                     )
                     .child(
-                        button("video-add-folder", tr!("video.library.add-folder"), 21)
-                            .h(px(tokens::size::SM))
-                            .px(px(space::SM))
-                            .rounded(px(radius::CONTROL))
-                            .text_size(px(text::BODY))
-                            .child(tr!("video.library.add-folder"))
-                            .on_activate(cx.listener(|view, _, window, cx| {
-                                view.add_video_folder(window, cx);
-                            })),
+                        video_header_action(
+                            "video-add-folder",
+                            tr!("video.library.add-folder"),
+                            21,
+                            IconName::FolderPlus,
+                            compact,
+                        )
+                        .on_activate(cx.listener(|view, _, window, cx| {
+                            view.add_video_folder(window, cx);
+                        })),
                     ),
             )
             .when(library.busy || library.loading, |header| {
@@ -618,6 +738,18 @@ impl MainView {
                         } else {
                             tr!("video.library.loading")
                         }),
+                )
+            })
+            .when(library.busy, |header| {
+                header.child(
+                    button("video-cancel-scan", tr!("action.cancel"), 22)
+                        .text_size(px(text::CAPTION))
+                        .child(tr!("action.cancel"))
+                        .on_activate(cx.listener(|view, _, _, _| {
+                            if let Some(cancelled) = &view.video_library.scan_cancel {
+                                cancelled.0.store(true, Ordering::Release);
+                            }
+                        })),
                 )
             })
             .when(!library.busy && !library.loading && unreachable, |header| {
@@ -669,6 +801,12 @@ impl MainView {
                         space::SECTION
                     }))
                     .pb(px(space::BLOCK));
+                if let Some(torrents) = self.torrents_shelf(cx) {
+                    body = body.child(torrents);
+                }
+                if let Some(remote) = self.jellyfin_shelf(cx) {
+                    body = body.child(remote);
+                }
                 if !library.continue_watching.is_empty() {
                     body = body.child(self.video_continue_block(cx));
                 }
@@ -691,9 +829,13 @@ impl MainView {
                 if library.movies.is_empty()
                     && library.series.is_empty()
                     && library.continue_watching.is_empty()
-                    && !library.loading
+                    && library.can_report_empty_catalog()
                 {
-                    body = body.child(empty_state());
+                    let has_folder = library
+                        .sources
+                        .iter()
+                        .any(|source| source.kind == SourceKind::LocalFolder);
+                    body = body.child(local_empty_state(!has_folder));
                 }
                 body.into_any_element()
             }
@@ -733,12 +875,17 @@ impl MainView {
                     .child(label),
             );
         if rows.is_empty() {
-            return section.child(
-                div()
-                    .text_size(px(text::BODY))
-                    .text_color(secondary())
-                    .child(tr!("video.library.empty")),
-            );
+            return section.when(self.video_library.can_report_empty_catalog(), |section| {
+                section.child(
+                    div()
+                        .text_size(px(text::BODY))
+                        .text_color(secondary())
+                        .child(match kind {
+                            TitleKind::Movie => tr!("video.library.empty-movies"),
+                            TitleKind::Series => tr!("video.library.empty-series"),
+                        }),
+                )
+            });
         }
         section.child(
             div().flex().flex_wrap().gap(px(space::LG)).children(
@@ -817,9 +964,18 @@ impl MainView {
                     .child(year),
             );
         }
-        card.on_activate(cx.listener(move |view, _, _, cx| {
-            view.open_video_title(id.clone(), kind, cx);
-        }))
+        RevealFocusedItem {
+            id: format!("{element}-focus-{}", id.as_str()).into(),
+            item: card
+                .on_activate(cx.listener(move |view, _, _, cx| {
+                    view.open_video_title(id.clone(), kind, cx);
+                }))
+                .into_any_element(),
+            scroll: self.video_library.scroll.clone(),
+            top_clearance: gpui::Pixels::ZERO,
+            #[cfg(all(test, windows, feature = "capture"))]
+            capture: None,
+        }
         .into_any_element()
     }
 
@@ -837,12 +993,14 @@ impl MainView {
                     .child(tr!("video.library.history")),
             );
         if entries.is_empty() {
-            return block.child(
-                div()
-                    .text_size(px(text::BODY))
-                    .text_color(secondary())
-                    .child(tr!("video.library.empty-history")),
-            );
+            return block.when(self.video_library.can_report_empty_list(), |block| {
+                block.child(
+                    div()
+                        .text_size(px(text::BODY))
+                        .text_color(secondary())
+                        .child(tr!("video.library.empty-history")),
+                )
+            });
         }
         block.child(
             div().flex().flex_col().gap(px(space::SM)).children(
@@ -884,7 +1042,7 @@ impl MainView {
         };
         button(
             ("video-history", index),
-            entry.title_name.clone(),
+            playback_row_label(&entry.title_name, &detail, &trailing),
             65 + index as isize,
         )
         .w_full()
@@ -916,13 +1074,15 @@ impl MainView {
                         .truncate()
                         .child(entry.title_name.clone()),
                 )
-                .child(
-                    div()
-                        .text_size(px(text::CAPTION))
-                        .text_color(secondary())
-                        .truncate()
-                        .child(detail),
-                ),
+                .when(!detail.trim().is_empty(), |column| {
+                    column.child(
+                        div()
+                            .text_size(px(text::CAPTION))
+                            .text_color(secondary())
+                            .truncate()
+                            .child(detail),
+                    )
+                }),
         )
         .child(
             div()
@@ -950,12 +1110,14 @@ impl MainView {
                     .child(tr!("video.library.continue")),
             );
         if entries.is_empty() {
-            return block.child(
-                div()
-                    .text_size(px(text::BODY))
-                    .text_color(secondary())
-                    .child(tr!("video.library.empty-continue")),
-            );
+            return block.when(self.video_library.can_report_empty_catalog(), |block| {
+                block.child(
+                    div()
+                        .text_size(px(text::BODY))
+                        .text_color(secondary())
+                        .child(tr!("video.library.empty-continue")),
+                )
+            });
         }
         block.child(
             div().flex().flex_col().gap(px(space::SM)).children(
@@ -995,181 +1157,287 @@ impl MainView {
         } else {
             remaining_label(entry.position_ms, entry.duration_ms)
         };
-        button(
-            ("video-continue", index),
-            entry.title_name.clone(),
-            60 + index as isize,
-        )
-        .w_full()
-        .flex()
-        .items_center()
-        .gap(px(space::MD))
-        .p(px(space::SM))
-        .rounded(px(radius::CONTROL))
-        .bg(rgb(tokens::SURFACE))
-        .hover(|row| row.bg(rgb(tokens::HOVER)))
-        .child(
-            div()
-                .w(px(54.))
-                .aspect_ratio(2. / 3.)
-                .rounded(px(radius::THUMB))
-                .bg(rgb(tokens::ELEVATED)),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap(px(space::XS))
-                .child(
-                    div()
-                        .text_size(px(text::BODY))
-                        .font_weight(FontWeight::MEDIUM)
-                        .truncate()
-                        .child(entry.title_name.clone()),
-                )
-                .child(
-                    div()
-                        .text_size(px(text::CAPTION))
-                        .text_color(secondary())
-                        .truncate()
-                        .child(detail),
-                )
-                .when(entry.duration_ms > 0, |column| {
-                    column.child(
+        let label = if entry.duration_ms == 0 {
+            let progress = trf!("video.library.stopped-at", position = trailing.as_str());
+            playback_row_label(&entry.title_name, &detail, &progress)
+        } else {
+            playback_row_label(&entry.title_name, &detail, &trailing)
+        };
+        button(("video-continue", index), label, 60 + index as isize)
+            .w_full()
+            .flex()
+            .items_center()
+            .gap(px(space::MD))
+            .p(px(space::SM))
+            .rounded(px(radius::CONTROL))
+            .bg(rgb(tokens::SURFACE))
+            .hover(|row| row.bg(rgb(tokens::HOVER)))
+            .child(
+                div()
+                    .w(px(54.))
+                    .aspect_ratio(2. / 3.)
+                    .rounded(px(radius::THUMB))
+                    .bg(rgb(tokens::ELEVATED)),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(space::XS))
+                    .child(
                         div()
-                            .h(px(3.))
-                            .w_full()
-                            .rounded_full()
-                            .bg(rgb(tokens::RULE))
-                            .child(
-                                div()
-                                    .h_full()
-                                    .w(relative(ratio))
-                                    .rounded_full()
-                                    .bg(rgb(tokens::ACCENT)),
-                            ),
+                            .text_size(px(text::BODY))
+                            .font_weight(FontWeight::MEDIUM)
+                            .truncate()
+                            .child(entry.title_name.clone()),
                     )
-                }),
-        )
-        .child(
-            div()
-                .text_size(px(text::CAPTION))
-                .text_color(secondary())
-                .child(trailing),
-        )
-        .on_activate(cx.listener(move |view, _, _, cx| {
-            view.open_video_title(title.clone(), kind, cx);
-        }))
-        .into_any_element()
+                    .when(!detail.trim().is_empty(), |column| {
+                        column.child(
+                            div()
+                                .text_size(px(text::CAPTION))
+                                .text_color(secondary())
+                                .truncate()
+                                .child(detail),
+                        )
+                    })
+                    .when(entry.duration_ms > 0, |column| {
+                        column.child(
+                            div()
+                                .h(px(3.))
+                                .w_full()
+                                .rounded_full()
+                                .bg(rgb(tokens::RULE))
+                                .child(
+                                    div()
+                                        .h_full()
+                                        .w(relative(ratio))
+                                        .rounded_full()
+                                        .bg(rgb(tokens::ACCENT)),
+                                ),
+                        )
+                    }),
+            )
+            .child(
+                div()
+                    .text_size(px(text::CAPTION))
+                    .text_color(secondary())
+                    .child(trailing),
+            )
+            .on_activate(cx.listener(move |view, _, _, cx| {
+                view.open_video_title(title.clone(), kind, cx);
+            }))
+            .into_any_element()
     }
 
     fn video_detail_body(&self, detail: &VideoDetail, cx: &Context<Self>) -> Div {
-        let meta = detail.year.map(|year| year.to_string()).unwrap_or_default();
+        use crate::ui::components::content_state::empty_state;
+        let (provider, profile) = self.video_scope();
+        let material = self.glass_controls(cx);
+        let detail_row = |key: &str,
+                          index,
+                          label,
+                          accessible_label,
+                          target: Option<DetailTarget<'_>>,
+                          source_path: Option<&Path>,
+                          progress| {
+            let tab_order = 80 + index as isize;
+            let item = detail_video_row(
+                ("video-play", index),
+                tab_order,
+                DetailRow {
+                    label,
+                    accessible_label,
+                    target,
+                    source_path,
+                    progress,
+                },
+                material,
+                detail.kind,
+                cx,
+            );
+            if target.is_none() {
+                return item.into_any_element();
+            }
+            FocusableDetailPlayback {
+                key: key.to_owned(),
+                item,
+                tab_order,
+                scroll: self.video_library.detail_scroll.clone(),
+            }
+            .into_any_element()
+        };
+        let kind = if detail.kind == TitleKind::Movie {
+            tr!("video.library.movie-kind")
+        } else {
+            tr!("video.library.series-kind")
+        };
+        let empty = |id: &'static str, label: &'static str| {
+            empty_state(id, label, None, IconName::Video, cx)
+        };
         let mut body = div()
             .flex()
             .flex_col()
+            .min_w_0()
             .gap(px(space::MD))
             .pt(px(space::LG))
             .pb(px(space::BLOCK))
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .items_center()
-                    .gap(px(space::MD))
-                    .child(
-                        div()
-                            .text_size(px(text::BODY))
-                            .text_color(secondary())
-                            .child(meta),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(text::CAPTION))
-                            .text_color(secondary())
-                            .child(if detail.kind == TitleKind::Movie {
-                                tr!("video.library.movie-kind")
-                            } else {
-                                tr!("video.library.series-kind")
-                            }),
-                    ),
+                    .gap(px(space::SM))
+                    .text_size(px(text::CAPTION))
+                    .text_color(secondary())
+                    .child(kind)
+                    .children(detail.year.map(|year| div().child(year.to_string()))),
             );
-        if let Some(overview) = detail.overview.as_deref() {
+        if let Some(overview) = detail
+            .overview
+            .as_deref()
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+        {
             body = body.child(
                 div()
                     .max_w(px(720.))
+                    .min_w_0()
                     .text_size(px(text::BODY))
                     .text_color(secondary())
                     .child(overview.to_owned()),
             );
         }
         if detail.kind == TitleKind::Movie {
-            if detail.videos.is_empty() {
-                return body.child(
-                    div()
-                        .text_size(px(text::BODY))
-                        .text_color(secondary())
-                        .child(tr!("video.library.unavailable")),
-                );
-            }
-            return body.child(div().flex().flex_col().gap(px(space::SM)).children(
-                detail.videos.iter().enumerate().map(|(index, video)| {
-                    let locator = video.locator.clone();
-                    let label = PathBuf::from(&locator)
-                        .file_name()
-                        .and_then(|name| name.to_str())
-                        .map_or_else(|| tr!("video.library.play").to_owned(), str::to_owned);
-                    video_row(
-                        index,
-                        label,
-                        &progress_label(video.position_ms, video.duration_ms),
-                        cx.listener(move |view, _, window, cx| {
-                            view.play_video_locator(&locator, window, cx);
-                        }),
-                    )
-                }),
-            ));
+            return if detail.videos.is_empty() {
+                body.child(empty(
+                    "video-detail-empty-sources",
+                    tr!("video.library.detail-no-source"),
+                ))
+            } else {
+                let mut local_names = std::collections::HashMap::new();
+                let variants: Vec<_> = detail
+                    .videos
+                    .iter()
+                    .map(|video| {
+                        let target = detail_target(Some(&video.locator), &provider, &profile);
+                        let path = target
+                            .filter(|target| target.local)
+                            .map(|target| Path::new(target.locator));
+                        let name = path.and_then(|path| path.file_name()?.to_str());
+                        if let Some(name) = name {
+                            *local_names.entry(name).or_insert(0) += 1;
+                        }
+                        (video, target, path, name)
+                    })
+                    .collect();
+                body.child(
+                    div().flex().flex_col().gap(px(space::SM)).children(
+                        variants.into_iter().enumerate().map(
+                            |(index, (video, target, path, name))| {
+                                let source_path = name
+                                    .filter(|name| {
+                                        local_names.get(name).is_some_and(|count| *count > 1)
+                                    })
+                                    .and_then(|_| path?.parent());
+                                detail_row(
+                                    video.video.as_str(),
+                                    index,
+                                    name.unwrap_or(&detail.name).to_owned(),
+                                    None,
+                                    target,
+                                    source_path,
+                                    progress_label(video.position_ms, video.duration_ms),
+                                )
+                            },
+                        ),
+                    ),
+                )
+            };
         }
-        for (season_index, season) in detail.seasons.iter().enumerate() {
+        let mut index = 0;
+        for season in detail
+            .seasons
+            .iter()
+            .filter(|season| !season.episodes.is_empty())
+        {
+            let name = season
+                .name
+                .as_deref()
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .map(str::to_owned)
+                .unwrap_or_else(|| trf!("video.library.season", number = season.number));
             let mut season_block = div()
+                .id(("video-detail-season", season.number as usize))
+                .role(Role::Group)
+                .aria_label(name.clone())
                 .flex()
                 .flex_col()
                 .gap(px(space::XS))
-                .pt(px(space::MD))
+                .pt(px(space::SM))
                 .child(
                     div()
+                        .id(("video-detail-season-heading", season.number as usize))
+                        .role(Role::Heading)
+                        .aria_label(name.clone())
+                        .min_w_0()
+                        .line_clamp(2)
+                        .text_ellipsis()
+                        .tooltip(guise::tooltip(name.clone()))
                         .text_size(px(text::SECTION_TITLE))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(season.name.clone().unwrap_or_else(|| {
-                            trf!("video.library.season", number = season.number)
-                        })),
+                        .child(name),
                 );
-            for (episode_index, episode) in season.episodes.iter().enumerate() {
-                let index = season_index * 1_000 + episode_index;
-                let locator = episode.locator.clone().unwrap_or_default();
-                let label = progress_label(episode.position_ms, episode.duration_ms);
-                let name = trf!(
-                    "video.library.episode-name",
-                    number = episode.number,
-                    name = episode.name
+            for episode in &season.episodes {
+                let target = detail_target(episode.locator.as_deref(), &provider, &profile);
+                let progress = if episode.completed {
+                    tr!("video.library.watched").to_owned()
+                } else {
+                    progress_label(episode.position_ms, episode.duration_ms)
+                };
+                let number = trf!(
+                    "video.library.episode-label",
+                    season = season.number,
+                    number = episode.number
                 );
-                season_block = season_block.child(video_row(
+                let name = episode.name.trim();
+                let (label, accessible_label) = if name.is_empty() {
+                    (number, None)
+                } else {
+                    (
+                        trf!("video.library.episode-name", number = episode.number, name),
+                        Some(format!("{number} · {name}")),
+                    )
+                };
+                season_block = season_block.child(detail_row(
+                    episode.id.as_str(),
                     index,
-                    name,
-                    &label,
-                    cx.listener(move |view, _, window, cx| {
-                        view.play_video_locator(&locator, window, cx);
-                    }),
+                    label,
+                    accessible_label,
+                    target,
+                    None,
+                    progress,
                 ));
+                index += 1;
             }
             body = body.child(season_block);
+        }
+        if index == 0 {
+            body = body.child(empty(
+                "video-detail-empty-episodes",
+                tr!("video.library.detail-no-episodes"),
+            ));
         }
         body
     }
 
     fn video_folders(&self, cx: &Context<Self>) -> Div {
+        use crate::ui::design_system::controls::{ControlState, control_availability};
+
         let sources = &self.video_library.sources;
+        let scanning = self.video_library.busy;
         let block = div()
             .flex()
             .flex_col()
@@ -1182,18 +1450,50 @@ impl MainView {
                     .child(tr!("video.library.local-files")),
             );
         if sources.is_empty() {
-            return block.child(
-                div()
-                    .text_size(px(text::BODY))
-                    .text_color(secondary())
-                    .child(tr!("video.library.empty-folders")),
-            );
+            return block.when(self.video_library.can_report_empty_list(), |block| {
+                block.child(
+                    div()
+                        .text_size(px(text::BODY))
+                        .text_color(secondary())
+                        .child(tr!("video.library.empty-folders")),
+                )
+            });
         }
         block.child(div().flex().flex_col().gap(px(space::SM)).children(
             sources.iter().enumerate().map(|(index, source)| {
                 let source = source.clone();
+                let description = if scanning {
+                    format!("{} · {}", source.location, tr!("video.library.indexing"))
+                } else {
+                    source.location.clone()
+                };
+                let reindex = button(
+                    format!("video-reindex-{}", source.id.as_str()),
+                    format!("{} · {}", tr!("video.library.reindex"), source.name),
+                    70 + index as isize,
+                )
+                .h(px(tokens::size::XS))
+                .px(px(space::SM))
+                .rounded(px(radius::CONTROL))
+                .text_size(px(text::CAPTION))
+                .child(tr!("video.library.reindex"));
+                let reindex = control_availability(
+                    reindex,
+                    ControlState {
+                        disabled: scanning,
+                        ..ControlState::default()
+                    },
+                )
+                .aria_description(description)
+                .when(scanning, |button| button.opacity(0.5))
+                .when(!scanning, |button| {
+                    let source = source.clone();
+                    button.on_activate(cx.listener(move |view, _, window, cx| {
+                        view.reindex_video_source(source.clone(), window, cx);
+                    }))
+                });
                 div()
-                    .id(("video-folder", index))
+                    .id(format!("video-folder-{}", source.id.as_str()))
                     .w_full()
                     .flex()
                     .items_center()
@@ -1231,23 +1531,7 @@ impl MainView {
                                 )
                             }),
                     )
-                    .child(
-                        button(
-                            ("video-reindex", index),
-                            tr!("video.library.reindex"),
-                            70 + index as isize,
-                        )
-                        .h(px(tokens::size::XS))
-                        .px(px(space::SM))
-                        .rounded(px(radius::CONTROL))
-                        .text_size(px(text::CAPTION))
-                        .child(tr!("video.library.reindex"))
-                        .on_activate(cx.listener(
-                            move |view, _, window, cx| {
-                                view.reindex_video_source(source.clone(), window, cx);
-                            },
-                        )),
-                    )
+                    .child(reindex)
             }),
         ))
     }
@@ -1296,7 +1580,7 @@ impl MainView {
     }
 
     pub fn video_library_viewport_for_capture(&self) -> (f32, f32, f32, f32) {
-        let bounds = self.video_library.scroll.bounds();
+        let bounds = self.video_library.content_scroll().bounds();
         (
             bounds.origin.x.into(),
             bounds.origin.y.into(),
@@ -1389,8 +1673,10 @@ impl MainView {
     }
 }
 
-fn empty_state() -> Div {
+fn local_empty_state(offer_add_folder: bool) -> Stateful<Div> {
     div()
+        .id("video-local-empty")
+        .role(Role::Status)
         .flex()
         .flex_col()
         .gap(px(space::XS))
@@ -1399,59 +1685,230 @@ fn empty_state() -> Div {
             div()
                 .text_size(px(text::SECTION_TITLE))
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(tr!("video.library.empty")),
+                .child(tr!("video.library.empty-local")),
         )
-        .child(
-            div()
-                .text_size(px(text::BODY))
-                .text_color(secondary())
-                .child(tr!("video.library.empty-help")),
-        )
+        .when(offer_add_folder, |state| {
+            state.child(
+                div()
+                    .text_size(px(text::BODY))
+                    .text_color(secondary())
+                    .child(tr!("video.library.empty-help")),
+            )
+        })
 }
 
-fn video_row(
-    index: usize,
+#[derive(Clone, Copy)]
+struct DetailTarget<'a> {
+    locator: &'a str,
+    source: &'static str,
+    local: bool,
+}
+
+fn video_header_action(
+    id: &'static str,
+    label: &'static str,
+    order: isize,
+    icon: IconName,
+    compact: bool,
+) -> Stateful<Div> {
+    button(id, label, order)
+        .flex_none()
+        .h(px(tokens::size::SM))
+        .rounded(px(radius::CONTROL))
+        .text_size(px(text::BODY))
+        .when(compact, |action| {
+            action
+                .w(px(tokens::size::SM))
+                .justify_center()
+                .tooltip(guise::tooltip(label))
+                .child(Icon::new(icon).pixel_size(px(16.)))
+        })
+        .when(!compact, |action| action.px(px(space::SM)).child(label))
+}
+
+fn detail_target<'a>(
+    locator: Option<&'a str>,
+    provider: &str,
+    profile: &str,
+) -> Option<DetailTarget<'a>> {
+    use crate::{providers::ProviderId, video::jellyfin_locator_item};
+    let locator = locator.filter(|locator| !locator.trim().is_empty())?;
+    if has_jellyfin_locator_prefix(locator) {
+        return (provider == ProviderId::Jellyfin.as_str()
+            && !profile.is_empty()
+            && jellyfin_locator_item(profile, locator).is_some())
+        .then_some(DetailTarget {
+            locator,
+            source: ProviderId::Jellyfin.display_name(),
+            local: false,
+        });
+    }
+    Path::new(locator).is_absolute().then_some(DetailTarget {
+        locator,
+        source: tr!("library.on-computer"),
+        local: true,
+    })
+}
+
+#[derive(gpui::IntoElement)]
+struct FocusableDetailPlayback {
+    key: String,
+    item: Stateful<Div>,
+    tab_order: isize,
+    scroll: ScrollHandle,
+}
+
+impl gpui::RenderOnce for FocusableDetailPlayback {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let state = window.use_keyed_state(
+            gpui::ElementId::from(format!("video-detail-button-focus-{}", self.key)),
+            cx,
+            |_, cx| cx.focus_handle(),
+        );
+        let focus = state
+            .read(cx)
+            .clone()
+            .tab_index(self.tab_order)
+            .tab_stop(true);
+        RevealFocusedItem {
+            id: format!("video-detail-focus-{}", self.key).into(),
+            item: self.item.track_focus(&focus).into_any_element(),
+            scroll: self.scroll,
+            top_clearance: gpui::Pixels::ZERO,
+            #[cfg(all(test, windows, feature = "capture"))]
+            capture: None,
+        }
+    }
+}
+
+struct DetailRow<'a> {
     label: String,
-    detail: &str,
-    activate: impl Fn(&(), &mut Window, &mut gpui::App) + 'static,
-) -> AnyElement {
-    button(("video-play", index), label.clone(), 80 + index as isize)
-        .w_full()
+    accessible_label: Option<String>,
+    target: Option<DetailTarget<'a>>,
+    source_path: Option<&'a Path>,
+    progress: String,
+}
+
+fn detail_video_row(
+    id: (&'static str, usize),
+    tab_order: isize,
+    detail: DetailRow<'_>,
+    material: crate::ui::components::glass_control::Material,
+    kind: TitleKind,
+    cx: &Context<MainView>,
+) -> Stateful<Div> {
+    use crate::ui::design_system::controls::{ControlState, ControlVariant};
+    let DetailRow {
+        label,
+        accessible_label,
+        target,
+        source_path,
+        progress,
+    } = detail;
+    let source = target.map_or(tr!("video.library.detail-no-source"), |target| {
+        target.source
+    });
+    let mut status = source.to_owned();
+    if !progress.is_empty() {
+        status.push_str(" · ");
+        status.push_str(&progress);
+    }
+    let folder = source_path.map(|path| path.display().to_string());
+    let description = folder
+        .as_ref()
+        .map_or_else(|| status.clone(), |path| format!("{status} · {path}"));
+    let accessible_label = accessible_label.unwrap_or_else(|| label.clone());
+    let row =
+        if let Some(target) = target {
+            let locator = target.locator.to_owned();
+            ControlVariant::SecondaryButton
+                .paint(
+                    button(id, accessible_label, tab_order),
+                    material,
+                    ControlState::default(),
+                )
+                .aria_description(description)
+                .on_activate(cx.listener(move |view, _, window, cx| {
+                    view.play_video_locator(&locator, window, cx)
+                }))
+        } else {
+            div()
+                .id(id)
+                .role(Role::ListItem)
+                .aria_label(accessible_label)
+                .aria_description(description)
+        };
+    row.w_full()
+        .min_w_0()
         .flex()
         .items_center()
-        .gap(px(space::MD))
+        .gap(px(space::SM))
         .p(px(space::SM))
-        .rounded(px(radius::CONTROL))
-        .bg(rgb(tokens::SURFACE))
-        .hover(|row| row.bg(rgb(tokens::HOVER)))
         .child(
             div()
                 .flex_1()
                 .min_w_0()
-                .text_size(px(text::BODY))
-                .truncate()
-                .child(label),
+                .flex()
+                .flex_col()
+                .gap(px(space::XS))
+                .child(
+                    div()
+                        .id("video-detail-row-title")
+                        .when(kind == TitleKind::Series, |title| {
+                            title.line_clamp(2).text_ellipsis()
+                        })
+                        .when(kind == TitleKind::Movie, |title| title.truncate())
+                        .tooltip(guise::tooltip(label.clone()))
+                        .text_size(px(text::BODY))
+                        .child(label),
+                )
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(px(text::CAPTION))
+                        .text_color(secondary())
+                        .child(status),
+                )
+                .when_some(folder, |column, path| {
+                    column.child(
+                        div()
+                            .id("video-detail-row-path")
+                            .truncate()
+                            .text_size(px(text::CAPTION))
+                            .text_color(secondary())
+                            .tooltip(guise::tooltip(path.clone()))
+                            .child(path),
+                    )
+                }),
         )
-        .child(
-            div()
-                .text_size(px(text::CAPTION))
-                .text_color(secondary())
-                .child(detail.to_owned()),
-        )
-        .child(
-            div()
-                .flex_none()
-                .text_size(px(text::CAPTION))
-                .text_color(rgb(tokens::ACCENT))
-                .child(tr!("video.library.play")),
-        )
-        .on_activate(activate)
-        .into_any_element()
+        .when(target.is_some(), |row| {
+            row.child(
+                div()
+                    .flex_none()
+                    .child(Icon::new(IconName::Play).pixel_size(px(16.))),
+            )
+        })
+}
+
+fn playback_row_label(title: &str, episode: &str, progress: &str) -> String {
+    let episode = episode.trim();
+    if episode.is_empty() {
+        format!("{title} · {progress}")
+    } else {
+        format!("{title} · {episode} · {progress}")
+    }
 }
 
 fn progress_label(position_ms: u64, duration_ms: u64) -> String {
     if duration_ms == 0 {
-        return String::new();
+        return if position_ms == 0 {
+            String::new()
+        } else {
+            trf!(
+                "video.library.stopped-at",
+                position = position_label(position_ms)
+            )
+        };
     }
     let position = position_ms / 1000;
     let duration = duration_ms / 1000;

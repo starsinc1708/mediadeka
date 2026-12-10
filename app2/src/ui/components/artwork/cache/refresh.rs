@@ -1,5 +1,5 @@
 use std::{
-    sync::{Arc, PoisonError, atomic::Ordering},
+    sync::{Arc, Mutex, PoisonError, atomic::Ordering},
     time::{Duration, Instant},
 };
 
@@ -57,11 +57,19 @@ pub(super) fn request_for_capture(
 }
 
 pub(super) fn start(request: &ArtworkRequest, image: &ArtworkImage, cx: &mut App) {
+    start_source(&request.source, image.watch.as_ref(), cx);
+}
+
+pub(super) fn start_source(
+    source: &ArtworkSource,
+    watch: Option<&Arc<Mutex<Watch>>>,
+    cx: &mut App,
+) {
     let cache = cx.default_global::<ArtworkCache>();
     if cache.refreshing.is_some() {
         return;
     }
-    let Some(watch) = image.watch.as_ref() else {
+    let Some(watch) = watch else {
         return;
     };
     let Some(check) = watch
@@ -77,7 +85,7 @@ pub(super) fn start(request: &ArtworkRequest, image: &ArtworkImage, cx: &mut App
     let cancelled = Arc::clone(&cache.cancelled);
     let palette_store = Arc::clone(&cache.palette_store);
     let profile_directory = cache.profile_directory.clone();
-    let artwork_source = request.source.clone();
+    let artwork_source = source.clone();
     let worker_source = artwork_source.clone();
     let task = cx.spawn(async move |cx| {
         let stop = Arc::clone(&cancelled);
@@ -149,10 +157,7 @@ fn install(
         }
     }
     if install_original {
-        cache.originals.push_back((
-            source.clone(),
-            Arc::new(OriginalSlotState::installed(image)),
-        ));
+        cache.retain_original(source, Arc::new(OriginalSlotState::installed(image)));
         cache.trim_originals();
     }
     let mut released = 0;
@@ -170,6 +175,7 @@ fn install(
             } else {
                 released += variant.bytes;
                 variant.bytes = 0;
+                variant.failed_at = None;
                 Some((variant.request.clone(), variant.ready.take()))
             }
         })

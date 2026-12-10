@@ -11,6 +11,7 @@ use crate::model::{ArtistCredit, ObjectKind, ObjectRef};
 use super::{Credentials, ErrorKind, ProviderError, ProviderId, transport::*};
 
 mod account;
+pub(super) mod artwork;
 pub(super) mod catalog;
 mod collection;
 mod feed;

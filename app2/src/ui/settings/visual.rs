@@ -135,12 +135,15 @@ impl MainView {
                 selection.label().into()
             };
             let order = 800 + index as isize;
-            pattern_row = pattern_row.child(choice(id, label, selected, order).on_activate(
-                cx.listener(move |view, _, window, cx| {
-                    let mut visual = view.appearance.visual;
-                    visual.pattern = selection;
-                    view.update_visual(visual, window, cx);
-                }),
+            pattern_row = pattern_row.child(choice(id, label, selected, order).when(
+                interactive,
+                |control| {
+                    control.on_activate(cx.listener(move |view, _, window, cx| {
+                        let mut visual = view.appearance.visual;
+                        visual.pattern = selection;
+                        view.update_visual(visual, window, cx);
+                    }))
+                },
             ));
         }
 
@@ -187,6 +190,7 @@ impl MainView {
                 ),
             );
 
+        let refraction_enabled = visual.effects.enabled(VisualFlags::REFRACTION);
         let mut effects_row = div()
             .id("appearance-effects-group")
             .accessibility_id("appearance-effects-group")
@@ -208,8 +212,7 @@ impl MainView {
             })
         {
             let label = crate::localization::text(key);
-            let missing_refraction =
-                flag == VisualFlags::DISPERSION && !visual.effects.enabled(VisualFlags::REFRACTION);
+            let missing_refraction = flag == VisualFlags::DISPERSION && !refraction_enabled;
             let editable = interactive && !missing_refraction;
             let enabled = visual.effects.enabled(flag) && !missing_refraction;
             let id = format!("appearance-effect-{flag}");
@@ -252,6 +255,11 @@ impl MainView {
         }
 
         let gallery_open = self.gallery_open;
+        let gallery_action = if gallery_open {
+            crate::tr!("settings.hide-gallery")
+        } else {
+            crate::tr!("settings.shader-gallery")
+        };
         let mut gallery = div()
             .id("appearance-gallery")
             .accessibility_id("appearance-gallery")
@@ -298,14 +306,13 @@ impl MainView {
                         })
                         .child(pattern.label()),
                 )
-                .on_activate(cx.listener(move |view, _, window, cx| {
-                    if !interactive {
-                        return;
-                    }
-                    let mut visual = view.appearance.visual;
-                    visual.pattern = PatternSelection::Fixed(pattern);
-                    view.update_visual(visual, window, cx);
-                }));
+                .when(interactive, |card| {
+                    card.on_activate(cx.listener(move |view, _, window, cx| {
+                        let mut visual = view.appearance.visual;
+                        visual.pattern = PatternSelection::Fixed(pattern);
+                        view.update_visual(visual, window, cx);
+                    }))
+                });
                 let card = glass.paint_enabled(
                     card,
                     if selected {
@@ -370,7 +377,7 @@ impl MainView {
             )))
             .child(div().flex_1().min_w_0().child(Percentage::Blur.row(
                 visual,
-                material_editable && visual.effects.enabled(VisualFlags::REFRACTION),
+                material_editable && refraction_enabled,
                 cx,
             )));
         let neutral_control = glass
@@ -378,7 +385,7 @@ impl MainView {
                 button(
                     "appearance-neutral-background",
                     crate::tr!("settings.neutral-background"),
-                    830,
+                    845,
                 )
                 .role(Role::Switch)
                 .aria_toggled(Toggled::from(neutral))
@@ -428,79 +435,104 @@ impl MainView {
             )
             .child(surface_controls)
             .child(div().flex().child(neutral_control))
-            .child(effects_row)
+            .child(div().flex().flex_col().gap(px(4.)).child(effects_row).when(
+                !refraction_enabled,
+                |section| {
+                    section.child(super::presentation::note(
+                        format!(
+                            "{} · {}",
+                            crate::tr!("settings.dispersion"),
+                            crate::tr!("settings.refraction-required"),
+                        ),
+                        cx,
+                    ))
+                },
+            ))
             .child(self.audio_controls(glass, interactive, cx))
             .child(
                 div()
                     .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(px(12.))
+                    .flex_col()
+                    .gap(px(4.))
                     .child(
-                        glass
-                            .paint_enabled(
-                                button(
-                                    "appearance-copy-preset",
-                                    crate::tr!("settings.copy-preset"),
-                                    870,
-                                )
-                                .h(px(32.))
-                                .px(px(14.))
-                                .rounded(px(9.))
-                                .text_size(px(12.5))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(crate::tr!("settings.copy-preset-json")),
-                                Tone::Outlined,
-                                interactive,
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(px(12.))
+                            .child(
+                                glass
+                                    .paint_enabled(
+                                        button(
+                                            "appearance-copy-preset",
+                                            crate::tr!("settings.copy-preset"),
+                                            895,
+                                        )
+                                        .h(px(32.))
+                                        .px(px(14.))
+                                        .rounded(px(9.))
+                                        .text_size(px(12.5))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child(crate::tr!("settings.copy-preset-json")),
+                                        Tone::Outlined,
+                                        interactive,
+                                    )
+                                    .when(interactive, |control| {
+                                        control.on_activate(cx.listener(|view, _, _, cx| {
+                                            view.copy_visual_preset(cx);
+                                        }))
+                                    }),
                             )
-                            .on_activate(cx.listener(|view, _, _, cx| view.copy_visual_preset(cx))),
-                    )
-                    .when_some(self.appearance_notice.as_ref(), |row, notice| {
-                        row.child(
-                            div()
-                                .id("appearance-notice")
-                                .accessibility_id("appearance-notice")
-                                .role(Role::Alert)
-                                .text_size(px(12.))
-                                .text_color(if !glass.contrast() {
-                                    gpui::Hsla::from(gpui::rgb(
-                                        crate::ui::fluid_glass::tokens::SUCCESS,
-                                    ))
-                                } else {
-                                    palette.dimmed().hsla()
-                                })
-                                .child(notice.clone()),
-                        )
-                    })
-                    .child(
-                        glass
-                            .paint_enabled(
-                                button(
-                                    "appearance-gallery-toggle",
-                                    crate::tr!("settings.shader-gallery"),
-                                    871,
-                                )
-                                .role(Role::Button)
-                                .h(px(32.))
-                                .px(px(14.))
-                                .rounded(px(9.))
-                                .text_size(px(12.5))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(if gallery_open {
-                                    crate::tr!("settings.hide-gallery")
-                                } else {
-                                    crate::tr!("settings.shader-gallery")
-                                }),
-                                Tone::Outlined,
-                                interactive,
-                            )
-                            .on_toggle(
-                                gallery_open,
-                                cx.listener(|view, _, _, cx| {
-                                    view.gallery_open = !view.gallery_open;
-                                    cx.notify();
-                                }),
+                            .child(
+                                glass
+                                    .paint_enabled(
+                                        button("appearance-gallery-toggle", gallery_action, 896)
+                                            .role(Role::Button)
+                                            .aria_expanded(gallery_open)
+                                            .h(px(32.))
+                                            .px(px(14.))
+                                            .rounded(px(9.))
+                                            .text_size(px(12.5))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .child(gallery_action),
+                                        Tone::Outlined,
+                                        interactive,
+                                    )
+                                    .when(interactive, |control| {
+                                        control.on_toggle(
+                                            gallery_open,
+                                            cx.listener(|view, _, _, cx| {
+                                                view.gallery_open = !view.gallery_open;
+                                                cx.notify();
+                                            }),
+                                        )
+                                    }),
                             ),
+                    )
+                    .child(
+                        div()
+                            .min_h(px(16.))
+                            .min_w_0()
+                            .text_size(px(12.))
+                            .line_height(px(16.))
+                            .when(self.visual_preset_copied, |status| {
+                                let notice = crate::tr!("settings.preset-copied");
+                                status.child(
+                                    div()
+                                        .id("appearance-notice")
+                                        .accessibility_id("appearance-notice")
+                                        .role(Role::Status)
+                                        .aria_label(notice)
+                                        .text_color(if !glass.contrast() {
+                                            gpui::Hsla::from(gpui::rgb(
+                                                crate::ui::fluid_glass::tokens::SUCCESS,
+                                            ))
+                                        } else {
+                                            palette.dimmed().hsla()
+                                        })
+                                        .child(notice),
+                                )
+                            }),
                     ),
             )
             .when(gallery_open, |section| section.child(gallery))
@@ -516,7 +548,7 @@ impl MainView {
             return;
         }
         self.appearance.visual = visual;
-        self.appearance_notice = None;
+        self.visual_preset_copied = false;
         crate::ui::appearance::set_visual(cx, visual);
         if let Some(backdrop) = &self.fluid_backdrop {
             backdrop.update(cx, |backdrop, cx| backdrop.set_visual(visual, window, cx));
@@ -547,7 +579,7 @@ impl MainView {
             "audio_response": visual.audio,
         });
         let text = serde_json::to_string_pretty(&preset).unwrap_or_default();
-        self.appearance_notice = Some(crate::tr!("settings.preset-copied").to_owned());
+        self.visual_preset_copied = true;
         cx.notify();
         #[cfg(feature = "capture")]
         if self.capture_time.is_some() {

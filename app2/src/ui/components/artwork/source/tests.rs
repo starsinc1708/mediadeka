@@ -6,7 +6,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use crate::storage::Store;
+use crate::{providers::ProviderId, storage::Store};
 
 use super::*;
 use crate::ui::components::artwork::{colors, palette};
@@ -77,7 +77,12 @@ fn real_http_revalidation_keeps_304_pixels_offline_and_refreshes_a_changed_image
         }
     });
     let fetch = |_: &str, validators: Option<&Validators>| {
-        http::request(&ureq::Agent::new_with_defaults(), &local, validators)
+        http::request(
+            &ureq::Agent::new_with_defaults(),
+            &local,
+            ProviderId::Spotify,
+            validators,
+        )
     };
     let Some(Response::Image {
         image,

@@ -69,7 +69,11 @@ impl MainView {
                 .flatten()
                 .any(|wanted| *wanted == read.recording)
         });
-        for recording in wanted.into_iter().flatten() {
+        for (recording, cause) in wanted
+            .into_iter()
+            .zip(["queue_metadata", "page_metadata"])
+            .filter_map(|(r, c)| Some((r?, c)))
+        {
             if self
                 .music
                 .credits
@@ -88,7 +92,8 @@ impl MainView {
                     .await;
                 let fetched = match store {
                     Ok(store) => {
-                        genius::load_credits_async(&store, &requested, Arc::clone(&flag)).await
+                        genius::load_credits_async(&store, &requested, Arc::clone(&flag), cause)
+                            .await
                     }
                     Err(error) => Err(error),
                 };

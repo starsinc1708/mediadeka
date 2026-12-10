@@ -13,10 +13,9 @@ use crate::{
 };
 
 use super::staging::{AudioStaging, AudioStagingKind, MAX_STAGED_AUDIO_BYTES, remove_if_present};
-use super::{Result, Store, abandoned_sound_cutoff, existing_file, valid_name};
+use super::{MAX_CACHE_BYTES, Result, Store, abandoned_sound_cutoff, existing_file, valid_name};
 use crate::storage::{Account, StoreError};
 
-const MAX_CACHE_BYTES: i64 = 2 * 1024 * 1024 * 1024;
 const PUBLISHED_PREFIX: &str = "audio-published-";
 const STAGED_PREFIX: &str = "audio-published-v1-";
 const PUBLICATION_TOKEN_BYTES: usize = 16;

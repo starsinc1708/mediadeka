@@ -1,6 +1,6 @@
 use std::ffi::CStr;
 
-use super::QueueEntry;
+use super::{QueueEntry, SourcePreference};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
 pub(crate) enum ReplayGain {
@@ -43,6 +43,8 @@ pub(super) struct TransitionPlan {
     pub(super) id: usize,
     pub(super) entry: QueueEntry,
     pub(super) same_local_album: bool,
+    pub(super) source_preference: SourcePreference,
+    pub(super) source_revision: u64,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -50,6 +52,7 @@ pub(super) struct TransitionHandoff {
     pub(super) entry_id: usize,
     pub(super) outgoing_position: f64,
     pub(super) outgoing_listened: std::time::Duration,
+    pub(super) source_revision: u64,
 }
 
 pub(super) fn same_local_album(current: &QueueEntry, next: &QueueEntry) -> bool {

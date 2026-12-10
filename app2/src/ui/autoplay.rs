@@ -156,7 +156,7 @@ impl MainView {
             cx,
             move |cancelled| {
                 let store = Store::open_default().map_err(|error| error.to_string())?;
-                let batch = radio::start(
+                let mut batch = radio::start(
                     &store,
                     &Seed::Track(Box::new(entry)),
                     mode,
@@ -165,7 +165,7 @@ impl MainView {
                     cancelled,
                 )
                 .map_err(|error| error.to_string())?;
-                let entries = batch.entries(&queued);
+                let entries = batch.take_initial_entries();
                 Ok::<_, String>((batch, entries))
             },
             move |view, result, cx| {

@@ -304,11 +304,11 @@ fn saved_search_ten_and_fifty_thousand_tracks() {
         seeded = size;
         assert_eq!(store.local_library_search_len().unwrap(), size as usize);
         for (query, expect_results) in [
-            ("track 9999", Some(true)),
-            ("елка", Some(true)),
-            ("elka", Some(true)),
-            ("елкаа", None),
-            ("absent fixture title", Some(false)),
+            ("track 9999", true),
+            ("елка", true),
+            ("elka", true),
+            ("елкаа", true),
+            ("absent fixture title", false),
         ] {
             let mut samples = Vec::new();
             for _ in 0..5 {
@@ -329,9 +329,7 @@ fn saved_search_ten_and_fifty_thousand_tracks() {
                 )
                 .unwrap();
                 let sample = local_batch.get().unwrap();
-                if let Some(expected) = expect_results {
-                    assert_eq!(sample.0 > 0, expected, "{size} records, {query}");
-                }
+                assert_eq!(sample.0 > 0, expect_results, "{size} records, {query}");
                 samples.push(sample);
             }
             eprintln!("saved-search {size} {query:?} (rows, time to local batch): {samples:?}");

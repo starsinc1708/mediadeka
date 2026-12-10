@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use crate::{
     playback::{
         EqBand,
-        eq_response::{self, PLOT_MAX_HZ, PLOT_MIN_HZ, PLOT_POINTS},
+        eq_response::{PLOT_MAX_HZ, PLOT_MIN_HZ},
     },
     ui::{
         MainView,
@@ -209,6 +209,7 @@ impl BandDrag {
 
 pub(super) fn plot(
     bands: &[EqBand],
+    points: Rc<[f64]>,
     focus: &[FocusHandle],
     drag: &BandDrag,
     mode: Mode,
@@ -223,7 +224,6 @@ pub(super) fn plot(
     let face = Material::new(Kind::Recessed, accent)
         .style(Interaction::Rest)
         .flat;
-    let painted = bands.to_vec();
     let nodes = bands.to_vec();
     let bounds = canvas(
         move |_bounds, _, _| {
@@ -271,7 +271,6 @@ pub(super) fn plot(
                         window.paint_quad(fill(line, grid));
                     }
                     let mut path = PathBuilder::stroke(px(1.5));
-                    let points: Vec<f64> = eq_response::curve(&painted, PLOT_POINTS).collect();
                     for (index, value) in points.iter().enumerate() {
                         let x = bounds.origin.x
                             + bounds.size.width * (index as f32 / (points.len() - 1) as f32);
@@ -306,6 +305,9 @@ pub(super) fn plot(
         .id("eq-plot")
         .role(Role::Group)
         .aria_label(crate::tr!("settings.eq-plot"))
+        .when_some(mode.notice(), |plot, (_, message)| {
+            plot.aria_description(message)
+        })
         .relative()
         .w_full()
         .h(px(HEIGHT))
@@ -331,17 +333,21 @@ fn node(
     let dot = Material::new(Kind::Emissive, materials::accent(cx))
         .style(Interaction::Rest)
         .flat;
+    let editable_node = focus.is_some() && mode.editable();
     let node = div()
         .id(("eq-node", index))
-        .role(Role::Slider)
+        .role(if editable_node {
+            Role::Slider
+        } else {
+            Role::Group
+        })
         .aria_label(node_label(index, band))
-        .aria_min_numeric_value(-GAIN_LIMIT)
-        .aria_max_numeric_value(GAIN_LIMIT)
-        .aria_numeric_value(band.gain_db)
-        .aria_numeric_value_step(0.5)
-        .aria_orientation(Orientation::Vertical)
-        .when_some(mode.notice(), |node, (_, message)| {
-            node.aria_description(message)
+        .when(editable_node, |node| {
+            node.aria_min_numeric_value(-GAIN_LIMIT)
+                .aria_max_numeric_value(GAIN_LIMIT)
+                .aria_numeric_value(band.gain_db)
+                .aria_numeric_value_step(0.5)
+                .aria_orientation(Orientation::Vertical)
         })
         .absolute()
         .left(relative(frequency_fraction(band.frequency_hz)))
@@ -421,7 +427,6 @@ fn node(
     let increment = weak.clone();
     let decrement = weak.clone();
     let assign = weak;
-    let editable_node = focus.is_some() && mode.editable();
     node.when(editable_node, |node| {
         node.on_a11y_action(AccessibleAction::Increment, move |_, _, cx| {
             gain_edit(&increment, cx, on_edit, index, band, band.gain_db + 0.5);

@@ -157,7 +157,24 @@ pub(super) fn cached_links(
         .map_or_else(Vec::new, |snapshot| snapshot.links))
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PageSpace {
+    Unified,
+    Service,
+}
+
+#[cfg(test)]
 pub(crate) fn load_page(
+    object: &ObjectRef,
+    profile: Option<&str>,
+    cancelled: &AtomicBool,
+    emit: impl Fn(PageUpdate),
+) {
+    load_spaced_page(PageSpace::Unified, object, profile, cancelled, emit);
+}
+
+pub(crate) fn load_spaced_page(
+    space: PageSpace,
     object: &ObjectRef,
     profile: Option<&str>,
     cancelled: &AtomicBool,
@@ -167,7 +184,7 @@ pub(crate) fn load_page(
         message,
         hide,
         needs_sign_in,
-    }) = load(object, profile, cancelled, &emit)
+    }) = load(space, object, profile, cancelled, &emit)
         && !cancelled.load(Ordering::Relaxed)
     {
         emit(PageUpdate::Error {
@@ -196,6 +213,7 @@ pub(crate) fn prefetch_page(
 }
 
 fn load(
+    space: PageSpace,
     object: &ObjectRef,
     profile: Option<&str>,
     cancelled: &AtomicBool,
@@ -203,11 +221,15 @@ fn load(
 ) -> Result<(), LoadFailure> {
     let store = Store::open_default().map_err(display_error)?;
     let region = region();
+    let sources = match space {
+        PageSpace::Unified => catalog::Sources::Connected(&[]),
+        PageSpace::Service => catalog::Sources::Origin,
+    };
     if object.kind == ObjectKind::Artist {
-        return artist::load(&store, &region, object, profile, cancelled, emit, &[]);
+        return artist::load(&store, &region, object, profile, cancelled, emit, sources);
     }
     if object.kind == ObjectKind::Album {
-        return release::load(&store, &region, object, profile, cancelled, emit, &[]);
+        return release::load(&store, &region, object, profile, cancelled, emit, sources);
     }
     let query = PageQuery::resolve(&store, object, profile, &region).map_err(|error| {
         if error.needs_sign_in() {
@@ -286,7 +308,8 @@ fn load(
         insert_link(&mut confirmed, source);
         emit(PageUpdate::Links(confirmed.clone()));
     }
-    if cancelled.load(Ordering::Relaxed)
+    if space == PageSpace::Service
+        || cancelled.load(Ordering::Relaxed)
         || page.page.title.is_empty()
         || object.kind == ObjectKind::Collection
     {
@@ -336,6 +359,7 @@ fn load(
         insert_link(&mut confirmed, link);
     }
     emit(PageUpdate::Links(confirmed.clone()));
+    let _cause = crate::telemetry::diagnostics::reason("cross_service_match");
     let resolution = links::resolve(&page.page, &confirmed, &region, cancelled);
     for link in resolution.links {
         insert_link(&mut confirmed, link);
@@ -453,6 +477,8 @@ pub(super) fn scoped_cache(page: CachedPage, query: &PageQuery<'_>) -> ScopedPag
     }
 }
 
+pub(crate) const CATALOG_PAGE_EVIDENCE: &str = "Карточка каталога";
+
 pub(super) fn source_link(page: &MusicPage) -> Option<ConfirmedLink> {
     let link = links::public_link(page.url.as_deref()?)?;
     let verified_soundcloud_set = page.reference.provider == ProviderId::SoundCloud
@@ -464,7 +490,7 @@ pub(super) fn source_link(page: &MusicPage) -> Option<ConfirmedLink> {
         id: link.id,
         platform: link.platform,
         url: link.url,
-        evidence: "Карточка каталога".into(),
+        evidence: CATALOG_PAGE_EVIDENCE.into(),
         checked_at: now(),
     })
 }

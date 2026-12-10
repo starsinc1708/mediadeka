@@ -42,9 +42,11 @@ pub(in crate::ui) mod space {
 
 pub(in crate::ui) mod radius {
     pub const THUMB: f32 = 4.;
+    pub const MENU_ITEM: f32 = 7.;
     pub const CONTROL: f32 = 8.;
     pub const INPUT: f32 = 10.;
     pub const POPOVER: f32 = 14.;
+    pub const GLOBAL_SEARCH: f32 = 22.;
     pub const PILL: f32 = 999.;
 }
 
@@ -77,8 +79,31 @@ pub(in crate::ui) mod atmosphere {
 
 pub(in crate::ui) mod control {
     pub const FOCUS: u32 = super::PRIMARY;
+    pub const FOCUS_BORDER_ALPHA: f32 = 0.80;
+    pub const FOCUS_SPREAD: f32 = 2.;
+    pub const SELECTION_WIDTH: f32 = 18.;
+    pub const SELECTION_HEIGHT: f32 = 2.;
+    pub const SELECTION_BOTTOM: f32 = 1.;
+    pub const CLUSTER_INSET: f32 = 2.;
+    pub const DIVIDER_WIDTH: f32 = 1.;
+    pub const HOVER_WASH: f32 = 0.07;
+    pub const PRESS_WASH: f32 = 0.10;
+    pub const SELECT_WASH: f32 = 0.12;
 
     pub const SLIDER_LEVEL: u32 = super::ACCENT;
+}
+
+pub(in crate::ui) mod popover {
+    pub const RADIUS: f32 = 12.;
+    pub const INSET: f32 = 6.;
+    pub const OPACITY: f32 = 0.88;
+    pub const GLOSS: f32 = 0.27;
+    pub const BLUR: f32 = 18.;
+    pub const ITEM: f32 = 34.;
+    pub const ICON: f32 = 18.;
+    pub const DIVIDER: f32 = 7.;
+    pub const ANCHOR_GAP: f32 = 5.;
+    pub const TRAVEL: f32 = 3.;
 }
 
 pub(in crate::ui) mod contrast {

@@ -610,6 +610,7 @@ mod tests {
                 text: text.into(),
                 time_ms: None,
                 romanization: None,
+                translations: Vec::new(),
                 words: Vec::new(),
             });
         let notes = ["СВЕТ\nгорят огни", "свет"].map(|fragment| Annotation {

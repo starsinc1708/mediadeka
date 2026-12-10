@@ -5,7 +5,7 @@ use crate::music::lyrics::LyricsVersions;
 use super::{Account, Result, Store};
 
 const MAX_SNAPSHOT_ROWS: i64 = 128;
-const MAX_SNAPSHOT_BYTES: i64 = 8 * 1024 * 1024;
+pub(super) const MAX_SNAPSHOT_BYTES: i64 = 8 * 1024 * 1024;
 
 #[cfg(all(test, windows, feature = "capture"))]
 static LYRICS_SNAPSHOT_BUSY: std::sync::atomic::AtomicBool =

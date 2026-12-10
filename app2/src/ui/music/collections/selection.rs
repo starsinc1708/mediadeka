@@ -203,12 +203,6 @@ impl Library {
 }
 
 impl MainView {
-    pub(super) fn selection_clear(&mut self, cx: &mut Context<Self>) {
-        if self.music.collections.selection_clear() {
-            cx.notify();
-        }
-    }
-
     pub(in crate::ui) fn dismiss_library_selection(&mut self, cx: &mut Context<Self>) -> bool {
         if self.music.collections.selection_clear() {
             cx.notify();

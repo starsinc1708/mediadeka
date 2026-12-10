@@ -1,4 +1,7 @@
-use std::collections::{BTreeMap, HashSet};
+use std::{
+    collections::{BTreeMap, HashSet},
+    sync::atomic::{AtomicBool, Ordering},
+};
 
 use crate::{
     music::likes::LikeIdentity,
@@ -134,10 +137,16 @@ pub(crate) fn matching_tracks(
     store: &Store,
     query: &crate::model::SearchQuery,
     limit: usize,
+    cancelled: &AtomicBool,
 ) -> Result<Vec<Entry>, StoreError> {
-    const FUZZY_LIBRARY_LIMIT: usize = 20_000;
+    if cancelled.load(Ordering::Relaxed) {
+        return Ok(Vec::new());
+    }
 
     let matched = store.local_library_matches(query, limit)?;
+    if cancelled.load(Ordering::Relaxed) {
+        return Ok(Vec::new());
+    }
     let liked = store.local_liked_tracks()?;
     let marked = store.favorite_tracks(FavoriteScope::Local)?;
     let saved_files: HashSet<_> = liked
@@ -157,8 +166,13 @@ pub(crate) fn matching_tracks(
             liked,
         ));
     }
-    if entries.len() < limit && store.local_library_search_len()? <= FUZZY_LIBRARY_LIMIT {
-        for (id, track) in store.local_library_fuzzy_matches(query, limit - entries.len(), &seen)? {
+    if entries.len() < limit {
+        for (id, track) in store.local_library_fuzzy_matches_cancellable(
+            query,
+            limit - entries.len(),
+            &seen,
+            cancelled,
+        )? {
             seen.insert(track.id.clone());
             let liked = marked.contains(&track.id) || saved_files.contains(track.id.as_str());
             entries.push(Entry::track(
@@ -170,7 +184,7 @@ pub(crate) fn matching_tracks(
         }
     }
     for track in liked {
-        if entries.len() >= limit {
+        if entries.len() >= limit || cancelled.load(Ordering::Relaxed) {
             break;
         }
         if matches!(track.media, Some(Media::File(_)))

@@ -154,7 +154,7 @@ pub(in crate::providers) fn search(
         .collect())
 }
 
-struct Client<'a> {
+pub(super) struct Client<'a> {
     agent: Agent,
     address: Url,
     header: String,
@@ -187,11 +187,27 @@ impl<'a> Client<'a> {
         })
     }
 
+    pub(super) fn scoped(
+        credentials: &Credentials,
+        profile: &str,
+        cancelled: &'a AtomicBool,
+    ) -> Result<Self, ProviderError> {
+        let client = Self::open(credentials, None, Some(cancelled))?;
+        let expected = super::profile_user(&client.address, profile)?;
+        if !same_item_id(expected, &client.user) {
+            return Err(ProviderError::new(
+                ErrorKind::Expired,
+                crate::tr!("provider.jellyfin.other-profile"),
+            ));
+        }
+        Ok(client)
+    }
+
     fn request(&self, path: &str, query: &[(&str, &str)]) -> Result<Value, ProviderError> {
         self.request_with_fields(path, query, FIELDS)
     }
 
-    fn request_with_fields(
+    pub(super) fn request_with_fields(
         &self,
         path: &str,
         query: &[(&str, &str)],

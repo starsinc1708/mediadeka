@@ -17,7 +17,7 @@ use sha2::{Digest, Sha256};
 use ureq::{Agent, Body, http::Response};
 
 use crate::{
-    providers::{downloads::DownloadCandidate, http_cooldown, request_limit, response_limit},
+    providers::{downloads::DownloadCandidate, request_limit, response_limit},
     storage::{AudioStaging, MAX_STAGED_AUDIO_BYTES},
 };
 
@@ -114,7 +114,20 @@ pub(super) fn fetch(
         .timeout_connect(Some(Duration::from_secs(5)))
         .timeout_recv_response(Some(Duration::from_secs(6)))
         .timeout_recv_body(Some(Duration::from_secs(30)))
-        .middleware(http_cooldown)
+        .middleware(
+            |req: ureq::http::Request<ureq::SendBody<'_>>,
+             next: ureq::middleware::MiddlewareNext<'_>| {
+                crate::providers::http_cooldown_for(
+                    req,
+                    next,
+                    Some(crate::telemetry::diagnostics::caller(
+                        "media_source",
+                        "ureq_download",
+                        "original_download",
+                    )),
+                )
+            },
+        )
         .build()
         .into();
     let mut request = agent

@@ -1,17 +1,19 @@
 use gpui::{AppContext as _, Context, Div, Entity, Task, div, prelude::*, px};
-use guise::{Button, Size, TextInput, Variant, theme};
+use guise::{Button, Size, TextInput, Variant};
 
 use crate::{
     music::lyrics::genius,
     runtime,
     storage::Store,
-    ui::{MainView, components::heading, design_system::controls::ControlVariant, music::status},
+    ui::{MainView, design_system::controls::ControlVariant},
 };
+
+use super::presentation::{self, Tone};
 
 pub(in crate::ui) struct GeniusSettings {
     token: Entity<TextInput>,
     connected: Option<bool>,
-    error: Option<String>,
+    error: Option<&'static str>,
     task: Option<Task<()>>,
 }
 
@@ -30,7 +32,9 @@ impl GeniusSettings {
         let token = cx.new(|cx| {
             TextInput::new(cx)
                 .id("settings-genius-token")
+                .accessible_name(crate::tr!("settings.genius.token-placeholder"))
                 .placeholder(crate::tr!("settings.genius.token-placeholder"))
+                .size(Size::Sm)
                 .password(true)
                 .max_length(2_000)
                 .tab_order(80)
@@ -83,7 +87,7 @@ impl MainView {
     fn submit_genius_settings(&mut self, cx: &mut Context<Self>) {
         let token = self.genius_settings.token.read(cx).text();
         if token.trim().is_empty() {
-            self.genius_settings.error = Some(crate::tr!("settings.genius.token-required").into());
+            self.genius_settings.error = Some(crate::tr!("settings.genius.token-required"));
             cx.notify();
             return;
         }
@@ -98,6 +102,11 @@ impl MainView {
         if settings.task.is_some() {
             return;
         }
+        let error_message = match &work {
+            Work::Load => crate::tr!("settings.genius.load-failed"),
+            Work::Connect(_) => crate::tr!("settings.genius.connect-failed"),
+            Work::Disconnect => crate::tr!("settings.genius.disconnect-failed"),
+        };
         let changed = !matches!(work, Work::Load);
         settings.error = None;
         settings.task = Some(cx.spawn(async move |view, cx| {
@@ -112,7 +121,14 @@ impl MainView {
                             view.genius_settings_changed(cx);
                         }
                     }
-                    Err(error) => settings.error = Some(error),
+                    Err(error) => {
+                        settings.error =
+                            Some(if error == crate::tr!("provider.genius.invalid-token") {
+                                crate::tr!("provider.genius.invalid-token")
+                            } else {
+                                error_message
+                            })
+                    }
                 }
                 view.finish_shutdown(cx);
                 cx.notify();
@@ -125,83 +141,90 @@ impl MainView {
         let settings = &self.genius_settings;
         let busy = settings.task.is_some();
         let glass = self.glass_controls(cx);
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(8.))
-            .child(heading("Genius", 18.))
-            .child(
-                div()
-                    .text_size(px(13.))
-                    .text_color(theme(cx).dimmed())
-                    .child(if settings.connected == Some(true) {
-                        crate::tr!("settings.genius.connected")
-                    } else {
-                        crate::tr!("settings.genius.description")
-                    }),
-            )
+        presentation::subgroup(cx)
+            .child(presentation::intro(
+                "Genius",
+                crate::tr!("settings.genius.description"),
+                cx,
+            ))
+            .when(busy || settings.connected.is_some(), |group| {
+                let (message, tone) = if busy {
+                    (crate::tr!("settings.genius.connecting"), Tone::Caution)
+                } else if settings.connected == Some(true) {
+                    (crate::tr!("account.connected"), Tone::Good)
+                } else {
+                    (crate::tr!("settings.disconnected"), Tone::Neutral)
+                };
+                let id = if busy {
+                    "settings-genius-loading"
+                } else {
+                    "settings-genius-status"
+                };
+                group.child(presentation::state(id, message, tone, cx))
+            })
             .when_some(settings.connected, |group, connected| {
-                group
-                    .child(div().w_full().max_w(px(360.)).child(settings.token.clone()))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .gap(px(6.))
-                            .child(
-                                ControlVariant::SecondaryButton
+                group.child(
+                    presentation::actions()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(160.))
+                                .max_w(px(300.))
+                                .child(settings.token.clone()),
+                        )
+                        .child(
+                            ControlVariant::SecondaryButton
+                                .text_button(
+                                    Button::new(
+                                        "settings-genius-connect",
+                                        if connected {
+                                            crate::tr!("settings.genius.replace-token")
+                                        } else {
+                                            crate::tr!("settings.genius.connect")
+                                        },
+                                    )
+                                    .size(Size::Xs)
+                                    .variant(Variant::Default),
+                                    glass,
+                                )
+                                .tab_order(81)
+                                .disabled(!interactive || busy)
+                                .on_click(cx.listener(|view, _, _, cx| {
+                                    view.submit_genius_settings(cx);
+                                })),
+                        )
+                        .when(connected, |actions| {
+                            actions.child(
+                                ControlVariant::TextAction
                                     .text_button(
                                         Button::new(
-                                            "settings-genius-connect",
-                                            if connected {
-                                                crate::tr!("settings.genius.replace-token")
-                                            } else {
-                                                crate::tr!("settings.genius.connect")
-                                            },
+                                            "settings-genius-disconnect",
+                                            crate::tr!("settings.genius.disconnect"),
                                         )
                                         .size(Size::Xs)
                                         .variant(Variant::Default),
                                         glass,
                                     )
-                                    .tab_order(81)
+                                    .tab_order(82)
                                     .disabled(!interactive || busy)
                                     .on_click(cx.listener(|view, _, _, cx| {
-                                        view.submit_genius_settings(cx);
+                                        view.genius_settings.token.update(cx, |input, cx| {
+                                            input.set_text("", cx);
+                                        });
+                                        view.run_genius_settings(Work::Disconnect, cx);
                                     })),
                             )
-                            .when(connected, |actions| {
-                                actions.child(
-                                    ControlVariant::TextAction
-                                        .text_button(
-                                            Button::new(
-                                                "settings-genius-disconnect",
-                                                crate::tr!("settings.genius.disconnect"),
-                                            )
-                                            .size(Size::Xs)
-                                            .variant(Variant::Default),
-                                            glass,
-                                        )
-                                        .tab_order(82)
-                                        .disabled(!interactive || busy)
-                                        .on_click(cx.listener(|view, _, _, cx| {
-                                            view.genius_settings.token.update(cx, |input, cx| {
-                                                input.set_text("", cx);
-                                            });
-                                            view.run_genius_settings(Work::Disconnect, cx);
-                                        })),
-                                )
-                            }),
-                    )
+                        }),
+                )
             })
-            .when(busy, |group| {
-                group.child(status(
-                    "settings-genius-loading",
-                    crate::tr!("settings.genius.connecting"),
-                ))
-            })
-            .when_some(settings.error.as_ref(), |group, error| {
+            .when_some(settings.error, |group, error| {
                 group
-                    .child(status("settings-genius-error", error.clone()))
+                    .child(presentation::state(
+                        "settings-genius-error",
+                        error,
+                        Tone::Error,
+                        cx,
+                    ))
                     .when(settings.connected.is_none(), |group| {
                         group.child(
                             ControlVariant::TextAction

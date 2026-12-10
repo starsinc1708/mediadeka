@@ -295,6 +295,10 @@ impl PlayerBar {
         self.playback.upcoming()
     }
 
+    pub(super) fn repeat_mode(&self) -> Repeat {
+        self.playback.repeat()
+    }
+
     pub(super) fn queue_focus(&self) -> &FocusHandle {
         &self.queue_focus
     }
@@ -439,7 +443,6 @@ impl PlayerBar {
         )
     }
 
-    #[cfg(test)]
     pub(super) fn video_holds_audio(&self) -> bool {
         self.playback.video_holds_audio()
     }
@@ -502,8 +505,10 @@ impl PlayerBar {
             .apply_transition_preferences(preferences.transitions);
         self.playback
             .set_prefer_uncensored(preferences.prefer_uncensored);
-        self.playback
-            .set_source_priority(preferences.source_priority);
+        self.playback.set_source_priority(
+            preferences.source_priority,
+            preferences.source_profile.as_deref(),
+        );
         self.start_polling(cx);
     }
 
@@ -985,7 +990,9 @@ impl PlayerBar {
             entry.track.title.as_str()
         });
         let title_label = current.map_or(idle_label, |_| title);
-        let detail = current.map_or("", |entry| entry.track.artist.as_str());
+        let detail = current.map_or(crate::tr!("player.pick-track"), |entry| {
+            entry.track.artist.as_str()
+        });
         let frame = self.fluid_cover.render(
             fluid_cover::Source {
                 revision: self.cover_revision,
@@ -1174,7 +1181,7 @@ impl PlayerBar {
             None
         };
         let sound = self.sound_control(
-            layout.labeled_metadata || (album.is_none() && status.is_none()),
+            layout.labeled_metadata || (!layout.tight && album.is_none() && status.is_none()),
             cx,
         );
         let metadata = (album.is_some() || status.is_some() || sound.is_some()).then(|| {
@@ -1400,7 +1407,9 @@ impl PlayerBar {
     }
 
     fn transport_section(&self, compact: bool, layout: Layout, cx: &Context<Self>) -> Div {
-        let reveal = self.listening_reveal.filter(|motion| motion.active());
+        let reveal = self
+            .listening_reveal
+            .filter(|motion| !self.reduced_motion && !cx.reduce_motion() && motion.active());
         let controls = self.controls.clone().cached(Controls::style(compact));
         let controls = if let Some(motion) = reveal {
             let (opacity, _) = reveal::transport(Some(motion));
@@ -1452,7 +1461,7 @@ impl PlayerBar {
         layout: Layout,
         listening_tool: bool,
         cx: &Context<Self>,
-    ) -> Div {
+    ) -> Stateful<Div> {
         let volume = self.playback.volume();
         let audio_available = self.playback.can_set_volume();
         let icon_size = if compact {
@@ -1460,13 +1469,15 @@ impl PlayerBar {
         } else {
             metrics::CONTROL
         };
+        let (tool_size, glyph_size) = layout.tool_dimensions(ControlKind::Tool.dimensions(compact));
         let style = |button: ActionIcon, muted, selected| {
             let button = button.when(self.compact_chrome(), |button| {
                 playlist_player_icon(button, icon_size, muted)
             });
             self.control_feedback(button, ControlKind::toggle(selected), compact, cx)
+                .pixel_size(px(tool_size))
+                .glyph_size(px(glyph_size))
         };
-        let glyph_size = ControlKind::Tool.dimensions(compact).1;
         let glyph = |button: ActionIcon, id, glyph, target| {
             self.control_glyph(button, id, glyph, target, glyph_size, cx)
         };
@@ -1535,16 +1546,15 @@ impl PlayerBar {
         });
         let volume_width = layout.volume_width();
         div()
+            .id("player-tool-dock")
+            .role(Role::Group)
+            .aria_label(crate::tr!("player.tool-dock"))
             .min_w_0()
             .flex_1()
             .flex()
             .items_center()
             .justify_end()
-            .gap(px(if compact {
-                fluid::space::XS
-            } else {
-                fluid::space::SM
-            }))
+            .gap(px(layout.tool_gap()))
             .child(style(
                 glyph(mute, "player-mute", Glyph::Volume, volume == 0.),
                 false,
@@ -1552,9 +1562,9 @@ impl PlayerBar {
             ))
             .child(
                 div()
-                    .min_w_0()
-                    .flex_1()
-                    .max_w(px(volume_width))
+                    .min_w(px(volume_width))
+                    .flex_none()
+                    .w(px(volume_width))
                     .child(slider_with_live_drag(
                         "player-volume",
                         crate::tr!("player.volume"),
@@ -1589,7 +1599,7 @@ impl PlayerBar {
                         .tooltip_enabled(!self.devices_open)
                         .on_click(cx.listener(|bar, _, window, cx| bar.show_devices(window, cx))),
                     )
-                    .mr(px(fluid::space::XS)),
+                    .mr(px(if layout.tight { 0. } else { fluid::space::XS })),
             )
             .child(style(
                 glyph(queue, "player-queue", Glyph::Queue, self.queue_active),
@@ -1649,9 +1659,10 @@ impl Render for PlayerBar {
             .child(self.transport_section(compact, layout, cx))
             .child(
                 self.tools(compact, layout, listening_tool, cx)
-                    .when(!self.listening_presentation, |tools| {
+                    .when(!self.listening_presentation && !layout.tight, |tools| {
                         tools.flex_basis(px(geometry.rail()))
-                    }),
+                    })
+                    .when(layout.tight, |tools| tools.flex_none()),
             );
         #[cfg(feature = "capture")]
         let row = self.layout_probe.record(row);

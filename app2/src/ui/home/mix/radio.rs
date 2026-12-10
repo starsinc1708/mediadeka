@@ -35,6 +35,16 @@ impl MainView {
         data.page.reference.kind == ObjectKind::Artist && self.has_radio_connections()
     }
 
+    pub(in crate::ui) fn can_start_collection_radio(&self, data: &ScopedPage) -> bool {
+        radio::has_collection_radio(data)
+            && self.state.home_view().is_some_and(|(home, _)| {
+                home.accounts.iter().any(|account| {
+                    account.provider == data.page.reference.provider
+                        && data.profile.as_deref() == Some(account.profile.id.as_str())
+                })
+            })
+    }
+
     pub(in crate::ui) fn has_radio_connections(&self) -> bool {
         self.state.home_view().is_some_and(|(home, _)| {
             home.accounts
@@ -65,6 +75,17 @@ impl MainView {
         }
     }
 
+    pub(in crate::ui) fn start_collection_radio(
+        &mut self,
+        data: ScopedPage,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.can_start_collection_radio(&data) {
+            self.start_contextual_radio(Seed::Collection(data), None, window, cx);
+        }
+    }
+
     pub(in crate::ui) fn start_library_track_radio(
         &mut self,
         entry: QueueEntry,
@@ -89,6 +110,7 @@ impl MainView {
                 }
                 view.home.mix.starting = None;
                 if view.player.read(cx).queue_playback_revision() != revision {
+                    cx.notify();
                     return;
                 }
                 if let Ok((entry, true)) = result {
@@ -143,7 +165,8 @@ impl MainView {
                 .wave
                 .mark_queue(self.player.read(cx).queue_replacement_revision());
         }
-        self.open_panel(PanelTab::Queue, false, window, cx);
+        let focus_queue = !crate::ui::panel::inline(window);
+        self.open_panel(PanelTab::Queue, focus_queue, window, cx);
         let player = self.player.read(cx);
         let queue = player.queue_replacement_revision();
         let revision = player.snapshot().queue_revision;
@@ -159,13 +182,13 @@ impl MainView {
                 .spawn(move || {
                     let store = Store::open_default()?;
                     let queued = if track { queued.as_slice() } else { &[] };
-                    let batch = match provider {
+                    let mut batch = match provider {
                         Some(provider) => {
                             radio::start_on(&store, &seed, provider, mode, access, queued, &work)?
                         }
                         None => radio::start(&store, &seed, mode, access, queued, &work)?,
                     };
-                    let entries = batch.entries(queued);
+                    let entries = batch.take_initial_entries();
                     Ok::<_, crate::storage::StoreError>((batch, entries))
                 })
                 .await;

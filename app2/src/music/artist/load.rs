@@ -57,8 +57,9 @@ pub(in crate::music) fn load(
     profile: Option<&str>,
     cancelled: &AtomicBool,
     emit: &impl Fn(PageUpdate),
-    known: &[catalog::Source],
+    sources_plan: catalog::Sources<'_>,
 ) -> Result<(), LoadFailure> {
+    let known = sources_plan.known();
     let query = known
         .first()
         .map(|source| Ok(source.query(store, region)))
@@ -101,24 +102,16 @@ pub(in crate::music) fn load(
         cancelled,
         generation,
     };
-    let mut editions = confirmed_editions(store, region).unwrap_or_default();
+    let mut editions = if matches!(sources_plan, catalog::Sources::Connected(_)) {
+        confirmed_editions(store, region).unwrap_or_default()
+    } else {
+        Vec::new()
+    };
     let mut sources = BTreeMap::<ProviderId, Connected>::new();
     if origin.is_some() {
         publish(origin.as_ref(), &sources, &editions, emit);
     }
-    let accounts: Vec<_> = store
-        .accounts()
-        .map_err(display_error)?
-        .into_iter()
-        .filter(|summary| summary.provider != object.provider)
-        .filter_map(|summary| {
-            store
-                .account(summary.provider, &summary.profile.id)
-                .ok()
-                .flatten()
-        })
-        .filter(|account| matches!(store.account_revoked(account), Ok(false)))
-        .collect();
+    let accounts = sources_plan.accounts(store, object.provider)?;
 
     let primary_scope = OriginScope {
         requested: object,

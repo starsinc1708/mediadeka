@@ -249,6 +249,29 @@ impl LibraryProjection {
             .collect()
     }
 
+    pub(crate) fn ordered_row_ids(&self) -> rusqlite::Result<Vec<usize>> {
+        crate::runtime::assert_not_foreground("SQLite library rank snapshot");
+        self.0
+            .prepare_cached("SELECT row_id FROM ranked_row ORDER BY rank")?
+            .query_map([], |row| rank_value(row, 0))?
+            .collect()
+    }
+
+    pub(crate) fn member_row_id(
+        &self,
+        provider: &str,
+        profile: &str,
+        id: &str,
+    ) -> rusqlite::Result<Option<usize>> {
+        crate::runtime::assert_not_foreground("SQLite library member");
+        self.0
+            .prepare_cached(
+                "SELECT row_id FROM library_member WHERE provider = ?1 AND profile = ?2 AND entry_id = ?3",
+            )?
+            .query_row(params![provider, profile, id], |row| rank_value(row, 0))
+            .optional()
+    }
+
     pub(crate) fn anchor_rank(
         &self,
         provider: &str,

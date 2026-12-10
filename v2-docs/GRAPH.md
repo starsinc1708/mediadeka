@@ -67,6 +67,7 @@ flowchart TD
     ciWave[quality.ci-wave]
     betaReadiness[quality.beta-release-readiness]
     externalAcceptance[quality.external-acceptance]
+    dockerAcceptance[quality.docker-acceptance]
     baseline[quality.performance-baseline]
     testing[quality.testing-strategy]
     provenance[quality.artifact-provenance]
@@ -203,6 +204,7 @@ flowchart TD
     videoLibrary --> model
     videoLibrary --> database
     videoLibrary --> video
+    videoLibrary --> library
     videoLibrary --> videoCatalogsResearch
     videoLibraryDecision --> videoLibrary
     videoLibraryDecision --> database
@@ -351,6 +353,10 @@ flowchart TD
     externalAcceptance --> updates
     externalAcceptance --> dlna
     externalAcceptance --> androidCast
+    dockerAcceptance --> auth
+    dockerAcceptance --> openSubsonic
+    dockerAcceptance --> testing
+    dockerAcceptance --> video
     orchestration --> directive
     orchestration --> gates
     orchestration --> agentSkills
@@ -372,6 +378,7 @@ flowchart TD
     localSearch --> provider
     localSearch --> database
     localSearch --> cache
+    localSearch --> musicScopeScope
     futureSurfaces --> localSearch
     audioDspResearch --> sound
     audioDspResearch --> soundInput

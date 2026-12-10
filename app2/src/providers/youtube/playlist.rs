@@ -11,9 +11,9 @@ use crate::providers::{
 };
 
 use super::{
-    Auth, MUSIC_ORIGIN, PROVIDER, album_ref, album_run, artist_credits, artist_endpoint, columns,
-    complete_artist_names, feed::safe_id, named, request_with_agent, runs, signed_out, text,
-    valid_browse_token,
+    Auth, MUSIC_ORIGIN, PROVIDER, album_ref, album_run, artist_credits, artist_endpoint,
+    artwork::remember_row_artwork, columns, complete_artist_names, feed::safe_id, named,
+    request_with_agent, runs, signed_out, text, valid_browse_token,
 };
 
 pub(crate) fn playlist(
@@ -227,11 +227,20 @@ fn entries(answer: &Value) -> (Vec<&Value>, Vec<&Value>) {
 }
 
 pub(super) fn artwork(value: &Value) -> Option<String> {
+    artwork_with_renditions(value, false)
+}
+
+fn artwork_with_renditions(value: &Value, row: bool) -> Option<String> {
     let mut pictures = Vec::new();
     named(value, "musicThumbnailRenderer", &mut pictures);
-    pictures
-        .into_iter()
-        .find_map(|image| artwork_from_images(PROVIDER, &image["thumbnail"]["thumbnails"]))
+    pictures.into_iter().find_map(|image| {
+        let images = &image["thumbnail"]["thumbnails"];
+        let original = artwork_from_images(PROVIDER, images)?;
+        if row {
+            remember_row_artwork(&original, images);
+        }
+        Some(original)
+    })
 }
 
 pub(super) fn track(row: &Value, position: usize) -> PlaylistTrack {
@@ -256,7 +265,7 @@ pub(super) fn track(row: &Value, position: usize) -> PlaylistTrack {
         album: known_album
             .and_then(|run| field(run, "text"))
             .or_else(|| text(column(2))),
-        artwork: artwork(row),
+        artwork: artwork_with_renditions(row, true),
         added: None,
         duration: text(
             &row["fixedColumns"][0]["musicResponsiveListItemFixedColumnRenderer"]["text"],
@@ -339,6 +348,31 @@ pub(in crate::providers) fn append(
 mod tests {
     use super::*;
     use crate::model::{ObjectKind, ObjectRef};
+
+    #[test]
+    fn playlist_rows_keep_the_original_and_offer_only_adequate_public_renditions() {
+        let original = "https://lh3.googleusercontent.com/fixture-family=w320-h320";
+        let small = "https://lh3.googleusercontent.com/fixture-family=w64-h64";
+        let medium = "https://lh3.googleusercontent.com/fixture-family=w128-h128";
+        let unrelated = "https://lh3.googleusercontent.com/another-family=w112-h112";
+        let row = json!({
+            "playlistItemData":{"videoId":"abcdefghijk"},
+            "flexColumns":[{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Track"}]}}}],
+            "thumbnail":{"musicThumbnailRenderer":{"thumbnail":{"thumbnails":[
+                {"url": small, "width": 64, "height": 64},
+                {"url": medium, "width": 128, "height": 128},
+                {"url": unrelated, "width": 112, "height": 112},
+                {"url": original, "width": 320, "height": 320}
+            ]}}}
+        });
+        let result = track(&row, 0);
+        assert_eq!(result.artwork.as_deref(), Some(original));
+        let lookup = |pixels| crate::providers::youtube_row_artwork(original, pixels);
+        assert_eq!(lookup(44).as_deref(), Some(small));
+        assert_eq!(lookup(88).as_deref(), Some(medium));
+        assert_eq!(lookup(112).as_deref(), Some(medium));
+        assert_eq!(lookup(132), None);
+    }
 
     #[test]
     fn author_link_requires_an_explicit_artist_endpoint() {

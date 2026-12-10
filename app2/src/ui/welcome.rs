@@ -61,7 +61,7 @@ impl Metrics {
     }
 
     fn brand_height(self) -> Pixels {
-        self.span(33., 55.) + self.span(0., 2.) + self.span(11., 14.)
+        self.span(33., 55.) + self.span(4., 7.) + self.span(15., 20.)
     }
 
     fn card_padding(self) -> Pixels {
@@ -144,7 +144,7 @@ impl MainView {
             center
         };
         let show_guest = !self.state.has_youtube_account();
-        let rail_y = (viewport.height - m.rail_height(show_guest)) * 0.5;
+        let rail_y = ((viewport.height - m.rail_height(show_guest)) * 0.5).max(px(0.));
         let card_y = rail_y + m.brand_height() + m.gap();
         let provider = self.login.as_ref().map(|entry| entry.provider());
         let has_pane = provider.is_some() || self.guest_status();
@@ -319,10 +319,17 @@ impl MainView {
         let palette = theme(cx);
         let order = index as isize + 1;
         let focus = self.provider_focus[index].clone().tab_index(order);
+        let hint = provider_entry_hint(provider);
+        let description = if selected {
+            format!("{} · {hint}", crate::tr!("account.current-service"))
+        } else {
+            hint.to_owned()
+        };
         glass
             .paint(
                 button(provider.as_str(), provider.display_name(), order)
                     .track_focus(&focus)
+                    .aria_description(description)
                     .relative()
                     .w_full()
                     .h(m.provider_height())
@@ -339,9 +346,6 @@ impl MainView {
             )
             .text_color(palette.text())
             .when(selected, |row| row.child(fluid_selection_marker(contrast)))
-            .when(selected, |row| {
-                row.aria_description(crate::tr!("account.current-service"))
-            })
             .child(
                 div()
                     .relative()
@@ -367,11 +371,22 @@ impl MainView {
                 div()
                     .relative()
                     .flex_1()
-                    .whitespace_nowrap()
+                    .min_w_0()
+                    .truncate()
                     .child(provider.display_name()),
             )
+            .when(m.spaciousness > 0.62, |row| {
+                row.child(
+                    div()
+                        .max_w(px(130.))
+                        .truncate()
+                        .text_size(px(tokens::text::CAPTION))
+                        .text_color(palette.dimmed())
+                        .child(hint),
+                )
+            })
             .child(
-                div().relative().child(
+                div().relative().flex_none().child(
                     Icon::new(IconName::ChevronRight)
                         .pixel_size(m.span(13., 17.))
                         .color(palette.dimmed().hsla()),
@@ -436,7 +451,21 @@ impl MainView {
                             .color(palette.body().hsla()),
                     ),
             )
-            .on_activate(cx.listener(|this, _, _, cx| this.run(crate::state::Intent::Guest, cx)))
+            .on_activate(cx.listener(|this, _, window, cx| {
+                this.run(crate::state::Intent::Guest, cx);
+                if this.guest_status() {
+                    window.focus(&this.connection_focus, cx);
+                }
+            }))
+    }
+}
+
+fn provider_entry_hint(provider: ProviderId) -> &'static str {
+    match provider {
+        ProviderId::Spotify | ProviderId::SoundCloud => crate::tr!("account.entry-browser"),
+        ProviderId::YandexMusic => crate::tr!("account.entry-code"),
+        ProviderId::YouTubeMusic => crate::tr!("account.entry-choose"),
+        ProviderId::Jellyfin | ProviderId::OpenSubsonic => crate::tr!("account.entry-server"),
     }
 }
 
@@ -473,6 +502,15 @@ fn brand(m: Metrics, intro: Option<f32>, cx: &Context<MainView>) -> Div {
                         .child("Mediadeka"),
                 ),
         )
+        .when(intro.is_none(), |brand| {
+            brand.child(
+                div()
+                    .text_size(m.span(11., 14.))
+                    .line_height(m.span(15., 20.))
+                    .text_color(palette.dimmed())
+                    .child(crate::tr!("account.welcome-caption")),
+            )
+        })
         .when_some(
             intro.filter(|visibility| *visibility > 0.08),
             |brand, visibility| {

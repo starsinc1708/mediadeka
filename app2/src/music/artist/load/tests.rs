@@ -142,7 +142,7 @@ fn revoked_origin_recovers_only_the_exact_alternates_cached_by_healthy_accounts(
             Some(&origin_account.profile.id),
             &cancelled,
             &|update| emitted.borrow_mut().push(update),
-            &[],
+            catalog::Sources::Connected(&[]),
         )
         .is_ok()
     );
@@ -181,7 +181,7 @@ fn revoked_origin_recovers_only_the_exact_alternates_cached_by_healthy_accounts(
             Some("other-account"),
             &cancelled,
             &|update| unknown_scope.borrow_mut().push(update),
-            &[],
+            catalog::Sources::Connected(&[]),
         )
         .is_ok()
     );

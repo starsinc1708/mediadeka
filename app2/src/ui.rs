@@ -132,6 +132,11 @@ pub fn run_desktop() {
     let preferences = StartupPreferences::startup();
     let _soloist = crate::soloist::Lifetime;
     application().run(move |cx| {
+        #[cfg(not(any(windows, target_os = "linux")))]
+        cx.on_app_quit(|_| {
+            crate::runtime::disk().spawn(crate::providers::shutdown_spotify_catalog)
+        })
+        .detach();
         #[cfg(target_os = "macos")]
         {
             crate::install_macos_soundcloud_browser(cx);
@@ -158,6 +163,8 @@ pub fn run_desktop() {
             }
         }
     });
+    #[cfg(any(windows, target_os = "linux"))]
+    crate::providers::shutdown_spotify_catalog();
 }
 
 pub fn open_main_window(cx: &mut App) -> gpui::Result<WindowHandle<MainView>> {
@@ -418,7 +425,7 @@ pub struct MainView {
     appearance_writes: appearance::Writes,
     settings_saved: bool,
     language_settings: settings::LanguageSettings,
-    appearance_notice: Option<String>,
+    visual_preset_copied: bool,
     gallery_open: bool,
     appearance_quality_select: components::overlay::Select,
     #[cfg(feature = "capture")]
@@ -591,27 +598,33 @@ impl MainView {
             cx.subscribe(&player, |view, _, action: &SharedRoomUserAction, cx| {
                 view.shared_room_transport(*action, cx);
             });
-        let player_subscription = cx.observe_in(&player, window, |view, player, window, cx| {
-            let state = player.read(cx).snapshot();
-            if view.player_snapshot != state {
-                if view.player_snapshot.queue_revision != state.queue_revision {
-                    view.panel.update_queue_list(player.read(cx), cx);
-                }
-                view.player_snapshot = state;
-                view.refresh_genius_credits(cx);
-                if !player.read(cx).dormant() {
+        let mut prefetch_repeat = player.read(cx).repeat_mode();
+        let player_subscription =
+            cx.observe_in(&player, window, move |view, player, window, cx| {
+                let state = player.read(cx).snapshot();
+                let repeat = player.read(cx).repeat_mode();
+                let repeat_changed = std::mem::replace(&mut prefetch_repeat, repeat) != repeat;
+                if view.player_snapshot != state {
+                    if view.player_snapshot.queue_revision != state.queue_revision {
+                        view.panel.update_queue_list(player.read(cx), cx);
+                    }
+                    view.player_snapshot = state;
+                    view.refresh_genius_credits(cx);
+                    if !player.read(cx).dormant() {
+                        view.playback_prefetch_changed(cx);
+                    }
+                    view.station_player_changed(cx);
+                    view.recommendation_player_changed(cx);
+                    view.autoplay_player_changed(cx);
+                    view.update_player_favorite(cx);
+                    if view.player_snapshot.soloist_setup_required {
+                        view.open_soloist_on_playback(view.player_snapshot.clone(), window, cx);
+                    }
+                    cx.notify();
+                } else if repeat_changed && !player.read(cx).dormant() {
                     view.playback_prefetch_changed(cx);
                 }
-                view.station_player_changed(cx);
-                view.recommendation_player_changed(cx);
-                view.autoplay_player_changed(cx);
-                view.update_player_favorite(cx);
-                if view.player_snapshot.soloist_setup_required {
-                    view.open_soloist_on_playback(view.player_snapshot.clone(), window, cx);
-                }
-                cx.notify();
-            }
-        });
+            });
         let visibility_subscription = visible.then(|| {
             cx.observe_window_visibility(window, |view, visibility, window, cx| {
                 let hidden = !visibility.is_visible();
@@ -691,7 +704,7 @@ impl MainView {
             appearance_writes: appearance::Writes::default(),
             settings_saved: false,
             language_settings: settings::LanguageSettings::default(),
-            appearance_notice: None,
+            visual_preset_copied: false,
             gallery_open: false,
             appearance_quality_select: components::overlay::Select::new(830, cx),
             #[cfg(feature = "capture")]
@@ -793,6 +806,7 @@ impl MainView {
             })
             .detach();
         }
+        view.load_local_wave_balance(cx);
         view.load_track_display(cx);
         view
     }
@@ -1133,7 +1147,7 @@ impl Render for MainView {
         }
         self.prepare_panel_geometry(window, cx);
         self.settle_pending_scroll(window, cx);
-        self.settle_home_source_updates(window);
+        self.settle_home_source_updates(window, cx);
         self.prepare_library_view(window);
         self.request_library_window(cx);
         let startup = matches!(self.state.screen(), Screen::Pending(Intent::Startup));
@@ -1286,18 +1300,24 @@ fn chrome(window: &Window, cx: &Context<MainView>) -> impl IntoElement {
 }
 
 fn window_controls(window: &Window, cx: &Context<MainView>) -> Div {
+    let viewport = window.viewport_size();
+    let compact = viewport.width < px(740.) || viewport.height < px(420.);
+    let width = if compact { 32. } else { CHROME_BUTTON_WIDTH };
+    let height = if compact { 28. } else { 34. };
+    let glyph_size = if compact { 14. } else { 17. };
+    let dimensions = (width, height);
     let (maximize_name, maximize_icon) = if window.is_maximized() {
         (
             crate::tr!("window.restore"),
             Icon::new(IconName::Copy)
-                .pixel_size(px(17.))
+                .pixel_size(px(glyph_size))
                 .color(primary()),
         )
     } else {
         (
             crate::tr!("window.maximize"),
             Icon::new(IconName::Square)
-                .pixel_size(px(17.))
+                .pixel_size(px(glyph_size))
                 .color(primary()),
         )
     };
@@ -1314,8 +1334,8 @@ fn window_controls(window: &Window, cx: &Context<MainView>) -> Div {
                 true,
                 false,
             )
-            .pixel_size(px(34.))
-            .glyph_size(px(19.))
+            .pixel_size(px(height))
+            .glyph_size(px(if compact { 16. } else { 19. }))
             .on_click(cx.listener(|view, _, window, cx| view.show_mini_player(window, cx))),
         )
         .child(
@@ -1324,10 +1344,11 @@ fn window_controls(window: &Window, cx: &Context<MainView>) -> Div {
                 crate::tr!("window.diagnostics"),
                 svg()
                     .path("diagnostics.svg")
-                    .size(px(17.))
+                    .size(px(glyph_size))
                     .flex_none()
                     .text_color(primary()),
                 99,
+                dimensions,
             )
             .on_activate(cx.listener(|view, _, window, cx| view.show_diagnostics(window, cx))),
         )
@@ -1336,22 +1357,26 @@ fn window_controls(window: &Window, cx: &Context<MainView>) -> Div {
                 "minimize",
                 crate::tr!("window.minimize"),
                 Icon::new(IconName::Minus)
-                    .pixel_size(px(17.))
+                    .pixel_size(px(glyph_size))
                     .color(primary()),
                 100,
+                dimensions,
             )
             .on_activate(|_, window, cx| native::run(Command::Minimize, window, cx)),
         )
         .child(
-            chrome_button("maximize", maximize_name, maximize_icon, 101)
+            chrome_button("maximize", maximize_name, maximize_icon, 101, dimensions)
                 .on_activate(|_, window, cx| native::run(Command::ToggleMaximize, window, cx)),
         )
         .child(
             chrome_button(
                 "close",
                 crate::tr!("window.close"),
-                Icon::new(IconName::X).pixel_size(px(17.)).color(primary()),
+                Icon::new(IconName::X)
+                    .pixel_size(px(glyph_size))
+                    .color(primary()),
                 102,
+                dimensions,
             )
             .on_activate(cx.listener(|view, _, window, cx| {
                 if view.close_after_saved_route(window, cx) {
@@ -1359,7 +1384,7 @@ fn window_controls(window: &Window, cx: &Context<MainView>) -> Div {
                 }
             })),
         )
-        .pr(px(CHROME_END_PADDING))
+        .pr(px(if compact { 2. } else { CHROME_END_PADDING }))
 }
 
 fn chrome_button(
@@ -1367,12 +1392,13 @@ fn chrome_button(
     label: &'static str,
     glyph: impl IntoElement,
     order: isize,
+    (width, height): (f32, f32),
 ) -> Stateful<Div> {
     let color = if id == "close" { 0xad3153 } else { 0x635675 };
     let hover = gpui::Hsla::from(gpui::rgb(color)).alpha(0.44);
     button(id, SharedString::from(label), order)
-        .h(px(34.))
-        .w(px(CHROME_BUTTON_WIDTH))
+        .h(px(height))
+        .w(px(width))
         .justify_center()
         .rounded(px(8.))
         .hover(move |style| style.bg(hover))

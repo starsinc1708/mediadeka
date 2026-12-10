@@ -244,6 +244,7 @@ impl Cooldown {
                         && let Some(delay) =
                             transport::response_delay(status, response.headers(), attempt)
                     {
+                        drop(response);
                         transport::wait_for(Some(cancelled), delay)?;
                         attempt += 1;
                         continue;

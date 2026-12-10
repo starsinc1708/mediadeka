@@ -92,14 +92,17 @@ pub(in crate::ui) fn playlist_cover(
     cover(url, candidates, seed, edge, radius, None)
 }
 
-pub(super) fn playlist_hero_cover(
-    url: Option<&str>,
-    candidates: &[String],
-    seed: Seed,
-    edge: f32,
-    radius: f32,
-) -> Div {
-    cover(url, candidates, seed, edge, radius, Some(HERO_IMAGE_EDGE))
+pub(super) fn playlist_hero_cover(url: Option<&str>, edge: f32, radius: f32) -> Div {
+    fluid_cover_slot(edge, radius).children(url.filter(|url| !url.is_empty()).map(|url| {
+        crate::ui::components::artwork::remote_rounded_or_at_edge(
+            Some(url),
+            false,
+            px(radius),
+            true,
+            Some(HERO_IMAGE_EDGE),
+            |_, _, _| None,
+        )
+    }))
 }
 
 fn cover(

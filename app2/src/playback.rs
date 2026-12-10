@@ -45,7 +45,9 @@ pub(crate) use sound_preferences::{
     EqBand, EqPreset, EqualizerSettings, MAX_BANDS, Normalization, SoundPreferences,
 };
 use source_choice::SourceStart;
-pub(crate) use source_choice::{SourceKey, SourceOption, SourcePreference, SourcePriority};
+pub(crate) use source_choice::{
+    SourceFallback, SourceKey, SourceOption, SourcePreference, SourcePriority,
+};
 pub(crate) use transitions::{ReplayGain, TransitionPreferences};
 use transitions::{TransitionHandoff, TransitionPlan, same_local_album};
 pub(crate) use worker::available_sources;
@@ -110,7 +112,7 @@ pub(crate) fn can_resolve(key: &PlaylistKey, track: &PlaylistTrack) -> bool {
     track.media.is_some() || crate::music::sound::recording(key, track).is_some()
 }
 
-fn is_opensubsonic_track(key: &PlaylistKey, track: &PlaylistTrack) -> bool {
+pub(crate) fn is_opensubsonic_track(key: &PlaylistKey, track: &PlaylistTrack) -> bool {
     matches!(
         track.media,
         Some(Media::Provider {
@@ -175,12 +177,19 @@ pub(crate) struct SoundDetails {
     pub output_signal: Option<SignalFormat>,
     pub time_to_sound_ms: Option<u64>,
     pub reason: Option<String>,
+    #[serde(skip)]
+    pub audio_profile: Option<String>,
+    #[serde(skip)]
+    pub source_fallback: Option<SourceFallback>,
+    #[serde(skip)]
+    pub strict_source: Option<ProviderId>,
 }
 
 /// The first frame of a generation that actually produced sound.
 #[derive(Clone)]
 pub(crate) struct SoundStarted {
     pub generation: u64,
+    pub started_at: i64,
     pub entry: QueueEntry,
     pub source: SoundSource,
     pub details: SoundDetails,
@@ -280,6 +289,7 @@ pub(crate) struct Playback {
     automatic_start_from: Option<usize>,
     repeat: Repeat,
     reported_generation: Option<u64>,
+    recommendation_started_at: Option<i64>,
     started: Option<SoundStarted>,
     completed_listening: Option<ListeningSample>,
     station_ended: Option<StationTrackEnded>,
@@ -288,6 +298,9 @@ pub(crate) struct Playback {
     prefetched_near_end: bool,
     prefer_uncensored: bool,
     source_priority: SourcePriority,
+    source_profile: Option<String>,
+    source_revision: u64,
+    explicit_source: Option<(u64, SourceOption, bool)>,
     transition_preferences: TransitionPreferences,
     output_mode: OutputMode,
     bit_perfect_volume: Option<f64>,
@@ -385,8 +398,14 @@ impl Playback {
         self.prefer_uncensored = prefer;
     }
 
-    pub(crate) fn set_source_priority(&mut self, priority: SourcePriority) {
+    pub(crate) fn set_source_priority(&mut self, priority: SourcePriority, profile: Option<&str>) {
+        if self.source_priority == priority && self.source_profile.as_deref() == profile {
+            return;
+        }
         self.source_priority = priority;
+        self.source_profile = profile.map(str::to_owned);
+        self.source_revision = self.source_revision.wrapping_add(1);
+        self.update_prefetch(false);
     }
 
     pub(crate) fn bit_perfect(&self) -> bool {
@@ -427,7 +446,69 @@ impl Playback {
         }
     }
 
-    pub(crate) fn select_source(&mut self, source: SourceKey) {
+    pub(crate) fn select_audio_option(&mut self, option: SourceOption) {
+        if self.shared_room.is_some() || self.video_holds_audio || self.current().is_none() {
+            return;
+        }
+        let paused = self.frame.status == Status::Paused
+            || self.failed_audio_choice().is_some_and(|(_, paused)| paused);
+        self.start_explicit_audio(&option.key, paused);
+        self.explicit_source = Some((self.generation, option, paused));
+    }
+
+    pub(crate) fn failed_audio_choice(&self) -> Option<(&SourceOption, bool)> {
+        self.explicit_source
+            .as_ref()
+            .and_then(|(generation, option, paused)| {
+                (*generation == self.generation && matches!(self.frame.status, Status::Failed(_)))
+                    .then_some((option, *paused))
+            })
+    }
+
+    pub(crate) fn retry_audio_choice(&mut self) {
+        if let Some((option, _)) = self.failed_audio_choice() {
+            self.select_audio_option(option.clone());
+        }
+    }
+
+    pub(crate) fn retry_audio_with_profile_policy(&mut self) {
+        if let Some((_, paused)) = self.failed_audio_choice() {
+            self.start_current_with(
+                self.position(),
+                None,
+                SourceStart {
+                    preference: self.profile_source_preference(),
+                    paused,
+                },
+            );
+        }
+    }
+
+    pub(crate) fn failed_strict_source(&self) -> Option<ProviderId> {
+        if self.frame.generation == self.generation
+            && matches!(self.frame.status, Status::Failed(_))
+        {
+            self.frame.sound.strict_source
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn retry_audio_automatically_once(&mut self) {
+        if self.failed_strict_source().is_none() {
+            return;
+        }
+        self.start_current_with(self.position(), None, SourceStart::default());
+    }
+
+    pub(crate) fn retry_strict_source(&mut self) {
+        if self.failed_strict_source().is_none() {
+            return;
+        }
+        self.start_current(self.position());
+    }
+
+    fn start_explicit_audio(&mut self, source: &SourceKey, paused: bool) {
         if self.shared_room.is_some() || self.video_holds_audio || self.current().is_none() {
             return;
         }
@@ -445,8 +526,8 @@ impl Playback {
             },
             None,
             SourceStart {
-                preference: SourcePreference::Only(source),
-                paused: self.frame.status == Status::Paused,
+                preference: SourcePreference::Only(source.clone()),
+                paused,
             },
         );
     }
@@ -610,6 +691,12 @@ impl Playback {
 
     pub(crate) fn audio_device(&self) -> &str {
         self.frame.renderer.as_deref().unwrap_or(&self.frame.device)
+    }
+
+    pub(crate) fn observed_audio_output(&self) -> Option<&str> {
+        (self.frame.generation == self.generation)
+            .then_some(self.frame.output.as_deref())
+            .flatten()
     }
 
     pub(crate) fn equalizer_output(&self) -> Option<AudioDevice> {
@@ -821,6 +908,12 @@ impl Playback {
             Status::Paused => {
                 self.send(Command::Pause(false));
             }
+            Status::Failed(_) if self.failed_audio_choice().is_some() => {
+                self.retry_audio_choice();
+            }
+            Status::Failed(_) if self.failed_strict_source().is_some() => {
+                self.retry_strict_source();
+            }
             Status::Failed(_) if self.soloist_setup_required() && self.current().is_some() => {
                 self.start_current(self.position());
             }
@@ -883,6 +976,15 @@ impl Playback {
     pub(crate) fn next(&mut self) {
         if let Some(next) = self.queue.next(self.repeat == Repeat::All) {
             if !self.frame.completed {
+                if self.reported_generation == Some(self.generation)
+                    && self.shared_room.is_none()
+                    && matches!(self.frame.status, Status::Playing | Status::Paused)
+                    && let (Some(entry), Some((_, following))) =
+                        (self.current(), self.queue.at(next))
+                    && !entry.same_recording(following)
+                {
+                    crate::music::recommendations::record_skip(entry);
+                }
                 self.report_station_end(true);
             }
             self.start_queued(next);
@@ -1065,6 +1167,7 @@ impl Playback {
                 self.frame.completed = false;
                 return PollChange::Transport;
             }
+            self.record_recommendation_listen();
             self.report_station_end(false);
             if self.frame.sleep_halted || self.frame.checkpoint_stopped {
                 return PollChange::Transport;
@@ -1097,11 +1200,13 @@ impl Playback {
         self.frame.listened = handoff.outgoing_listened;
         self.report_collection_progress(true, true);
         self.completed_listening = self.listening_sample_in(ListeningPhase::Ended);
+        self.record_recommendation_listen();
         self.report_station_end(false);
 
         let next = self.queue.next(self.repeat == Repeat::All);
         let valid = !self.video_holds_audio
             && self.repeat != Repeat::One
+            && handoff.source_revision == self.source_revision
             && next
                 .and_then(|index| self.queue.at(index))
                 .is_some_and(|(id, _)| id == handoff.entry_id);
@@ -1230,6 +1335,31 @@ impl Playback {
         });
     }
 
+    fn record_recommendation_listen(&mut self) {
+        if self.shared_room.is_some()
+            || self.video_holds_audio
+            || self.reported_generation != Some(self.generation)
+        {
+            return;
+        }
+        let Some(started_at) = self.recommendation_started_at.take() else {
+            return;
+        };
+        let Some(entry) = self.current() else { return };
+        let Some(duration) = self
+            .duration()
+            .and_then(|seconds| Duration::try_from_secs_f64(seconds).ok())
+        else {
+            return;
+        };
+        crate::music::recommendations::record_local_listen(
+            entry,
+            started_at,
+            self.frame.listened,
+            duration,
+        );
+    }
+
     fn report_start(&mut self) {
         if self.reported_generation == Some(self.generation) {
             return;
@@ -1243,8 +1373,13 @@ impl Playback {
         };
         self.reported_generation = Some(self.generation);
         self.resume_position = None;
+        let started_at = chrono::Utc::now().timestamp();
+        self.recommendation_started_at = (source == SoundSource::LocalFile
+            && matches!(entry.playlist, PlaylistKey::Local(id) if id > 0))
+        .then_some(started_at);
         self.started = Some(SoundStarted {
             generation: self.generation,
+            started_at,
             source,
             entry,
             details: self.frame.sound.clone(),
@@ -1255,11 +1390,21 @@ impl Playback {
         self.start_current_from(position, None);
     }
 
-    fn start_current_from(&mut self, position: f64, automatic_from: Option<usize>) {
-        let preference = match self.source_priority {
+    fn profile_source_preference(&self) -> SourcePreference {
+        match self.source_priority {
             SourcePriority::Automatic => SourcePreference::Automatic,
+            SourcePriority::PreferProvider(provider) => {
+                SourcePreference::ProfilePriority(provider, self.source_profile.clone())
+            }
+            SourcePriority::StrictProvider(provider) => {
+                SourcePreference::StrictProfile(provider, self.source_profile.clone())
+            }
             priority => SourcePreference::Priority(priority),
-        };
+        }
+    }
+
+    fn start_current_from(&mut self, position: f64, automatic_from: Option<usize>) {
+        let preference = self.profile_source_preference();
         self.start_current_with(
             position,
             automatic_from,
@@ -1283,6 +1428,7 @@ impl Playback {
         let Some(entry) = self.current().cloned() else {
             return;
         };
+        self.explicit_source = None;
         self.generation = self.generation.wrapping_add(1);
         self.automatic_start_from = automatic_from;
         self.resume_position = None;
@@ -1305,6 +1451,7 @@ impl Playback {
         self.frame.paused_source = None;
         self.frame.uncensored = false;
         self.frame.sound = SoundDetails::default();
+        self.frame.sound.strict_source = source_start.preference.strict_provider();
         self.send(Command::Load {
             entry: Box::new(entry),
             position,
@@ -1326,7 +1473,11 @@ impl Playback {
                 return;
             }
             self.send(Command::Prefetch {
-                entries: self.upcoming().cloned().collect(),
+                entries: if self.profile_source_preference().allows_prefetch() {
+                    self.upcoming().cloned().collect()
+                } else {
+                    Vec::new()
+                },
                 near_end,
             });
         }
@@ -1346,10 +1497,16 @@ impl Playback {
         if matches!(next.playlist, PlaylistKey::Station { .. }) {
             return None;
         }
+        let source_preference = self.profile_source_preference();
+        if !source_preference.uses_direct_local_file() {
+            return None;
+        }
         Some(TransitionPlan {
             id,
             entry: next.clone(),
             same_local_album: same_local_album(current, next),
+            source_preference,
+            source_revision: self.source_revision,
         })
     }
 

@@ -1,5 +1,3 @@
-use std::collections::BTreeSet;
-
 use gpui::{
     Context, Div, FontWeight, Pixels, Role, SharedString, Stateful, accesskit::Toggled, div,
     prelude::*, px,
@@ -16,7 +14,11 @@ use crate::{
             Activate, button, focus_reveal::RevealFocusedItem, glass_control::Tone,
             music::fluid_cover,
         },
-        fluid_glass::artwork::Seed,
+        design_system::controls::{ControlDensity, ControlState, ControlVariant},
+        fluid_glass::{
+            artwork::Seed,
+            tokens::{space, text},
+        },
         playlist::navigation::Destination,
         theme::secondary,
         workspace::MusicTarget,
@@ -80,20 +82,14 @@ impl MainView {
             return None;
         }
         let filters = &detail.release_filters;
-        let mut providers = BTreeSet::new();
-        providers.extend(
-            profile
-                .sources
-                .iter()
-                .map(|page| page.page.reference.provider),
-        );
-        providers.extend(filters.sources.iter().copied());
+        let providers = detail.discography.sources.union(&filters.sources).copied();
+        let show_sources = detail.discography.sources.len() > 1 || !filters.sources.is_empty();
         let source_controls = std::iter::once((
             "artist-source-all".to_owned(),
             crate::tr!("catalog.all-services"),
             Filter::Source(None),
         ))
-        .chain(providers.into_iter().map(|provider| {
+        .chain(providers.map(|provider| {
             (
                 format!("artist-source-{}", provider.as_str()),
                 provider.display_name(),
@@ -102,46 +98,69 @@ impl MainView {
         }));
         let type_controls = [
             (
-                "artist-type-all",
-                crate::tr!("catalog.all-types"),
-                Filter::Kind(None),
-            ),
-            (
                 "artist-type-album",
                 crate::tr!("library.albums"),
-                Filter::Kind(Some(ReleaseKind::Album)),
+                ReleaseKind::Album,
             ),
             (
                 "artist-type-single",
                 crate::tr!("catalog.singles"),
-                Filter::Kind(Some(ReleaseKind::Single)),
+                ReleaseKind::Single,
             ),
-            ("artist-type-ep", "EP", Filter::Kind(Some(ReleaseKind::Ep))),
+            ("artist-type-ep", "EP", ReleaseKind::Ep),
         ];
+        let show_types =
+            filters.kind.is_some() || detail.discography.kinds.into_iter().any(|kind| kind);
         let releases = detail.discography.indices.clone();
         let release_count = releases.len();
         let controls = div()
             .flex()
             .flex_col()
             .gap(px(5.))
-            .child(filter_row(
-                crate::tr!("library.services-column"),
-                source_controls
-                    .enumerate()
-                    .map(|(index, (id, name, filter))| {
-                        self.artist_filter(id, name, filter, 375 + index as isize, filters, cx)
-                    }),
-            ))
-            .child(filter_row(
-                crate::tr!("catalog.release-type"),
-                type_controls
+            .when(show_sources, |controls| {
+                controls.child(filter_row(
+                    "artist-filter-sources",
+                    crate::tr!("library.services-column"),
+                    source_controls
+                        .enumerate()
+                        .map(|(index, (id, name, filter))| {
+                            self.artist_filter(id, name, filter, 375 + index as isize, filters, cx)
+                        }),
+                ))
+            })
+            .when(show_types, |controls| {
+                let all = self.artist_filter(
+                    "artist-type-all",
+                    crate::tr!("catalog.all-types"),
+                    Filter::Kind(None),
+                    382,
+                    filters,
+                    cx,
+                );
+                let types = type_controls
                     .into_iter()
                     .enumerate()
-                    .map(|(index, (id, name, filter))| {
-                        self.artist_filter(id, name, filter, 382 + index as isize, filters, cx)
-                    }),
-            ))
+                    .filter(|(index, (_, _, kind))| {
+                        detail.discography.kinds[*index] || filters.kind == Some(*kind)
+                    })
+                    .map(|(index, (id, name, kind))| {
+                        self.artist_filter(
+                            id,
+                            name,
+                            Filter::Kind(Some(kind)),
+                            383 + index as isize,
+                            filters,
+                            cx,
+                        )
+                    });
+                controls.child(filter_row(
+                    "artist-filter-types",
+                    crate::tr!("catalog.release-type"),
+                    std::iter::once(all).chain(types),
+                ))
+            })
             .child(filter_row(
+                "artist-filter-sort",
                 crate::tr!("library.sort"),
                 [
                     self.artist_filter(
@@ -160,16 +179,18 @@ impl MainView {
                         filters,
                         cx,
                     ),
-                    self.artist_filter(
-                        "artist-filter-reset",
-                        crate::tr!("action.reset"),
-                        Filter::Reset,
-                        388,
-                        filters,
-                        cx,
-                    ),
                 ],
-            ));
+            ))
+            .when(filters != &ReleaseFilters::default(), |controls| {
+                controls.child(div().flex().child(self.artist_filter(
+                    "artist-filter-reset",
+                    crate::tr!("action.reset"),
+                    Filter::Reset,
+                    388,
+                    filters,
+                    cx,
+                )))
+            });
         let gap = if compact { 8. } else { 12. };
         let render_card = move |view: &MainView,
                                 detail: &Detail,
@@ -314,11 +335,17 @@ impl MainView {
         let selected = filter.selected(state);
         let name = name.to_owned();
         let material = self.glass_controls(cx);
-        let button = button(id.into(), name.clone(), order)
-            .h(px(28.))
-            .px(px(8.))
-            .rounded_full()
-            .text_size(px(12.))
+        let variant = if matches!(filter, Filter::Reset) {
+            ControlVariant::TextAction
+        } else {
+            ControlVariant::SecondaryButton
+        };
+        let button = variant
+            .with_density(
+                button(id.into(), name.clone(), order),
+                ControlDensity::Compact,
+            )
+            .text_size(px(text::CAPTION))
             .when(!matches!(filter, Filter::Reset), |button| {
                 button.aria_toggled(if selected {
                     Toggled::True
@@ -326,17 +353,23 @@ impl MainView {
                     Toggled::False
                 })
             });
-        let tone = if selected {
-            Tone::Selected
-        } else {
-            Tone::Quiet
-        };
-        material
-            .paint(button, tone)
+        variant
+            .paint(
+                button,
+                material,
+                ControlState {
+                    active: selected,
+                    ..Default::default()
+                },
+            )
             .child(name)
             .on_activate(cx.listener(move |view, _, _, cx| {
                 if let Some(detail) = view.music.object.as_mut() {
+                    let previous = detail.release_filters.clone();
                     filter.apply(&mut detail.release_filters);
+                    if previous == detail.release_filters {
+                        return;
+                    }
                     detail.update_discography();
                     detail.artist_return = None;
                     detail.artist_restore = None;
@@ -534,17 +567,27 @@ impl MainView {
 }
 
 fn filter_row(
+    id: &'static str,
     label: &'static str,
     buttons: impl IntoIterator<Item = Stateful<Div>>,
 ) -> Stateful<Div> {
     div()
-        .id(label)
+        .id(id)
+        .accessibility_id(id)
         .role(Role::Group)
         .aria_label(label)
         .flex()
         .flex_wrap()
         .items_center()
-        .gap(px(4.))
+        .gap(px(space::XS))
+        .child(
+            div()
+                .flex_none()
+                .pr(px(space::XS))
+                .text_size(px(text::CAPTION))
+                .text_color(secondary())
+                .child(label),
+        )
         .children(buttons)
 }
 

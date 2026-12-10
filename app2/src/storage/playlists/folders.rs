@@ -301,50 +301,47 @@ fn canonical_missing_path(path: &Path) -> Option<PathBuf> {
     None
 }
 
-fn path_is_under(column: &str) -> String {
-    format!(
-        "({column} = ?2 COLLATE NOCASE OR substr({column}, 1, length(?2) + 1) = ?2 || ?3 COLLATE NOCASE)"
-    )
-}
-
 fn delete_path(transaction: &Transaction<'_>, id: i64, path: &str) -> Result<usize> {
-    let tracks = transaction.execute(
-        &format!(
-            "DELETE FROM local_playlist_track WHERE playlist_id = ?1 AND {}",
-            path_is_under("path")
-        ),
-        params![id, path, std::path::MAIN_SEPARATOR_STR],
-    )?;
-    transaction.execute(
-        "DELETE FROM local_tag_cache
+    let tracks = transaction
+        .prepare_cached(
+            "DELETE FROM local_playlist_track
+         WHERE playlist_id = ?1
+           AND (path = ?2 COLLATE NOCASE
+                OR substr(path, 1, length(?2) + 1) = ?2 || ?3 COLLATE NOCASE)",
+        )?
+        .execute(params![id, path, std::path::MAIN_SEPARATOR_STR])?;
+    transaction
+        .prepare_cached(
+            "DELETE FROM local_tag_cache
          WHERE path = ?1 COLLATE NOCASE
             OR substr(path, 1, length(?1) + 1) = ?1 || ?2 COLLATE NOCASE",
-        params![path, std::path::MAIN_SEPARATOR_STR],
-    )?;
+        )?
+        .execute(params![path, std::path::MAIN_SEPARATOR_STR])?;
     Ok(tracks)
 }
 
 fn prune_staged(transaction: &Transaction<'_>, id: i64, prefix: &str) -> Result<usize> {
-    let tracks = transaction.execute(
-        &format!(
+    let tracks = transaction
+        .prepare_cached(
             "DELETE FROM local_playlist_track
-             WHERE playlist_id = ?1 AND {}
-               AND NOT EXISTS (
-                   SELECT 1 FROM temp.import_track AS staged
-                   WHERE staged.path COLLATE NOCASE = local_playlist_track.path COLLATE NOCASE)",
-            path_is_under("path")
-        ),
-        params![id, prefix, std::path::MAIN_SEPARATOR_STR],
-    )?;
-    transaction.execute(
-        "DELETE FROM local_tag_cache
+         WHERE playlist_id = ?1
+           AND (path = ?2 COLLATE NOCASE
+                OR substr(path, 1, length(?2) + 1) = ?2 || ?3 COLLATE NOCASE)
+           AND NOT EXISTS (
+               SELECT 1 FROM temp.import_track AS staged
+               WHERE staged.path COLLATE NOCASE = local_playlist_track.path COLLATE NOCASE)",
+        )?
+        .execute(params![id, prefix, std::path::MAIN_SEPARATOR_STR])?;
+    transaction
+        .prepare_cached(
+            "DELETE FROM local_tag_cache
          WHERE (path = ?1 COLLATE NOCASE
                 OR substr(path, 1, length(?1) + 1) = ?1 || ?2 COLLATE NOCASE)
            AND NOT EXISTS (
                SELECT 1 FROM temp.import_track AS staged
                WHERE staged.path COLLATE NOCASE = local_tag_cache.path COLLATE NOCASE)",
-        params![prefix, std::path::MAIN_SEPARATOR_STR],
-    )?;
+        )?
+        .execute(params![prefix, std::path::MAIN_SEPARATOR_STR])?;
     Ok(tracks)
 }
 

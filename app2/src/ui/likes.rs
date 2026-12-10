@@ -23,7 +23,9 @@ use std::{
 use gpui::{Context, FocusHandle, Task, Window};
 
 use crate::{
-    music::likes::{self, Destination, LikeIdentity, Match, State, Subject},
+    music::likes::{
+        self, Destination, LikeIdentity, Match, RemoteIntent, StageError, State, Subject,
+    },
     providers::ProviderId,
     storage::Store,
 };
@@ -132,7 +134,7 @@ enum Presentation {
 
 struct Dialog {
     subject: Subject,
-    recording_aliases: Vec<LikeIdentity>,
+    recordings: Vec<Subject>,
     presentation: Presentation,
     mark_revision: u64,
     return_focus: Option<FocusHandle>,
@@ -175,10 +177,18 @@ impl PendingWrite {
     }
 }
 
+#[derive(Clone)]
 struct Mutation {
     recording: Option<Arc<Match>>,
     liked: bool,
     explicit_match: bool,
+    resume: Option<RemoteIntent>,
+}
+
+#[derive(Clone)]
+struct FailedWrite {
+    row: Destination,
+    mutation: Mutation,
 }
 
 struct CachedMark {
@@ -201,6 +211,7 @@ pub(super) struct LikeUi {
     cached_marks: HashMap<LikeIdentity, BTreeMap<Provider, CachedMark>>,
     mark_revision: u64,
     write_errors: HashMap<LikeIdentity, BTreeMap<Provider, String>>,
+    failed_writes: HashMap<(LikeIdentity, Provider), FailedWrite>,
     accounts: BTreeMap<ProviderId, String>,
     writes: HashMap<(LikeIdentity, Provider), PendingWrite>,
     dialog: Option<Dialog>,
@@ -294,6 +305,12 @@ impl LikeUi {
         })
     }
 
+    fn failed_write(&self, subject: &LikeIdentity, row: &Destination) -> Option<&FailedWrite> {
+        self.failed_writes
+            .get(&(subject.clone(), row.provider))
+            .filter(|failure| failure.row.same_binding(row))
+    }
+
     pub(super) fn cancel_account(&self, provider: ProviderId) {
         for ((_, destination), write) in &self.writes {
             if *destination == Some(provider) {
@@ -309,6 +326,8 @@ impl LikeUi {
         self.loading.clear();
         self.dialog = None;
         self.write_errors.clear();
+        self.failed_writes
+            .retain(|(_, destination), _| *destination != Some(provider));
     }
 }
 
@@ -411,11 +430,7 @@ impl MainView {
         let mark_revision = self.likes.next_mark_revision();
         self.likes.dialog = Some(Dialog {
             subject: subject.clone(),
-            recording_aliases: recordings
-                .iter()
-                .filter(|recording| recording.identity != subject.identity)
-                .map(|recording| recording.identity.clone())
-                .collect(),
+            recordings: recordings.clone(),
             presentation,
             mark_revision,
             return_focus: window.focused(cx),
@@ -487,6 +502,16 @@ impl MainView {
             }
         };
         if let Some(dialog) = current {
+            self.likes
+                .failed_writes
+                .retain(|(identity, provider), failure| {
+                    *identity != subject.identity
+                        || rows.iter().any(|row| {
+                            row.provider == *provider
+                                && row.can_retry()
+                                && failure.row.same_binding(row)
+                        })
+                });
             dialog.choices = Some(rows.clone());
             self.cache_like_status(cx);
         }
@@ -525,10 +550,13 @@ impl MainView {
             }
         });
         let new_value = action != LikeAction::Remove;
+        let retrying = selected
+            .iter()
+            .any(|row| self.likes.failed_write(&subject.identity, row).is_some());
         let needs_selection = selected
             .iter()
             .any(|row| matches!(row.state, State::Unmatched | State::Error(_)));
-        if needs_selection
+        if (needs_selection || retrying)
             && let Some(dialog) = self.likes.dialog.as_mut()
             && dialog.subject.identity == subject.identity
         {
@@ -537,6 +565,9 @@ impl MainView {
             }
             dialog.presentation = Presentation::Modal;
             self.focus_likes(window, cx);
+        }
+        if retrying {
+            return;
         }
         if new_value {
             self.station_like_for_subject(&subject, cx);
@@ -556,6 +587,7 @@ impl MainView {
                     recording,
                     liked: new_value,
                     explicit_match: false,
+                    resume: None,
                 },
                 window,
                 cx,
@@ -590,12 +622,19 @@ impl MainView {
             recording,
             liked,
             explicit_match,
+            resume,
         } = mutation;
         let key = (subject.identity.clone(), row.provider);
         if self.likes.writes.contains_key(&key) || self.disconnecting() {
             return;
         }
-        if let Some(dialog) = self.likes.dialog.as_mut() {
+        self.likes.failed_writes.remove(&key);
+        if let Some(dialog) = self
+            .likes
+            .dialog
+            .as_mut()
+            .filter(|dialog| dialog.subject.identity == subject.identity)
+        {
             dialog.named_errors.remove(&row.provider);
         }
         let recording_aliases = self
@@ -607,30 +646,51 @@ impl MainView {
                     && dialog.presentation == Presentation::TrackSubmenu
                     && dialog.subject.identity == subject.identity
             })
-            .map_or_else(Vec::new, |dialog| dialog.recording_aliases.clone());
+            .map_or_else(Vec::new, |dialog| {
+                dialog
+                    .recordings
+                    .iter()
+                    .filter(|recording| recording.identity != subject.identity)
+                    .map(|recording| recording.identity.clone())
+                    .collect()
+            });
         let cancelled = Arc::new(AtomicBool::new(false));
         let flag = cancelled.clone();
         let cancelled_for_result = cancelled.clone();
         let tracked = key.clone();
         let profile = row.profile.clone();
-        let finished_row = row.clone();
-        let finished_recording = recording.clone();
-        let staging = recording.is_some();
+        let started_row = row.clone();
+        let mut finished_row = row.clone();
+        let mut finished_recording = recording.clone();
+        let staging = recording.is_some() && resume.is_none();
         let task = cx.spawn_in(window, async move |view, cx| {
+            let mut retry_intent = None;
+            let mut allow_retry = false;
             let result = match recording {
                 Some(recording) => {
-                    let worker = if likes::needs_native_match(&recording) {
-                        crate::runtime::network()
+                    let staged = if let Some(intent) = resume {
+                        Ok(intent)
                     } else {
-                        crate::runtime::database()
+                        let worker = if likes::needs_native_match(&recording) {
+                            crate::runtime::network()
+                        } else {
+                            crate::runtime::database()
+                        };
+                        let stage_flag = flag.clone();
+                        worker
+                            .spawn(move || {
+                                let store = Store::open_default()
+                                    .map_err(|error| StageError::Retryable(error.to_string()))?;
+                                likes::stage_remote_intent(
+                                    &store,
+                                    &row,
+                                    &recording,
+                                    liked,
+                                    &stage_flag,
+                                )
+                            })
+                            .await
                     };
-                    let stage_flag = flag.clone();
-                    let staged = worker
-                        .spawn(move || {
-                            let store = Store::open_default().map_err(|error| error.to_string())?;
-                            likes::stage_remote_intent(&store, &row, &recording, liked, &stage_flag)
-                        })
-                        .await;
                     let _ = view.update(cx, |view, cx| {
                         if let Some(write) = view.likes.writes.get_mut(&tracked)
                             && Arc::ptr_eq(&write.work.cancelled, &cancelled_for_result)
@@ -640,30 +700,37 @@ impl MainView {
                         view.finish_shutdown(cx);
                     });
                     match staged {
-                        Ok(intent) => {
+                        Ok(mut intent) => {
                             let mut retries = LIKE_RATE_LIMIT_RETRIES;
                             let mut wait_until = None;
                             loop {
                                 let subject = subject.clone();
-                                let intent = intent.clone();
                                 let send_flag = flag.clone();
-                                let result = crate::runtime::network()
+                                let (attempted, result) = crate::runtime::network()
                                     .spawn(move || {
-                                        let store = Store::open_default()
-                                            .map_err(|error| error.to_string())?;
-                                        likes::set_remote(
-                                            &store,
-                                            &subject,
-                                            intent,
-                                            explicit_match,
-                                            &send_flag,
-                                        )
+                                        let result = Store::open_default()
+                                            .map_err(|error| error.to_string().into())
+                                            .and_then(|store| {
+                                                likes::set_remote(
+                                                    &store,
+                                                    &subject,
+                                                    &mut intent,
+                                                    explicit_match,
+                                                    &send_flag,
+                                                )
+                                            });
+                                        (intent, result)
                                     })
                                     .await;
+                                intent = attempted;
+                                finished_row = intent.retry_destination(finished_row);
+                                finished_recording = Some(Arc::new(intent.recording().clone()));
                                 let error = match result {
                                     Ok(change) => break Ok(change),
                                     Err(error) => error,
                                 };
+                                allow_retry = error.retryable;
+                                retry_intent = error.retryable.then(|| intent.clone());
                                 let Some(retry_at) = error.retry_at else {
                                     break Err(error.message);
                                 };
@@ -715,7 +782,11 @@ impl MainView {
                                 });
                             }
                         }
-                        Err(error) => Err(error),
+                        Err(error) => {
+                            let (message, retryable) = error.into_failure();
+                            allow_retry = retryable;
+                            Err(message)
+                        }
                     }
                 }
                 None => {
@@ -747,13 +818,40 @@ impl MainView {
                     cx.notify();
                     return;
                 }
-                let updated = view
-                    .likes
-                    .dialog
-                    .as_mut()
-                    .filter(|dialog| dialog.subject.identity == tracked.0);
+                let updated = view.likes.dialog.as_mut().filter(|dialog| {
+                    dialog.subject.identity == tracked.0
+                        && dialog.choices.as_ref().is_none_or(|rows| {
+                            rows.iter().any(|row| {
+                                row.same_binding(&started_row) || row.same_binding(&finished_row)
+                            })
+                        })
+                });
                 if let Err(error) = result {
+                    if allow_retry {
+                        if view.likes.failed_writes.len() >= 128 {
+                            view.likes.failed_writes.clear();
+                        }
+                        view.likes.failed_writes.insert(
+                            tracked.clone(),
+                            FailedWrite {
+                                row: finished_row.clone(),
+                                mutation: Mutation {
+                                    recording: finished_recording,
+                                    liked,
+                                    explicit_match,
+                                    resume: retry_intent,
+                                },
+                            },
+                        );
+                    }
                     if let Some(dialog) = updated {
+                        if let Some(row) = dialog.choices.as_mut().and_then(|rows| {
+                            rows.iter_mut().find(|row| {
+                                row.same_binding(&started_row) || row.same_binding(&finished_row)
+                            })
+                        }) {
+                            row.adopt_binding(&finished_row);
+                        }
                         dialog.named_errors.insert(finished_row.provider, error);
                         if dialog.presentation == Presentation::Hidden {
                             dialog.presentation = Presentation::Modal;
@@ -770,11 +868,11 @@ impl MainView {
                     if let Some(dialog) = updated
                         && let Some(row) = dialog.choices.as_mut().and_then(|rows| {
                             rows.iter_mut().find(|row| {
-                                row.provider == finished_row.provider
-                                    && row.profile == finished_row.profile
+                                row.same_binding(&started_row) || row.same_binding(&finished_row)
                             })
                         })
                     {
+                        row.adopt_binding(&finished_row);
                         row.state = match finished_recording {
                             Some(recording) => State::Ready {
                                 recording,
@@ -794,6 +892,8 @@ impl MainView {
                             .changed_local_record(&tracked.0, liked);
                     }
                     view.apply_library_like(change, cx);
+                } else {
+                    view.refresh_superseded_like(&tracked.0, window, cx);
                 }
                 view.update_player_favorite(cx);
                 view.finish_shutdown(cx);
@@ -815,6 +915,28 @@ impl MainView {
         );
         self.update_player_favorite(cx);
         cx.notify();
+    }
+
+    fn refresh_superseded_like(
+        &mut self,
+        identity: &LikeIdentity,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(dialog) = self.likes.dialog.as_mut().filter(|dialog| {
+            &dialog.subject.identity == identity && dialog.presentation != Presentation::Hidden
+        }) else {
+            return;
+        };
+        let subject = dialog.subject.clone();
+        let presentation = dialog.presentation;
+        let return_focus = dialog.return_focus.clone();
+        let recordings = dialog.recordings.clone();
+        self.likes.loading.remove(identity);
+        self.open_like_picker(subject, recordings, presentation, window, cx);
+        if let Some(dialog) = self.likes.dialog.as_mut() {
+            dialog.return_focus = return_focus;
+        }
     }
 
     fn cache_like_status(&mut self, cx: &mut Context<Self>) {

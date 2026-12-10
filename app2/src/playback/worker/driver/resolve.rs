@@ -23,8 +23,8 @@ use librespot_core::SpotifyUri;
 use crate::{
     music::sound::{self, AlternateStream},
     playback::{
-        AudioQuality, ExternalPlayback, PlaybackMode, QueueEntry, SoundSource, SourceKey,
-        SourceOption, SourcePreference, SourcePriority, is_opensubsonic_track,
+        AudioQuality, ExternalPlayback, PlaybackMode, QueueEntry, SoundSource, SourceFallback,
+        SourceKey, SourceOption, SourcePreference, SourcePriority, is_opensubsonic_track,
         soloist::{Preparation, SoloistAudio},
     },
     playlist::Media,
@@ -89,20 +89,25 @@ pub(in crate::playback::worker) struct Resolved {
     pub(super) metadata_account: Option<Account>,
     pub(super) statistics_eligible: bool,
     pub(super) quality: Option<AudioQuality>,
+    pub(super) fallback: Option<SourceFallback>,
 }
 
 impl Resolved {
     pub(super) fn revalidate_account(
         &mut self,
+        strict: bool,
         current: impl FnOnce(&Account) -> bool,
     ) -> Result<(), String> {
         let Some(account) = self.account.as_ref() else {
+            if strict {
+                return Err(crate::tr!("playback.source-binding-changed").into());
+            }
             return Ok(());
         };
         if current(account) {
             return Ok(());
         }
-        if self.source == SoundSource::Cached {
+        if self.source == SoundSource::Cached && !strict {
             self.account = None;
             self.statistics_eligible = false;
             Ok(())
@@ -220,6 +225,7 @@ fn local_selection(
         metadata_account: metadata_account(entry, store),
         statistics_eligible: true,
         quality: None,
+        fallback: None,
     })
 }
 
@@ -290,6 +296,7 @@ fn source_options(entry: &QueueEntry, store: Option<&Store>) -> Vec<SourceOption
                             provider,
                             profile,
                             id,
+                            binding: Box::new(account.clone()),
                         },
                         source: provider_source(provider),
                         quality: None,
@@ -352,6 +359,18 @@ fn resolve(
     }
     if let SourcePreference::Only(key) = &request.preference {
         let store = open_store().ok();
+        if let SourceKey::Provider {
+            binding: account, ..
+        } = key
+        {
+            if !store
+                .as_ref()
+                .is_some_and(|store| store.account_binding_is_current(account).unwrap_or(false))
+            {
+                return Err(crate::tr!("playback.source-binding-changed").into());
+            }
+            decision.explicit_account = Some(account.as_ref());
+        }
         if let Some(selection) = explicit_selection(
             &mut decision,
             store.as_ref(),
@@ -373,6 +392,8 @@ fn resolve(
                 candidates: decision.downloads,
                 notes: decision.notes,
                 setup_failure: decision.setup_failure,
+                explicit_account: decision.explicit_account.cloned(),
+                fallback: None,
             })));
         }
         decision.note(crate::tr!("playback.selected-source-unavailable").into());
@@ -382,12 +403,49 @@ fn resolve(
             Failure::Track(decision.notes.join(" · "))
         });
     }
+    if let Some((provider, profile)) = request.preference.strict_target() {
+        return strict_route(
+            request,
+            decision,
+            open_store,
+            provider,
+            profile,
+            download_started,
+        );
+    }
     if let Ok(Some(file)) = local_file(&request.entry) {
         return Ok(Route::Ready(Box::new(file)));
     }
     decision.check_cancelled()?;
     let store = open_store();
+    let preferred_account = match &request.preference {
+        SourcePreference::ProfilePriority(provider, profile) => {
+            let account = if SourcePriority::supports_provider(*provider) {
+                store
+                    .as_ref()
+                    .ok()
+                    .zip(profile.as_deref())
+                    .and_then(|(store, profile)| active_account(store, *provider, profile))
+            } else {
+                None
+            };
+            if account.is_some() {
+                decision.priority = SourcePriority::PreferProvider(*provider);
+            } else {
+                decision.preferred_profile_unavailable(*provider);
+            }
+            account
+        }
+        _ => None,
+    };
+    decision.preferred_account = preferred_account.as_ref();
     if is_opensubsonic_track(&request.entry.playlist, &request.entry.track) {
+        if let Some(preferred) = decision.preferred_account.take()
+            && !matches!(request.entry.playlist.connected_source(),
+                Some((provider, Some(profile))) if provider == preferred.provider && profile == preferred.profile.id)
+        {
+            decision.preferred_profile_unavailable(preferred.provider);
+        }
         let store = store.map_err(|error| crate::trf!("playback.source-profile-error", error))?;
         if let Some(stream) = decision.streams(&store, &request.entry, None)? {
             return Ok(Route::Ready(Box::new(decision.accept(stream))));
@@ -420,15 +478,22 @@ fn resolve(
         decision.priority,
         SourcePriority::PreferQuality | SourcePriority::PreferProvider(_)
     ) && let Ok(store) = &store
-        && let Some(route) = album::compare_sources(
+    {
+        let route = album::compare_sources(
             store,
             &request.entry,
             &mut decision,
             prefetched.as_ref(),
             &mut notify_download,
-        )?
-    {
-        return Ok(route);
+        )?;
+        if let Some(route) = route {
+            return Ok(route);
+        }
+        if let Some(account) = decision.preferred_account.take() {
+            decision.preferred_profile_unavailable(account.provider);
+            decision.priority = SourcePriority::Automatic;
+            decision.tried.clear();
+        }
     }
     if let Ok(store) = &store
         && let Some(file) = decision.matching_selection(store, &request.entry)
@@ -468,6 +533,49 @@ fn resolve(
     provider_route(request, decision, store, prefetched)
 }
 
+fn strict_route(
+    request: &Resolve,
+    decision: Decision<'_>,
+    open_store: impl FnOnce() -> Result<Store, StoreError>,
+    provider: ProviderId,
+    profile: Option<&str>,
+    download_started: impl FnOnce(),
+) -> Result<Route, Failure> {
+    decision.check_cancelled()?;
+    let unavailable = || {
+        crate::trf!(
+            "playback.strict-source-unavailable",
+            provider = provider.display_name()
+        )
+    };
+    let store = open_store().map_err(|error| format!("{} · {error}", unavailable()))?;
+    let account = profile
+        .filter(|_| SourcePriority::supports_provider(provider))
+        .and_then(|profile| active_account(&store, provider, profile))
+        .ok_or_else(unavailable)?;
+    let mut decision = Decision {
+        priority: SourcePriority::PreferProvider(provider),
+        preferred_account: Some(&account),
+        ..decision
+    };
+    if let Some(route) = album::compare_sources(
+        &store,
+        &request.entry,
+        &mut decision,
+        None,
+        download_started,
+    )? {
+        return Ok(route);
+    }
+    decision.note(unavailable());
+    let reason = decision.notes.join(" · ");
+    if decision.setup_failure {
+        Err(Failure::SoloistSetup(reason))
+    } else {
+        Err(Failure::Track(reason))
+    }
+}
+
 fn explicit_selection(
     decision: &mut Decision<'_>,
     store: Option<&Store>,
@@ -502,7 +610,7 @@ fn explicit_selection(
             }),
         SourceKey::Cached(_) => None,
         SourceKey::Link => decision.link(entry, store),
-        SourceKey::Provider { provider, profile, id } => {
+        SourceKey::Provider { provider, profile, id, .. } => {
             let candidate = Candidate::Provider {
                 provider: *provider,
                 profile: profile.clone(),
@@ -557,6 +665,8 @@ fn provider_route(
                 candidates: decision.downloads,
                 notes: decision.notes,
                 setup_failure: decision.setup_failure,
+                explicit_account: None,
+                fallback: decision.fallback,
             })));
         }
         Ok(_) => {}
@@ -602,12 +712,16 @@ fn cached_selection(
         account,
         metadata_account: metadata_account(entry, Some(store)),
         quality: Some(cached.quality),
+        fallback: None,
     })
 }
 
 fn active_account(store: &Store, provider: ProviderId, profile: &str) -> Option<Account> {
     let account = store.account(provider, profile).ok().flatten()?;
-    (store.account_revoked(&account).ok() == Some(false)).then_some(account)
+    store
+        .account_binding_is_current(&account)
+        .ok()?
+        .then_some(account)
 }
 
 fn metadata_account(entry: &QueueEntry, store: Option<&Store>) -> Option<Account> {
@@ -640,6 +754,9 @@ struct Decision<'a> {
     setup_failure: bool,
     preparation: Preparation,
     room_account: Option<&'a Account>,
+    explicit_account: Option<&'a Account>,
+    preferred_account: Option<&'a Account>,
+    fallback: Option<SourceFallback>,
     priority: SourcePriority,
 }
 
@@ -659,6 +776,9 @@ impl<'a> Decision<'a> {
             setup_failure,
             preparation,
             room_account: None,
+            explicit_account: None,
+            preferred_account: None,
+            fallback: None,
             priority: SourcePriority::Automatic,
         }
     }
@@ -678,6 +798,12 @@ impl<'a> Decision<'a> {
         if !self.notes.contains(&note) {
             self.notes.push(note);
         }
+    }
+
+    fn preferred_profile_unavailable(&mut self, provider: ProviderId) {
+        let fallback = SourceFallback::PreferredProfile(provider);
+        self.note(fallback.label());
+        self.fallback = Some(fallback);
     }
 
     fn matching_files(&mut self, store: &Store, entry: &QueueEntry) -> Vec<PathBuf> {
@@ -719,6 +845,7 @@ impl<'a> Decision<'a> {
         if !self.notes.is_empty() {
             selection.reason = format!("{} · {}", selection.reason, self.notes.join(" · "));
         }
+        selection.fallback = self.fallback;
         selection
     }
 
@@ -754,6 +881,7 @@ impl<'a> Decision<'a> {
                 metadata_account: metadata_account(entry, store),
                 statistics_eligible: true,
                 quality: None,
+                fallback: None,
             }),
             Err(error) => {
                 self.note(error);
@@ -988,6 +1116,11 @@ impl<'a> Decision<'a> {
                     return Err(crate::tr!("shared-room.track-binding-mismatch").into());
                 }
                 account.clone()
+            } else if let Some(account) = self.explicit_account {
+                if account.provider != provider || account.profile.id != *profile {
+                    return Err(crate::tr!("playback.source-binding-changed").into());
+                }
+                account.clone()
             } else {
                 store
                     .account(provider, profile)
@@ -1089,6 +1222,7 @@ impl<'a> Decision<'a> {
                 metadata_account,
                 statistics_eligible: true,
                 quality,
+                fallback: None,
             })),
             Err(_) if uncensored => Ok(None),
             Err(error) => {

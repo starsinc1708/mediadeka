@@ -5,6 +5,7 @@ pub(super) mod likes;
 mod playlist;
 #[cfg(all(test, windows))]
 mod recovery_tests;
+pub(crate) mod video;
 
 use std::{
     sync::atomic::AtomicBool,
@@ -14,6 +15,8 @@ use std::{
 use serde_json::{Value, json};
 use url::Url;
 
+pub(super) use crate::model::reference::jellyfin_item_id as valid_item_id;
+
 use super::{
     Credentials, ErrorKind, Home, HomeItem, HomeSection, HomeSectionStyle, LoginPrompt, Profile,
     ProviderError, ProviderId, Session, transport::*,
@@ -21,7 +24,7 @@ use super::{
 
 pub(super) use collection::read_collection;
 pub(super) use download::original;
-pub(super) use playlist::{playlist, track_stream, valid_item_id};
+pub(super) use playlist::{playlist, track_stream};
 
 const PROVIDER: ProviderId = ProviderId::Jellyfin;
 const QUICK_INTERVAL: Duration = Duration::from_secs(3);

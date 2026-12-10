@@ -115,17 +115,15 @@ fn windows_uncensored_playback_keeps_queue_and_falls_back() {
             player.status() == &Status::Paused
         });
         let position = player.position();
-        let key = SourceKey::Provider {
-            provider: ProviderId::YandexMusic,
-            profile: PROFILE.into(),
-            id: ORIGINAL.into(),
-        };
-        assert!(
-            available_sources(player.current().unwrap())
-                .iter()
-                .any(|option| option.key == key)
-        );
-        player.select_source(key);
+        let option = available_sources(player.current().unwrap())
+            .into_iter()
+            .find(|option| {
+                matches!(&option.key,
+                    SourceKey::Provider { provider: ProviderId::YandexMusic, profile, id, .. }
+                    if profile == PROFILE && id == ORIGINAL)
+            })
+            .expect("exact Yandex source");
+        player.select_audio_option(option);
         poll_until(&mut player, &fixture, |player| {
             player.status() == &Status::Paused && player.loaded_sound_source().is_some()
         });

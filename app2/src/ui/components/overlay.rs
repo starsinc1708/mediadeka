@@ -12,8 +12,8 @@ use gpui::{
     Animation, AnimationExt, AnyElement, App, Bounds, Context, Div, Element, ElementId,
     FocusHandle, FontWeight, Global, GlobalElementId, HitboxBehavior, Hsla, InspectorElementId,
     IntoElement, KeyDownEvent, LayerFilter, LayoutId, MouseDownEvent, Pixels, Point, Role,
-    SharedString, Size, SpanId, Stateful, Window, anchored, canvas, deferred, div, fill,
-    linear_color_stop, linear_gradient, point, prelude::*, px, rgb, size,
+    ScrollHandle, SharedString, Size, SpanId, Stateful, Window, anchored, canvas, deferred, div,
+    fill, linear_color_stop, linear_gradient, point, prelude::*, px, rgb, size,
 };
 use guise::{Icon, IconName};
 
@@ -25,26 +25,14 @@ use crate::ui::{
         materials::Material,
         motion::{MOTION, Slide, out_cubic},
     },
-    fluid_glass::tokens::{self, contrast, space},
+    fluid_glass::tokens::{self, contrast, popover, size as targets, space, text},
 };
 
 use super::{Activate, button};
 
 const WINDOW_INSET: f32 = space::XS;
-const ANCHOR_GAP: f32 = 5.;
-const BORDER: f32 = 1.;
-const MENU_RADIUS: f32 = 12.;
-const MENU_PADDING: f32 = 6.;
-const MENU_OPACITY: f32 = 0.79;
-const MENU_GLOSS: f32 = 0.42;
-const MENU_BLUR: f32 = 28.;
-const MENU_ITEM_HEIGHT: f32 = 34.;
-const COMPACT_ITEM_HEIGHT: f32 = 32.;
-const MENU_RULE_HEIGHT: f32 = 7.;
-const MENU_ICON_SIZE: f32 = 18.;
 const MENU_ICON_GAP: f32 = space::MD;
 const MENU_MOTION: Duration = MOTION.fast();
-const MENU_TRAVEL: f32 = 3.;
 
 #[derive(Clone, Copy)]
 pub(in crate::ui) struct MenuMotion {
@@ -233,7 +221,10 @@ pub(in crate::ui) fn closing_popovers(
             |_, _, _| (),
             move |_, (), window, cx| {
                 let mut closing = closing.0.borrow_mut();
-                let animate = animate && !cx.reduce_motion();
+                let animate = animate
+                    && !cx.reduce_motion()
+                    && window.is_window_active()
+                    && window.is_visible();
                 if !animate {
                     closing.clear();
                 }
@@ -333,11 +324,11 @@ impl MenuLayout {
         let viewport = window.viewport_size();
         Self {
             item_height: if viewport.height < px(500.) {
-                COMPACT_ITEM_HEIGHT
+                targets::SM
             } else {
-                MENU_ITEM_HEIGHT
+                popover::ITEM
             },
-            padding: MENU_PADDING,
+            padding: popover::INSET,
             width: width.min(f32::from(viewport.width - px(2. * WINDOW_INSET)).max(1.)),
             viewport,
             max_height: None,
@@ -345,8 +336,12 @@ impl MenuLayout {
         }
     }
 
-    pub(in crate::ui) fn with_max_height(mut self, height: Pixels) -> Self {
-        self.max_height = Some(height);
+    pub(in crate::ui) fn with_viewport_budget(mut self, fraction: f32, maximum: Pixels) -> Self {
+        let minimum = px(self.item_height + 2. * self.padding);
+        let budget = px(f32::from(self.viewport.height) * fraction.clamp(0., 1.))
+            .max(minimum)
+            .min(maximum);
+        self.max_height = Some(self.max_height.map_or(budget, |height| height.min(budget)));
         self
     }
 
@@ -361,7 +356,17 @@ impl MenuLayout {
         label: &'static str,
         material: Material,
     ) -> Stateful<Div> {
-        let panel = div()
+        self.frame_from(div(), id, label, material)
+    }
+
+    fn frame_from(
+        self,
+        panel: Div,
+        id: &'static str,
+        label: &'static str,
+        material: Material,
+    ) -> Stateful<Div> {
+        let panel = panel
             .id(id)
             .accessibility_id(id)
             .role(Role::Menu)
@@ -371,7 +376,7 @@ impl MenuLayout {
             .occlude()
             .p(px(self.padding))
             .border_1()
-            .rounded(px(MENU_RADIUS))
+            .rounded(px(popover::RADIUS))
             .shadow_lg()
             .flex()
             .flex_col()
@@ -383,7 +388,7 @@ impl MenuLayout {
         div()
             .flex_none()
             .h(px(1.))
-            .my(px((MENU_RULE_HEIGHT - 1.) * 0.5))
+            .my(px((popover::DIVIDER - 1.) * 0.5))
             .bg(color)
     }
 
@@ -394,7 +399,7 @@ impl MenuLayout {
         (items, rules): (usize, usize),
     ) -> Bounds<Pixels> {
         let inset = px(WINDOW_INSET);
-        let gap = px(ANCHOR_GAP);
+        let gap = px(popover::ANCHOR_GAP);
         let height = self.height(items, rules);
         let below = anchor.bottom() + gap;
         let top = if below + height <= self.viewport.height - inset {
@@ -417,14 +422,15 @@ impl MenuLayout {
 
     fn height(self, items: usize, rules: usize) -> Pixels {
         px(self.item_height * items.max(1) as f32
-            + MENU_RULE_HEIGHT * rules as f32
-            + 2. * (self.padding + BORDER))
+            + popover::DIVIDER * rules as f32
+            + 2. * (self.padding + tokens::control::DIVIDER_WIDTH))
         .min(self.capped_height())
     }
 
     fn capped_height(self) -> Pixels {
-        let available = self.viewport.height - px(2. * WINDOW_INSET);
-        self.max_height.map_or(available, |cap| cap.min(available))
+        let available = (self.viewport.height - px(2. * WINDOW_INSET)).max(Pixels::ZERO);
+        self.max_height
+            .map_or(available, |cap| cap.clamp(Pixels::ZERO, available))
     }
 
     pub(in crate::ui) fn beside(
@@ -433,7 +439,7 @@ impl MenuLayout {
         row_top: Pixels,
         (items, rules): (usize, usize),
     ) -> Option<Bounds<Pixels>> {
-        let gap = px(ANCHOR_GAP);
+        let gap = px(popover::ANCHOR_GAP);
         let inset = px(WINDOW_INSET);
         let width = px(self.width);
         let right = parent.right() + gap;
@@ -458,9 +464,9 @@ impl MenuLayout {
     ) -> Pixels {
         parent.top()
             + px(self.padding
-                + BORDER
+                + tokens::control::DIVIDER_WIDTH
                 + self.item_height * index as f32
-                + MENU_RULE_HEIGHT * rules as f32)
+                + popover::DIVIDER * rules as f32)
     }
 
     pub(in crate::ui) fn place(
@@ -502,10 +508,10 @@ impl MenuLayout {
             let direction = if side.left() > bounds.left() { -1. } else { 1. };
             layer(
                 side,
-                motion.animate(panel, point(px(direction * MENU_TRAVEL), Pixels::ZERO)),
+                motion.animate(panel, point(px(direction * popover::TRAVEL), Pixels::ZERO)),
             )
         });
-        let panel = motion.animate(panel, point(Pixels::ZERO, px(direction * MENU_TRAVEL)));
+        let panel = motion.animate(panel, point(Pixels::ZERO, px(direction * popover::TRAVEL)));
         deferred(
             anchored().position(point(px(0.), px(0.))).child(
                 div()
@@ -537,8 +543,8 @@ pub(in crate::ui) fn menu_colors(material: Material) -> (Hsla, Hsla, Hsla) {
         );
     }
     (
-        Hsla::from(rgb(0x211f25)).alpha(MENU_OPACITY),
-        Hsla::from(rgb(0xf1edf5)).alpha(0.16),
+        Hsla::from(rgb(tokens::SURFACE)).alpha(popover::OPACITY),
+        Hsla::from(rgb(tokens::PRIMARY)).alpha(0.16),
         rgb(tokens::PRIMARY).into(),
     )
 }
@@ -549,10 +555,10 @@ pub(in crate::ui) fn menu_surface(panel: Stateful<Div>, material: Material) -> S
         .bg(background)
         .border_color(edge)
         .text_color(ink)
-        .rounded(px(MENU_RADIUS))
+        .rounded(px(popover::RADIUS))
         .when(!material.contrast(), |panel| {
-            let light = Hsla::from(rgb(0x3b3841)).alpha(MENU_GLOSS);
-            panel.backdrop_blur(px(MENU_BLUR)).bg(linear_gradient(
+            let light = Hsla::from(rgb(tokens::HOVER)).alpha(popover::GLOSS);
+            panel.backdrop_blur(px(popover::BLUR)).bg(linear_gradient(
                 180.,
                 linear_color_stop(light, 0.),
                 linear_color_stop(background, 0.30),
@@ -620,9 +626,9 @@ pub(in crate::ui) fn menu_item(
     row.w_full()
         .h(px(layout.item_height))
         .flex_none()
-        .px(px(8.))
+        .px(px(space::SM))
         .gap(px(MENU_ICON_GAP))
-        .text_size(px(13.))
+        .text_size(px(text::METADATA))
         .font_weight(FontWeight::MEDIUM)
 }
 
@@ -647,11 +653,12 @@ fn menu_hover(color: Hsla, radius: f32) -> impl IntoElement {
             let now = origin.elapsed();
             if current != previous {
                 let target = f32::from(u8::from(current));
-                let duration = if cx.reduce_motion() {
-                    Duration::ZERO
-                } else {
-                    MOTION.instant()
-                };
+                let duration =
+                    if cx.reduce_motion() || !window.is_window_active() || !window.is_visible() {
+                        Duration::ZERO
+                    } else {
+                        MOTION.instant()
+                    };
                 slide = Slide::new(slide.position(now), target, now, duration);
                 state.set((origin, current, slide));
             }
@@ -661,7 +668,7 @@ fn menu_hover(color: Hsla, radius: f32) -> impl IntoElement {
                     fill(bounds, color.alpha(alpha * color.a)).corner_radii(px(radius)),
                 );
             }
-            if slide.active(now) {
+            if slide.active(now) && window.is_window_active() && window.is_visible() {
                 window.request_animation_frame();
             }
         },
@@ -688,16 +695,15 @@ pub(in crate::ui) fn menu_item_disabled(
         .w_full()
         .h(px(layout.item_height))
         .flex_none()
-        .px(px(8.))
+        .px(px(space::SM))
         .gap(px(MENU_ICON_GAP))
-        .text_size(px(13.))
+        .text_size(px(text::METADATA))
         .font_weight(FontWeight::MEDIUM)
         .cursor_default()
-        .opacity(0.55)
 }
 
 pub(in crate::ui) fn menu_icon(glyph: IconName) -> Icon {
-    Icon::new(glyph).pixel_size(px(MENU_ICON_SIZE))
+    Icon::new(glyph).pixel_size(px(popover::ICON))
 }
 
 pub(in crate::ui) fn menu_value(
@@ -779,6 +785,17 @@ pub(in crate::ui) struct SelectChoice {
     pub enabled: bool,
     pub separator_before: bool,
     pub description: Option<SharedString>,
+    leading: Option<AnyElement>,
+}
+
+fn select_choice_icon(icon: Option<AnyElement>) -> Div {
+    div()
+        .size(px(popover::ICON))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .children(icon)
 }
 
 impl SelectChoice {
@@ -794,7 +811,13 @@ impl SelectChoice {
             enabled: true,
             separator_before: false,
             description: None,
+            leading: None,
         }
+    }
+
+    pub(in crate::ui) fn with_icon(mut self, icon: impl IntoElement) -> Self {
+        self.leading = Some(icon.into_any_element());
+        self
     }
 
     #[cfg(feature = "capture")]
@@ -820,6 +843,12 @@ pub(in crate::ui) struct SelectLabel {
     pub enabled: bool,
 }
 
+#[derive(Default)]
+struct SidebarSelectScroll {
+    handle: ScrollHandle,
+    revealed: Cell<Option<(usize, Bounds<Pixels>)>>,
+}
+
 pub(in crate::ui) struct Select {
     bounds: TriggerBounds,
     trigger: FocusHandle,
@@ -827,7 +856,7 @@ pub(in crate::ui) struct Select {
     order: isize,
     menu_width: f32,
     trigger_width: Option<f32>,
-    sidebar: bool,
+    sidebar_scroll: Option<Rc<SidebarSelectScroll>>,
     cursor: Option<usize>,
     return_focus: Option<FocusHandle>,
     #[cfg(feature = "capture")]
@@ -852,7 +881,7 @@ impl Select {
             order,
             menu_width: 240.,
             trigger_width: None,
-            sidebar: false,
+            sidebar_scroll: None,
             cursor: None,
             return_focus: None,
             #[cfg(feature = "capture")]
@@ -875,7 +904,7 @@ impl Select {
     }
 
     pub(in crate::ui) fn in_sidebar(mut self) -> Self {
-        self.sidebar = true;
+        self.sidebar_scroll = Some(Rc::default());
         self
     }
 
@@ -917,6 +946,9 @@ impl Select {
         window: &mut Window,
         cx: &mut App,
     ) {
+        if let Some(scroll) = &mut self.sidebar_scroll {
+            *scroll = Rc::default();
+        }
         self.cursor = Some(cursor);
         self.return_focus = origin;
         window.focus(&self.menu, cx);
@@ -975,23 +1007,12 @@ impl Select {
             .or_else(|| choices.iter().position(|choice| choice.enabled))
             .unwrap_or(0);
         let count = choices.len();
-        let labels = choices
-            .iter()
-            .map(|choice| choice.label.to_string())
-            .collect::<Vec<_>>();
-        let enabled = choices
-            .iter()
-            .map(|choice| choice.enabled)
-            .collect::<Vec<_>>();
-        let rules = choices
-            .iter()
-            .filter(|choice| choice.separator_before)
-            .count();
         let display = label.display.unwrap_or_else(|| label.value.clone());
         let name = format!("{} · {}", label.label, label.value);
         let geometry = crate::ui::fluid_glass::Geometry::for_window(window);
         let rail = geometry.rail();
-        let compact = self.sidebar && geometry.compact();
+        let sidebar = self.sidebar_scroll.is_some();
+        let compact = sidebar && geometry.compact();
         let trigger = if compact {
             ControlVariant::SelectTrigger.paint(
                 button(label.trigger, name.clone(), self.order)
@@ -1017,7 +1038,7 @@ impl Select {
                 cx,
             )
         };
-        let trigger = if self.sidebar && !compact {
+        let trigger = if sidebar && !compact {
             let width = (rail - 2. * space::LG).max(tokens::size::SM);
             trigger.w(px(width)).min_w_0()
         } else if !compact && let Some(width) = self.trigger_width {
@@ -1026,6 +1047,7 @@ impl Select {
             trigger
         };
         let trigger = trigger
+            .debug_selector(|| label.trigger.into())
             .when(label.enabled, |trigger| {
                 trigger.track_focus(&self.trigger).on_toggle(
                     opened,
@@ -1052,15 +1074,29 @@ impl Select {
                 }))
             })
             .when(!label.enabled, |trigger| {
-                trigger
-                    .tab_stop(false)
-                    .cursor_default()
-                    .opacity(0.55)
-                    .aria_description(crate::tr!("status.unavailable"))
+                super::super::design_system::controls::control_availability(
+                    trigger,
+                    ControlState {
+                        disabled: true,
+                        ..ControlState::default()
+                    },
+                )
             });
         self.bounds
             .capture(trigger)
             .when_some(self.cursor.filter(|_| opened), |select, cursor| {
+                let labels = choices
+                    .iter()
+                    .map(|choice| choice.label.to_string())
+                    .collect::<Vec<_>>();
+                let enabled = choices
+                    .iter()
+                    .map(|choice| choice.enabled)
+                    .collect::<Vec<_>>();
+                let rules = choices
+                    .iter()
+                    .filter(|choice| choice.separator_before)
+                    .count();
                 let choose = Rc::new(choose);
                 let key_choose = choose.clone();
                 let layout = MenuLayout::new(window, self.menu_width);
@@ -1069,13 +1105,14 @@ impl Select {
                 #[cfg(feature = "capture")]
                 {
                     let menu = layout.geometry(anchor, align_end, (count, rules));
-                    let inset = px(layout.padding + BORDER);
-                    let width = menu.size.width - px(2. * (layout.padding + BORDER));
+                    let inset = px(layout.padding + tokens::control::DIVIDER_WIDTH);
+                    let width = menu.size.width
+                        - px(2. * (layout.padding + tokens::control::DIVIDER_WIDTH));
                     let mut rows = Vec::with_capacity(count);
                     let mut top = menu.origin.y + inset;
                     for (index, choice) in choices.iter().enumerate() {
                         if choice.separator_before {
-                            top += px(MENU_RULE_HEIGHT);
+                            top += px(popover::DIVIDER);
                         }
                         rows.push((
                             index,
@@ -1089,13 +1126,34 @@ impl Select {
                     self.capture.replace(Some(SelectCapture { menu, rows }));
                 }
                 let rule = menu_colors(material).1;
+                let show_icons = choices.iter().any(|choice| choice.leading.is_some());
+                let motion = motion && window.is_window_active() && window.is_visible();
                 #[cfg(feature = "capture")]
                 let menu_motion = MenuMotion::from(motion).sampled(self.motion_sample);
                 #[cfg(not(feature = "capture"))]
                 let menu_motion = MenuMotion::from(motion);
+                let panel = div().when_some(self.sidebar_scroll.clone(), |panel, scroll| {
+                    let cursor = cursor.min(count - 1);
+                    let child = cursor
+                        + choices[..=cursor]
+                            .iter()
+                            .filter(|choice| choice.separator_before)
+                            .count();
+                    let bounds = layout.geometry(anchor, align_end, (count, rules));
+                    panel.on_children_prepainted(move |_, window, _| {
+                        let target = Some((child, bounds));
+                        if scroll.revealed.replace(target) != target {
+                            scroll.handle.scroll_to_item(child);
+                            window.request_animation_frame();
+                        }
+                    })
+                });
                 let panel = layout
-                    .frame(label.menu, label.label, material)
+                    .frame_from(panel, label.menu, label.label, material)
                     .track_focus(&self.menu)
+                    .when_some(self.sidebar_scroll.as_ref(), |panel, scroll| {
+                        panel.track_scroll(&scroll.handle)
+                    })
                     .on_action(cx.listener(move |view, _: &Escape, window, cx| {
                         state(view).close(window, cx);
                         cx.stop_propagation();
@@ -1172,14 +1230,14 @@ impl Select {
                             enabled,
                             separator_before,
                             description,
+                            leading,
                         } = option;
+                        let leading = show_icons.then(|| select_choice_icon(leading));
                         let pointed =
                             cursor.min(count - 1) == index && self.menu.is_focused(window);
-                        let mut elements = Vec::with_capacity(1 + usize::from(separator_before));
-                        if separator_before {
-                            elements.push(layout.rule(rule).into_any_element());
-                        }
-                        if enabled {
+                        let separator =
+                            separator_before.then(|| layout.rule(rule).into_any_element());
+                        let item = if enabled {
                             let row = active_descendant(
                                 button(id, label.clone(), self.order + 1 + index as isize)
                                     .tab_stop(false)
@@ -1191,15 +1249,13 @@ impl Select {
                             );
                             let row = menu_item(row, layout, material, pointed);
                             let choose = choose.clone();
-                            elements.push(
-                                menu_value(row, label, checked)
-                                    .on_activate(cx.listener(move |view, _, window, cx| {
-                                        state(view).close(window, cx);
-                                        choose(view, index, window, cx);
-                                        cx.notify();
-                                    }))
-                                    .into_any_element(),
-                            );
+                            menu_value(row.children(leading), label, checked)
+                                .on_activate(cx.listener(move |view, _, window, cx| {
+                                    state(view).close(window, cx);
+                                    choose(view, index, window, cx);
+                                    cx.notify();
+                                }))
+                                .into_any_element()
                         } else {
                             // Keep the row and its explanation in the tree
                             // with a disabled state and no activation action.
@@ -1218,9 +1274,9 @@ impl Select {
                                     window.prevent_default();
                                 });
                             let row = menu_item_disabled(row, layout, material);
-                            elements.push(menu_value(row, label, checked).into_any_element());
-                        }
-                        elements
+                            menu_value(row.children(leading), label, checked).into_any_element()
+                        };
+                        [separator, Some(item)].into_iter().flatten()
                     }));
                 select.child(layout.place(
                     anchor,
@@ -1332,7 +1388,7 @@ mod tests {
         let layout = MenuLayout {
             item_height: 36.,
             viewport: size(px(800.), px(400.)),
-            padding: MENU_PADDING,
+            padding: popover::INSET,
             width: 235.,
             max_height: None,
             scroll: true,
@@ -1340,19 +1396,19 @@ mod tests {
         let high_trigger = Bounds::new(point(px(560.), px(330.)), size(px(168.), px(32.)));
         let above = layout.geometry(high_trigger, true, (4, 0));
         assert_eq!(above.right(), high_trigger.right());
-        assert_eq!(above.bottom(), high_trigger.top() - px(ANCHOR_GAP));
+        assert_eq!(above.bottom(), high_trigger.top() - px(popover::ANCHOR_GAP));
         let low_trigger = Bounds::new(point(px(560.), px(10.)), size(px(168.), px(32.)));
         let below = layout.geometry(low_trigger, true, (4, 0));
-        assert_eq!(below.top(), low_trigger.bottom() + px(ANCHOR_GAP));
+        assert_eq!(below.top(), low_trigger.bottom() + px(popover::ANCHOR_GAP));
         assert!(below.bottom() <= px(400.));
         assert!(below.right() <= px(800.));
 
         let left = layout.beside(below, px(360.), (4, 0)).unwrap();
-        assert_eq!(left.right(), below.left() - px(ANCHOR_GAP));
+        assert_eq!(left.right(), below.left() - px(popover::ANCHOR_GAP));
         assert_eq!(left.bottom(), px(400. - WINDOW_INSET));
         let parent = Bounds::new(point(px(30.), px(100.)), size(px(235.), px(150.)));
         let right = layout.beside(parent, px(135.), (3, 0)).unwrap();
-        assert_eq!(right.left(), parent.right() + px(ANCHOR_GAP));
+        assert_eq!(right.left(), parent.right() + px(popover::ANCHOR_GAP));
         assert_eq!(right.top(), px(135.));
         let narrow = MenuLayout {
             viewport: size(px(400.), px(400.)),

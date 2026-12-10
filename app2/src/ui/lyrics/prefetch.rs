@@ -35,10 +35,18 @@ impl Prefetch {
         current: Option<&QueueEntry>,
         upcoming: impl Iterator<Item = &'a QueueEntry>,
     ) {
-        let window: Vec<_> = upcoming
-            .filter(|entry| !current.is_some_and(|current| same_recording(current, entry)))
-            .take(UPCOMING_LYRICS)
-            .collect();
+        let mut window = Vec::<&QueueEntry>::new();
+        for entry in upcoming {
+            if current.is_some_and(|current| same_recording(current, entry))
+                || window.iter().any(|seen| same_recording(seen, entry))
+            {
+                continue;
+            }
+            window.push(entry);
+            if window.len() == UPCOMING_LYRICS {
+                break;
+            }
+        }
         let wanted = |entry: &QueueEntry| window.iter().any(|item| same_recording(item, entry));
         if self.active.as_ref().is_some_and(|active| {
             !wanted(&active.entry)

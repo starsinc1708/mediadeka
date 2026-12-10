@@ -38,6 +38,7 @@ fn credentials(profile: &Profile) -> Credentials {
         librespot: Some(SpotifySessionCredentials {
             username: profile.id.clone(),
             auth_data: vec![1],
+            binding: None,
         }),
     }
 }

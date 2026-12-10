@@ -14,7 +14,7 @@ use crate::{
     },
     playback::{QueueEntry, Status, can_resolve},
     playlist::PlaylistKey,
-    storage::CollectionView,
+    storage::{CollectionView, cache::TrackAvailability},
     ui::{
         MainView,
         assets::{mark, provider_mark},
@@ -40,7 +40,7 @@ use crate::{
 use super::super::prefetch::entry_target;
 use super::{
     Library,
-    cards::{Grid, collection_subtitle},
+    cards::{COLLECTION_PIN_TARGET, Grid, PIN_GROUP, collection_subtitle},
     motion::{Reflow, Surface},
 };
 use crate::ui::music::detail::hero_motion::{HeroMotion, cover_span, painted_fragment};
@@ -59,6 +59,7 @@ const COLLECTION_COMPACT_COVER: f32 = 28.;
 const COLLECTION_LIST_WIDTH: f32 = 940.;
 const COLLECTION_COMPACT_WIDTH: f32 = 850.;
 const COVER_RADIUS: f32 = 5.;
+const COLLECTION_TAIL: f32 = COLLECTION_PIN_TARGET + ROW_INSET;
 
 pub(super) struct LibraryList {
     state: ListState,
@@ -424,7 +425,13 @@ impl MainView {
             .filter_map(|entry| entry.artwork.clone())
             .collect();
         let targets: Vec<_> = entries.into_iter().filter_map(entry_target).collect();
-        self.prefetch_list_window(covers, targets, window.scale_factor(), cx);
+        self.prefetch_list_window(
+            covers,
+            targets,
+            window.scale_factor(),
+            crate::ui::components::artwork::ArtworkPrefetch::Row,
+            cx,
+        );
         self.request_library_window(cx);
     }
 
@@ -859,7 +866,27 @@ impl MainView {
         let inline_source = !tracks_table
             && cols.source.is_none()
             && self.track_column_visibility.shows(TrackColumn::Source);
+        let offline_rule = library.row_smart_offline();
         let downloaded = track.is_some() && row.downloaded;
+        let availability = if offline_rule {
+            Some(match row.offline_availability(library.row_sources()) {
+                Some(TrackAvailability::Original) => {
+                    (crate::tr!("library.offline-original"), IconName::FileAudio2)
+                }
+                Some(TrackAvailability::Download) => {
+                    (crate::tr!("library.offline-download"), IconName::Download)
+                }
+                Some(TrackAvailability::Cache) => {
+                    (crate::tr!("library.offline-cache"), IconName::HardDrive)
+                }
+                _ => (
+                    crate::tr!("library.offline-unavailable"),
+                    IconName::CloudOff,
+                ),
+            })
+        } else {
+            downloaded.then(|| (crate::tr!("library.downloaded"), IconName::Download))
+        };
         let liked_scopes = if tracks_table {
             self.track_liked_scopes(row)
         } else {
@@ -909,11 +936,7 @@ impl MainView {
             &marks,
             &added,
             &duration,
-            if downloaded {
-                crate::tr!("library.downloaded")
-            } else {
-                ""
-            },
+            availability.map_or("", |(label, _)| label),
         ]
         .into_iter()
         .filter(|text| !text.is_empty() && *text != "—")
@@ -992,7 +1015,7 @@ impl MainView {
                 )
             })
             .flatten();
-        let table_queue = tracks_table
+        let table_queue = (tracks_table && width >= 620.)
             .then(|| {
                 self.music_queue_button(
                     format!("library-queue-{index}"),
@@ -1013,7 +1036,11 @@ impl MainView {
             .min_w_0()
             .truncate()
             .text_size(px(fluid::text::TRACK_TITLE))
-            .text_color(row_style.title(current))
+            .text_color(if track.is_some() && !playable && !current {
+                secondary()
+            } else {
+                row_style.title(current)
+            })
             .font_weight(if current {
                 FontWeight::SEMIBOLD
             } else {
@@ -1091,17 +1118,27 @@ impl MainView {
                             .items_center()
                             .gap(px(5.))
                             .child(title_style.child(entry.title.clone()))
-                            .when(downloaded, |text| {
+                            .when(track.is_some() && !playable, |line| {
+                                line.child(div().id(("library-track-unavailable", index))
+                                    .flex_none()
+                                    .role(Role::Image)
+                                    .aria_label(crate::tr!("player.playback-unavailable"))
+                                    .tooltip(guise::tooltip(crate::tr!("player.playback-unavailable")))
+                                    .child(Icon::new(IconName::VolumeX).pixel_size(px(13.)).color(secondary())))
+                            })
+                            .when_some(availability, |text, (label, icon)| {
                                 text.child(
                                     div()
                                         .id(("library-download-mark", index))
                                         .flex_none()
-                                        .tooltip(guise::tooltip(crate::tr!("library.downloaded")))
-                                        .child(
-                                            Icon::new(IconName::Download)
-                                                .pixel_size(px(12.))
-                                                .color(secondary()),
-                                        ),
+                                        .tooltip(guise::tooltip(label))
+                                        .when(offline_rule, |badge| {
+                                            badge.flex().items_center().gap(px(4.))
+                                                .text_size(px(fluid::text::CAPTION))
+                                                .text_color(secondary())
+                                                .child(label)
+                                        })
+                                        .child(Icon::new(icon).pixel_size(px(12.)).color(secondary())),
                                 )
                             }),
                     )
@@ -1113,13 +1150,17 @@ impl MainView {
                         text.child(if let Some((key, track)) = track {
                             body.flex()
                                 .when(tracks_table, |body| {
-                                    body.flex_col().gap_0().line_height(px(14.))
+                                    if width < 620. {
+                                        body.gap(px(6.)).line_height(px(14.))
+                                    } else {
+                                        body.flex_col().gap_0().line_height(px(14.))
+                                    }
                                 })
                                 .when(!tracks_table, |body| body.gap(px(7.)))
                                 .min_w_0()
-                                .when(cols.artist.is_none() && !tracks_table, |body| {
+                                .when(cols.artist.is_none(), |body| {
                                     body.child(entity_link::artist_names(
-                                        div(),
+                                        div().min_w_0().truncate(),
                                         &format!("library-track-artist-{index}"),
                                         key,
                                         track,
@@ -1130,16 +1171,7 @@ impl MainView {
                                 .when(cols.album.is_none() && !album.is_empty(), |body| {
                                     body.child(album_link(div().truncate().min_w_0(), key, track))
                                 })
-                                .when(cols.artist.is_none() && tracks_table, |body| {
-                                    body.child(entity_link::artist_names(
-                                        div().truncate(),
-                                        &format!("library-track-artist-{index}"),
-                                        key,
-                                        track,
-                                        order,
-                                        cx,
-                                    ))
-                                })
+
                         } else {
                             body.child(inline_attribution)
                         })
@@ -1170,7 +1202,7 @@ impl MainView {
                     )
             })
             .children(cols.source.map(|width| {
-                let marks = if tracks_table {
+                let marks = if tracks_table && !liked_scopes.is_empty() {
                     super::tracks::liked_marks(&liked_scopes, index)
                 } else {
                     source_marks(row)
@@ -1257,7 +1289,7 @@ impl MainView {
                 .flex()
                 .items_center()
                 .w(px(if tracks_table {
-                    super::tracks::TRACK_ACTION_WIDTH
+                    super::tracks::track_action_width(table.width)
                 } else {
                     LIKE_WIDTH
                 }))
@@ -1296,10 +1328,25 @@ impl MainView {
                     cx,
                 ))
         });
+        let collection_pin = track.is_none().then(|| {
+            div()
+                .flex()
+                .flex_none()
+                .justify_end()
+                .w(px(COLLECTION_TAIL))
+                .pr(px(ROW_INSET))
+                .children(self.collection_pin_control(
+                    entry,
+                    format!("collection-row-pin-{index}"),
+                    order + 1,
+                    cx,
+                ))
+        });
         let row = div()
             .id(("library-track-surface", index))
             .relative()
             .when(playable, |row| row.group(track_row::HOVER_GROUP))
+            .when(track.is_none(), |row| row.group(PIN_GROUP))
             .flex()
             .items_center()
             .h(library.list.layout.height())
@@ -1310,6 +1357,7 @@ impl MainView {
             .border_color(gpui::Hsla::from(rgb(fluid::RULE)).alpha(0.18))
             .child(row_button)
             .children(likes)
+            .children(collection_pin)
             .when(tracks_table, |row| {
                 row.rounded(px(track_row::RADIUS))
                     .hover(move |row| row.bg(row_style.hover_fill()))
@@ -1495,9 +1543,9 @@ pub(super) fn columns(table: Table, tracks: bool) -> Div {
     let cols = table.columns;
     let inset = ROW_INSET + BUTTON_BORDER;
     let action_width = if tracks {
-        super::tracks::TRACK_ACTION_WIDTH
+        super::tracks::track_action_width(table.width)
     } else {
-        0.
+        COLLECTION_TAIL
     };
     let caption = fluid::text::CAPTION;
     div()

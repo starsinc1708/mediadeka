@@ -1,4 +1,5 @@
 mod layout;
+mod space_switcher;
 
 use std::time::Instant;
 
@@ -105,7 +106,7 @@ impl MainView {
         let workspace = self.workspace_layout(window);
         let inset = crate::ui::fluid_glass::Geometry::for_window(window).inset();
         let mut top = inset + layout.titlebar_height();
-        top += fluid::size::SM + space::SM;
+        top += section_tabs_height(workspace.compact) + space::SM;
         top += fluid::size::SM + space::SM;
         if layout == SidebarLayout::Full {
             top += FULL_NAV_TOP_PADDING + FULL_NAV_LINK_MARGIN;
@@ -192,7 +193,7 @@ impl MainView {
                         .flex_none()
                         .mt(px(space::SM))
                         .mb(px(space::SM))
-                        .children(self.sidebar_space_switcher(home, compact, window, cx)),
+                        .children(self.sidebar_space_switcher(home, window, cx)),
                 )
             })
             .when(video, |nav| {
@@ -336,9 +337,10 @@ impl MainView {
             .id("app-sections")
             .role(Role::TabList)
             .aria_label(crate::tr!("navigation.sections"))
-            .h(px(fluid::size::SM))
+            .h(px(section_tabs_height(compact)))
             .flex_none()
             .flex()
+            .when(compact, |tabs| tabs.flex_col())
             .gap(px(space::XS))
             .children(
                 [
@@ -363,17 +365,20 @@ impl MainView {
                         button(id, label, 6 + index as isize)
                             .role(Role::Tab)
                             .aria_selected(selected)
-                            .h_full()
                             .flex_1()
                             .min_w_0()
+                            .min_h_0()
                             .justify_center()
                             .gap(px(space::XS))
-                            .when(compact, |tab| tab.tooltip(guise::tooltip(label))),
+                            .when(compact, |tab| tab.w_full().tooltip(guise::tooltip(label)))
+                            .when(!compact, |tab| tab.h_full()),
                         material,
                         selected,
                     )
                     .child(Icon::new(glyph).pixel_size(px(16.)))
-                    .when(!compact, |tab| tab.child(label))
+                    .when(!compact, |tab| {
+                        tab.child(div().min_w_0().truncate().child(label))
+                    })
                     .on_activate(cx.listener(move |view, _, window, cx| {
                         if view.is_settings_login() || view.disconnecting() {
                             return;
@@ -390,50 +395,6 @@ impl MainView {
                     }))
                 }),
             )
-    }
-
-    fn sidebar_space_switcher(
-        &self,
-        home: Option<&HomeView>,
-        compact: bool,
-        window: &Window,
-        cx: &Context<Self>,
-    ) -> Option<gpui::AnyElement> {
-        if self.music_page() == Page::Home
-            && let Some(home) = home
-        {
-            return Some(self.home_sidebar_space_switcher(home, window, cx));
-        }
-        if self.music_page().library_tab().is_some() {
-            return Some(self.library_space_switcher(window, cx).into_any_element());
-        }
-        if self.is_settings_login() || self.disconnecting() {
-            return None;
-        }
-        Some(
-            ControlVariant::TextAction
-                .paint(
-                    button("open-space-switcher", crate::tr!("space.label"), 10)
-                        .debug_selector(|| "open-space-switcher".into())
-                        .h(px(fluid::size::SM))
-                        .gap(px(space::XS))
-                        .rounded(px(radius::CONTROL))
-                        .when(compact, |control| {
-                            control
-                                .size(px(fluid::size::SM))
-                                .justify_center()
-                                .tooltip(guise::tooltip(crate::tr!("space.label")))
-                        })
-                        .child(Icon::new(IconName::Layers).pixel_size(px(18.)))
-                        .when(!compact, |control| control.child(crate::tr!("space.label"))),
-                    self.glass_controls(cx),
-                    Default::default(),
-                )
-                .on_activate(cx.listener(|view, _, window, cx| {
-                    view.open_space_switcher(window, cx);
-                }))
-                .into_any_element(),
-        )
     }
 
     fn sidebar_highlight(
@@ -567,7 +528,9 @@ impl MainView {
             } else {
                 gpui::Hsla::from(rgb(fluid::SECONDARY))
             }))
-            .when(!compact, |link| link.child(div().truncate().child(label)));
+            .when(!compact, |link| {
+                link.child(div().min_w_0().truncate().child(label))
+            });
         let material = self.glass_controls(cx);
         let style = |hovered, pressed, focused| {
             ControlVariant::TextAction.resolve(
@@ -594,6 +557,14 @@ impl MainView {
                 this.show_music_page(page, window, cx);
             }
         }))
+    }
+}
+
+fn section_tabs_height(compact: bool) -> f32 {
+    if compact {
+        2. * fluid::size::SM + space::XS
+    } else {
+        fluid::size::SM
     }
 }
 
@@ -625,15 +596,13 @@ fn library_separator(compact: bool, layout: SidebarLayout) -> Div {
         .items_center()
         .justify_center()
         .px(px(NAV_INSET))
-        .when(!compact, |separator| {
-            separator.child(
-                div()
-                    .h(px(1.))
-                    .bg(rgb(fluid::RULE))
-                    .when(compact, |line| line.w(px(24.)))
-                    .when(!compact, |line| line.w_full()),
-            )
-        })
+        .child(
+            div()
+                .h(px(1.))
+                .bg(rgb(fluid::RULE))
+                .when(compact, |line| line.w(px(24.)))
+                .when(!compact, |line| line.w_full()),
+        )
 }
 
 #[cfg(feature = "capture")]

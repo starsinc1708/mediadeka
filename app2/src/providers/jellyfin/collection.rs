@@ -4,8 +4,8 @@ use serde_json::Value;
 
 use super::{
     PROVIDER, at, auth, me,
-    playlist::{link, track, valid_item_id},
-    profile_user, server,
+    playlist::{link, track},
+    profile_user, server, valid_item_id,
 };
 use crate::providers::{
     ErrorKind, HomeItem, ProviderError,

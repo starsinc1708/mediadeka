@@ -113,10 +113,11 @@ impl Library {
             || self.location.sort != crate::music::library::LibrarySort::default()
     }
 
-    fn acknowledge_changes(&mut self, scope: &Scope, entries: &[Entry]) {
+    fn acknowledge_changes(&mut self, scope: &Scope, entries: &[Entry]) -> bool {
         if !self.changes.keys().any(|key| &key.0 == scope) {
-            return;
+            return false;
         }
+        let count = self.changes.len();
         let marks: std::collections::HashMap<_, _> = entries
             .iter()
             .map(|entry| (&entry.key, entry.liked))
@@ -129,6 +130,7 @@ impl Library {
             let expected = change.as_ref().map(|changed| changed[0].liked);
             actual != expected
         });
+        self.changes.len() != count
     }
 
     fn local_album_plan(&self, selected: &PlaylistTrack) -> Option<(CollectionPlan, usize)> {
@@ -432,6 +434,9 @@ impl MainView {
 
     pub(in crate::ui) fn refresh_library(&mut self, cx: &mut Context<Self>) {
         if let Some(tab) = self.active_collection_tab() {
+            if self.smart_playlist().is_some() {
+                self.rebuild_active_library(cx);
+            }
             self.music.request = None;
             self.load_music_collections(tab, cx);
         }
@@ -513,6 +518,13 @@ impl MainView {
 
     pub(in crate::ui) fn refresh_library_downloads(&mut self, cx: &mut Context<Self>) {
         if self.active_collection_tab() != Some(LibraryTab::Tracks) {
+            return;
+        }
+        if self
+            .smart_playlist()
+            .is_some_and(|playlist| playlist.rules.offline_only)
+        {
+            self.rebuild_active_library(cx);
             return;
         }
         self.music.collections.download_refresh = Some(cx.spawn(async |view, cx| {
@@ -608,12 +620,12 @@ impl MainView {
         match update {
             CollectionUpdate::Local(local) if tab != LibraryTab::Playlists => {
                 let library = &mut self.music.collections;
-                library.acknowledge_changes(&Scope::Local, &local);
+                let acknowledged = library.acknowledge_changes(&Scope::Local, &local);
                 let changed = library.local.as_ref() != local.as_slice();
                 if changed {
                     library.local = local.into();
                 }
-                changed
+                changed || acknowledged
             }
             CollectionUpdate::Local(_) => false,
             CollectionUpdate::Links(mut links) => {
@@ -630,10 +642,13 @@ impl MainView {
                 changed
             }
             CollectionUpdate::Downloads(downloads) => {
+                let smart_offline = self
+                    .smart_playlist()
+                    .is_some_and(|playlist| playlist.rules.offline_only);
                 let library = &mut self.music.collections;
                 let changed = library.downloads != downloads;
                 library.downloads = downloads;
-                changed
+                changed || smart_offline
             }
             CollectionUpdate::Progress { done, total } => {
                 self.music.collections.sync.progress(done, total);
@@ -650,13 +665,14 @@ impl MainView {
             } if self.library_profile_is_current(provider, &profile) => {
                 let library = &mut self.music.collections;
                 library.errors.remove(&provider);
-                library.acknowledge_changes(&Scope::Provider { provider, profile }, &entries);
+                let acknowledged =
+                    library.acknowledge_changes(&Scope::Provider { provider, profile }, &entries);
                 if library
                     .sources
                     .get(&provider)
                     .is_some_and(|source| source.entries == entries)
                 {
-                    return false;
+                    return acknowledged;
                 }
                 library.sources.insert(provider, Source { entries });
                 true

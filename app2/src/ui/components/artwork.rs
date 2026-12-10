@@ -7,10 +7,12 @@ use gpui::{
 
 use crate::providers::soundcloud_card_artwork;
 
+#[cfg(all(test, feature = "capture", windows))]
+pub(in crate::ui) use cache::clear_artwork_cache;
 use cache::{Artwork, ArtworkCache, ArtworkImage, ArtworkRequest};
 pub(in crate::ui) use cache::{
-    ArtworkClearStatus, artwork_clear_status, artwork_disk_usage, clear_artwork_cache,
-    retire_unretained_images,
+    ArtworkClearStatus, artwork_cache_budget, artwork_clear_status, artwork_disk_usage,
+    clear_artwork_cache_when_finished, retire_unretained_images,
 };
 pub(in crate::ui) use colors::ArtworkColors;
 use decode::ArtworkEdge;
@@ -72,6 +74,48 @@ pub(in crate::ui) fn remote_rounded_or_at_edge(
             .filter(|image| image.frame_count() > 0)
             .or_else(|| fallback(bounds, window, cx))
     })
+}
+
+pub(in crate::ui) fn remote_playlist_row(
+    url: Option<&str>,
+    radius: Pixels,
+    fallback: impl FnOnce(Bounds<Pixels>, &mut Window, &mut App) -> Option<Arc<RenderImage>> + 'static,
+) -> impl IntoElement {
+    let source = url.map(|url| ArtworkSource::new(url, false));
+    rounded_image(false, radius, move |bounds, window, cx| {
+        let logical = bounds.size.width.max(bounds.size.height);
+        let scale = window.scale_factor();
+        let pixels = physical_edge(f32::from(logical), scale);
+        let edge = ArtworkEdge::for_render(logical, window);
+        let reduced = source
+            .as_ref()
+            .and_then(|source| playlist_row_source(&source.url, pixels));
+        let result = match reduced
+            .as_ref()
+            .map(|source| use_artwork_result(source, edge, window, cx))
+        {
+            Some(Some(Some(image))) if image.dimensions.into_iter().all(|edge| edge >= pixels) => {
+                Some(image)
+            }
+            Some(None) => None,
+            Some(Some(_)) | None => source
+                .as_ref()
+                .and_then(|source| use_artwork(source, edge, window, cx)),
+        };
+        result
+            .map(|artwork| artwork.image)
+            .filter(|image| image.frame_count() > 0)
+            .or_else(|| fallback(bounds, window, cx))
+    })
+}
+
+fn physical_edge(logical_edge: f32, scale: f32) -> u32 {
+    (logical_edge * scale).ceil() as u32
+}
+
+fn playlist_row_source(url: &str, pixels: u32) -> Option<ArtworkSource> {
+    crate::providers::youtube_row_artwork(url, pixels)
+        .map(|smaller| ArtworkSource::new(&smaller, false))
 }
 
 pub(in crate::ui) fn remote_rounded_for_transition(
@@ -163,6 +207,7 @@ fn use_artwork_variant(
         edge,
         treatment,
     };
+    cache::expire_miss(&request, cx);
     let result = window.use_asset::<Artwork>(&request, cx);
     retain_variant(request, result, cx)
 }
@@ -173,13 +218,20 @@ pub(in crate::ui) fn prefetch(url: &str, edge: ArtworkPrefetch, scale: f32, cx: 
     }
     let pixels = match edge {
         ArtworkPrefetch::Row => 40.,
+        ArtworkPrefetch::PlaylistRow(edge) => edge,
         ArtworkPrefetch::Hero => f32::from(crate::ui::fluid_glass::artwork::HERO_IMAGE_EDGE),
     };
+    let source = match edge {
+        ArtworkPrefetch::PlaylistRow(_) => playlist_row_source(url, physical_edge(pixels, scale)),
+        _ => None,
+    }
+    .unwrap_or_else(|| ArtworkSource::new(url, false));
     let request = ArtworkRequest {
-        source: ArtworkSource::new(url, false),
+        source,
         edge: ArtworkEdge::new(pixels, scale),
         treatment: decode::Treatment::Original,
     };
+    cache::expire_miss(&request, cx);
     let result = cx.fetch_asset::<Artwork>(&request);
     retain_prefetched(request, result, cx);
 }
@@ -187,6 +239,7 @@ pub(in crate::ui) fn prefetch(url: &str, edge: ArtworkPrefetch, scale: f32, cx: 
 #[derive(Clone, Copy)]
 pub(in crate::ui) enum ArtworkPrefetch {
     Row,
+    PlaylistRow(f32),
     Hero,
 }
 
@@ -212,16 +265,12 @@ fn retain_variant_with(
     prefetch: bool,
     cx: &mut App,
 ) -> Option<Option<ArtworkImage>> {
+    let missed = matches!(&result, Some(None));
     let ready = result.as_ref().and_then(Option::as_ref).cloned();
     let (presented, bytes) = cache::present_result(&request, result, cx);
-    let evicted = {
-        let cache = cx.default_global::<ArtworkCache>();
-        if prefetch {
-            cache.touch_prefetched(request, bytes, ready)
-        } else {
-            cache.touch(request, bytes, ready)
-        }
-    };
+    let evicted = cx
+        .default_global::<ArtworkCache>()
+        .touch_result(request, bytes, ready, prefetch, missed);
     for variant in evicted {
         cache::discard_variant(variant, cx);
     }
@@ -278,6 +327,9 @@ pub(in crate::ui) fn cover_colors(
     cx: &mut App,
 ) -> Option<Option<ArtworkColors>> {
     let source = ArtworkSource::new(url, false);
+    if let Some(colors) = cache::resident_colors(&source, cx) {
+        return Some(colors);
+    }
     // Use the same small image for analysis across viewport sizes and DPI.
     let edge = ArtworkEdge::new(colors::SAMPLE_EDGE as f32, 1.);
     let artwork = use_artwork_result(&source, edge, window, cx)?;

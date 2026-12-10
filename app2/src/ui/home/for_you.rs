@@ -1,9 +1,14 @@
-use std::collections::HashSet;
+mod daily;
+
+use std::{
+    collections::HashSet,
+    hash::{DefaultHasher, Hash, Hasher},
+};
 
 use gpui::{Context, Div, FontWeight, Role, Stateful, div, prelude::*, px, relative, rgb};
 
 use crate::{
-    music::{ObjectKind, ObjectRef},
+    music::{ObjectKind, ObjectRef, recommendations::daily::Category},
     providers::ProviderId,
     state::HomeView,
     storage::PanelTab,
@@ -14,8 +19,9 @@ use crate::{
             icons::{Glyph, animated_glyph},
         },
         fluid_glass::tokens::{SECONDARY, contrast, size, space, text},
+        panel,
         theme::secondary,
-        workspace::MusicTarget,
+        workspace::{MusicTarget, Page},
     },
 };
 
@@ -26,6 +32,7 @@ use super::{
 };
 
 const PER_SOURCE: usize = 2;
+const MAX_SERVICE_CARDS: usize = 4;
 pub(super) const QUEUE_ORDER: isize = 38;
 const QUEUE: &str = "home-for-you-queue";
 
@@ -39,15 +46,21 @@ impl MainView {
         layout: Layout,
         cx: &Context<Self>,
     ) -> Option<Stateful<Div>> {
-        let wave = visible
+        let enabled = self.home_personalization_enabled();
+        let sources = if enabled { visible } else { &[] };
+        let wave = sources
             .iter()
             .copied()
-            .find(|source| source.provider == ProviderId::YandexMusic);
-        let recommendations =
-            self.home_recommendation_controls(visible, active, home, refreshing, cx);
+            .find(|source| source.provider == ProviderId::YandexMusic && source.profile.is_some());
+        let recommendations = enabled
+            .then(|| self.home_recommendation_controls(visible, active, home, refreshing, cx))
+            .flatten();
         let mut candidates =
-            visible
+            sources
                 .iter()
+                .filter(|source| {
+                    source.profile.is_some() && source.provider.capabilities().recommendations
+                })
                 .flat_map(|source| {
                     let feed = self.home.feeds.get(source, active, home, refreshing);
                     let mut seen = HashSet::new();
@@ -57,13 +70,17 @@ impl MainView {
                             snapshot.home.items.iter().enumerate().filter_map(
                                 move |(index, item)| {
                                     let object = ObjectRef::from_item(source.provider, item)?;
-                                    (matches!(object.kind, ObjectKind::Station)
-                                        || object.kind == ObjectKind::Playlist
-                                            && crate::providers::personal_mix(
-                                                &snapshot.home,
-                                                source.provider,
-                                                index,
-                                            ))
+                                    let built_in_wave = wave == Some(*source)
+                                        && object.kind == ObjectKind::Station
+                                        && object.id == crate::music::station::MY_WAVE;
+                                    (!built_in_wave
+                                        && (object.kind == ObjectKind::Station
+                                            || object.kind == ObjectKind::Playlist
+                                                && crate::providers::personal_mix(
+                                                    &snapshot.home,
+                                                    source.provider,
+                                                    index,
+                                                )))
                                     .then_some((*source, item, object))
                                 },
                             )
@@ -71,12 +88,26 @@ impl MainView {
                         .filter(move |(_, _, object)| seen.insert(object.clone()))
                         .take(PER_SOURCE)
                 })
+                .take(MAX_SERVICE_CARDS - usize::from(wave.is_some()))
                 .peekable();
-        let status = self.home.mix.status(cx);
+        let status = enabled.then(|| self.home.mix.status(cx)).flatten();
+        let context = enabled
+            .then(|| self.home_recommendation_context(visible, layout.short, cx))
+            .flatten();
+        let saved_mix = self.home_save_mix(cx);
+        let daily_mix = enabled
+            .then(|| self.home_personal_mix_section(Category::Daily, layout, cx))
+            .flatten();
+        let library_shelves = self.home_local_mix_shelves(layout, cx);
         if recommendations.is_none()
+            && saved_mix.is_none()
+            && daily_mix.is_none()
+            && library_shelves.is_none()
+            && context.is_none()
             && wave.is_none()
             && candidates.peek().is_none()
             && status.is_none()
+            && (enabled || self.player.read(cx).queue_len() == 0 && !self.panel_is_open_on_queue())
         {
             return None;
         }
@@ -105,53 +136,62 @@ impl MainView {
                 .glass
                 .paint(wave, Tone::Outlined)
                 .on_activate(cx.listener(move |view, _, window, cx| {
+                    if !view.home_personalization_enabled() {
+                        return;
+                    }
                     view.open_yandex_wave(profile.clone(), window, cx);
-                    view.open_panel(PanelTab::Queue, false, window, cx);
+                    view.reveal_home_station_launch(window, cx);
                 }))
         });
-        let cards =
-            candidates
-                .enumerate()
-                .map(|(index, (source, item, object))| {
-                    let source = source.clone();
-                    let item = item.clone();
-                    let kind = object.kind;
-                    let target = MusicTarget {
-                        object,
-                        profile: source.profile.clone(),
-                        title: item.title.clone(),
-                        artwork: item.artwork.clone(),
-                    };
-                    tile(
-                        format!("home-for-you-{index}"),
-                        format!("{} · {}", kind.label(), item.title),
-                        layout,
-                        Tile {
-                            title: &item.title,
-                            detail: if kind == ObjectKind::Station {
-                                crate::tr!("home.play-station")
-                            } else {
-                                crate::tr!("home.personal-mix")
-                            },
-                            artwork: item.artwork.as_deref(),
-                            fallback: None,
-                            provider: Some(source.provider),
-                            label_elements: None,
-                        },
-                    )
-                    .on_activate(cx.listener(move |view, _, window, cx| {
-                        if kind == ObjectKind::Station {
-                            if view.state.home_view().is_some_and(|(home, _)| {
-                                FeedSource::available(home).contains(&source)
-                            }) {
-                                view.open_and_start_station(target.clone(), window, cx);
-                                view.open_panel(PanelTab::Queue, false, window, cx);
-                            }
-                        } else {
-                            open_track(&source, item.clone(), view, window, cx);
-                        }
-                    }))
-                });
+        let has_collections = wave.is_some() || candidates.peek().is_some();
+        let cards = candidates.map(|(source, item, object)| {
+            let mut identity = DefaultHasher::new();
+            (&object, source.profile.as_deref()).hash(&mut identity);
+            let id = format!("home-for-you-card-{:x}", identity.finish());
+            let source = source.clone();
+            let item = item.clone();
+            let kind = object.kind;
+            let target = MusicTarget {
+                object,
+                profile: source.profile.clone(),
+                title: item.title.clone(),
+                artwork: item.artwork.clone(),
+            };
+            tile(
+                id,
+                format!("{} · {}", kind.label(), item.title),
+                layout,
+                Tile {
+                    title: &item.title,
+                    detail: if kind == ObjectKind::Station {
+                        crate::tr!("home.play-station")
+                    } else {
+                        crate::tr!("home.personal-mix")
+                    },
+                    artwork: item.artwork.as_deref(),
+                    fallback: None,
+                    provider: Some(source.provider),
+                    label_elements: None,
+                },
+            )
+            .on_activate(cx.listener(move |view, _, window, cx| {
+                if !view.home_personalization_enabled() {
+                    return;
+                }
+                if kind == ObjectKind::Station {
+                    if view
+                        .state
+                        .home_view()
+                        .is_some_and(|(home, _)| FeedSource::available(home).contains(&source))
+                    {
+                        view.open_and_start_station(target.clone(), window, cx);
+                        view.reveal_home_station_launch(window, cx);
+                    }
+                } else {
+                    open_track(&source, item.clone(), view, window, cx);
+                }
+            }))
+        });
         let preview = next.map(|entry| crate::trf!("home.queue-next", title = entry.track.title));
         let material = layout.glass;
         let open = self.panel_is_open_on_queue();
@@ -206,30 +246,114 @@ impl MainView {
         let group = group
             .relative()
             .child(self.track_home_section_origin(self.home.for_you_origin.clone()));
+        let hero = div()
+            .id("home-for-you-hero")
+            .w_full()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(px(space::SM))
+            .rounded(px(8.))
+            .p(px(if layout.short { space::SM } else { space::MD }))
+            .child(
+                div()
+                    .flex()
+                    .w_full()
+                    .gap(px(space::SM))
+                    .flex_wrap()
+                    .items_center()
+                    .child(div().flex_1().min_w_0().child(title))
+                    .children(
+                        preview
+                            .filter(|_| !layout.short && layout.content_width >= 600.)
+                            .map(|title| {
+                                queue_preview(title)
+                                    .max_w(relative(0.42))
+                                    .text_color(detail)
+                            }),
+                    )
+                    .when(queue_count > 0 || open, |row| row.child(queue_control)),
+            )
+            .children(recommendations)
+            .children(daily_mix)
+            .children(saved_mix)
+            .children(context)
+            .children(status);
         Some(
             group
-                .child(
-                    div()
-                        .flex()
-                        .w_full()
-                        .gap(px(12.))
-                        .items_center()
-                        .child(div().flex_1().min_w_0().child(title))
-                        .children(preview.map(|title| {
-                            queue_preview(title).max_w(relative(0.42)).text_color(rgb(
-                                if material.contrast() {
-                                    contrast::SECONDARY
-                                } else {
-                                    SECONDARY
-                                },
-                            ))
-                        }))
-                        .when(queue_count > 0 || open, |row| row.child(queue_control)),
-                )
-                .children(recommendations)
-                .children(status)
-                .child(tiles().children(wave).children(cards)),
+                .child(layout.glass.paint(hero, Tone::Quiet))
+                .children(library_shelves)
+                .when(has_collections, |group| {
+                    group
+                        .child(super::fluid::section_heading(
+                            "home-for-you-collections-title",
+                            crate::tr!("home.discovery-services"),
+                        ))
+                        .child(tiles().children(wave).children(cards))
+                }),
         )
+    }
+
+    fn home_local_mix_shelves(&self, layout: Layout, cx: &Context<Self>) -> Option<Stateful<Div>> {
+        let categories = [
+            Category::RecentlyAdded,
+            Category::OnRepeat,
+            Category::ForgottenFavorites,
+            Category::FavoriteArtists,
+            Category::WeeklyDiscoveries,
+        ];
+        let shelves = categories
+            .into_iter()
+            .filter(|&category| {
+                self.home_personalization_enabled()
+                    || category == Category::RecentlyAdded && self.home_personalization_known_off()
+            })
+            .filter_map(|category| self.home_personal_mix_section(category, layout, cx))
+            .collect::<Vec<_>>();
+        if shelves.is_empty() {
+            return None;
+        }
+        let title = crate::tr!("home.local-mix-shelves");
+        let columns = usize::from(layout.content_width >= 740.) + 1;
+        let mut shelves = shelves.into_iter();
+        let rows = std::iter::from_fn(|| {
+            let cards = shelves.by_ref().take(columns).collect::<Vec<_>>();
+            (!cards.is_empty()).then(|| {
+                div()
+                    .w_full()
+                    .flex()
+                    .gap(px(space::SM))
+                    .children(cards.into_iter().map(|card| {
+                        let card = card
+                            .w_full()
+                            .min_w_0()
+                            .rounded(px(8.))
+                            .p(px(if layout.short { space::SM } else { space::MD }));
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(layout.glass.paint(card, Tone::Quiet))
+                    }))
+            })
+        });
+        Some(
+            section("home-local-mix-shelves", title)
+                .child(super::fluid::section_heading(
+                    "home-local-mix-shelves-title",
+                    title,
+                ))
+                .children(rows),
+        )
+    }
+
+    fn reveal_home_station_launch(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
+        if self.music_page() != Page::Station {
+            return;
+        }
+        self.focus_workspace_page();
+        if panel::inline(window) {
+            self.open_panel(PanelTab::Queue, false, window, cx);
+        }
     }
 }
 

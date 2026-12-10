@@ -1,14 +1,151 @@
 use std::{
-    fs,
+    fs, io,
     path::{Path, PathBuf},
 };
+
+use rusqlite::{Connection, OpenFlags};
 
 use crate::{
     music::likes::LikeIdentity,
     playlist::{Media, PlaylistKey, PlaylistTrack},
 };
 
-use super::{Result, Store};
+use super::{
+    BUSY_TIMEOUT, DATABASE, Result, Store, lyrics, music, playlists, sound_cache, unsigned_column,
+};
+
+#[derive(Clone, Copy, Default)]
+pub(crate) enum MeasuredBytes {
+    #[default]
+    Unknown,
+    Complete(u64),
+    Partial(u64),
+}
+
+impl MeasuredBytes {
+    pub(crate) fn is_complete(self) -> bool {
+        matches!(self, Self::Complete(_))
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct OfflineStorageUsage {
+    pub audio_downloads: MeasuredBytes,
+    pub audio_cache: MeasuredBytes,
+    pub catalog_details: MeasuredBytes,
+    pub catalog_playlists: MeasuredBytes,
+    pub other_catalog: MeasuredBytes,
+    pub lyrics: MeasuredBytes,
+    pub references: MeasuredBytes,
+    pub local_tags: MeasuredBytes,
+}
+
+impl OfflineStorageUsage {
+    pub(crate) const AUDIO_LIMIT: u64 = sound_cache::MAX_CACHE_BYTES as u64;
+    pub(crate) const CATALOG_DETAILS_LIMIT: u64 = music::CATALOG_DISK_BYTES as u64;
+    pub(crate) const CATALOG_PLAYLISTS_LIMIT: u64 = music::CATALOG_PLAYLIST_DISK_BYTES as u64;
+    pub(crate) const LYRICS_LIMIT: u64 = lyrics::MAX_SNAPSHOT_BYTES as u64;
+    pub(crate) const LOCAL_TAGS_LIMIT: u64 = playlists::TAG_CACHE_MAX_BYTES as u64;
+
+    pub(crate) fn read(profile: &Path) -> Result<Self> {
+        crate::runtime::assert_not_foreground("offline storage usage");
+        let mut connection =
+            Connection::open_with_flags(profile.join(DATABASE), OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        connection.busy_timeout(BUSY_TIMEOUT)?;
+        let snapshot = connection.transaction()?;
+        let (audio_downloads, audio_cache) = audio_usage(&snapshot, profile).unwrap_or_default();
+        Ok(Self {
+            audio_downloads,
+            audio_cache,
+            catalog_details: measure_payload(
+                &snapshot,
+                &format!(
+                    "SELECT COALESCE(SUM(encoded_bytes), 0) FROM music_snapshot WHERE {}",
+                    music::CATALOG_DETAIL_SLOTS,
+                ),
+            ),
+            catalog_playlists: measure_payload(
+                &snapshot,
+                &format!(
+                    "SELECT COALESCE(SUM(encoded_bytes), 0) FROM music_snapshot WHERE {}",
+                    music::CATALOG_PLAYLIST_SLOTS,
+                ),
+            ),
+            other_catalog: measure_payload(
+                &snapshot,
+                &format!(
+                    "SELECT (SELECT COALESCE(SUM(encoded_bytes), 0) FROM music_snapshot
+                              WHERE NOT ({}) AND NOT ({}))
+                          + (SELECT COALESCE(SUM(octet_length(payload)), 0) FROM home_cache)",
+                    music::CATALOG_DETAIL_SLOTS,
+                    music::CATALOG_PLAYLIST_SLOTS,
+                ),
+            ),
+            lyrics: measure_payload(
+                &snapshot,
+                "SELECT COALESCE(SUM(octet_length(payload)), 0) FROM lyrics_snapshot",
+            ),
+            references: measure_payload(
+                &snapshot,
+                "SELECT COALESCE(SUM(octet_length(payload)), 0) FROM genius_snapshot",
+            ),
+            local_tags: measure_payload(
+                &snapshot,
+                "SELECT used_bytes FROM local_tag_cache_budget WHERE singleton = 1",
+            ),
+        })
+    }
+}
+
+fn measure_payload(connection: &Connection, sql: &str) -> MeasuredBytes {
+    connection
+        .query_row(sql, [], |row| unsigned_column(row, 0))
+        .map_or(MeasuredBytes::Unknown, MeasuredBytes::Complete)
+}
+
+fn audio_usage(connection: &Connection, profile: &Path) -> Result<(MeasuredBytes, MeasuredBytes)> {
+    let profile = fs::canonicalize(profile)?;
+    let directory = profile.join("sound-cache");
+    let missing_root = match directory.symlink_metadata() {
+        Ok(metadata) if metadata.is_dir() => {
+            if fs::canonicalize(&directory)? != directory {
+                return Ok((MeasuredBytes::Unknown, MeasuredBytes::Unknown));
+            }
+            false
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => true,
+        _ => return Ok((MeasuredBytes::Unknown, MeasuredBytes::Unknown)),
+    };
+    let mut query =
+        connection.prepare("SELECT file_name, byte_count, retained FROM sound_cache")?;
+    let mut rows = query.query([])?;
+    let mut totals = [0_u64; 2];
+    let mut incomplete = [false; 2];
+    while let Some(row) = rows.next()? {
+        let name: String = row.get(0)?;
+        let bytes: u64 = unsigned_column(row, 1)?;
+        let retained: bool = row.get(2)?;
+        let category = usize::from(retained);
+        if missing_root || !sound_cache::valid_name(&name) {
+            incomplete[category] = true;
+            continue;
+        }
+        match directory.join(name).symlink_metadata() {
+            Ok(metadata) if metadata.is_file() && metadata.len() == bytes => {
+                totals[category] = totals[category].saturating_add(bytes);
+            }
+            _ => incomplete[category] = true,
+        }
+    }
+    let result = |i: usize| {
+        if incomplete[i] {
+            MeasuredBytes::Partial(totals[i])
+        } else {
+            MeasuredBytes::Complete(totals[i])
+        }
+    };
+    Ok((result(1), result(0)))
+}
 
 #[cfg_attr(not(test), allow(dead_code))]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -95,17 +232,10 @@ impl Store {
             .map(|provider| provider.as_str())
             .unwrap_or("");
         let profile = identity.profile.as_deref().unwrap_or("");
-        let encoded = serde_json::to_string(&identity)?;
-        let retained = self.connect()?.query_row(
-            "SELECT retained FROM sound_cache WHERE identity = ?1",
-            [&encoded],
-            |row| row.get::<_, bool>(0),
-        );
-        match retained {
-            Ok(true) => return Ok(TrackAvailability::Download),
-            Ok(false) => return Ok(TrackAvailability::Cache),
-            Err(rusqlite::Error::QueryReturnedNoRows) => {}
-            Err(error) => return Err(error.into()),
+        match self.cached_audio_retention(&identity)? {
+            Some(true) => return Ok(TrackAvailability::Download),
+            Some(false) => return Ok(TrackAvailability::Cache),
+            None => {}
         }
         if provider.is_empty() {
             return Ok(TrackAvailability::Missing);
@@ -127,7 +257,15 @@ impl Store {
     ) -> Result<bool> {
         Ok(self.connect()?.query_row(
             "SELECT EXISTS(SELECT 1 FROM music_snapshot
-             WHERE slot = ?1 AND provider = ?2 AND profile_id = ?3 AND region = ?4)",
+             WHERE slot = ?1 AND provider = ?2 AND profile_id = ?3 AND region = ?4
+               AND (?3 = '' OR EXISTS (
+                 SELECT 1 FROM account_source JOIN account USING (provider, profile_id)
+                 WHERE provider = ?2 AND profile_id = ?3 AND NOT EXISTS (
+                     SELECT 1 FROM music_revoked
+                     WHERE provider = ?2 AND profile_id = ?3
+                       AND credential_ref = account.credential_ref
+                 )
+               )))",
             rusqlite::params![slot, provider, profile, region],
             |row| row.get(0),
         )?)
@@ -239,12 +377,15 @@ mod tests {
             &track("cached", Some(Media::Url("https://example.test".into()))),
         )
         .unwrap();
+        let cache_dir = directory.path().join("sound-cache");
+        fs::create_dir_all(&cache_dir).unwrap();
+        fs::write(cache_dir.join("audio-cached"), b"x").unwrap();
         store
             .connect()
             .unwrap()
             .execute(
                 "INSERT INTO sound_cache (identity, file_name, byte_count, last_played, quality)
-                 VALUES (?1, 'cached.flac', 1, 0, 'flac')",
+                 VALUES (?1, 'audio-cached', 1, 0, 'flac')",
                 [serde_json::to_string(&identity).unwrap()],
             )
             .unwrap();

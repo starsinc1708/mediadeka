@@ -28,6 +28,12 @@ enum Upstream {
         endpoint: String,
         agent: ureq::Agent,
     },
+    Jellyfin {
+        stream: Box<crate::providers::jellyfin_video::DirectStream>,
+        agent: ureq::Agent,
+        account: Account,
+        store: Store,
+    },
     OpenSubsonic {
         stream: Box<OpenSubsonicStream>,
         account: Account,
@@ -37,8 +43,11 @@ enum Upstream {
 
 impl Upstream {
     fn account_is_current(&self) -> bool {
-        let Self::OpenSubsonic { account, store, .. } = self else {
-            return true;
+        let (account, store) = match self {
+            Self::OpenSubsonic { account, store, .. } | Self::Jellyfin { account, store, .. } => {
+                (account, store)
+            }
+            Self::TorrServer { .. } => return true,
         };
         store.account_binding_is_current(account).unwrap_or(false)
     }
@@ -65,6 +74,10 @@ impl Upstream {
                 }
                 request.call().ok()
             }
+            Self::Jellyfin { stream, agent, .. } => self
+                .account_is_current()
+                .then(|| stream.request(agent, method, range))
+                .flatten(),
             Self::OpenSubsonic { stream, .. } => stream
                 .request(range, stopped, || self.account_is_current())
                 .ok(),
@@ -79,8 +92,10 @@ pub(super) struct Relay {
 }
 
 impl Relay {
-    pub(super) fn torrserver(source: &TorrServerStream) -> std::io::Result<Self> {
-        let agent = ureq::Agent::config_builder()
+    fn video_agent(provider: &'static str) -> ureq::Agent {
+        let caller =
+            crate::telemetry::diagnostics::caller(provider, "ureq_relay", "playback_relay");
+        ureq::Agent::config_builder()
             .proxy(None)
             .max_redirects(0)
             .http_status_as_error(false)
@@ -88,8 +103,32 @@ impl Relay {
             .timeout_connect(Some(Duration::from_secs(5)))
             .timeout_recv_response(Some(Duration::from_secs(20)))
             .timeout_per_read(Some(Duration::from_secs(5)))
+            .middleware(
+                move |req: ureq::http::Request<ureq::SendBody<'_>>,
+                      next: ureq::middleware::MiddlewareNext<'_>| {
+                    crate::telemetry::diagnostics::observe(req, next, caller)
+                },
+            )
             .build()
-            .into();
+            .into()
+    }
+
+    pub(super) fn jellyfin(
+        stream: crate::providers::jellyfin_video::DirectStream,
+        account: Account,
+        store: Store,
+    ) -> std::io::Result<Self> {
+        let agent = Self::video_agent(crate::providers::ProviderId::Jellyfin.as_str());
+        Self::start(Upstream::Jellyfin {
+            stream: Box::new(stream),
+            account,
+            store,
+            agent,
+        })
+    }
+
+    pub(super) fn torrserver(source: &TorrServerStream) -> std::io::Result<Self> {
+        let agent = Self::video_agent("torrserver");
         Self::start(Upstream::TorrServer {
             endpoint: source.input().to_owned(),
             agent,
@@ -509,6 +548,49 @@ mod tests {
             request
         });
         (endpoint(address), thread)
+    }
+
+    #[test]
+    fn video_relay_diagnostics_distinguish_jellyfin_and_torrserver() {
+        use crate::telemetry::diagnostics;
+
+        let _test = diagnostics::tests::DIAGNOSTICS_TEST.lock().unwrap();
+        diagnostics::start();
+        let action = diagnostics::Action::page(ProviderId::Jellyfin, "relay_test").unwrap();
+        diagnostics::with_action(Some(action), || {
+            for provider in [ProviderId::Jellyfin.as_str(), "torrserver"] {
+                let (endpoint, upstream) = fixture(
+                    "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into(),
+                );
+                assert_eq!(
+                    Relay::video_agent(provider)
+                        .get(endpoint)
+                        .call()
+                        .unwrap()
+                        .status(),
+                    200
+                );
+                upstream.join().unwrap();
+            }
+        });
+        diagnostics::stop();
+        let report = diagnostics::report().unwrap();
+        diagnostics::clear();
+
+        let report: serde_json::Value = serde_json::from_slice(&report).unwrap();
+        let providers: Vec<_> = report["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|event| {
+                event["action_id"] == action.id()
+                    && event["transport"] == "ureq_relay"
+                    && event["kind"] == "http_response"
+                    && event["operation"] == "playback_relay"
+            })
+            .filter_map(|event| event["provider"].as_str())
+            .collect();
+        assert_eq!(providers, ["jellyfin", "torrserver"]);
     }
 
     #[test]

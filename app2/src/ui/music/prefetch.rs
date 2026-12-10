@@ -85,23 +85,24 @@ enum Receipt {
 }
 
 impl Key {
-    fn from_target(target: &MusicTarget) -> Option<Self> {
-        matches!(
-            target.object.kind,
+    fn scoped(object: ObjectRef, profile: Option<String>) -> Option<Self> {
+        (matches!(
+            object.kind,
             ObjectKind::Track | ObjectKind::Artist | ObjectKind::Album | ObjectKind::Playlist
-        )
-        .then(|| Self {
-            object: target.object.clone(),
-            profile: target.profile.clone(),
-        })
+        ) && object.is_valid()
+            && (!object.provider.is_profile_scoped()
+                || profile.as_ref().is_some_and(|id| !id.is_empty())))
+        .then_some(Self { object, profile })
+    }
+
+    fn from_target(target: &MusicTarget) -> Option<Self> {
+        Self::scoped(target.object.clone(), target.profile.clone())
     }
 
     fn from_destination(target: Destination) -> Option<Self> {
         match target {
             Destination::Object(target) => Self::from_target(&target),
-            Destination::Playlist(target) => {
-                Self::from_playlist(&target.key).filter(|key| key.object.is_valid())
-            }
+            Destination::Playlist(target) => Self::from_playlist(&target.key),
             _ => None,
         }
     }
@@ -115,17 +116,20 @@ impl Key {
         else {
             return None;
         };
-        Some(Self {
-            object: ObjectRef {
+        Self::scoped(
+            ObjectRef {
                 provider: *provider,
                 kind: ObjectKind::Playlist,
                 id: id.clone(),
             },
-            profile: profile.clone(),
-        })
+            profile.clone(),
+        )
     }
 
     fn warm(&self, cancelled: &AtomicBool) -> WarmResult {
+        if cancelled.load(Ordering::Relaxed) {
+            return WarmResult::Unavailable;
+        }
         if self.object.kind == ObjectKind::Playlist {
             let result = prefetch_playlist(
                 &PlaylistKey::Source {
@@ -568,6 +572,7 @@ impl MainView {
         covers: Vec<String>,
         targets: impl IntoIterator<Item = Destination>,
         scale: f32,
+        rendition: ArtworkPrefetch,
         cx: &mut Context<Self>,
     ) {
         let mut keys = Vec::new();
@@ -598,7 +603,7 @@ impl MainView {
                     let mut seen = HashSet::new();
                     for cover in &covers {
                         if seen.insert(cover) {
-                            artwork::prefetch(cover, ArtworkPrefetch::Row, scale, cx);
+                            artwork::prefetch(cover, rendition, scale, cx);
                         }
                     }
                     let scheduler = &mut view.music.prefetch;
@@ -630,41 +635,24 @@ impl MainView {
     pub(in crate::ui) fn playback_prefetch_changed(&mut self, cx: &mut Context<Self>) {
         let player = self.player.read(cx);
         let mut queue = Vec::new();
-        for (position, entry) in player
+        let current = player
             .current_entry()
-            .into_iter()
-            .chain(player.upcoming().take(UPCOMING_TRACKS))
-            .enumerate()
-        {
+            .map(|entry| (entry, Priority::Critical, Priority::Visible));
+        let upcoming = player
+            .upcoming()
+            .take(UPCOMING_TRACKS)
+            .map(|entry| (entry, Priority::Nearby, Priority::Speculative));
+        for (entry, track_priority, relation_priority) in current.into_iter().chain(upcoming) {
             let key = &entry.playlist;
             let track = &entry.track;
-            let current = position == 0;
             let recording = navigation::track_target(key, track)
                 .map(Destination::Object)
                 .into_iter()
-                .map(|target| {
-                    (
-                        target,
-                        if current {
-                            Priority::Critical
-                        } else {
-                            Priority::Nearby
-                        },
-                    )
-                });
+                .map(|target| (target, track_priority));
             let related = navigation::album(key, track)
                 .into_iter()
                 .chain(navigation::artists(key, track).take(RELATED_ARTISTS))
-                .map(|(_, target)| {
-                    (
-                        target,
-                        if current {
-                            Priority::Visible
-                        } else {
-                            Priority::Speculative
-                        },
-                    )
-                });
+                .map(|(_, target)| (target, relation_priority));
             queue.extend(recording.chain(related).filter_map(|(target, priority)| {
                 Key::from_destination(target).map(|key| Candidate { key, priority })
             }));
@@ -677,31 +665,39 @@ impl MainView {
     pub(super) fn prefetch_music_relations(&mut self, data: &ScopedPage, cx: &mut Context<Self>) {
         let page = &data.page;
         let scope = super::detail::playlist_key(data);
-        let related = navigation::credits(&page.artists, "", &page.artist_credits)
-            .take(RELATED_ARTISTS)
+        let route = self.music.prefetch.route.as_ref();
+        let mut seen = Vec::new();
+        let mut unique = |key: &Key| {
+            if Some(key) == route || seen.contains(key) {
+                return false;
+            }
+            seen.push(key.clone());
+            true
+        };
+        let mut related: Vec<_> = navigation::credits(&page.artists, "", &page.artist_credits)
             .filter_map(|(name, reference)| {
                 navigation::related(&scope, ObjectKind::Artist, name, reference)
             })
             .filter_map(Key::from_destination)
+            .filter(&mut unique)
+            .take(RELATED_ARTISTS)
+            .collect();
+        related.extend(
+            page.releases
+                .iter()
+                .filter_map(|item| ObjectRef::from_item(page.reference.provider, item))
+                .filter(|object| matches!(object.kind, ObjectKind::Album | ObjectKind::Artist))
+                .filter_map(|object| Key::scoped(object, data.profile.clone()))
+                .filter(unique)
+                .take(RELATED_RELEASES),
+        );
+        self.music.prefetch.page = related
+            .into_iter()
             .map(|key| Candidate {
                 key,
                 priority: Priority::Nearby,
-            });
-        let releases = page
-            .releases
-            .iter()
-            .filter_map(|item| ObjectRef::from_item(page.reference.provider, item))
-            .filter(|object| matches!(object.kind, ObjectKind::Album | ObjectKind::Artist))
-            .take(RELATED_RELEASES)
-            .map(|object| Key {
-                object,
-                profile: data.profile.clone(),
             })
-            .map(|key| Candidate {
-                key,
-                priority: Priority::Nearby,
-            });
-        self.music.prefetch.page = related.chain(releases).collect();
+            .collect();
         self.music.prefetch.cancel_obsolete();
         self.music.prefetch.drive(cx);
     }

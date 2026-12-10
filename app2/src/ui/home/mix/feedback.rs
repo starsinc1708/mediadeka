@@ -5,13 +5,16 @@ use gpui::{
 use crate::{
     music::{
         likes::LikeIdentity,
-        recommendations::{Reaction, set_reaction},
+        recommendations::{Reaction, hybrid::Basis, set_reaction, taste::Reason},
     },
     playback::QueueEntry,
     storage::Store,
     ui::{
-        MainView, components::Activate, design_system::icons, fluid_glass::tokens::text,
-        theme::secondary,
+        MainView,
+        components::Activate,
+        design_system::icons,
+        fluid_glass::tokens::text,
+        theme::{primary, secondary},
     },
 };
 
@@ -54,6 +57,37 @@ fn feedback_status(id: &'static str, message: &str) -> Stateful<Div> {
         .child(message.to_owned())
 }
 
+pub(in crate::ui::home) fn explanation(reasons: &[Basis]) -> Option<String> {
+    reasons
+        .iter()
+        .filter_map(|reason| {
+            Some(match reason {
+                Basis::Requested => (0, crate::tr!("home.why-requested").to_owned()),
+                Basis::Taste(Reason::LikedRecording) => {
+                    (1, crate::tr!("home.why-liked").to_owned())
+                }
+                Basis::PreferredArtist => (2, crate::tr!("home.why-preferred-artist").to_owned()),
+                Basis::Taste(Reason::Genre(name)) => {
+                    (3, crate::trf!("home.why-genre", name = name))
+                }
+                Basis::Taste(Reason::SimilarArtist(name)) => {
+                    (3, crate::trf!("home.why-similar-artist", name = name))
+                }
+                Basis::Taste(Reason::LikedArtist(name) | Reason::KnownArtist(name)) => {
+                    (4, crate::trf!("home.why-artist", name = name))
+                }
+                Basis::History(count) => (5, crate::trf!("home.why-starts", count = count)),
+                Basis::ListenBrainz => (6, crate::tr!("home.why-listenbrainz").to_owned()),
+                Basis::AcousticSimilarity => (6, crate::tr!("home.why-acoustic").to_owned()),
+                Basis::NotInRecentHistory => (7, crate::tr!("home.why-unheard").to_owned()),
+                Basis::LocalLibrary => (8, crate::tr!("home.why-library").to_owned()),
+                Basis::NativePlaylist | Basis::Taste(_) => return None,
+            })
+        })
+        .min_by_key(|(priority, _)| *priority)
+        .map(|(_, text)| text)
+}
+
 impl MainView {
     pub(in crate::ui) fn recommendation_reaction_pending(&self) -> bool {
         self.home.mix.feedback.is_saving()
@@ -63,11 +97,15 @@ impl MainView {
         let running = self.recommendation_wave_running();
         let radio = self.contextual_radio_running();
         let radio_notice = self.home.mix.radio_notice.as_deref();
-        let recommended = self
-            .player
-            .read(cx)
-            .current()
-            .filter(|entry| !entry.recommendations.is_empty());
+        let bar = self.player.read(cx);
+        let revision = bar.queue_replacement_revision();
+        let current = bar.current();
+        let identity =
+            current.and_then(|entry| LikeIdentity::from_track(&entry.playlist, &entry.track));
+        let reason = current.and_then(|entry| self.recommendation_explanation(entry, revision));
+        let recommended = current.filter(|entry| {
+            identity.is_some() && (reason.is_some() || !entry.recommendations.is_empty())
+        });
         if !running && !radio && radio_notice.is_none() && recommended.is_none() {
             return None;
         }
@@ -97,7 +135,7 @@ impl MainView {
                     !busy,
                     cx,
                     cx.listener(move |view, _, _, cx| {
-                        view.save_queue_reaction(target.clone(), reaction, cx)
+                        view.save_queue_reaction(target.clone(), revision, reaction, cx)
                     }),
                 )
             })
@@ -141,6 +179,7 @@ impl MainView {
                             ))
                         }),
                 )
+                .children(reason.map(|text| feedback_status("queue-mix-reason", &text)))
                 .children(radio_notice.map(|notice| feedback_status("queue-radio-status", notice)))
                 .children(
                     mix.feedback
@@ -161,12 +200,158 @@ impl MainView {
         )
     }
 
+    pub(in crate::ui::home) fn home_recommendation_context(
+        &self,
+        sources: &[&crate::ui::home::FeedSource],
+        compact: bool,
+        cx: &Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        let bar = self.player.read(cx);
+        let revision = bar.queue_replacement_revision();
+        let entry = bar.current()?;
+        let local = self.home.space.is_local() || self.home.space.is_all();
+        let visible = match entry.playlist.connected_source() {
+            None => local && matches!(entry.playlist, crate::playlist::PlaylistKey::Local(_)),
+            Some((provider, Some(profile))) => sources.iter().any(|source| {
+                source.provider == provider && source.profile.as_deref() == Some(profile)
+            }),
+            Some((_, None)) => false,
+        };
+        if !visible {
+            return None;
+        }
+        let reason = self.recommendation_explanation(entry, revision)?;
+        let identity = LikeIdentity::from_track(&entry.playlist, &entry.track);
+        let mix = &self.home.mix;
+        let allow_actions = !self.panel_is_open_on_queue() && identity.is_some();
+        let busy = mix.feedback.is_saving() || mix.starting.is_some();
+        let actions = [
+            (
+                "home-recommendation-more",
+                crate::tr!("home.more-like-this"),
+                Reaction::MoreLikeThis,
+            ),
+            (
+                "home-recommendation-hide",
+                crate::tr!("home.hide-recommendation"),
+                Reaction::Hide,
+            ),
+        ];
+        Some(
+            div()
+                .id("home-recommendation-context")
+                .role(Role::Group)
+                .aria_label(crate::tr!("home.why-this-track"))
+                .w_full()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .child(
+                    div()
+                        .text_size(px(text::CAPTION))
+                        .text_color(secondary())
+                        .child(crate::tr!("home.why-this-track")),
+                )
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(text::BODY))
+                        .text_color(primary())
+                        .child(entry.track.localized_title().to_owned()),
+                )
+                .child(
+                    div()
+                        .min_w_0()
+                        .text_size(px(text::CAPTION))
+                        .text_color(secondary())
+                        .when(compact, |label| label.line_clamp(2).text_ellipsis())
+                        .child(reason),
+                )
+                .when(allow_actions, |row| {
+                    row.child(
+                        div().flex().flex_wrap().gap(px(4.)).children(
+                            actions.into_iter().enumerate().map(
+                                |(index, (id, label, reaction))| {
+                                    let target = entry.clone();
+                                    queue_action(
+                                        id,
+                                        label,
+                                        39 + index as isize,
+                                        !busy,
+                                        cx,
+                                        cx.listener(move |view, _, _, cx| {
+                                            view.save_queue_reaction(
+                                                target.clone(),
+                                                revision,
+                                                reaction,
+                                                cx,
+                                            );
+                                        }),
+                                    )
+                                },
+                            ),
+                        ),
+                    )
+                })
+                .children(
+                    mix.feedback
+                        .notice
+                        .as_ref()
+                        .filter(|(target, _)| identity.as_ref() == Some(target))
+                        .map(|(_, message)| feedback_status("home-recommendation-status", message)),
+                ),
+        )
+    }
+
+    fn recommendation_explanation(&self, entry: &QueueEntry, replacement: u64) -> Option<String> {
+        let identity = LikeIdentity::from_track(&entry.playlist, &entry.track);
+        let engine = self
+            .home
+            .mix
+            .reasons
+            .as_ref()
+            .filter(|(revision, _)| *revision == replacement)
+            .and_then(|(_, candidates)| {
+                candidates
+                    .iter()
+                    .find(|(id, _)| Some(id) == identity.as_ref())
+            })
+            .and_then(|(_, reasons)| explanation(reasons));
+        engine.or_else(|| {
+            let origin = entry.recommendations.first()?;
+            Some(if origin.playlist.trim().is_empty() {
+                crate::trf!(
+                    "home.why-provider",
+                    provider = origin.provider.display_name()
+                )
+            } else {
+                let name: String = origin.playlist.trim().chars().take(100).collect();
+                crate::trf!(
+                    "home.why-playlist",
+                    provider = origin.provider.display_name(),
+                    name = name
+                )
+            })
+        })
+    }
+
     fn save_queue_reaction(
         &mut self,
         target: QueueEntry,
+        revision: u64,
         reaction: Reaction,
         cx: &mut Context<Self>,
     ) {
+        let player = self.player.read(cx);
+        if player.queue_replacement_revision() != revision
+            || !player
+                .current()
+                .is_some_and(|entry| entry.same_recording(&target))
+        {
+            return;
+        }
         let mix = &mut self.home.mix;
         if mix.feedback.is_saving() || mix.starting.is_some() {
             return;

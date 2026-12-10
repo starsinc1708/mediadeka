@@ -42,11 +42,25 @@ impl MainView {
             refreshing,
             ..
         } = header;
-        let show_refresh = visible.iter().any(|source| {
+        let show_sources = mode != HomeMode::ForYou || self.home_personalization_enabled();
+        let combined_overview = mode == HomeMode::Overview && visible.len() > 1;
+        let mut refreshing_visible_state = false;
+        let mut cached_issue = false;
+        let mut visible_cards = false;
+        let mut loading_source = false;
+        for source in visible.iter().filter(|_| show_sources) {
             let feed = self.home.feeds.get(source, active, home, refreshing);
-            feed.refreshing && feed.snapshot().is_some()
-        });
-        let guest = matches!(home.session, crate::state::ActiveSession::Guest);
+            if let Some(snapshot) = feed.snapshot() {
+                refreshing_visible_state |= feed.refreshing;
+                cached_issue |= feed.issue().is_some();
+                visible_cards |= !snapshot.home.items.is_empty();
+            } else {
+                refreshing_visible_state |= feed.refreshing && feed.issue().is_some();
+                loading_source |= feed.cold();
+            }
+        }
+        let show_refresh =
+            refreshing_visible_state || (combined_overview && visible_cards && loading_source);
         div()
             .id("home-space-header")
             .accessibility_id("home-space-header")
@@ -71,14 +85,26 @@ impl MainView {
                             .flex()
                             .items_center()
                             .gap(px(space::XS))
-                            .when(show_refresh, |row| {
-                                row.child(crate::ui::components::content_state::refresh_indicator(
-                                    "home-heading-refreshing",
-                                    crate::tr!("home.refreshing"),
-                                    cx,
-                                ))
+                            .when(show_sources && !visible.is_empty(), |row| {
+                                row.child(
+                                    div().w(px(crate::ui::fluid_glass::tokens::size::XS))
+                                        .flex_none().flex().justify_center().items_center()
+                                        .when(show_refresh, |slot| {
+                                            slot.child(crate::ui::components::content_state::refresh_indicator(
+                                                "home-heading-refreshing",
+                                                crate::tr!("home.refreshing"),
+                                                cx,
+                                            ))
+                                        })
+                                        .when(!show_refresh && cached_issue, |slot| {
+                                            let label = crate::tr!("home.cached-short");
+                                            slot.child(div().id("home-heading-cached").role(Role::Status)
+                                                .aria_label(label).tooltip(guise::tooltip(label))
+                                                .child(Icon::new(IconName::CircleAlert).pixel_size(px(15.))))
+                                        }),
+                                )
                             })
-                            .when(!guest && !self.home.space.is_local(), |row| {
+                            .when(self.home_mode_switch_visible(home), |row| {
                                 row.child(self.home_mode_switch(home, mode, window, cx))
                             })
                             .child(self.home_actions(&header, cx)),
@@ -86,96 +112,84 @@ impl MainView {
             )
     }
 
-    pub(in crate::ui) fn home_sidebar_space_switcher(
+    pub(in crate::ui) fn sidebar_home_source(
         &self,
-        home: &HomeView,
-        window: &Window,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        let active = FeedSource::active(home);
-        let sources = FeedSource::available(home);
-        self.home_space_switch(home, &active, &sources, false, window, cx)
+    ) -> (Option<crate::music::library::Scope>, Option<ProviderId>) {
+        use crate::music::library::Scope;
+        match &self.home.space {
+            HomeSpace::All => (None, None),
+            HomeSpace::Local => (Some(Scope::Local), None),
+            HomeSpace::Feed(source) => match &source.profile {
+                Some(profile) => (
+                    Some(Scope::Provider {
+                        provider: source.provider,
+                        profile: profile.clone(),
+                    }),
+                    None,
+                ),
+                None => (None, Some(source.provider)),
+            },
+        }
     }
 
-    pub(in crate::ui) fn open_home_space_switcher(
+    pub(in crate::ui) fn sidebar_guest_source(&self, home: &HomeView) -> Option<ProviderId> {
+        FeedSource::available(home)
+            .into_iter()
+            .find(|source| source.profile.is_none())
+            .map(|source| source.provider)
+    }
+
+    pub(in crate::ui) fn sidebar_source_notice(
+        &self,
+        home: &HomeView,
+        provider: ProviderId,
+        profile: Option<&str>,
+    ) -> Option<&'static str> {
+        let source = FeedSource {
+            provider,
+            profile: profile.map(str::to_owned),
+        };
+        let refreshing = matches!(
+            self.state.screen(),
+            crate::state::Screen::Pending(crate::state::Intent::Refresh)
+        );
+        let feed = self
+            .home
+            .feeds
+            .get(&source, &FeedSource::active(home), home, refreshing);
+        feed.issue().map(|_| feed.status())
+    }
+
+    pub(in crate::ui) fn set_sidebar_home_source(
         &mut self,
-        window: &mut Window,
+        scope: Option<&crate::music::library::Scope>,
+        guest: Option<ProviderId>,
         cx: &mut Context<Self>,
     ) {
-        let Some((home, _)) = self.state.home_view() else {
-            return;
+        use crate::music::library::Scope;
+        let space = match scope {
+            Some(Scope::Local) => HomeSpace::Local,
+            Some(Scope::Provider { provider, profile }) => HomeSpace::Feed(FeedSource {
+                provider: *provider,
+                profile: Some(profile.clone()),
+            }),
+            None => guest.map_or(HomeSpace::All, |provider| {
+                HomeSpace::Feed(FeedSource {
+                    provider,
+                    profile: None,
+                })
+            }),
         };
-        let sources = FeedSource::available(home);
-        let initial = match &self.home.space {
-            HomeSpace::All => 0,
-            HomeSpace::Local => 1,
-            HomeSpace::Feed(selected) => {
-                2 + sources
-                    .iter()
-                    .position(|source| source == selected)
-                    .unwrap_or_default()
-            }
-        };
-        self.home.space_select.open_from(initial, None, window, cx);
+        if self.music_page() == crate::ui::workspace::Page::Home {
+            self.select_home_space(space, cx);
+        } else {
+            self.home.space = space;
+        }
     }
 
-    fn home_space_switch(
-        &self,
-        home: &HomeView,
-        active: &FeedSource,
-        sources: &[FeedSource],
-        refreshing: bool,
-        window: &Window,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        let entries = self.home_space_entries(home, active, sources, refreshing);
-        let value = self.home_space_value(home, sources);
-        let choices = entries
-            .iter()
-            .map(|(space, label, id, count)| {
-                let checked = match (&self.home.space, space) {
-                    (HomeSpace::All, HomeSpace::All) => true,
-                    (HomeSpace::Local, HomeSpace::Local) => true,
-                    (HomeSpace::Feed(selected), HomeSpace::Feed(candidate)) => {
-                        selected == candidate
-                    }
-                    _ => false,
-                };
-                let label = if *count > 0 {
-                    format!("{label} · {count}")
-                } else {
-                    label.clone()
-                };
-                SelectChoice::new(id.clone(), label, checked)
-            })
-            .collect::<Vec<_>>();
-        let spaces = entries
-            .into_iter()
-            .map(|(space, _, _, _)| space)
-            .collect::<Vec<_>>();
-        let display = format!("{} · {value}", crate::tr!("space.label"));
-        self.home
-            .space_select
-            .view(
-                SelectLabel {
-                    trigger: "home-space-select",
-                    menu: "home-space-menu",
-                    label: crate::tr!("space.label"),
-                    value: value.into(),
-                    display: Some(display.into()),
-                    enabled: true,
-                },
-                choices,
-                |view| &mut view.home.space_select,
-                move |view, index, _, cx| {
-                    view.select_home_space(spaces[index].clone(), cx);
-                },
-                self.glass_controls(cx),
-                !self.reduced_motion && !self.fluid_high_contrast(cx),
-                window,
-                cx,
-            )
-            .into_any_element()
+    fn home_mode_switch_visible(&self, home: &HomeView) -> bool {
+        (!matches!(home.session, crate::state::ActiveSession::Guest) && !self.home.space.is_local())
+            || self.for_you_supported()
     }
 
     fn home_mode_switch(
@@ -233,126 +247,6 @@ impl MainView {
             .into_any_element()
     }
 
-    fn home_space_entries(
-        &self,
-        home: &HomeView,
-        active: &FeedSource,
-        sources: &[FeedSource],
-        refreshing: bool,
-    ) -> Vec<(HomeSpace, String, String, usize)> {
-        let mut entries = vec![
-            (
-                HomeSpace::All,
-                crate::tr!("action.all").to_owned(),
-                "home-space-all".to_owned(),
-                sources
-                    .iter()
-                    .map(|source| self.home_source_count(source, active, home, refreshing))
-                    .sum(),
-            ),
-            (
-                HomeSpace::Local,
-                crate::tr!("library.on-computer").to_owned(),
-                "home-space-local".to_owned(),
-                0,
-            ),
-        ];
-        let mut totals: std::collections::BTreeMap<ProviderId, usize> =
-            std::collections::BTreeMap::new();
-        for source in sources {
-            *totals.entry(source.provider).or_default() += 1;
-        }
-        for source in sources {
-            let label = match source.profile.as_ref().and_then(|profile| {
-                home.accounts
-                    .iter()
-                    .find(|account| {
-                        account.provider == source.provider && &account.profile.id == profile
-                    })
-                    .map(|account| account.profile.name.as_str())
-            }) {
-                Some(name) => format!("{} · {name}", source.provider.display_name()),
-                None => format!(
-                    "{} · {}",
-                    source.provider.display_name(),
-                    crate::tr!("home.guest-feed")
-                ),
-            };
-            let suffix = if source.profile.is_none() {
-                "guest".to_owned()
-            } else if totals.get(&source.provider).copied().unwrap_or_default() > 1 {
-                format!(
-                    "account-{}-{}",
-                    source.provider.as_str(),
-                    source.profile.as_deref().unwrap_or_default()
-                )
-            } else {
-                format!("account-{}", source.provider.as_str())
-            };
-            entries.push((
-                HomeSpace::Feed(source.clone()),
-                label,
-                format!("home-space-{suffix}"),
-                self.home_source_count(source, active, home, refreshing),
-            ));
-        }
-        entries
-    }
-
-    fn home_source_count(
-        &self,
-        source: &FeedSource,
-        active: &FeedSource,
-        home: &HomeView,
-        refreshing: bool,
-    ) -> usize {
-        self.home
-            .feeds
-            .get(source, active, home, refreshing)
-            .snapshot()
-            .map_or(0, |snapshot| snapshot.home.items.len())
-    }
-
-    fn home_space_value(&self, home: &HomeView, sources: &[FeedSource]) -> String {
-        match &self.home.space {
-            HomeSpace::All => crate::tr!("action.all").to_owned(),
-            HomeSpace::Local => crate::tr!("library.on-computer").to_owned(),
-            HomeSpace::Feed(selected) => sources
-                .iter()
-                .find(|source| *source == selected)
-                .and_then(|source| {
-                    source.profile.as_ref().and_then(|profile| {
-                        home.accounts
-                            .iter()
-                            .find(|account| {
-                                account.provider == source.provider
-                                    && &account.profile.id == profile
-                            })
-                            .map(|account| {
-                                format!(
-                                    "{} · {}",
-                                    source.provider.display_name(),
-                                    account.profile.name
-                                )
-                            })
-                    })
-                })
-                .or_else(|| {
-                    selected
-                        .profile
-                        .as_ref()
-                        .map(|_| selected.provider.display_name().to_owned())
-                })
-                .unwrap_or_else(|| {
-                    format!(
-                        "{} · {}",
-                        selected.provider.display_name(),
-                        crate::tr!("home.guest-feed")
-                    )
-                }),
-        }
-    }
-
     fn home_actions(&self, header: &HomeHeader<'_>, cx: &Context<Self>) -> Div {
         let HomeHeader {
             home,
@@ -364,33 +258,35 @@ impl MainView {
         } = *header;
         let glass = self.glass_controls(cx);
         let can_refresh = visible.iter().any(|source| {
-            !self
-                .home
+            self.home
                 .feeds
                 .get(source, active, home, refreshing)
-                .refreshing
+                .can_refresh()
         });
         div()
             .flex()
             .gap(px(space::XS))
-            .when(!visible.is_empty(), |row| {
-                row.child(
-                    header_action(
-                        "refresh",
-                        crate::tr!("home.refresh"),
-                        IconName::RefreshCw,
-                        27,
-                        compact,
-                        can_refresh,
-                        glass,
-                    )
-                    .when(can_refresh, |action| {
-                        action.on_activate(
-                            cx.listener(|view, _, _, cx| view.refresh_visible_home(cx)),
+            .when(
+                !visible.is_empty() && !self.for_you_sources_paused(),
+                |row| {
+                    row.child(
+                        header_action(
+                            "refresh",
+                            crate::tr!("home.refresh"),
+                            IconName::RefreshCw,
+                            27,
+                            compact,
+                            can_refresh,
+                            glass,
                         )
-                    }),
-                )
-            })
+                        .when(can_refresh, |action| {
+                            action.on_activate(
+                                cx.listener(|view, _, _, cx| view.refresh_visible_home(cx)),
+                            )
+                        }),
+                    )
+                },
+            )
             .child(
                 header_action(
                     "home-add-account",
@@ -413,21 +309,53 @@ impl MainView {
         }
         self.home.space = space;
         self.home.shelf_turns.clear();
+        self.home.resume = None;
         self.home.mix.clear();
         self.stop_workspace_scrolling();
         self.reset_scroll();
         self.publish_deferred_home_sources();
+        self.publish_deferred_home_daily_mix(cx);
         self.sync_home_sources(cx);
         cx.notify();
     }
 
-    pub(super) fn select_home_mode(&mut self, mode: HomeMode, cx: &mut Context<Self>) {
+    pub(super) fn select_home_mode_from_content(
+        &mut self,
+        mode: HomeMode,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if mode == HomeMode::ForYou && !self.for_you_supported() {
+            return;
+        }
+        let switch_visible = self
+            .state
+            .home_view()
+            .is_some_and(|(home, _)| self.home_mode_switch_visible(home));
+        self.select_home_mode(mode, cx);
+        if switch_visible {
+            self.home.mode_select.reset();
+            self.home.mode_select.focus_trigger(window, cx);
+        }
+    }
+
+    fn select_home_mode(&mut self, mode: HomeMode, cx: &mut Context<Self>) {
+        if self
+            .state
+            .home_view()
+            .is_some_and(|(home, _)| self.home_mode(home) == mode)
+        {
+            return;
+        }
         self.home.modes.insert(self.home.space.clone(), mode);
         self.home.shelf_turns.clear();
+        self.home.resume = None;
         self.home.mix.clear();
         self.stop_workspace_scrolling();
         self.reset_scroll();
         self.publish_deferred_home_sources();
+        self.publish_deferred_home_daily_mix(cx);
+        self.sync_home_sources(cx);
         cx.notify();
     }
 
@@ -446,12 +374,24 @@ impl MainView {
     }
 
     fn refresh_visible_home(&mut self, cx: &mut Context<Self>) {
-        if let Some((home, _)) = self.state.home_view() {
-            let sources = FeedSource::available(home);
-            let visible = self.home_visible_sources(&sources);
-            for source in visible {
-                self.refresh_home_source(source.clone(), cx);
-            }
+        let Some((home, refreshing)) = self.state.home_view() else {
+            return;
+        };
+        let active = FeedSource::active(home);
+        let sources = FeedSource::available(home);
+        let ready: Vec<_> = self
+            .home_visible_sources(&sources)
+            .into_iter()
+            .filter(|source| {
+                self.home
+                    .feeds
+                    .get(source, &active, home, refreshing)
+                    .can_refresh()
+            })
+            .cloned()
+            .collect();
+        for source in ready {
+            self.refresh_home_source(source, cx);
         }
     }
 }

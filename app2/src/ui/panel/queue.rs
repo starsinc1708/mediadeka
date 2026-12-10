@@ -16,8 +16,10 @@ use super::{
 
 use crate::{
     playback::QueueEntry,
+    playlist::Media,
     ui::{
         MainView,
+        assets::provider_mark,
         components::{
             Activate, button,
             content_state::empty_state,
@@ -26,6 +28,7 @@ use crate::{
             scrollbar::ScrollSurface,
             track_row,
         },
+        design_system::controls::{ControlState, ControlVariant},
         fluid_glass::{artwork::Seed, tokens as fluid},
         music::detail::hero_motion::painted_fragment,
         player::PlayerBar,
@@ -181,16 +184,43 @@ impl MainView {
                 }))
         });
         let on_playlist = self.music_page() == Page::Playlist;
-        let jump = panel_icon_action(
-            "queue-jump-current",
-            crate::tr!("queue.jump-to-current"),
-            IconName::LocateFixed,
-            611,
-            self.glass_controls(cx),
-            true,
-        )
-        .tooltip(guise::tooltip(crate::tr!("queue.jump-to-current")))
-        .on_activate(cx.listener(|view, _, window, cx| view.queue_jump_to_current(window, cx)));
+        let jump = player.current_index().is_some().then(|| {
+            panel_icon_action(
+                "queue-jump-current",
+                crate::tr!("queue.jump-to-current"),
+                IconName::LocateFixed,
+                611,
+                self.glass_controls(cx),
+                true,
+            )
+            .tooltip(guise::tooltip(crate::tr!("queue.jump-to-current")))
+            .on_activate(cx.listener(|view, _, window, cx| view.queue_jump_to_current(window, cx)))
+        });
+        let short = window.viewport_size().height < px(500.);
+        let toolbar = div()
+            .flex()
+            .items_start()
+            .gap(px(fluid::space::XS))
+            .child(div().flex_1().min_w_0().child(self.autoplay_control(cx)))
+            .children(jump)
+            .children(clear);
+        let one_row =
+            short && self.panel_replaces_page(window) && window.viewport_size().width >= px(660.);
+        let toolbar = if one_row {
+            div()
+                .flex()
+                .items_start()
+                .gap(px(fluid::space::SM))
+                .child(entry.max_w(px(210.)).min_w_0().flex_none())
+                .child(toolbar.flex_1().min_w_0())
+        } else {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(fluid::space::XS))
+                .child(entry)
+                .child(toolbar)
+        };
         let mut body = div()
             .id("right-panel-queue-body")
             .flex()
@@ -200,17 +230,8 @@ impl MainView {
             .w_full()
             .px(px(fluid::space::MD))
             .pb(px(fluid::space::SM))
-            .child(div().pb(px(fluid::space::XS)).child(entry))
+            .child(toolbar.flex_none())
             .children(room.error.map(room_error))
-            .child(
-                div()
-                    .flex()
-                    .items_start()
-                    .gap(px(fluid::space::XS))
-                    .child(div().flex_1().min_w_0().child(self.autoplay_control(cx)))
-                    .child(jump)
-                    .children(clear),
-            )
             .children(self.queue_recommendation_controls(cx));
         let leaving = !self.reduced_motion
             && !cx.reduce_motion()
@@ -262,6 +283,7 @@ impl MainView {
         let panel_focus = self.panel.focus.clone();
         let row_focuses = self.panel.queue_focus.handles();
         let style = track_row::Style::new(cx, self.fluid_high_contrast(cx));
+        let controls = self.glass_controls(cx);
         motion
             .borrow_mut()
             .prepare(now, cx.has_active_drag(), revision, current_index);
@@ -343,7 +365,9 @@ impl MainView {
                         let Some((id, entry)) = bar.queued(index) else {
                             return div().into_any_element();
                         };
-                        let current = current_index == Some(index);
+                        let phase = QueuePhase::at(index, current_index);
+                        let current = phase == QueuePhase::Current;
+                        let playable = entry.is_playable();
                         let data = Row {
                             id,
                             index,
@@ -364,14 +388,16 @@ impl MainView {
                             entry,
                             (id, index),
                             count,
-                            current,
+                            phase,
                             on_playlist,
                             Some(style),
                             Some(cx),
                         )
-                        .on_activate(cx.listener(move |bar, _, _, cx| {
-                            bar.command(cx, |playback| playback.play_queued(index))
-                        }))
+                        .when(playable, |row| {
+                            row.on_activate(cx.listener(move |bar, _, _, cx| {
+                                bar.command(cx, |playback| playback.play_queued(index))
+                            }))
+                        })
                         .when(flash > 0., move |row| {
                             let base = if current { style.fill().a } else { 0. };
                             row.bg(style.fill().alpha(base + (0.45 - base) * flash))
@@ -404,7 +430,31 @@ impl MainView {
                                 style,
                                 reduced,
                             };
-                            row.aria_keyshortcuts("Alt+ArrowUp Alt+ArrowDown Delete")
+                            let label = crate::tr!("queue.remove-upcoming");
+                            let remove = ControlVariant::GhostIcon
+                                .paint(
+                                    button(
+                                        ("queue-remove-upcoming", id),
+                                        label,
+                                        620 + index as isize,
+                                    )
+                                    .size(px(24.))
+                                    .flex_none()
+                                    .justify_center()
+                                    .child(Icon::new(IconName::Trash).pixel_size(px(13.))),
+                                    controls,
+                                    ControlState::default(),
+                                )
+                                .tooltip(guise::tooltip(label))
+                                .on_activate(cx.listener({
+                                    let deletion = deletion.clone();
+                                    move |bar, _, window, cx| {
+                                        cx.stop_propagation();
+                                        deletion.apply(bar, data, window, cx);
+                                    }
+                                }));
+                            row.child(remove)
+                                .aria_keyshortcuts("Alt+ArrowUp Alt+ArrowDown Delete")
                                 .on_drag(data, move |row, offset, window, cx| {
                                     let Some(bounds) = row_bounds(&list, row.index, row.current)
                                     else {
@@ -507,6 +557,7 @@ impl MainView {
     }
 }
 
+#[derive(Clone)]
 struct DeleteUpcoming {
     motion: Rc<RefCell<QueueMotion>>,
     list: ListState,
@@ -634,24 +685,66 @@ pub(in crate::ui) fn queue_row(
         entry,
         (index, index),
         count,
-        current,
+        if current {
+            QueuePhase::Current
+        } else {
+            QueuePhase::Upcoming
+        },
         on_playlist,
         fluid,
         None,
     )
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum QueuePhase {
+    Past,
+    Current,
+    Upcoming,
+}
+
+impl QueuePhase {
+    fn at(index: usize, current: Option<usize>) -> Self {
+        match current {
+            Some(current) if index < current => Self::Past,
+            Some(current) if index == current => Self::Current,
+            _ => Self::Upcoming,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Past => crate::tr!("queue.played"),
+            Self::Current => crate::tr!("player.current-track"),
+            Self::Upcoming => crate::tr!("queue.up-next"),
+        }
+    }
+}
+
 fn render_queue_row(
     entry: &QueueEntry,
     (id, index): (usize, usize),
     count: usize,
-    current: bool,
+    phase: QueuePhase,
     on_playlist: bool,
     fluid: Option<track_row::Style>,
     cx: Option<&Context<PlayerBar>>,
 ) -> Stateful<Div> {
     use crate::ui::{components::entity_link, playlist::navigation};
+    let current = phase == QueuePhase::Current;
+    let playable = entry.is_playable();
     let title = &entry.track.title;
+    let provider = match &entry.track.media {
+        Some(Media::Provider { provider, .. }) => Some(*provider),
+        Some(Media::File(_)) => None,
+        _ => entry.playlist.provider(),
+    };
+    let source = provider
+        .map(|provider| provider.display_name())
+        .or_else(|| {
+            matches!(&entry.track.media, Some(Media::File(_)))
+                .then(|| crate::tr!("library.on-computer"))
+        });
     let artist = ((fluid.is_some() || on_playlist) && !entry.track.artist.trim().is_empty())
         .then_some(entry.track.artist.as_str());
     let origins: Vec<_> = entry
@@ -675,27 +768,42 @@ fn render_queue_row(
     } else {
         (PLAYER_PANEL_CURRENT, PLAYER_PANEL_HOVER, secondary())
     };
-    let description = match (current, artist) {
-        (true, Some(artist)) => Some(crate::trf!("queue.current-artist", artist)),
-        (true, None) => Some(crate::tr!("player.current-track").into()),
-        (false, artist) => artist.map(str::to_owned),
-    };
+    let description = [
+        Some(phase.label()),
+        artist,
+        source,
+        (!playable).then(|| crate::tr!("queue.unavailable-item")),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(" · ");
     let tint = if on_playlist {
         playlist::SIGNAL
     } else {
         ACCENT
     };
     let marker = |ink| {
+        let icon = if !playable {
+            IconName::CircleAlert
+        } else {
+            match phase {
+                QueuePhase::Current => IconName::AudioLines,
+                QueuePhase::Past => IconName::History,
+                QueuePhase::Upcoming => IconName::Grip,
+            }
+        };
+        let hint = match phase {
+            QueuePhase::Upcoming if playable => crate::tr!("queue.reorder-hint"),
+            _ if !playable => crate::tr!("queue.unavailable-item"),
+            _ => phase.label(),
+        };
         div()
+            .id(("queue-phase-marker", id))
             .size(px(metrics::GLYPH))
             .flex_none()
-            .when(current, |mark| {
-                mark.child(
-                    Icon::new(IconName::AudioLines)
-                        .pixel_size(px(metrics::GLYPH))
-                        .color(ink),
-                )
-            })
+            .tooltip(guise::tooltip(hint))
+            .child(Icon::new(icon).pixel_size(px(metrics::GLYPH)).color(ink))
     };
     let row = button(("player-queue-entry", id), label, 620 + index as isize)
         .role(Role::ListBoxOption)
@@ -703,9 +811,7 @@ fn render_queue_row(
         .aria_position_in_set(index)
         .aria_size_of_set(count)
         .w_full()
-        .when_some(description, |row, description| {
-            row.aria_description(description)
-        });
+        .aria_description(description);
     let row = if let Some(style) = fluid {
         let cover = fluid_cover(
             entry.track.artwork.as_deref(),
@@ -713,21 +819,19 @@ fn render_queue_row(
             FLUID_QUEUE_COVER,
             4.,
         );
-        let play = cx
-            .filter(|_| crate::playback::can_resolve(&entry.playlist, &entry.track))
-            .map(|cx| {
-                style
-                    .cover_play_button(
-                        format!("queue-cover-play-{id}"),
-                        crate::trf!("queue.play-title", title),
-                        620 + index as isize,
-                        FLUID_QUEUE_COVER,
-                    )
-                    .on_activate(cx.listener(move |bar, _, _, cx| {
-                        cx.stop_propagation();
-                        bar.command(cx, |playback| playback.play_queued(index));
-                    }))
-            });
+        let play = cx.filter(|_| playable).map(|cx| {
+            style
+                .cover_play_button(
+                    format!("queue-cover-play-{id}"),
+                    crate::trf!("queue.play-title", title),
+                    620 + index as isize,
+                    FLUID_QUEUE_COVER,
+                )
+                .on_activate(cx.listener(move |bar, _, _, cx| {
+                    cx.stop_propagation();
+                    bar.command(cx, |playback| playback.play_queued(index));
+                }))
+        });
         style
             .surface(style.interaction(row), current)
             .relative()
@@ -762,7 +866,11 @@ fn render_queue_row(
         .when_some(fluid, |title, style| {
             title
                 .text_size(px(fluid::text::BODY))
-                .text_color(style.title(current))
+                .text_color(if phase == QueuePhase::Past || !playable {
+                    style.secondary()
+                } else {
+                    style.title(current)
+                })
                 .font_weight(if current {
                     FontWeight::SEMIBOLD
                 } else {
@@ -799,7 +907,8 @@ fn render_queue_row(
             node.truncate().child(artist.to_owned())
         }
     });
-    row.when(!origins.is_empty(), |row| row.py(px(4.)))
+    let origin_detail = (!origins.is_empty()).then(|| origins.join("  ·  "));
+    row.when(origin_detail.is_some(), |row| row.py(px(4.)))
         .child(
             div()
                 .flex()
@@ -808,15 +917,30 @@ fn render_queue_row(
                 .min_w_0()
                 .child(title_node)
                 .children(artist_node)
-                .children(origins.into_iter().map(|origin| {
+                .children(origin_detail.map(|detail| {
                     div()
-                        .whitespace_normal()
-                        .text_size(px(11.))
+                        .id(("queue-origin-detail", id))
+                        .truncate()
+                        .tooltip(guise::tooltip(detail.clone()))
+                        .text_size(px(fluid::text::CAPTION))
                         .text_color(meta)
-                        .child(origin)
+                        .child(detail)
                 })),
         )
-        .when_some(fluid, |row, style| row.child(marker(style.title(true))))
+        .when_some(fluid, |row, style| {
+            row.children(provider.map(|provider| {
+                div()
+                    .id(("queue-provider-mark", id))
+                    .flex_none()
+                    .tooltip(guise::tooltip(provider.display_name()))
+                    .child(provider_mark(provider, 13.))
+            }))
+            .child(marker(if current && playable {
+                style.title(true)
+            } else {
+                meta
+            }))
+        })
         .when(fluid.is_none() && on_playlist && current, |row| {
             row.child(marker(rgb(tint).into()))
         })

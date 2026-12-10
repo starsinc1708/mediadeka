@@ -163,7 +163,7 @@ async fn capture(scene: Scene, output: &Path, cx: &mut AsyncApp) -> gpui::Result
             ))
             .into());
         }
-        let region = pixels::changed_region(&empty, &frame, 60, 8).ok_or_else(|| {
+        let region = selected_row_region(&empty, &frame).ok_or_else(|| {
             io::Error::other(format!("Строка {index} палитры не изменилась на экране"))
         })?;
         moves.push(json!({
@@ -174,13 +174,6 @@ async fn capture(scene: Scene, output: &Path, cx: &mut AsyncApp) -> gpui::Result
             "height": region.height(),
             "ink": pixels::ink_count(&empty, region, 120),
         }));
-        if region.width() < 200 {
-            return Err(io::Error::other(format!(
-                "Строка {index} палитры шириной {} пикселей: подписи не читаются",
-                region.width()
-            ))
-            .into());
-        }
         if !(18..=52).contains(&region.height()) {
             return Err(io::Error::other(format!(
                 "Строка {index} палитры имеет высоту {} пикселей",
@@ -191,11 +184,16 @@ async fn capture(scene: Scene, output: &Path, cx: &mut AsyncApp) -> gpui::Result
     }
     let tree = super::sound::accessibility(raw, &directory.join("palette-a11y.json"), cx)?;
     let options = option_nodes(&tree);
-    if options.len() != groups.iter().map(group_rows).sum::<usize>() {
+    let expected_options = groups.iter().map(group_rows).sum::<usize>() + 1;
+    let full_search = format!("Искать «{QUERY}» · Ctrl+Enter");
+    if options.len() != expected_options
+        || !options
+            .iter()
+            .any(|option| option["aria"]["label"] == full_search)
+    {
         return Err(io::Error::other(format!(
-            "Дерево доступности показало {} строк вместо {}",
+            "Палитра показала {} пунктов вместо {expected_options} или пропустила полный поиск",
             options.len(),
-            groups.iter().map(group_rows).sum::<usize>()
         ))
         .into());
     }
@@ -210,7 +208,6 @@ async fn capture(scene: Scene, output: &Path, cx: &mut AsyncApp) -> gpui::Result
     }
     let status = status_node(&tree)
         .ok_or_else(|| io::Error::other("Палитра не объявила live-статус выбранной строки"))?;
-    let row_count = results["rows"].as_array().map_or(0, Vec::len);
     let selected_title = results["rows"]
         .as_array()
         .and_then(|rows| rows.get(2))
@@ -220,7 +217,7 @@ async fn capture(scene: Scene, output: &Path, cx: &mut AsyncApp) -> gpui::Result
     let status_label = status["aria"]["label"].as_str().unwrap_or_default();
     if selected_title.is_empty()
         || !status_label.contains(&selected_title)
-        || !status_label.contains(&row_count.to_string())
+        || !status_label.ends_with(&format!(" · {ROWS} из {expected_options}"))
     {
         return Err(io::Error::other(format!(
             "Live-статус палитры не совпал с выбранной строкой: {status}"
@@ -286,6 +283,32 @@ fn press(raw: AnyWindowHandle, key: &str, cx: &mut AsyncApp) -> gpui::Result<()>
         window.draw(cx).clear(cx);
     })?;
     Ok(())
+}
+
+fn selected_row_region(
+    rest: &image::RgbaImage,
+    active: &image::RgbaImage,
+) -> Option<pixels::Region> {
+    let threshold = 8;
+    let row_changed = |y| {
+        (0..rest.width())
+            .filter(|&x| {
+                let before = rest.get_pixel(x, y).0;
+                let after = active.get_pixel(x, y).0;
+                (0..3).any(|channel| before[channel].abs_diff(after[channel]) > threshold)
+            })
+            .nth(199)
+            .is_some()
+    };
+    let mut rows = (60..rest.height()).skip_while(|&y| !row_changed(y));
+    let top = rows.next()?;
+    let height = rows.find(|&y| !row_changed(y)).unwrap_or(rest.height()) - top;
+    let before = image::imageops::crop_imm(rest, 0, top, rest.width(), height).to_image();
+    let after = image::imageops::crop_imm(active, 0, top, active.width(), height).to_image();
+    let mut region = pixels::changed_region(&before, &after, 0, threshold)?;
+    region.top += top;
+    region.bottom += top;
+    Some(region)
 }
 
 fn status_node(tree: &Value) -> Option<Value> {

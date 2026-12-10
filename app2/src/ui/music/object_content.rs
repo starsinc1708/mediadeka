@@ -595,8 +595,13 @@ impl MainView {
         let provider = page.reference.provider;
         let controls = self.glass_controls(cx);
         let short_release = page.reference.kind == ObjectKind::Album
-            && detail_style::ReleasePresentation::for_page(Some(page))
-                != detail_style::ReleasePresentation::Album;
+            && matches!(
+                detail.confirmed_release_presentation(),
+                Some(
+                    detail_style::ReleasePresentation::Single
+                        | detail_style::ReleasePresentation::Ep
+                )
+            );
         let discography = self.music.artist_discography.as_ref().filter(|artist| {
             short_release
                 && artist.profile == data.profile
@@ -791,8 +796,7 @@ impl MainView {
     pub(super) fn related_artists(
         &self,
         data: &ScopedPage,
-        compact: bool,
-        feature: bool,
+        width: f32,
         cx: &Context<Self>,
     ) -> Option<gpui::Stateful<Div>> {
         let source = data.page.reference.provider;
@@ -804,6 +808,9 @@ impl MainView {
             return None;
         }
         let controls = self.glass_controls(cx);
+        let gap = 8.;
+        let columns = ((width - gap) / 230.).floor().clamp(1., 3.);
+        let card_width = ((width - gap * (columns - 1.)) / columns).max(0.);
         Some(
             div()
                 .id("music-related-artists")
@@ -813,108 +820,94 @@ impl MainView {
                 .flex()
                 .flex_col()
                 .flex_none()
-                .gap(px(6.))
-                .p(px(12.))
-                .rounded(px(12.))
-                .when(compact, |panel| panel.w_full())
-                .when(!compact, |panel| panel.w(px(238.)))
-                .bg(rgb(SURFACE))
-                .border_1()
+                .gap(px(8.))
+                .w_full()
+                .border_t_1()
                 .border_color(surface_border())
-                .when(compact, |panel| {
-                    panel
-                        .p_0()
-                        .rounded_none()
-                        .bg(gpui::transparent_black())
-                        .border_0()
-                        .border_t_1()
-                        .pt(px(12.))
-                })
-                .when(feature, |panel| {
-                    panel
-                        .w(px(252.))
-                        .p_0()
-                        .pl(px(20.))
-                        .rounded_none()
-                        .bg(gpui::transparent_black())
-                        .border_0()
-                        .border_l_1()
-                })
+                .pt(px(12.))
                 .child(
                     heading("music-related-title", crate::tr!("catalog.related-artists"))
                         .text_size(px(16.)),
                 )
-                .children(related.into_iter().enumerate().filter_map(|(index, item)| {
-                    let target = MusicTarget {
-                        object: ObjectRef::from_item(source, &item)?,
-                        profile: data.profile.clone(),
-                        title: item.title.clone(),
-                        artwork: item.artwork.clone(),
-                    };
-                    let intent = Destination::Object(target.clone());
-                    let visibility = self.prefetch_visibility_probe([intent.clone()]);
-                    let order = 350 + index as isize;
-                    let id = super::detail::hero_motion::cover_span((
-                        "related-artist",
-                        &data.page.reference,
-                        index,
-                    ));
-                    let artwork = fluid_cover(
-                        item.artwork.as_deref(),
-                        Some(Seed::object(&target.object)),
-                        40.,
-                        20.,
-                    );
-                    let row = button(("music-related-artist", index), item.title.clone(), order)
-                        .relative()
-                        .gap(px(8.))
-                        .px(px(5.))
-                        .h(px(48.))
-                        .rounded(px(7.));
-                    let row = controls
-                        .paint(row, Tone::Quiet)
-                        .child(if item.artwork.is_some() {
-                            super::detail::hero_motion::shared_artwork(
-                                artwork,
-                                id,
-                                self.music_hero_motion(),
-                            )
-                        } else {
-                            artwork.into_any_element()
-                        })
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .text_size(px(13.))
-                                .child(item.title.clone()),
-                        )
-                        .child(
-                            Icon::new(IconName::ChevronRight)
-                                .pixel_size(px(14.))
-                                .color(secondary()),
-                        )
-                        .children(visibility)
-                        .on_activate(cx.listener(move |view, _, window, cx| {
-                            let open =
-                                |view: &mut Self, window: &gpui::Window, cx: &mut Context<Self>| {
-                                    view.open_music_target(target.clone(), window, cx);
-                                };
-                            if item.artwork.is_some() {
-                                view.navigate_from_artwork(id, window, cx, open);
+                .child(div().w_full().flex().flex_wrap().gap(px(gap)).children(
+                    related.into_iter().enumerate().filter_map(|(index, item)| {
+                        let target = MusicTarget {
+                            object: ObjectRef::from_item(source, &item)?,
+                            profile: data.profile.clone(),
+                            title: item.title.clone(),
+                            artwork: item.artwork.clone(),
+                        };
+                        let intent = Destination::Object(target.clone());
+                        let visibility = self.prefetch_visibility_probe([intent.clone()]);
+                        let order =
+                            super::detail::artist_sections::RELATED_TAB_ORDER + index as isize;
+                        let id = super::detail::hero_motion::cover_span((
+                            "related-artist",
+                            &data.page.reference,
+                            index,
+                        ));
+                        let artwork = fluid_cover(
+                            item.artwork.as_deref(),
+                            Some(Seed::object(&target.object)),
+                            40.,
+                            20.,
+                        );
+                        let row =
+                            button(("music-related-artist", index), item.title.clone(), order)
+                                .relative()
+                                .w(px(card_width))
+                                .max_w_full()
+                                .gap(px(8.))
+                                .px(px(5.))
+                                .h(px(48.))
+                                .rounded(px(7.));
+                        let row = controls
+                            .paint(row, Tone::Quiet)
+                            .child(if item.artwork.is_some() {
+                                super::detail::hero_motion::shared_artwork(
+                                    artwork,
+                                    id,
+                                    self.music_hero_motion(),
+                                )
                             } else {
-                                open(view, window, cx);
-                            }
-                        }));
-                    Some(entity_link::hint(
-                        row,
-                        &format!("music-related-artist-{index}"),
-                        order,
-                        Some(intent),
-                        cx,
-                    ))
-                })),
+                                artwork.into_any_element()
+                            })
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(px(13.))
+                                    .child(item.title.clone()),
+                            )
+                            .child(
+                                Icon::new(IconName::ChevronRight)
+                                    .pixel_size(px(14.))
+                                    .color(secondary()),
+                            )
+                            .children(visibility)
+                            .on_activate(cx.listener(move |view, _, window, cx| {
+                                let open =
+                                    |view: &mut Self,
+                                     window: &gpui::Window,
+                                     cx: &mut Context<Self>| {
+                                        view.open_music_target(target.clone(), window, cx);
+                                    };
+                                if item.artwork.is_some() {
+                                    view.navigate_from_artwork(id, window, cx, open);
+                                } else {
+                                    open(view, window, cx);
+                                }
+                            }));
+                        Some(entity_link::hint(
+                            row,
+                            &format!("music-related-artist-{index}"),
+                            order,
+                            Some(intent),
+                            cx,
+                        ))
+                    }),
+                )),
         )
     }
 
