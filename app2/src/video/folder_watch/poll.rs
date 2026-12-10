@@ -2,7 +2,17 @@ use std::{collections::HashMap, fs, io, path::{Path, PathBuf}, sync::atomic::Ato
 
 use super::scan::{check_cancelled, indirect, is_poster, is_video};
 
-type Stamp = (u64, SystemTime, Option<SystemTime>);
+#[cfg(unix)]
+use std::os::unix::fs::MetadataExt;
+
+#[derive(Eq, PartialEq)]
+struct Stamp {
+    size: u64,
+    modified: SystemTime,
+    created: Option<SystemTime>,
+    #[cfg(unix)]
+    object: (u64, u64),
+}
 
 pub(super) struct Snapshot(HashMap<PathBuf, Stamp>);
 
@@ -23,7 +33,13 @@ impl Snapshot {
                     }
                 } else if kind.is_file() && (is_video(&entry.path()) || is_poster(&entry.path())) {
                     let metadata = entry.metadata()?;
-                    files.insert(entry.path(), (metadata.len(), metadata.modified()?, metadata.created().ok()));
+                    files.insert(entry.path(), Stamp {
+                        size: metadata.len(),
+                        modified: metadata.modified()?,
+                        created: metadata.created().ok(),
+                        #[cfg(unix)]
+                        object: (metadata.dev(), metadata.ino()),
+                    });
                 }
             }
         }
