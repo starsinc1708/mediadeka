@@ -1,3 +1,7 @@
+mod apple;
+pub(super) use apple::apple_catalog_detail;
+use apple::apple_collection;
+
 use std::sync::atomic::AtomicBool;
 
 use serde_json::Value;
@@ -223,126 +227,6 @@ pub(super) fn deezer_metadata(response: &Value, kind: ObjectKind) -> Option<Publ
     })
 }
 
-pub(super) fn apple_collection(
-    agent: &Agent,
-    link: &PublicLink,
-    cancelled: &AtomicBool,
-) -> Result<PublicMetadata> {
-    let url = Url::parse(&link.url).map_err(|_| LookupError::Unsupported)?;
-    let region = url
-        .path_segments()
-        .and_then(|mut path| path.next())
-        .ok_or(LookupError::Unsupported)?;
-    let mut lookup = Url::parse_with_params(
-        "https://itunes.apple.com/lookup",
-        [
-            ("id", link.id.as_str()),
-            ("country", region),
-            ("limit", "200"),
-        ],
-    )
-    .map_err(|_| LookupError::Unsupported)?;
-    let entity = match link.kind {
-        Artist => Some("album"),
-        Album => Some("song"),
-        Track => None,
-        _ => return Err(LookupError::Unsupported),
-    };
-    if let Some(entity) = entity {
-        lookup.query_pairs_mut().append_pair("entity", entity);
-    }
-    let data = super::itunes_catalog::request(agent, &lookup, cancelled)?;
-    apple_result(&data, link, region).ok_or(LookupError::Missing)
-}
-
-fn apple_result(response: &Value, link: &PublicLink, region: &str) -> Option<PublicMetadata> {
-    let results = &response["results"];
-    if link.kind == Track {
-        let row = items(results).find(|row| {
-            row["wrapperType"] == "track"
-                && row["kind"] == "song"
-                && number_string(&row["trackId"]).as_ref() == Some(&link.id)
-        })?;
-        return Some(PublicMetadata {
-            title: text(&row["trackName"])?,
-            artists: text(&row["artistName"]).into_iter().collect(),
-            album: text(&row["collectionName"]),
-            year: year(&row["releaseDate"]),
-            duration: number(&row["trackTimeMillis"]),
-            isrc: text(&row["isrc"]),
-            ..PublicMetadata::default()
-        });
-    }
-    if link.kind == Artist {
-        let artist = items(results).find(|row| {
-            row["wrapperType"] == "artist"
-                && number_string(&row["artistId"]).as_ref() == Some(&link.id)
-        })?;
-        let releases = items(results)
-            .filter(|row| {
-                row["wrapperType"] == "collection"
-                    && row["collectionType"] == "Album"
-                    && number_string(&row["artistId"]).as_ref() == Some(&link.id)
-            })
-            .filter_map(|row| {
-                let id = number_string(&row["collectionId"])?;
-                let url = format!("https://music.apple.com/{region}/album/{id}");
-                Some(release(
-                    "apple-music",
-                    id,
-                    url,
-                    text(&row["collectionName"])?,
-                    text(&row["artworkUrl100"]),
-                ))
-            })
-            .collect();
-        return Some(PublicMetadata {
-            title: text(&artist["artistName"])?,
-            releases,
-            ..PublicMetadata::default()
-        });
-    }
-    let album = items(results).find(|row| {
-        row["wrapperType"] == "collection"
-            && row["collectionType"] == "Album"
-            && number_string(&row["collectionId"]).as_ref() == Some(&link.id)
-    })?;
-    let title = text(&album["collectionName"])?;
-    let mut tracks: Vec<_> = items(results)
-        .filter(|row| {
-            row["kind"] == "song" && number_string(&row["collectionId"]).as_ref() == Some(&link.id)
-        })
-        .filter_map(|row| {
-            let order = (number(&row["discNumber"])?, number(&row["trackNumber"])?);
-            let track = track_row(
-                number_string(&row["trackId"])?,
-                text(&row["trackName"])?,
-                text(&row["artistName"])?,
-                Vec::new(),
-                number(&row["trackTimeMillis"]).map(|value| value / 1_000),
-            );
-            Some((order, track))
-        })
-        .collect();
-    tracks.sort_by_key(|(order, _)| *order);
-    let tracks = if number(&album["trackCount"]).is_some_and(|count| count as usize == tracks.len())
-    {
-        tracks.into_iter().map(|(_, track)| track).collect()
-    } else {
-        Vec::new()
-    };
-    Some(PublicMetadata {
-        single: title.ends_with(" - Single"),
-        title,
-        artists: text(&album["artistName"]).into_iter().collect(),
-        year: year(&album["releaseDate"]),
-        barcode: text(&album["upc"]),
-        artwork: text(&album["artworkUrl100"]),
-        tracks,
-        ..PublicMetadata::default()
-    })
-}
-
 fn structured_music(html: &str, link: &PublicLink) -> Option<PublicMetadata> {
     html.split("<script")
         .skip(1)
@@ -480,7 +364,6 @@ pub(super) fn track_row(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     #[test]
     fn metadata_must_identify_the_requested_recording() {
@@ -492,29 +375,6 @@ mod tests {
         assert_eq!(page.duration, Some(176_000));
         assert_eq!(page.isrc.as_deref(), Some("FRX452603197"));
         assert!(structured_music(&body.replace("548933173", "111"), &url).is_none());
-    }
-
-    #[test]
-    fn incomplete_disc_cannot_be_used_as_edition_evidence() {
-        let link = public_link("https://music.apple.com/fr/album/1234").unwrap();
-        let mut response = json!({"results": [
-            {"wrapperType":"collection", "collectionType":"Album", "collectionId":1234,
-                "collectionName":"Album", "artistName":"Artist", "trackCount":1},
-            {"wrapperType":"track", "kind":"song", "collectionId":1234, "trackId":3,
-                "discNumber":1, "trackNumber":1, "trackName":"Track", "artistName":"Artist",
-                "trackTimeMillis":207900}
-        ]});
-        assert_eq!(
-            apple_result(&response, &link, "fr").unwrap().tracks[0].duration,
-            Some(207)
-        );
-        response["results"][0]["trackCount"] = json!(2);
-        assert!(
-            apple_result(&response, &link, "fr")
-                .unwrap()
-                .tracks
-                .is_empty()
-        );
     }
 
     #[test]

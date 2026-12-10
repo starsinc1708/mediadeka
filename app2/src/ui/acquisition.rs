@@ -108,7 +108,7 @@ impl OriginalRequest {
         })
     }
 
-    fn query(&self) -> TorrentSearchQuery {
+    pub(in crate::ui) fn query(&self) -> TorrentSearchQuery {
         let album = if self.kind == ObjectKind::Album {
             Some(self.title.clone())
         } else {

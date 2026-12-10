@@ -98,8 +98,8 @@ pub(crate) fn plan_collection_offline(
         }
     }
     check_stop(stop)?;
-    let (choices, imported) = if requested.is_empty() {
-        (HashMap::new(), HashMap::new())
+    let ReviewedChoices { choices, imported } = if requested.is_empty() {
+        ReviewedChoices::default()
     } else {
         let journal = OfflineJournal::open(&profile).ok().flatten();
         best_reviewed_choices(
@@ -156,19 +156,19 @@ enum Unavailable<'a> {
     Unknown(&'a str, &'a str, &'a str),
 }
 
+#[derive(Default)]
+struct ReviewedChoices {
+    choices: HashMap<ObjectRef, ReviewedTrack>,
+    imported: HashMap<ObjectRef, PathBuf>,
+}
+
 fn best_reviewed_choices(
     profile: &Path,
     requested: &HashSet<ObjectRef>,
     preference: QualityPreference,
     journal: Option<&OfflineJournal>,
     stop: &AtomicBool,
-) -> Result<
-    (
-        HashMap<ObjectRef, ReviewedTrack>,
-        HashMap<ObjectRef, PathBuf>,
-    ),
-    String,
-> {
+) -> Result<ReviewedChoices, String> {
     let mut choices = HashMap::<ObjectRef, ReviewedTrack>::new();
     let mut imported = HashMap::<ObjectRef, PathBuf>::new();
     let mut checked_digests = HashMap::<[u8; 32], Option<PathBuf>>::new();
@@ -256,7 +256,7 @@ fn best_reviewed_choices(
             imported.remove(&recording);
         }
     }
-    Ok((choices, imported))
+    Ok(ReviewedChoices { choices, imported })
 }
 
 fn verified_imported_file(

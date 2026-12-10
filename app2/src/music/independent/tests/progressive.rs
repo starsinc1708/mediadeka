@@ -149,3 +149,33 @@ fn expired_source_is_reported_as_temporary_without_losing_fast_hits() {
         [(CatalogSource::MusicBrainz, CatalogError::Temporary(_))]
     ));
 }
+
+#[test]
+fn cross_catalog_snapshots_keep_stable_size_bound_and_unique_rows() {
+    let stop = AtomicBool::new(false);
+    let mut snapshots = Vec::new();
+    progressive_with(
+        &SearchQuery::parse("Fixture artist").unwrap(),
+        &stop,
+        Duration::from_secs(5),
+        |source, _| {
+            let lane = (source as usize) + 1;
+            Ok((0..30)
+                .map(|row| artist(&(lane * 100 + row).to_string(), "Fixture artist"))
+                .collect())
+        },
+        |_| {},
+        |snapshot| snapshots.push(snapshot),
+    );
+
+    assert!(!snapshots.is_empty());
+    assert!(snapshots.len() <= CatalogSource::ALL.len());
+    assert_eq!(snapshots.last().unwrap().hits.len(), 80);
+    for snapshot in &snapshots {
+        assert!(snapshot.hits.len() <= 80);
+        assert!(snapshot.failures.is_empty());
+        let keys: std::collections::BTreeSet<_> =
+            snapshot.hits.iter().map(|hit| &hit.link.id).collect();
+        assert_eq!(keys.len(), snapshot.hits.len());
+    }
+}

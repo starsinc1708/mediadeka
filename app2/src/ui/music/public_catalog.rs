@@ -77,6 +77,10 @@ fn caption(hit: &CatalogHit) -> String {
     fields.join(" · ")
 }
 
+fn usable_hint(hit: &CatalogHit) -> bool {
+    CatalogSource::from_link(&hit.link).is_some() && !limited_hit(hit)
+}
+
 fn original(hit: &CatalogHit) -> Option<OriginalRequest> {
     OriginalRequest::new(hit.link.kind, &hit.title).map(|request| {
         request.with_metadata(
@@ -96,23 +100,28 @@ impl MainView {
             .as_ref()
             .and_then(|result| result.as_ref().ok())
             .filter(|_| self.fresh_public_display())
-            .and_then(|page| page.item.artwork.as_deref());
+            .and_then(|page| page.item.artwork.as_deref())
+            .or_else(|| {
+                self.music
+                    .public_hint
+                    .as_ref()
+                    .filter(|hit| hit.link.same_address(link))
+                    .and_then(|hit| hit.artwork.as_deref())
+            });
         PageAtmosphere::local(link.kind, &[&link.platform, &link.url], artwork)
     }
 
-    fn open_public_result(
-        &mut self,
-        link: PublicLink,
-        canonical: Option<crate::music::CatalogId>,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn open_public_result(&mut self, hit: CatalogHit, window: &Window, cx: &mut Context<Self>) {
+        let link = hit.link.clone();
         let fallback = Route::PublicMusic { link: link.clone() };
+        let canonical = hit.canonical.clone();
+        let hint = usable_hint(&hit).then_some(hit);
         let Some(id) = canonical.filter(|_| super::catalog_route::is_catalogue_kind(link.kind))
         else {
-            self.navigate(fallback, window, cx);
+            self.open_public_fallback(fallback, hint, window, cx);
             return;
         };
+        let kind = link.kind;
         let selection = self.workspace.routes.selection().0;
         self.music.catalog_address = Some(cx.spawn_in(window, async move |view, cx| {
             let entity = crate::runtime::database()
@@ -121,7 +130,7 @@ impl MainView {
                         .ok()?
                         .catalog_entity(&id)
                         .ok()??;
-                    (entity.kind == link.kind).then_some(entity)
+                    (entity.kind == kind).then_some(entity)
                 })
                 .await;
             let _ = view.update_in(cx, |view, window, cx| {
@@ -158,9 +167,27 @@ impl MainView {
                             hint: binding,
                         })
                     });
-                view.navigate(route.unwrap_or(fallback), window, cx);
+                if let Some(route) = route {
+                    view.navigate(route, window, cx);
+                } else {
+                    view.open_public_fallback(fallback, hint, window, cx);
+                }
             });
         }));
+    }
+
+    fn open_public_fallback(
+        &mut self,
+        route: Route,
+        hint: Option<CatalogHit>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.navigate(route.clone(), window, cx);
+        if self.workspace.routes.current().same_destination(&route) {
+            self.music.public_hint = hint;
+            cx.notify();
+        }
     }
 
     pub(super) fn arm_public_expiry(&mut self, limited: bool, cx: &mut Context<Self>) {
@@ -203,6 +230,7 @@ impl MainView {
         {
             self.arm_public_expiry(false, cx);
         }
+        self.music.public_detail = None;
         self.music.request = Some(run_job(
             cx,
             move |stop, tx| {
@@ -274,13 +302,22 @@ impl MainView {
         index: usize,
         cx: &Context<Self>,
     ) -> Div {
-        let canonical = hit.canonical.clone();
+        let target = hit.clone();
         let expires = limited_hit(hit);
         let link = hit.link.clone();
-        let title = hit.title.clone();
+        let related = focus.is_none();
+        let title = hit.disc_track.map_or_else(
+            || hit.title.clone(),
+            |(disc, track)| format!("{disc}.{track:02}  {}", hit.title),
+        );
+        let id = if related {
+            format!("public-music-related-{index}-{}", link.url)
+        } else {
+            format!("public-music-result-{}", link.url)
+        };
         let valid = CatalogSource::from_link(&link).is_some();
         let row = row(
-            format!("public-music-result-{}-{}", link.platform, link.url),
+            id,
             index,
             title,
             caption(hit),
@@ -303,13 +340,30 @@ impl MainView {
             if view.music_page() == Page::Search {
                 view.remember_catalog_result_focus(SearchResultKey::Public(link.clone()));
             }
-            view.open_public_result(link.clone(), canonical.clone(), window, cx);
+            view.open_public_result(target.clone(), window, cx);
         }));
+        let request = (related && hit.link.kind == ObjectKind::Track && !expires)
+            .then(|| original(hit))
+            .flatten();
         div()
             .flex()
             .flex_col()
             .min_w_0()
-            .child(row)
+            .child(
+                div()
+                    .flex()
+                    .min_w_0()
+                    .items_center()
+                    .child(row.min_w_0().flex_1())
+                    .children(request.map(|request| {
+                        self.acquisition_entrypoint_at(
+                            request,
+                            format!("public-track-original-{index}"),
+                            4_000 + index as isize,
+                            cx,
+                        )
+                    })),
+            )
             .child(self.public_origins(hit, index, cx))
     }
 
@@ -327,8 +381,32 @@ impl MainView {
             Some(&expired)
         };
         let mut page = div().flex().flex_col().gap(px(12.)).max_w(px(1040.));
-        let Some(Ok(detail)) = detail else {
+        let hit = detail
+            .and_then(|result| result.as_ref().ok())
+            .map(|page| &page.item)
+            .or_else(|| {
+                if matches!(
+                    detail,
+                    Some(Err(CatalogError::Missing | CatalogError::CredentialRequired))
+                ) {
+                    return None;
+                }
+                self.music
+                    .public_hint
+                    .as_ref()
+                    .filter(|hit| hit.link.same_address(link))
+            });
+        if let Some(hit) = hit {
+            page = page
+                .child(self.public_music_header(hit, compact, width, cx))
+                .child(status(
+                    "public-music-rights",
+                    crate::tr!("independent.metadata-only"),
+                ));
+        } else {
             page = page.child(heading("public-music-title", link.kind.label()));
+        }
+        let Some(Ok(detail)) = detail else {
             if let Some(Err(error)) = detail {
                 let target = link.clone();
                 return page
@@ -337,6 +415,7 @@ impl MainView {
                         page.child(
                             Button::new("public-music-retry", crate::tr!("action.retry"))
                                 .variant(Variant::Light)
+                                .disabled(self.music_request_pending())
                                 .on_click(cx.listener(move |view, _, _, cx| {
                                     view.load_public_detail(target.clone(), cx);
                                 })),
@@ -348,43 +427,13 @@ impl MainView {
                 crate::tr!("independent.loading"),
             ));
         };
-        let hit = &detail.item;
-        let hero = Hero::new(hit.link.kind, width, compact);
-        let ink = detail_style::Ink::new(true, self.fluid_high_contrast(cx));
-        let metadata = caption(hit);
-        let body = hero
-            .body()
-            .child(detail_style::eyebrow(hit.link.kind.label(), ink, compact))
-            .child(hero.title(heading("public-music-title", hit.title.clone()), &hit.title))
-            .when(!metadata.is_empty(), |body| {
-                body.child(detail_style::catalog_fact(
-                    "public-music-credits",
-                    metadata,
-                    ink,
-                    compact,
-                ))
-            })
-            .child(self.public_origins(hit, usize::MAX, cx));
-        let mut actions = div().flex().flex_wrap().items_center().gap(px(6.));
-        if let Some(request) = original(hit) {
-            actions = actions.child(self.acquisition_entrypoint(request, cx));
+        if detail.partial {
+            page = page.child(status(
+                "public-music-partial",
+                crate::tr!("independent.detail-partial"),
+            ));
         }
-        let frame = hero.frame(
-            HeroArtwork {
-                image: hit.artwork.as_deref(),
-                banner: None,
-                fallback: Seed::scene(hit.link.kind.path(), &[&hit.link.platform, &hit.link.url]),
-                scale: 1.,
-            },
-            body.child(actions),
-            None,
-            self.fluid_high_contrast(cx),
-            self.music_hero_motion(),
-        );
-        page = page.child(frame).child(status(
-            "public-music-rights",
-            crate::tr!("independent.metadata-only"),
-        ));
+        let hit = &detail.item;
         let mut track_rows = false;
         for kind in [ObjectKind::Artist, ObjectKind::Album, ObjectKind::Track] {
             let related: Vec<_> = detail
@@ -432,4 +481,47 @@ impl MainView {
             }))
         })
     }
+    fn public_music_header(
+        &self,
+        hit: &CatalogHit,
+        compact: bool,
+        width: f32,
+        cx: &Context<Self>,
+    ) -> Div {
+        let hero = Hero::new(hit.link.kind, width, compact);
+        let ink = detail_style::Ink::new(true, self.fluid_high_contrast(cx));
+        let metadata = caption(hit);
+        let body = hero
+            .body()
+            .child(detail_style::eyebrow(hit.link.kind.label(), ink, compact))
+            .child(hero.title(heading("public-music-title", hit.title.clone()), &hit.title))
+            .when(!metadata.is_empty(), |body| {
+                body.child(detail_style::catalog_fact(
+                    "public-music-credits",
+                    metadata,
+                    ink,
+                    compact,
+                ))
+            })
+            .child(self.public_origins(hit, usize::MAX, cx));
+        let mut actions = div().flex().flex_wrap().items_center().gap(px(6.));
+        if let Some(request) = original(hit) {
+            actions = actions.child(self.acquisition_entrypoint(request, cx));
+        }
+        hero.frame(
+            HeroArtwork {
+                image: hit.artwork.as_deref(),
+                banner: None,
+                fallback: Seed::scene(hit.link.kind.path(), &[&hit.link.platform, &hit.link.url]),
+                scale: 1.,
+            },
+            body.child(actions),
+            None,
+            self.fluid_high_contrast(cx),
+            self.music_hero_motion(),
+        )
+    }
 }
+
+#[cfg(test)]
+mod tests;

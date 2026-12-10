@@ -16,14 +16,13 @@ use crate::{
     model::{ObjectKind, PublicLink, public_link, qualified_track_title},
     music::{
         identity::{IdentityScheme, normalize_identity_value},
-        independent::{CatalogDetail, CatalogError, CatalogHit, CatalogResult},
+        independent::{CatalogDetail, CatalogError, CatalogHit, CatalogResult, pages},
     },
 };
 
 const BASE: &str = "https://api.deezer.com/";
 const SEARCH_LIMIT: usize = 25;
-const PAGE_SIZE: usize = 25;
-const RELATED_LIMIT: usize = 100;
+const PAGE_SIZE: usize = 100;
 
 fn path(kind: ObjectKind) -> CatalogResult<&'static str> {
     match kind {
@@ -86,6 +85,14 @@ fn hit(kind: ObjectKind, row: &Value) -> Option<CatalogHit> {
     item.artists = artists;
     item.album = album;
     item.year = year;
+    if kind == ObjectKind::Album {
+        item.edition = metadata::text(&row["record_type"]);
+    }
+    if kind == ObjectKind::Track {
+        item.disc_track = metadata::number(&row["disk_number"])
+            .filter(|n| *n > 0)
+            .zip(metadata::number(&row["track_position"]).filter(|n| *n > 0));
+    }
     if let Some((scheme, code)) = match kind {
         ObjectKind::Track => isrc.map(|code| (IdentityScheme::Isrc, code)),
         ObjectKind::Album => barcode.map(|code| (IdentityScheme::Upc, code)),
@@ -152,36 +159,47 @@ pub(crate) fn detail(
     let item = hit(link.kind, &value)
         .filter(|item| item.link.same_address(link))
         .ok_or(CatalogError::Missing)?;
-    let related = match link.kind {
+    let (related, partial) = match link.kind {
         ObjectKind::Artist => related_pages(&agent, &base, "albums", ObjectKind::Album, stop)?,
         ObjectKind::Album => {
             let count = value["nb_tracks"].as_u64();
             let embedded = value["tracks"]["data"].as_array();
-            let mut tracks = if let Some(rows) = embedded
+            let (mut tracks, partial) = if let Some(rows) = embedded
                 && Some(rows.len() as u64) == count
             {
-                rows.iter()
-                    .take(RELATED_LIMIT)
+                let hits: Vec<_> = rows
+                    .iter()
+                    .take(pages::DETAIL_LIMIT)
                     .filter_map(|row| hit(ObjectKind::Track, row))
-                    .collect()
+                    .collect();
+                let partial = hits.len() != rows.len();
+                (hits, partial)
             } else {
                 related_pages(&agent, &base, "tracks", ObjectKind::Track, stop)?
             };
             for track in &mut tracks {
                 track.album.get_or_insert_with(|| item.title.clone());
             }
-            tracks
+            let partial = partial || count.is_some_and(|n| tracks.len() as u64 != n);
+            (tracks, partial)
         }
-        ObjectKind::Track => [
-            hit(ObjectKind::Artist, &value["artist"]),
-            hit(ObjectKind::Album, &value["album"]),
-        ]
-        .into_iter()
-        .flatten()
-        .collect(),
+        ObjectKind::Track => (
+            [
+                hit(ObjectKind::Artist, &value["artist"]),
+                hit(ObjectKind::Album, &value["album"]),
+            ]
+            .into_iter()
+            .flatten()
+            .collect(),
+            false,
+        ),
         _ => return Err(CatalogError::Unavailable),
     };
-    Ok(CatalogDetail { item, related })
+    Ok(CatalogDetail {
+        item,
+        related,
+        partial,
+    })
 }
 
 fn related_pages(
@@ -190,30 +208,30 @@ fn related_pages(
     relation: &str,
     kind: ObjectKind,
     stop: &AtomicBool,
-) -> CatalogResult<Vec<CatalogHit>> {
+) -> CatalogResult<(Vec<CatalogHit>, bool)> {
     let endpoint = format!("{}/{relation}", base.as_str());
-    let mut result = Vec::new();
-    let mut index = 0;
-    while index < RELATED_LIMIT {
-        let limit = PAGE_SIZE.min(RELATED_LIMIT - index);
+    pages::read(stop, kind != ObjectKind::Track, PAGE_SIZE, |_, index| {
         let url = Url::parse_with_params(
             &endpoint,
-            [("index", index.to_string()), ("limit", limit.to_string())],
+            [
+                ("index", index.to_string()),
+                ("limit", PAGE_SIZE.to_string()),
+            ],
         )
         .map_err(|_| CatalogError::Unavailable)?;
         let value = get(agent, &url, stop)?;
         let rows = value["data"].as_array().ok_or(CatalogError::Unavailable)?;
-        let received = rows.len().min(limit);
-        result.extend(rows.iter().take(received).filter_map(|row| hit(kind, row)));
-        index += received;
-        if received == 0
-            || value["next"].as_str().is_none()
-            || value["total"].as_u64().is_some_and(|n| index as u64 >= n)
-        {
-            break;
-        }
-    }
-    Ok(result)
+        Ok(pages::Page {
+            hits: rows
+                .iter()
+                .take(PAGE_SIZE)
+                .filter_map(|row| hit(kind, row))
+                .collect(),
+            received: rows.len(),
+            total: value["total"].as_u64(),
+            more: Some(value["next"].as_str().is_some()),
+        })
+    })
 }
 
 #[cfg(test)]

@@ -1,4 +1,5 @@
 mod cache;
+pub(crate) mod pages;
 mod progressive;
 mod rank;
 mod source;
@@ -43,6 +44,8 @@ pub(crate) struct CatalogHit {
     pub(crate) canonical: Option<CatalogId>,
     pub(crate) tracklist: Vec<String>,
     pub(crate) edition: Option<String>,
+    #[serde(default)]
+    pub(crate) disc_track: Option<(u32, u32)>,
 }
 
 impl CatalogHit {
@@ -59,6 +62,7 @@ impl CatalogHit {
             canonical: None,
             tracklist: Vec::new(),
             edition: None,
+            disc_track: None,
         }
     }
 }
@@ -67,6 +71,8 @@ impl CatalogHit {
 pub(crate) struct CatalogDetail {
     pub(crate) item: CatalogHit,
     pub(crate) related: Vec<CatalogHit>,
+    #[serde(default)]
+    pub(crate) partial: bool,
 }
 
 #[derive(Clone, Debug, Default)]

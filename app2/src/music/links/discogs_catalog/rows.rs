@@ -142,6 +142,26 @@ fn track(row: &Value) -> Option<String> {
     })
 }
 
+pub(super) fn tracklist_partial(row: &Value, entity: Entity, shown: usize) -> bool {
+    if entity == Entity::Artist {
+        return false;
+    }
+    let Some(rows) = row["tracklist"].as_array() else {
+        return true;
+    };
+    let expected = rows
+        .iter()
+        .map(|r| match r["type_"].as_str() {
+            Some("heading") => 0,
+            Some("index") => r["sub_tracks"].as_array().map_or(1, |children| {
+                children.iter().filter(|c| c["type_"] != "heading").count()
+            }),
+            _ => 1,
+        })
+        .sum::<usize>();
+    shown != expected
+}
+
 pub(super) fn detail(row: &Value, entity: Entity, expected: u64) -> Option<CatalogHit> {
     if id(&row["id"])? != expected {
         return None;

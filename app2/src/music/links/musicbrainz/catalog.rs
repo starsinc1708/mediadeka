@@ -8,7 +8,7 @@ use crate::{
     model::{ObjectKind, PublicLink},
     music::{
         identity::{IdentityScheme, normalize_mbid},
-        independent::{CatalogDetail, CatalogError, CatalogHit, CatalogResult},
+        independent::{CatalogDetail, CatalogError, CatalogHit, CatalogResult, pages},
     },
 };
 
@@ -179,7 +179,7 @@ pub(crate) fn detail(
         Entity::Artist => "url-rels",
         Entity::Group => "artist-credits+url-rels",
         Entity::Release => "recordings+artist-credits+release-groups+isrcs+url-rels",
-        Entity::Recording => "artist-credits+isrcs+releases",
+        Entity::Recording => "artist-credits+isrcs",
     };
     let raw = read(
         &format!("{}/{}", entity.route(), link.id),
@@ -189,31 +189,48 @@ pub(crate) fn detail(
     let mut item = rows::hit(entity, &raw)
         .filter(|hit| &hit.link == link)
         .ok_or(CatalogError::Unavailable)?;
-    let related = match entity {
-        Entity::Artist | Entity::Group => {
+    let (related, partial) = match entity {
+        Entity::Artist | Entity::Group | Entity::Recording => {
             let child = if entity == Entity::Artist {
                 Entity::Group
             } else {
                 Entity::Release
             };
-            let json = read(
-                child.route(),
-                &[
-                    (entity.route(), &link.id),
-                    ("inc", "artist-credits"),
-                    ("limit", &PREVIEW_PAGE.to_string()),
-                ],
-                stop,
-            )?;
-            rows::list(child, &json, PREVIEW_PAGE)?
+            pages::read(stop, true, PREVIEW_PAGE, |_, offset| {
+                let json = read(
+                    child.route(),
+                    &[
+                        (entity.route(), &link.id),
+                        ("inc", "artist-credits"),
+                        ("limit", &PREVIEW_PAGE.to_string()),
+                        ("offset", &offset.to_string()),
+                    ],
+                    stop,
+                )?;
+                let count = format!("{}-count", child.route());
+                let start = format!("{}-offset", child.route());
+                if json[start.as_str()].as_u64() != Some(offset as u64) {
+                    return Err(CatalogError::Unavailable);
+                }
+                Ok(pages::Page {
+                    hits: rows::list(child, &json, PREVIEW_PAGE)?,
+                    received: json[child.key()]
+                        .as_array()
+                        .ok_or(CatalogError::Unavailable)?
+                        .len(),
+                    total: json[count.as_str()].as_u64(),
+                    more: None,
+                })
+            })?
         }
-        Entity::Release => rows::tracks(&raw)?,
-        Entity::Recording => rows::list(Entity::Release, &raw, PREVIEW_PAGE)?,
+        Entity::Release => {
+            rows::tracks(&raw).map_or_else(|_| (Vec::new(), true), |hits| (hits, false))
+        }
     };
     if let Some(link) = discogs::exact_link(entity, &raw) {
         item.sources.push(link);
     }
-    if entity == Entity::Release && related.len() <= 200 {
+    if entity == Entity::Release && related.len() <= pages::DETAIL_LIMIT {
         item.tracklist = related.iter().map(|track| track.title.clone()).collect();
     }
     if entity == Entity::Group {
@@ -225,7 +242,11 @@ pub(crate) fn detail(
     if stop.load(Ordering::Relaxed) {
         return Err(CatalogError::Cancelled);
     }
-    Ok(CatalogDetail { item, related })
+    Ok(CatalogDetail {
+        item,
+        related,
+        partial,
+    })
 }
 
 #[cfg(test)]
@@ -255,6 +276,10 @@ mod tests {
             ["A", "B"]
         );
         assert!(rows.iter().all(|r| r.link.id == TRACK));
+        assert_eq!(
+            rows.iter().map(|r| r.disc_track).collect::<Vec<_>>(),
+            [Some((1, 1)), Some((2, 1))]
+        );
         assert_eq!(
             rows[0].identities[1],
             (IdentityScheme::Isrc, "GBAYE0601498".into())

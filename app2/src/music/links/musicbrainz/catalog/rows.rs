@@ -148,6 +148,10 @@ pub(super) fn tracks(raw: &Value) -> CatalogResult<Vec<CatalogHit>> {
                 item.artists = track_credits;
             }
             item.album = text(&raw["title"]);
+            item.disc_track = Some((
+                u32::try_from(n).map_err(|_| CatalogError::Unavailable)?,
+                u32::try_from(pos).map_err(|_| CatalogError::Unavailable)?,
+            ));
             if ordered.insert((n, pos), item).is_some() {
                 return Err(CatalogError::Unavailable);
             }

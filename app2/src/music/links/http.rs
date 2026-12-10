@@ -1,3 +1,5 @@
+mod network;
+
 use std::{
     io::{BufReader, Read},
     ops::ControlFlow,
@@ -34,8 +36,13 @@ pub(super) fn client() -> Agent {
     static CLIENT: OnceLock<Agent> = OnceLock::new();
     CLIENT
         .get_or_init(|| {
+            let proxy = network::https_proxy();
+            let invalid_proxy = proxy.is_err();
             Agent::config_builder()
-                .timeout_connect(Some(Duration::from_secs(5)))
+                .https_only(true)
+                .proxy(proxy.ok().flatten())
+                .tls_config(network::tls())
+                .timeout_connect(Some(Duration::from_secs(12)))
                 .timeout_global(Some(Duration::from_secs(15)))
                 .max_redirects(0)
                 .max_redirects_will_error(false)
@@ -52,6 +59,16 @@ pub(super) fn client() -> Agent {
                                 "public_metadata",
                             )),
                         )
+                    },
+                )
+                .middleware(
+                    move |req: ureq::http::Request<ureq::SendBody<'_>>,
+                          next: ureq::middleware::MiddlewareNext<'_>| {
+                        if invalid_proxy {
+                            Err(ureq::Error::InvalidProxyUrl)
+                        } else {
+                            next.handle(req)
+                        }
                     },
                 )
                 .build()

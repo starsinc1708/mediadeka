@@ -12,16 +12,21 @@ impl MainView {
         request: OriginalRequest,
         cx: &Context<Self>,
     ) -> Button {
-        action(
-            self.glass_controls(cx),
-            "acq-track-entrypoint".into(),
-            request.label(),
-            40,
-            true,
-        )
-        .on_click(cx.listener(move |view, _, window, cx| {
-            view.open_original_acquisition(request.clone(), window, cx);
-        }))
+        self.acquisition_entrypoint_at(request, "acq-track-entrypoint".into(), 40, cx)
+    }
+
+    pub(in crate::ui) fn acquisition_entrypoint_at(
+        &self,
+        request: OriginalRequest,
+        id: String,
+        order: isize,
+        cx: &Context<Self>,
+    ) -> Button {
+        action(self.glass_controls(cx), id, request.label(), order, true).on_click(cx.listener(
+            move |view, _, window, cx| {
+                view.open_original_acquisition(request.clone(), window, cx);
+            },
+        ))
     }
 
     pub(super) fn acquisition_heading(&self, cx: &Context<Self>) -> impl IntoElement {

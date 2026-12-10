@@ -71,6 +71,7 @@ pub(super) struct MusicUi {
     object: Option<detail::Detail>,
     public_display_window: Option<public_catalog::DisplayWindow>,
     public_display_timer: Option<Task<()>>,
+    public_hint: Option<crate::music::independent::CatalogHit>,
     public_detail: Option<
         Result<crate::music::independent::CatalogDetail, crate::music::independent::CatalogError>,
     >,
@@ -147,6 +148,7 @@ impl MusicUi {
             library_sort_select: components::overlay::Select::new(40, cx),
             collection_menu: collections::CollectionMenu::new(cx),
             object: None,
+            public_hint: None,
             public_detail: None,
             public_display_window: None,
             public_display_timer: None,
@@ -198,6 +200,7 @@ impl MainView {
         self.music.request = None;
         self.music.relation = None;
         self.music.object = None;
+        self.music.public_hint = None;
         self.music.public_detail = None;
         self.music.public_display_window = None;
         self.music.public_display_timer = None;

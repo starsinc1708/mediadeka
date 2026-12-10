@@ -18,7 +18,7 @@ const TORRENT: &[u8] = include_bytes!("tones.torrent");
 const HASH: &str = "d72db533f818e9c6a6e689f69430d453344342d0";
 const PIECE: usize = 16384;
 
-pub(super) fn catalog(dir: &Path, peer: &TcpListener) -> (std::path::PathBuf, String) {
+pub(crate) fn catalog(dir: &Path, peer: &TcpListener) -> (std::path::PathBuf, String) {
     catalog_for(dir, peer, TORRENT, HASH, &[FIRST, SECOND])
 }
 
@@ -104,7 +104,7 @@ fn serve(
     }
 }
 
-fn seed(listener: TcpListener, corrupt: bool) -> thread::JoinHandle<()> {
+pub(crate) fn seed(listener: TcpListener, corrupt: bool) -> thread::JoinHandle<()> {
     seed_files(listener, corrupt, 1)
 }
 

@@ -175,7 +175,9 @@ pub(crate) fn detail(
         return Err(CatalogError::Missing);
     }
     let link = link_for(link.kind, &link.id, &market).ok_or(CatalogError::Missing)?;
-    let meta = metadata::apple_collection(&http::client(), &link, stop).map_err(lookup_error)?;
+    let lookup =
+        metadata::apple_catalog_detail(&http::client(), &link, stop).map_err(lookup_error)?;
+    let meta = lookup.meta;
     if stop.load(Ordering::Relaxed) {
         return Err(CatalogError::Cancelled);
     }
@@ -195,7 +197,7 @@ pub(crate) fn detail(
     {
         item.identities.push((IdentityScheme::Isrc, isrc));
     }
-    let related = match kind {
+    let mut related: Vec<_> = match kind {
         ObjectKind::Artist => meta
             .releases
             .into_iter()
@@ -209,12 +211,14 @@ pub(crate) fn detail(
         ObjectKind::Album => meta
             .tracks
             .into_iter()
-            .filter_map(|row| {
+            .zip(lookup.positions)
+            .filter_map(|(row, pos)| {
                 let mut hit =
                     CatalogHit::new(link_for(ObjectKind::Track, &row.id, &market)?, row.title);
                 if !row.artist.is_empty() {
                     hit.artists = vec![row.artist];
                 }
+                hit.disc_track = Some(pos);
                 hit.album = Some(item.title.clone());
                 hit.year = item.year;
                 Some(hit)
@@ -222,7 +226,17 @@ pub(crate) fn detail(
             .collect(),
         _ => Vec::new(),
     };
-    Ok(CatalogDetail { item, related })
+    related.extend(
+        lookup
+            .parents
+            .into_iter()
+            .map(|(link, title)| CatalogHit::new(link, title)),
+    );
+    Ok(CatalogDetail {
+        item,
+        related,
+        partial: lookup.partial,
+    })
 }
 
 #[cfg(test)]

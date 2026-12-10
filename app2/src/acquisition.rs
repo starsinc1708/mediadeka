@@ -874,6 +874,8 @@ fn err(error: impl std::fmt::Display) -> String {
 #[cfg(test)]
 #[path = "../tests/torrent_acquisition_chain/acceptance.rs"]
 mod acceptance;
+#[cfg(test)]
+pub(crate) use acceptance::{catalog as fixture_catalog, seed as fixture_seed};
 
 #[cfg(test)]
 #[path = "../tests/torrent_acquisition_chain/journal_replay.rs"]

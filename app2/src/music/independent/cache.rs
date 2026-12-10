@@ -130,7 +130,9 @@ fn perform(
             {
                 let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
                 if key.generation == EPOCH.load(Ordering::Relaxed) {
-                    let ttl = if matches!(data,Payload::Search(hits) if hits.is_empty()) {
+                    let ttl = if matches!(data,Payload::Search(hits) if hits.is_empty())
+                        || matches!(data,Payload::Detail(detail) if detail.partial)
+                    {
                         45
                     } else {
                         600
@@ -214,14 +216,22 @@ pub(super) fn detail(
             {
                 return Err(CatalogError::Missing);
             }
+            let raw_titles = detail.item.tracklist.len();
+            let raw_related = detail.related.len();
             let item = rank::clean(detail.item, source).ok_or(CatalogError::Missing)?;
-            let related = detail
+            let related: Vec<_> = detail
                 .related
                 .into_iter()
-                .take(100)
+                .take(super::pages::DETAIL_LIMIT)
                 .filter_map(|x| rank::clean(x, source))
                 .collect();
-            Ok(Payload::Detail(CatalogDetail { item, related }))
+            let partial =
+                detail.partial || related.len() < raw_related || item.tracklist.len() < raw_titles;
+            Ok(Payload::Detail(CatalogDetail {
+                item,
+                related,
+                partial,
+            }))
         },
     )? {
         Payload::Detail(detail) => Ok(detail),

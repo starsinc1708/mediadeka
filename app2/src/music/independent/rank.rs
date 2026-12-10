@@ -25,7 +25,7 @@ pub(super) fn clean(mut item: CatalogHit, source: CatalogSource) -> Option<Catal
     item.sources.truncate(12);
     item.sources
         .retain(|link| link.kind == item.link.kind && CatalogSource::from_link(link).is_some());
-    item.tracklist.truncate(200);
+    item.tracklist.truncate(super::pages::DETAIL_LIMIT);
     item.tracklist.retain(|v| !v.is_empty() && v.len() <= 1024);
     item.album = item.album.filter(|v| v.len() <= 1024);
     item.edition = item.edition.filter(|v| v.len() <= 1024);

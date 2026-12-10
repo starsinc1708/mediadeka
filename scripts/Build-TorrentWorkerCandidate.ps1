@@ -28,19 +28,33 @@ $modifiedToolchain = & git -C $toolchainRoot status --porcelain --untracked-file
 if ($LASTEXITCODE -ne 0 -or @($modifiedToolchain).Count -gt 0) {
     throw 'The vcpkg source checkout must be clean.'
 }
-$dumpbin = (Get-Command dumpbin.exe -CommandType Application).Source
-$ninja = (Get-Command ninja.exe -CommandType Application).Source
-$compiler = (Get-Command cl.exe -CommandType Application).Source
 if ($env:VSCMD_ARG_TGT_ARCH -ne 'x64') {
     throw 'Start the x64 Visual Studio developer shell before building the worker.'
 }
 
+function Resolve-Application([string]$Name, [string]$Preferred) {
+    if ($Preferred -and (Test-Path -LiteralPath $Preferred -PathType Leaf)) {
+        return (Get-Item -LiteralPath $Preferred).FullName
+    }
+    $application = Get-Command -Name $Name -CommandType Application -All -ErrorAction Stop | Select-Object -First 1
+    return (Get-Item -LiteralPath $application.Source -ErrorAction Stop).FullName
+}
 
-& cmake -S (Join-Path $root 'native/torrent-worker') -B (Join-Path $output 'build') -G 'Ninja' '-DCMAKE_BUILD_TYPE=Release' "-DCMAKE_MAKE_PROGRAM=$ninja" "-DCMAKE_CXX_COMPILER=$compiler" "-DCMAKE_TOOLCHAIN_FILE=$toolchain" '-DVCPKG_TARGET_TRIPLET=x64-windows-static' '-DVCPKG_MANIFEST_MODE=ON' '-DMEDIADEKA_TORRENT_STATIC_WINDOWS_CANDIDATE=ON' | Out-Host
+$vcBin = Join-Path $env:VCToolsInstallDir 'bin/Hostx64/x64'
+$vsCmake = Join-Path $env:VSINSTALLDIR 'Common7/IDE/CommonExtensions/Microsoft/CMake'
+$dumpbin = Resolve-Application 'dumpbin.exe' (Join-Path $vcBin 'dumpbin.exe')
+$compiler = Resolve-Application 'cl.exe' (Join-Path $vcBin 'cl.exe')
+$ninja = Resolve-Application 'ninja.exe' (Join-Path $vsCmake 'Ninja/ninja.exe')
+$cmake = Resolve-Application 'cmake.exe' (Join-Path $vsCmake 'CMake/bin/cmake.exe')
+Write-Host "Worker toolchain: CMake=$cmake; Ninja=$ninja; CXX=$compiler; PE inspection=$dumpbin"
+& $ninja --version | Out-Host
+if ($LASTEXITCODE -ne 0) { throw 'Selected Ninja did not start.' }
+
+& $cmake -S (Join-Path $root 'native/torrent-worker') -B (Join-Path $output 'build') -G 'Ninja' '-DCMAKE_BUILD_TYPE=Release' "-DCMAKE_MAKE_PROGRAM=$ninja" "-DCMAKE_CXX_COMPILER=$compiler" "-DCMAKE_TOOLCHAIN_FILE=$toolchain" '-DVCPKG_TARGET_TRIPLET=x64-windows-static' '-DVCPKG_MANIFEST_MODE=ON' '-DMEDIADEKA_TORRENT_STATIC_WINDOWS_CANDIDATE=ON' | Out-Host
 if ($LASTEXITCODE -ne 0) { throw 'Native x64 worker configuration failed.' }
-& cmake --build (Join-Path $output 'build') --config Release --parallel | Out-Host
+& $cmake --build (Join-Path $output 'build') --config Release --parallel | Out-Host
 if ($LASTEXITCODE -ne 0) { throw 'Native x64 worker compilation failed.' }
-& cmake --install (Join-Path $output 'build') --config Release --prefix (Join-Path $output 'candidate') | Out-Host
+& $cmake --install (Join-Path $output 'build') --config Release --prefix (Join-Path $output 'candidate') | Out-Host
 if ($LASTEXITCODE -ne 0) { throw 'Native x64 worker staging failed.' }
 
 $worker = Join-Path $output 'candidate/bin/mediadeka-torrent-worker.exe'

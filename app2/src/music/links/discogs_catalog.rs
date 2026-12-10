@@ -5,7 +5,7 @@ use url::Url;
 use super::metadata::items;
 use crate::{
     model::{ObjectKind, PublicLink},
-    music::independent::{CatalogDetail, CatalogError, CatalogHit, CatalogResult},
+    music::independent::{CatalogDetail, CatalogError, CatalogHit, CatalogResult, pages},
 };
 
 mod client;
@@ -140,6 +140,7 @@ pub(crate) fn detail(
     )?;
     let item = rows::detail(&data, entity, id).ok_or(CatalogError::Missing)?;
     let mut related = Vec::new();
+    let mut partial = rows::tracklist_partial(&data, entity, item.tracklist.len());
     if entity != Entity::Artist {
         related.extend(items(&data["artists"]).take(32).filter_map(rows::artist));
     }
@@ -158,21 +159,38 @@ pub(crate) fn detail(
             } else {
                 "releases"
             };
-            let url = Url::parse_with_params(
-                &format!("{base}/{field}"),
-                [("page", "1"), ("per_page", "50")],
-            )
-            .map_err(|_| CatalogError::Unavailable)?;
-            let list = client::json(&url, token.as_deref(), stop)?;
-            let rows = list[field].as_array().ok_or(CatalogError::Unavailable)?;
-            related.extend(
-                rows.iter()
-                    .take(PAGE)
-                    .filter_map(|row| rows::relation(row, entity)),
-            );
+            let (relations, incomplete) = pages::read(stop, true, PAGE, |page, _| {
+                let url = Url::parse_with_params(
+                    &format!("{base}/{field}"),
+                    [("page", page.to_string()), ("per_page", PAGE.to_string())],
+                )
+                .map_err(|_| CatalogError::Unavailable)?;
+                let list = client::json(&url, token.as_deref(), stop)?;
+                let paging = &list["pagination"];
+                if paging["page"].as_u64() != Some(page as u64) {
+                    return Err(CatalogError::Unavailable);
+                }
+                let rows = list[field].as_array().ok_or(CatalogError::Unavailable)?;
+                Ok(pages::Page {
+                    hits: rows
+                        .iter()
+                        .take(PAGE)
+                        .filter_map(|row| rows::relation(row, entity))
+                        .collect(),
+                    received: rows.len(),
+                    total: paging["items"].as_u64(),
+                    more: paging["pages"].as_u64().map(|n| n > page as u64),
+                })
+            })?;
+            related.extend(relations);
+            partial |= incomplete;
         }
     }
-    Ok(CatalogDetail { item, related })
+    Ok(CatalogDetail {
+        item,
+        related,
+        partial,
+    })
 }
 
 #[cfg(test)]
