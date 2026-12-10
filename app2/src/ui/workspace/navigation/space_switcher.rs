@@ -69,17 +69,32 @@ impl MainView {
         for account in &home.accounts {
             let provider = account.provider;
             let profile = &account.profile.id;
-            let multiple = home.accounts.iter().filter(|other| other.provider == provider).count() > 1;
+            let name = account.profile.name.trim();
+            let mut profiles = 0;
+            let mut namesakes = 0;
+            let mut ordinal = 1u64;
+            for other in home.accounts.iter().filter(|other| other.provider == provider) {
+                profiles += 1;
+                if other.profile.name.trim() == name {
+                    namesakes += 1;
+                    ordinal += u64::from(other.profile.id.as_str() < profile.as_str());
+                }
+            }
             let prefix = if on_home { "home-space-account" } else { "library-space" };
-            let id = if multiple {
+            let id = if profiles > 1 {
                 format!("{prefix}-{}-{profile}", provider.as_str())
             } else {
                 format!("{prefix}-{}", provider.as_str())
             };
-            let label = if account.profile.name.trim().is_empty() {
+            let label = if name.is_empty() {
                 provider.display_name().to_owned()
             } else {
-                format!("{} · {}", provider.display_name(), account.profile.name)
+                format!("{} · {name}", provider.display_name())
+            };
+            let label = if namesakes > 1 {
+                format!("{label} ({})", crate::localization::active().integer(ordinal))
+            } else {
+                label
             };
             rows.push((
                 Choice::Source(Scope::Provider { provider, profile: profile.clone() }),
