@@ -34,13 +34,14 @@ pub(super) fn note(
     label: impl Into<gpui::SharedString>,
     cx: &Context<MainView>,
 ) -> Div {
+    let label: gpui::SharedString = label.into();
     div()
         .min_w_0()
         .max_w(px(640.))
         .text_size(px(text::METADATA))
         .line_height(px(text::METADATA * 1.45))
         .text_color(theme(cx).dimmed())
-        .child(label.into())
+        .child(label)
 }
 
 pub(super) fn state(

@@ -1,11 +1,11 @@
 use gpui::{AppContext as _, Context, Div, Entity, Task, div, prelude::*, px};
-use guise::{Button, Size, TextInput, Variant, theme};
+use guise::{Button, Size, TextInput, Variant};
 
 use crate::{
     music::lyrics::genius,
     runtime,
     storage::Store,
-    ui::{MainView, design_system::controls::ControlVariant, fluid_glass::tokens::space},
+    ui::{MainView, design_system::controls::ControlVariant},
 };
 
 use super::presentation::{self, Tone};
@@ -32,7 +32,9 @@ impl GeniusSettings {
         let token = cx.new(|cx| {
             TextInput::new(cx)
                 .id("settings-genius-token")
+                .accessible_name(crate::tr!("settings.genius.token-placeholder"))
                 .placeholder(crate::tr!("settings.genius.token-placeholder"))
+                .size(Size::Sm)
                 .password(true)
                 .max_length(2_000)
                 .tab_order(80)
@@ -134,11 +136,7 @@ impl MainView {
         let settings = &self.genius_settings;
         let busy = settings.task.is_some();
         let glass = self.glass_controls(cx);
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(space::SM))
-            .border_t_1().border_color(theme(cx).border()).pt(px(space::LG))
+        presentation::subgroup(cx)
             .child(presentation::intro("Genius", crate::tr!("settings.genius.description"), cx))
             .when(busy || settings.connected.is_some(), |group| {
                 let (message, tone) = if busy {
@@ -151,13 +149,9 @@ impl MainView {
                 group.child(presentation::state("settings-genius-loading", message, tone, cx))
             })
             .when_some(settings.connected, |group, connected| {
-                group
-                    .child(div().w_full().max_w(px(360.)).child(settings.token.clone()))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .gap(px(6.))
+                group.child(
+                        presentation::actions()
+                            .child(div().flex_1().min_w(px(160.)).max_w(px(300.)).child(settings.token.clone()))
                             .child(
                                 ControlVariant::SecondaryButton
                                     .text_button(

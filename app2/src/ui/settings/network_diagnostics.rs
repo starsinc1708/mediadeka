@@ -111,17 +111,13 @@ pub(super) fn section(interactive: bool, glass: Material, cx: &Context<MainView>
             crate::tr!("settings.netdiag.help"),
         )
     };
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(space::SM))
+    presentation::stack()
         .child(presentation::intro(
             crate::tr!("settings.netdiag.title"),
             crate::tr!("settings.netdiag.storage-note"),
             cx,
         ))
-        .child(div().text_size(px(text::CAPTION)).text_color(theme(cx).dimmed())
-            .child(crate::tr!("settings.netdiag.captured-data")))
+        .child(presentation::note(crate::tr!("settings.netdiag.captured-data"), cx))
         .child(presentation::state(
             "settings-netdiag-state",
             hint,
@@ -133,11 +129,7 @@ pub(super) fn section(interactive: bool, glass: Material, cx: &Context<MainView>
             "settings-netdiag-exporting", crate::tr!("settings.netdiag.exporting"), Tone::Caution, cx,
         )))
         .child(
-            div()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap(px(space::SM))
+            presentation::actions()
                 .child(
                     action("settings-netdiag-toggle", toggle, 724, !exporting).on_click(
                         cx.listener(move |_, _, _, cx| {
