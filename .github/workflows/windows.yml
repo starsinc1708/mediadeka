@@ -108,6 +108,7 @@ jobs:
     env:
       VCPKG_REVISION: 9eec002df1cd109f8f104cd966a763daf9751489
       VCPKG_DISABLE_METRICS: '1'
+      VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/app2/target/vcpkg-archives
       CARGO_TARGET_DIR: ${{ github.workspace }}/app2/target
     steps:
       - uses: actions/checkout@v6
@@ -128,6 +129,12 @@ jobs:
           }
           & (Join-Path $vcpkg 'bootstrap-vcpkg.bat') -disableMetrics
           if ($LASTEXITCODE -ne 0) { throw 'vcpkg bootstrap failed' }
+          New-Item -ItemType Directory -Force -Path $env:VCPKG_DEFAULT_BINARY_CACHE | Out-Null
+      - uses: actions/cache/restore@v4
+        id: vcpkg-cache
+        with:
+          path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
+          key: paired-vcpkg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/torrent-worker/vcpkg.json') }}
       - name: Install Rust
         shell: pwsh
         run: |
@@ -262,6 +269,12 @@ jobs:
             ${{ runner.temp }}/mediadeka-torrent-windows-paired/SHA256SUMS-windows-x64-paired-validation.txt
           if-no-files-found: error
           retention-days: 7
+      - uses: actions/cache/save@v4
+        if: ${{ !cancelled() && steps.vcpkg-cache.outputs.cache-hit != 'true' }}
+        continue-on-error: true
+        with:
+          path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
+          key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
       - name: Probe live guest iTunes search and details
         continue-on-error: true
         shell: pwsh

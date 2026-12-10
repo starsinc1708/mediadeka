@@ -68,7 +68,7 @@ if ($LASTEXITCODE -ne 0 -or ($imports -match '(?i)delay load imports')) {
 }
 $approved = @(
     'KERNEL32.dll', 'ADVAPI32.dll', 'BCRYPT.dll', 'CRYPT32.dll', 'IPHLPAPI.dll',
-    'NORMALIZ.dll', 'NTDLL.dll', 'OLE32.dll', 'SHELL32.dll', 'USER32.dll', 'WS2_32.dll'
+    'MSWSOCK.dll', 'NORMALIZ.dll', 'NTDLL.dll', 'OLE32.dll', 'SHELL32.dll', 'USER32.dll', 'WS2_32.dll'
 )
 $actual = @($imports | ForEach-Object {
     if ($_ -match '(?i)^\s*([A-Za-z0-9._-]+\.dll)\s*$') { $Matches[1] }

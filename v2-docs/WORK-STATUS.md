@@ -18,6 +18,10 @@ sources:
   каталога, сравнении ISRC и тесте локальных оригиналов. Исправления сохраняют
   формат данных, критерии сопоставления и исходную проверку оригинала.
   [Исходный лог Windows](https://github.com/starsinc1708/mediadeka/actions/runs/48629208111).
+- Исходная [комплектная сборка](https://github.com/starsinc1708/mediadeka/actions/runs/48629192225)
+  собрала и слинковала worker, затем остановилась на отсутствующем в списке
+  разрешённых системных импортов `MSWSOCK.dll`. Библиотека Winsock добавлена
+  в список после проверки таблицы импортов и документации Microsoft.
 - Сборка и приёмка выполняются в GitHub Actions Windows 2025 из чистого
   checkout, target `app2/target`, Win64 MSVC, Rust 1.100.0. В ZIP включены
   `embedded-dxbc` и `windows-torrent-worker`. Отдельный тестовый бинарь
