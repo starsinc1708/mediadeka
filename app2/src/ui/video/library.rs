@@ -1530,20 +1530,24 @@ fn detail_video_row(
 ) -> Stateful<Div> {
     use crate::ui::design_system::controls::{ControlState, ControlVariant};
     let source = target.map_or(tr!("video.library.detail-no-source"), |target| target.source);
-    let mut status = source_path.map_or_else(|| source.to_owned(), |path| format!("{} · {source}", path.display()));
+    let mut status = source.to_owned();
     if !progress.is_empty() {
         status.push_str(" · ");
         status.push_str(&progress);
     }
+    let folder = source_path.map(|path| path.display().to_string());
+    let description = folder
+        .as_ref()
+        .map_or_else(|| status.clone(), |path| format!("{status} · {path}"));
     let accessible_label = accessible_label.unwrap_or_else(|| label.clone());
     let row = if let Some(target) = target {
         let locator = target.locator.to_owned();
         ControlVariant::SecondaryButton
             .paint(button(id, accessible_label, tab_order), material, ControlState::default())
-            .aria_description(status.clone())
+            .aria_description(description)
             .on_activate(cx.listener(move |view, _, window, cx| view.play_video_locator(&locator, window, cx)))
     } else {
-        div().id(id).role(Role::ListItem).aria_label(accessible_label).aria_description(status.clone())
+        div().id(id).role(Role::ListItem).aria_label(accessible_label).aria_description(description)
     };
     row.w_full()
         .min_w_0()
@@ -1567,9 +1571,18 @@ fn detail_video_row(
                         .truncate()
                         .text_size(px(text::CAPTION))
                         .text_color(secondary())
-                        .when(source_path.is_some(), |subtitle| subtitle.tooltip(guise::tooltip(status.clone())))
                         .child(status),
-                ),
+                )
+                .when_some(folder, |column, path| {
+                    column.child(
+                        div()
+                            .truncate()
+                            .text_size(px(text::CAPTION))
+                            .text_color(secondary())
+                            .tooltip(guise::tooltip(path.clone()))
+                            .child(path),
+                    )
+                }),
         )
         .when(target.is_some(), |row| {
             row.child(
