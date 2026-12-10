@@ -2,7 +2,7 @@ mod reconcile;
 mod jellyfin;
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     path::PathBuf,
 };
 
@@ -246,18 +246,38 @@ impl Store {
     ) -> Result<Vec<ContinueRow>> {
         let connection = self.connect()?;
         let mut statement = connection.prepare(
-            "SELECT p.video_id, i.title_id, t.name, i.episode_id, e.name,
+            "WITH candidates AS (
+                SELECT i.id AS video_id, i.title_id, i.episode_id, p.position_ms, p.duration_ms,
+                       p.updated_at_ms, p.completed, 0 AS is_legacy
+                FROM video_playback_state p
+                JOIN video_item i ON i.id = p.video_id
+                WHERE p.provider = ?1 AND p.profile_id = ?2
+                  AND i.availability = 'available' AND i.title_id IS NOT NULL
+                UNION ALL
+                SELECT i.id, i.title_id, i.episode_id, r.position_ms, 0, r.saved_at_ms, 0, 1
+                FROM local_video_resume r
+                JOIN video_item i ON i.resume_key = r.file_key
+                WHERE ?1 = '' AND ?2 = '' AND r.position_ms > 0
+                  AND i.availability = 'available' AND i.title_id IS NOT NULL
+             ), ranked AS (
+                SELECT candidates.*, ROW_NUMBER() OVER (
+                    PARTITION BY title_id, episode_id
+                    ORDER BY is_legacy, updated_at_ms DESC, video_id DESC
+                ) AS state_rank
+                FROM candidates
+             )
+             SELECT p.video_id, p.title_id, t.name, p.episode_id, e.name,
                     s.number, e.number, t.poster_uri, p.position_ms, p.duration_ms,
                     p.updated_at_ms
-             FROM video_playback_state p
-             JOIN video_item i ON i.id = p.video_id AND i.availability = 'available'
-             JOIN video_title t ON t.id = i.title_id
-             LEFT JOIN video_episode e ON e.id = i.episode_id
+             FROM ranked p
+             JOIN video_title t ON t.id = p.title_id
+             LEFT JOIN video_episode e ON e.id = p.episode_id
              LEFT JOIN video_season s ON s.id = e.season_id
-             WHERE p.provider = ?1 AND p.profile_id = ?2
-               AND p.completed = 0 AND p.position_ms > 0 AND p.duration_ms > 0
-               AND p.position_ms < p.duration_ms * 95 / 100
-             ORDER BY p.updated_at_ms DESC",
+             WHERE p.state_rank = 1 AND p.completed = 0 AND p.position_ms > 0
+               AND (p.is_legacy = 1 OR (
+                   p.duration_ms > 0 AND p.position_ms < p.duration_ms * 95 / 100
+               ))
+             ORDER BY p.is_legacy, p.updated_at_ms DESC, p.video_id DESC",
         )?;
         let rows = statement
             .query_map([provider, profile_id], |row| {
@@ -276,69 +296,27 @@ impl Store {
                 ))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        let legacy = if provider.is_empty() && profile_id.is_empty() {
-            let mut statement = connection.prepare(
-                "SELECT i.id, i.title_id, t.name, i.episode_id, e.name,
-                        s.number, e.number, t.poster_uri, r.position_ms, 0, r.saved_at_ms
-                 FROM local_video_resume r
-                 JOIN video_item i ON i.resume_key = r.file_key AND i.availability = 'available'
-                 JOIN video_title t ON t.id = i.title_id
-                 LEFT JOIN video_episode e ON e.id = i.episode_id
-                 LEFT JOIN video_season s ON s.id = e.season_id
-                 WHERE r.position_ms > 0 AND NOT EXISTS (
-                    SELECT 1 FROM video_playback_state p
-                    WHERE p.video_id = i.id AND p.provider = ?1 AND p.profile_id = ?2
-                 )
-                 ORDER BY r.saved_at_ms DESC",
-            )?;
-            statement
-                .query_map([provider, profile_id], |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get::<_, String>(2)?,
-                        row.get::<_, Option<String>>(3)?,
-                        row.get::<_, Option<String>>(4)?,
-                        row.get::<_, Option<i64>>(5)?,
-                        row.get::<_, Option<i64>>(6)?,
-                        row.get::<_, Option<String>>(7)?,
-                        row.get::<_, i64>(8)?,
-                        row.get::<_, i64>(9)?,
-                        row.get::<_, i64>(10)?,
-                    ))
-                })?
-                .collect::<rusqlite::Result<Vec<_>>>()?
-        } else {
-            Vec::new()
-        };
-        let mut seen = HashSet::new();
-        let mut entries = Vec::new();
-        for row in rows.into_iter().chain(legacy) {
-            let video = VideoId::parse(row.0).map_err(|_| StoreError::InvalidData)?;
-            let title = TitleId::parse(row.1).map_err(|_| StoreError::InvalidData)?;
-            let episode = row
-                .3
-                .map(EpisodeId::parse)
-                .transpose()
-                .map_err(|_| StoreError::InvalidData)?;
-            if !seen.insert((title.clone(), episode.clone())) {
-                continue;
-            }
-            entries.push(ContinueRow {
-                video,
-                title,
-                title_name: row.2,
-                episode,
-                episode_name: row.4,
-                season: row.5.and_then(|value| u16::try_from(value).ok()),
-                number: row.6.and_then(|value| u16::try_from(value).ok()),
-                poster_uri: self.resolved_poster(row.7),
-                position_ms: u64::try_from(row.8).map_err(|_| StoreError::InvalidData)?,
-                duration_ms: u64::try_from(row.9).map_err(|_| StoreError::InvalidData)?,
-                updated_at_ms: u64::try_from(row.10).map_err(|_| StoreError::InvalidData)?,
-            });
-        }
-        Ok(entries)
+        rows.into_iter()
+            .map(|row| {
+                Ok(ContinueRow {
+                    video: VideoId::parse(row.0).map_err(|_| StoreError::InvalidData)?,
+                    title: TitleId::parse(row.1).map_err(|_| StoreError::InvalidData)?,
+                    title_name: row.2,
+                    episode: row
+                        .3
+                        .map(EpisodeId::parse)
+                        .transpose()
+                        .map_err(|_| StoreError::InvalidData)?,
+                    episode_name: row.4,
+                    season: row.5.and_then(|value| u16::try_from(value).ok()),
+                    number: row.6.and_then(|value| u16::try_from(value).ok()),
+                    poster_uri: self.resolved_poster(row.7),
+                    position_ms: u64::try_from(row.8).map_err(|_| StoreError::InvalidData)?,
+                    duration_ms: u64::try_from(row.9).map_err(|_| StoreError::InvalidData)?,
+                    updated_at_ms: u64::try_from(row.10).map_err(|_| StoreError::InvalidData)?,
+                })
+            })
+            .collect()
     }
 
     pub(crate) fn video_history(
