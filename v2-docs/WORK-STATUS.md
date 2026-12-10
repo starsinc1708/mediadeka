@@ -22,6 +22,11 @@ sources:
   собрала и слинковала worker, затем остановилась на отсутствующем в списке
   разрешённых системных импортов `MSWSOCK.dll`. Библиотека Winsock добавлена
   в список после проверки таблицы импортов и документации Microsoft.
+- [Следующий прогон](https://github.com/starsinc1708/mediadeka/actions/runs/48633088802)
+  собрал ZIP и выявил зависимости от Visual C++ Runtime и Vulkan Loader,
+  установленных на раннере. Эти DLL включены в комплектную упаковку с хешами.
+  Loopback-проба упала до подключения к пиру. Теперь она отправляет
+  канонический UTF-8 путь staging, как приложение, и выполняется до сборки Rust.
 - Сборка и приёмка выполняются в GitHub Actions Windows 2025 из чистого
   checkout, target `app2/target`, Win64 MSVC, Rust 1.100.0. В ZIP включены
   `embedded-dxbc` и `windows-torrent-worker`. Отдельный тестовый бинарь

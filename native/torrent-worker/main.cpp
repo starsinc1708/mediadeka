@@ -162,6 +162,7 @@ int main(int argc, char**
 ) {
     std::signal(SIGTERM, worker::stop);
     std::signal(SIGINT, worker::stop);
+    auto stage = "startup";
     try {
 #ifdef __APPLE__
         worker::monitor_macos_owner(argc, argv);
@@ -174,8 +175,11 @@ int main(int argc, char**
         worker::require(_setmode(_fileno(stdin), _O_BINARY) != -1 &&
             _setmode(_fileno(stdout), _O_BINARY) != -1);
 #endif
+        stage = "request";
         auto const request = worker::read_request();
+        stage = "transfer";
         worker::download(request);
+        stage = "verification";
         auto const staged = request.stage / worker::stage_name(request.file);
         worker::verify_payload(staged, request);
         worker::require(!worker::cancelled);
@@ -184,7 +188,7 @@ int main(int argc, char**
         worker::require(std::cout.good());
         return 0;
     } catch (std::exception const&) {
-        std::cerr << "Torrent worker rejected or did not complete the request.\n";
+        std::cerr << "Torrent worker rejected or did not complete the request (" << stage << ").\n";
         return worker::cancelled ? 23 : 2;
     }
 }

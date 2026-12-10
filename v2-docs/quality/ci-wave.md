@@ -68,6 +68,11 @@ GolosText и зависимостей воркера лежат в `licenses/`. 
 входит системная [MSWSOCK.dll](https://learn.microsoft.com/en-us/windows/win32/api/mswsock/nf-mswsock-acceptex)
 для функций Winsock. При повторном прогоне vcpkg может взять зависимости из
 бинарного кэша, а приложение и worker собираются из checkout текущего SHA.
+До сборки приложения проверяется тот же worker, чей SHA-256 затем записывается
+в метаданные ZIP. Комплектный ZIP содержит `vcruntime140.dll` и
+`vcruntime140_1.dll` из каталога x64 Redistributable выбранного MSVC,
+а также `vulkan-1.dll` из закреплённого vcpkg для libmpv. Контрольные суммы
+всех трёх DLL входят в `build-info.json`.
 
 ## Ветка волны
 

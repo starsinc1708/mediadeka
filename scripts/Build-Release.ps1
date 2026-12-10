@@ -34,6 +34,7 @@ if (!$WithTorrentWorker -and !$BuildTorrentWorkerCandidate -and $TorrentWorkerDe
 $worker = $null
 $workerHash = $null
 $workerEvidence = $null
+$previewRuntime = [ordered]@{}
 if ($BuildTorrentWorkerCandidate) {
     $candidate = Join-Path $output ("Mediadeka-torrent-worker-windows-x64-candidate-" + $revision.Substring(0, 12))
     & (Join-Path $PSScriptRoot 'Build-TorrentWorkerCandidate.ps1') -OutputDirectory $candidate -DependencyToolchain $TorrentWorkerDependencyToolchain
@@ -51,6 +52,18 @@ if ($WithTorrentWorker) {
     if ($workerHash -ne $workerInfo.worker_sha256 -or $workerInfo.git_commit -ne $revision) {
         throw 'The verified worker provenance did not match the paired package.'
     }
+    & python (Join-Path $repository 'native/torrent-worker/verify_worker.py') $worker | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw 'The Windows worker failed the owned FLAC fixture.' }
+    $redist = @(Get-ChildItem -LiteralPath (Join-Path $env:VCToolsRedistDir 'x64') -Directory -Filter 'Microsoft.VC*.CRT')
+    if ($redist.Count -ne 1) { throw 'Expected one x64 Visual C++ redistributable directory.' }
+    foreach ($dll in @('vcruntime140.dll', 'vcruntime140_1.dll')) {
+        $previewRuntime.Add($dll, (Join-Path $redist[0].FullName $dll))
+    }
+    $vcpkgRoot = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $TorrentWorkerDependencyToolchain))
+    $vulkan = Join-Path $candidate 'vulkan-runtime'
+    & (Join-Path $vcpkgRoot 'vcpkg.exe') install vulkan-loader:x64-windows --classic "--x-install-root=$vulkan" | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw 'The pinned Vulkan loader build failed.' }
+    $previewRuntime.Add('vulkan-1.dll', (Join-Path $vulkan 'x64-windows/bin/vulkan-1.dll'))
     $features += 'windows-torrent-worker'
 }
 
@@ -98,6 +111,8 @@ if ($WithTorrentWorker) {
     foreach ($notice in Get-ChildItem -LiteralPath $noticePath -File) {
         $files.Add(('licenses/' + $notice.Name), $notice.FullName)
     }
+    $files.Add('licenses/Vulkan-Loader.txt', (Join-Path $vulkan 'x64-windows/share/vulkan-loader/copyright'))
+    foreach ($entry in $previewRuntime.GetEnumerator()) { $files.Add($entry.Key, $entry.Value) }
 }
 foreach ($entry in $files.GetEnumerator()) {
     Copy-Item -LiteralPath $entry.Value -Destination (Join-Path $package $entry.Key) -Force
@@ -127,6 +142,11 @@ $provenance = [ordered]@{
 if ($WithTorrentWorker) {
     $provenance['torrent_worker_sha256'] = $workerHash
     $provenance['torrent_worker_status'] = 'paired-validation'
+    $runtimeHashes = [ordered]@{}
+    foreach ($dll in $previewRuntime.Keys) {
+        $runtimeHashes.Add($dll, (Get-FileHash -LiteralPath (Join-Path $package $dll)).Hash.ToLowerInvariant())
+    }
+    $provenance['bundled_runtime_sha256'] = $runtimeHashes
 }
 $provenance | ConvertTo-Json | Set-Content -LiteralPath $buildInfo -Encoding utf8
 

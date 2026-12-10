@@ -122,7 +122,7 @@ def request(port, stage, *, ip=b"\x7f\0\0\1", digest=None, index=1,
     data = TORRENT.read_bytes() if meta is None else meta
     audio = TRACKS[1].read_bytes()
     target_hash = hashlib.sha256(audio).digest() if digest is None else digest
-    scratch = os.fsencode(stage)
+    scratch = str(Path(stage).resolve(strict=True)).encode("utf-8")
     fields = struct.pack("!8s20s32s32s4sHIIQH", b"MDLT0001", INFOHASH,
         hashlib.sha256(data).digest(), target_hash, ip, port,
         len(data), index, len(audio), len(scratch))

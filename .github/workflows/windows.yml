@@ -134,7 +134,8 @@ jobs:
         id: vcpkg-cache
         with:
           path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
-          key: paired-vcpkg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/torrent-worker/vcpkg.json') }}
+          key: paired-vcpkg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/torrent-worker/vcpkg.json') }}-runtime
+          restore-keys: paired-vcpkg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/torrent-worker/vcpkg.json') }}
       - name: Install Rust
         shell: pwsh
         run: |
@@ -174,11 +175,15 @@ jobs:
           if ($build.git_commit -ne $env:GITHUB_SHA -or $workerBuild.git_commit -ne $env:GITHUB_SHA -or
               $build.working_tree_dirty -or $workerBuild.working_tree_dirty -or 'windows-torrent-worker' -notin $build.features -or
               $workerBuild.worker_sha256 -ne $build.torrent_worker_sha256) { throw 'Package provenance mismatch' }
-          foreach ($entry in @{
+          $binaries = @{
             'mediadeka.exe' = $build.executable_sha256
             'mediadeka-torrent-worker.exe' = $build.torrent_worker_sha256
             'libmpv-2.dll' = $build.libmpv_sha256
-          }.GetEnumerator()) {
+          }
+          foreach ($dll in @('vcruntime140.dll', 'vcruntime140_1.dll', 'vulkan-1.dll')) {
+            $binaries.Add($dll, $build.bundled_runtime_sha256.$dll)
+          }
+          foreach ($entry in $binaries.GetEnumerator()) {
             if ((Get-FileHash -LiteralPath (Join-Path $installed $entry.Key) -Algorithm SHA256).Hash -ne $entry.Value) {
               throw "Archive member digest mismatch: $($entry.Key)"
             }
@@ -204,14 +209,13 @@ jobs:
           }
           foreach ($member in @('README.md', 'licenses/GPUI-LICENSE.txt', 'licenses/GPUI-NOTICE.txt',
                                 'licenses/GPUI-Apache-2.0.txt', 'licenses/Librespot-MIT.txt', 'licenses/GolosText-OFL.txt',
+                                'licenses/Vulkan-Loader.txt',
                                 'licenses/torrent-worker-libtorrent.txt', 'licenses/torrent-worker-openssl.txt')) {
             if (!(Test-Path -LiteralPath (Join-Path $installed $member) -PathType Leaf)) {
               throw "Missing package resource: $member"
             }
           }
           $worker = Join-Path $installed 'mediadeka-torrent-worker.exe'
-          python native/torrent-worker/verify_worker.py $worker
-          if ($LASTEXITCODE -ne 0) { throw 'Packaged worker failed the owned FLAC fixture' }
           $smoke = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'mediadeka-package-smoke')
           $env:MEDIADEKA_PROFILE_DIR = Join-Path $smoke.FullName 'guest'
           $app = Start-Process -FilePath (Join-Path $installed 'mediadeka.exe') -WorkingDirectory $smoke.FullName -PassThru -ArgumentList '--profile-backup export snapshot.json --profile guest'
@@ -237,7 +241,7 @@ jobs:
           $fixture = Join-Path $env:RUNNER_TEMP 'mediadeka-windows-app-fixture'
           New-Item -ItemType Directory -Path $fixture -ErrorAction Stop | Out-Null
           Copy-Item -LiteralPath $worker -Destination $fixture
-          Copy-Item -LiteralPath (Join-Path $installed 'libmpv-2.dll') -Destination $fixture
+          Get-ChildItem -LiteralPath $installed -Filter '*.dll' -File | Copy-Item -Destination $fixture
           Copy-Item -LiteralPath $tests[0].executable -Destination (Join-Path $fixture 'acceptance.exe')
           $acceptance = Join-Path $fixture 'acceptance.exe'
           Write-Host "Acceptance EXE SHA-256: $((Get-FileHash -LiteralPath $acceptance).Hash)"
