@@ -533,3 +533,97 @@ fn checkpointed_flac_resumes_in_a_fresh_process_and_cancels_without_import() {
     assert!(playable(profile.path(), id).is_err());
     assert!(command(profile.path(), id, super::Action::Resume).is_err());
 }
+
+fn second_track_search_fixture(
+    profile: &Path,
+    sources: &Path,
+    listener: &TcpListener,
+) -> super::TorrentSearchHit {
+    let (manifest, pin) = catalog(sources, listener);
+    super::install_catalog(profile, &preview(&manifest).unwrap(), &pin).unwrap();
+    super::TorrentSearchHit {
+        catalog_pin: pin,
+        source_id: "tones".into(),
+        title: "Generated tones".into(),
+        artist: "Mediadeka fixture".into(),
+        authority: "Mediadeka fixture author".into(),
+        album: None,
+        track: Some("Fixture two".into()),
+        year: None,
+        edition: None,
+        file_indices: vec![1],
+        size_bytes: SECOND.len() as u64,
+    }
+}
+
+#[test]
+fn search_hit_cannot_enqueue_without_exact_registered_selection_and_consent() {
+    let profile = tempfile::tempdir().unwrap();
+    let another = tempfile::tempdir().unwrap();
+    let sources = tempfile::tempdir().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let dir = profile.path();
+    let hit = second_track_search_fixture(dir, sources.path(), &listener);
+    let selected = super::preview_search_hit(dir, &hit).unwrap();
+    assert_eq!(selected.catalog_digest, hit.catalog_pin);
+    let [source] = selected.sources.as_slice() else {
+        panic!("one exact reviewed source should be available");
+    };
+    assert_eq!(source.id, hit.source_id);
+    assert_eq!(
+        source
+            .files
+            .iter()
+            .map(|file| file.index)
+            .collect::<Vec<_>>(),
+        [1]
+    );
+    assert!(super::accept_search_hit(dir, &hit, &[1], false).is_err());
+    for invalid in [&[][..], &[0], &[1, 1], &[0, 1], &[256]] {
+        assert!(super::accept_search_hit(dir, &hit, invalid, true).is_err());
+    }
+    assert!(super::preview_search_hit(another.path(), &hit).is_err());
+    assert!(super::accept_search_hit(another.path(), &hit, &[1], true).is_err());
+    let mut invalid = hit.clone();
+    invalid.catalog_pin = "0".repeat(64);
+    assert!(super::preview_search_hit(dir, &invalid).is_err());
+    invalid.catalog_pin = hit.catalog_pin.clone();
+    invalid.source_id = "missing".into();
+    assert!(super::preview_search_hit(dir, &invalid).is_err());
+    invalid.source_id = hit.source_id.clone();
+    invalid.file_indices = vec![1, 2];
+    assert!(super::preview_search_hit(dir, &invalid).is_err());
+    super::revoke_catalog(dir, &hit.catalog_pin).unwrap();
+    assert!(super::preview_search_hit(dir, &hit).is_err());
+    assert!(super::accept_search_hit(dir, &hit, &[1], true).is_err());
+    assert!(!dir.join("torrent-acquisition/journal.sqlite3").exists());
+    assert!(
+        matches!(listener.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock)
+    );
+}
+
+#[test]
+#[ignore = "requires bundled libmpv for native verification of the selected FLAC"]
+fn confirmed_search_hit_imports_only_the_selected_flac() {
+    let profile = tempfile::tempdir().unwrap();
+    let sources = tempfile::tempdir().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let hit = second_track_search_fixture(profile.path(), sources.path(), &listener);
+    fs::remove_dir_all(sources.path()).unwrap();
+    let output = super::preview_search_hit(profile.path(), &hit).unwrap();
+    assert_eq!(output.sources[0].files.len(), 1);
+    let peer = seed(listener, false);
+    let ids = super::accept_search_hit(profile.path(), &hit, &[1], true).unwrap();
+    assert_eq!(ids.len(), 1);
+    wait(profile.path(), ids[0], JobState::Imported);
+    peer.join().unwrap();
+    let job = super::jobs::JobStore::open(profile.path())
+        .unwrap()
+        .get(ids[0])
+        .unwrap();
+    assert_eq!(job.file_index, 1);
+    let local = playable(profile.path(), ids[0]).unwrap();
+    assert_eq!(fs::read(local.library_file().unwrap()).unwrap(), SECOND);
+    assert_eq!(snapshot(profile.path()).unwrap().len(), 1);
+}
