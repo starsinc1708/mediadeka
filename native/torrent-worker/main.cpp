@@ -14,6 +14,10 @@
 #ifdef _WIN32
 #include <fcntl.h>
 #include <io.h>
+#include <openssl/crypto.h>
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
 #endif
 
 namespace worker {
@@ -158,6 +162,8 @@ int main(int argc, char**
         worker::require(argc == 1);
 #endif
 #ifdef _WIN32
+        worker::require(SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) != FALSE
+            && OPENSSL_init_crypto(OPENSSL_INIT_NO_LOAD_CONFIG, nullptr) == 1);
         worker::require(_setmode(_fileno(stdin), _O_BINARY) != -1 &&
             _setmode(_fileno(stdout), _O_BINARY) != -1);
 #endif
