@@ -351,7 +351,7 @@ impl MainView {
                                 div().id(("playlist-track-unavailable", index)).flex_none()
                                     .tooltip(guise::tooltip(tr!("player.playback-unavailable")))
                                     .child(Icon::new(IconName::VolumeX).pixel_size(px(13.)).color(ink.secondary)),
-                            ))),
+                            )))
                             .when(layout.artist.is_none() || layout.album.is_none(), |text| {
                                 let mut attributions = div()
                                     .flex()
