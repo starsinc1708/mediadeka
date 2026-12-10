@@ -12,7 +12,7 @@ use gpui::{
     Animation, AnimationExt, AnyElement, App, Bounds, Context, Div, Element, ElementId,
     FocusHandle, FontWeight, Global, GlobalElementId, HitboxBehavior, Hsla, InspectorElementId,
     IntoElement, KeyDownEvent, LayerFilter, LayoutId, MouseDownEvent, Pixels, Point, Role,
-    SharedString, Size, SpanId, Stateful, Window, anchored, canvas, deferred, div, fill,
+    ScrollHandle, SharedString, Size, SpanId, Stateful, Window, anchored, canvas, deferred, div, fill,
     linear_color_stop, linear_gradient, point, prelude::*, px, rgb, size,
 };
 use guise::{Icon, IconName};
@@ -833,6 +833,12 @@ pub(in crate::ui) struct SelectLabel {
     pub enabled: bool,
 }
 
+#[derive(Default)]
+struct SidebarSelectScroll {
+    handle: ScrollHandle,
+    revealed: Cell<Option<(usize, Bounds<Pixels>)>>,
+}
+
 pub(in crate::ui) struct Select {
     bounds: TriggerBounds,
     trigger: FocusHandle,
@@ -840,7 +846,7 @@ pub(in crate::ui) struct Select {
     order: isize,
     menu_width: f32,
     trigger_width: Option<f32>,
-    sidebar: bool,
+    sidebar_scroll: Option<Rc<SidebarSelectScroll>>,
     cursor: Option<usize>,
     return_focus: Option<FocusHandle>,
     #[cfg(feature = "capture")]
@@ -865,7 +871,7 @@ impl Select {
             order,
             menu_width: 240.,
             trigger_width: None,
-            sidebar: false,
+            sidebar_scroll: None,
             cursor: None,
             return_focus: None,
             #[cfg(feature = "capture")]
@@ -888,7 +894,7 @@ impl Select {
     }
 
     pub(in crate::ui) fn in_sidebar(mut self) -> Self {
-        self.sidebar = true;
+        self.sidebar_scroll = Some(Rc::default());
         self
     }
 
@@ -930,6 +936,9 @@ impl Select {
         window: &mut Window,
         cx: &mut App,
     ) {
+        if let Some(scroll) = &mut self.sidebar_scroll {
+            *scroll = Rc::default();
+        }
         self.cursor = Some(cursor);
         self.return_focus = origin;
         window.focus(&self.menu, cx);
@@ -992,7 +1001,8 @@ impl Select {
         let name = format!("{} · {}", label.label, label.value);
         let geometry = crate::ui::fluid_glass::Geometry::for_window(window);
         let rail = geometry.rail();
-        let compact = self.sidebar && geometry.compact();
+        let sidebar = self.sidebar_scroll.is_some();
+        let compact = sidebar && geometry.compact();
         let trigger = if compact {
             ControlVariant::SelectTrigger.paint(
                 button(label.trigger, name.clone(), self.order)
@@ -1018,7 +1028,7 @@ impl Select {
                 cx,
             )
         };
-        let trigger = if self.sidebar && !compact {
+        let trigger = if sidebar && !compact {
             let width = (rail - 2. * space::LG).max(tokens::size::SM);
             trigger.w(px(width)).min_w_0()
         } else if !compact && let Some(width) = self.trigger_width {
@@ -1110,6 +1120,23 @@ impl Select {
                 let panel = layout
                     .frame(label.menu, label.label, material)
                     .track_focus(&self.menu)
+                    .when_some(self.sidebar_scroll.clone(), |panel, scroll| {
+                        let cursor = cursor.min(count - 1);
+                        let child = cursor + choices[..=cursor]
+                            .iter()
+                            .filter(|choice| choice.separator_before)
+                            .count();
+                        let bounds = layout.geometry(anchor, align_end, (count, rules));
+                        panel.track_scroll(&scroll.handle).on_children_prepainted(
+                            move |_, window, _| {
+                                let target = Some((child, bounds));
+                                if scroll.revealed.replace(target) != target {
+                                    scroll.handle.scroll_to_item(child);
+                                    window.request_animation_frame();
+                                }
+                            },
+                        )
+                    })
                     .on_action(cx.listener(move |view, _: &Escape, window, cx| {
                         state(view).close(window, cx);
                         cx.stop_propagation();
