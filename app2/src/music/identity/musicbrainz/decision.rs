@@ -55,7 +55,7 @@ pub(crate) enum Evidence {
     DifferentMetadata,
     DifferentIdentity,
     AmbiguousIdentity,
-    InsufficientEvidence,
+    Insufficient,
 }
 
 pub(crate) struct Confirmation {
@@ -271,7 +271,7 @@ fn classify(source: &IdentitySubject, row: &Entity) -> (IdentityState, Evidence)
             return (Rejected, Evidence::DifferentMetadata);
         }
     }
-    (Candidate, Evidence::InsufficientEvidence)
+    (Candidate, Evidence::Insufficient)
 }
 
 impl Review<'_> {

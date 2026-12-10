@@ -166,3 +166,111 @@ impl LookupBatch {
         Ok(candidates)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+    use crate::{
+        model::{ObjectKind, ObjectRef},
+        music::{
+            CatalogId,
+            identity::{IdentityConfidence, IdentityProvenance, IdentityState},
+        },
+        providers::ProviderId,
+    };
+
+    const MBID: &str = "11111111-1111-4111-8111-111111111111";
+
+    fn response() -> serde_json::Value {
+        json!({
+            "id": MBID,
+            "title": "Sample Recording",
+            "length": 180_000,
+            "isrcs": ["USABC2400123"],
+            "aliases": [{"name": "Sample Recording (Localized)", "locale": "en"}],
+        })
+    }
+
+    #[test]
+    fn typed_lookup_respects_cache_only_cancellation_and_exact_response_identity() {
+        let cancelled = AtomicBool::new(false);
+        let mut batch = LookupBatch::default();
+        let query = Query::new(IdentityScheme::RecordingMbid, MBID).unwrap();
+
+        assert!(matches!(
+            batch.lookup(&query, Access::CacheOnly, &cancelled),
+            Err(Failure::CacheMiss)
+        ));
+        let fixture = response();
+        let parsed = Arc::new(entity::parse(&query, &fixture).unwrap());
+        batch.entries.push_back((
+            query.clone(),
+            Instant::now() + parsed.ttl(),
+            Arc::clone(&parsed),
+        ));
+        let hit = batch.lookup(&query, Access::CacheOnly, &cancelled).unwrap();
+        assert!(Arc::ptr_eq(&parsed, &hit));
+
+        cancelled.store(true, Ordering::Relaxed);
+        assert!(matches!(
+            batch.lookup(&query, Access::UserRequested, &cancelled),
+            Err(Failure::Cancelled)
+        ));
+        let mut wrong = fixture;
+        wrong["id"] = json!("22222222-2222-4222-8222-222222222222");
+        assert!(matches!(
+            entity::parse(&query, &wrong),
+            Err(Failure::InvalidResponse)
+        ));
+    }
+
+    #[test]
+    fn review_issues_confirmation_only_with_matching_profile_and_evidence() {
+        let query = Query::new(IdentityScheme::RecordingMbid, MBID).unwrap();
+        let mut candidates = entity::parse(&query, &response()).unwrap();
+        let mut subject = candidates.rows[0].subject.clone();
+        let profile = "server#profile";
+        subject.profile_scope = Some(profile.into());
+        let origin = ObjectRef::native(
+            ProviderId::OpenSubsonic,
+            ObjectKind::Track,
+            "track-42".into(),
+        )
+        .unwrap();
+        let catalog = CatalogId::parse("00112233445566778899aabbccddeeff").unwrap();
+
+        let review =
+            decision::review(&catalog, &origin, Some(profile), &subject, &candidates).unwrap();
+        assert_eq!(review.reason, decision::ReviewReason::Single);
+        assert_eq!(review.choices[0].evidence, decision::Evidence::ExactMbid);
+        assert!(
+            review
+                .choose(&origin, Some("server#other"), &catalog, MBID, 42)
+                .is_none()
+        );
+        let automatic = review.automatic(42).unwrap();
+        assert_eq!(automatic.profile.as_deref(), Some(profile));
+        assert_eq!(automatic.origin, origin);
+        assert_eq!(automatic.catalog, catalog);
+        assert_eq!(
+            automatic.claims[0].provenance,
+            IdentityProvenance::MusicBrainz
+        );
+        assert_eq!(automatic.claims[0].confidence, IdentityConfidence::Decisive);
+        assert_eq!(automatic.claims[1].state, IdentityState::Candidate);
+        assert_eq!(automatic.aliases[0].locale.as_deref(), Some("en"));
+        assert!(automatic.release_positions.is_empty());
+
+        candidates.complete = false;
+        let review =
+            decision::review(&catalog, &origin, Some(profile), &subject, &candidates).unwrap();
+        assert_eq!(review.reason, decision::ReviewReason::Incomplete);
+        assert!(review.automatic(42).is_none());
+        let manual = review
+            .choose(&origin, Some(profile), &catalog, MBID, 42)
+            .unwrap();
+        assert_eq!(manual.claims[0].provenance, IdentityProvenance::User);
+    }
+}
