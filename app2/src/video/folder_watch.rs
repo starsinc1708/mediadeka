@@ -119,10 +119,11 @@ fn manual(store: &Store, request: &Request, folders: &mut HashMap<SourceId, Fold
         }
     };
     folder.arm(&canonical);
-    let scan = prepare(store, &id, &canonical, None, &request.cancelled)
+    let scan = prepare(store, &id, &canonical, None, &folder.link_paths, &request.cancelled)
         .map_err(|error| error.to_string())?;
     check_cancelled(&request.cancelled).map_err(|e| e.to_string())?;
     store.apply_video_scan_cancellable(&id, Some(source), &scan, &request.cancelled).map_err(|e| e.to_string())?;
+    folder.remember_link_paths(&scan);
     folder.online = Some(true);
     folder.next = Instant::now() + if folder.watch.is_some() { RECONCILE } else { FALLBACK_SCAN };
     folders.insert(id, folder);
@@ -131,9 +132,20 @@ fn manual(store: &Store, request: &Request, folders: &mut HashMap<SourceId, Fold
 }
 
 fn prepare(
-    store: &Store, id: &SourceId, root: &Path, changes: Option<&[PathBuf]>, cancel: &AtomicBool,
+    store: &Store,
+    id: &SourceId,
+    root: &Path,
+    changes: Option<&[PathBuf]>,
+    link_paths: &HashSet<PathBuf>,
+    cancel: &AtomicBool,
 ) -> Result<super::FolderScan, ScanError> {
     let mut scan = scan::scan_selection(id, root, changes, cancel)?;
+    if scan.coverage.as_ref().is_some_and(|paths| {
+        scan.files.iter().any(|file| file.has_multiple_links)
+            || link_paths.iter().any(|alias| paths.iter().any(|path| alias.starts_with(path)))
+    }) {
+        scan = scan::scan_selection(id, root, None, cancel)?;
+    }
     scan::cache_posters_cancellable(&mut scan, &store.directory().join("video-posters"), cancel)?;
     fs::read_dir(root).map_err(ScanError::RootUnavailable)?;
     Ok(scan)
@@ -150,6 +162,7 @@ struct Folder {
     online: Option<bool>,
     watch: Option<DirectoryWatch>,
     snapshot: Option<Snapshot>,
+    link_paths: HashSet<PathBuf>,
     pending: HashSet<PathBuf>,
     due: Option<Instant>,
     next: Instant,
@@ -159,8 +172,17 @@ struct Folder {
 
 impl Folder {
     fn new(root: PathBuf) -> Self {
-        Self { root, online: None, watch: None, snapshot: None, pending: HashSet::new(),
-            due: None, next: Instant::now(), retry_at: None, failed: false }
+        Self { root, online: None, watch: None, snapshot: None, link_paths: HashSet::new(),
+            pending: HashSet::new(), due: None, next: Instant::now(), retry_at: None, failed: false }
+    }
+
+    fn remember_link_paths(&mut self, scan: &super::FolderScan) {
+        if scan.coverage.is_none() {
+            self.link_paths = scan.files.iter()
+                .filter(|file| file.has_multiple_links)
+                .map(|file| PathBuf::from(&file.locator))
+                .collect();
+        }
     }
 
     fn arm(&mut self, root: &Path) {
@@ -177,6 +199,7 @@ impl Folder {
     fn unreachable(&mut self, store: &Store, id: &SourceId) -> Result<bool, String> {
         self.watch = None;
         self.snapshot = None;
+        self.link_paths.clear();
         self.pending.clear();
         self.due = None;
         self.next = Instant::now();
@@ -241,16 +264,20 @@ impl Folder {
             self.next = now + if self.watch.is_some() { RECONCILE } else { FALLBACK_SCAN };
             return Ok(false);
         }
-        let scanned = match prepare(store, id, &root, (!full).then_some(&paths[..]), cancel) {
+        let scanned = match prepare(
+            store, id, &root, (!full).then_some(&paths[..]), &self.link_paths, cancel,
+        ) {
             Ok(scan) => scan,
             Err(ScanError::RootUnavailable(_)) => return self.unreachable(store, id),
             Err(error) => return Err(error.to_string()),
         };
         store.apply_video_scan_cancellable(id, None, &scanned, cancel).map_err(|e| e.to_string())?;
-        if full || paths.iter().any(|path| scan::is_poster(path)) { prune(store); }
+        let fully_reconciled = scanned.coverage.is_none();
+        if fully_reconciled || paths.iter().any(|path| scan::is_poster(path)) { prune(store); }
+        self.remember_link_paths(&scanned);
         self.online = Some(true);
         self.snapshot = snapshot;
-        if full || self.watch.is_none() {
+        if fully_reconciled || self.watch.is_none() {
             self.next = Instant::now() + if self.watch.is_some() { RECONCILE } else { FALLBACK_SCAN };
         }
         Ok(true)

@@ -91,6 +91,7 @@ pub struct ParsedName {
 #[derive(Clone, Debug)]
 pub struct ScannedVideo {
     pub id: VideoId,
+    pub(crate) has_multiple_links: bool,
     pub title_id: TitleId,
     pub season_id: Option<SeasonId>,
     pub episode_id: Option<EpisodeId>,
@@ -283,8 +284,11 @@ fn scanned_video(source: &SourceId, root: &Path, path: &Path) -> Option<ScannedV
         ),
         _ => (None, None),
     };
+    let (id, has_multiple_links) =
+        super::file_identity::catalog_identity(source, &canonical, &metadata, &locator);
     Some(ScannedVideo {
-        id: super::file_identity::catalog_id(source, &canonical, &metadata, &locator),
+        id,
+        has_multiple_links,
         title_id,
         season_id,
         episode_id,
