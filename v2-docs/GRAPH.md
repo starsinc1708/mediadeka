@@ -365,6 +365,7 @@ flowchart TD
     localSearch --> provider
     localSearch --> database
     localSearch --> cache
+    localSearch --> musicScopeScope
     futureSurfaces --> localSearch
     audioDspResearch --> sound
     audioDspResearch --> soundInput
