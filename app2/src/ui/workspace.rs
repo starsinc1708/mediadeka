@@ -437,6 +437,12 @@ impl MainView {
         self.workspace.routes.current().page()
     }
 
+    fn remembered_scroll_offset(&self) -> Pixels {
+        self.workspace
+            .pending_scroll
+            .unwrap_or_else(|| scroll_offset(&self.scroll))
+    }
+
     /// Record the state of the page being left in its history entry.
     pub(in crate::ui) fn remember_page_state(&mut self, cx: &mut Context<Self>) {
         let state = match self.workspace.routes.current().page() {
@@ -447,23 +453,17 @@ impl MainView {
             Page::History => PageState::History(self.history_position()),
             Page::Playlist => PageState::Playlist(self.playlist.location(cx)),
             Page::Object => {
-                let offset = self
-                    .workspace
-                    .pending_scroll
-                    .unwrap_or_else(|| scroll_offset(&self.scroll));
+                let offset = self.remembered_scroll_offset();
                 self.artist_location(offset)
                     .map(PageState::Artist)
                     .or_else(|| self.release_location(offset).map(PageState::Release))
                     .unwrap_or(PageState::Scroll(offset))
             }
-            Page::Search => PageState::Search(
-                self.catalog_search_location(
-                    self.workspace
-                        .pending_scroll
-                        .unwrap_or_else(|| scroll_offset(&self.scroll)),
-                ),
-            ),
-            Page::Home | Page::Station => PageState::Scroll(scroll_offset(&self.scroll)),
+            Page::Search => {
+                PageState::Search(self.catalog_search_location(self.remembered_scroll_offset()))
+            }
+            Page::Home => PageState::Scroll(self.remembered_scroll_offset()),
+            Page::Station => PageState::Scroll(scroll_offset(&self.scroll)),
             Page::Video | Page::Settings => return,
         };
         use crate::music::library::Scope;
@@ -822,5 +822,45 @@ impl MainView {
         cx: &mut Context<Self>,
     ) {
         self.navigate(Route::Playlist(target), window, cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{appearance::Appearance, music::library::Scope};
+
+    #[test]
+    fn revisiting_home_keeps_its_pending_position_until_the_space_changes() {
+        let mut cx = gpui::TestAppContext::single();
+        let window = cx.add_window(|window, cx| {
+            crate::ui::theme::install(cx);
+            MainView::new(window, cx, false, Some(true), Appearance::default())
+        });
+        window
+            .update(&mut cx, |view, _, cx| {
+                let position = px(72.);
+                view.workspace.routes.restore(Route::Home);
+                view.workspace.routes.remember(PageState::Scroll(position));
+                view.workspace.routes.push(Route::Settings);
+                view.workspace.routes.step(false);
+                view.restore_scroll_state();
+                assert_eq!(scroll_offset(&view.scroll), Pixels::ZERO);
+                view.remember_page_state(cx);
+                view.workspace.routes.step(true);
+                view.workspace.routes.step(false);
+                view.restore_scroll_state();
+                assert_eq!(view.workspace.pending_scroll, Some(position));
+
+                view.set_sidebar_home_source(Some(&Scope::Local), None, cx);
+                view.remember_page_state(cx);
+                assert_eq!(view.sidebar_home_source(), (Some(Scope::Local), None));
+                assert_eq!(view.workspace.pending_scroll, None);
+                assert!(matches!(
+                    view.workspace.routes.state(),
+                    PageState::Scroll(offset) if *offset == Pixels::ZERO
+                ));
+            })
+            .unwrap();
     }
 }

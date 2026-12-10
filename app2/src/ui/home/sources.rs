@@ -312,6 +312,7 @@ impl MainView {
         self.home.resume = None;
         self.home.mix.clear();
         self.stop_workspace_scrolling();
+        self.cancel_workspace_scroll_restore();
         self.reset_scroll();
         self.publish_deferred_home_sources();
         self.publish_deferred_home_daily_mix(cx);
@@ -352,6 +353,7 @@ impl MainView {
         self.home.resume = None;
         self.home.mix.clear();
         self.stop_workspace_scrolling();
+        self.cancel_workspace_scroll_restore();
         self.reset_scroll();
         self.publish_deferred_home_sources();
         self.publish_deferred_home_daily_mix(cx);
