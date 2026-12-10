@@ -119,3 +119,117 @@ fn existing_file_with_different_indexed_metadata_does_not_inherit_a_snapshot() {
         .collect::<Vec<_>>();
     assert_eq!(actual, unchanged);
 }
+
+#[test]
+fn offline_forgotten_favorites_from_measured_history_and_own_like() {
+    use crate::{music::likes::LikeIdentity, playback::ListeningCheckpoint};
+
+    let profile = tempfile::tempdir().unwrap();
+    let store = Store::open(profile.path()).unwrap();
+    let names = ["forgotten", "not-liked", "no-recent-coverage"];
+    let paths = names.map(|name| {
+        let path = profile.path().join(format!("{name}.wav"));
+        let mut wave = b"RIFF\x24\x7d\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x80\x3e\0\0\x02\0\x10\0data\0\x7d\0\0".to_vec();
+        wave.resize(32_044, 0);
+        fs::write(&path, wave).unwrap();
+        path
+    });
+    let playlist = PlaylistKey::Local(store.create_local_playlist("Only local", &paths).unwrap());
+    let PlaylistKey::Local(id) = playlist else {
+        unreachable!()
+    };
+    let tracks = store.local_playlist(id).unwrap().unwrap().tracks;
+    assert!(tracks.iter().all(|track| track.duration == Some(2)));
+    let day = Category::ForgottenFavorites.today();
+    let now = chrono::DateTime::from_timestamp(day * DAY, 0)
+        .unwrap()
+        .date_naive();
+    let old = now.checked_sub_days(chrono::Days::new(120)).unwrap();
+    let recent = now.checked_sub_days(chrono::Days::new(2)).unwrap();
+    let checkpoint = |index: usize, day, play_id: &str| ListeningCheckpoint {
+        play_id: play_id.to_owned(),
+        day,
+        listened_ms: 1_500,
+        playlist: playlist.clone(),
+        track: tracks[index].clone(),
+        account: None,
+        metadata_account: None,
+    };
+    let key = Key {
+        category: Category::ForgottenFavorites,
+        space: Space::Local,
+        mode: Mode::Familiar,
+    };
+    let cancelled = AtomicBool::new(false);
+    assert!(
+        generate(&store, key, day, 1, false, &cancelled)
+            .unwrap()
+            .is_none()
+    );
+    store
+        .write_listening_stats(&[checkpoint(0, old, "local-a"), checkpoint(1, old, "local-b")])
+        .unwrap();
+    let identity = LikeIdentity::from_track(&playlist, &tracks[0]).unwrap();
+    store
+        .set_local_like(&identity, &tracks[0], true, &cancelled)
+        .unwrap();
+    assert!(
+        generate(&store, key, day, 2, false, &cancelled)
+            .unwrap()
+            .is_none()
+    );
+    store
+        .write_listening_stats(&[checkpoint(2, recent, "local-recent")])
+        .unwrap();
+    assert!(
+        generate(&store, key, day, 3, false, &AtomicBool::new(true))
+            .unwrap()
+            .is_none()
+    );
+
+    let mix = generate(&store, key, day, 4, false, &cancelled)
+        .unwrap()
+        .unwrap();
+    assert_eq!(mix.tracks.len(), 1);
+    let picked = &mix.tracks[0];
+    assert_eq!(picked.entry.track.id, tracks[0].id);
+    assert_eq!(picked.last_played, Some(old.to_string()));
+    assert!(picked.reasons.iter().any(|basis| matches!(
+        basis,
+        Basis::Taste(crate::music::recommendations::taste::Reason::LikedRecording)
+    )));
+    assert!(
+        picked
+            .reasons
+            .iter()
+            .any(|basis| matches!(basis, Basis::LocalLibrary))
+    );
+
+    drop(store);
+    let store = Store::open(profile.path()).unwrap();
+    assert!(
+        load(
+            &store,
+            Key {
+                space: Space::All,
+                ..key
+            },
+            day,
+            &cancelled
+        )
+        .unwrap()
+        .is_none()
+    );
+    let restored = load(&store, key, day, &cancelled).unwrap().unwrap();
+    assert_eq!(restored.generated_at, 4);
+    assert_eq!(restored.tracks[0].entry.track.id, tracks[0].id);
+    store
+        .set_local_like(&identity, &tracks[0], false, &cancelled)
+        .unwrap();
+    assert!(load(&store, key, day, &cancelled).unwrap().is_none());
+    store
+        .set_local_like(&identity, &tracks[0], true, &cancelled)
+        .unwrap();
+    fs::remove_file(&tracks[0].id).unwrap();
+    assert!(load(&store, key, day, &cancelled).unwrap().is_none());
+}
