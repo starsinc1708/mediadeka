@@ -21,13 +21,16 @@ impl MainView {
         let glass = self.glass_controls(cx);
         let snapshot = if consent.remote_reads { integrations.history_snapshot() } else { None };
         let history = snapshot.map(|(rows, _)| rows);
+        let stale = snapshot.is_some_and(|(_, stale)| stale);
+        let read_note = if consent.remote_reads { integrations.history_read_note() } else { None };
         let empty = match (consent.remote_reads, history) {
             (false, _) => Some(crate::tr!("settings.integration.history-read-off")),
-            (true, Some([])) => Some(crate::tr!("settings.integration.history-empty")),
-            (true, None) if !busy => Some(crate::tr!("settings.integration.history-not-loaded")),
+            (true, Some([])) if !stale => Some(crate::tr!("settings.integration.history-empty")),
+            (true, None) if !busy && read_note.is_none() => {
+                Some(crate::tr!("settings.integration.history-not-loaded"))
+            }
             _ => None,
         };
-        let stale = snapshot.is_some_and(|(_, stale)| stale);
         let read = presentation::stack()
             .child(self.integration_switch(
                 ("settings-listenbrainz-read-consent", crate::tr!("settings.integration.listenbrainz-read-consent"), 765),
@@ -50,6 +53,12 @@ impl MainView {
             ).on_click(cx.listener(|view, _, _, cx| {
                 view.integrations.update(cx, |state, cx| state.read_history(true, cx))
             }))))
+            .when_some(read_note, |group, message| group.child(presentation::state(
+                "settings-listenbrainz-read-note",
+                message,
+                StateTone::Caution,
+                cx,
+            )))
             .when(stale, |group| group.child(presentation::state(
                 "settings-listenbrainz-snapshot-stale",
                 crate::tr!("settings.integration.history-snapshot-stale"),
@@ -125,7 +134,7 @@ impl MainView {
                 StateTone::Caution,
                 cx,
             )))
-            .when_some(integrations.history_note(), |group, (message, warning)| {
+            .when_some(integrations.history_operation_note(), |group, (message, warning)| {
                 group.child(presentation::state(
                     "settings-listenbrainz-history-note",
                     message,

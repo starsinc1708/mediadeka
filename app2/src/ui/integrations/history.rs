@@ -17,6 +17,10 @@ enum Notice {
 }
 
 impl Notice {
+    fn is_read_failure(&self) -> bool {
+        matches!(self, Self::Unavailable | Self::ReadFailed | Self::CachedReadFailed)
+    }
+
     fn message(&self) -> (String, bool) {
         let (key, warning) = match self {
             Self::Unavailable => ("settings.integration.history-refresh-unavailable", true),
@@ -112,8 +116,16 @@ impl Integrations {
         self.history.task.is_some()
     }
 
-    pub(in crate::ui) fn history_note(&self) -> Option<(String, bool)> {
-        self.history.note.as_ref().map(Notice::message)
+    pub(in crate::ui) fn history_read_note(&self) -> Option<String> {
+        self.history.note.as_ref()
+            .filter(|notice| notice.is_read_failure())
+            .map(|notice| notice.message().0)
+    }
+
+    pub(in crate::ui) fn history_operation_note(&self) -> Option<(String, bool)> {
+        self.history.note.as_ref()
+            .filter(|notice| !notice.is_read_failure())
+            .map(Notice::message)
     }
 
     fn history_revision(&self) -> Option<String> {
