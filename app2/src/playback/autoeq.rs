@@ -24,27 +24,39 @@ pub(crate) fn parse(text: &str) -> Result<EqPreset, AutoEqError> {
             preamp_db = number(rest)?;
             continue;
         }
-        if !key.to_ascii_lowercase().starts_with("filter") {
+        let mut key = key.split_whitespace();
+        if !key
+            .next()
+            .is_some_and(|word| word.eq_ignore_ascii_case("filter"))
+            || key
+                .next()
+                .is_some_and(|index| !index.bytes().all(|b| b.is_ascii_digit()))
+            || key.next().is_some()
+        {
             continue;
         }
-        let tokens: Vec<&str> = rest.split_whitespace().collect();
-        if tokens.first().is_some_and(|enabled| {
-            enabled.eq_ignore_ascii_case("off") || enabled.eq_ignore_ascii_case("false")
-        }) {
+        let mut words = rest.split_whitespace();
+        let first = words.next().ok_or(AutoEqError::InvalidValue)?;
+        if first.eq_ignore_ascii_case("off") || first.eq_ignore_ascii_case("false") {
             continue;
         }
-        let kind = tokens
-            .iter()
-            .find(|token| matches!(token.to_ascii_uppercase().as_str(), "PK" | "LS" | "HS"));
-        let Some(kind) = kind else {
-            continue;
+        let kind = if first.eq_ignore_ascii_case("on") || first.eq_ignore_ascii_case("true") {
+            words.next().ok_or(AutoEqError::InvalidValue)?
+        } else {
+            first
         };
+        if kind.eq_ignore_ascii_case("none") {
+            continue;
+        }
         if !kind.eq_ignore_ascii_case("PK") {
             return Err(AutoEqError::UnsupportedFilter);
         }
         if bands.len() == MAX_BANDS {
             return Err(AutoEqError::TooManyFilters);
         }
+        let tokens: Vec<_> = words
+            .take_while(|word| !word.starts_with(['#', ';']) && !word.starts_with("//"))
+            .collect();
         let gain_db = value_after(&tokens, "gain").ok_or(AutoEqError::InvalidValue)?;
         let q = value_after(&tokens, "q").ok_or(AutoEqError::InvalidValue)?;
         let frequency_hz = value_after(&tokens, "fc").ok_or(AutoEqError::InvalidValue)?;
@@ -123,4 +135,20 @@ fn skips_disabled_filters_and_rejects_shelves_and_overflow() {
         ));
     }
     assert_eq!(parse(&many), Err(AutoEqError::TooManyFilters));
+}
+
+#[cfg(test)]
+#[test]
+fn rejects_partial_import_without_losing_rew_noop_slots() {
+    let source = "Filter Settings: REW\nFilter 1: ON PK Fc 250 Hz Gain -2 dB Q 1";
+    for active in ["ON HP Fc 20 Hz", "ON LP Fc 80 Hz Gain 2 dB Q 1 # PK"] {
+        assert_eq!(
+            parse(&format!("{source}\nFilter 2: {active}")),
+            Err(AutoEqError::UnsupportedFilter)
+        );
+    }
+    let complete = format!("{source}\nFilter 2: ON None\nFilter 3: OFF HP Fc 20 Hz");
+    let expected = parse(source).unwrap();
+    assert_eq!(expected.bands.len(), 1);
+    assert_eq!(parse(&complete), Ok(expected));
 }
