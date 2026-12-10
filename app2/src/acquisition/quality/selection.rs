@@ -41,6 +41,7 @@ fn linear_pcm(codec: &str) -> bool {
 pub(crate) enum FormatEvidence {
     #[default]
     Unknown,
+    #[cfg(test)]
     ApprovedCatalog(Encoding),
     Decoded(Encoding),
 }
@@ -49,7 +50,9 @@ impl FormatEvidence {
     pub(crate) fn encoding(self) -> Encoding {
         match self {
             Self::Unknown => Encoding::Unknown,
-            Self::ApprovedCatalog(encoding) | Self::Decoded(encoding) => encoding,
+            #[cfg(test)]
+            Self::ApprovedCatalog(encoding) => encoding,
+            Self::Decoded(encoding) => encoding,
         }
     }
 }
@@ -58,6 +61,7 @@ impl FormatEvidence {
 pub(crate) enum OriginClaim {
     #[default]
     Unverified,
+    #[cfg(test)]
     HolderAttested,
 }
 
@@ -88,9 +92,12 @@ impl AudioEvidence {
             self.origin,
             self.suspected_lossy_source,
         ) {
+            #[cfg(test)]
             (true, FormatEvidence::Decoded(_), OriginClaim::HolderAttested, _) => 6,
+            #[cfg(test)]
             (true, FormatEvidence::ApprovedCatalog(_), OriginClaim::HolderAttested, _) => 5,
             (true, FormatEvidence::Decoded(_), _, _) => 4,
+            #[cfg(test)]
             (true, FormatEvidence::ApprovedCatalog(_), _, _) => 3,
             (_, _, _, true) => 0,
             (_, format, _, _) if format.encoding() == Encoding::Unknown => 2,
