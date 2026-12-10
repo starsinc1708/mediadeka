@@ -289,9 +289,10 @@ journal_mode = WAL;
 `media.device-sync` ([ADR-019](../decisions/ADR-019-device-sync.md), proposed).
 Интеграционный шаг владельца реестра: после настоящих версий 69–71
 добавить `&[crate::integrations::personalization::OUTBOX_MIGRATION]` на позицию 72
-в `app2/src/storage.rs::MIGRATIONS`. Не переписывать применённые миграции,
-не вводить пустые версии. Подробности схемы и отключения —
-[ListenBrainz](../integrations/listenbrainz.md#состояние-tim-71).
+в `app2/src/storage.rs::MIGRATIONS` только в миграционной волне с
+отдельным закрытым барьером отправки. Не переписывать применённые миграции
+и не вводить пустые версии. Точный порядок, условия и список проверок —
+[пакет активации ListenBrainz](../integrations/listenbrainz.md#пакет-активации-durable-outbox-tim-71).
 
 Версия миграции — позиция в append-only реестре `MIGRATIONS`.
 
