@@ -60,6 +60,14 @@ pub(super) struct EqEditor {
     import: Option<Task<()>>,
 }
 
+#[derive(PartialEq)]
+struct EqDraft {
+    selected: Option<String>,
+    name: String,
+    preamp: String,
+    bands: Vec<[String; 3]>,
+}
+
 struct EqPreview {
     bands: Vec<EqBand>,
     points: Rc<[f64]>,
@@ -275,12 +283,24 @@ impl EqEditor {
         (Rc::clone(preview), self.preview_valid.get())
     }
 
-    fn read_profile(&self, cx: &App) -> Option<EqPreset> {
-        let fields: Vec<[String; 3]> = self.bands[..self.active]
+    fn band_text(&self, cx: &App) -> Vec<[String; 3]> {
+        self.bands[..self.active]
             .iter()
             .map(|fields| std::array::from_fn(|index| fields[index].read(cx).text()))
-            .collect();
-        profile_from_fields(&self.preamp.read(cx).text(), &fields)
+            .collect()
+    }
+
+    fn draft(&self, cx: &App) -> EqDraft {
+        EqDraft {
+            selected: self.selected.clone(),
+            name: self.name.read(cx).text(),
+            preamp: self.preamp.read(cx).text(),
+            bands: self.band_text(cx),
+        }
+    }
+
+    fn read_profile(&self, cx: &App) -> Option<EqPreset> {
+        profile_from_fields(&self.preamp.read(cx).text(), &self.band_text(cx))
     }
 }
 
@@ -753,6 +773,7 @@ impl MainView {
         if !self.can_edit_equalizer() || self.sound_settings.editor.import.is_some() {
             return;
         }
+        let draft = self.sound_settings.editor.draft(cx);
         let paths = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -776,7 +797,8 @@ impl MainView {
             let text = crate::runtime::disk().spawn(move || read_eq_import(path)).await;
             let _ = view.update(cx, |view, cx| {
                 view.sound_settings.editor.import = None;
-                if !view.can_edit_equalizer() {
+                if !view.can_edit_equalizer() || view.sound_settings.editor.draft(cx) != draft {
+                    cx.notify();
                     return;
                 }
                 let imported =
