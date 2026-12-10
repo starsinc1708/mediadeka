@@ -224,12 +224,18 @@ jobs:
           if ($app.ExitCode -ne 0 -or !(Test-Path (Join-Path $smoke.FullName 'snapshot.json') -PathType Leaf)) {
             throw 'Packaged application could not open and export an isolated profile'
           }
+      - name: Run paired Windows acceptance
+        shell: pwsh
+        run: |
+          $installed = Join-Path $env:RUNNER_TEMP 'mediadeka-extracted-package'
+          $build = Get-Content -Raw -LiteralPath (Join-Path $installed 'build-info.json') | ConvertFrom-Json
+          $worker = Join-Path $installed 'mediadeka-torrent-worker.exe'
           $env:MEDIADEKA_BUNDLED_TORRENT_WORKER_SHA256 = $build.torrent_worker_sha256
           Push-Location app2
           try {
             cargo clippy --locked --release --target x86_64-pc-windows-msvc --features capture,windows-torrent-worker,embedded-dxbc --all-targets -- -D warnings
             if ($LASTEXITCODE -ne 0) { throw 'Windows Clippy failed' }
-            $lines = @(cargo test --locked --release --target x86_64-pc-windows-msvc --lib --features capture,windows-torrent-worker,embedded-dxbc --no-run --message-format=json)
+            $lines = @(cargo test --locked --release --config 'profile.release.package.mediadeka.opt-level=0' --target x86_64-pc-windows-msvc --lib --features capture,windows-torrent-worker,embedded-dxbc --no-run --message-format=json)
             if ($LASTEXITCODE -ne 0) { throw 'Paired acceptance build failed' }
           } finally {
             Pop-Location
@@ -247,7 +253,7 @@ jobs:
           Write-Host "Acceptance EXE SHA-256: $((Get-FileHash -LiteralPath $acceptance).Hash)"
           foreach ($suite in @('acquisition::windows_worker_files::tests',
                                'music::independent::', 'music::links::metadata::apple::tests',
-                               'ui::music::public_catalog::tests', 'ui::acquisition::quality_view::tests',
+                               'ui::music::public_catalog::tests', 'ui::acquisition::view::quality_view::tests',
                                'playback::worker::driver::resolve::local_original::tests')) {
             $result = & $acceptance $suite --test-threads=1
             $result | Write-Output
@@ -301,7 +307,7 @@ jobs:
           $build = Get-Content -Raw -LiteralPath (Join-Path $installed 'build-info.json') | ConvertFrom-Json
           $env:MEDIADEKA_BUNDLED_TORRENT_WORKER_SHA256 = $build.torrent_worker_sha256
           $output = Join-Path $env:RUNNER_TEMP 'mediadeka-windows-catalog-ux'
-          cargo run --locked --release --target x86_64-pc-windows-msvc --example capture-window --features capture,windows-torrent-worker,embedded-dxbc -- --catalog-ux $output
+          cargo run --locked --release --config 'profile.release.package.mediadeka.opt-level=0' --target x86_64-pc-windows-msvc --example capture-window --features capture,windows-torrent-worker,embedded-dxbc -- --catalog-ux $output
           if ($LASTEXITCODE -ne 0) { throw 'Native guest and search capture failed' }
       - uses: actions/upload-artifact@v7
         if: github.event_name == 'workflow_dispatch' && inputs.paired
