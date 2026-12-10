@@ -700,3 +700,7 @@ mod journal_replay;
 #[cfg(test)]
 #[path = "../tests/torrent_acquisition_chain/registered_catalog.rs"]
 mod registered_catalog;
+
+#[cfg(test)]
+#[path = "../tests/torrent_acquisition_chain/search_multicatalog.rs"]
+mod search_multicatalog;
