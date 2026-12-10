@@ -98,7 +98,7 @@ pub(crate) use playlists::{
 pub(crate) use recommendations::{HIDDEN_RECOMMENDATIONS_PAGE_SIZE, HiddenRecommendation};
 pub(crate) use smart_playlists::{
     SmartHistory, SmartHistoryPeriod, SmartLike, SmartPlaylist, SmartPlaylistFacts,
-    SmartPlaylistRules, SmartSource,
+    SmartPlaylistRules, SmartSource, valid_smart_release_year,
 };
 
 pub(crate) use sound_cache::staging::{AudioStaging, MAX_STAGED_AUDIO_BYTES};

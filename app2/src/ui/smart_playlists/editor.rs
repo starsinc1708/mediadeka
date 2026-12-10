@@ -7,6 +7,7 @@ use crate::{
     providers::ProviderId,
     storage::{
         SmartHistory, SmartHistoryPeriod, SmartLike, SmartPlaylist, SmartPlaylistRules, SmartSource,
+        valid_smart_release_year,
     },
     ui::{
         Escape, MainView,
@@ -29,6 +30,7 @@ pub(super) struct Editor {
     pub(super) edit: Option<Edit>,
     name: Entity<TextInput>,
     artist: Entity<TextInput>,
+    year: Entity<TextInput>,
     rules: SmartPlaylistRules,
     source: Select,
     history: Select,
@@ -58,6 +60,13 @@ impl Editor {
                     .accessible_name(tr!("smart-playlist.artist-name"))
                     .placeholder(tr!("smart-playlist.artist-placeholder"))
                     .tab_order(35)
+            }),
+            year: cx.new(|cx| {
+                TextInput::new(cx)
+                    .id("smart-playlist-year")
+                    .accessible_name(tr!("smart-playlist.year"))
+                    .placeholder(tr!("smart-playlist.year-placeholder"))
+                    .tab_order(39)
             }),
             rules: SmartPlaylistRules::default(),
             source: Select::new(34, cx).with_trigger_width(220.),
@@ -95,6 +104,10 @@ impl Editor {
                 placeholder,
                 cx,
             );
+        });
+        self.year.update(cx, |field, cx| {
+            let placeholder = tr!("smart-playlist.year-placeholder");
+            field.set_labels(placeholder, tr!("smart-playlist.year"), placeholder, cx);
         });
     }
 
@@ -272,6 +285,12 @@ impl MainView {
             editor.artist.update(cx, |field, cx| {
                 field.set_text(editor.rules.artist.as_deref().unwrap_or_default(), cx);
             });
+            let year = editor
+                .rules
+                .release_year
+                .map(|year| year.to_string())
+                .unwrap_or_default();
+            editor.year.update(cx, |field, cx| field.set_text(&year, cx));
         }
         if edit == Edit::Freeze {
             self.prepare_smart_freeze(cx);
@@ -307,6 +326,28 @@ impl MainView {
         let mut rules = editor.rules.clone();
         let artist = editor.artist.read(cx).text();
         rules.artist = (!artist.trim().is_empty()).then_some(artist);
+        if matches!(edit, Edit::Create | Edit::Update(_)) {
+            let year = editor.year.read(cx).text();
+            let year = year.trim();
+            rules.release_year = if year.is_empty() {
+                None
+            } else if let Some(year) = year
+                .parse()
+                .ok()
+                .filter(|&year| valid_smart_release_year(year))
+            {
+                Some(year)
+            } else {
+                self.smart_playlists.issue = Some(tr!("smart-playlist.year-invalid").into());
+                cx.notify();
+                return;
+            };
+            if rules.release_year.is_some() && rules.source == SmartSource::Local {
+                self.smart_playlists.issue = Some(tr!("smart-playlist.year-local-unsupported").into());
+                cx.notify();
+                return;
+            }
+        }
         self.mutate_smart_playlist(edit, name, rules, window, cx);
     }
 
@@ -315,6 +356,10 @@ impl MainView {
         let controls = self.glass_controls(cx);
         let editor = &self.smart_playlists.editor;
         let disabled = self.smart_playlist_saving();
+        let year = playlist
+            .rules
+            .release_year
+            .map(|year| trf!("smart-playlist.year-summary", year));
         let summary = choice_label(playlist.rules.source, SmartSource::Any, &SOURCE)
             .into_iter()
             .chain(playlist.rules.artist.as_deref())
@@ -325,6 +370,7 @@ impl MainView {
             ))
             .chain(choice_label(playlist.rules.liked, SmartLike::Any, &LIKED))
             .chain(choice_label(playlist.rules.offline_only, false, &AVAILABILITY))
+            .chain(year.as_deref())
             .collect::<Vec<_>>()
             .join(" · ");
         div()
@@ -486,8 +532,17 @@ impl MainView {
                             ))
                             .child(self.smart_rule_selector(Rule::History, busy, window, cx))
                             .child(self.smart_rule_selector(Rule::Like, busy, window, cx))
-                            .child(self.smart_rule_selector(Rule::Availability, busy, window, cx)),
+                            .child(self.smart_rule_selector(Rule::Availability, busy, window, cx))
+                            .child(field(
+                                "smart-playlist-year-field",
+                                tr!("smart-playlist.year"),
+                                editor.year.clone(),
+                            )),
                     )
+                    .child(super::status(
+                        "smart-playlist-year-help",
+                        tr!("smart-playlist.year-help"),
+                    ))
                 })
                 .child(
                     div()
@@ -507,7 +562,7 @@ impl MainView {
                                         },
                                     )
                                     .size(Size::Sm)
-                                    .tab_order(39)
+                                    .tab_order(40)
                                     .disabled(busy || freezing && !can_freeze),
                                     self.glass_controls(cx),
                                 )
@@ -520,7 +575,7 @@ impl MainView {
                                 .text_button(
                                     Button::new("smart-playlist-cancel", tr!("playlist.cancel"))
                                         .size(Size::Sm)
-                                        .tab_order(40)
+                                        .tab_order(41)
                                         .track_focus(&editor.cancel_focus)
                                         .disabled(busy),
                                     self.glass_controls(cx),

@@ -9,7 +9,7 @@ use std::{
 };
 
 use crate::{
-    music::{likes::LikeIdentity, normalized},
+    music::{ObjectKind, likes::LikeIdentity, normalized},
     playback::{can_resolve, is_opensubsonic_track},
     playlist::{Media, PlaylistKey},
     providers::ProviderId,
@@ -246,6 +246,30 @@ fn known_identity(entry: &Entry, facts: &SmartPlaylistFacts) -> Option<LikeIdent
     })
 }
 
+fn release_year(entry: &Entry, facts: &SmartPlaylistFacts) -> Option<u32> {
+    let Scope::Provider { provider, profile } = &entry.key.0 else {
+        return None;
+    };
+    let EntryAction::Track(_, track) = &entry.action else {
+        return None;
+    };
+    let identity = known_identity(entry, facts)?;
+    if identity.provider != Some(*provider) || identity.profile.as_ref() != Some(profile) {
+        return None;
+    }
+    let years = facts.release_years.get(provider)?;
+    identity
+        .reference()
+        .and_then(|reference| years.get(&reference).copied())
+        .or_else(|| {
+            let album = track.album_ref.as_ref()?;
+            if album.provider != *provider || album.kind != ObjectKind::Album {
+                return None;
+            }
+            years.get(album).copied()
+        })
+}
+
 fn representative(entry: &Entry, source: SmartSource, artist: Option<&str>) -> bool {
     let source_matches = match source {
         SmartSource::Any => true,
@@ -400,7 +424,10 @@ fn apply_rules(
         });
         for member in &mut row.members {
             member.selectable = representative(member.entry(), rules.source, artist.as_deref())
-                && (!rules.offline_only || member.downloaded());
+                && (!rules.offline_only || member.downloaded())
+                && rules
+                    .release_year
+                    .is_none_or(|year| release_year(member.entry(), facts) == Some(year));
         }
         if rules.offline_only {
             row.downloaded = row.members.iter().any(|member| member.selectable);

@@ -328,6 +328,9 @@ impl MainView {
     fn smart_library_header(&self, width: f32, window: &Window, cx: &Context<Self>) -> Div {
         let library = &self.music.collections;
         let count = library.row_len();
+        let has_year_rule = self
+            .smart_playlist()
+            .is_some_and(|playlist| playlist.rules.release_year.is_some());
         let loading = self.music_request_pending() || library.projection_loading();
         let presentation = self.collection_presentation(count, loading);
         let selection = (library.selection_len() > 0).then(|| {
@@ -361,7 +364,7 @@ impl MainView {
                     header.child(empty_state(
                         "smart-playlist-empty",
                         crate::tr!("library.smart-empty"),
-                        None,
+                        has_year_rule.then(|| crate::tr!("smart-playlist.year-help")),
                         IconName::Music,
                         cx,
                     ))
