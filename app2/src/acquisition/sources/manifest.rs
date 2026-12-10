@@ -85,6 +85,19 @@ impl DeclaredAudioFormat {
 
 impl CatalogManifest {
     pub(super) fn decode(bytes: &[u8]) -> Result<Self, String> {
+        Self::decode_with_peer_policy(bytes, |peer| {
+            if peer.ip().is_loopback() && peer.port() != 0 {
+                Ok(())
+            } else {
+                Err("Only a pinned numeric loopback peer with a nonzero port is allowed")
+            }
+        })
+    }
+
+    pub(super) fn decode_with_peer_policy(
+        bytes: &[u8],
+        check_peer: impl Fn(SocketAddr) -> Result<(), &'static str>,
+    ) -> Result<Self, String> {
         let mut data: Self = serde_json::from_slice(bytes)
             .map_err(|e| format!("Invalid source catalog at {}:{}", e.line(), e.column()))?;
         if data.schema != 1 || !valid_id(&data.catalog_id) || data.entries.len() > 512 {
@@ -94,6 +107,7 @@ impl CatalogManifest {
         let mut hashes = HashSet::new();
         for entry in &mut data.entries {
             entry.validate()?;
+            check_peer(entry.peer)?;
             if !ids.insert(&entry.source_id) || !hashes.insert(&entry.info_hash) {
                 return Err("Duplicate source ID or torrent identity in catalog".into());
             }
@@ -132,11 +146,6 @@ impl SourceCandidate {
             .is_some_and(|m| m != &format!("magnet:?xt=urn:btih:{}", self.info_hash))
         {
             return Err("Expected exactly the pinned v1 magnet with no extra parameters".into());
-        }
-        if !self.peer.ip().is_loopback() || self.peer.port() == 0 {
-            return Err(
-                "Only a pinned numeric loopback peer with a nonzero port is allowed".into(),
-            );
         }
         self.rights.validate()?;
         if self.files.is_empty() || self.files.len() > 256 {

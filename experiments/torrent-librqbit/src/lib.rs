@@ -56,12 +56,40 @@ pub fn review(
     if source.peer != expected_peer {
         return Err("The exact peer address and port do not match the approval".into());
     }
-    if metainfo.len() > MAX_META || !matches_digest(metainfo, &source.metainfo_sha256) {
+    let evidence = source
+        .files
+        .iter()
+        .map(|file| PlannedFile {
+            index: file.index,
+            bytes: file.bytes,
+        })
+        .collect::<Vec<_>>();
+    let plan = review_pinned_layout(
+        metainfo,
+        &source.metainfo_sha256,
+        &source.info_hash,
+        &evidence,
+        files,
+        expected_peer,
+    )?;
+    check_rights(source)?;
+    Ok(plan)
+}
+
+pub fn review_pinned_layout(
+    metainfo: &[u8],
+    envelope_sha256: &str,
+    approved_hash: &str,
+    evidence: &[PlannedFile],
+    files: &[usize],
+    expected_peer: SocketAddr,
+) -> Result<OfflinePlan, String> {
+    if metainfo.len() > MAX_META || !matches_digest(metainfo, envelope_sha256) {
         return Err("The metainfo bytes do not match the approved source".into());
     }
-    let layout = read_private_metainfo(metainfo, &source.info_hash)?;
-    if files.is_empty() || files.len() > 256 {
-        return Err("The selection is empty or too large".into());
+    let layout = read_private_metainfo(metainfo, approved_hash)?;
+    if files.is_empty() || files.len() > 256 || evidence.len() > 256 {
+        return Err("The selection or evidence is empty or too large".into());
     }
     let mut existing = BTreeSet::new();
     let mut planned = Vec::with_capacity(files.len());
@@ -75,16 +103,14 @@ pub fn review(
             .ok_or("File selection is out of bounds")?;
         if bytes == 0
             || bytes > MAX_FILE_BYTES
-            || !source
-                .files
+            || !evidence
                 .iter()
-                .any(|evidence| evidence.index == index && evidence.bytes == bytes)
+                .any(|file| file.index == index && file.bytes == bytes)
         {
             return Err("File selection is not covered by the approved evidence".into());
         }
         planned.push(PlannedFile { index, bytes });
     }
-    check_rights(source)?;
     Ok(OfflinePlan {
         peer: expected_peer,
         files: planned,

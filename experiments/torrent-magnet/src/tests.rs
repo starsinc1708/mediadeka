@@ -9,6 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use super::{ReviewedMagnet, resolve};
 use librqbit_bencode::{BencodeValue, ByteBuf};
 use librqbit_core::Id20;
 use librqbit_peer_protocol::{
@@ -18,7 +19,6 @@ use librqbit_peer_protocol::{
         ut_metadata::{UtMetadata, UtMetadataData},
     },
 };
-use mediadeka_magnet_metadata_pilot::{ReviewedMagnet, resolve};
 use serde_json::{Value, json};
 use sha1::Sha1;
 use sha2::{Digest, Sha256};
@@ -230,6 +230,127 @@ fn one_owned_peer_resolves_bounded_metadata_without_downloading_audio() {
     );
     seed.join().unwrap();
     empty(&alternative);
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+#[ignore = "requires the isolated RFC 5737 lab prepared by run-isolated-peer.py"]
+fn one_owned_non_loopback_peer_resolves_bounded_metadata_without_download_or_fallback() {
+    use std::{fs, net::Ipv4Addr};
+
+    use super::{
+        authorization::{PeerScope, authorize},
+        resolve_one_peer,
+    };
+
+    assert_eq!(
+        std::env::var("MEDIADEKA_OWNED_METADATA_NAMESPACE").as_deref(),
+        Ok("rfc5737-v1")
+    );
+    let routes = fs::read_to_string("/proc/net/route").unwrap();
+    assert!(routes.lines().skip(1).all(|row| {
+        row.split_whitespace()
+            .next()
+            .is_none_or(|iface| iface == "lo")
+    }));
+    let peer = TcpListener::bind((Ipv4Addr::new(192, 0, 2, 21), 0)).unwrap();
+    let endpoint = peer.local_addr().unwrap();
+    let alternate_port = TcpListener::bind((Ipv4Addr::new(192, 0, 2, 21), 0)).unwrap();
+    let alternate_ip = TcpListener::bind((Ipv4Addr::new(192, 0, 2, 22), endpoint.port())).unwrap();
+    let source = Owned::new(endpoint);
+    let (catalog, pin) = source.receipt();
+
+    let mut request = source.request(&catalog, &pin);
+    request.consent = false;
+    assert!(authorize(&request, PeerScope::IsolatedFixture, &|| true).is_err());
+    request.consent = true;
+    request.peer = alternate_port.local_addr().unwrap();
+    assert!(authorize(&request, PeerScope::IsolatedFixture, &|| true).is_err());
+    request.peer = alternate_ip.local_addr().unwrap();
+    assert!(authorize(&request, PeerScope::IsolatedFixture, &|| true).is_err());
+    request.peer = endpoint;
+    assert!(authorize(&request, PeerScope::External, &|| true).is_err());
+    assert!(resolve(&request, || true).is_err());
+    empty(&peer);
+    empty(&alternate_port);
+    empty(&alternate_ip);
+
+    let authorization = authorize(&request, PeerScope::IsolatedFixture, &|| true).unwrap();
+    let seed = serve(peer, source.hash, source.info.clone(), None);
+    let resolved = resolve_one_peer(authorization, || true).unwrap();
+    assert_eq!(resolved.envelope, source.metainfo);
+    assert_eq!(resolved.plan.peer, endpoint);
+    assert_eq!(
+        (resolved.plan.files[0].index, resolved.plan.files[0].bytes),
+        (0, AUDIO.len() as u64)
+    );
+    seed.join().unwrap();
+    empty(&alternate_port);
+    empty(&alternate_ip);
+}
+
+#[test]
+fn external_authorization_is_exact_and_offline() {
+    use super::authorize_external;
+
+    let endpoint: SocketAddr = "1.1.1.1:49152".parse().unwrap();
+    let mut source = Owned::new(endpoint);
+    let (catalog, pin) = source.receipt();
+    let mut request = source.request(&catalog, &pin);
+    let token = authorize_external(&request, || true).unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(SocketAddr::V4(token.endpoint()), endpoint);
+    assert_eq!(token.info_hash(), source.hash.as_string());
+    assert_eq!(
+        token.envelope_sha256(),
+        format!("{:x}", Sha256::digest(&source.metainfo))
+    );
+    assert_eq!(token.files(), [0]);
+    assert!(token.check_current(|| false).is_err());
+    assert!(resolve(&request, || true).is_err());
+
+    request.peer.set_port(endpoint.port() + 1);
+    assert!(authorize_external(&request, || true).is_err());
+    request.peer = endpoint;
+    request.consent = false;
+    assert!(authorize_external(&request, || true).is_err());
+    request.consent = true;
+    request.trusted_pin = "wrong";
+    assert!(authorize_external(&request, || true).is_err());
+    request.trusted_pin = &pin;
+    let dynamic = format!("{}&tr=https://fixture.invalid/announce", source.magnet);
+    request.magnet = &dynamic;
+    assert!(authorize_external(&request, || true).is_err());
+    request.magnet = &source.magnet;
+    request.files = &[0, 0];
+    assert!(authorize_external(&request, || true).is_err());
+    request.files = &[0];
+    assert!(authorize_external(&request, || false).is_err());
+
+    source.catalog["entries"][0]["rights"]["expires_unix"] = json!(1);
+    let (expired, expired_pin) = source.receipt();
+    assert!(authorize_external(&source.request(&expired, &expired_pin), || true).is_err());
+
+    for addr in [
+        "1.1.1.1:0",
+        "1.1.1.1:443",
+        "127.0.0.1:6881",
+        "10.0.0.1:6881",
+        "100.64.0.1:6881",
+        "169.254.169.254:6881",
+        "192.0.2.21:6881",
+        "192.31.196.1:6881",
+        "198.18.0.1:6881",
+        "198.51.100.1:6881",
+        "224.1.1.1:6881",
+        "[::ffff:1.1.1.1]:6881",
+    ] {
+        let source = Owned::new(addr.parse().unwrap());
+        let (catalog, pin) = source.receipt();
+        assert!(
+            authorize_external(&source.request(&catalog, &pin), || true).is_err(),
+            "{addr}"
+        );
+    }
 }
 
 #[test]
