@@ -29,6 +29,7 @@ sources:
   - app2/src/ui/music/collections/list.rs
   - app2/src/ui/workspace.rs
   - app2/src/ui/workspace/routes.rs
+  - app2/src/ui/workspace/navigation/space_switcher.rs
   - app2/src/ui/workspace/toolbar.rs
   - app2/src/ui/design_system/controls.rs
   - app2/src/ui/design_system/adaptive_layout.rs
@@ -196,6 +197,10 @@ SpaceSwitcher не создаётся. Рейка в icon mode показыва�
 `open-space-switcher`, теперь в рейке, а не в toolbar. History сохраняет
 локальный фильтр записей; глобальное действие фокусирует его. Смена
 пространства и область фильтра журнала не объявляются одной транзакцией.
+На странице «История» рейка отображает выбранную область журнала, включая
+«Все» и «На компьютере». Переход из Истории в медиатеку переносит этот
+фильтр, а не последнюю область Главной. Сам фильтр Истории не меняет
+пространство Главной и очередь.
 
 Горячая клавиша MusicScope работает только там, где смонтирована музыкальная
 рейка. В полноэкранном режиме слушания она не открывает скрытое меню и не
