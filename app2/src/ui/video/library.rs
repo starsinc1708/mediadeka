@@ -4,7 +4,7 @@ mod torrents;
 
 
 use gpui::{
-    AnyElement, Context, Div, FontWeight, Role, ScrollHandle, Window, div, prelude::*, px,
+    AnyElement, App, Context, Div, FontWeight, Role, ScrollHandle, Stateful, Window, div, prelude::*, px,
     relative, rgb,
 };
 use guise::{Icon, IconName};
@@ -1079,17 +1079,16 @@ impl MainView {
         let (provider, profile) = self.video_scope();
         let material = self.glass_controls(cx);
         let detail_row = |key: &str, index, label, target: Option<DetailTarget<'_>>, progress| {
-            let item = detail_video_row(index, label, target, progress, material, cx);
+            let tab_order = 80 + index as isize;
+            let item = detail_video_row(("video-play", index), tab_order, label, target, progress, material, cx);
             if target.is_none() {
-                return item;
+                return item.into_any_element();
             }
-            RevealFocusedItem {
-                id: format!("video-detail-focus-{key}").into(),
+            FocusableDetailPlayback {
+                key: key.to_owned(),
                 item,
+                tab_order,
                 scroll: self.video_library.scroll.clone(),
-                top_clearance: gpui::Pixels::ZERO,
-                #[cfg(all(test, windows, feature = "capture"))]
-                capture: None,
             }
             .into_any_element()
         };
@@ -1454,18 +1453,44 @@ fn detail_target<'a>(locator: Option<&'a str>, provider: &str, profile: &str) ->
     })
 }
 
+#[derive(gpui::IntoElement)]
+struct FocusableDetailPlayback {
+    key: String,
+    item: Stateful<Div>,
+    tab_order: isize,
+    scroll: ScrollHandle,
+}
+
+impl gpui::RenderOnce for FocusableDetailPlayback {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let state = window.use_keyed_state(
+            gpui::ElementId::from(format!("video-detail-button-focus-{}", self.key)),
+            cx,
+            |_, cx| cx.focus_handle(),
+        );
+        let focus = state.read(cx).clone().tab_index(self.tab_order).tab_stop(true);
+        RevealFocusedItem {
+            id: format!("video-detail-focus-{}", self.key).into(),
+            item: self.item.track_focus(&focus).into_any_element(),
+            scroll: self.scroll,
+            top_clearance: gpui::Pixels::ZERO,
+            #[cfg(all(test, windows, feature = "capture"))]
+            capture: None,
+        }
+    }
+}
+
 fn detail_video_row(
-    index: usize, label: String, target: Option<DetailTarget<'_>>, progress: String,
-    material: crate::ui::components::glass_control::Material, cx: &Context<MainView>,
-) -> AnyElement {
+    id: (&'static str, usize), tab_order: isize, label: String, target: Option<DetailTarget<'_>>,
+    progress: String, material: crate::ui::components::glass_control::Material, cx: &Context<MainView>,
+) -> Stateful<Div> {
     use crate::ui::design_system::controls::{ControlState, ControlVariant};
     let status = target.map_or(tr!("video.library.detail-no-source"), |target| target.source);
     let status = if progress.is_empty() { status.to_owned() } else { format!("{status} · {progress}") };
-    let id = ("video-play", index);
     let row = if let Some(target) = target {
         let locator = target.locator.to_owned();
         ControlVariant::SecondaryButton
-            .paint(button(id, label.clone(), 80 + index as isize), material, ControlState::default())
+            .paint(button(id, label.clone(), tab_order), material, ControlState::default())
             .aria_description(status.clone())
             .on_activate(cx.listener(move |view, _, window, cx| view.play_video_locator(&locator, window, cx)))
     } else {
@@ -1496,7 +1521,6 @@ fn detail_video_row(
                     .child(Icon::new(IconName::Play).pixel_size(px(16.))),
             )
         })
-        .into_any_element()
 }
 
 fn playback_row_label(title: &str, episode: &str, progress: &str) -> String {
