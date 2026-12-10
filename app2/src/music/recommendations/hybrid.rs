@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use crate::{music::normalized, playback::QueueEntry};
+use crate::{music::normalized, playback::QueueEntry, playlist::PlaylistTrack};
 use super::{Mode, taste::{self, Candidate, TasteProfile}};
 
 #[derive(Clone, Debug, Default)]
@@ -71,11 +71,7 @@ impl Context<'_> {
         &self, index: usize, group: usize, entry: &QueueEntry, recording: String,
         facts: Option<&Evidence>, observed: &Observed,
     ) -> Rated {
-        let credits = if entry.track.artist_credits.is_empty() {
-            entry.track.artists.clone()
-        } else {
-            entry.track.artist_credits.iter().map(|artist| artist.name.clone()).collect()
-        };
+        let credits = track_credits(&entry.track);
         let candidate = Candidate {
             id: recording.clone(),
             recording,
@@ -148,14 +144,7 @@ impl Context<'_> {
         if pool == Pool::Cold {
             reasons.push(Basis::Taste(taste::Reason::ColdStart));
         }
-        let mut artists: Vec<_> = if candidate.artists.is_empty() {
-            vec![normalized(&candidate.artist)]
-        } else {
-            candidate.artists.iter().map(|name| normalized(name)).collect()
-        };
-        artists.retain(|name| !name.is_empty());
-        artists.sort();
-        artists.dedup();
+        let artists = credit_keys(&candidate.artist, &candidate.artists);
         let plays_today = artists.iter().filter_map(|artist| self.recent_artists.get(artist)).max().copied().unwrap_or(0);
         score -= 0.18 * plays_today.saturating_sub(2).min(8) as f32;
         let tie = candidate.id.bytes().fold(self.seed ^ 0xcbf29ce484222325, |h, byte| {
@@ -163,6 +152,30 @@ impl Context<'_> {
         });
         Rated { index, group, pool, score, reasons, artists, tie, native }
     }
+}
+
+fn track_credits(track: &PlaylistTrack) -> Vec<String> {
+    if track.artist_credits.is_empty() {
+        track.artists.clone()
+    } else {
+        track.artist_credits.iter().map(|artist| artist.name.clone()).collect()
+    }
+}
+
+fn credit_keys(display_artist: &str, credits: &[String]) -> Vec<String> {
+    let mut keys: Vec<_> = if credits.is_empty() {
+        vec![normalized(display_artist)]
+    } else {
+        credits.iter().map(|name| normalized(name)).collect()
+    };
+    keys.retain(|key| !key.is_empty());
+    keys.sort();
+    keys.dedup();
+    keys
+}
+
+pub(super) fn track_artist_keys(track: &PlaylistTrack) -> Vec<String> {
+    credit_keys(&track.artist, &track_credits(track))
 }
 
 pub(super) fn select(
