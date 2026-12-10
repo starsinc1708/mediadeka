@@ -740,8 +740,10 @@ fn recording_match(left: &IdentitySubject, right: &IdentitySubject) -> (Identity
         (Some(_), None) | (None, Some(_)) => {
             if ClaimSet::intersects(&left_claims.isrcs, &right_claims.isrcs) {
                 isrc_evidence(left, right, &left_claims, relation)
-            } else {
+            } else if left_claims.isrcs.is_empty() || right_claims.isrcs.is_empty() {
                 (IdentityMatch::NotChecked, false)
+            } else {
+                (IdentityMatch::Different, true)
             }
         }
         (None, None) => {
