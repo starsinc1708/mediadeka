@@ -119,7 +119,7 @@ impl MainView {
         }) {
             return true;
         }
-        self.local_video.picker.is_some()
+        self.local_video.picker.is_some() || self.player.read(cx).video_holds_audio()
     }
 
     fn video_blocked_by_room(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -1011,6 +1011,32 @@ mod guard_tests {
 
     use super::*;
     use crate::appearance::Appearance;
+
+    #[test]
+    fn opening_waits_for_the_previous_video_audio_lease_to_be_released() {
+        let mut context = TestAppContext::single();
+        let window = context.add_window(|window, cx| {
+            crate::ui::theme::install(cx);
+            MainView::new(window, cx, false, Some(true), Appearance::default())
+        });
+        window
+            .update(&mut context, |view, window, cx| {
+                let (handoff, _) = view.player.update(cx, PlayerBar::suspend_for_video);
+                assert!(view.local_video.window.is_none());
+                assert!(view.local_video.picker.is_none());
+                assert!(view.video_open_blocked(cx));
+                view.open_selected_video(PathBuf::from("fixture.mkv"), window, cx);
+                assert!(view.local_video.picker.is_none());
+
+                view.player
+                    .update(cx, |bar, cx| bar.release_video(handoff.wrapping_add(1), cx));
+                assert!(view.video_open_blocked(cx));
+                view.player
+                    .update(cx, |bar, cx| bar.release_video(handoff, cx));
+                assert!(!view.video_open_blocked(cx));
+            })
+            .unwrap();
+    }
 
     #[test]
     fn a_second_open_is_blocked_and_closing_releases_audio_once() {
