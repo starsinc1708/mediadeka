@@ -476,6 +476,11 @@ pub fn parse_name(stem: &str) -> ParsedName {
 pub fn parse_name_with_folders(stem: &str, folders: &[&str]) -> ParsedName {
     let parsed = parse_stem(stem);
     let folder = folders.iter().find_map(|folder| {
+        if folder.trim().strip_prefix(['S', 's']).is_some_and(|number| {
+            !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
+        }) {
+            return None;
+        }
         let (title, year) = split_year(folder);
         title
             .filter(|title| is_usable_title(title))
