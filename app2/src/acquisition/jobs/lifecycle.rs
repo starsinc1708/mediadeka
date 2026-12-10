@@ -102,6 +102,7 @@ impl JobStore {
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(error)?;
         files::remove_if_present(&self.stage.join("publishing.tmp"))?;
+        files::remove_if_present(&self.stage.join(super::PCM_SCRATCH))?;
         let entries = {
             let mut rows=tx.prepare("SELECT id,state,expected,digest,extension,discard_part,pending_quality FROM jobs WHERE state IN ('downloading','verifying') OR discard_part=1").map_err(error)?;
             rows.query_map([], |r| {
@@ -121,7 +122,9 @@ impl JobStore {
         };
         for (id, state, expected, digest, ext, discard, quality) in entries {
             if discard {
-                files::remove_if_present(&self.part(id))?;
+                if files::remove_if_present(&self.part(id)).is_err() {
+                    continue;
+                }
                 tx.execute("UPDATE jobs SET discard_part=0 WHERE id=?1", [id])
                     .map_err(error)?;
             }

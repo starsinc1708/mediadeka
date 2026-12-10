@@ -197,6 +197,7 @@ fn complete_transfer(native_playback: bool) {
     let stopped = std::sync::atomic::AtomicBool::new(false);
     let audio = crate::playback::validate_acquired_audio(
         Path::new(local),
+        &profile.path().join("offline-check.pcm"),
         Duration::from_millis(2800),
         &stopped,
     )

@@ -61,11 +61,13 @@ fn restart_pause_cancel_isolation_and_atomic_selection() {
             .enqueue_approved([1; 20], [0; 32], &[(0, 8)], &[2; 32], &[])
             .is_err()
     );
+    assert!(reopened.enqueue([1; 20], [2; 32], &[(0, 8)]).is_err());
+    drop(lease);
+    reopened.recover_interrupted().unwrap();
     assert_eq!(
         reopened.enqueue([1; 20], [2; 32], &[(0, 8)]).unwrap(),
         vec![id]
     );
-    drop(lease);
     let fresh = reopened.claim(id).unwrap();
     assert_eq!(fresh.data.metadata().unwrap().len(), 0);
     assert!(other.list().unwrap().is_empty());
@@ -165,4 +167,82 @@ fn refuses_redirected_stage() {
     std::os::unix::fs::symlink(&marker, s.part(id)).unwrap();
     assert!(s.claim(id).is_err());
     assert_eq!(fs::read(&marker).unwrap(), b"mine");
+}
+
+#[test]
+fn abrupt_exit_releases_runner_and_reclaims_only_owned_pcm() {
+    const CHILD: &str = "MEDIADEKA_ACQUISITION_PCM_TEST_CHILD";
+    if let Some(directory) = std::env::var_os(CHILD) {
+        let directory = fs::canonicalize(directory).unwrap();
+        assert_eq!(
+            directory.parent(),
+            Some(std::env::temp_dir().canonicalize().unwrap().as_path())
+        );
+        assert!(
+            directory
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("mediadeka-pcm-")
+        );
+        assert_eq!(
+            fs::read(directory.join("fixture-marker")).unwrap(),
+            b"pcm lease"
+        );
+        let s = JobStore::open(&directory).unwrap();
+        let lease = s.claim(1).unwrap();
+        let pcm = s.validation_pcm(&lease).unwrap();
+        fs::File::create_new(&pcm)
+            .unwrap()
+            .write_all(b"private decoded samples")
+            .unwrap();
+        let observed = JobStore::open(&directory).unwrap();
+        assert_eq!(observed.get(1).unwrap().state, JobState::Downloading);
+        assert!(pcm.is_file());
+        std::process::exit(19);
+    }
+
+    let profile = tempfile::Builder::new()
+        .prefix("mediadeka-pcm-")
+        .tempdir()
+        .unwrap();
+    let marker = profile.path().join("fixture-marker");
+    fs::write(&marker, b"pcm lease").unwrap();
+    let store = JobStore::open(profile.path()).unwrap();
+    assert_eq!(store.enqueue([1; 20], [2; 32], &[(0, 40)]).unwrap(), [1]);
+    let name = std::thread::current().name().unwrap().to_owned();
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", &name])
+        .env(CHILD, profile.path())
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(19));
+    let scratch = store.stage.join(super::PCM_SCRATCH);
+    assert_eq!(fs::read(&scratch).unwrap(), b"private decoded samples");
+    let other = store.stage.join("my.pcm");
+    fs::write(&other, b"unrelated").unwrap();
+    let reopened = JobStore::open(profile.path()).unwrap();
+    assert!(!scratch.exists());
+    assert_eq!(fs::read(other).unwrap(), b"unrelated");
+    assert_eq!(fs::read(marker).unwrap(), b"pcm lease");
+    assert_eq!(reopened.get(1).unwrap().state, JobState::Queued);
+    assert!(reopened.claim(1).is_ok());
+}
+
+#[test]
+fn scratch_reservation_counts_towards_quota_without_allocating_file_sizes() {
+    let dir = tempfile::tempdir().unwrap();
+    let jobs = JobStore::open(dir.path()).unwrap();
+    let max = super::MAX_FILE_BYTES;
+    let budget = super::MAX_RESERVED_BYTES - super::PCM_RESERVATION;
+    let mut batch = (0..budget / (2 * max))
+        .map(|i| (i as u32, max))
+        .collect::<Vec<_>>();
+    let remaining = (budget % (2 * max)) / 2;
+    batch.push((batch.len() as u32, remaining));
+    let ids = jobs.enqueue([1; 20], [2; 32], &batch).unwrap();
+    assert!(jobs.enqueue([2; 20], [3; 32], &[(0, 1)]).is_err());
+    assert_eq!(jobs.list().unwrap().len(), ids.len());
+    jobs.cancel(ids[0]).unwrap();
+    assert!(jobs.enqueue([2; 20], [3; 32], &[(0, max)]).is_ok());
 }

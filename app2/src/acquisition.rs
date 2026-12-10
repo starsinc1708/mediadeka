@@ -454,6 +454,7 @@ fn transfer(
     };
     let checked = quality::verify(
         &lease.staging_path,
+        &store.validation_pcm(lease)?,
         evidence.bytes,
         &evidence.sha256,
         version,
