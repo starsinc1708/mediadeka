@@ -120,8 +120,11 @@ impl Feed {
     ) -> Result<Batch, StoreError> {
         let mut batch = self.merge(store, stations)?;
         let mut filter = antislop::Filter::new(store, batch.feed.access, cancelled);
-        let excluded = filter.entries(&mut batch.candidates, &batch.ranking, queued);
-        if excluded
+        let had_candidates = !batch.candidates.is_empty();
+        filter.entries(&mut batch.candidates, &batch.ranking, queued);
+        if matches!(batch.feed.access, Access::Live)
+            && had_candidates
+            && !cancelled.load(Ordering::Relaxed)
             && batch.entries(queued).is_empty()
             && let Some(mut entries) = stations::retry_rotor(
                 store,
