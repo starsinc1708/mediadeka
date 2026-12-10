@@ -1,8 +1,10 @@
+mod endpoints;
 mod manifest;
 mod registry;
 mod resolve;
 mod search;
 
+pub(crate) use endpoints::{list_network_catalogs, remove_network_catalog, save_network_catalog};
 pub(crate) use registry::{
     SavedCatalog, check_not_revoked, check_registered, install_catalog, list_catalogs,
     load_catalog, read_registered_metainfo, revoke_catalog,

@@ -7,7 +7,7 @@ use std::{
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
 
-use super::{ApprovedSource, SourceCatalog, valid_sha256};
+use super::{ApprovedSource, SourceCatalog, endpoints::check_network_endpoint_in_registry, network::NetworkCatalogEndpoint, valid_sha256};
 use crate::acquisition::torrent::TorrentManifest;
 
 const DIRECTORY: &str = "torrent-source-catalogs";
@@ -80,6 +80,24 @@ pub(crate) fn install_catalog(
     manifest_path: &Path,
     trusted_sha256: &str,
 ) -> Result<SavedCatalog, String> {
+    install_package(profile_dir, manifest_path, trusted_sha256, None)
+}
+
+pub(super) fn install_network_catalog(
+    profile_dir: &Path,
+    manifest_path: &Path,
+    trusted_sha256: &str,
+    endpoint: &NetworkCatalogEndpoint,
+) -> Result<SavedCatalog, String> {
+    install_package(profile_dir, manifest_path, trusted_sha256, Some(endpoint))
+}
+
+fn install_package(
+    profile_dir: &Path,
+    manifest_path: &Path,
+    trusted_sha256: &str,
+    endpoint: Option<&NetworkCatalogEndpoint>,
+) -> Result<SavedCatalog, String> {
     let pin = canonical_pin(trusted_sha256.trim())?;
     check_not_revoked(profile_dir, &pin)?;
     let (review, package) = Package::read(manifest_path, &pin)?;
@@ -87,6 +105,9 @@ pub(crate) fn install_catalog(
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(error)?;
+    if let Some(endpoint) = endpoint {
+        check_network_endpoint_in_registry(&tx, endpoint)?;
+    }
     match state(&tx, &pin)? {
         Some(true) => return Err("This catalog was revoked; review a new catalog revision".into()),
         Some(false) => return Ok(review),
@@ -277,7 +298,7 @@ fn canonical_pin(pin: &str) -> Result<String, String> {
     Ok(pin.to_ascii_lowercase())
 }
 
-fn connect(profile_dir: &Path, create: bool) -> Result<Option<Connection>, String> {
+pub(super) fn connect(profile_dir: &Path, create: bool) -> Result<Option<Connection>, String> {
     let root = profile_dir.canonicalize().map_err(error)?.join(DIRECTORY);
     if create {
         let mut builder = DirBuilder::new();
