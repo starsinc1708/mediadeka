@@ -280,7 +280,7 @@ fn scanned_video(source: &SourceId, root: &Path, path: &Path) -> Option<ScannedV
     let canonical = fs::canonicalize(path).ok()?;
     let metadata = fs::metadata(&canonical).ok()?;
     let modified = metadata.modified().ok()?;
-    let modified_nanos = modified.duration_since(UNIX_EPOCH).ok()?.as_nanos();
+    let modified_nanos = modified.duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
     let locator = canonical.to_string_lossy().into_owned();
     let folders = parent_folders(path, root);
     let folder_names = folders.iter().map(String::as_str).collect::<Vec<_>>();
