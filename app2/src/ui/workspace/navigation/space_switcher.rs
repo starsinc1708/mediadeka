@@ -22,6 +22,10 @@ enum Choice {
 }
 
 impl MainView {
+    fn can_interact_with_space_switcher(&self) -> bool {
+        !self.is_settings_login() && !self.disconnecting() && !self.soloist.is_open()
+    }
+
     fn sidebar_choice(&self, cx: &App) -> Choice {
         let page = self.music_page();
         if page.library_tab().is_some() {
@@ -131,7 +135,7 @@ impl MainView {
         }).collect();
         let commands = rows.into_iter().map(|row| row.0).collect::<Vec<_>>();
         let display = value.clone();
-        let enabled = !self.is_settings_login() && !self.disconnecting();
+        let enabled = self.can_interact_with_space_switcher();
         Some(self.music.library_source_select.view(
             SelectLabel {
                 trigger: if home_page { "home-space-select" } else { "library-source-select" },
@@ -156,8 +160,9 @@ impl MainView {
     }
 
     pub(in crate::ui) fn open_space_switcher(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.is_settings_login() || self.disconnecting()
-            || self.workspace.routes.video_section() || self.listening.mode().is_some()
+        if !self.can_interact_with_space_switcher()
+            || self.workspace.routes.video_section()
+            || self.listening.mode().is_some()
         {
             return;
         }
@@ -172,6 +177,9 @@ impl MainView {
     }
 
     fn apply_sidebar_space(&mut self, choice: Choice, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.can_interact_with_space_switcher() {
+            return;
+        }
         match choice {
             Choice::Manage => self.show_connections_settings(window, cx),
             Choice::Guest(provider) => {
