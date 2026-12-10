@@ -635,6 +635,7 @@
   "home.unavailable": "Unavailable",
   "home.wave": "Shared Wave",
   "home.wave-local": "Local Wave",
+  "home.wave-local-balance": "Local Wave discovery preference",
   "home.wave-local-no-new": "There are no new tracks for Local Wave yet.",
   "home.wave-local-replenish-failed": "Couldn't load more tracks for Local Wave.",
   "home.wave-no-new": "There are no new Shared Wave recommendations yet.",

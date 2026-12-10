@@ -18,7 +18,10 @@ use crate::{
     state::HomeView,
     storage::{PanelTab, Store, StoreError},
     ui::{
-        components::{Activate, section_tab},
+        components::{
+            Activate, section_tab,
+            slider::{Slider, SliderDrag, slider_with_live_drag},
+        },
         design_system::controls::{ControlState, ControlVariant, control_availability},
         theme::secondary,
     },
@@ -37,6 +40,8 @@ const MIX_EMPTY: &str = "home.mix-empty";
 #[derive(Default)]
 pub(super) struct MixUi {
     mode: Mode,
+    local_wave_balance: wave::DiscoveryBalance,
+    local_wave_balance_drag: SliderDrag,
     reasons: Option<(u64, Vec<(LikeIdentity, Vec<Basis>)>)>,
     starting: Option<(Start, Job)>,
     notice: Option<String>,
@@ -256,6 +261,11 @@ impl MainView {
                     .into_any_element()
                 }))
         });
+        let starting_wave = self.home.mix.starting.as_ref()
+            .is_some_and(|(start, _)| *start == Start::Wave);
+        let wave_balance = (self.local_wave_running()
+            || local && !provider_wave && (!running || starting_wave))
+            .then(|| self.home_local_wave_balance(mode_editable, cx));
         let actions = div()
             .flex()
             .flex_wrap()
@@ -316,7 +326,35 @@ impl MainView {
                     ).on_click(cx.listener(|view, _, _, cx| view.stop_contextual_radio(cx))))
                 })
         });
-        Some(div().flex().flex_col().gap(px(4.)).child(actions).children(activity))
+        Some(
+            div().flex().flex_col().gap(px(4.)).child(actions)
+                .children(wave_balance).children(activity),
+        )
+    }
+
+    fn home_local_wave_balance(&self, enabled: bool, cx: &Context<Self>) -> Div {
+        let level = self.home.mix.local_wave_balance.level();
+        let title = crate::tr!("home.wave-local-balance");
+        div().w(px(250.)).max_w_full().min_w_0().flex().flex_col().gap(px(2.))
+            .child(
+                div().flex().items_center().justify_between().gap(px(6.))
+                    .text_size(px(12.)).text_color(secondary())
+                    .child(title)
+                    .child(div().flex_none().child(level.to_string())),
+            )
+            .child(slider_with_live_drag(
+                "home-wave-local-balance", title, 38,
+                Slider {
+                    value: f64::from(level),
+                    min: 0.,
+                    max: f64::from(wave::DiscoveryBalance::MAX),
+                    step: 1.,
+                    enabled,
+                },
+                Self::set_local_wave_balance,
+                self.home.mix.local_wave_balance_drag.clone(),
+                cx,
+            ))
     }
 
     fn start_home_mix(&mut self, kind: Start, window: &Window, cx: &mut Context<Self>) {
@@ -367,6 +405,7 @@ impl MainView {
         let before = self.player.read(cx).snapshot().queue_revision;
         let access = self.home.mix.access();
         let mode = self.home.mix.mode;
+        let local_wave_balance = self.home.mix.local_wave_balance;
         self.home.mix.pending_radio_queue = None;
         self.home.mix.wave.cancel_refill();
         self.home.mix.notice = None;
@@ -379,7 +418,7 @@ impl MainView {
                         selections,
                         stations,
                         scope,
-                        local_wave,
+                        local_wave.then_some(local_wave_balance),
                         mode,
                         access,
                         &work,
@@ -466,14 +505,14 @@ fn load_first(
     selections: Vec<Selection>,
     stations: Vec<StationSource>,
     scope: Option<Scope>,
-    local_wave: bool,
+    local_wave: Option<wave::DiscoveryBalance>,
     mode: Mode,
     access: wave::Access,
     cancelled: &AtomicBool,
 ) -> Result<Started, StoreError> {
     if kind == Start::Wave {
-        let mut batch = if local_wave {
-            wave::start_local(store, mode, access, cancelled)?
+        let mut batch = if let Some(balance) = local_wave {
+            wave::start_local(store, balance, access, cancelled)?
         } else {
             wave::start(store, selections, stations, mode, access, &[], cancelled)?
         };

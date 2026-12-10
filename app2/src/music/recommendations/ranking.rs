@@ -23,6 +23,53 @@ pub(crate) enum Mode {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct DiscoveryBalance(u8);
+
+impl DiscoveryBalance {
+    pub(crate) const MAX: u8 = 100;
+
+    pub(crate) fn new(level: u8) -> Self {
+        Self(level.min(Self::MAX))
+    }
+
+    pub(crate) fn level(self) -> u8 {
+        self.0
+    }
+
+    pub(super) fn weight(self) -> f32 {
+        f32::from(self.0) / f32::from(Self::MAX)
+    }
+
+    fn prefers_discovery(self, slot: usize) -> bool {
+        let level = usize::from(self.0);
+        let max = usize::from(Self::MAX);
+        (slot + 1) * level / max != slot * level / max
+    }
+}
+
+impl Default for DiscoveryBalance {
+    fn default() -> Self {
+        Self(20)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum RankPolicy {
+    Mode(Mode),
+    LocalWave(DiscoveryBalance),
+}
+
+impl RankPolicy {
+    pub(super) fn favors_discovery(self, slot: usize) -> bool {
+        match self {
+            Self::Mode(Mode::Familiar) => slot % 5 == 4,
+            Self::Mode(Mode::Discoveries) => slot % 3 != 2,
+            Self::LocalWave(balance) => balance.prefers_discovery(slot),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Reaction {
     MoreLikeThis,
     Hide,
@@ -60,7 +107,7 @@ struct Recording<'a> {
 }
 
 pub(crate) struct Ranking {
-    mode: Mode,
+    policy: RankPolicy,
     scope: Option<Scope>,
     now: i64,
     links: MatchLinks,
@@ -72,16 +119,25 @@ impl Ranking {
         Self::load_scoped(store, mode, None, chrono::Utc::now().timestamp())
     }
 
-    pub(super) fn set_mode(&mut self, mode: Mode) {
-        self.mode = mode;
+    pub(super) fn set_policy(&mut self, policy: RankPolicy) {
+        self.policy = policy;
     }
 
     pub(crate) fn load_scoped(store: &Store, mode: Mode, scope: Option<Scope>, now: i64) -> Result<Self, StoreError> {
+        Self::load_with_policy(store, RankPolicy::Mode(mode), scope, now)
+    }
+
+    pub(super) fn load_with_policy(
+        store: &Store,
+        policy: RankPolicy,
+        scope: Option<Scope>,
+        now: i64,
+    ) -> Result<Self, StoreError> {
         let region = region();
         Ok(Self {
             links: MatchLinks::load(store, &region, ObjectKind::Track)?,
             snapshot: Snapshot::load(store, scope.as_ref(), &region, now)?,
-            scope, mode, now,
+            scope, policy, now,
         })
     }
 
@@ -97,7 +153,7 @@ impl Ranking {
     #[cfg(test)]
     pub(super) fn without_signals(links: MatchLinks) -> Self {
         Self {
-            mode: Mode::default(),
+            policy: RankPolicy::Mode(Mode::default()),
             links,
             scope: None, now: 0, snapshot: Snapshot::default(),
         }
@@ -151,7 +207,7 @@ impl Ranking {
             Some((Reaction::MoreLikeThis, artist)) => artist, _ => None,
         }).collect();
         let context = hybrid::Context {
-            profile: &self.snapshot.profile, now: self.now, mode: self.mode, seed,
+            profile: &self.snapshot.profile, now: self.now, policy: self.policy, seed,
             recent_artists: &self.snapshot.recent_artists,
         };
         let within_scope = |idx: usize| identities[idx].as_ref().is_some_and(|id| allowed(self.scope.as_ref(), id))
@@ -179,7 +235,7 @@ impl Ranking {
             .collect();
         let mut positions = HashMap::new();
         let mut picks = Vec::new();
-        for (index, group, pool, score, reasons) in hybrid::select(rated, limit.min(128), self.mode, &queued_credits) {
+        for (index, group, pool, score, reasons) in hybrid::select(rated, limit.min(128), self.policy, &queued_credits) {
             positions.insert(group, picks.len());
             picks.push(hybrid::Pick { entry: candidates[index].clone(), reasons, pool, score });
         }

@@ -39,9 +39,9 @@ impl WaveUi {
         self.refill = None;
     }
 
-    pub(super) fn set_mode(&mut self, mode: Mode) {
+    pub(super) fn update_preferences(&mut self, mode: Mode, balance: wave::DiscoveryBalance) {
         if let Some(active) = &mut self.active {
-            active.feed.set_mode(mode);
+            active.feed.update_preferences(mode, balance);
         }
     }
 }
@@ -58,9 +58,24 @@ impl MainView {
             return;
         }
         self.home.mix.mode = mode;
-        self.home.mix.wave.set_mode(mode);
+        let mix = &mut self.home.mix;
+        mix.wave.update_preferences(mode, mix.local_wave_balance);
         self.sync_home_daily_mix(cx);
         cx.notify();
+    }
+
+    pub(super) fn set_local_wave_balance(&mut self, value: f64, cx: &mut Context<Self>) {
+        let mix = &mut self.home.mix;
+        if mix.starting.is_some() || !value.is_finite() {
+            return;
+        }
+        let level = value.round().clamp(0., f64::from(wave::DiscoveryBalance::MAX)) as u8;
+        let balance = wave::DiscoveryBalance::new(level);
+        if mix.local_wave_balance != balance {
+            mix.local_wave_balance = balance;
+            mix.wave.update_preferences(mix.mode, balance);
+            cx.notify();
+        }
     }
 
     pub(in crate::ui) fn recommendation_manages_queue(&self, queue: u64) -> bool {
@@ -189,13 +204,12 @@ impl MainView {
                 }
                 match batch {
                     Ok((mut batch, draft)) => {
-                        let mode_changed = batch.feed.mode() != view.home.mix.mode;
-                        let picks = if player.snapshot().queue_revision == previous && !mode_changed {
+                        let changed = batch.update_preferences(
+                            view.home.mix.mode, view.home.mix.local_wave_balance,
+                        );
+                        let picks = if player.snapshot().queue_revision == previous && !changed {
                             draft
                         } else {
-                            if mode_changed {
-                                batch.set_mode(view.home.mix.mode);
-                            }
                             batch.picks(&player.entries().cloned().collect::<Vec<_>>())
                         };
                         let (entries, reasons) = ranked_entries(picks);

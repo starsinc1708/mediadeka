@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::{music::normalized, playback::QueueEntry, playlist::PlaylistTrack};
-use super::{Mode, taste::{self, Candidate, TasteProfile}};
+use super::{Mode, ranking::RankPolicy, taste::{self, Candidate, TasteProfile}};
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Evidence {
@@ -47,6 +47,8 @@ pub(super) struct Rated {
     artists: Vec<String>,
     tie: u64,
     native: bool,
+    familiar: bool,
+    unobserved: bool,
 }
 
 pub(super) struct Observed {
@@ -62,7 +64,7 @@ pub(super) struct Context<'a> {
     pub profile: &'a TasteProfile,
     pub now: i64,
     pub seed: u64,
-    pub mode: Mode,
+    pub policy: RankPolicy,
     pub recent_artists: &'a HashMap<String, u32>,
 }
 
@@ -81,7 +83,8 @@ impl Context<'_> {
             genres: facts.map(|f| f.genres.clone()).unwrap_or_default(),
         };
         let evaluation = taste::evaluate(self.profile, &candidate, &candidate.recording);
-        let known_recording = observed.likes || observed.skip.is_some();
+        let known_recording = observed.likes || observed.skip.is_some()
+            || matches!(self.policy, RankPolicy::LocalWave(_)) && observed.requested;
         let mut reasons: Vec<_> = evaluation.reasons.into_iter()
             .filter(|reason| !known_recording || *reason != taste::Reason::Discovery)
             .map(Basis::Taste)
@@ -104,22 +107,33 @@ impl Context<'_> {
             score += 0.6;
         }
         let familiar = observed.starts > 0 || observed.likes;
-        match self.mode {
-            Mode::Familiar if familiar => {
-                score += 3.0 + 0.1 * (observed.starts.min(5) as f32);
-            }
-            Mode::Discoveries if observed.starts == 0 => {
+        let unobserved = !familiar && !known_recording;
+        let familiar_strength = 3.0 + 0.1 * observed.starts.min(5) as f32;
+        match self.policy {
+            RankPolicy::Mode(Mode::Familiar) if familiar => score += familiar_strength,
+            RankPolicy::Mode(Mode::Discoveries) if observed.starts == 0 => {
                 score += 3.0;
                 reasons.push(Basis::NotInRecentHistory);
+            }
+            RankPolicy::LocalWave(balance) => {
+                let weight = balance.weight();
+                if familiar {
+                    score += familiar_strength * (1.0 - weight);
+                } else if unobserved && weight > 0.0 {
+                    score += 3.0 * weight;
+                    reasons.push(Basis::NotInRecentHistory);
+                }
             }
             _ => {}
         }
         if let Some(at) = observed.latest {
             let days = self.now.saturating_sub(at).max(0) as f32 / 86_400.0;
-            score += match self.mode {
-                Mode::Familiar => 0.12 / (1.0 + days / 7.0),
-                Mode::Discoveries => -0.5 / (1.0 + days / 7.0),
+            let recency = match self.policy {
+                RankPolicy::Mode(Mode::Familiar) => 0.12,
+                RankPolicy::Mode(Mode::Discoveries) => -0.5,
+                RankPolicy::LocalWave(balance) => 0.12 - 0.62 * balance.weight(),
             };
+            score += recency / (1.0 + days / 7.0);
         }
         if let Some(at) = observed.skip {
             let hours = self.now.saturating_sub(at).max(0) as f32 / 3600.0;
@@ -154,7 +168,7 @@ impl Context<'_> {
         let tie = candidate.id.bytes().fold(self.seed ^ 0xcbf29ce484222325, |h, byte| {
             (h ^ u64::from(byte)).wrapping_mul(0x100000001b3)
         });
-        Rated { index, group, pool, score, reasons, artists, tie, native }
+        Rated { index, group, pool, score, reasons, artists, tie, native, familiar, unobserved }
     }
 }
 
@@ -183,7 +197,7 @@ pub(super) fn track_artist_keys(track: &PlaylistTrack) -> Vec<String> {
 }
 
 pub(super) fn select(
-    mut rows: Vec<Rated>, limit: usize, mode: Mode, queued_credits: &[Vec<String>],
+    mut rows: Vec<Rated>, limit: usize, policy: RankPolicy, queued_credits: &[Vec<String>],
 ) -> Vec<(usize, usize, Pool, f32, Vec<Basis>)> {
     let mut result = Vec::new();
     let mut counts = BTreeMap::<String, usize>::new();
@@ -194,13 +208,18 @@ pub(super) fn select(
     let mut used = HashSet::<usize>::new();
     while result.len() < limit && !rows.is_empty() {
         let slot = result.len();
-        let discovery_slot = match mode { Mode::Familiar => slot % 5 == 4, Mode::Discoveries => slot % 3 != 2 };
+        let discovery_slot = policy.favors_discovery(slot);
         let adjusted = |r: &Rated| {
             let fatigue = r.artists.iter().map(|a| counts.get(a).copied().unwrap_or(0)).max().unwrap_or(0);
             let adjacent = r.artists.iter().any(|a| recent.contains(a));
             let local_turn = slot % 5 == 3 && !r.native;
+            let preferred = match policy {
+                RankPolicy::Mode(_) => discovery_slot && matches!(r.pool, Pool::Genre | Pool::Explore),
+                RankPolicy::LocalWave(_) if discovery_slot => r.unobserved,
+                RankPolicy::LocalWave(_) => r.familiar,
+            };
             r.score + if local_turn { 0.4 } else { 0.0 } - 0.55 * fatigue.min(8) as f32 - if adjacent { 0.85 } else { 0.0 }
-                + if discovery_slot && matches!(r.pool, Pool::Genre | Pool::Explore) { 0.9 } else { 0.0 }
+                + if preferred { 0.9 } else { 0.0 }
         };
         let Some((at, selected_score)) = rows.iter().enumerate()
             .filter(|(_, row)| !used.contains(&row.group))

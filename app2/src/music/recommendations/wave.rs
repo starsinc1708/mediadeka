@@ -19,7 +19,12 @@ use crate::{
     storage::{Store, StoreError},
 };
 
-use super::{Mix, Mode, Ranking, Selection, antislop, assemble_candidates, local_candidates, hybrid::Pick};
+use super::{
+    Mix, Mode, Ranking, Selection, antislop, assemble_candidates, hybrid::Pick, local_candidates,
+    ranking::RankPolicy,
+};
+
+pub(crate) use super::ranking::DiscoveryBalance;
 
 const REFILL_REMAINING: usize = 4;
 
@@ -35,8 +40,7 @@ pub(crate) struct Feed {
     personal: Arc<Mix>,
     stations: Arc<[StationSource]>,
     sessions: StationSessions,
-    mode: Mode,
-    local: bool,
+    policy: RankPolicy,
     access: Access,
 }
 
@@ -93,8 +97,7 @@ pub(crate) fn start(
         personal: Arc::new(personal?),
         stations: sources.into(),
         sessions: StationSessions::default(),
-        mode,
-        local: false,
+        policy: RankPolicy::Mode(mode),
         access,
     }
     .finish_batch(store, station_batch, queued, cancelled)
@@ -102,7 +105,7 @@ pub(crate) fn start(
 
 pub(crate) fn start_local(
     store: &Store,
-    mode: Mode,
+    balance: DiscoveryBalance,
     access: Access,
     cancelled: &AtomicBool,
 ) -> Result<Batch, StoreError> {
@@ -110,24 +113,26 @@ pub(crate) fn start_local(
         personal: Arc::new(Mix::default()),
         stations: Vec::new().into(),
         sessions: StationSessions::default(),
-        mode,
-        local: true,
+        policy: RankPolicy::LocalWave(balance),
         access,
     }
     .refill(store, &[], cancelled)
 }
 
 impl Feed {
-    pub(crate) fn mode(&self) -> Mode {
-        self.mode
-    }
-
     pub(crate) fn is_local(&self) -> bool {
-        self.local
+        matches!(self.policy, RankPolicy::LocalWave(_))
     }
 
-    pub(crate) fn set_mode(&mut self, mode: Mode) {
-        self.mode = mode;
+    pub(crate) fn update_preferences(&mut self, mode: Mode, balance: DiscoveryBalance) -> bool {
+        let next = if self.is_local() {
+            RankPolicy::LocalWave(balance)
+        } else {
+            RankPolicy::Mode(mode)
+        };
+        let changed = self.policy != next;
+        self.policy = next;
+        changed
     }
 
     pub(crate) fn refill(
@@ -136,14 +141,14 @@ impl Feed {
         queued: &[QueueEntry],
         cancelled: &AtomicBool,
     ) -> Result<Batch, StoreError> {
-        if self.local {
+        if self.is_local() {
             let now = chrono::Utc::now().timestamp();
             let candidates = if cancelled.load(Ordering::Acquire) {
                 Vec::new()
             } else {
                 local_candidates(store, now, cancelled)?
             };
-            let ranking = Ranking::load_scoped(store, self.mode, Some(Scope::Local), now)?;
+            let ranking = Ranking::load_with_policy(store, self.policy, Some(Scope::Local), now)?;
             let initial = ranking.picks_for_day(&candidates, queued, super::ranking::MIX_LENGTH);
             return Ok(Batch {
                 feed: self,
@@ -255,8 +260,11 @@ impl Feed {
         unavailable.extend(lost);
         unavailable.sort_unstable();
         unavailable.dedup();
+        let RankPolicy::Mode(mode) = self.policy else {
+            return Err(StoreError::InvalidData);
+        };
         Ok(Batch {
-            ranking: Ranking::load(store, self.mode)?,
+            ranking: Ranking::load(store, mode)?,
             feed: self,
             unavailable,
             candidates,
@@ -274,9 +282,12 @@ impl Batch {
         std::mem::take(&mut self.initial)
     }
 
-    pub(crate) fn set_mode(&mut self, mode: Mode) {
-        self.feed.set_mode(mode);
-        self.ranking.set_mode(mode);
+    pub(crate) fn update_preferences(&mut self, mode: Mode, balance: DiscoveryBalance) -> bool {
+        let changed = self.feed.update_preferences(mode, balance);
+        if changed {
+            self.ranking.set_policy(self.feed.policy);
+        }
+        changed
     }
 
     pub(crate) fn picks(&self, queued: &[QueueEntry]) -> Vec<Pick> {
