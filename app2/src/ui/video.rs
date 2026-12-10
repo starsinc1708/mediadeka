@@ -9,7 +9,7 @@ use std::{
 use gpui::{
     App, AppContext, Bounds, Context, Div, Entity, FocusHandle, Hsla, KeyDownEvent,
     PathPromptOptions, PromptLevel, Role, ScrollHandle, Subscription, Task, TitlebarOptions,
-    WeakEntity, Window, WindowBounds, WindowHandle, WindowOptions, div, linear_color_stop,
+    Toggled, WeakEntity, Window, WindowBounds, WindowHandle, WindowOptions, div, linear_color_stop,
     linear_gradient, prelude::*, px, rgb, size,
 };
 use guise::{VideoFrame, VideoView};
@@ -498,7 +498,7 @@ impl VideoWindow {
         &self,
         id: (&'static str, usize),
         label: String,
-        selected: bool,
+        selected: Option<bool>,
         order: isize,
         activate: impl Fn(&(), &mut Window, &mut App) + 'static,
     ) -> RevealFocusedItem {
@@ -638,7 +638,7 @@ impl Render for VideoWindow {
                 row = row.child(self.detail_button(
                     ("video-audio", index),
                     track_label(track),
-                    track.selected,
+                    Some(track.selected),
                     audio_order + index as isize,
                     cx.listener(move |view, _, _, cx| view.select_audio(Some(id), cx)),
                 ));
@@ -651,7 +651,7 @@ impl Render for VideoWindow {
                 row = row.child(self.detail_button(
                     ("video-subtitle", usize::MAX),
                     tr!("video.track-off").to_owned(),
-                    self.status.subtitle.is_none(),
+                    Some(self.status.subtitle.is_none()),
                     subtitle_order,
                     cx.listener(|view, _, _, cx| view.select_subtitle(None, cx)),
                 ));
@@ -660,7 +660,7 @@ impl Render for VideoWindow {
                     row = row.child(self.detail_button(
                         ("video-subtitle", index),
                         track_label(track),
-                        track.selected,
+                        Some(track.selected),
                         subtitle_order + 1 + index as isize,
                         cx.listener(move |view, _, _, cx| view.select_subtitle(Some(id), cx)),
                     ));
@@ -670,7 +670,7 @@ impl Render for VideoWindow {
                 row = row.child(self.detail_button(
                     ("video-subtitle", usize::MAX - 1),
                     tr!("video.add-subtitle").to_owned(),
-                    false,
+                    None,
                     add_subtitle_order,
                     cx.listener(|view, _, window, cx| view.add_subtitle(window, cx)),
                 ));
@@ -695,13 +695,13 @@ impl Render for VideoWindow {
                     row.child(self.detail_button(
                         id,
                         label,
-                        false,
+                        None,
                         order,
                         cx.listener(move |view, _, _, cx| view.seek_chapter(index, cx)),
                     ))
                 } else {
                     row.child(control_availability(
-                        track_button(id, label, false, order).opacity(0.5),
+                        track_button(id, label, None, order).opacity(0.5),
                         ControlState {
                             disabled: true,
                             ..ControlState::default()
@@ -737,7 +737,7 @@ impl Render for VideoWindow {
             track_button(
                 ("video-ambilight", 0),
                 tr!("video.ambilight").to_owned(),
-                self.ambilight,
+                Some(self.ambilight),
                 ambilight_order,
             )
             .on_activate(cx.listener(|view, _, _, cx| {
@@ -889,7 +889,7 @@ fn detail_row(label: &'static str) -> Div {
 fn track_button(
     id: (&'static str, usize),
     label: String,
-    selected: bool,
+    selected: Option<bool>,
     order: isize,
 ) -> gpui::Stateful<gpui::Div> {
     button(id, label.clone(), order)
@@ -898,8 +898,11 @@ fn track_button(
         .px(px(space::XS))
         .rounded(px(radius::CONTROL))
         .text_size(px(text::CAPTION))
-        .aria_selected(selected)
-        .when(selected, |control| control.bg(rgb(tokens::ACTIVE)))
+        .when_some(selected, |control, selected| {
+            control
+                .aria_toggled(Toggled::from(selected))
+                .when(selected, |control| control.bg(rgb(tokens::ACTIVE)))
+        })
         .hover(|style| style.bg(rgb(tokens::HOVER)))
         .child(label)
 }
