@@ -143,9 +143,10 @@ impl Palette {
 impl SearchBar {
     pub(super) fn new(window: &Window, cx: &mut Context<MainView>) -> Self {
         let field = cx.new(|cx| {
-            search_input::editor("home-search", crate::tr!("search.all-music"), 10, cx)
-                .accessible_name(crate::tr!("search.music"))
-                .short_placeholder(crate::tr!("navigation.search"))
+            let (placeholder, name, compact) = Self::field_labels(false);
+            search_input::editor("home-search", placeholder, 10, cx)
+                .accessible_name(name)
+                .short_placeholder(compact)
         });
         let submit_subscription =
             cx.subscribe_in(&field, window, |view, _, event, window, cx| match event {
@@ -172,20 +173,27 @@ impl SearchBar {
         }
     }
 
-    pub(in crate::ui) fn refresh_language(&self, cx: &mut Context<MainView>) {
-        self.field.update(cx, |field, cx| {
-            let placeholder = if self.torrserver_input {
-                crate::tr!("search.torrserver-stream")
-            } else {
-                crate::tr!("search.all-music")
-            };
-            field.set_labels(
-                placeholder,
+    fn field_labels(torrserver: bool) -> (&'static str, &'static str, &'static str) {
+        if torrserver {
+            let address = crate::tr!("search.torrserver-stream");
+            (address, address, "TorrServer")
+        } else {
+            (
+                crate::tr!("search.all-music"),
                 crate::tr!("search.music"),
                 crate::tr!("navigation.search"),
-                cx,
-            );
-        });
+            )
+        }
+    }
+
+    pub(in crate::ui) fn refresh_language(&self, cx: &mut Context<MainView>) {
+        let (placeholder, name, compact) = Self::field_labels(self.torrserver_input);
+        self.field.update(cx, |field, cx| field.set_labels(placeholder, name, compact, cx));
+    }
+
+    fn set_torrserver_input(&mut self, enabled: bool, cx: &mut Context<MainView>) {
+        self.torrserver_input = enabled;
+        self.refresh_language(cx);
     }
 
     pub(super) fn field(&self) -> Entity<TextInput> {
@@ -329,7 +337,7 @@ impl SearchBar {
     /// field empty, so typed text never changes the route by itself.
     pub(super) fn show_route(&mut self, route: &Route, cx: &mut Context<MainView>) {
         self.previous_focus = None;
-        self.torrserver_input = false;
+        self.set_torrserver_input(false, cx);
         let query = match route {
             Route::Search { query, .. } => query.as_str(),
             _ => "",
@@ -338,7 +346,6 @@ impl SearchBar {
         self.hide_suggestions = !query.is_empty();
         self.reset_palette();
         self.field.update(cx, |field, cx| {
-            field.set_placeholder(crate::tr!("search.all-music"), cx);
             if field.text() != query {
                 field.set_text(query, cx);
             }
@@ -361,11 +368,8 @@ impl SearchBar {
 
     pub(super) fn focus_global(&mut self, window: &mut Window, cx: &mut Context<MainView>) {
         if self.torrserver_input {
-            self.torrserver_input = false;
-            self.field.update(cx, |field, cx| {
-                field.set_text("", cx);
-                field.set_placeholder(crate::tr!("search.all-music"), cx);
-            });
+            self.set_torrserver_input(false, cx);
+            self.field.update(cx, |field, cx| field.set_text("", cx));
         }
         self.focus(window, cx);
     }
@@ -386,7 +390,7 @@ impl SearchBar {
 
     fn close(&mut self, route_query: &str, cx: &mut Context<MainView>) {
         self.previous_focus = None;
-        self.torrserver_input = false;
+        self.set_torrserver_input(false, cx);
         self.highlighted = None;
         self.hide_suggestions = true;
         self.reset_palette();
@@ -394,7 +398,6 @@ impl SearchBar {
             if field.text() != route_query {
                 field.set_text(route_query, cx);
             }
-            field.set_placeholder(crate::tr!("search.all-music"), cx);
         });
         cx.notify();
     }
@@ -445,12 +448,12 @@ impl MainView {
         if self.soloist.is_open() || self.is_settings_login() || self.state.home_view().is_none() {
             return;
         }
-        self.workspace.search.focus(window, cx);
-        self.workspace.search.torrserver_input = true;
-        self.workspace.search.hide_suggestions = true;
-        self.workspace.search.reset_palette();
-        self.workspace.search.field.update(cx, |field, cx| {
-            field.set_placeholder(crate::tr!("search.torrserver-stream"), cx);
+        let search = &mut self.workspace.search;
+        search.set_torrserver_input(true, cx);
+        search.focus(window, cx);
+        search.hide_suggestions = true;
+        search.reset_palette();
+        search.field.update(cx, |field, cx| {
             field.set_text("http://127.0.0.1:8090/stream?link=&index=1&play", cx);
         });
         cx.notify();
