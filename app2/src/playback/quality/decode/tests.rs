@@ -1,10 +1,12 @@
 use std::{
     env, fs,
+    fs::File,
     path::{Path, PathBuf},
     sync::atomic::AtomicBool,
+    time::Duration,
 };
 
-use super::{FRAME_BYTES, SAMPLE_RATE, validate};
+use super::{FRAME_BYTES, SAMPLE_RATE, pcm::Observation, validate, validate_acquired_audio};
 
 #[test]
 #[ignore = "requires the bundled libmpv beside the test executable"]
@@ -71,6 +73,74 @@ fn spectral_rank_detects_a_lossy_to_lossless_transcode() {
         "{transcoded:?}"
     );
     println!("native {native:?}; converted from MP3-128 {transcoded:?}");
+}
+
+#[test]
+fn decoded_pcm_observation_requires_complete_frames_and_respects_cancellation() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("observation.pcm");
+    let active = AtomicBool::new(false);
+    for invalid in [0, FRAME_BYTES - 1, FRAME_BYTES + 1] {
+        fs::write(&path, vec![0; invalid]).unwrap();
+        assert!(Observation::read(&File::open(&path).unwrap(), &active).is_err());
+    }
+    fs::write(&path, vec![0; SAMPLE_RATE as usize * FRAME_BYTES / 2]).unwrap();
+    let file = File::open(&path).unwrap();
+    let actual = Observation::read(&file, &active).unwrap();
+    assert_eq!(actual.frames, u64::from(SAMPLE_RATE) / 2);
+    assert_eq!(actual.duration_seconds(), 0.5);
+    assert!(Observation::read(&file, &AtomicBool::new(true)).is_err());
+}
+
+#[test]
+#[ignore = "requires libmpv 2.3+; no audio output device is used"]
+fn pcm_validation_reads_fixture_formats_without_altering_inputs_or_leaving_pcm() {
+    let directory = tempfile::tempdir().unwrap();
+    let wav = directory.path().join("generated.wav");
+    wave(&wav, |_| true, 4);
+    let flac = directory.path().join("original.flac");
+    fs::write(
+        &flac,
+        include_bytes!("../../../../tests/torrent_acquisition_chain/two.flac"),
+    )
+    .unwrap();
+    let mut fixtures = vec![
+        (wav, "pcm_s16le", 48_000, 4000),
+        (flac, "flac", 44_100, 2800),
+    ];
+    if let Some(mp3) = env::var_os("MEDIADEKA_AUDIO_TEST_MP3") {
+        fixtures.push((PathBuf::from(mp3), "mp3", 48_000, 4000));
+    }
+    let scratch = directory.path().join("validation.pcm");
+    fs::write(&scratch, b"pre-existing file").unwrap();
+    assert!(
+        validate_acquired_audio(
+            &fixtures[0].0,
+            &scratch,
+            Duration::from_secs(4),
+            &AtomicBool::new(false)
+        )
+        .is_err()
+    );
+    assert_eq!(fs::read(&scratch).unwrap(), b"pre-existing file");
+    fs::remove_file(&scratch).unwrap();
+    for (path, codec, sample_rate, duration_ms) in fixtures {
+        let before = fs::read(&path).unwrap();
+        let expected = Duration::from_millis(duration_ms);
+        let cancelled = AtomicBool::new(true);
+        let error = validate_acquired_audio(&path, &scratch, expected, &cancelled).unwrap_err();
+        assert!(error.contains("отменена"));
+        assert!(!scratch.exists());
+        let active = AtomicBool::new(false);
+        let actual = validate_acquired_audio(&path, &scratch, expected, &active).unwrap();
+        assert_eq!(actual.codec, codec);
+        assert_eq!(actual.sample_rate_hz, sample_rate);
+        assert!(!scratch.exists());
+        assert!(validate_acquired_audio(&path, &scratch, expected * 2, &active).is_err());
+        assert!(!scratch.exists());
+        assert!(fs::read(path).unwrap() == before);
+        println!("{codec}: {sample_rate} Hz source, {duration_ms} ms fixture; PCM scratch removed");
+    }
 }
 
 fn wave(path: &Path, is_audible: impl Fn(u32) -> bool, seconds: u32) {

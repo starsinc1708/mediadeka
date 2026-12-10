@@ -1,3 +1,4 @@
+mod pcm;
 mod spectrum;
 #[cfg(test)]
 mod tests;
@@ -82,12 +83,10 @@ fn validate_with_policy(
     )?;
     check_cancelled(cancelled)?;
     let mut pcm = File::open(pcm).map_err(pcm_error)?;
-    let bytes = pcm.metadata().map_err(pcm_error)?.len();
-    let frames = bytes / FRAME_BYTES as u64;
-    let decoded_duration = frames as f64 / f64::from(SAMPLE_RATE);
-    if bytes % FRAME_BYTES as u64 != 0
-        || frames == 0
-        || (decoded_duration - duration).abs() > DECODED_DURATION_TOLERANCE
+    let observed = pcm::Observation::read(&pcm, cancelled)?;
+    let frames = observed.frames;
+    let decoded_duration = observed.duration_seconds();
+    if (decoded_duration - duration).abs() > DECODED_DURATION_TOLERANCE
         || !matches_duration(decoded_duration, expected)
     {
         return Err("Декодированные отсчёты не подтверждают длительность записи.".into());
