@@ -108,6 +108,13 @@ impl Drop for History {
 }
 
 impl Integrations {
+    pub(in crate::ui) fn history_read_permitted(&self) -> bool {
+        self.preferences.consent(Service::ListenBrainz).remote_reads
+            && self.pending_preferences.as_ref().is_none_or(|preferences| {
+                preferences.consent(Service::ListenBrainz).remote_reads
+            })
+    }
+
     pub(in crate::ui) fn history_ready(&self) -> bool {
         self.rows[Service::ListenBrainz as usize].supports_history()
     }
@@ -140,7 +147,8 @@ impl Integrations {
 
     pub(in crate::ui) fn history_snapshot(&self) -> Option<(&[RemoteListen], bool)> {
         let snapshot = self.history.remote.as_ref()?;
-        (self.history_revision().as_deref() == Some(snapshot.revision.as_str()))
+        (self.history_read_permitted()
+            && self.history_revision().as_deref() == Some(snapshot.revision.as_str()))
             .then_some((snapshot.rows.as_slice(), snapshot.stale))
     }
 
@@ -160,7 +168,7 @@ impl Integrations {
 
     pub(in crate::ui) fn read_history(&mut self, refresh: bool, cx: &mut Context<Self>) {
         let row = &self.rows[Service::ListenBrainz as usize];
-        if !self.preferences.consent(Service::ListenBrainz).remote_reads || !row.supports_history() || self.history_busy() { return; }
+        if !self.history_read_permitted() || !row.supports_history() || self.history_busy() { return; }
         let Some((revision, name)) = row.read_context() else { return; };
         let flag = self.history.begin();
         self.history.read_revision = Some(revision.clone());
@@ -202,7 +210,9 @@ impl Integrations {
                 if flag.load(Ordering::Acquire) { return; }
                 this.history.task = None;
                 this.history.cancelled = None;
-                if this.history_revision().as_deref() != Some(requested_revision.as_str()) {
+                if !this.history_read_permitted()
+                    || this.history_revision().as_deref() != Some(requested_revision.as_str())
+                {
                     this.history.read_revision = None;
                     cx.notify();
                     return;

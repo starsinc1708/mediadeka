@@ -16,14 +16,15 @@ impl MainView {
     pub(super) fn listenbrainz_history_controls(&self, interactive: bool, cx: &Context<Self>) -> Div {
         let integrations = self.integrations.read(cx);
         let consent = integrations.preferences().consent(Service::ListenBrainz);
+        let read_permitted = integrations.history_read_permitted();
         let busy = integrations.history_busy();
         let reading = integrations.history_reading();
         let permitted = interactive && !busy;
         let glass = self.glass_controls(cx);
-        let snapshot = if consent.remote_reads { integrations.history_snapshot() } else { None };
+        let snapshot = integrations.history_snapshot();
         let history = snapshot.map(|(rows, _)| rows);
         let stale = snapshot.is_some_and(|(_, stale)| stale);
-        let read_note = if consent.remote_reads { integrations.history_read_note() } else { None };
+        let read_note = if read_permitted { integrations.history_read_note() } else { None };
         let summary = history.and_then(|items| {
             if items.is_empty() {
                 (!stale).then(|| crate::tr!("settings.integration.history-empty").to_owned())
@@ -33,7 +34,7 @@ impl MainView {
             }
         });
         let stale_label = crate::tr!("settings.integration.history-snapshot-stale");
-        let (status, tone) = if !consent.remote_reads {
+        let (status, tone) = if !read_permitted {
             (crate::tr!("settings.integration.history-read-off").to_owned(), StateTone::Neutral)
         } else if reading {
             let label = if history.is_some() {
@@ -69,7 +70,7 @@ impl MainView {
                     crate::tr!("settings.integration.listenbrainz-read")
                 },
                 766,
-                permitted && consent.remote_reads,
+                permitted && read_permitted,
                 glass,
                 ControlVariant::SecondaryButton,
             ).on_click(cx.listener(|view, _, _, cx| {
