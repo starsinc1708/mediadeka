@@ -658,32 +658,47 @@ fn resume_prefers_state_over_legacy() {
 }
 
 #[test]
-fn stale_end_events_do_not_advance_the_new_file() {
+fn stale_end_events_do_not_stop_or_advance_the_new_file() {
     let mut playback = ready();
-    playback.loaded = true;
-    playback.entry_id = Some(2);
-    playback
-        .event(Event::End {
-            id: 1,
-            result: Ok(()),
-        })
-        .unwrap();
-    assert!(!playback.advance_pending);
-    playback.entry_id = None;
-    playback
-        .event(Event::End {
-            id: 1,
-            result: Ok(()),
-        })
-        .unwrap();
-    assert!(!playback.advance_pending);
-    playback.entry_id = Some(2);
+    playback.loaded = false;
+    for start in [None, Some(Event::Start(2))] {
+        if let Some(start) = start {
+            playback.event(start).unwrap();
+        }
+        for result in [Ok(()), Err("old episode".into())] {
+            playback.event(Event::End { id: 1, result }).unwrap();
+            assert!(!playback.snapshot.ended);
+            assert!(!playback.advance_pending);
+        }
+    }
     playback
         .event(Event::End {
             id: 2,
             result: Ok(()),
         })
         .unwrap();
+    assert!(!playback.advance_pending);
+    assert_eq!(
+        playback.event(Event::End {
+            id: 2,
+            result: Err("new episode".into()),
+        }),
+        Err(PlaybackError::Backend("new episode".into())),
+    );
+
+    playback.event(Event::Loaded).unwrap();
+    for result in [Ok(()), Err("old episode".into())] {
+        playback.event(Event::End { id: 1, result }).unwrap();
+        assert!(!playback.snapshot.ended);
+        assert!(!playback.advance_pending);
+    }
+    playback
+        .event(Event::End {
+            id: 2,
+            result: Ok(()),
+        })
+        .unwrap();
+    assert!(playback.snapshot.ended);
     assert!(playback.advance_pending);
 
     playback.advance_pending = false;
