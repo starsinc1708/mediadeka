@@ -162,6 +162,7 @@ struct PrecisePercentage {
 struct Editor {
     field: Entity<TextInput>,
     applied: u8,
+    enabled: bool,
     invalid: bool,
     locale: crate::localization::Locale,
 }
@@ -185,6 +186,9 @@ impl RenderOnce for PrecisePercentage {
                     let TextInputEvent::Submit(text) = event else {
                         return;
                     };
+                    if !editor.enabled {
+                        return;
+                    }
                     let value = text.trim().parse::<u8>().ok().filter(|&value| value <= 100);
                     editor.invalid = value.is_none();
                     if let Some(value) = value {
@@ -205,31 +209,36 @@ impl RenderOnce for PrecisePercentage {
             Editor {
                 field,
                 applied: self.value,
+                enabled: self.enabled,
                 invalid: false,
                 locale,
             }
         });
         let state = editor.read(cx);
         let field = state.field.clone();
-        let invalid = state.invalid && state.applied == self.value;
-        if state.applied != self.value || state.locale != locale {
+        let enabled_changed = state.enabled != self.enabled;
+        let reset_text = state.applied != self.value || (enabled_changed && !self.enabled);
+        let language_changed = state.locale != locale;
+        let invalid = self.enabled && state.invalid && !reset_text;
+        if reset_text || language_changed || enabled_changed {
             editor.update(cx, |state, cx| {
-                let value_changed = state.applied != self.value;
-                let language_changed = state.locale != locale;
-                state.field.update(cx, |field, cx| {
-                    if value_changed {
-                        field.set_text(&self.value.to_string(), cx);
-                    }
-                    if language_changed {
-                        field.set_labels(
-                            "",
-                            crate::trf!("visual.percent-field", label = self.label),
-                            "",
-                            cx,
-                        );
-                    }
-                });
+                if reset_text || language_changed {
+                    state.field.update(cx, |field, cx| {
+                        if reset_text {
+                            field.set_text(&self.value.to_string(), cx);
+                        }
+                        if language_changed {
+                            field.set_labels(
+                                "",
+                                crate::trf!("visual.percent-field", label = self.label),
+                                "",
+                                cx,
+                            );
+                        }
+                    });
+                }
                 state.applied = self.value;
+                state.enabled = self.enabled;
                 state.invalid = invalid;
                 state.locale = locale;
             });
