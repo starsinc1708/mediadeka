@@ -144,10 +144,10 @@ jobs:
           if-no-files-found: error
 
   debian-torrent-worker:
-    if: github.event.pull_request.head.ref == 'implementation/tim-186-torrent-transport-v5'
+    if: github.event.pull_request.head.ref == 'implementation/tim-186-torrent-transport-v5' || (github.event_name == 'workflow_dispatch' && github.ref_name == 'implementation/tim-186-torrent-transport-v5')
     runs-on: ubuntu-24.04
     container: debian:13
-    timeout-minutes: 18
+    timeout-minutes: 90
     defaults:
       run:
         shell: bash
@@ -157,8 +157,13 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends \
-            ca-certificates git python3 cmake g++ make pkg-config libboost-dev libssl-dev \
-            libtorrent-rasterbar-dev=2.0.11-1 libtorrent-rasterbar2.0t64=2.0.11-1
+            ca-certificates curl git python3 rustup cmake g++ make pkg-config libboost-dev libssl-dev \
+            libtorrent-rasterbar-dev=2.0.11-1 libtorrent-rasterbar2.0t64=2.0.11-1 \
+            file perl procps dpkg-dev meson ninja-build libfontconfig-dev libxkbcommon-x11-dev \
+            libgtk-3-dev libwebkit2gtk-4.1-dev libass-dev libplacebo-dev \
+            libavcodec-dev libavfilter-dev libavformat-dev libavutil-dev libswresample-dev libswscale-dev \
+            libasound2-dev libpipewire-0.3-dev libpulse-dev mesa-vulkan-drivers xvfb xauth xdotool \
+            xfonts-base fonts-dejavu-core dbus-x11 gnome-keyring
       - uses: actions/checkout@v6
         with:
           fetch-depth: 2
@@ -178,3 +183,33 @@ jobs:
           if grep -Eq '\((RPATH|RUNPATH)\)' "$RUNNER_TEMP/torrent-dynamic.txt"; then exit 1; fi
           sha256sum "$worker"
           python3 native/torrent-worker/verify_worker.py "$worker"
+      - name: Build and verify the actual paired Debian package
+        run: |
+          cd app2
+          rustup toolchain install "$RUST_VERSION" --profile minimal
+          rustup override set "$RUST_VERSION"
+          test "$(rustc --print host-tuple)" = x86_64-unknown-linux-gnu
+          cd ..
+          bash scripts/Build-Libmpv.sh "$RUNNER_TEMP/mediadeka-libmpv-debian"
+          bash scripts/Build-Desktop-Release.sh "$RUNNER_TEMP/mediadeka-libmpv-debian" \
+            "$RUNNER_TEMP/mediadeka-debian-release" --with-torrent-worker
+          (cd "$RUNNER_TEMP/mediadeka-debian-release" && sha256sum -c SHA256SUMS-linux-x64-debian13.txt)
+          bash scripts/Check-Desktop-Release.sh \
+            "$RUNNER_TEMP"/mediadeka-debian-release/Mediadeka-*-preview-linux-x64-debian13.deb \
+            --verify-worker-only
+      - name: Install package and execute the closed album scenario as a regular user
+        run: |
+          package=("$RUNNER_TEMP"/mediadeka-debian-release/Mediadeka-*-preview-linux-x64-debian13.deb)
+          test -f "${package[0]}"
+          test "${#package[@]}" -eq 1
+          apt-get install -y --no-install-recommends "${package[0]}"
+          bash scripts/Check-Desktop-Release.sh "${package[0]}" --verify-installed-worker
+          bash scripts/Check-Installed-Debian-Torrent.sh "$RUNNER_TEMP/mediadeka-debian-evidence"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-x64-debian13-torrent-worker
+          path: |
+            ${{ runner.temp }}/mediadeka-debian-release/*.deb
+            ${{ runner.temp }}/mediadeka-debian-release/SHA256SUMS-linux-x64-debian13.txt
+            ${{ runner.temp }}/mediadeka-debian-evidence/*.log
+          if-no-files-found: error

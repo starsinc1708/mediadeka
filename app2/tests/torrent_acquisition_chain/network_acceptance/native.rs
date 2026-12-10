@@ -28,6 +28,9 @@ use super::{
 #[path = "native_resume.rs"]
 mod native_resume;
 
+#[path = "installed_debian.rs"]
+mod installed_debian;
+
 const HELPER: &str = "mediadeka-torrent-worker";
 
 fn bundled_helper() -> std::path::PathBuf {
