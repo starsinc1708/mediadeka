@@ -95,17 +95,10 @@ impl Store {
             .map(|provider| provider.as_str())
             .unwrap_or("");
         let profile = identity.profile.as_deref().unwrap_or("");
-        let encoded = serde_json::to_string(&identity)?;
-        let retained = self.connect()?.query_row(
-            "SELECT retained FROM sound_cache WHERE identity = ?1",
-            [&encoded],
-            |row| row.get::<_, bool>(0),
-        );
-        match retained {
-            Ok(true) => return Ok(TrackAvailability::Download),
-            Ok(false) => return Ok(TrackAvailability::Cache),
-            Err(rusqlite::Error::QueryReturnedNoRows) => {}
-            Err(error) => return Err(error.into()),
+        match self.cached_audio_retention(&identity)? {
+            Some(true) => return Ok(TrackAvailability::Download),
+            Some(false) => return Ok(TrackAvailability::Cache),
+            None => {}
         }
         if provider.is_empty() {
             return Ok(TrackAvailability::Missing);
@@ -239,12 +232,15 @@ mod tests {
             &track("cached", Some(Media::Url("https://example.test".into()))),
         )
         .unwrap();
+        let cache_dir = directory.path().join("sound-cache");
+        fs::create_dir_all(&cache_dir).unwrap();
+        fs::write(cache_dir.join("audio-cached"), b"x").unwrap();
         store
             .connect()
             .unwrap()
             .execute(
                 "INSERT INTO sound_cache (identity, file_name, byte_count, last_played, quality)
-                 VALUES (?1, 'cached.flac', 1, 0, 'flac')",
+                 VALUES (?1, 'audio-cached', 1, 0, 'flac')",
                 [serde_json::to_string(&identity).unwrap()],
             )
             .unwrap();
