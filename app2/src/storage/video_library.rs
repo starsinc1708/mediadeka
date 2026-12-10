@@ -588,7 +588,8 @@ fn season_episodes(
          LEFT JOIN video_playback_state p
             ON p.video_id = i.id AND p.provider = ?2 AND p.profile_id = ?3
          WHERE e.season_id = ?1
-         ORDER BY e.number, i.id IS NULL, i.locator",
+         ORDER BY e.number, i.id IS NULL, p.video_id IS NULL, p.updated_at_ms DESC,
+                  p.video_id DESC, i.locator, i.id",
     )?;
     let rows = statement
         .query_map(params![season.as_str(), provider, profile_id], |row| {
