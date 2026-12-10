@@ -1,4 +1,5 @@
 mod object;
+mod organization;
 
 use crate::{tr, trf};
 
@@ -761,18 +762,16 @@ impl MainView {
                             } else {
                                 row.aria_selected(checked)
                             }
-                        })
-                        .when(!enabled, |row| {
-                            row.opacity(0.55)
-                                .cursor_default()
-                                .a11y_synthetic_children(|tree| tree.parent_node().set_disabled())
                         });
-                        let row = overlay::menu_item(
-                            row,
-                            layout,
-                            material,
-                            pointed && (focused || !active),
-                        );
+                        let row = if enabled {
+                            overlay::menu_item(row, layout, material, pointed && (focused || !active))
+                                .when(item.command.destructive() && !material.contrast(), |row| {
+                                    row.text_color(gpui::rgb(crate::ui::fluid_glass::tokens::ERROR))
+                                })
+                        } else {
+                            overlay::menu_item_disabled(row, layout, material)
+                                .a11y_synthetic_children(|tree| tree.parent_node().set_disabled())
+                        };
                         let row = row.when(checked.is_none(), |row| match &item.command {
                             Command::LibraryRadio(provider) => {
                                 row.child(crate::ui::assets::provider_mark(*provider, 16.))
@@ -913,7 +912,7 @@ impl MainView {
             )
         });
         let ui = &self.playlist;
-        match (kind, &ui.open) {
+        let items = match (kind, &ui.open) {
             (MenuKind::LibraryTrack(_), _) => menu
                 .recording
                 .iter()
@@ -1262,6 +1261,10 @@ impl MainView {
                 }
                 items
             }
+        };
+        match kind {
+            MenuKind::Import | MenuKind::Columns { .. } => items,
+            _ => organization::group_actions(items),
         }
     }
 
