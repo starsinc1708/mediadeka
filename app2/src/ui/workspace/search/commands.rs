@@ -1,3 +1,5 @@
+use std::hash::{DefaultHasher, Hash, Hasher};
+
 use gpui::{App, AppContext as _, Context, Window};
 use guise::IconName;
 
@@ -12,10 +14,11 @@ use crate::{
     },
 };
 
-#[derive(Clone, Eq, PartialEq)]
+#[derive(Clone, Eq, Hash, PartialEq)]
 pub(super) enum Choice {
     Entry(crate::music::ObjectKind, EntryKey),
     Recent(String),
+    FullSearch(String),
     Queue,
     ClearUpcoming(u64),
     Link(usize, usize, String, IconName),
@@ -29,6 +32,12 @@ pub(super) enum Choice {
 }
 
 impl Choice {
+    pub(super) fn element_key(&self) -> usize {
+        let mut hasher = DefaultHasher::new();
+        self.hash(&mut hasher);
+        hasher.finish() as usize
+    }
+
     pub(super) fn icon(&self) -> IconName {
         match self {
             Self::Entry(crate::music::ObjectKind::Track, _) => IconName::AudioLines,
@@ -36,6 +45,7 @@ impl Choice {
             Self::Entry(crate::music::ObjectKind::Artist, _) => IconName::UserRound,
             Self::Entry(_, _) | Self::Queue => IconName::ListMusic,
             Self::Recent(_) => IconName::History,
+            Self::FullSearch(_) => IconName::Search,
             Self::ClearUpcoming(_) => IconName::ListX,
             Self::Link(_, _, _, glyph) => *glyph,
             Self::Pin(_, true) => IconName::PinOff,
@@ -51,6 +61,7 @@ impl Choice {
     pub(super) fn shortcut(&self) -> Option<&'static str> {
         match self {
             Self::Space => Some("Ctrl+Shift+S"),
+            Self::FullSearch(_) => Some("Ctrl+Enter"),
             _ => None,
         }
     }
@@ -59,6 +70,7 @@ impl Choice {
 pub(super) enum Run {
     Entry(std::sync::Arc<crate::music::library::Entry>),
     Recent(String),
+    FullSearch(String),
     Queue,
     ClearUpcoming(u64),
     Link(Destination),
@@ -162,7 +174,7 @@ impl MainView {
     pub(super) fn run_palette_command(&mut self, run: Run, window: &mut Window, cx: &mut Context<Self>) {
         match run {
             Run::Entry(entry) => self.open_saved_search_entry(&entry, window, cx),
-            Run::Recent(query) => self.choose_search_suggestion(&query, window, cx),
+            Run::Recent(query) | Run::FullSearch(query) => self.choose_search_suggestion(&query, window, cx),
             Run::Queue => self.toggle_queue_panel_from_home(window, cx),
             Run::ClearUpcoming(revision) => {
                 self.player.update(cx, |bar, cx| bar.clear_upcoming(revision, cx));

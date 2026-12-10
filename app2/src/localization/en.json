@@ -1282,6 +1282,7 @@
   "search.palette-space": "Change music space",
   "search.palette-empty-actions": "No matching actions",
   "search.palette-empty-catalog": "No saved matches. Press Enter to open full search.",
+  "search.palette-full-search": "Search for “{query}”",
   "search.palette-selected": "Selected result: {title} · {index} of {total}",
   "search.palette-hint": "↑↓ select · Tab groups · > actions · Esc close",
   "search.palette-searching": "Searching your library…",

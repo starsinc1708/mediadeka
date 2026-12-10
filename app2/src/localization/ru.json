@@ -1282,6 +1282,7 @@
   "search.palette-space": "Сменить музыкальное пространство",
   "search.palette-empty-actions": "Нет подходящих действий",
   "search.palette-empty-catalog": "Нет сохранённых совпадений. Enter откроет полный поиск.",
+  "search.palette-full-search": "Искать «{query}»",
   "search.palette-selected": "Выбран результат: {title} · {index} из {total}",
   "search.palette-hint": "↑↓ выбор · Tab группы · > действия · Esc закрыть",
   "search.palette-searching": "Ищем в медиатеке…",

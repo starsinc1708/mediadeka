@@ -131,10 +131,10 @@ impl Palette {
             .iter()
             .flat_map(|entries| entries.iter().take(PALETTE_GROUP_LIMIT).cloned())
             .collect();
-        self.highlighted = match self.highlighted {
-            Some(index) if index < self.rows.len() => Some(index),
-            Some(_) => self.rows.len().checked_sub(1),
-            None => None,
+        self.highlighted = match &self.selected {
+            Some(Choice::Entry(_, key)) => self.rows.iter().position(|entry| &entry.key == key),
+            Some(_) => None,
+            None => self.highlighted.and_then(|index| self.rows.len().checked_sub(1).map(|last| index.min(last))),
         };
     }
 }
@@ -554,6 +554,18 @@ impl MainView {
 
         }
         rows.extend(self.palette_commands(input.strip_prefix('>').unwrap_or(input).trim(), &scope.sources, cx));
+        if !input.starts_with('>')
+            && (scope.sources.includes_local() || scope.sources.includes_remote())
+            && matches!(SearchInput::new(ObjectKind::Track, input), Some(SearchInput::Text { .. }))
+        {
+            rows.push(Row {
+                key: Choice::FullSearch(input.to_owned()),
+                group: crate::tr!("navigation.search"),
+                title: crate::trf!("search.palette-full-search", query = input),
+                detail: String::new(),
+                run: Run::FullSearch(input.to_owned()),
+            });
+        }
         rows
     }
 
@@ -580,6 +592,7 @@ impl MainView {
         let rows = self.palette_rows(window, cx);
         let palette = &search.palette;
         let total = rows.len();
+        let has_saved_results = rows.iter().any(|row| matches!(&row.key, Choice::Entry(..)));
         let viewport = window.viewport_size();
         let short = viewport.height < px(500.);
         let min_width = if viewport.width < px(900.) { 280. } else { 320. };
@@ -606,7 +619,7 @@ impl MainView {
         for (index, item) in rows.into_iter().enumerate() {
             if group != Some(item.group) {
                 group = Some(item.group);
-                list = list.child(div().id(("search-palette-group", index)).role(Role::Heading).aria_label(item.group).flex_none()
+                list = list.child(div().id(("search-palette-group", item.group)).role(Role::Heading).aria_label(item.group).flex_none()
                     .px(px(space::SM)).pt(px(space::XS)).pb(px(2.))
                     .text_size(px(text::CAPTION)).text_color(secondary()).child(item.group));
             }
@@ -616,7 +629,7 @@ impl MainView {
             }
             let subtitle = item.key.shortcut().map_or_else(|| item.detail.clone(), str::to_owned);
             let name = if subtitle.is_empty() { item.title.clone() } else { format!("{} · {subtitle}", item.title) };
-            let row = button(("workspace-search-palette-row", index), name, 800 + index as isize)
+            let row = button(("workspace-search-palette-row", item.key.element_key()), name, 800 + index as isize)
                 .role(Role::ListBoxOption).aria_selected(selected).tab_stop(false)
                 .h(px(row_height)).gap(px(space::SM)).px(px(space::SM)).text_size(px(text::METADATA));
             let row = active_descendant(row, selected, &search.suggestions_focus, window);
@@ -635,7 +648,7 @@ impl MainView {
         let notice = palette.error.clone().or_else(|| {
             if palette.pending {
                 Some(crate::tr!("search.palette-searching").to_owned())
-            } else if total == 0 {
+            } else if total == 0 || (!command_mode && !has_saved_results && !search.text(cx).trim().is_empty()) {
                 Some(if command_mode {
                     crate::tr!("search.palette-empty-actions")
                 } else {
@@ -649,7 +662,8 @@ impl MainView {
             } else { None }
         });
         if let Some(message) = notice {
-            list = list.child(div().flex_none().px(px(space::SM)).text_size(px(text::CAPTION))
+            list = list.child(div().id("workspace-search-palette-notice").role(Role::Status)
+                .aria_label(message.clone()).flex_none().px(px(space::SM)).text_size(px(text::CAPTION))
                 .text_color(secondary()).child(message));
         }
         let status = live.unwrap_or_else(|| crate::tr!("search.palette-hint").to_owned());
@@ -670,10 +684,11 @@ impl MainView {
         let key = event.keystroke.key.as_str();
         let modifiers = event.keystroke.modifiers;
         let group_key = key == "tab" && !modifiers.control && !modifiers.alt && !modifiers.platform;
-        if !search.palette_visible(window, cx) || (!group_key && modifiers.modified()) {
+        let full_search = key == "enter" && modifiers.control && !modifiers.shift && !modifiers.alt && !modifiers.platform;
+        if !search.palette_visible(window, cx) || (!group_key && !full_search && modifiers.modified()) {
             return;
         }
-        if !matches!(key, "up" | "down" | "enter" | "escape" | "tab") {
+        if !matches!(key, "up" | "down" | "enter" | "escape" | "tab" | "home" | "end") {
             return;
         }
         if key == "escape" {
@@ -682,12 +697,20 @@ impl MainView {
             let rows = self.palette_rows(window, cx);
             let current = search.palette.selected.as_ref().and_then(|current| rows.iter().position(|row| &row.key == current));
             match key {
-                "up" | "down" | "tab" if !rows.is_empty() => {
+                "enter" if full_search => {
+                    if let Some(full) = rows.iter().find(|row| matches!(&row.key, Choice::FullSearch(_))) {
+                        self.activate_palette_choice(&full.key, window, cx);
+                    }
+                }
+                "up" | "down" | "tab" | "home" | "end"
+                    if !rows.is_empty() && (!matches!(key, "home" | "end") || current.is_some()) => {
                     let count = rows.len();
                     let starts: Vec<_> = (0..count)
                         .filter(|&i| i == 0 || rows[i - 1].group != rows[i].group)
                         .collect();
                     let next = match (current, key) {
+                        (_, "home") => 0,
+                        (_, "end") => count - 1,
                         (Some(i), "tab") if modifiers.shift => starts.iter().copied().rev()
                             .find(|&j| rows[j].group != rows[i].group && j < i)
                             .unwrap_or_else(|| *starts.last().unwrap()),
