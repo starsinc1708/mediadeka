@@ -224,7 +224,7 @@ impl MainView {
                 )
                 .child(
                     self.settings_section(4, section_size, compact, &anchors[4], cx)
-                        .child(self.sound_settings(interactive, cx)),
+                        .child(self.sound_settings(interactive, window, cx)),
                 )
                 .child(
                     self.settings_section(5, section_size, compact, &anchors[5], cx)
