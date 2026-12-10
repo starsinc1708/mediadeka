@@ -213,6 +213,14 @@ pub(crate) fn available_tracks(
         let Some((_, current)) = store.local_library_track(path)? else {
             continue;
         };
+        let cached = &track.entry.track;
+        if current.title != cached.title
+            || current.artist != cached.artist
+            || current.album != cached.album
+            || current.duration != cached.duration
+        {
+            continue;
+        }
         if let Some(candidates) = &repeat_candidates
             && !candidates.iter().any(|(_, _, fresh, plays)| {
                 fresh.id == track.entry.track.id

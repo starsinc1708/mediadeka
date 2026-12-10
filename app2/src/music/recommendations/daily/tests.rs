@@ -58,3 +58,64 @@ fn same_day_writers_preserve_snapshot_until_refresh_and_recover_after_clock_roll
         (day, 5, 1)
     );
 }
+
+#[test]
+fn existing_file_with_different_indexed_metadata_does_not_inherit_a_snapshot() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::open(directory.path()).unwrap();
+    let paths = ["first", "replacement", "unplugged", "last"].map(|name| {
+        let path = directory.path().join(format!("{name}.wav"));
+        fs::write(&path, b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x80\x3e\0\0\x02\0\x10\0data\x02\0\0\0\0\0").unwrap();
+        path
+    });
+    let playlist = store.create_local_playlist("Fixture", &paths).unwrap();
+    let entries: Vec<_> = store
+        .local_playlist(playlist)
+        .unwrap()
+        .unwrap()
+        .tracks
+        .into_iter()
+        .enumerate()
+        .map(|(index, track)| DailyTrack {
+            entry: QueueEntry {
+                playlist: PlaylistKey::Local(playlist),
+                playlist_revision: None,
+                index,
+                track,
+                recommendations: Vec::new(),
+            },
+            reasons: Vec::new(),
+            repeat_plays: None,
+            last_played: None,
+            favorite_artist: None,
+        })
+        .collect();
+    assert_eq!(entries.len(), 4);
+    let unchanged = [
+        entries[0].entry.track.id.clone(),
+        entries[3].entry.track.id.clone(),
+    ];
+    let database = rusqlite::Connection::open(directory.path().join("mediadeka.sqlite3")).unwrap();
+    let changed = database
+        .execute(
+            "UPDATE local_playlist_track SET title = 'Different recording' WHERE path = ?1",
+            [&entries[1].entry.track.id],
+        )
+        .unwrap();
+    assert_eq!(changed, 1);
+    fs::remove_file(&entries[2].entry.track.id).unwrap();
+
+    let accepted = available_tracks(
+        &store,
+        Category::Daily,
+        Category::Daily.today(),
+        entries,
+        &AtomicBool::new(false),
+    )
+    .unwrap();
+    let actual = accepted
+        .into_iter()
+        .map(|track| track.entry.track.id)
+        .collect::<Vec<_>>();
+    assert_eq!(actual, unchanged);
+}
