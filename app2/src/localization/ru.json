@@ -1453,6 +1453,7 @@
   "settings.eq-gain": "Усиление, дБ",
   "settings.eq-import-autoeq": "Импорт AutoEQ/REW из буфера обмена",
   "settings.eq-import-file": "Импорт файла AutoEQ/REW",
+  "settings.eq-invalid-draft": "Исправьте значения полос. На графике пока показана последняя корректная кривая.",
   "settings.eq-invalid-output": "Некорректная привязка пресета к аудиовыходу.",
   "settings.eq-limit": "Доступно до 12 пресетов и 32 привязок к аудиовыходам.",
   "settings.eq-name-length": "Введите название пресета длиной от 1 до 48 знаков.",

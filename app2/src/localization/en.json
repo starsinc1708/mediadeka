@@ -1453,6 +1453,7 @@
   "settings.eq-gain": "Gain, dB",
   "settings.eq-import-autoeq": "Import AutoEQ/REW from clipboard",
   "settings.eq-import-file": "Import AutoEQ/REW file",
+  "settings.eq-invalid-draft": "Correct the band values. The graph still shows the last valid curve.",
   "settings.eq-invalid-output": "The preset assignment for this audio output is invalid.",
   "settings.eq-limit": "Up to 12 presets and 32 audio output assignments are supported.",
   "settings.eq-name-length": "Enter a preset name between 1 and 48 characters.",

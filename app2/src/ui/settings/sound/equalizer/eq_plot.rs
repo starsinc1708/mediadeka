@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use crate::{
     playback::{
         EqBand,
-        eq_response::{self, PLOT_MAX_HZ, PLOT_MIN_HZ, PLOT_POINTS},
+        eq_response::{PLOT_MAX_HZ, PLOT_MIN_HZ},
     },
     ui::{
         MainView,
@@ -209,6 +209,7 @@ impl BandDrag {
 
 pub(super) fn plot(
     bands: &[EqBand],
+    points: Rc<[f64]>,
     focus: &[FocusHandle],
     drag: &BandDrag,
     mode: Mode,
@@ -223,7 +224,6 @@ pub(super) fn plot(
     let face = Material::new(Kind::Recessed, accent)
         .style(Interaction::Rest)
         .flat;
-    let painted = bands.to_vec();
     let nodes = bands.to_vec();
     let bounds = canvas(
         move |_bounds, _, _| {
@@ -271,7 +271,6 @@ pub(super) fn plot(
                         window.paint_quad(fill(line, grid));
                     }
                     let mut path = PathBuilder::stroke(px(1.5));
-                    let points: Vec<f64> = eq_response::curve(&painted, PLOT_POINTS).collect();
                     for (index, value) in points.iter().enumerate() {
                         let x = bounds.origin.x
                             + bounds.size.width * (index as f32 / (points.len() - 1) as f32);
