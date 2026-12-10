@@ -8,6 +8,9 @@ sources:
   - v2-docs/quality/ci-wave.md
   - v2-docs/quality/testing-strategy.md
   - v2-docs/integrations/release-updates.md
+  - .github/workflows/windows.yml
+  - app2/examples/capture_window/catalog_ux.rs
+  - app2/tests/torrent_acquisition_chain/network_acceptance/native.rs
   - scripts/Build-Release.ps1
   - scripts/Check-Desktop-Release.sh
 depends_on:
@@ -97,18 +100,18 @@ TIM-66. Они не останавливают разработку незави
 | ID | Критерий | Класс | Состояние | Доказательство или действие | Владелец |
 | --- | --- | --- | --- | --- | --- |
 | R1 | Зафиксированы версия, тег, объём релиза и release notes | Обязательный | NOT VERIFIED | TIM-66; заметки и известные ограничения ещё не собраны для кандидата | Release Coordinator |
-| R2 | Пакет собран из чистого коммита, есть `build-info.json` и SHA-256 | Обязательный | PARTIAL | `v0.2.1-preview`: `build-info.json` содержит `6d14c070`, версию `0.2.1`, feature `embedded-dxbc`; SHA-256 совпал с `SHA256SUMS.txt`. Для нового кандидата прогон повторить | Release Coordinator |
-| R3 | Обязательные проверки CI зелёные на проверяемом дереве | Обязательный | PARTIAL | На `eb3cfe4f` checks `check`, `linux-x64`, `macos-arm64` — `success`. Кандидат волны ещё не собран | CI-владелец |
+| R2 | Пакет собран из чистого коммита, есть `build-info.json` и SHA-256 | Обязательный | PARTIAL | Исторические ZIP тега `v0.2.1-preview` и [Windows paired Preview](#tim-126-аудит-windows-preview) проверены по хешам; пакетов на итоговом SHA нет | Release Coordinator |
+| R3 | Обязательные проверки CI зелёные на проверяемом дереве | Обязательный | PARTIAL | Есть успешные проверки прежних деревьев и адресный Windows paired job; [как минимум один шаг GUI упал](#tim-126-аудит-windows-preview), нового полного CI на итоговом SHA нет | CI-владелец |
 | R4 | Серверная защита `main` включена | Обязательный | PASS | 2026-12-07 включены обязательный PR, strict-проверки `check`, `linux-x64`, `macos-arm64`, запрет force push, удаления и bypass (`enforce_admins=true`) | Владелец репозитория |
 | R5 | Чистая установка проверена на Windows, Linux и macOS | Обязательный | PARTIAL | Парный Windows Preview содержит обе DLL; обычному ZIP требуется Visual C++ Redistributable v14 x64. Smoke парного ZIP на CI-раннере пройден; чистая клиентская Windows VM и новый прогон проверки пакетов на трёх ОС ещё нужны. См. TIM-180 | Release Coordinator (упаковка/документация) и QA Engineer (проверка) |
 | R6 | Обновление с предыдущей версии сохраняет профиль, откат определён | Обязательный | NOT VERIFIED | Нет автоматической резервной копии профиля перед миграцией; старая версия отвергает более новую схему `NewerVersion`. Нужен сценарий «копия профиля → обновление → откат» | QA Engineer |
 | R7 | Уведомления и исходники сторонних компонентов собраны для пакета | Обязательный | OWNER_REVIEW_REQUIRED | Windows ZIP не содержит лицензию и исходники libmpv/FFmpeg; Linux DEB содержит LGPL-текст и исходники mpv, но динамически зависит от FFmpeg Ubuntu с `--enable-gpl`. Факты и вопросы владельцу — в [аудите компонентов](license-audit.md) и TIM-176 | Rust Developer и владелец |
-| R8 | Подлинность установщика соответствует фактическому сценарию обновления | Условный | PASS (ручная установка) | Windows EXE `NotSigned`, аттестации нет, `immutable=false`; приложение не запускает установщик, поэтому достаточно ручной установки с проверкой SHA-256 и честного описания. Если запуск установщика включат, R8 возвращается в обязательные | Release Coordinator |
+| R8 | Подлинность установщика соответствует фактическому сценарию обновления | Условный | PARTIAL | Для исторического тега проверена ручная установка по хешам; EXE `NotSigned`, аттестации нет, `immutable=false`. Для нового кандидата сверить статус подписи и release notes. Если приложение начнёт запускать установщик автоматически, подпись и аттестация обязательны | Release Coordinator |
 | R9 | Нет обязательной платной зависимости для ядра Beta | Обязательный | PASS | Локальная медиатека и бесплатные источники не требуют покупки. Spotify поддерживается; Premium нужен для полного воспроизведения по условиям самого Spotify и не является платной зависимостью Mediadeka | LEAD |
-| R10 | Основные сценарии не регрессировали | Обязательный | PARTIAL | Волновые тесты и прошлые нативные прогоны есть; нужен повтор на кандидате: чистый профиль, локальный трек, поиск, очередь, история, настройки | QA Engineer |
+| R10 | Основные сценарии не регрессировали | Обязательный | PARTIAL | [Подтверждена цепочка разрешённый FLAC → импорт → libmpv на старом Windows Preview](#tim-126-аудит-windows-preview). На итоговом кандидате повторить с чистым профилем: локальный трек, поиск, очередь, история и настройки | QA Engineer |
 | R11 | Данные и приватность защищены при обновлении и сбоях | Обязательный | PARTIAL | TIM-172 не выполнен; нужен компактный сценарий целостности SQLite, offline и перезапуска | QA Engineer |
 | R12 | Пользовательская документация и известные ограничения актуальны | Обязательный | PARTIAL | Корневой и пакетный README перечисляют три платформы и ручную установку, но `v2-docs/README.md` во введении называет только Windows x64, а `SPEC.md` всё ещё указывает пакет `0.1.3`. Нужны Beta-заметки и единая матрица платформ | Release Coordinator |
-| R13 | Независимая финальная приёмка релиз-кандидата | Обязательный | NOT STARTED | TIM-126 | Code Reviewer |
+| R13 | Независимая финальная приёмка релиз-кандидата | Обязательный | PARTIAL | TIM-126: [доказательства Windows Preview сверены](#tim-126-аудит-windows-preview), но итоговый объединённый кандидат ещё не принят | Code Reviewer |
 
 ## Условные и внешние критерии
 
@@ -205,6 +208,76 @@ Linear сейчас отмечает перечисленные карточки
 > [Microsoft Visual C++ Redistributable v14 x64](https://aka.ms/vc14/vc_redist.x64.exe).
 > Более ранние сборки Windows и запуск парного ZIP на чистой клиентской VM
 > без установленного runtime пока не подтверждены.
+
+### TIM-126: аудит Windows Preview
+
+Сверка 2026-12-10 UTC, без запуска новых сборок, проверок CI и публикации.
+Аудит различает [релиз с тегом `v0.2.1-preview`](https://github.com/starsinc1708/mediadeka/releases/tag/v0.2.1-preview),
+[архив GitHub Actions с тем же номером версии](https://github.com/starsinc1708/mediadeka/actions/runs/48667118562/artifacts/16466399818)
+и [дерево автономной интеграции](https://github.com/starsinc1708/mediadeka/tree/038164bb8d4dbe6cffac8e9933d0ec6d448c83c8).
+Это три разные точки: номер версии пакета сам по себе не доказывает его происхождение.
+
+| Объект | Проверенное происхождение или SHA-256 |
+| --- | --- |
+| Checkout сборки и `build-info.json` | `73c097e84a972dc1dda615cc03f9c62c2b2b2439` из `implementation/linear-github-issues`, `working_tree_dirty=false`, `0.2.1`, `release`, `x86_64-pc-windows-msvc`, `embedded-dxbc,windows-torrent-worker`, без `capture` |
+| Windows и компиляторы | Серверный раннер Windows Server 2025 Datacenter `10.0.26100`, образ `windows-2025-vs2026` `20261129.326.1`; Rust `1.100.0` (`0ef1bc386`), C++ MSVC `19.52.37029.0`, статический libtorrent `2.0.11`, vcpkg `9eec002df1cd109f8f104cd966a763daf9751489` |
+| Внешний GitHub-архив / внутренний ZIP | `03cf992350634a74bf5d8fe2247d25bc422160b637db51706ca8e6f3f5eefef8` / `b7ee552f80b87191696239fc2cef4d07bf67f3302fa562cc551d6b27a5be7f4e` |
+| Исполняемый файл продукта `mediadeka.exe` | `7560d65174e1cfcf30c6ac1140031688135f5f612b266888b8f722b757aaefa6` |
+| `mediadeka-torrent-worker.exe` / `libmpv-2.dll` | `607c711d58b500290a43936f4ae854ed1e43f54e944092acb9b2c4bb06880ffc` / `88c13c8a806195706918fc1c5ecfbcd466e3590a527f567bf479ccd081903dd0` |
+| Отдельный `acceptance.exe`, не программа из ZIP | `2747c1926c3f36a54cc1880941af9f755c4b1b9ba52afbdee1c6a735d636edf0` по логу; features `capture,windows-torrent-worker,embedded-dxbc`, оптимизация crate Mediadeka отключена в тестовом бинаре |
+| [Архив кадров и A11y](https://github.com/starsinc1708/mediadeka/actions/runs/48667118562/artifacts/16468931807) | `70fb24841a216ad8f1b5cc3bfe53dd7d08e937a45a08208ead6b1a3faa91f269`; отдельный тестовый `capture-window.exe`, его хеш в логе не зафиксирован |
+
+Архивы скачаны через авторизованный GitHub-коннектор. Внешние хеши совпали
+с метаданными Actions, ZIP, EXE, worker и хеши библиотек совпали с
+`SHA256SUMS-windows-x64-paired-validation.txt` и применимыми полями
+`build-info.json`; перепроверены `libmpv-2.dll`, `vcruntime140.dll`,
+`vcruntime140_1.dll` и `vulkan-1.dll`. Хеши `Cargo.lock` и манифеста
+vcpkg совпадают с байтами checkout этого SHA после преобразования LF → CRLF.
+У обоих PE32+ EXE нет встроенной таблицы сертификатов; проверка цепочки
+Authenticode в Windows не выполнялась. Хеши не заменяют подпись издателя.
+Пакет содержит уведомления зависимостей воркера и Vulkan Loader, но
+инвентаризация ZIP не нашла уведомления и пакеты исходников libmpv/FFmpeg.
+Решение владельца по упаковке остаётся в TIM-176. Actions назначил срок
+хранения до 2026-12-17; доступ владельца к архиву отдельно не проверялся.
+
+| Сценарий | Факт на проверенном SHA | Остаток |
+| --- | --- | --- |
+| Старый paired ZIP и диагностика | [Сборка `73c36fe2`](https://github.com/starsinc1708/mediadeka/actions/runs/48650419626/job/149524016003) сохранила ZIP, но штатный worker case упал. [Повтор `feadd3d0` на том же ZIP](https://github.com/starsinc1708/mediadeka/actions/runs/48658619765/job/149553154284) не подтвердил завершение владельца, отмену и resume. [A/B `f51fa967`](https://github.com/starsinc1708/mediadeka/actions/runs/48662834883/job/149568029232), строки 308–313: пустое окружение — нет TCP, только `SystemRoot` — TCP, блок и проверенный файл | Не переносить результаты старых прогонов на другой ZIP |
+| Новый worker и playback | [Полный лог `73c097e8`](https://github.com/starsinc1708/mediadeka/actions/runs/48667118562/job/149583101385), строки 3247–3270: HTTPS → выбранный FLAC 44,1 кГц/16 бит → проверка байтов → импорт → штатный libmpv после закрытия сида; отдельно cancel без импорта, resume без повторной загрузки проверенных блоков и выход worker при закрытии владельца | Проверен синтетический разрешённый стенд и отдельный acceptance EXE с DLL/worker из ZIP, не физический аудиовыход и не ручной проход на продуктовой сборке |
+| iTunes и гостевой поиск | Живой гостевой iTunes adapter прошёл (3312–3315). UI 800 × 400 при 100% сохранил четыре пары PNG/A11y, но `--catalog-ux --compact` завершился с кодом 1: прежний `workspace-search-suggestions` отсутствует (3336–3349) | Capture исправлен в `92cb7324`, повтор нативного ввода, выбора и возврата по истории не подтверждён; проверка REST-адаптера не заменяет GUI |
+| Панель загрузок | После реального импорта одна пара `downloads/downloads-imported.png` и `downloads/downloads-imported-a11y.json` на 800 × 400 при 100%; A11y сообщает «В медиатеке» и «Слушать с диска: Fixture two» (3368–3373) | Это экран завершённого задания, не полная проверка прогресса, ошибок и управления очередью |
+| Карточки артиста и альбома | На синтетических данных 39/39 и 36/36 пар для compact 100%, 150% и contrast/reduced motion, все шесть `result.json` присутствуют. Обе wide остановились на 1028 × 780 вместо 1920 × 1080: по одному кадру и без `result.json` (3397–3510, 3512–3625) | В текущем workflow compact выделен отдельно. Нужен свежий прогон и отдельная wide-приёмка; зелёное состояние job не закрывает шаги `continue-on-error` |
+| Итоговое дерево | База аудита `7df3606b340a3b02f86d34a43715174bb3b06a71`; при последней сверке remote HEAD — `038164bb8d4dbe6cffac8e9933d0ec6d448c83c8`. Он включает Preview SHA, `feature/torrent-acquisition` на `f51fa967` и стабильный `main` на `71d881f21d77fd7062d615f442a64731d2f5bf6d`. Интеграция впереди main на 236 коммитов, не слита. Для HEAD не найдено прогонов push/PR/dispatch; [Windows push предка `025ddac0`](https://github.com/starsinc1708/mediadeka/actions/runs/48676354415) skipped | Зелёные [Windows](https://github.com/starsinc1708/mediadeka/actions/runs/48662842434) и [Linux/macOS](https://github.com/starsinc1708/mediadeka/actions/runs/48662842520) относятся к отдельному PR на `f51fa967` (Debian torrent worker skipped). Нужны обязательные CI, пакеты и нативный smoke на одном итоговом SHA |
+
+Частичный лог не заменяет проверку шага целиком:
+сверять нужно итог каждого сценария с артефактом и его контрольной суммой.
+Защитный `reuse_run` принимает артефакт из `feature/torrent-acquisition`
+и проверяет совпадение продуктовых исходников. Новый архив собран из
+интеграционной ветки, а более старый архив отличается по исходникам; не
+использовать повтор как замену проверке нового кандидата.
+
+На [GitHub Issues](https://github.com/starsinc1708/mediadeka/issues?q=is%3Aissue+is%3Aopen)
+найдено 13 открытых карточек на момент сверки. Особенно важны для приёмки
+[#23](https://github.com/starsinc1708/mediadeka/issues/23) (зависимости),
+[#27](https://github.com/starsinc1708/mediadeka/issues/27) и
+[#28](https://github.com/starsinc1708/mediadeka/issues/28) (нативный интерфейс),
+[#30](https://github.com/starsinc1708/mediadeka/issues/30) (D3D11 под нагрузкой),
+[#64](https://github.com/starsinc1708/mediadeka/issues/64) (комбинированный UX).
+[#61](https://github.com/starsinc1708/mediadeka/issues/61) остаётся отдельной
+задачей внутреннего Spotify PCM и не отменяет предусмотренный Beta путь через
+Soloist. Аудит не меняет статусы этих карточек.
+
+**Вердикт TIM-126: PARTIAL, не выпускать по этим доказательствам.** Нужны
+релизные пакеты без `capture`, чистая клиентская Windows 11 25H2 x64 без
+предустановленного runtime, установленный DEB и нативный macOS arm64,
+новые кадры и A11y, обновление/откат из копии профиля, проверка SQLite и
+приватности после перезапуска, лицензии, release notes и независимый повтор
+на одном SHA. Внешние проверки используют только разрешённые тестовые
+профили и устройства; аккаунты/ключ Soloist, физическое оборудование и
+подпись, если она понадобится для выбранного способа доставки, оформляются
+по [списку действий владельца](../USER-ACTIONS.md) и
+[протоколу внешней приёмки](external-acceptance.md). Не изменять условия
+Beta и не публиковать окончательный релиз по итогам этого аудита.
 
 ### Факты упаковки и вопросы владельцу
 
