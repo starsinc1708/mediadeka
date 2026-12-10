@@ -29,6 +29,8 @@ impl MainView {
             return None;
         }
         let mix = self.home_daily_mix(cx);
+        let version = mix.map(|mix| mix.generated_at);
+        let scope = self.home.space.clone();
         let loading = self.home_daily_mix_loading(cx);
         let notice = self.home_daily_mix_notice(cx);
         let stale = self.home_daily_mix_stale(cx);
@@ -57,8 +59,12 @@ impl MainView {
                                 .tab_order(36),
                             layout.glass,
                         )
-                        .on_click(cx.listener(|view, _, window, cx| {
-                            view.play_home_daily_mix(window, cx);
+                        .on_click(cx.listener(move |view, _, window, cx| {
+                            if view.home.space == scope
+                                && view.home_daily_mix(cx).map(|mix| mix.generated_at) == version
+                            {
+                                view.play_home_daily_mix(window, cx);
+                            }
                         })),
                 )
             })
