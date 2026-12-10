@@ -480,10 +480,15 @@ impl Driver {
             self.transition.attempted = true;
             return Ok(false);
         }
-        if let Err(error) = incoming.mpv.set_blend_gain(1.) {
-            self.cancel_transition();
-            self.transition.attempted = true;
-            self.frame.error = Some(error);
+        let handoff_result = incoming.mpv.set_blend_gain(1.).and_then(|()| {
+            if matches!(incoming.stage, Stage::Mixing { held: true, .. }) && !incoming.user_paused {
+                incoming.mpv.set_option(c"pause", c"no")
+            } else {
+                Ok(())
+            }
+        });
+        if let Err(error) = handoff_result {
+            self.cancel_failed_incoming(error);
             return Ok(false);
         }
         let Some(handoff) = self.outgoing_handoff() else {
