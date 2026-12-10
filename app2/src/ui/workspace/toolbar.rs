@@ -38,6 +38,7 @@ impl MainView {
         let geometry = Geometry::for_window(window);
         let search_width = geometry.search_max();
         let gap = geometry.responsive_width(space::XS, space::MD);
+        let editor_bounds = self.workspace.search.editor_bounds.clone();
         let search = SearchInput::new(
             "home-search",
             self.workspace.search.field(),
@@ -75,6 +76,11 @@ impl MainView {
                     .min_w(px(if compact { 120. } else { 200. }))
                     .max_w(px(search_width))
                     .capture_key_down(cx.listener(Self::on_search_suggestion_key))
+                    .on_children_prepainted(move |children, _, _| {
+                        if let Some(&editor) = children.first() {
+                            editor_bounds.set(editor);
+                        }
+                    })
                     .child(search)
                     .children(self.palette_results(window, material, cx)),
             )

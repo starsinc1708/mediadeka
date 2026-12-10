@@ -27,7 +27,7 @@ use crate::{
         components::{
             Activate, button,
             glass_control::Material,
-            overlay::{MenuLayout, active_descendant, menu_surface},
+            overlay::{MenuLayout, TriggerBounds, active_descendant, menu_surface},
             search_input,
         },
         design_system::controls::{ControlState, ControlVariant},
@@ -52,6 +52,7 @@ const PALETTE_KINDS: [ObjectKind; 4] = [
 
 pub(in crate::ui) struct SearchBar {
     field: Entity<TextInput>,
+    pub(super) editor_bounds: TriggerBounds,
     previous_focus: Option<FocusHandle>,
     pub(super) suggestions_focus: FocusHandle,
     history: Vec<HistoryItem>,
@@ -159,6 +160,7 @@ impl SearchBar {
             });
         Self {
             field,
+            editor_bounds: TriggerBounds::default(),
             previous_focus: None,
             suggestions_focus: cx.focus_handle(),
             history: Vec::new(),
@@ -326,6 +328,7 @@ impl SearchBar {
     /// Show the query of the current `Search` route. Other routes keep the
     /// field empty, so typed text never changes the route by itself.
     pub(super) fn show_route(&mut self, route: &Route, cx: &mut Context<MainView>) {
+        self.previous_focus = None;
         self.torrserver_input = false;
         let query = match route {
             Route::Search { query, .. } => query.as_str(),
@@ -376,18 +379,23 @@ impl SearchBar {
         window: &mut Window,
         cx: &mut Context<MainView>,
     ) {
+        let previous = self.previous_focus.take();
+        self.close(route_query, cx);
+        window.focus(previous.as_ref().unwrap_or(root), cx);
+    }
+
+    fn close(&mut self, route_query: &str, cx: &mut Context<MainView>) {
+        self.previous_focus = None;
         self.torrserver_input = false;
         self.highlighted = None;
         self.hide_suggestions = true;
         self.reset_palette();
         self.field.update(cx, |field, cx| {
-            field.set_text(route_query, cx);
+            if field.text() != route_query {
+                field.set_text(route_query, cx);
+            }
             field.set_placeholder(crate::tr!("search.all-music"), cx);
         });
-        match self.previous_focus.take() {
-            Some(previous) => window.focus(&previous, cx),
-            None => window.focus(root, cx),
-        }
         cx.notify();
     }
 
@@ -584,6 +592,14 @@ impl MainView {
         cx.notify();
     }
 
+    fn close_palette_without_focus(&mut self, cx: &mut Context<Self>) {
+        let query = match self.workspace.routes.current() {
+            Route::Search { query, .. } => query.clone(),
+            _ => String::new(),
+        };
+        self.workspace.search.close(&query, cx);
+    }
+
     pub(super) fn palette_results(&self, window: &Window, material: Material, cx: &Context<Self>) -> Option<AnyElement> {
         let search = &self.workspace.search;
         if !search.palette_visible(window, cx) {
@@ -671,6 +687,11 @@ impl MainView {
             .accessibility_id("workspace-search-palette-panel").role(Role::Group)
             .absolute().top(relative(1.)).left_0().right_0().mt(px(space::XS))
             .min_w(px(min_width)).p(px(space::XS)).occlude().border_1().rounded(px(radius::POPOVER))
+            .on_mouse_down_out(cx.listener(|view, event, _, cx| {
+                if !view.workspace.search.editor_bounds.get().contains(&event.position) {
+                    view.close_palette_without_focus(cx);
+                }
+            }))
             .shadow_lg().child(list)
             .child(div().id("workspace-search-palette-status").accessibility_id("workspace-search-palette-status")
                 .role(Role::Status).aria_label(status.clone()).px(px(space::SM)).pt(px(space::XS))
@@ -696,7 +717,22 @@ impl MainView {
         } else {
             let rows = self.palette_rows(window, cx);
             let current = search.palette.selected.as_ref().and_then(|current| rows.iter().position(|row| &row.key == current));
+            let group_target = group_key.then(|| match current {
+                Some(index) if modifiers.shift => (0..index).rev().find(|&previous| {
+                    (previous == 0 || rows[previous - 1].group != rows[previous].group)
+                        && rows[previous].group != rows[index].group
+                }),
+                Some(index) => (index + 1..rows.len())
+                    .find(|&next| rows[next].group != rows[index].group),
+                None if !modifiers.shift && !rows.is_empty() => Some(0),
+                None => None,
+            }).flatten();
+
             match key {
+                "tab" if group_target.is_none() => {
+                    self.close_palette_without_focus(cx);
+                    self.tab_focus(modifiers.shift, window, cx);
+                }
                 "enter" if full_search => {
                     if let Some(full) = rows.iter().find(|row| matches!(&row.key, Choice::FullSearch(_))) {
                         self.activate_palette_choice(&full.key, window, cx);
@@ -705,18 +741,10 @@ impl MainView {
                 "up" | "down" | "tab" | "home" | "end"
                     if !rows.is_empty() && (!matches!(key, "home" | "end") || current.is_some()) => {
                     let count = rows.len();
-                    let starts: Vec<_> = (0..count)
-                        .filter(|&i| i == 0 || rows[i - 1].group != rows[i].group)
-                        .collect();
                     let next = match (current, key) {
                         (_, "home") => 0,
                         (_, "end") => count - 1,
-                        (Some(i), "tab") if modifiers.shift => starts.iter().copied().rev()
-                            .find(|&j| rows[j].group != rows[i].group && j < i)
-                            .unwrap_or_else(|| *starts.last().unwrap()),
-                        (Some(i), "tab") => starts.iter().copied().find(|&j| j > i).unwrap_or(0),
-                        (None, "tab") if modifiers.shift => *starts.last().unwrap(),
-                        (None, "tab") => 0,
+                        (_, "tab") => group_target.unwrap_or(0),
                         (Some(i), "down") => (i + 1) % count,
                         (Some(i), _) => (i + count - 1) % count,
                         (None, "down") => 0,
