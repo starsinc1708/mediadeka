@@ -1225,6 +1225,7 @@
   "queue.from-collections": "Из подборок",
   "queue.jump-to-current": "К текущему треку",
   "queue.play-title": "Слушать · {title}",
+  "queue.remove-upcoming": "Убрать из очереди",
   "queue.tracks": "Треки в очереди",
   "queue.played": "Уже в истории очереди",
   "queue.reorder-hint": "Перетащите или используйте Alt + ↑/↓",

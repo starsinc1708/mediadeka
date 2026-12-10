@@ -7,13 +7,13 @@ use std::time::Instant;
 
 use gpui::{
     AnyElement, Context, Div, FontWeight, IntoElement, Role, SpanId, Stateful, Window, div,
-    prelude::*, px,
+    point, prelude::*, px,
 };
 use guise::{Icon, IconName};
 
 use crate::{
     playback::{QueueEntry, SoundDetails, SoundSource, can_resolve},
-    playlist::PlaylistKey,
+    playlist::{Media, PlaylistKey, PlaylistTrack},
     ui::{
         MainView,
         assets::provider_mark,
@@ -56,6 +56,24 @@ pub(super) struct InspectorTransition {
     started: Option<Instant>,
     artwork: Option<HeroMotion>,
     source: Option<SpanId>,
+}
+
+struct Subject<'a> {
+    key: &'a PlaylistKey,
+    revision: Option<u64>,
+    index: usize,
+    track: &'a PlaylistTrack,
+    playing: bool,
+    list_selection: bool,
+}
+
+impl<'a> Subject<'a> {
+    fn from_entry(entry: &'a QueueEntry, playing: bool) -> Self {
+        Self {
+            key: &entry.playlist, revision: entry.playlist_revision, index: entry.index,
+            track: &entry.track, playing, list_selection: false,
+        }
+    }
 }
 
 impl MainView {
@@ -105,45 +123,35 @@ impl MainView {
             && self.panel.inspector.artwork.is_some_and(HeroMotion::active)
     }
 
+    fn inspector_subject<'a>(&'a self, cx: &'a Context<Self>) -> Option<Subject<'a>> {
+        if !self.panel.follow_playing_track {
+            if let Some((key, revision, index, track)) = self.selected_playlist_track() {
+                return Some(Subject { key, revision, index, track, playing: false, list_selection: true });
+            }
+            if let Some(entry) = self.panel.inspected_track.as_ref() {
+                return Some(Subject::from_entry(entry, false));
+            }
+        }
+        self.player.read(cx).current_entry().map(|entry| Subject::from_entry(entry, true))
+    }
+
+    pub(super) fn prepare_inspector_scroll(&mut self, cx: &Context<Self>) {
+        if !self.panel.open || self.panel.tab != crate::storage::PanelTab::Track {
+            return;
+        }
+        let subject = self.inspector_subject(cx).map(|subject| (subject.key.clone(), subject.track.id.clone()));
+        if self.panel.track_scroll_subject != subject {
+            self.panel.track_scroll_subject = subject;
+            self.panel.track_scroll.set_offset(point(px(0.), px(0.)));
+        }
+    }
+
     pub(super) fn track_section(&self, window: &Window, cx: &Context<Self>) -> AnyElement {
         let player = self.player.read(cx);
         let playlist_view = self.music_page() == Page::Playlist;
         let controls = self.glass_controls(cx);
         let ink = Ink::new(true, self.fluid_high_contrast(cx));
-        let selected = if self.panel.follow_playing_track {
-            None
-        } else {
-            self.selected_playlist_track()
-        };
-        let subject = selected
-            .map(|(key, revision, index, track)| (key, revision, index, track, false))
-            .or_else(|| {
-                self.panel
-                    .inspected_track
-                    .as_ref()
-                    .filter(|_| !self.panel.follow_playing_track)
-                    .map(|entry| {
-                        (
-                            &entry.playlist,
-                            entry.playlist_revision,
-                            entry.index,
-                            &entry.track,
-                            false,
-                        )
-                    })
-            })
-            .or_else(|| {
-                player.current_entry().map(|entry| {
-                    (
-                        &entry.playlist,
-                        entry.playlist_revision,
-                        entry.index,
-                        &entry.track,
-                        true,
-                    )
-                })
-            });
-        let Some((key, revision, index, track, playing)) = subject else {
+        let Some(Subject { key, revision, index, track, playing, list_selection }) = self.inspector_subject(cx) else {
             return empty_state(
                 "right-panel-track-empty",
                 crate::tr!("track.not-selected"),
@@ -158,18 +166,19 @@ impl MainView {
             &entry.playlist == key && entry.playlist_revision == revision && entry.index == index
         });
         let url: Option<String> = track_target(key, track).and_then(|target| target.object.url());
-        let entry = selected.is_none().then(|| QueueEntry {
+        let entry = (!list_selection).then(|| QueueEntry {
             playlist: key.clone(),
             playlist_revision: revision,
             recommendations: Vec::new(),
             index,
             track: track.clone(),
         });
-        let compact = window.viewport_size().height < px(500.);
+        let short = window.viewport_size().height < px(500.);
+        let compact = short || (super::inline(window) && self.right_panel_width(window) <= 320.);
         let (artwork_edge, title_size, title_line) = if compact {
-            (76., 19., 24.)
+            (64., 19., 24.)
         } else {
-            (155., 23., 30.)
+            (124., 23., 30.)
         };
         let artwork = fluid_cover(
             track.artwork.as_deref(),
@@ -205,7 +214,6 @@ impl MainView {
             }
             0.78 + 0.22 * out_quad(phase)
         });
-        let short = compact;
         let artwork = div()
             .flex_none()
             .pt(px(if short { 0. } else { space::XS }))
@@ -254,80 +262,86 @@ impl MainView {
             .min_w_0()
             .flex()
             .gap(px(space::MD))
-            .when(short, |overview| overview.items_start())
-            .when(!short, |overview| overview.flex_col())
+            .when(compact, |overview| overview.items_start())
+            .when(!compact, |overview| overview.flex_col())
             .child(artwork)
             .child(
                 div()
                     .flex()
                     .flex_col()
+                    .flex_1()
                     .min_w_0()
                     .gap(px(space::SM))
                     .child(text)
                     .child(actions),
             );
-        let details = div()
-            .border_t_1()
-            .opacity(opacity)
-            .border_color(ink.rule)
-            .pt(px(space::MD))
-            .flex()
-            .flex_col()
-            .min_w_0()
-            .gap(px(space::SM))
-            .children(navigation::album(key, track).map(|(name, target)| {
-                property(
-                    crate::tr!("track.album"),
-                    entity_link::text(
-                        div().truncate(),
-                        "playlist-inspector-album-link",
-                        name,
-                        Some(target),
-                        596,
-                        cx,
-                    ),
-                    ink,
-                )
-            }))
-            .children(track.duration.map(|duration| {
-                property(
-                    crate::tr!("track.duration"),
-                    time_label(f64::from(duration)),
-                    ink,
-                )
-            }))
-            .children(
-                track
-                    .added
-                    .as_deref()
-                    .map(|value| property(crate::tr!("track.added"), readable_date(value), ink)),
-            )
-            .children(key.provider().map(|provider| {
-                property(
-                    crate::tr!("track.service"),
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(space::XS))
-                        .child(provider_mark(provider, 16.))
-                        .child(provider.display_name()),
-                    ink,
-                )
-            }));
+        let provider = match &track.media {
+            Some(Media::Provider { provider, .. }) => Some(*provider),
+            Some(Media::File(_)) => None,
+            _ => key.provider(),
+        };
+        let local = matches!(&track.media, Some(Media::File(_)));
+        let album = navigation::album(key, track);
+        let duration = track.duration.filter(|duration| *duration > 0);
+        let added = track.added.as_deref().filter(|value| !value.trim().is_empty());
+        let details = (album.is_some() || duration.is_some() || added.is_some()
+            || provider.is_some() || local).then(|| {
+            div()
+                .border_t_1()
+                .opacity(opacity)
+                .border_color(ink.rule)
+                .pt(px(space::SM))
+                .flex()
+                .flex_col()
+                .min_w_0()
+                .gap(px(space::XS))
+                .children(album.map(|(name, target)| {
+                    property(
+                        crate::tr!("track.album"),
+                        entity_link::text(
+                            div().truncate(),
+                            "playlist-inspector-album-link",
+                            name,
+                            Some(target),
+                            596,
+                            cx,
+                        ),
+                        ink,
+                    )
+                }))
+                .children(duration.map(|duration| {
+                    property(crate::tr!("track.duration"), time_label(f64::from(duration)), ink)
+                }))
+                .children(added.map(|value| property(crate::tr!("track.added"), readable_date(value), ink)))
+                .children(provider.map(|provider| {
+                    property(
+                        crate::tr!("track.service"),
+                        div().flex().min_w_0().items_center().gap(px(space::XS))
+                            .child(provider_mark(provider, 16.))
+                            .child(div().truncate().child(provider.display_name())),
+                        ink,
+                    )
+                }))
+                .when(local, |details| details.child(property(
+                    crate::tr!("track.source"), crate::tr!("library.on-computer"), ink,
+                )))
+        });
         let audio = if sounding {
             let (source, report) = player.sound_report();
             source.map(|source| current_sound(source, report, ink))
         } else {
             None
         };
-        let split_details =
-            short && !super::inline(window) && window.viewport_size().width >= px(760.);
-        let metadata = div()
-            .flex()
-            .gap(px(space::LG))
-            .when(!split_details, |metadata| metadata.flex_col())
-            .child(details.when(split_details, |column| column.flex_1()))
-            .children(audio.map(|audio| audio.when(split_details, |column| column.flex_1())));
+        let split_details = short && !super::inline(window) && window.viewport_size().width >= px(760.);
+        let metadata = (details.is_some() || audio.is_some()).then(|| {
+            div()
+                .flex()
+                .min_w_0()
+                .gap(px(space::MD))
+                .when(!split_details, |metadata| metadata.flex_col())
+                .children(details.map(|details| details.when(split_details, |column| column.flex_1())))
+                .children(audio.map(|audio| audio.when(split_details, |column| column.flex_1())))
+        });
         let mut panel = div()
             .id("playlist-inspector")
             .accessibility_id("playlist-inspector")
@@ -357,7 +371,7 @@ impl MainView {
                     }),
             )
             .child(overview)
-            .child(metadata);
+            .children(metadata);
         if let Some(url) = url {
             panel = panel.child(
                 div()
@@ -426,6 +440,8 @@ fn property(label: &'static str, value: impl IntoElement, ink: Ink) -> Div {
             div()
                 .w(px(104.))
                 .flex_none()
+                .truncate()
+                .tooltip(guise::tooltip(label))
                 .text_color(ink.secondary)
                 .child(label),
         )
@@ -437,11 +453,7 @@ fn current_sound(source: SoundSource, details: &SoundDetails, ink: Ink) -> State
         || source.label().to_owned(),
         |quality| format!("{} · {}", source.label(), quality.label()),
     );
-    let rows = div().flex().flex_col().gap(px(space::SM)).child(property(
-        crate::tr!("track.source"),
-        source.label(),
-        ink,
-    ));
+    let quality = details.quality.as_ref();
     div()
         .id("track-panel-sound-details")
         .accessibility_id("track-panel-sound-details")
@@ -450,23 +462,22 @@ fn current_sound(source: SoundSource, details: &SoundDetails, ink: Ink) -> State
         .min_w_0()
         .border_t_1()
         .border_color(ink.rule)
-        .pt(px(space::MD))
-        .child(rows.when_some(details.quality.as_ref(), |rows, quality| {
-            rows.child(property(
-                crate::tr!("track.format"),
-                quality.codec_label(),
-                ink,
-            ))
-            .children(
-                quality
-                    .bitrate_label()
-                    .map(|bitrate| property(crate::tr!("track.bitrate"), bitrate, ink)),
-            )
-            .child(property(
-                crate::tr!("track.frequency"),
-                quality.sample_rate_label(),
-                ink,
-            ))
+        .pt(px(space::SM))
+        .flex()
+        .flex_col()
+        .gap(px(space::XS))
+        .child(property(crate::tr!("player.sound-quality"), source.label(), ink))
+        .children(quality.filter(|quality| !quality.codec.trim().is_empty()).map(|quality| {
+            property(crate::tr!("track.format"), quality.codec_label(), ink)
+        }))
+        .children(quality.and_then(|quality| quality.bitrate_label()).map(|bitrate| {
+            property(crate::tr!("track.bitrate"), bitrate, ink)
+        }))
+        .children(quality.filter(|quality| quality.sample_rate_hz > 0).map(|quality| {
+            property(crate::tr!("track.frequency"), quality.sample_rate_label(), ink)
+        }))
+        .children(details.output_signal.as_ref().map(|signal| {
+            property(crate::tr!("player.output-signal"), signal.label(), ink)
         }))
 }
 

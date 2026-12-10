@@ -1225,6 +1225,7 @@
   "queue.from-collections": "From collections",
   "queue.jump-to-current": "Go to current track",
   "queue.play-title": "Play · {title}",
+  "queue.remove-upcoming": "Remove from queue",
   "queue.tracks": "Queued tracks",
   "queue.played": "Earlier in this queue",
   "queue.reorder-hint": "Drag or use Alt + Up/Down to reorder",

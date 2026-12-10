@@ -28,6 +28,7 @@ use crate::{
             scrollbar::ScrollSurface,
             track_row,
         },
+        design_system::controls::{ControlState, ControlVariant},
         fluid_glass::{artwork::Seed, tokens as fluid},
         music::detail::hero_motion::painted_fragment,
         player::PlayerBar,
@@ -193,6 +194,31 @@ impl MainView {
         )
         .tooltip(guise::tooltip(crate::tr!("queue.jump-to-current")))
         .on_activate(cx.listener(|view, _, window, cx| view.queue_jump_to_current(window, cx))));
+        let short = window.viewport_size().height < px(500.);
+        let toolbar = div()
+            .flex()
+            .items_start()
+            .gap(px(fluid::space::XS))
+            .child(div().flex_1().min_w_0().child(self.autoplay_control(cx)))
+            .children(jump)
+            .children(clear);
+        let one_row = short && self.panel_replaces_page(window)
+            && window.viewport_size().width >= px(660.);
+        let toolbar = if one_row {
+            div()
+                .flex()
+                .items_start()
+                .gap(px(fluid::space::SM))
+                .child(entry.max_w(px(210.)).min_w_0().flex_none())
+                .child(toolbar.flex_1().min_w_0())
+        } else {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(fluid::space::XS))
+                .child(entry)
+                .child(toolbar)
+        };
         let mut body = div()
             .id("right-panel-queue-body")
             .flex()
@@ -202,17 +228,8 @@ impl MainView {
             .w_full()
             .px(px(fluid::space::MD))
             .pb(px(fluid::space::SM))
-            .child(div().pb(px(fluid::space::XS)).child(entry))
+            .child(toolbar.flex_none())
             .children(room.error.map(room_error))
-            .child(
-                div()
-                    .flex()
-                    .items_start()
-                    .gap(px(fluid::space::XS))
-                    .child(div().flex_1().min_w_0().child(self.autoplay_control(cx)))
-                    .children(jump)
-                    .children(clear),
-            )
             .children(self.queue_recommendation_controls(cx));
         let leaving = !self.reduced_motion
             && !cx.reduce_motion()
@@ -264,6 +281,7 @@ impl MainView {
         let panel_focus = self.panel.focus.clone();
         let row_focuses = self.panel.queue_focus.handles();
         let style = track_row::Style::new(cx, self.fluid_high_contrast(cx));
+        let controls = self.glass_controls(cx);
         motion
             .borrow_mut()
             .prepare(now, cx.has_active_drag(), revision, current_index);
@@ -408,7 +426,26 @@ impl MainView {
                                 style,
                                 reduced,
                             };
-                            row.aria_keyshortcuts("Alt+ArrowUp Alt+ArrowDown Delete")
+                            let label = crate::tr!("queue.remove-upcoming");
+                            let remove = ControlVariant::GhostIcon
+                                .paint(
+                                    button(("queue-remove-upcoming", id), label, 620 + index as isize)
+                                        .size(px(24.))
+                                        .flex_none()
+                                        .justify_center()
+                                        .child(Icon::new(IconName::Trash).pixel_size(px(13.))),
+                                    controls,
+                                    ControlState::default(),
+                                )
+                                .tooltip(guise::tooltip(label))
+                                .on_activate(cx.listener({
+                                    let deletion = deletion.clone();
+                                    move |bar, _, window, cx| {
+                                        cx.stop_propagation();
+                                        deletion.apply(bar, data, window, cx);
+                                    }
+                                }));
+                            row.child(remove).aria_keyshortcuts("Alt+ArrowUp Alt+ArrowDown Delete")
                                 .on_drag(data, move |row, offset, window, cx| {
                                     let Some(bounds) = row_bounds(&list, row.index, row.current)
                                     else {
@@ -511,6 +548,7 @@ impl MainView {
     }
 }
 
+#[derive(Clone)]
 struct DeleteUpcoming {
     motion: Rc<RefCell<QueueMotion>>,
     list: ListState,

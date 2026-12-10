@@ -109,6 +109,7 @@ impl MainView {
         let sample = self.panel.dock_sample;
         #[cfg(not(feature = "capture"))]
         let sample: Option<Duration> = None;
+        self.prepare_inspector_scroll(cx);
         let open = self.panel.open && inline(window);
         let animate = !self.reduced_motion
             && !self.fluid_high_contrast(cx)
@@ -153,6 +154,7 @@ pub(super) struct RightPanel {
     queue_motion: std::rc::Rc<std::cell::RefCell<queue_motion::QueueMotion>>,
     room: shared_listening::RoomPanel,
     track_scroll: ScrollHandle,
+    track_scroll_subject: Option<(crate::playlist::PlaylistKey, String)>,
     inspector: track::InspectorTransition,
     resize: resize::Resize,
     dock: Dock,
@@ -181,6 +183,7 @@ impl RightPanel {
             queue_motion: Default::default(),
             room: shared_listening::RoomPanel::new(window, cx),
             track_scroll: ScrollHandle::new(),
+            track_scroll_subject: None,
             inspector: track::InspectorTransition::default(),
             resize: resize::Resize::new(cx),
             dock: Dock::default(),
