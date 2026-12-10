@@ -7,6 +7,7 @@ sources:
   - v2-docs/decisions/ADR-019-review-package.md
   - v2-docs/research/device-sync.md
   - app2/tests/sync_local_transport.rs
+  - app2/tests/sync_protocol_proof.rs
 depends_on:
   - decision.device-sync
   - decision.device-sync-review
@@ -170,6 +171,18 @@ Architect вернули `CHANGES_REQUESTED` на базе `18716f8e`. Этот 
 7. Отзыв: новые ops отклоняются, старые объекты не удаляются, остаточный
    доступ описан.
 8. Target и логи не содержат credentials, путей и тел.
+
+Офлайн-фикстура TIM-61 (без сборки приложения):
+
+```sh
+rustc --edition 2024 --test -D warnings app2/tests/sync_protocol_proof.rs -o /tmp/mediadeka-sync-protocol-proof
+/tmp/mediadeka-sync-protocol-proof
+```
+
+Она закрывает только модель конфликтов правил smart-плейлиста, непрерывный
+курсор, дубликаты и устаревшие правки после удаления. Обмен, доверенный
+high-water mark, подтверждение в UI и атомарность реального apply ещё не
+проверены.
 
 ## NOT VERIFIED и остатки
 
