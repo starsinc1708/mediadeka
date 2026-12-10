@@ -43,21 +43,22 @@ impl MainView {
             ..
         } = header;
         let combined_overview = mode == HomeMode::Overview && visible.len() > 1;
-        let mut refreshing_snapshot = false;
+        let mut refreshing_visible_state = false;
         let mut cached_issue = false;
         let mut visible_cards = false;
         let mut loading_source = false;
         for source in visible {
             let feed = self.home.feeds.get(source, active, home, refreshing);
             if let Some(snapshot) = feed.snapshot() {
-                refreshing_snapshot |= feed.refreshing;
+                refreshing_visible_state |= feed.refreshing;
                 cached_issue |= feed.issue().is_some();
                 visible_cards |= !snapshot.home.items.is_empty();
             } else {
+                refreshing_visible_state |= feed.refreshing && feed.issue().is_some();
                 loading_source |= feed.cold();
             }
         }
-        let show_refresh = refreshing_snapshot
+        let show_refresh = refreshing_visible_state
             || (combined_overview && visible_cards && loading_source);
         div()
             .id("home-space-header")
