@@ -35,6 +35,10 @@ const COVER_TAB_ORDER: isize = 9;
 const LYRICS_TAB_ORDER: isize = 10;
 const LISTENING_TAB_WIDTH: f32 = 76.;
 
+fn listening_header_height(compact: bool, short: bool) -> f32 {
+    if short { 38. } else if compact { 50. } else { 72. }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum ListeningMode {
     Cover,
@@ -187,8 +191,11 @@ impl MainView {
         let phase: Option<std::time::Duration> = None;
         let artwork_motion = (transition_motion_configured()
             && !self.reduced_motion
+            && !cx.reduce_motion()
             && !self.fluid_high_contrast(cx)
-            && (self.capture_time.is_none() || phase.is_some())
+            && (phase.is_some() || (self.capture_time.is_none()
+                && window.viewport_size().height >= px(450.)
+                && window.is_window_active() && window.is_visible()))
             && self.player.read(cx).current().is_some())
         .then(|| window.rendered_span(source))
         .flatten()
@@ -219,7 +226,8 @@ impl MainView {
                         let active = view
                             .listening
                             .artwork_motion
-                            .is_some_and(|motion| motion.active() && !motion.sampled());
+                            .is_some_and(|motion| motion.active() && !motion.sampled())
+                            && !view.reduced_motion && !cx.reduce_motion();
                         if active {
                             cx.notify();
                         }
@@ -435,33 +443,37 @@ impl MainView {
         &self,
         mode: ListeningMode,
         compact: bool,
+        short: bool,
         window: &Window,
         cx: &Context<Self>,
     ) -> Div {
         let glass = self.glass_controls(cx);
+        let icons_only = window.viewport_size().width < px(680.);
+        let tab_width = if icons_only { 62. } else { LISTENING_TAB_WIDTH };
         div()
             .relative()
             .w_full()
-            .h(px(if compact { 50. } else { 72. }))
+            .h(px(listening_header_height(compact, short)))
             .flex_none()
             .flex()
             .items_center()
-            .gap(px(if compact { 10. } else { 24. }))
-            .px(px(if compact { 18. } else { 31. }))
+            .gap(px(if icons_only { 4. } else if compact { 10. } else { 24. }))
+            .px(px(if icons_only { 8. } else if compact { 18. } else { 31. }))
             .child(
                 header_wing()
                     .child(
                         glass
                             .paint(
                                 button("listening-back", tr!("listening.back-label"), 8)
-                                    .h(px(36.))
+                                    .h(px(if short { 30. } else { 36. }))
                                     .px(px(8.))
                                     .gap(px(8.))
                                     .rounded(px(6.)),
                                 Tone::Quiet,
                             )
                             .child(Icon::new(IconName::ChevronLeft).pixel_size(px(18.)))
-                            .child(tr!("listening.back"))
+                            .when(icons_only, |back| back.tooltip(guise::tooltip(tr!("listening.back-label"))))
+                            .when(!icons_only, |back| back.child(tr!("listening.back")))
                             .on_activate(cx.listener(|view, _, window, cx| {
                                 view.set_listening_mode(None, window, cx);
                             })),
@@ -483,6 +495,7 @@ impl MainView {
                         "listening-cover",
                         tr!("listening.artwork-tab"),
                         COVER_TAB_ORDER,
+                        tab_width,
                         cx,
                     ))
                     .child(self.listening_tab(
@@ -491,16 +504,18 @@ impl MainView {
                         "listening-text",
                         tr!("listening.lyrics-tab"),
                         LYRICS_TAB_ORDER,
+                        tab_width,
                         cx,
                     ))
                     .relative()
-                    .child(self.listening_tab_marker(mode, glass, window, cx)),
+                    .child(self.listening_tab_marker(mode, glass, tab_width, window, cx)),
             )
             .child(
                 header_wing()
                     .child(header_drag_area())
                     .when(!window.is_fullscreen(), |wing| {
-                        wing.child(window_controls(window, cx))
+                        wing.when(icons_only, |wing| wing.flex_none())
+                            .child(window_controls(window, cx))
                     }),
             )
     }
@@ -509,6 +524,7 @@ impl MainView {
         &self,
         mode: ListeningMode,
         glass: Material,
+        tab_width: f32,
         window: &Window,
         cx: &Context<Self>,
     ) -> Div {
@@ -529,10 +545,10 @@ impl MainView {
             .absolute()
             .bottom(px(2.))
             .left_0()
-            .w(px(LISTENING_TAB_WIDTH))
+            .w(px(tab_width))
             .flex()
             .justify_center()
-            .layer_translate(point(px(slot * (LISTENING_TAB_WIDTH + space::XS)), px(0.)))
+            .layer_translate(point(px(slot * (tab_width + space::XS)), px(0.)))
             .child(tab_selection_marker(glass))
     }
 
@@ -543,6 +559,7 @@ impl MainView {
         id: &'static str,
         label: &'static str,
         order: isize,
+        tab_width: f32,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         let selected = mode == tab;
@@ -551,7 +568,7 @@ impl MainView {
             .role(Role::Tab)
             .aria_selected(selected);
         let control = paint_page_tab(control, self.glass_controls(cx), selected)
-            .w(px(LISTENING_TAB_WIDTH))
+            .w(px(tab_width))
             .h(px(size::SM))
             .justify_center()
             .text_size(px(text::BODY))
@@ -564,7 +581,7 @@ impl MainView {
             view.set_listening_mode(Some(tab), window, cx);
         });
         control
-            .child(label)
+            .child(div().min_w_0().truncate().child(label))
             .on_click(cx.listener(move |view, event: &ClickEvent, window, cx| {
                 let pointer = !matches!(event, ClickEvent::Keyboard(_));
                 view.change_listening_mode(Some(tab), pointer, window, cx);
