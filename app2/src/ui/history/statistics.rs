@@ -470,13 +470,8 @@ impl StatisticsInk {
                 .text_color(self.secondary)
                 .text_size(px(tokens::text::CAPTION))
                 .child(tr!("history.stats.measured-only")))
+            .child(self.period_comparison(report))
             .when(measured, |body| body
-                .child(div()
-                    .id("history-stats-totals")
-                    .role(Role::Group)
-                    .text_size(px(tokens::text::BODY))
-                    .child(trf!("history.stats.totals",
-                        time = format_duration(report.listened_ms), count = play_count(report.plays))))
                 .child(self.ranking(
                     "history-stats-sources",
                     tr!("history.stats.actual-sources"),
@@ -502,6 +497,49 @@ impl StatisticsInk {
                     .child(weeks),
                 (_, None) => weeks.max_w(px(560.)),
             })
+    }
+
+    fn period_comparison(&self, report: &ListeningStatsReport) -> Div {
+        let current = report.weeks.first().map(|week| MeasurementSpan {
+            start: week.start,
+            end: report.today,
+            plays: report.plays,
+            listened_ms: report.listened_ms,
+        });
+        let previous = report.comparison.as_ref().map(|span| MeasurementSpan {
+            start: span.start,
+            end: span.end,
+            plays: span.plays,
+            listened_ms: span.listened_ms,
+        });
+        let summary = |id, label: &'static str, span: MeasurementSpan| {
+            let start = readable_date(&span.start.to_string());
+            let end = readable_date(&span.end.to_string());
+            let dates = if span.start == span.end { start } else {
+                trf!("history.stats.week-range", first = start, last = end)
+            };
+            let measured = report.coverage_start.is_some_and(|first| first <= span.end);
+            let value = if measured {
+                trf!("history.stats.totals", time = format_duration(span.listened_ms), count = play_count(span.plays))
+            } else {
+                tr!("history.stats.unmeasured").to_owned()
+            };
+            let partial = report.coverage_start.is_some_and(|first| first > span.start && first <= span.end);
+            div().id(id).role(Role::Group).aria_label(label).min_w_0().flex().flex_col()
+                .gap(px(tokens::space::XS))
+                .child(div().text_size(px(tokens::text::BODY)).font_weight(FontWeight::MEDIUM).child(label))
+                .child(div().text_size(px(tokens::text::CAPTION)).text_color(self.secondary).child(dates))
+                .child(div().text_size(px(tokens::text::BODY)).child(value))
+                .when(partial, |row| row.child(div().text_size(px(tokens::text::CAPTION))
+                    .text_color(self.secondary).child(tr!("history.stats.period-partial"))))
+        };
+        let heading_label = if previous.is_some() { tr!("history.stats.comparison") }
+            else { tr!("history.stats.selected-period") };
+        div().min_w_0().flex().flex_col().gap(px(tokens::space::XS))
+            .child(heading("history-stats-comparison", heading_label))
+            .child(div().flex().flex_wrap().gap(px(tokens::space::MD))
+                .children(current.map(|span| summary("history-stats-totals", tr!("history.stats.selected-period"), span)))
+                .children(previous.map(|span| summary("history-stats-previous", tr!("history.stats.previous-period"), span))))
     }
 
     fn weeks(&self, report: &ListeningStatsReport) -> Div {
@@ -664,6 +702,13 @@ impl StatisticsInk {
                     )
             }))
     }
+}
+
+struct MeasurementSpan {
+    start: NaiveDate,
+    end: NaiveDate,
+    plays: u64,
+    listened_ms: u64,
 }
 
 fn source_label(provider: &str, profile: &str, accounts: &[AccountSummary]) -> String {

@@ -134,8 +134,17 @@ pub(crate) struct ListeningStatsReport {
     pub sources: Vec<ListeningStatsSource>,
     pub plays: u64,
     pub listened_ms: u64,
+    pub comparison: Option<ListeningStatsComparison>,
     pub coverage_start: Option<NaiveDate>,
     pub today: NaiveDate,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct ListeningStatsComparison {
+    pub start: NaiveDate,
+    pub end: NaiveDate,
+    pub plays: u64,
+    pub listened_ms: u64,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -384,6 +393,21 @@ impl Store {
             .collect::<rusqlite::Result<Vec<_>>>()?;
         let plays = sources.iter().fold(0_u64, |total, source| total.saturating_add(source.plays));
         let listened_ms = sources.iter().fold(0_u64, |total, source| total.saturating_add(source.listened_ms));
+        let length = Days::new((today - start).num_days() as u64 + 1);
+        let comparison = start.checked_sub_days(length).zip(start.pred_opt())
+            .map(|(start, end)| {
+                transaction.query_row(
+                    &scoped("SELECT COUNT(DISTINCT play_id), listening_time_sum(listened_ms)
+                             FROM scoped WHERE day BETWEEN ?1 AND ?2"),
+                    params![start.num_days_from_ce(), end.num_days_from_ce(), scope, provider, profile],
+                    |row| Ok(ListeningStatsComparison {
+                        start,
+                        end,
+                        plays: unsigned_column(row, 0)?,
+                        listened_ms: unsigned_column(row, 1)?,
+                    }),
+                )
+            }).transpose()?;
         transaction.commit()?;
         Ok(ListeningStatsReport {
             weeks,
@@ -392,6 +416,7 @@ impl Store {
             sources,
             plays,
             listened_ms,
+            comparison,
             coverage_start,
             today,
         })
