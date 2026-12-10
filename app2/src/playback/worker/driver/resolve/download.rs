@@ -34,6 +34,7 @@ pub(super) struct Plan {
     pub candidates: Vec<Candidate>,
     pub notes: Vec<String>,
     pub setup_failure: bool,
+    pub explicit_account: Option<Account>,
 }
 
 pub(super) struct Downloader(Sender<Plan>);
@@ -196,7 +197,19 @@ impl Plan {
             jobs,
             self.cancelled.as_ref(),
             IMPROVEMENT_WINDOW,
-            |candidates, cancelled| self.fetch(candidates, &directory, cancelled, &original),
+            |candidates, cancelled| {
+                self.fetch(candidates, &directory, cancelled, |store, provider, profile, id, cancelled| {
+                    let Some(account) = self.explicit_account.as_ref() else {
+                        return original(store, provider, profile, id, cancelled);
+                    };
+                    if account.provider != provider || account.profile.id.as_str() != profile {
+                        return Err(crate::tr!("playback.source-binding-changed").into());
+                    }
+                    let credentials = bound_credentials(store, account)?;
+                    let candidate = downloads::original(&credentials, profile, id, cancelled)?;
+                    Ok((candidate, Some(account.clone())))
+                })
+            },
             |provider, file| {
                 let Some(mut selection) = file.selection(
                     provider,

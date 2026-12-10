@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::providers::ProviderId;
 
 use super::{AudioQuality, SoundSource};
+use crate::storage::Account;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum SourceKey {
@@ -14,6 +15,7 @@ pub(crate) enum SourceKey {
         provider: ProviderId,
         profile: String,
         id: String,
+        binding: Box<Account>,
     },
     Link,
 }
@@ -43,6 +45,19 @@ pub(crate) struct SourceOption {
     pub source: SoundSource,
     pub quality: Option<AudioQuality>,
     pub label_detail: Option<String>,
+}
+
+impl SourceOption {
+    pub(crate) fn label(&self) -> String {
+        let mut label = self.source.label().to_owned();
+        if let Some(detail) = &self.label_detail {
+            label.push_str(&format!(" · {detail}"));
+        }
+        if let Some(quality) = &self.quality {
+            label.push_str(&format!(" · {}", quality.compact_label()));
+        }
+        label
+    }
 }
 
 #[derive(Clone, Default)]

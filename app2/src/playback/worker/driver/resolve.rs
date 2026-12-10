@@ -290,6 +290,7 @@ fn source_options(entry: &QueueEntry, store: Option<&Store>) -> Vec<SourceOption
                             provider,
                             profile,
                             id,
+                            binding: Box::new(account.clone()),
                         },
                         source: provider_source(provider),
                         quality: None,
@@ -352,6 +353,12 @@ fn resolve(
     }
     if let SourcePreference::Only(key) = &request.preference {
         let store = open_store().ok();
+        if let SourceKey::Provider { binding: account, .. } = key {
+            if !store.as_ref().is_some_and(|store| store.account_binding_is_current(account).unwrap_or(false)) {
+                return Err(crate::tr!("playback.source-binding-changed").into());
+            }
+            decision.explicit_account = Some(account.as_ref());
+        }
         if let Some(selection) = explicit_selection(
             &mut decision,
             store.as_ref(),
@@ -373,6 +380,7 @@ fn resolve(
                 candidates: decision.downloads,
                 notes: decision.notes,
                 setup_failure: decision.setup_failure,
+                explicit_account: decision.explicit_account.cloned(),
             })));
         }
         decision.note(crate::tr!("playback.selected-source-unavailable").into());
@@ -502,7 +510,7 @@ fn explicit_selection(
             }),
         SourceKey::Cached(_) => None,
         SourceKey::Link => decision.link(entry, store),
-        SourceKey::Provider { provider, profile, id } => {
+        SourceKey::Provider { provider, profile, id, .. } => {
             let candidate = Candidate::Provider {
                 provider: *provider,
                 profile: profile.clone(),
@@ -557,6 +565,7 @@ fn provider_route(
                 candidates: decision.downloads,
                 notes: decision.notes,
                 setup_failure: decision.setup_failure,
+                explicit_account: None,
             })));
         }
         Ok(_) => {}
@@ -640,6 +649,7 @@ struct Decision<'a> {
     setup_failure: bool,
     preparation: Preparation,
     room_account: Option<&'a Account>,
+    explicit_account: Option<&'a Account>,
     priority: SourcePriority,
 }
 
@@ -659,6 +669,7 @@ impl<'a> Decision<'a> {
             setup_failure,
             preparation,
             room_account: None,
+            explicit_account: None,
             priority: SourcePriority::Automatic,
         }
     }
@@ -986,6 +997,11 @@ impl<'a> Decision<'a> {
             let account = if let Some(account) = self.room_account {
                 if account.provider != provider || account.profile.id != *profile {
                     return Err(crate::tr!("shared-room.track-binding-mismatch").into());
+                }
+                account.clone()
+            } else if let Some(account) = self.explicit_account {
+                if account.provider != provider || account.profile.id != *profile {
+                    return Err(crate::tr!("playback.source-binding-changed").into());
                 }
                 account.clone()
             } else {

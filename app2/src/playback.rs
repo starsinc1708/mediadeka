@@ -175,6 +175,8 @@ pub(crate) struct SoundDetails {
     pub output_signal: Option<SignalFormat>,
     pub time_to_sound_ms: Option<u64>,
     pub reason: Option<String>,
+    #[serde(skip)]
+    pub audio_profile: Option<String>,
 }
 
 /// The first frame of a generation that actually produced sound.
@@ -290,6 +292,7 @@ pub(crate) struct Playback {
     prefetched_near_end: bool,
     prefer_uncensored: bool,
     source_priority: SourcePriority,
+    explicit_source: Option<(u64, SourceOption, bool)>,
     transition_preferences: TransitionPreferences,
     output_mode: OutputMode,
     bit_perfect_volume: Option<f64>,
@@ -429,7 +432,43 @@ impl Playback {
         }
     }
 
-    pub(crate) fn select_source(&mut self, source: SourceKey) {
+    pub(crate) fn select_audio_option(&mut self, option: SourceOption) {
+        if self.shared_room.is_some() || self.video_holds_audio || self.current().is_none() {
+            return;
+        }
+        let paused = self.frame.status == Status::Paused
+            || self.failed_audio_choice().is_some_and(|(_, paused)| paused);
+        self.start_explicit_audio(&option.key, paused);
+        self.explicit_source = Some((self.generation, option, paused));
+    }
+
+    pub(crate) fn failed_audio_choice(&self) -> Option<(&SourceOption, bool)> {
+        self.explicit_source.as_ref().and_then(|(generation, option, paused)| {
+            (*generation == self.generation && matches!(self.frame.status, Status::Failed(_)))
+                .then_some((option, *paused))
+        })
+    }
+
+    pub(crate) fn retry_audio_choice(&mut self) {
+        if let Some((option, _)) = self.failed_audio_choice() {
+            self.select_audio_option(option.clone());
+        }
+    }
+
+    pub(crate) fn retry_audio_with_profile_policy(&mut self) {
+        if let Some((_, paused)) = self.failed_audio_choice() {
+            self.start_current_with(
+                self.position(),
+                None,
+                SourceStart {
+                    preference: self.profile_source_preference(),
+                    paused,
+                },
+            );
+        }
+    }
+
+    fn start_explicit_audio(&mut self, source: &SourceKey, paused: bool) {
         if self.shared_room.is_some() || self.video_holds_audio || self.current().is_none() {
             return;
         }
@@ -447,8 +486,8 @@ impl Playback {
             },
             None,
             SourceStart {
-                preference: SourcePreference::Only(source),
-                paused: self.frame.status == Status::Paused,
+                preference: SourcePreference::Only(source.clone()),
+                paused,
             },
         );
     }
@@ -612,6 +651,12 @@ impl Playback {
 
     pub(crate) fn audio_device(&self) -> &str {
         self.frame.renderer.as_deref().unwrap_or(&self.frame.device)
+    }
+
+    pub(crate) fn observed_audio_output(&self) -> Option<&str> {
+        (self.frame.generation == self.generation)
+            .then_some(self.frame.output.as_deref())
+            .flatten()
     }
 
     pub(crate) fn equalizer_output(&self) -> Option<AudioDevice> {
@@ -822,6 +867,9 @@ impl Playback {
             }
             Status::Paused => {
                 self.send(Command::Pause(false));
+            }
+            Status::Failed(_) if self.failed_audio_choice().is_some() => {
+                self.retry_audio_choice();
             }
             Status::Failed(_) if self.soloist_setup_required() && self.current().is_some() => {
                 self.start_current(self.position());
@@ -1288,11 +1336,15 @@ impl Playback {
         self.start_current_from(position, None);
     }
 
-    fn start_current_from(&mut self, position: f64, automatic_from: Option<usize>) {
-        let preference = match self.source_priority {
+    fn profile_source_preference(&self) -> SourcePreference {
+        match self.source_priority {
             SourcePriority::Automatic => SourcePreference::Automatic,
             priority => SourcePreference::Priority(priority),
-        };
+        }
+    }
+
+    fn start_current_from(&mut self, position: f64, automatic_from: Option<usize>) {
+        let preference = self.profile_source_preference();
         self.start_current_with(
             position,
             automatic_from,
@@ -1316,6 +1368,7 @@ impl Playback {
         let Some(entry) = self.current().cloned() else {
             return;
         };
+        self.explicit_source = None;
         self.generation = self.generation.wrapping_add(1);
         self.automatic_start_from = automatic_from;
         self.resume_position = None;

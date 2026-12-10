@@ -409,6 +409,11 @@ impl Driver {
             .and_then(|pending| pending.selected.as_ref())
             .filter(|_| self.frame.status == Status::Paused)
             .map(|selected| selected.source);
+        if matches!(self.frame.status, Status::Paused | Status::Playing)
+            && let Some(selected) = self.pending.as_ref().and_then(|pending| pending.selected.as_ref())
+        {
+            self.frame.sound.audio_profile = selected.account.as_ref().map(|account| account.profile.name.clone());
+        }
         if self.frame.status == Status::Playing
             && let Some(pending) = self.pending.take()
             && let Some(Selected {

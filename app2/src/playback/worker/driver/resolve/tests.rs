@@ -120,6 +120,7 @@ fn spotify_sources_keep_local_cache_and_provider_identity_exact() {
         provider: ProviderId::Spotify,
         profile: "test".into(),
         id: entry.track.id.clone(),
+        binding: Box::new(account.clone()),
     };
     let options = source_options(&entry, Some(&store));
     assert_eq!(
@@ -190,6 +191,7 @@ fn spotify_sources_keep_local_cache_and_provider_identity_exact() {
             provider: ProviderId::Spotify,
             profile: "test".into(),
             id: "0000000000000000000002".into(),
+            binding: Box::new(account.clone()),
         },
     ] {
         request.preference = SourcePreference::Only(key);

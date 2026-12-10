@@ -545,6 +545,7 @@ impl Driver {
         self.cancel_transition();
         self.frame.sound.decoded_signal = None;
         self.frame.sound.output_signal = None;
+        self.frame.sound.audio_profile = None;
         self.frame.mode = None;
         self.frame.exclusive = AudioSupport::Unknown;
         self.frame.bit_perfect = AudioSupport::Unknown;
