@@ -35,6 +35,9 @@ impl Store {
     ) -> Result<(i64, String)> {
         imports::check_cancelled(cancelled)?;
         let root = fs::canonicalize(path)?;
+        if root.starts_with(super::acquired::protected_root(self)?) {
+            return Err(StoreError::LocalChangeRejected);
+        }
         let key = root.to_str().ok_or(StoreError::InvalidData)?;
         let name = root
             .file_name()
@@ -75,11 +78,16 @@ impl Store {
         let connection = self.connect()?;
         let mut statement = connection
             .prepare("SELECT playlist_id, path FROM local_playlist_folder ORDER BY playlist_id")?;
-        Ok(statement
+        let protected = super::acquired::protected_root(self)?;
+        let folders: Vec<(i64, PathBuf)> = statement
             .query_map([], |row| {
                 Ok((row.get(0)?, PathBuf::from(row.get::<_, String>(1)?)))
             })?
-            .collect::<rusqlite::Result<_>>()?)
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(folders
+            .into_iter()
+            .filter(|(_, path)| !path.starts_with(&protected))
+            .collect())
     }
 
     pub(crate) fn rescan_local_folder(
@@ -88,6 +96,9 @@ impl Store {
         root: &Path,
         cancelled: &AtomicBool,
     ) -> Result<FolderScan> {
+        if root.starts_with(super::acquired::protected_root(self)?) {
+            return Ok(FolderScan::Unchanged);
+        }
         let key = root.to_str().ok_or(StoreError::InvalidData)?;
         let mut connection = self.connect()?;
         let Some(revision) = folder_revision(&connection, id, key)? else {
@@ -184,6 +195,10 @@ impl Store {
         cancelled: &AtomicBool,
     ) -> Result<FolderScan> {
         let root = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+        let protected = super::acquired::protected_root(self)?;
+        if root.starts_with(&protected) {
+            return Ok(FolderScan::Unchanged);
+        }
         let key = root.to_str().ok_or(StoreError::InvalidData)?;
         let mut connection = self.connect()?;
         let Some(revision) = folder_revision(&connection, id, key)? else {
@@ -197,7 +212,9 @@ impl Store {
         let mut files = Vec::new();
         let mut seen = HashSet::new();
         for (path, change) in changed {
-            if root_empty && !matches!(change, FolderChange::Removed) {
+            if path.starts_with(&protected)
+                || (root_empty && !matches!(change, FolderChange::Removed))
+            {
                 continue;
             }
             match fs::metadata(path) {
