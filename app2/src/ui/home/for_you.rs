@@ -1,4 +1,7 @@
-use std::collections::HashSet;
+use std::{
+    collections::HashSet,
+    hash::{DefaultHasher, Hash, Hasher},
+};
 
 use gpui::{Context, Div, FontWeight, Role, Stateful, div, prelude::*, px, relative, rgb};
 
@@ -121,8 +124,10 @@ impl MainView {
         let has_collections = wave.is_some() || candidates.peek().is_some();
         let cards =
             candidates
-                .enumerate()
-                .map(|(index, (source, item, object))| {
+                .map(|(source, item, object)| {
+                    let mut identity = DefaultHasher::new();
+                    (&object, source.profile.as_deref()).hash(&mut identity);
+                    let id = format!("home-for-you-card-{:x}", identity.finish());
                     let source = source.clone();
                     let item = item.clone();
                     let kind = object.kind;
@@ -133,7 +138,7 @@ impl MainView {
                         artwork: item.artwork.clone(),
                     };
                     tile(
-                        format!("home-for-you-{index}"),
+                        id,
                         format!("{} · {}", kind.label(), item.title),
                         layout,
                         Tile {
