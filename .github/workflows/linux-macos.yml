@@ -162,7 +162,9 @@ jobs:
           fetch-depth: 2
           persist-credentials: false
       - name: Identify the exact source for the package
-        run: bash scripts/Select-Desktop-Source.sh
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          bash scripts/Select-Desktop-Source.sh
       - name: Build and verify the release-mode native worker
         run: |
           cmake -S native/torrent-worker -B "$RUNNER_TEMP/torrent-build" \
