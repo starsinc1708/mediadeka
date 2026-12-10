@@ -124,6 +124,7 @@ fn manual(store: &Store, request: &Request, folders: &mut HashMap<SourceId, Fold
     check_cancelled(&request.cancelled).map_err(|e| e.to_string())?;
     store.apply_video_scan_cancellable(&id, Some(source), &scan, &request.cancelled).map_err(|e| e.to_string())?;
     folder.remember_link_paths(&scan);
+    folder.resolved_root = Some(canonical);
     folder.online = Some(true);
     folder.next = Instant::now() + if folder.watch.is_some() { RECONCILE } else { FALLBACK_SCAN };
     folders.insert(id, folder);
@@ -159,6 +160,7 @@ fn prune(store: &Store) {
 
 struct Folder {
     root: PathBuf,
+    resolved_root: Option<PathBuf>,
     online: Option<bool>,
     watch: Option<DirectoryWatch>,
     snapshot: Option<Snapshot>,
@@ -172,7 +174,7 @@ struct Folder {
 
 impl Folder {
     fn new(root: PathBuf) -> Self {
-        Self { root, online: None, watch: None, snapshot: None, link_paths: HashSet::new(),
+        Self { root, resolved_root: None, online: None, watch: None, snapshot: None, link_paths: HashSet::new(),
             pending: HashSet::new(), due: None, next: Instant::now(), retry_at: None, failed: false }
     }
 
@@ -196,12 +198,17 @@ impl Folder {
         self.pending.clear();
     }
 
-    fn unreachable(&mut self, store: &Store, id: &SourceId) -> Result<bool, String> {
+    fn reset_observation(&mut self) {
         self.watch = None;
         self.snapshot = None;
         self.link_paths.clear();
         self.pending.clear();
         self.due = None;
+    }
+
+    fn unreachable(&mut self, store: &Store, id: &SourceId) -> Result<bool, String> {
+        self.reset_observation();
+        self.resolved_root = None;
         self.next = Instant::now();
         if self.online == Some(false) { return Ok(false); }
         store.mark_video_source_unreachable(id).map_err(|e| e.to_string())?;
@@ -217,8 +224,11 @@ impl Folder {
             Ok(root) if root.is_dir() => root,
             _ => return self.unreachable(store, id),
         };
-        let reconnected = self.online != Some(true);
-        let mut full = reconnected || self.failed;
+        let root_changed = self.resolved_root.as_deref() != Some(root.as_path());
+        if root_changed {
+            self.reset_observation();
+        }
+        let mut full = root_changed || self.online != Some(true) || self.failed;
         if let Some(watch) = &mut self.watch {
             match watch.poll() {
                 Ok(WatchEvent::Quiet) => {}
@@ -275,6 +285,7 @@ impl Folder {
         let fully_reconciled = scanned.coverage.is_none();
         if fully_reconciled || paths.iter().any(|path| scan::is_poster(path)) { prune(store); }
         self.remember_link_paths(&scanned);
+        self.resolved_root = Some(root);
         self.online = Some(true);
         self.snapshot = snapshot;
         if fully_reconciled || self.watch.is_none() {
