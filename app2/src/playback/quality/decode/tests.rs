@@ -93,6 +93,36 @@ fn decoded_pcm_observation_requires_complete_frames_and_respects_cancellation() 
 }
 
 #[test]
+fn acquired_pcm_preflight_cleans_only_its_own_scratch_on_refusal() {
+    let directory = tempfile::tempdir().unwrap();
+    let source = directory.path().join("short.wav");
+    let source_bytes = b"fixture";
+    fs::write(&source, source_bytes).unwrap();
+    let scratch = directory.path().join("owned.pcm");
+    let missing = directory.path().join("absent.wav");
+    let active = AtomicBool::new(false);
+    let cancelled = AtomicBool::new(true);
+    let duration = Duration::from_secs(4);
+
+    fs::write(&scratch, b"pre-existing fixture").unwrap();
+    assert!(validate_acquired_audio(&source, &scratch, duration, &active).is_err());
+    assert_eq!(fs::read(&scratch).unwrap(), b"pre-existing fixture");
+    fs::remove_file(&scratch).unwrap();
+
+    for (input, expected, token) in [
+        (source.as_path(), duration, &cancelled),
+        (source.as_path(), Duration::ZERO, &active),
+        (source.as_path(), Duration::from_secs(1_801), &active),
+        (missing.as_path(), duration, &active),
+        (source.as_path(), duration, &active),
+    ] {
+        assert!(validate_acquired_audio(input, &scratch, expected, token).is_err());
+        assert!(!scratch.exists());
+        assert_eq!(fs::read(&source).unwrap(), source_bytes);
+    }
+}
+
+#[test]
 #[ignore = "requires libmpv 2.3+; no audio output device is used"]
 fn pcm_validation_reads_fixture_formats_without_altering_inputs_or_leaving_pcm() {
     let directory = tempfile::tempdir().unwrap();
