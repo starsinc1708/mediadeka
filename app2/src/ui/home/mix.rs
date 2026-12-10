@@ -253,8 +253,8 @@ impl MainView {
                         )),
                 )
                 .child(
-                    ControlVariant::TextAction
-                        .text_button(
+                    ControlVariant::PrimaryButton
+                        .dialog_button(
                             Button::new("home-build-mix", mix_label)
                                 .variant(Variant::Default)
                                 .size(Size::Xs)

@@ -1,5 +1,7 @@
 mod combined;
 
+use std::collections::HashSet;
+
 use gpui::{
     AnyElement, Context, Div, FontWeight, IntoElement, Role, Stateful, div, prelude::*, px, rgb,
 };
@@ -173,6 +175,11 @@ impl MainView {
     ) -> impl Iterator<Item = PositionedShelf<'a>> {
         let provider = source.provider;
         let tab_source = source.clone();
+        let overview = matches!(surface, ShelfSurface::Combined)
+            || self.state.home_view().is_some_and(|(home, _)| {
+                self.home_mode(home) == crate::ui::home::HomeMode::Overview
+            });
+        let mut known = HashSet::new();
         let flat = (matches!(surface, ShelfSurface::Home | ShelfSurface::Combined)
             && home.sections.is_empty()
             && !home.items.is_empty())
@@ -181,6 +188,7 @@ impl MainView {
             title: display_shelf_title(provider, &home.title),
             first: 0,
             items: &home.items,
+            kept: None,
             active_tab: None,
             tabs: &[],
             quick: false,
@@ -211,7 +219,17 @@ impl MainView {
                 }
                 Some(shelf)
             });
-        flat.into_iter().chain(grouped).scan(0., move |top, shelf| {
+        flat.into_iter().chain(grouped).filter_map(move |mut shelf| {
+            if overview && shelf.tabs.is_empty() {
+                let kept: Vec<_> = shelf.items().filter_map(|(index, item)| {
+                    crate::music::ObjectRef::from_item(provider, item)
+                        .is_none_or(|object| known.insert(object)).then_some(index)
+                }).collect();
+                if kept.is_empty() { return None; }
+                if kept.len() != shelf.items.len() { shelf.kept = Some(kept); }
+            }
+            Some(shelf)
+        }).scan(0., move |top, shelf| {
             let page = self.shelf_page(&source, &shelf, layout);
             let tabs = TabLayout::new(layout.content_width, shelf.valid_tabs().count());
             let height = shelf.height(page, tabs);
@@ -766,6 +784,7 @@ struct Shelf<'a> {
     title: &'a str,
     first: usize,
     items: &'a [HomeItem],
+    kept: Option<Vec<usize>>,
     active_tab: Option<usize>,
     tabs: &'a [HomeTab],
     quick: bool,
@@ -788,6 +807,7 @@ impl<'a> Shelf<'a> {
             title: &group.title,
             first: group.start,
             items,
+            kept: None,
             active_tab: None,
             tabs: &group.tabs,
             quick: group.quick,
@@ -817,8 +837,9 @@ impl<'a> Shelf<'a> {
 
     fn items(&self) -> impl Iterator<Item = (usize, &'a HomeItem)> {
         let tab = self.active_tab.and_then(|index| self.tabs.get(index));
-        (0..tab.map_or(self.items.len(), |tab| tab.indices.len())).filter_map(move |position| {
-            let index = tab.map_or_else(|| self.first + position, |tab| tab.indices[position]);
+        let subset = tab.map(|tab| tab.indices.as_slice()).or(self.kept.as_deref());
+        (0..subset.map_or(self.items.len(), <[usize]>::len)).filter_map(move |position| {
+            let index = subset.map_or_else(|| self.first + position, |items| items[position]);
             self.item(index).map(|item| (index, item))
         })
     }
@@ -827,7 +848,7 @@ impl<'a> Shelf<'a> {
         if self.active_tab.is_some() {
             self.items().count()
         } else {
-            self.items.len()
+            self.kept.as_ref().map_or(self.items.len(), Vec::len)
         }
     }
 

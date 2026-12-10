@@ -48,6 +48,7 @@ impl MainView {
         let mut candidates =
             visible
                 .iter()
+                .filter(|source| source.profile.is_some() && source.provider.capabilities().recommendations)
                 .flat_map(|source| {
                     let feed = self.home.feeds.get(source, active, home, refreshing);
                     let mut seen = HashSet::new();
@@ -57,13 +58,16 @@ impl MainView {
                             snapshot.home.items.iter().enumerate().filter_map(
                                 move |(index, item)| {
                                     let object = ObjectRef::from_item(source.provider, item)?;
-                                    (matches!(object.kind, ObjectKind::Station)
+                                    let built_in_wave = wave == Some(*source)
+                                        && object.kind == ObjectKind::Station
+                                        && object.id == crate::music::station::MY_WAVE;
+                                    (!built_in_wave && (object.kind == ObjectKind::Station
                                         || object.kind == ObjectKind::Playlist
                                             && crate::providers::personal_mix(
                                                 &snapshot.home,
                                                 source.provider,
                                                 index,
-                                            ))
+                                            )))
                                     .then_some((*source, item, object))
                                 },
                             )

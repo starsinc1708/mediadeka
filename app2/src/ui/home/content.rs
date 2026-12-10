@@ -76,14 +76,14 @@ impl MainView {
             ).into_any_element();
         }
         let collection = feed.snapshot().map(|snapshot| &snapshot.home);
-        let mut content = home_section(view, self.home_notice_rule(cx))
-            .children(self.feed_notice(source, feed, cx));
+        let mut content = section();
         content = if source.provider == ProviderId::SoundCloud {
             content.child(self.soundcloud_home(collection, source, layout, cx))
         } else {
             content.child(self.feed(collection, source, ShelfSurface::Home, layout, cx))
         };
-        content.when(
+        content.children(home_switch_notice(view, self.home_notice_rule(cx)))
+            .children(self.feed_notice(source, feed, cx)).when(
             feed.issue().is_none() && collection.is_some_and(|home| home.items.is_empty()),
             |body| {
                 body.child(crate::ui::components::content_state::empty_state(
@@ -113,14 +113,14 @@ impl MainView {
         let known_empty = !feeds.is_empty() && feeds.iter().all(|(_, feed)| {
             feed.issue().is_none() && feed.snapshot().is_some_and(|s| s.home.items.is_empty())
         });
-        let content = home_section(view, self.home_notice_rule(cx))
-            .children(self.home_feed_notices(&feeds, cx));
+        let switches = home_switch_notice(view, self.home_notice_rule(cx));
+        let notices = self.home_feed_notices(&feeds, cx);
         if cold && !has_content {
-            return content.child(super::skeleton::loading(
+            return section().children(switches).children(notices).child(super::skeleton::loading(
                 layout, None, (!self.reduced_motion).then(|| self.presentation_time()),
             ));
         }
-        content.child(
+        section().child(
                 self.combined_feed(
                     feeds
                         .iter()
@@ -129,6 +129,8 @@ impl MainView {
                     cx,
                 ),
             )
+            .children(switches)
+            .children(notices)
             .when(known_empty && !has_content, |body| {
                 body.child(crate::ui::components::content_state::empty_state(
                     "home-empty-tracks",
@@ -255,9 +257,9 @@ impl MainView {
     }
 }
 
-fn home_section(view: &HomeView, rule: Hsla) -> Div {
-    section().when_some(view.switch_issue.as_ref(), |body, issue| {
-        body.child(notice("home-switch-notice".into(), friendly_issue(issue).into(), rule))
+fn home_switch_notice(view: &HomeView, rule: Hsla) -> Option<Div> {
+    view.switch_issue.as_ref().map(|issue| {
+        notice("home-switch-notice".into(), friendly_issue(issue).into(), rule)
     })
 }
 
