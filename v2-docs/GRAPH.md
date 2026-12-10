@@ -27,6 +27,7 @@ flowchart TD
     soloist[integrations.soloist]
     credentials[security.credentials]
     library[media.local-library]
+    torrentAcquisition[media.torrent-acquisition]
     localSearch[media.local-search]
     smartPlaylists[media.smart-playlists]
     recommendations[media.recommendations]
@@ -443,6 +444,9 @@ flowchart TD
     advancedTechnologyHandoff --> musicscopeComposition
     advancedTechnologyHandoff --> providerExtensions
     advancedTechnologyHandoff --> deviceSync
+    torrentAcquisition --> library
+    torrentAcquisition --> sound
+    torrentAcquisition --> database
 ```
 
 Пунктирные обратные связи вычисляются из `depends_on` спецификаций; `used_by` в

@@ -697,6 +697,7 @@ impl MainView {
             self.load_history(cx);
             self.sync_home_sources(cx);
         }
+        self.acquisition_route(page == Page::Settings, cx);
         if page == Page::Settings {
             self.load_sound_download_settings(cx);
             super::settings::refresh_offline_storage(cx);

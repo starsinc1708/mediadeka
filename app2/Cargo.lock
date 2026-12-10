@@ -3960,6 +3960,7 @@ dependencies = [
  "image",
  "javascriptcore-rs",
  "ksni",
+ "libc",
  "libloading",
  "librespot-core",
  "librespot-protocol",

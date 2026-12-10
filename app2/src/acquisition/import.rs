@@ -1,0 +1,227 @@
+use std::{
+    fs::{self, File, Metadata, OpenOptions},
+    io::Read,
+    path::Path,
+    sync::atomic::{AtomicBool, Ordering},
+};
+
+use sha2::{Digest, Sha256};
+
+use crate::{
+    playlist::PlaylistTrack,
+    storage::{Store, StoreError},
+};
+
+pub(crate) fn import_published(
+    store: &Store,
+    library_root: &Path,
+    path: &Path,
+    expected_sha256: &[u8; 32],
+    fallback_title: Option<&str>,
+    cancelled: &AtomicBool,
+) -> Result<(i64, PlaylistTrack), StoreError> {
+    let root = store.acquired_library_root()?;
+    if root != library_root {
+        return Err(StoreError::LocalChangeRejected);
+    }
+    let (file, before) = verified_file(&root, path, expected_sha256, cancelled)?;
+    store.index_acquired_file(path, &file, fallback_title, cancelled, || {
+        check_current(&root, path, &file, &before)
+    })
+}
+
+pub(crate) fn find_playable(
+    store: &Store,
+    path: &Path,
+    expected_sha256: &[u8; 32],
+) -> Result<(i64, usize, PlaylistTrack), StoreError> {
+    let root = store.acquired_library_root()?;
+    let track = store
+        .acquired_playlist_track(path)?
+        .ok_or(StoreError::LocalChangeRejected)?;
+    let (file, before) = verified_file(&root, path, expected_sha256, &AtomicBool::new(false))?;
+    check_current(&root, path, &file, &before)?;
+    Ok(track)
+}
+
+fn verified_file(
+    root: &Path,
+    path: &Path,
+    expected_sha256: &[u8; 32],
+    cancelled: &AtomicBool,
+) -> Result<(File, Metadata), StoreError> {
+    if cancelled.load(Ordering::Acquire) {
+        return Err(StoreError::ImportCancelled);
+    }
+    let digest_stem = format!(
+        "{:x}",
+        sha2::digest::Output::<Sha256>::from(*expected_sha256)
+    );
+    if path.file_stem().and_then(|part| part.to_str()) != Some(digest_stem.as_str()) {
+        return Err(StoreError::LocalChangeRejected);
+    }
+    let file = open_published(root, path)?;
+    let before = file.metadata()?;
+    if before.len() > 512 * 1024 * 1024 {
+        return Err(StoreError::LocalChangeRejected);
+    }
+    let mut digest = Sha256::new();
+    let mut buffer = vec![0u8; 64 * 1024];
+    let mut size = 0u64;
+    let mut reader = &file;
+    loop {
+        if cancelled.load(Ordering::Acquire) {
+            return Err(StoreError::ImportCancelled);
+        }
+        let length = reader.read(&mut buffer)?;
+        if length == 0 {
+            break;
+        }
+        size += length as u64;
+        if size > before.len() {
+            return Err(StoreError::LocalChangeRejected);
+        }
+        digest.update(&buffer[..length]);
+    }
+    if size != before.len() || <[u8; 32]>::from(digest.finalize()) != *expected_sha256 {
+        return Err(StoreError::LocalChangeRejected);
+    }
+    Ok((file, before))
+}
+
+fn check_current(
+    root: &Path,
+    path: &Path,
+    file: &File,
+    before: &Metadata,
+) -> Result<(), StoreError> {
+    verify_path(root, path)?;
+    if !same_original(before, &fs::symlink_metadata(path)?)
+        || !same_original(before, &file.metadata()?)
+    {
+        return Err(StoreError::LocalChangeRejected);
+    }
+    #[cfg(windows)]
+    {
+        let pinned = native_file_id(file)?;
+        if pinned != native_file_id(&open_published(root, path)?)? {
+            return Err(StoreError::LocalChangeRejected);
+        }
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+pub(super) fn native_file_id(file: &File) -> Result<(u32, u64), StoreError> {
+    use std::{mem::MaybeUninit, os::windows::io::AsRawHandle};
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+    };
+    let mut info = MaybeUninit::<BY_HANDLE_FILE_INFORMATION>::uninit();
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), info.as_mut_ptr()) } == 0 {
+        return Err(std::io::Error::last_os_error().into());
+    }
+    let info = unsafe { info.assume_init() };
+    let index = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
+    if info.nNumberOfLinks != 1 || index == 0 {
+        return Err(StoreError::LocalChangeRejected);
+    }
+    Ok((info.dwVolumeSerialNumber, index))
+}
+
+fn open_published(root: &Path, path: &Path) -> Result<File, StoreError> {
+    verify_path(root, path)?;
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ,
+        };
+        options
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .share_mode(FILE_SHARE_READ);
+    }
+    let file = options.open(path)?;
+    let actual = file.metadata()?;
+    if !same_original(&actual, &fs::symlink_metadata(path)?) {
+        return Err(StoreError::LocalChangeRejected);
+    }
+    Ok(file)
+}
+
+fn verify_path(root: &Path, path: &Path) -> Result<(), StoreError> {
+    if path.parent() != Some(root)
+        || !root.is_absolute()
+        || !path.file_stem().and_then(|v| v.to_str()).is_some_and(|s| {
+            s.len() == 64
+                && s.bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        })
+    {
+        return Err(StoreError::LocalChangeRejected);
+    }
+    let owner = root.parent().ok_or(StoreError::LocalChangeRejected)?;
+    for directory in [owner, root] {
+        let metadata = fs::symlink_metadata(directory)?;
+        if !metadata.is_dir() || redirected(&metadata) || directory.canonicalize()? != directory {
+            return Err(StoreError::LocalChangeRejected);
+        }
+    }
+    let leaf = fs::symlink_metadata(path)?;
+    if !leaf.is_file() || redirected(&leaf) || leaf.len() == 0 || path.canonicalize()? != path {
+        return Err(StoreError::LocalChangeRejected);
+    }
+    Ok(())
+}
+
+fn redirected(metadata: &Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt as _;
+        if metadata.file_attributes() & 0x400 != 0 {
+            return true;
+        }
+    }
+    metadata.file_type().is_symlink()
+}
+
+fn same_original(original: &Metadata, current: &Metadata) -> bool {
+    if !current.is_file()
+        || redirected(current)
+        || !original.is_file()
+        || redirected(original)
+        || original.len() != current.len()
+        || original
+            .modified()
+            .ok()
+            .zip(current.modified().ok())
+            .is_none_or(|(a, b)| a != b)
+    {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        original.dev() == current.dev()
+            && original.ino() == current.ino()
+            && original.nlink() == 1
+            && current.nlink() == 1
+            && original.ctime() == current.ctime()
+            && original.ctime_nsec() == current.ctime_nsec()
+    }
+    #[cfg(not(unix))]
+    {
+        original
+            .created()
+            .ok()
+            .zip(current.created().ok())
+            .is_some_and(|(a, b)| a == b)
+    }
+}

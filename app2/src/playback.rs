@@ -10,6 +10,7 @@ mod collection;
 pub(crate) mod eq_response;
 mod output;
 mod quality;
+pub(crate) use quality::validate_acquired_audio;
 mod queue;
 mod queue_resume;
 mod relay;

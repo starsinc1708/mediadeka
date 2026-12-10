@@ -1,0 +1,557 @@
+pub(crate) mod import;
+mod jobs;
+mod quality;
+mod sources;
+mod torrent;
+
+use std::{
+    cell::Cell,
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex, OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use crate::{playback::QueueEntry, playlist::PlaylistKey, storage::Store};
+use jobs::{Job, JobStore};
+use quality::ContentVersion;
+use sources::{ApprovedSource, SourceCatalog};
+use torrent::TorrentManifest;
+
+pub(crate) use jobs::JobState;
+
+#[derive(Clone)]
+pub(crate) struct Preview {
+    manifest_path: PathBuf,
+    pub catalog_digest: String,
+    pub sources: Vec<PreviewSource>,
+}
+
+#[derive(Clone)]
+pub(crate) struct PreviewSource {
+    pub id: String,
+    pub label: String,
+    pub authority: String,
+    pub allows_participation: bool,
+    pub files: Vec<PreviewFile>,
+}
+
+#[derive(Clone)]
+pub(crate) struct PreviewFile {
+    pub index: u32,
+    pub name: String,
+    pub bytes: u64,
+    pub version: Option<String>,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+pub(crate) struct QualityView {
+    pub codec: String,
+    pub bitrate_bps: Option<u32>,
+    pub sample_rate_hz: u32,
+    pub bit_depth: Option<u8>,
+    pub duration_ms: u64,
+    pub version: Option<String>,
+    pub suspected_lossy_source: bool,
+}
+
+#[derive(Clone)]
+pub(crate) struct JobView {
+    pub id: i64,
+    pub label: String,
+    pub received: u64,
+    pub bytes: u64,
+    pub state: JobState,
+    pub error: Option<String>,
+    pub quality: Option<QualityView>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Action {
+    Pause,
+    Resume,
+    Cancel,
+}
+
+struct Admission {
+    manifest: Vec<u8>,
+    metainfo: Vec<u8>,
+    source_id: String,
+}
+
+struct ProfileWork {
+    pending: bool,
+    active: Option<(i64, Arc<AtomicBool>)>,
+}
+
+static ACTIVE: OnceLock<Mutex<HashMap<PathBuf, ProfileWork>>> = OnceLock::new();
+const ADMISSION_LIMIT: usize = 8 * 1024 * 1024;
+
+fn active() -> &'static Mutex<HashMap<PathBuf, ProfileWork>> {
+    ACTIVE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+pub(crate) fn preview(path: &Path) -> Result<Preview, String> {
+    let manifest = SourceCatalog::read_local_bytes(path)?;
+    let catalog = SourceCatalog::parse(&manifest)?;
+    let sources = catalog
+        .search("")
+        .into_iter()
+        .map(|source| {
+            let label = source.title.clone();
+            PreviewSource {
+                id: source.source_id.clone(),
+                authority: format!(
+                    "{} · {} · {}",
+                    catalog.catalog_id(),
+                    source.rights.holder,
+                    source.rights.reference
+                ),
+                allows_participation: source.rights.download
+                    && source.rights.redistribution
+                    && source.rights.whole_torrent,
+                files: source
+                    .files
+                    .iter()
+                    .filter_map(|file| {
+                        let index = u32::try_from(file.index).ok()?;
+                        Some(PreviewFile {
+                            index,
+                            name: file
+                                .title
+                                .clone()
+                                .unwrap_or_else(|| format!("{label} · {}", index + 1)),
+                            bytes: file.bytes,
+                            version: file.version.clone(),
+                        })
+                    })
+                    .collect(),
+                label,
+            }
+        })
+        .collect();
+    Ok(Preview {
+        manifest_path: path.to_path_buf(),
+        catalog_digest: catalog.digest().to_owned(),
+        sources,
+    })
+}
+
+pub(crate) fn accept(
+    profile_dir: &Path,
+    preview: &Preview,
+    source_id: &str,
+    trusted_sha256: &str,
+    files: &[u32],
+    consent: bool,
+) -> Result<Vec<i64>, String> {
+    if files.is_empty() || files.len() > 256 {
+        return Err("Select between one and 256 files".into());
+    }
+    let manifest = SourceCatalog::read_local_bytes(&preview.manifest_path)?;
+    let catalog = SourceCatalog::parse(&manifest)?;
+    if catalog.digest() != preview.catalog_digest {
+        return Err("The catalog changed after preview".into());
+    }
+    let approved = catalog.approve(trusted_sha256.trim(), source_id, consent, false)?;
+    let metainfo = approved.read_metainfo(&preview.manifest_path)?;
+    let source = catalog
+        .entries()
+        .iter()
+        .find(|source| source.source_id == source_id)
+        .ok_or("The selected source no longer exists")?;
+    let torrent = TorrentManifest::admit(&approved, &metainfo, source.magnet.as_deref())?;
+    let selection = files
+        .iter()
+        .map(|&index| {
+            let at = index as usize;
+            let file = torrent
+                .files()
+                .get(at)
+                .ok_or("The selected file is not in this torrent")?;
+            let evidence = approved
+                .file(at)
+                .ok_or("The selected file has no reviewed evidence")?;
+            if file.index != at || file.length != evidence.bytes {
+                return Err("The size differs from the reviewed catalog");
+            }
+            Ok((index, evidence.bytes))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let infohash = decode_hash::<20>(approved.info_hash())?;
+    let packet = encode_admission(&Admission {
+        manifest,
+        metainfo,
+        source_id: source_id.to_owned(),
+    })?;
+    let seal = digest(&packet);
+    let presentation = selection
+        .iter()
+        .map(|&(index, _)| {
+            let file = &torrent.files()[index as usize];
+            let evidence = approved
+                .file(index as usize)
+                .expect("selection verified against the grant");
+            let name = Path::new(&file.relative_path)
+                .file_name()
+                .and_then(|part| part.to_str())
+                .unwrap_or(&source.title);
+            (
+                index,
+                evidence.title.clone().unwrap_or_else(|| name.to_owned()),
+                evidence.version.clone(),
+            )
+        })
+        .collect::<Vec<_>>();
+    let store = JobStore::open(profile_dir)?;
+    let result = store.enqueue_approved(infohash, seal, &selection, &packet, &presentation)?;
+    kick(profile_dir)?;
+    Ok(result)
+}
+
+pub(crate) fn snapshot(profile_dir: &Path) -> Result<Vec<JobView>, String> {
+    JobStore::open(profile_dir)?.list().map(|rows| {
+        rows.into_iter()
+            .map(|job| {
+                let quality = job
+                    .quality
+                    .as_deref()
+                    .and_then(|raw| serde_json::from_slice::<QualityView>(raw).ok())
+                    .map(|mut q| {
+                        q.version = job.version.clone();
+                        q
+                    });
+                JobView {
+                    id: job.id,
+                    label: job.label.unwrap_or_else(|| {
+                        format!("{} · {}", &hex(&job.info_hash)[..8], job.file_index + 1)
+                    }),
+                    received: job.received_bytes,
+                    bytes: job.expected_bytes,
+                    state: job.state,
+                    error: (job.state == JobState::Failed)
+                        .then(|| "The transfer or audio validation failed".to_owned()),
+                    quality,
+                }
+            })
+            .collect()
+    })
+}
+
+pub(crate) fn command(profile_dir: &Path, id: i64, action: Action) -> Result<(), String> {
+    let directory = profile_dir.canonicalize().map_err(err)?;
+    let store = JobStore::open(&directory)?;
+    match action {
+        Action::Pause => store.pause(id)?,
+        Action::Resume => store.retry(id)?,
+        Action::Cancel => store.cancel(id)?,
+    }
+    if matches!(action, Action::Pause | Action::Cancel)
+        && let Ok(workers) = active().lock()
+        && let Some((running, stopped)) = workers
+            .get(&directory)
+            .and_then(|worker| worker.active.as_ref())
+        && *running == id
+    {
+        stopped.store(true, Ordering::Release);
+    }
+    if matches!(action, Action::Resume) {
+        kick(&directory)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn playable(profile_dir: &Path, id: i64) -> Result<QueueEntry, String> {
+    let jobs = JobStore::open(profile_dir)?;
+    let job = jobs.get(id)?;
+    if job.state != JobState::Imported {
+        return Err("This file has not been imported".into());
+    }
+    let (path, hash) = job.published.ok_or("This file is not available locally")?;
+    let store = Store::open(profile_dir).map_err(err)?;
+    let (playlist, index, track) = import::find_playable(&store, &path, &hash).map_err(err)?;
+    Ok(QueueEntry {
+        playlist: PlaylistKey::Local(playlist),
+        playlist_revision: None,
+        index,
+        track,
+        recommendations: Vec::new(),
+    })
+}
+
+pub(crate) fn kick(profile_dir: &Path) -> Result<(), String> {
+    let directory = profile_dir.canonicalize().map_err(err)?;
+    if !directory.join("torrent-acquisition").is_dir() {
+        return Ok(());
+    }
+    let mut workers = active().lock().map_err(err)?;
+    if let Some(worker) = workers.get_mut(&directory) {
+        worker.pending = true;
+        return Ok(());
+    }
+    workers.insert(
+        directory.clone(),
+        ProfileWork {
+            pending: false,
+            active: None,
+        },
+    );
+    let dispatched = directory.clone();
+    if !crate::runtime::network().try_spawn_with(crate::runtime::Priority::Background, move || {
+        run_worker(&dispatched)
+    }) {
+        workers.remove(&directory);
+        return Err("The acquisition worker queue is busy; try again".into());
+    }
+    Ok(())
+}
+
+fn run_worker(directory: &Path) {
+    loop {
+        drain(directory);
+        let Ok(mut workers) = active().lock() else {
+            return;
+        };
+        if let Some(worker) = workers.get_mut(directory)
+            && std::mem::take(&mut worker.pending)
+        {
+            continue;
+        }
+        workers.remove(directory);
+        return;
+    }
+}
+
+fn drain(directory: &Path) {
+    loop {
+        let Ok(store) = JobStore::open(directory) else {
+            break;
+        };
+        let Ok(rows) = store.list() else {
+            break;
+        };
+        if let Some(job) = rows.iter().find(|job| job.state == JobState::Published) {
+            if finish_import(directory, &store, job).is_err() && store.fail_import(job.id).is_err()
+            {
+                break;
+            }
+            continue;
+        }
+        let Some(job) = rows.iter().find(|job| job.state == JobState::Queued) else {
+            break;
+        };
+        let Ok(mut lease) = store.claim(job.id) else {
+            break;
+        };
+        let stopped = Arc::new(AtomicBool::new(false));
+        if let Ok(mut workers) = active().lock()
+            && let Some(worker) = workers.get_mut(directory)
+        {
+            worker.active = Some((job.id, Arc::clone(&stopped)));
+        }
+        let result = transfer(&store, job, &mut lease, &stopped);
+        if result.is_err() {
+            let _ = store.fail(&lease);
+        }
+        if let Ok(mut workers) = active().lock()
+            && let Some(worker) = workers.get_mut(directory)
+        {
+            worker.active = None;
+        }
+    }
+}
+
+fn transfer(
+    store: &JobStore,
+    job: &Job,
+    lease: &mut jobs::JobLease,
+    stopped: &AtomicBool,
+) -> Result<(), String> {
+    store.check_running(lease)?;
+    let packet = load_admission(store, job)?;
+    let catalog = SourceCatalog::parse(&packet.manifest)?;
+    let approved = catalog.approve(catalog.digest(), &packet.source_id, true, false)?;
+    if decode_hash::<20>(approved.info_hash())? != job.info_hash {
+        return Err("Job and reviewed torrent do not match".into());
+    }
+    let source = catalog
+        .entries()
+        .iter()
+        .find(|source| source.source_id == packet.source_id)
+        .ok_or("Reviewed source missing")?;
+    let torrent = TorrentManifest::admit(&approved, &packet.metainfo, source.magnet.as_deref())?;
+    let index = job.file_index as usize;
+    let evidence = approved
+        .file(index)
+        .ok_or("Selected file has no reviewed hash")?;
+    if evidence.bytes != job.expected_bytes {
+        return Err("File size changed".into());
+    }
+    let expected_hash = decode_hash::<32>(&evidence.sha256)?;
+    if let Some(path) = store.already_published(&expected_hash)? {
+        approved.check_current()?;
+        return store.reuse_published(lease, &expected_hash, &path);
+    }
+    let mut durable_progress = 0;
+    let mut staged = lease.data.try_clone().map_err(err)?;
+    let checked_at = Cell::new(None::<Instant>);
+    let check_lease = || {
+        let now = Instant::now();
+        if checked_at
+            .get()
+            .is_none_or(|last| now.duration_since(last) >= Duration::from_millis(200))
+        {
+            store.check_running(lease)?;
+            checked_at.set(Some(now));
+        }
+        Ok(())
+    };
+    torrent.download_file_checked(
+        &approved,
+        index,
+        &mut staged,
+        stopped,
+        check_lease,
+        |received| {
+            if received == job.expected_bytes
+                || received.saturating_sub(durable_progress) >= 1024 * 1024
+            {
+                durable_progress = received;
+                if store.progress(lease, received).is_err() {
+                    stopped.store(true, Ordering::Release);
+                }
+            }
+        },
+    )?;
+    staged.sync_all().map_err(err)?;
+    drop(staged);
+    store.verifying(lease)?;
+    let version = match evidence.version.as_deref() {
+        Some("explicit") => ContentVersion::Explicit,
+        Some("clean") => ContentVersion::Clean,
+        _ => ContentVersion::Unknown,
+    };
+    let checked = quality::verify(
+        &lease.staging_path,
+        evidence.bytes,
+        &evidence.sha256,
+        version,
+        stopped,
+    )?;
+    approved.check_current()?;
+    let hash = decode_hash::<32>(&checked.sha256)?;
+    if checked.version != version {
+        return Err("The verified version differs from the selected version".into());
+    }
+    let quality = QualityView {
+        codec: checked.codec,
+        bitrate_bps: checked.bitrate_bps,
+        sample_rate_hz: checked.sample_rate_hz,
+        bit_depth: checked.bit_depth,
+        duration_ms: checked.duration_ms,
+        version: None,
+        suspected_lossy_source: checked.suspected_lossy_source,
+    };
+    let quality = serde_json::to_vec(&quality).map_err(err)?;
+    store.publish_verified(lease, &hash, checked.extension, &quality)?;
+    Ok(())
+}
+
+fn finish_import(directory: &Path, store: &JobStore, job: &Job) -> Result<(), String> {
+    let (path, expected) = job.published.as_ref().ok_or("No verified published file")?;
+    let packet = load_admission(store, job)?;
+    let catalog = SourceCatalog::parse(&packet.manifest)?;
+    let approved: ApprovedSource =
+        catalog.approve(catalog.digest(), &packet.source_id, true, false)?;
+    approved.check_current()?;
+    let evidence = approved
+        .file(job.file_index as usize)
+        .ok_or("Selected file has no reviewed hash")?;
+    if decode_hash::<20>(approved.info_hash())? != job.info_hash
+        || evidence.bytes != job.expected_bytes
+        || decode_hash::<32>(&evidence.sha256)? != *expected
+    {
+        return Err("The published file no longer matches the reviewed choice".into());
+    }
+    let fallback_title = evidence.title.as_deref();
+    let database = Store::open(directory).map_err(err)?;
+    import::import_published(
+        &database,
+        store.library_root(),
+        path,
+        expected,
+        fallback_title,
+        &AtomicBool::new(false),
+    )
+    .map_err(err)?;
+    store.mark_imported(job.id)
+}
+
+fn load_admission(store: &JobStore, job: &Job) -> Result<Admission, String> {
+    let bytes = store.approval_packet(job)?;
+    if bytes.len() > ADMISSION_LIMIT || digest(&bytes) != job.approval_sha256 {
+        return Err("The reviewed catalog receipt was changed".into());
+    }
+    let (manifest, rest) = decode_part(&bytes)?;
+    let (metainfo, source_id) = decode_part(rest)?;
+    let source_id = std::str::from_utf8(source_id).map_err(err)?.to_owned();
+    Ok(Admission {
+        manifest: manifest.to_vec(),
+        metainfo: metainfo.to_vec(),
+        source_id,
+    })
+}
+
+fn encode_admission(admission: &Admission) -> Result<Vec<u8>, String> {
+    let mut buffer = Vec::new();
+    for value in [&admission.manifest, &admission.metainfo] {
+        buffer.extend_from_slice(&u32::try_from(value.len()).map_err(err)?.to_be_bytes());
+        buffer.extend_from_slice(value);
+    }
+    buffer.extend_from_slice(admission.source_id.as_bytes());
+    if buffer.len() > ADMISSION_LIMIT {
+        return Err("The reviewed catalog receipt is too large".into());
+    }
+    Ok(buffer)
+}
+
+fn decode_part(bytes: &[u8]) -> Result<(&[u8], &[u8]), String> {
+    let (size, rest) = bytes
+        .split_first_chunk::<4>()
+        .ok_or("Invalid receipt header")?;
+    rest.split_at_checked(u32::from_be_bytes(*size) as usize)
+        .ok_or_else(|| "Invalid receipt size".into())
+}
+
+fn digest(bytes: &[u8]) -> [u8; 32] {
+    Sha256::digest(bytes).into()
+}
+
+fn decode_hash<const N: usize>(value: &str) -> Result<[u8; N], String> {
+    if value.len() != N * 2 || !value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err("Invalid content hash".into());
+    }
+    let mut decoded = [0; N];
+    for (index, item) in decoded.iter_mut().enumerate() {
+        *item = u8::from_str_radix(&value[index * 2..index * 2 + 2], 16).map_err(err)?;
+    }
+    Ok(decoded)
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn err(error: impl std::fmt::Display) -> String {
+    error.to_string()
+}
+
+#[cfg(test)]
+#[path = "../tests/torrent_acquisition_chain/acceptance.rs"]
+mod acceptance;
