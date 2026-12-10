@@ -297,6 +297,7 @@ mod tests {
             time_ms: Some(1000),
             text: text.to_owned(),
             romanization: Some("Vperyod snova".into()),
+            translations: Vec::new(),
             words: vec![
                 Word::in_line(text, 0..split, 1000, Some(1300)).unwrap(),
                 Word::in_line(text, split..text.len(), 1500, Some(2500)).unwrap(),
@@ -317,6 +318,7 @@ mod tests {
             time_ms: Some(1000),
             text: text.to_owned(),
             romanization: None,
+            translations: Vec::new(),
             words: vec![Word::in_line(text, 0..text.len(), 1000, None).unwrap()],
         };
         assert!(Sweep::at(&line, 1250, Some(20_000), false).moving());

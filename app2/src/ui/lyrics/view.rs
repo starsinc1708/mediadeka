@@ -216,6 +216,31 @@ impl LyricsView {
         }
     }
 
+    fn translation_toggle(&self, cx: &Context<Self>) -> Option<Stateful<Div>> {
+        let language = self.translation_language.as_deref()?;
+        let label = if self.show_translation {
+            trf!("lyrics.translation-hide", language)
+        } else {
+            trf!("lyrics.translation-show", language)
+        };
+        Some(
+            button("lyrics-translation-toggle", label.clone(), 563)
+                .self_start()
+                .min_h(px(fluid::size::XS))
+                .px(px(fluid::space::SM))
+                .text_size(px(fluid::text::CAPTION))
+                .child(label)
+                .on_toggle(self.show_translation, cx.listener(|view, _, _, cx| {
+                    view.show_translation = !view.show_translation;
+                    if view.follow && view.highlight.line.is_some() {
+                        view.follow_current_line(cx);
+                    } else {
+                        cx.notify();
+                    }
+                })),
+        )
+    }
+
     fn picker_footer(&self, window: &Window, cx: &Context<Self>) -> Div {
         div()
             .w_full()
@@ -255,6 +280,9 @@ impl LyricsView {
                     )
                     .child(self.source_picker(window, cx)),
             )
+            .children(self.translation_toggle(cx).map(|toggle| {
+                div().px(px(fluid::space::MD)).child(toggle)
+            }))
     }
 
     fn source_picker(&self, window: &Window, cx: &Context<Self>) -> Div {
@@ -553,10 +581,25 @@ impl LyricsView {
     ) -> Div {
         let active = self.highlight.line == Some(index);
         let romanization = line.romanization.as_deref().filter(|value| !value.trim().is_empty());
-        let label = romanization.map_or_else(
+        let translation = if self.show_translation && !self.fullscreen {
+            self.translation_language.as_deref().and_then(|language| {
+                line.translations.iter().find(|entry| entry.language == language)
+            })
+        } else {
+            None
+        };
+        let mut label = romanization.map_or_else(
             || line.text.clone(),
             |romanization| format!("{}\n{}: {romanization}", line.text, tr!("lyrics.romanization")),
         );
+        if let Some(translation) = translation {
+            label.push('\n');
+            label.push_str(&trf!(
+                "lyrics.translation-line",
+                language = &translation.language,
+                text = &translation.text
+            ));
+        }
         let reduced = self.reduced_motion(cx);
         let sweep = active.then(|| self.active_sweep(reduced)).flatten();
         let accent = rgb(self.accent(cx));
@@ -612,6 +655,23 @@ impl LyricsView {
                             .font_weight(FontWeight::NORMAL)
                             .text_color(tone.blend(primary.alpha(emphasis)))
                             .child(romanization.to_owned()),
+                    )
+            }
+            .when_some(translation, |content, translation| {
+                let translation_size = size * 0.80;
+                content
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .gap(px(size * 0.12))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .text_size(px(translation_size))
+                            .line_height(px(translation_size * 1.36))
+                            .font_weight(FontWeight::NORMAL)
+                            .text_color(tone)
+                            .child(translation.text.clone()),
                     )
             });
         let style = |row: Div| {

@@ -2,6 +2,8 @@ use std::collections::HashMap;
 
 use roxmltree::{Document, Node, ParsingOptions};
 
+use crate::model::LyricTranslation;
+
 use super::{Line, Lyrics, MAX_LINE_BYTES, MAX_TEXT_BYTES, Source, Word};
 
 const TTML_METADATA: &str = "http://www.w3.org/ns/ttml#metadata";
@@ -9,6 +11,7 @@ const ITUNES_EXTENSIONS: &str = "http://itunes.apple.com/lyric-ttml-extensions";
 const ITUNES_METADATA: &str = "http://music.apple.com/lyric-ttml-internal";
 const ITUNES_NAMESPACES: [&str; 2] = [ITUNES_EXTENSIONS, ITUNES_METADATA];
 const XML_NS: &str = "http://www.w3.org/XML/1998/namespace";
+const MAX_TRANSLATIONS_PER_LINE: usize = 8;
 
 pub(super) fn parse(text: &str) -> Option<Lyrics> {
     parse_with_source(text, Source::Local)
@@ -146,6 +149,47 @@ fn romanized_text(node: Node<'_, '_>) -> Option<String> {
     (!text.is_empty() && text.len() <= MAX_LINE_BYTES).then(|| text.to_owned())
 }
 
+fn inline_translations(node: Node<'_, '_>, original: &str) -> Vec<LyricTranslation> {
+    let mut translations: Vec<LyricTranslation> = Vec::new();
+    for span in node
+        .children()
+        .filter(|child| child.has_tag_name("span") && role(*child) == Some("x-translation"))
+    {
+        let Some(language) = span.attribute((XML_NS, "lang")).and_then(translation_language) else {
+            continue;
+        };
+        if translations.iter().any(|entry| entry.language == language) {
+            continue;
+        }
+        let Some(text) = romanized_text(span).filter(|text| text != original) else {
+            continue;
+        };
+        translations.push(LyricTranslation { language, text });
+        if translations.len() == MAX_TRANSLATIONS_PER_LINE {
+            break;
+        }
+    }
+    translations
+}
+
+fn translation_language(value: &str) -> Option<String> {
+    if value.len() > 35 {
+        return None;
+    }
+    let mut parts = value.split('-');
+    let language = parts.next()?;
+    if !(2..=8).contains(&language.len())
+        || !language.bytes().all(|byte| byte.is_ascii_alphabetic())
+        || ["und", "mul", "zxx"].iter().any(|code| language.eq_ignore_ascii_case(code))
+        || !parts.all(|part| {
+            (1..=8).contains(&part.len()) && part.bytes().all(|byte| byte.is_ascii_alphanumeric())
+        })
+    {
+        return None;
+    }
+    Some(value.to_ascii_lowercase())
+}
+
 fn line(node: Node<'_, '_>, clock: Clock, sidecar: &mut HashMap<&str, String>) -> Option<Line> {
     let time_ms = match clock {
         Clock::Absolute if node.attribute("begin").is_none() => None,
@@ -178,6 +222,7 @@ fn line(node: Node<'_, '_>, clock: Clock, sidecar: &mut HashMap<&str, String>) -
         time_ms,
         text: trimmed.to_owned(),
         romanization,
+        translations: inline_translations(node, trimmed),
         words,
     })
 }

@@ -62,6 +62,8 @@ pub(super) struct LyricsView {
     text: Option<LyricsVersions>,
     display_plain: bool,
     timing: Option<Timing>,
+    translation_language: Option<String>,
+    show_translation: bool,
     load: Option<Job>,
     prefetch: Prefetch,
     failed: bool,
@@ -129,6 +131,8 @@ impl LyricsView {
                 text: None,
                 display_plain: false,
                 timing: None,
+                translation_language: None,
+                show_translation: false,
                 load: None,
                 prefetch: Prefetch::default(),
                 failed: false,
@@ -177,6 +181,7 @@ impl LyricsView {
         self.visible = visible;
         if visible {
             self.player_changed(cx);
+            self.update_text_details();
             if self.load.is_none() && self.failed && self.text.is_none() {
                 self.start_load(cx, false);
             }
@@ -272,6 +277,8 @@ impl LyricsView {
         self.text = None;
         self.display_plain = false;
         self.timing = None;
+        self.translation_language = None;
+        self.show_translation = false;
         self.genius = Genius::default();
         self.failed = false;
         self.clock = Clock::default();
@@ -371,6 +378,8 @@ impl LyricsView {
                 if view.visible {
                     view.indices_changed(cx);
                     view.start_genius(cx);
+                } else {
+                    view.update_text_details();
                 }
             },
             |view, result, cx| {
@@ -411,8 +420,26 @@ impl LyricsView {
             })
     }
 
+    fn update_text_details(&mut self) {
+        let text = self.current_text();
+        let timing = text.map(Lyrics::timing);
+        let translation_language = text.and_then(|lyrics| {
+            let locale = crate::localization::active().code();
+            let languages = || lyrics.lines.iter()
+                .flat_map(|line| line.translations.iter())
+                .map(|translation| translation.language.as_str());
+            languages()
+                .find(|lang| *lang == locale)
+                .or_else(|| languages().find(|lang| lang.split('-').next() == Some(locale)))
+                .or_else(|| languages().next())
+                .map(str::to_owned)
+        });
+        self.timing = timing;
+        self.translation_language = translation_language;
+    }
+
     fn indices_changed(&mut self, cx: &mut Context<Self>) {
-        self.timing = self.current_text().map(Lyrics::timing);
+        self.update_text_details();
         self.remap_annotations();
         self.update_highlight(cx);
         cx.notify();
