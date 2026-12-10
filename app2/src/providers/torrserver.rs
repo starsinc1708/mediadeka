@@ -1,4 +1,9 @@
-use std::{collections::HashSet, path::Path, sync::atomic::{AtomicBool, Ordering}};
+use std::{
+    collections::HashSet,
+    io,
+    path::Path,
+    sync::atomic::{AtomicBool, Ordering},
+};
 use serde_json::{Value, json};
 use url::Url;
 
@@ -26,30 +31,37 @@ impl Server {
     }
 
     pub(crate) fn read(&self, hash: Option<&str>, cancel: &AtomicBool) -> Result<Catalog, String> {
-        let invalid = || crate::tr!("video.remote.invalid").to_owned();
-        if cancel.load(Ordering::Acquire) { return Err(crate::tr!("action.cancel").to_owned()); }
+        check_cancelled(cancel)?;
         let action = match hash {
             Some(hash) if valid_hash(hash) => json!({"action":"get","hash":hash}),
-            Some(_) => return Err(invalid()),
+            Some(_) => return Err(invalid_catalog()),
             None => json!({"action":"list"}),
         };
-        let endpoint = self.0.join("torrents").map_err(|_| invalid())?;
-        let mut response = super::transport::agent().post(endpoint.as_str())
-            .config().proxy(None).max_redirects(0).build().send_json(action)
-            .map_err(|_| crate::tr!("video.remote.offline").to_owned())?;
+        let endpoint = self.0.join("torrents").map_err(|_| invalid_catalog())?;
+        let reply = super::transport::agent().post(endpoint.as_str())
+            .config().proxy(None).max_redirects(0).build().send_json(action);
+        check_cancelled(cancel)?;
+        let mut response = reply.map_err(|_| offline_catalog())?;
         match response.status().as_u16() {
             200 => {}
             401 | 403 => return Err(crate::tr!("video.remote.forbidden").to_owned()),
-            _ => return Err(crate::tr!("video.remote.offline").to_owned()),
+            404 | 410 if hash.is_some() => {
+                return Err(crate::tr!("video.remote.torrent-missing").to_owned());
+            }
+            404 | 405 | 410 => return Err(crate::tr!("video.remote.torrserver-catalog-missing").to_owned()),
+            429 => return Err(crate::tr!("video.remote.torrserver-limited").to_owned()),
+            408 | 425 | 500..=599 => return Err(offline_catalog()),
+            _ => return Err(invalid_catalog()),
         }
-        let data: Value = serde_json::from_reader(response.body_mut().with_config().limit(BODY_LIMIT).reader())
-            .map_err(|_| invalid())?;
-        if cancel.load(Ordering::Acquire) { return Err(crate::tr!("action.cancel").to_owned()); }
+        let reader = crate::telemetry::api_body(response.body_mut().with_config().limit(BODY_LIMIT).reader());
+        let data = serde_json::from_reader::<_, Value>(reader);
+        check_cancelled(cancel)?;
+        let data = data.map_err(catalog_body_error)?;
         let (items, files) = match hash {
-            None => (data.as_array().ok_or_else(invalid)?, false),
+            None => (data.as_array().ok_or_else(invalid_catalog)?, false),
             Some(hash) => {
                 if !data["hash"].as_str().is_some_and(|got| got.eq_ignore_ascii_case(hash)) {
-                    return Err(invalid());
+                    return Err(invalid_catalog());
                 }
                 (data["file_stats"].as_array().ok_or_else(|| crate::tr!("video.remote.no-files").to_owned())?, true)
             }
@@ -57,7 +69,7 @@ impl Server {
         let mut seen = HashSet::new();
         let mut result = Catalog { rows: Vec::new(), partial: items.len() > MAX_ENTRIES };
         for item in items.iter().take(MAX_ENTRIES) {
-            if cancel.load(Ordering::Acquire) { return Err(crate::tr!("action.cancel").to_owned()); }
+            check_cancelled(cancel)?;
             let row = if files {
                 let Some(name) = item["path"].as_str().and_then(|path| path.rsplit(['/', '\\']).next()) else {
                     result.partial = true; continue;
@@ -83,6 +95,37 @@ impl Server {
             result.rows.push(row);
         }
         Ok(result)
+    }
+}
+
+fn check_cancelled(cancel: &AtomicBool) -> Result<(), String> {
+    if cancel.load(Ordering::Acquire) {
+        Err(crate::tr!("action.cancel").to_owned())
+    } else {
+        Ok(())
+    }
+}
+
+fn invalid_catalog() -> String {
+    crate::tr!("video.remote.invalid").to_owned()
+}
+
+fn offline_catalog() -> String {
+    crate::tr!("video.remote.offline").to_owned()
+}
+
+fn catalog_body_error(error: serde_json::Error) -> String {
+    if !error.is_io() {
+        return invalid_catalog();
+    }
+    match ureq::Error::from(io::Error::from(error)) {
+        ureq::Error::Timeout(_) => offline_catalog(),
+        ureq::Error::Io(error) if matches!(
+            error.kind(),
+            io::ErrorKind::TimedOut | io::ErrorKind::UnexpectedEof | io::ErrorKind::ConnectionReset
+                | io::ErrorKind::ConnectionAborted | io::ErrorKind::BrokenPipe | io::ErrorKind::NotConnected
+        ) => offline_catalog(),
+        _ => invalid_catalog(),
     }
 }
 
