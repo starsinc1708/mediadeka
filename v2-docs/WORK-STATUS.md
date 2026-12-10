@@ -9,6 +9,16 @@ sources:
 
 # Состояние работы
 
+## Torrent Network V4 · 10 декабря
+
+Зависимая ветка `implementation/tim-186-torrent-network-v4` создана ровно
+от [PR #117](https://github.com/starsinc1708/mediadeka/pull/117) на `bbace9c4`.
+Приоритет: поиск по обновляемому сетевому каталогу и передача проверенного
+результата прежней очереди; не разрабатывать вторую очередь или импорт.
+[Действующий контракт V4](media/torrent-acquisition.md#torrent-network-v4-каталог-по-https)
+и [Linear TIM-186](https://linear.app/timofey-argus/issue/TIM-186).
+Не сливать в `main` до общей нативной приёмки.
+
 ## Torrent Engine V2 · 10 декабря
 
 [PR #115](https://github.com/starsinc1708/mediadeka/pull/115) оставлен на
