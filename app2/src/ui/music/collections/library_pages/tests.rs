@@ -615,3 +615,54 @@ fn current_rank_is_none_when_the_recording_is_outside_the_projection() {
     );
     assert_eq!(library.current_rank(&outside), None);
 }
+
+#[test]
+fn selected_tracks_survive_page_eviction_but_not_projection_replacement() {
+    let provider = ProviderId::Spotify;
+    let tracks = (0..640)
+        .map(|i| {
+            let mut track = liked_track(&format!("t{i:04}"), provider);
+            track.title = format!("Song {i:04}");
+            track
+        })
+        .collect();
+    let mut library = Library {
+        sources: [(
+            provider,
+            super::super::Source {
+                entries: source_entries(provider, "profile", Collection::Liked(tracks)).into(),
+            },
+        )]
+        .into(),
+        library_pages: Some(LibraryPages::default()),
+        ..Library::default()
+    };
+    library.publish_test_library_snapshot(false);
+    let first = library.row_key(0).unwrap();
+    library.selection_click(0, true, false);
+    let page = request(&library, 512..536);
+    let (token, result) = hold_read(&mut library, page);
+    assert!(library.finish_library_read(&token, result, false));
+    assert!(library.row_at(0).is_none());
+    let second = library.row_key(512).unwrap();
+    library.selection_toggle(512);
+    assert_eq!(library.selection_len(), 2);
+    let ids = library
+        .selection_tracks()
+        .into_iter()
+        .map(|(key, track)| match key {
+            PlaylistKey::Source {
+                provider,
+                profile: Some(profile),
+                ..
+            } => EntryKey(
+                Scope::Provider { provider, profile },
+                crate::music::library::EntryId::Source(track.id),
+            ),
+            other => panic!("unexpected source: {other:?}"),
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(ids, [first, second]);
+    assert!(library.revoke_library_projection());
+    assert!(library.selection_tracks().is_empty());
+}

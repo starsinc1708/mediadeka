@@ -1,4 +1,4 @@
-use std::{collections::BTreeSet, sync::atomic::AtomicBool};
+use std::{collections::BTreeMap, sync::atomic::AtomicBool};
 
 use gpui::Context;
 
@@ -17,8 +17,20 @@ use super::Library;
 
 #[derive(Default)]
 pub(super) struct Selection {
-    keys: BTreeSet<EntryKey>,
+    rows: BTreeMap<EntryKey, SelectedTrack>,
     anchor: Option<EntryKey>,
+}
+
+struct SelectedTrack {
+    rank: usize,
+    primary: usize,
+    recordings: Vec<(PlaylistKey, PlaylistTrack)>,
+}
+
+impl SelectedTrack {
+    fn primary(&self) -> &(PlaylistKey, PlaylistTrack) {
+        &self.recordings[self.primary]
+    }
 }
 
 #[derive(Default)]
@@ -45,42 +57,42 @@ impl Remote {
 
 impl Selection {
     pub(super) fn len(&self) -> usize {
-        self.keys.len()
+        self.rows.len()
     }
 
     pub(super) fn is_empty(&self) -> bool {
-        self.keys.is_empty()
+        self.rows.is_empty()
     }
 
     pub(super) fn contains(&self, key: &EntryKey) -> bool {
-        self.keys.contains(key)
+        self.rows.contains_key(key)
     }
 
-    fn toggle(&mut self, key: EntryKey) {
-        if !self.keys.remove(&key) {
-            self.keys.insert(key.clone());
+    fn toggle(&mut self, (key, row): (EntryKey, SelectedTrack)) {
+        if self.rows.remove(&key).is_none() {
+            self.rows.insert(key.clone(), row);
         }
         self.anchor = Some(key);
     }
 
-    fn extend(&mut self, keys: impl IntoIterator<Item = EntryKey>) {
-        self.keys.extend(keys);
+    fn extend(&mut self, rows: impl IntoIterator<Item = (EntryKey, SelectedTrack)>) {
+        self.rows.extend(rows);
     }
 
     pub(super) fn clear(&mut self) {
-        self.keys.clear();
+        self.rows.clear();
         self.anchor = None;
     }
 }
 
-fn range_from_anchor(
+fn range_from_anchor<T>(
     anchor_rank: Option<usize>,
     rank: usize,
-    row_key: impl Fn(usize) -> Option<EntryKey>,
-) -> Vec<EntryKey> {
+    row: impl Fn(usize) -> Option<T>,
+) -> Vec<T> {
     let start = anchor_rank.unwrap_or(rank);
     let (from, to) = (start.min(rank), start.max(rank));
-    (from..=to).filter_map(row_key).collect()
+    (from..=to).filter_map(row).collect()
 }
 
 impl Library {
@@ -101,63 +113,68 @@ impl Library {
     }
 
     pub(super) fn selection_click(&mut self, rank: usize, control: bool, shift: bool) {
-        let Some(key) = self.row_key(rank) else {
-            return;
-        };
         if control {
-            self.selection.toggle(key);
+            self.selection_toggle(rank);
         } else if shift {
+            let Some(key) = self.row_key(rank) else {
+                return;
+            };
             let anchor_rank = self
                 .selection
                 .anchor
                 .as_ref()
                 .and_then(|anchor| self.row_rank(anchor));
-            let keys = range_from_anchor(anchor_rank, rank, |index| self.row_key(index));
+            let rows = range_from_anchor(anchor_rank, rank, |index| self.selected_track(index));
             if self.selection.anchor.is_none() {
                 self.selection.anchor = Some(key);
             }
-            self.selection.extend(keys);
+            self.selection.extend(rows);
+            self.dismiss_selection_destinations();
         } else {
-            self.selection.clear();
+            self.selection_clear();
         }
     }
 
     pub(super) fn selection_toggle(&mut self, rank: usize) {
-        if let Some(key) = self.row_key(rank) {
-            self.selection.toggle(key);
+        if let Some(selected) = self.selected_track(rank) {
+            self.selection.toggle(selected);
+            self.dismiss_selection_destinations();
         }
     }
 
     pub(super) fn selection_all_visible(&mut self) {
-        let visible = self.visible_window();
-        let keys: Vec<_> = visible.filter_map(|rank| self.row_key(rank)).collect();
-        if let Some(first) = keys.first().cloned() {
-            self.selection.anchor = Some(first);
+        let rows: Vec<_> = self
+            .visible_window()
+            .filter_map(|rank| self.selected_track(rank))
+            .collect();
+        if let Some((first, _)) = rows.first() {
+            self.selection.anchor = Some(first.clone());
         }
-        self.selection.extend(keys);
+        self.selection.extend(rows);
+        self.dismiss_selection_destinations();
+    }
+
+    fn dismiss_selection_destinations(&mut self) {
+        self.selection_playlists_open = false;
+        self.selection_remote.cancel();
     }
 
     pub(super) fn selection_clear(&mut self) -> bool {
-        if self.selection.is_empty() {
-            return false;
-        }
+        let active = !self.selection.is_empty();
         self.selection.clear();
-        self.selection_playlists_open = false;
-        self.selection_remote.cancel();
-        true
+        self.dismiss_selection_destinations();
+        active
+    }
+
+    fn selection_in_order(&self) -> Vec<&SelectedTrack> {
+        let mut rows: Vec<_> = self.selection.rows.values().collect();
+        rows.sort_unstable_by_key(|row| row.rank);
+        rows
     }
 
     fn selection_queue_entries(&self) -> Vec<QueueEntry> {
-        let mut ranks: Vec<_> = self
-            .selection
-            .keys
-            .iter()
-            .filter_map(|key| self.row_rank(key))
-            .collect();
-        ranks.sort_unstable();
-        ranks
+        self.selection_tracks()
             .into_iter()
-            .filter_map(|rank| self.selection_track_at(rank))
             .enumerate()
             .map(|(index, (playlist, track))| QueueEntry {
                 playlist,
@@ -170,44 +187,50 @@ impl Library {
     }
 
     fn selection_recordings(&self) -> Vec<(Subject, Vec<Subject>)> {
-        self.selection
-            .keys
-            .iter()
-            .filter_map(|key| {
-                let rank = self.row_rank(key)?;
-                let row = self.row_at(rank)?;
+        self.selection_in_order()
+            .into_iter()
+            .filter_map(|row| {
+                let (playlist, track) = row.primary();
+                let subject = Subject::new(playlist, track)?;
                 let recordings = row
-                    .entries()
-                    .filter_map(|entry| match &entry.action {
-                        EntryAction::Track(key, track) => Subject::new(key, track),
-                        _ => None,
-                    })
+                    .recordings
+                    .iter()
+                    .filter_map(|(key, track)| Subject::new(key, track))
                     .collect();
-                let entry = row.playback_entry(self.row_sources(), self.row_downloaded_filter());
-                let EntryAction::Track(key, track) = &entry.action else {
-                    return None;
-                };
-                Some((Subject::new(key, track)?, recordings))
+                Some((subject, recordings))
             })
             .collect()
     }
 
     pub(super) fn selection_tracks(&self) -> Vec<(PlaylistKey, PlaylistTrack)> {
-        self.selection
-            .keys
-            .iter()
-            .filter_map(|key| self.selection_track_at(self.row_rank(key)?))
+        self.selection_in_order()
+            .into_iter()
+            .map(|row| row.primary().clone())
             .collect()
     }
 
-    fn selection_track_at(&self, rank: usize) -> Option<(PlaylistKey, PlaylistTrack)> {
-        let entry = self
-            .row_at(rank)?
-            .playback_entry(self.row_sources(), self.row_downloaded_filter());
-        match &entry.action {
-            EntryAction::Track(key, track) => Some((key.clone(), track.clone())),
-            _ => None,
+    fn selected_track(&self, rank: usize) -> Option<(EntryKey, SelectedTrack)> {
+        let row = self.row_at(rank)?;
+        let key = self.row_key(rank)?;
+        let primary = row.playback_entry(self.row_sources(), self.row_downloaded_filter());
+        let mut recordings = Vec::new();
+        let mut selected = None;
+        for entry in row.entries() {
+            if let EntryAction::Track(playlist, track) = &entry.action {
+                if std::ptr::eq(entry, primary) {
+                    selected = Some(recordings.len());
+                }
+                recordings.push((playlist.clone(), track.clone()));
+            }
         }
+        Some((
+            key,
+            SelectedTrack {
+                rank,
+                primary: selected?,
+                recordings,
+            },
+        ))
     }
 }
 
@@ -245,7 +268,7 @@ impl MainView {
 
     pub(super) fn selection_save_favorites(&mut self, cx: &mut Context<Self>) {
         let selected = self.music.collections.selection_recordings();
-        let total = selected.len();
+        let total = self.music.collections.selection_len();
         let defaults = self.like_defaults();
         cx.spawn(async move |view, cx| {
             let result = crate::runtime::network()
@@ -422,20 +445,37 @@ mod tests {
         EntryKey(Scope::Local, EntryId::Source(id.to_owned()))
     }
 
+    fn selected(id: &str, rank: usize) -> (EntryKey, SelectedTrack) {
+        (
+            key(id),
+            SelectedTrack {
+                rank,
+                primary: 0,
+                recordings: vec![(
+                    PlaylistKey::Local(1),
+                    serde_json::from_value(serde_json::json!({
+                        "id": id, "title": id, "artist": "Artist"
+                    }))
+                    .unwrap(),
+                )],
+            },
+        )
+    }
+
     #[test]
     fn shift_click_extends_the_range_from_the_anchor() {
         let rows = [key("a"), key("b"), key("c"), key("d")];
-        let row_key = |rank: usize| rows.get(rank).cloned();
+        let row_at = |rank: usize| ["a", "b", "c", "d"].get(rank).map(|id| selected(id, rank));
         let mut selection = Selection::default();
-        selection.toggle(rows[1].clone());
+        selection.toggle(selected("b", 1));
         let anchor = selection
             .anchor
             .as_ref()
             .and_then(|anchor| rows.iter().position(|row| row == anchor));
-        let keys = range_from_anchor(anchor, 3, row_key);
+        let keys = range_from_anchor(anchor, 3, row_at);
         selection.extend(keys);
         assert_eq!(
-            selection.keys.iter().collect::<Vec<_>>(),
+            selection.rows.keys().collect::<Vec<_>>(),
             [&rows[1], &rows[2], &rows[3]]
         );
         assert_eq!(selection.anchor.as_ref(), Some(&rows[1]));
@@ -444,11 +484,11 @@ mod tests {
     #[test]
     fn ctrl_click_toggles_and_a_plain_click_clears() {
         let mut selection = Selection::default();
-        selection.toggle(key("a"));
+        selection.toggle(selected("a", 0));
         assert!(selection.contains(&key("a")));
-        selection.toggle(key("a"));
+        selection.toggle(selected("a", 0));
         assert!(!selection.contains(&key("a")));
-        selection.toggle(key("b"));
+        selection.toggle(selected("b", 1));
         selection.clear();
         assert_eq!(selection.len(), 0);
         assert!(selection.anchor.is_none());
@@ -457,7 +497,7 @@ mod tests {
     #[test]
     fn a_new_projection_clears_the_selection() {
         let mut library = Library::default();
-        library.selection.toggle(key("a"));
+        library.selection.toggle(selected("a", 0));
         library.install_projected_results(Default::default(), Default::default(), false);
         assert_eq!(library.selection_len(), 0);
     }
@@ -465,7 +505,7 @@ mod tests {
     #[test]
     fn filtering_clears_the_selection() {
         let mut library = Library::default();
-        library.selection.toggle(key("a"));
+        library.selection.toggle(selected("a", 0));
         library.change_filters(|location| location.query = "query".into());
         assert_eq!(library.selection_len(), 0);
     }
