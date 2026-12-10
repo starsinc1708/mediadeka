@@ -631,41 +631,24 @@ impl MainView {
     pub(in crate::ui) fn playback_prefetch_changed(&mut self, cx: &mut Context<Self>) {
         let player = self.player.read(cx);
         let mut queue = Vec::new();
-        for (position, entry) in player
+        let current = player
             .current_entry()
-            .into_iter()
-            .chain(player.upcoming().take(UPCOMING_TRACKS))
-            .enumerate()
-        {
+            .map(|entry| (entry, Priority::Critical, Priority::Visible));
+        let upcoming = player
+            .upcoming()
+            .take(UPCOMING_TRACKS)
+            .map(|entry| (entry, Priority::Nearby, Priority::Speculative));
+        for (entry, track_priority, relation_priority) in current.into_iter().chain(upcoming) {
             let key = &entry.playlist;
             let track = &entry.track;
-            let current = position == 0;
             let recording = navigation::track_target(key, track)
                 .map(Destination::Object)
                 .into_iter()
-                .map(|target| {
-                    (
-                        target,
-                        if current {
-                            Priority::Critical
-                        } else {
-                            Priority::Nearby
-                        },
-                    )
-                });
+                .map(|target| (target, track_priority));
             let related = navigation::album(key, track)
                 .into_iter()
                 .chain(navigation::artists(key, track).take(RELATED_ARTISTS))
-                .map(|(_, target)| {
-                    (
-                        target,
-                        if current {
-                            Priority::Visible
-                        } else {
-                            Priority::Speculative
-                        },
-                    )
-                });
+                .map(|(_, target)| (target, relation_priority));
             queue.extend(recording.chain(related).filter_map(|(target, priority)| {
                 Key::from_destination(target).map(|key| Candidate { key, priority })
             }));
