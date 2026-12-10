@@ -196,15 +196,21 @@ impl MainView {
             return;
         }
         match choice {
-            Choice::Manage => self.show_connections_settings(window, cx),
+            Choice::Manage => {
+                self.show_connections_settings(window, cx);
+                return;
+            }
             Choice::Guest(provider) => {
-                if self.music_page() == Page::Home
-                    && self.state.home_view().is_some_and(|(home, _)| self.sidebar_guest_source(home) == Some(provider))
+                if self.music_page() != Page::Home
+                    || !self.state.home_view().is_some_and(|(home, _)| {
+                        self.sidebar_guest_source(home) == Some(provider)
+                    })
                 {
-                    self.set_sidebar_home_source(None, Some(provider), cx);
-                    self.retarget_catalog_search(None, cx);
-                    self.retarget_search_palette(cx);
+                    return;
                 }
+                self.set_sidebar_home_source(None, Some(provider), cx);
+                self.retarget_catalog_search(None, cx);
+                self.retarget_search_palette(cx);
             }
             Choice::All | Choice::Source(_) => {
                 let scope = match choice {
@@ -223,8 +229,9 @@ impl MainView {
                     self.retarget_search_palette(cx);
                 }
                 self.persist_space_selection(key);
-                cx.notify();
             }
         }
+        self.music.library_source_select.focus_trigger(window, cx);
+        cx.notify();
     }
 }
