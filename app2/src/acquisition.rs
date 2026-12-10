@@ -216,7 +216,15 @@ pub(crate) fn accept(
 }
 
 pub(crate) fn snapshot(profile_dir: &Path) -> Result<Vec<JobView>, String> {
-    JobStore::open(profile_dir)?.list().map(|rows| {
+    let jobs = JobStore::open_without_recovery(profile_dir)?.list()?;
+    if jobs
+        .iter()
+        .any(|job| matches!(job.state, JobState::Queued | JobState::Published))
+    {
+        kick(profile_dir)?;
+    }
+    Ok({
+        let rows = jobs;
         rows.into_iter()
             .map(|job| {
                 let quality = job
@@ -329,6 +337,7 @@ fn run_worker(directory: &Path) {
 }
 
 fn drain(directory: &Path) {
+    let mut claim_attempts = 0;
     loop {
         let Ok(store) = JobStore::open(directory) else {
             break;
@@ -347,8 +356,14 @@ fn drain(directory: &Path) {
             break;
         };
         let Ok(mut lease) = store.claim(job.id) else {
-            break;
+            claim_attempts += 1;
+            if claim_attempts >= 20 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+            continue;
         };
+        claim_attempts = 0;
         let stopped = Arc::new(AtomicBool::new(false));
         if let Ok(mut workers) = active().lock()
             && let Some(worker) = workers.get_mut(directory)

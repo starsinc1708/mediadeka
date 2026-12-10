@@ -84,6 +84,12 @@ pub(crate) struct JobStore {
 
 impl JobStore {
     pub(crate) fn open(profile_dir: &Path) -> Result<Self, String> {
+        let store = Self::open_without_recovery(profile_dir)?;
+        store.recover_interrupted()?;
+        Ok(store)
+    }
+
+    pub(crate) fn open_without_recovery(profile_dir: &Path) -> Result<Self, String> {
         let root = files::private_dir(
             &profile_dir
                 .canonicalize()
@@ -112,8 +118,6 @@ impl JobStore {
             _ => return Err("Unsupported acquisition journal version".into()),
         }
         tx.commit().map_err(error)?;
-        drop(connection);
-        store.recover_interrupted()?;
         Ok(store)
     }
 
