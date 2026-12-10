@@ -111,8 +111,11 @@ pub(super) async fn capture_routes(
     })?;
     capture.frame("guest-error", cx, |tree| {
         home_selected(tree)
-            && node(tree, "home-empty-notice")
-                .is_some_and(|notice| notice["aria"]["value"] == "Гостевая подборка недоступна.")
+            && status(
+                tree,
+                "home-empty-notice",
+                "Сервис не смог загрузить подборку.",
+            )
             && button(tree, "home-retry", "Повторить")
             && absent(tree, &["home-skeleton", "home-empty-tracks", "home-item-0"])
     })?;
