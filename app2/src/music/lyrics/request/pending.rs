@@ -11,6 +11,7 @@ use std::{
 use tokio::sync::Notify;
 
 use crate::{
+    model::LyricTranslation,
     music::lyrics::{Line, LyricsVersions, Source, Word, local},
     storage::Account,
     telemetry,
@@ -239,6 +240,16 @@ impl Requests {
                                     line.text.capacity()
                                         + line.romanization.as_ref().map_or(0, String::capacity)
                                         + line.words.capacity() * size_of::<Word>()
+                                        + line.translations.capacity()
+                                            * size_of::<LyricTranslation>()
+                                        + line
+                                            .translations
+                                            .iter()
+                                            .map(|translation| {
+                                                translation.language.capacity()
+                                                    + translation.text.capacity()
+                                            })
+                                            .sum::<usize>()
                                 })
                                 .sum::<usize>()
                             + lyrics.attribution.as_ref().map_or(0, String::capacity)
