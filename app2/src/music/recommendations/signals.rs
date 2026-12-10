@@ -41,6 +41,7 @@ struct LocalListen {
     directory: PathBuf,
     key: LocalListenKey,
     measurements: (u64, u64),
+    observed_at: i64,
 }
 
 impl LocalListenKey {
@@ -84,19 +85,21 @@ pub(crate) fn record_local_listen(
         directory,
         key,
         measurements: (listened_ms, duration_ms),
+        observed_at: chrono::Utc::now().timestamp(),
     });
 }
 
 fn local_listen_measurements(
     store: &Store,
     history: &[HistoryRecord],
+    now: i64,
 ) -> HashMap<LocalListenKey, (u64, u64)> {
     let mut measurements: HashMap<_, Option<(u64, u64)>> = HashMap::new();
     {
         let buffer = LOCAL_LISTENS.lock().unwrap_or_else(|e| e.into_inner());
         for listen in buffer
             .iter()
-            .filter(|listen| listen.directory == store.directory())
+            .filter(|listen| listen.directory == store.directory() && listen.observed_at <= now)
         {
             measurements
                 .entry(listen.key.clone())
@@ -261,11 +264,11 @@ impl Snapshot {
             }
         };
         let mut history = store.listening_history_in(kind, provider, profile, 0)?;
-        history.retain(|row| !row.track.id.is_empty());
+        history.retain(|row| row.started <= now && !row.track.id.is_empty());
         let local_measurements = if matches!(scope, Some(Scope::Provider { .. })) {
             HashMap::new()
         } else {
-            local_listen_measurements(store, &history)
+            local_listen_measurements(store, &history, now)
         };
         for row in history {
             let Some(id) = LikeIdentity::from_track(&row.key, &row.track).filter(&allows_signal)
@@ -337,7 +340,7 @@ impl Snapshot {
             let buffer = SKIPS.lock().unwrap_or_else(|e| e.into_inner());
             for skip in buffer.iter().filter(|s| {
                 s.directory == store.directory()
-                    && now.saturating_sub(s.at) <= SKIP_WINDOW
+                    && (0..=SKIP_WINDOW).contains(&now.saturating_sub(s.at))
                     && allows_signal(&s.identity)
             }) {
                 events.push(TasteEvent {
@@ -451,3 +454,6 @@ fn event(
         duration_ms: None,
     }
 }
+
+#[cfg(test)]
+mod tests;
