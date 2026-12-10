@@ -10,7 +10,9 @@ mod shelf_motion;
 mod skeleton;
 mod sources;
 
-use std::{cell::Cell, collections::BTreeMap, rc::Rc};
+use std::{
+    cell::Cell, collections::BTreeMap, hash::{DefaultHasher, Hash, Hasher}, rc::Rc,
+};
 
 use gpui::{AnyElement, App, Context, FocusHandle, Window, div, prelude::*, px};
 
@@ -162,6 +164,7 @@ struct FeedContext<'a> {
     provider: ProviderId,
     profile: Option<&'a str>,
     combined: bool,
+    profile_key: Option<u64>,
 }
 
 impl<'a> FeedContext<'a> {
@@ -170,14 +173,25 @@ impl<'a> FeedContext<'a> {
             provider: source.provider,
             profile: source.profile.as_deref(),
             combined,
+            profile_key: None,
         }
     }
 
+    fn with_profile_key(mut self) -> Self {
+        self.profile_key = self.profile.map(|profile| {
+            let mut identity = DefaultHasher::new();
+            profile.hash(&mut identity);
+            identity.finish()
+        });
+        self
+    }
+
     fn id(self, prefix: &str, index: usize) -> String {
-        if self.combined {
-            format!("{prefix}-{}-{index}", self.provider.as_str())
-        } else {
-            format!("{prefix}-{index}")
+        let provider = self.provider.as_str();
+        match (self.combined, self.profile_key) {
+            (true, Some(profile)) => format!("{prefix}-{provider}-{profile:x}-{index}"),
+            (true, None) => format!("{prefix}-{provider}-{index}"),
+            (false, _) => format!("{prefix}-{index}"),
         }
     }
 
@@ -374,12 +388,22 @@ impl MainView {
                 self.music_content(home, FeedContext::new(source, false), feed, layout, cx)
                     .into_any_element()
             } else {
+                let mut provider_counts = BTreeMap::<_, usize>::new();
+                for source in &visible {
+                    *provider_counts.entry(source.provider).or_default() += 1;
+                }
                 let feeds = visible
                     .iter()
                     .copied()
                     .map(|source| {
+                        let context = FeedContext::new(source, true);
+                        let context = if provider_counts[&source.provider] > 1 {
+                            context.with_profile_key()
+                        } else {
+                            context
+                        };
                         (
-                            FeedContext::new(source, true),
+                            context,
                             self.home.feeds.get(source, &active, home, refreshing),
                         )
                     })
