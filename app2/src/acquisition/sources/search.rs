@@ -85,7 +85,9 @@ impl TorrentSearchAdapter for RegisteredCatalogs {
     }
 }
 
-struct PreparedSearch {
+pub(super) use ranking::rank_network_matches;
+
+pub(super) struct PreparedSearch {
     artist: Option<SearchQuery>,
     album: Option<SearchQuery>,
     track: Option<SearchQuery>,
@@ -94,7 +96,7 @@ struct PreparedSearch {
 }
 
 impl PreparedSearch {
-    fn parse(query: &TorrentSearchQuery) -> Result<Self, String> {
+    pub(super) fn parse(query: &TorrentSearchQuery) -> Result<Self, String> {
         if query.year.is_some_and(|year| !(1..=9999).contains(&year)) {
             return Err("Enter a year from 1 to 9999".into());
         }
@@ -107,7 +109,7 @@ impl PreparedSearch {
         })
     }
 
-    fn empty(&self) -> bool {
+    pub(super) fn empty(&self) -> bool {
         self.artist.is_none()
             && self.album.is_none()
             && self.track.is_none()
@@ -115,7 +117,7 @@ impl PreparedSearch {
             && self.year.is_none()
     }
 
-    fn match_source(
+    pub(super) fn match_source(
         &self,
         source: &SourceCandidate,
         catalog_pin: &str,

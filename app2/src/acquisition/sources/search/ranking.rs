@@ -159,5 +159,27 @@ pub(super) fn rank_candidates(
     ranked.into_iter().map(|ranked| ranked.hit).collect()
 }
 
+pub(in crate::acquisition::sources) fn rank_network_matches<T>(
+    matches: Vec<(T, TorrentSearchHit)>,
+    query: &TorrentSearchQuery,
+    limit: usize,
+    compare_origin: impl Fn(&T, &T) -> Ordering,
+) -> Vec<(T, TorrentSearchHit)> {
+    let query = Relevance::new(query);
+    let mut ranked: Vec<_> = matches
+        .into_iter()
+        .map(|(origin, hit)| (origin, Ranked::new(hit, &query)))
+        .collect();
+    ranked.sort_unstable_by(|(left_origin, left), (right_origin, right)| {
+        left.compare(right)
+            .then_with(|| compare_origin(left_origin, right_origin))
+    });
+    ranked
+        .into_iter()
+        .take(limit)
+        .map(|(origin, ranked)| (origin, ranked.hit))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests;
