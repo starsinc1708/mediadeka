@@ -379,6 +379,7 @@ impl Driver {
                 self.listening = ListeningClock::default();
                 self.frame.listened = Duration::ZERO;
                 self.frame.seek_revision = 0;
+                self.frame.sound.strict_source = source_start.preference.strict_provider();
                 self.reset_transition();
                 self.measured_play = None;
                 self.prefer_uncensored = prefer_uncensored;

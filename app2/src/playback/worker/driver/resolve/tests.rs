@@ -181,8 +181,8 @@ fn spotify_sources_keep_local_cache_and_provider_identity_exact() {
     live.source = SoundSource::Soloist;
     assert!(store.forget_music_account(&account).unwrap());
     let current = |account: &Account| store.account_binding_is_current(account).unwrap();
-    assert!(live.revalidate_account(current).is_err());
-    offline.revalidate_account(current).unwrap();
+    assert!(live.revalidate_account(false, current).is_err());
+    offline.revalidate_account(false, current).unwrap();
     assert!(!offline.statistics_eligible && offline.account.is_none());
     for key in [
         SourceKey::Local(remaster),

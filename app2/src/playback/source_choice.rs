@@ -26,6 +26,7 @@ pub(crate) enum SourcePreference {
     Automatic,
     Priority(SourcePriority),
     ProfilePriority(ProviderId, Option<String>),
+    StrictProfile(ProviderId, Option<String>),
     Only(SourceKey),
 }
 
@@ -48,6 +49,25 @@ impl SourcePreference {
     pub(super) fn allows_prepared_cache(&self) -> bool {
         matches!(self, Self::Automatic | Self::Priority(SourcePriority::PreferLocal))
     }
+
+    pub(super) fn uses_direct_local_file(&self) -> bool {
+        !matches!(self, Self::StrictProfile(..) | Self::Only(_))
+    }
+
+    pub(super) fn strict_provider(&self) -> Option<ProviderId> {
+        self.strict_target().map(|(provider, _)| provider)
+    }
+
+    pub(super) fn strict_target(&self) -> Option<(ProviderId, Option<&str>)> {
+        match self {
+            Self::StrictProfile(provider, profile) => Some((*provider, profile.as_deref())),
+            _ => None,
+        }
+    }
+
+    pub(super) fn allows_prefetch(&self) -> bool {
+        self.strict_provider().is_none()
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
@@ -59,9 +79,17 @@ pub(crate) enum SourcePriority {
     PreferQuality,
     PreferLocal,
     PreferProvider(ProviderId),
+    StrictProvider(ProviderId),
 }
 
 impl SourcePriority {
+    pub(crate) fn provider(self) -> Option<ProviderId> {
+        match self {
+            Self::PreferProvider(provider) | Self::StrictProvider(provider) => Some(provider),
+            _ => None,
+        }
+    }
+
     pub(crate) fn supports_provider(provider: ProviderId) -> bool {
         matches!(provider,
             ProviderId::Spotify | ProviderId::YandexMusic | ProviderId::SoundCloud

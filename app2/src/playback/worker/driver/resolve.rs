@@ -95,15 +95,19 @@ pub(in crate::playback::worker) struct Resolved {
 impl Resolved {
     pub(super) fn revalidate_account(
         &mut self,
+        strict: bool,
         current: impl FnOnce(&Account) -> bool,
     ) -> Result<(), String> {
         let Some(account) = self.account.as_ref() else {
+            if strict {
+                return Err(crate::tr!("playback.source-binding-changed").into());
+            }
             return Ok(());
         };
         if current(account) {
             return Ok(());
         }
-        if self.source == SoundSource::Cached {
+        if self.source == SoundSource::Cached && !strict {
             self.account = None;
             self.statistics_eligible = false;
             Ok(())
@@ -393,6 +397,9 @@ fn resolve(
             Failure::Track(decision.notes.join(" · "))
         });
     }
+    if let Some((provider, profile)) = request.preference.strict_target() {
+        return strict_route(request, decision, open_store, provider, profile, download_started);
+    }
     if let Ok(Some(file)) = local_file(&request.entry) {
         return Ok(Route::Ready(Box::new(file)));
     }
@@ -508,6 +515,41 @@ fn resolve(
         return Ok(route);
     }
     provider_route(request, decision, store, prefetched)
+}
+
+fn strict_route(
+    request: &Resolve,
+    mut decision: Decision<'_>,
+    open_store: impl FnOnce() -> Result<Store, StoreError>,
+    provider: ProviderId,
+    profile: Option<&str>,
+    download_started: impl FnOnce(),
+) -> Result<Route, Failure> {
+    decision.check_cancelled()?;
+    let unavailable = || crate::trf!("playback.strict-source-unavailable", provider = provider.display_name());
+    let store = open_store().map_err(|error| format!("{} · {error}", unavailable()))?;
+    let account = profile
+        .filter(|_| SourcePriority::supports_provider(provider))
+        .and_then(|profile| active_account(&store, provider, profile))
+        .ok_or_else(unavailable)?;
+    decision.priority = SourcePriority::PreferProvider(provider);
+    decision.preferred_account = Some(&account);
+    if let Some(route) = album::compare_sources(
+        &store,
+        &request.entry,
+        &mut decision,
+        None,
+        download_started,
+    )? {
+        return Ok(route);
+    }
+    decision.note(unavailable());
+    let reason = decision.notes.join(" · ");
+    if decision.setup_failure {
+        Err(Failure::SoloistSetup(reason))
+    } else {
+        Err(Failure::Track(reason))
+    }
 }
 
 fn explicit_selection(

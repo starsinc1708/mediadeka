@@ -311,6 +311,7 @@ fn completed_handoff_reports_both_tracks_and_advances_after_adoption() {
                 entry_id: playback.queue.at(1).unwrap().0,
                 outgoing_position: 20.,
                 outgoing_listened: Duration::from_secs(20),
+                source_revision: 0,
             }),
             ..finished.clone()
         })
@@ -365,6 +366,7 @@ fn deadline_halted_handoff_resumes_the_incoming_track_at_its_stopped_position() 
                 entry_id: playback.queue.at(1).unwrap().0,
                 outgoing_position: 20.,
                 outgoing_listened: Duration::from_secs(20),
+                source_revision: 0,
             }),
             position: 12.5,
             source: Some(SoundSource::LocalFile),
@@ -487,6 +489,7 @@ fn end_timer_follows_an_already_committed_handoff_and_stops_before_c() {
                 entry_id: playback.queue.at(1).unwrap().0,
                 outgoing_position: 20.,
                 outgoing_listened: Duration::from_secs(20),
+                source_revision: 0,
             }),
             ..completed.clone()
         })
@@ -557,6 +560,7 @@ fn explicit_selection_cancels_end_timer_even_with_an_old_handoff_queued() {
                 entry_id: playback.queue.at(1).unwrap().0,
                 outgoing_position: 20.,
                 outgoing_listened: Duration::from_secs(20),
+                source_revision: 0,
             }),
             ..Frame::default()
         })

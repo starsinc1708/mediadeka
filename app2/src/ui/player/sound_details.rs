@@ -316,6 +316,7 @@ impl PlayerBar {
             && !self.in_shared_room()
             && !self.playback.video_holds_audio();
         let failed_source = self.playback.failed_audio_choice();
+        let failed_strict = self.playback.failed_strict_source();
         let mut fields = Vec::new();
         if let Some(source) = source {
             let audio = details.audio_profile.as_ref().map_or_else(
@@ -325,6 +326,11 @@ impl PlayerBar {
             fields.push((crate::tr!("track.source"), audio));
         } else if let Some((option, _)) = failed_source {
             fields.push((crate::tr!("player.audio-source-failed"), option.label()));
+        } else if let Some(provider) = failed_strict {
+            fields.push((
+                crate::tr!("player.audio-source-failed"),
+                self.playback.sound_details().reason.clone().unwrap_or_else(|| provider.display_name().to_owned()),
+            ));
         } else {
             fields.push((
                 crate::tr!("track.source"),
@@ -373,7 +379,9 @@ impl PlayerBar {
             fields.push((crate::tr!("player.output-signal"), output.label()));
         }
         let can_retry = can_choose_source && failed_source.is_some();
-        let items = fields.len() + 4 + usize::from(can_choose_source) + 2 * usize::from(can_retry);
+        let can_ignore_strict = can_choose_source && failed_strict.is_some();
+        let items = fields.len() + 4 + usize::from(can_choose_source)
+            + 2 * usize::from(can_retry || can_ignore_strict);
         let panel = layout
             .frame(
                 "player-sound-popover",
@@ -436,6 +444,28 @@ impl PlayerBar {
                             .child(value),
                     )
             }))
+            .when(can_ignore_strict, |panel| {
+                use crate::playback::Playback;
+                let generation = self.playback.generation();
+                panel.children([
+                    ("player-retry-strict-source", crate::tr!("player.retry-strict-source"), Playback::retry_strict_source as fn(&mut Playback)),
+                    ("player-retry-audio-automatic-once", crate::tr!("player.retry-audio-automatic-once"), Playback::retry_audio_automatically_once as fn(&mut Playback)),
+                ].into_iter().enumerate().map(|(index, (id, label, action))| {
+                    ControlVariant::GhostIcon
+                        .paint(button(id, label, QUALITY_ORDER + 2 + index as isize), material, ControlState::default())
+                        .h(px(layout.item_height))
+                        .w_full()
+                        .justify_start()
+                        .px(px(space::SM))
+                        .child(label)
+                        .on_activate(cx.listener(move |bar, _, window, cx| {
+                            if generation == bar.playback.generation() && bar.playback.failed_strict_source().is_some() {
+                                bar.command(cx, action);
+                                bar.dismiss_sound_popover(window, cx);
+                            }
+                        }))
+                }))
+            })
             .when(can_retry, |panel| {
                 use crate::playback::Playback;
                 let generation = self.playback.generation();

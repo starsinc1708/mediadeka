@@ -8,10 +8,7 @@ use std::{
 };
 
 use crate::{
-    playback::{
-        ExternalPlayback, PlaybackMode, QueueEntry, SoundSource, SourcePreference, SourceStart,
-        relay::Relay,
-    },
+    playback::{ExternalPlayback, PlaybackMode, QueueEntry, SoundSource, SourceStart, relay::Relay},
     storage::{Account, Store},
 };
 
@@ -96,10 +93,11 @@ impl Driver {
         self.frame.uncensored = false;
         self.frame.sound = Default::default();
         self.frame.soloist_setup_required = false;
-        let explicit = matches!(source_start.preference, SourcePreference::Only(_));
+        let direct_local = source_start.preference.uses_direct_local_file();
+        self.frame.sound.strict_source = source_start.preference.strict_provider();
         if self.dlna.active.as_ref().is_some_and(|active| {
             active.returning
-                || explicit
+                || !direct_local
                 || !matches!(&entry.track.media, Some(crate::playlist::Media::File(_)))
         }) {
             self.opening = None;
@@ -116,10 +114,10 @@ impl Driver {
         }
         self.stop()?;
         self.opening = Some(Instant::now());
-        let local = if explicit {
-            Ok(None)
-        } else {
+        let local = if direct_local {
             resolve::local_file(&entry)
+        } else {
+            Ok(None)
         };
         self.dlna.local_entry = if matches!(local, Ok(Some(_))) {
             Some(entry.clone())
@@ -127,10 +125,11 @@ impl Driver {
             self.frame.renderer = None;
             None
         };
-        let prefetched = self
-            .prefetch
-            .as_mut()
-            .and_then(|prefetch| prefetch.take(&entry));
+        let prefetched = if source_start.preference.allows_prefetch() {
+            self.prefetch.as_mut().and_then(|prefetch| prefetch.take(&entry))
+        } else {
+            None
+        };
         self.pending = Some(Pending {
             entry,
             position,
@@ -228,7 +227,14 @@ impl Driver {
     pub(super) fn load(&mut self, mut input: Resolved) -> Result<(), String> {
         let volume = Self::percent(self.frame.volume);
         let internal_volume = self.internal_volume();
-        let binding = input.revalidate_account(|account| {
+        let strict = self.pending.as_ref()
+            .and_then(|pending| pending.source_start.preference.strict_target());
+        let binding = input.revalidate_account(strict.is_some(), |account| {
+            if strict.is_some_and(|(provider, profile)| {
+                provider != account.provider || profile != Some(account.profile.id.as_str())
+            }) {
+                return false;
+            }
             Store::open_default()
                 .and_then(|store| store.account_binding_is_current(account))
                 .unwrap_or(false)

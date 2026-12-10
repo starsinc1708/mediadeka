@@ -173,6 +173,9 @@ impl Driver {
         let Some(plan) = self.transition.plan.as_deref() else {
             return;
         };
+        if !plan.source_preference.uses_direct_local_file() {
+            return;
+        }
         let remaining = duration - self.frame.position;
         let fade_secs = if self.output_mode.exclusive() {
             0.
@@ -508,12 +511,14 @@ impl Driver {
     }
 
     fn outgoing_handoff(&mut self) -> Option<TransitionHandoff> {
-        let entry_id = self.transition.plan.as_ref()?.id;
+        let plan = self.transition.plan.as_ref()?;
+        let (entry_id, source_revision) = (plan.id, plan.source_revision);
         self.separate_listening(Instant::now());
         Some(TransitionHandoff {
             entry_id,
             outgoing_position: self.frame.duration.unwrap_or(self.frame.position),
             outgoing_listened: self.frame.listened,
+            source_revision,
         })
     }
 

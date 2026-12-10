@@ -124,7 +124,7 @@ impl Work {
             Self::Load => return store.sound_preferences().map(Completed::Read),
             Self::Save(preferences, source) => {
                 if let Some(source) = source
-                    && let SourcePriority::PreferProvider(provider) = source.priority
+                    && let Some(provider) = source.priority.provider()
                     && !eligible_draft(&store, provider, source.account.as_ref())?
                 {
                     return Ok(Completed::SourceChanged);
@@ -255,7 +255,7 @@ impl MainView {
         if !self.sound_settings.controls_enabled() || self.state.has_pending_account_change() {
             return;
         }
-        if let SourcePriority::PreferProvider(provider) = draft.priority
+        if let Some(provider) = draft.priority.provider()
             && (draft.profile().is_none() || self.connected_provider_profile(provider) != draft.profile())
         {
             self.sound_settings.failed_source = None;
@@ -581,8 +581,8 @@ impl MainView {
         let accounts = self.sound_settings.source_accounts.values().filter(|account| {
             self.connected_provider_profile(account.provider) == Some(account.profile.id.as_str())
         });
-        let active = match selected {
-            SourcePriority::PreferProvider(provider) => accounts.clone().find(|account| {
+        let active = match selected.provider() {
+            Some(provider) => accounts.clone().find(|account| {
                 account.provider == provider
                     && Some(account.profile.id.as_str()) == stored_profile
                     && SourcePriority::supports_provider(provider)
@@ -610,17 +610,26 @@ impl MainView {
                 crate::tr!("settings.audio-source-local"),
                 SourcePriority::PreferLocal,
             ),
-        ].into_iter().map(|(id, label, priority)| (id, label.to_owned(), priority, None));
+        ].into_iter().map(|(id, label, priority)| (id.to_owned(), label.to_owned(), priority, None));
         let providers = accounts
             .filter(|account| SourcePriority::supports_provider(account.provider))
-            .map(|account| {
+            .flat_map(|account| {
                 let provider = account.provider;
-                (
-                    provider.as_str(),
-                    source_profile_label(provider, &account.profile.name),
-                    SourcePriority::PreferProvider(provider),
-                    Some(account.clone()),
-                )
+                let profile = source_profile_label(provider, &account.profile.name);
+                [
+                    (
+                        provider.as_str().to_owned(),
+                        crate::trf!("settings.audio-source-prefer-profile", profile = profile),
+                        SourcePriority::PreferProvider(provider),
+                        Some(account.clone()),
+                    ),
+                    (
+                        format!("strict-{}", provider.as_str()),
+                        crate::trf!("settings.audio-source-strict", profile = profile),
+                        SourcePriority::StrictProvider(provider),
+                        Some(account.clone()),
+                    ),
+                ]
             });
         div()
             .flex()
@@ -635,7 +644,7 @@ impl MainView {
                     .flex()
                     .flex_wrap()
                     .gap(px(space::XS))
-                    .children(choices.into_iter().chain(providers).enumerate().map(
+                    .children(choices.chain(providers).enumerate().map(
                         |(index, (id, label, priority, account))| {
                             let draft = SourceDraft { priority, account, label };
                             let selected = selected == priority && stored_profile == draft.profile();
@@ -656,6 +665,9 @@ impl MainView {
                     )),
             )
             .child(presentation::note(crate::tr!("settings.audio-source-next"), cx))
+            .when(matches!(selected, SourcePriority::StrictProvider(_)), |section| {
+                section.child(presentation::note(crate::tr!("settings.audio-source-strict-summary"), cx))
+            })
             .when_some(self.sound_settings.pending_source.as_ref(), |section, draft| {
                 section.child(presentation::state(
                     "sound-source-priority-pending",
@@ -668,11 +680,15 @@ impl MainView {
                     cx,
                 ))
             })
-            .when(matches!(selected, SourcePriority::PreferProvider(_)) && active.is_none(), |section| {
-                let SourcePriority::PreferProvider(provider) = selected else { return section };
+            .when_some(selected.provider().filter(|_| active.is_none()), |section, provider| {
+                let text = if matches!(selected, SourcePriority::StrictProvider(_)) {
+                    crate::trf!("settings.audio-source-strict-unavailable", provider = provider.display_name())
+                } else {
+                    crate::trf!("settings.audio-source-unavailable", provider = provider.display_name())
+                };
                 section.child(presentation::state(
                     "sound-source-priority-unavailable",
-                    crate::trf!("settings.audio-source-unavailable", provider = provider.display_name()),
+                    text,
                     StateTone::Caution,
                     cx,
                 ))

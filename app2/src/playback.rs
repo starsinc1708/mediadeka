@@ -179,6 +179,8 @@ pub(crate) struct SoundDetails {
     pub audio_profile: Option<String>,
     #[serde(skip)]
     pub source_fallback: Option<SourceFallback>,
+    #[serde(skip)]
+    pub strict_source: Option<ProviderId>,
 }
 
 /// The first frame of a generation that actually produced sound.
@@ -295,6 +297,7 @@ pub(crate) struct Playback {
     prefer_uncensored: bool,
     source_priority: SourcePriority,
     source_profile: Option<String>,
+    source_revision: u64,
     explicit_source: Option<(u64, SourceOption, bool)>,
     transition_preferences: TransitionPreferences,
     output_mode: OutputMode,
@@ -399,10 +402,8 @@ impl Playback {
         }
         self.source_priority = priority;
         self.source_profile = profile.map(str::to_owned);
-        if self.worker.is_some() && self.shared_room.is_none() {
-            let plan = self.transition_plan();
-            self.send(Command::TransitionPlan(plan.map(Box::new)));
-        }
+        self.source_revision = self.source_revision.wrapping_add(1);
+        self.update_prefetch(false);
     }
 
     pub(crate) fn bit_perfect(&self) -> bool {
@@ -477,6 +478,30 @@ impl Playback {
                 },
             );
         }
+    }
+
+    pub(crate) fn failed_strict_source(&self) -> Option<ProviderId> {
+        if self.frame.generation == self.generation
+            && matches!(self.frame.status, Status::Failed(_))
+        {
+            self.frame.sound.strict_source
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn retry_audio_automatically_once(&mut self) {
+        if self.failed_strict_source().is_none() {
+            return;
+        }
+        self.start_current_with(self.position(), None, SourceStart::default());
+    }
+
+    pub(crate) fn retry_strict_source(&mut self) {
+        if self.failed_strict_source().is_none() {
+            return;
+        }
+        self.start_current(self.position());
     }
 
     fn start_explicit_audio(&mut self, source: &SourceKey, paused: bool) {
@@ -882,6 +907,9 @@ impl Playback {
             Status::Failed(_) if self.failed_audio_choice().is_some() => {
                 self.retry_audio_choice();
             }
+            Status::Failed(_) if self.failed_strict_source().is_some() => {
+                self.retry_strict_source();
+            }
             Status::Failed(_) if self.soloist_setup_required() && self.current().is_some() => {
                 self.start_current(self.position());
             }
@@ -1173,6 +1201,7 @@ impl Playback {
         let next = self.queue.next(self.repeat == Repeat::All);
         let valid = !self.video_holds_audio
             && self.repeat != Repeat::One
+            && handoff.source_revision == self.source_revision
             && next
                 .and_then(|index| self.queue.at(index))
                 .is_some_and(|(id, _)| id == handoff.entry_id);
@@ -1353,6 +1382,9 @@ impl Playback {
             SourcePriority::PreferProvider(provider) => {
                 SourcePreference::ProfilePriority(provider, self.source_profile.clone())
             }
+            SourcePriority::StrictProvider(provider) => {
+                SourcePreference::StrictProfile(provider, self.source_profile.clone())
+            }
             priority => SourcePreference::Priority(priority),
         }
     }
@@ -1405,6 +1437,7 @@ impl Playback {
         self.frame.paused_source = None;
         self.frame.uncensored = false;
         self.frame.sound = SoundDetails::default();
+        self.frame.sound.strict_source = source_start.preference.strict_provider();
         self.send(Command::Load {
             entry: Box::new(entry),
             position,
@@ -1426,7 +1459,11 @@ impl Playback {
                 return;
             }
             self.send(Command::Prefetch {
-                entries: self.upcoming().cloned().collect(),
+                entries: if self.profile_source_preference().allows_prefetch() {
+                    self.upcoming().cloned().collect()
+                } else {
+                    Vec::new()
+                },
                 near_end,
             });
         }
@@ -1446,11 +1483,16 @@ impl Playback {
         if matches!(next.playlist, PlaylistKey::Station { .. }) {
             return None;
         }
+        let source_preference = self.profile_source_preference();
+        if !source_preference.uses_direct_local_file() {
+            return None;
+        }
         Some(TransitionPlan {
             id,
             entry: next.clone(),
             same_local_album: same_local_album(current, next),
-            source_preference: self.profile_source_preference(),
+            source_preference,
+            source_revision: self.source_revision,
         })
     }
 

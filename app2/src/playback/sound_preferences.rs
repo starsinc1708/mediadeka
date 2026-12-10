@@ -51,7 +51,7 @@ impl SoundPreferences {
             return Err(crate::tr!("settings.crossfade-range"));
         }
         if self.source_profile.as_ref().is_some_and(|profile| {
-            !matches!(self.source_priority, SourcePriority::PreferProvider(_))
+            self.source_priority.provider().is_none()
                 || profile.trim().is_empty()
                 || profile.len() > 4096
                 || profile.chars().any(char::is_control)
