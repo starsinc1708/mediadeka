@@ -43,6 +43,14 @@ impl WaveUi {
         self.refill = None;
     }
 
+    fn refill_due(&mut self, position: Option<usize>, queue_len: usize) -> bool {
+        if wave::should_refill(position, queue_len) {
+            return true;
+        }
+        self.cancel_refill();
+        false
+    }
+
     pub(super) fn update_preferences(&mut self, mode: Mode, balance: wave::DiscoveryBalance) {
         if let Some(active) = &mut self.active {
             active.feed.update_preferences(mode, balance);
@@ -154,6 +162,9 @@ impl MainView {
             mix.starting = None;
             mix.radio_notice = None;
         }
+        let due = mix
+            .wave
+            .refill_due(player.current_index(), player.queue_len());
         let Some(active) = &mix.wave.active else {
             return;
         };
@@ -162,11 +173,7 @@ impl MainView {
             mix.wave.begin(None, 0);
             return;
         }
-        if mix.wave.refill.is_some()
-            || mix.starting.is_some()
-            || mix.feedback.is_saving()
-            || !wave::should_refill(player.current_index(), player.queue_len())
-        {
+        if !due || mix.wave.refill.is_some() || mix.starting.is_some() || mix.feedback.is_saving() {
             return;
         }
         let feed = active.feed.clone();
@@ -194,6 +201,14 @@ impl MainView {
                 if player.queue_replacement_revision() != queue {
                     view.home.mix.wave.begin(None, 0);
                     cx.notify();
+                    return;
+                }
+                if !view
+                    .home
+                    .mix
+                    .wave
+                    .refill_due(player.current_index(), player.queue_len())
+                {
                     return;
                 }
                 match batch {
@@ -267,5 +282,67 @@ impl MainView {
             cancelled,
             _task: task,
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn late_refill_preserves_feed_until_lookahead_is_needed_again() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        let make_batch = || {
+            wave::start_local(
+                &store,
+                wave::DiscoveryBalance::default(),
+                wave::Access::Saved,
+                &AtomicBool::new(false),
+            )
+            .unwrap()
+        };
+        let mut ui = WaveUi::default();
+        ui.begin(Some((Start::Wave, make_batch().feed)), 9);
+        let pending = |ui: &mut WaveUi| {
+            let cancelled = Arc::new(AtomicBool::new(false));
+            ui.refill = Some(Job {
+                cancelled: cancelled.clone(),
+                _task: gpui::Task::ready(()),
+            });
+            cancelled
+        };
+
+        assert!(ui.refill_due(Some(5), 10));
+        let moved = pending(&mut ui);
+        assert!(!ui.refill_due(Some(4), 10));
+        assert!(moved.load(Ordering::Relaxed));
+        assert!(ui.refill.is_none());
+        assert_eq!(ui.active.as_ref().map(|active| active.queue), Some(9));
+
+        assert!(ui.refill_due(Some(8), 10));
+        let extended = pending(&mut ui);
+        assert!(!ui.refill_due(Some(8), 14));
+        assert!(extended.load(Ordering::Relaxed));
+        assert_eq!(ui.managed_queue, Some(9));
+        assert!(ui.active.is_some());
+
+        let near_end = pending(&mut ui);
+        assert!(ui.refill_due(Some(9), 14));
+        assert!(!near_end.load(Ordering::Relaxed));
+        let mut batch = ui
+            .active
+            .as_ref()
+            .unwrap()
+            .feed
+            .clone()
+            .refill(&store, &[], &near_end)
+            .unwrap();
+        assert!(batch.take_initial_entries().is_empty());
+        ui.begin(None, 0);
+        assert!(ui.active.is_none());
+        assert_eq!(ui.managed_queue, Some(9));
+        assert!(!ui.refill_due(None, 0));
+        assert!(!ui.refill_due(Some(usize::MAX), 0));
     }
 }

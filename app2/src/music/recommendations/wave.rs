@@ -54,7 +54,7 @@ pub(crate) struct Batch {
 }
 
 pub(crate) fn should_refill(position: Option<usize>, queue_len: usize) -> bool {
-    position.is_some_and(|index| queue_len.saturating_sub(index + 1) <= REFILL_REMAINING)
+    position.is_some_and(|index| index < queue_len && queue_len - index - 1 <= REFILL_REMAINING)
 }
 
 pub(crate) fn start(
