@@ -124,7 +124,8 @@ impl Palette {
         self.rows.clear();
         self.highlighted = None;
         self.selected = None;
-        self.revealed_child.set(None);
+        self.revealed_child = Rc::new(Cell::new(None));
+        self.scroll = ScrollHandle::new();
         self.pending = false;
         self.error = None;
         self._task = None;
