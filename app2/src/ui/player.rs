@@ -1400,7 +1400,9 @@ impl PlayerBar {
     }
 
     fn transport_section(&self, compact: bool, layout: Layout, cx: &Context<Self>) -> Div {
-        let reveal = self.listening_reveal.filter(|motion| motion.active());
+        let reveal = self.listening_reveal.filter(|motion| {
+            !self.reduced_motion && !cx.reduce_motion() && motion.active()
+        });
         let controls = self.controls.clone().cached(Controls::style(compact));
         let controls = if let Some(motion) = reveal {
             let (opacity, _) = reveal::transport(Some(motion));
@@ -1460,13 +1462,15 @@ impl PlayerBar {
         } else {
             metrics::CONTROL
         };
+        let (tool_size, glyph_size) = layout.tool_dimensions(ControlKind::Tool.dimensions(compact));
         let style = |button: ActionIcon, muted, selected| {
             let button = button.when(self.compact_chrome(), |button| {
                 playlist_player_icon(button, icon_size, muted)
             });
             self.control_feedback(button, ControlKind::toggle(selected), compact, cx)
+                .pixel_size(px(tool_size))
+                .glyph_size(px(glyph_size))
         };
-        let glyph_size = ControlKind::Tool.dimensions(compact).1;
         let glyph = |button: ActionIcon, id, glyph, target| {
             self.control_glyph(button, id, glyph, target, glyph_size, cx)
         };
@@ -1543,11 +1547,7 @@ impl PlayerBar {
             .flex()
             .items_center()
             .justify_end()
-            .gap(px(if compact {
-                fluid::space::XS
-            } else {
-                fluid::space::SM
-            }))
+            .gap(px(layout.tool_gap()))
             .child(style(
                 glyph(mute, "player-mute", Glyph::Volume, volume == 0.),
                 false,
