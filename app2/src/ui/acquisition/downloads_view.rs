@@ -6,6 +6,7 @@ use crate::{
     ui::{MainView, settings::offline_storage::bytes},
 };
 
+use super::super::queue_snapshot::QueueStatus;
 use super::{
     PAGE, action,
     presentation::{self, Tone},
@@ -68,6 +69,13 @@ impl DownloadCommand {
 impl MainView {
     pub(super) fn acquisition_queue(&self, editable: bool, cx: &Context<Self>) -> Div {
         let pane = &self.acquisition;
+        let banner = match pane.queue.status() {
+            QueueStatus::Loading => Some((crate::tr!("acq.queue-loading"), Tone::Neutral)),
+            QueueStatus::Empty => Some((crate::tr!("acq.empty"), Tone::Neutral)),
+            QueueStatus::Unavailable => Some((crate::tr!("acq.queue-unavailable"), Tone::Error)),
+            QueueStatus::Stale => Some((crate::tr!("acq.queue-stale"), Tone::Caution)),
+            QueueStatus::Ready => None,
+        };
         presentation::stack()
             .child(presentation::intro(
                 crate::tr!("acq.download-title"),
@@ -75,31 +83,44 @@ impl MainView {
                 cx,
             ))
             .child(self.acquisition_storage_quota(editable, cx))
-            .when(!pane.loaded || pane.jobs.is_empty(), |section| {
-                section.child(presentation::state(
-                    "acq-download-state",
-                    if pane.loaded {
-                        crate::tr!("acq.empty")
-                    } else {
-                        crate::tr!("settings.storage.pending")
-                    },
-                    Tone::Neutral,
-                    cx,
-                ))
+            .when_some(banner, |section, (label, tone)| {
+                section.child(presentation::state("acq-download-state", label, tone, cx))
+            })
+            .when_some(pane.queue.error.as_ref(), |section, error| {
+                section
+                    .when(pane.technical_details, |section| {
+                        section.child(presentation::note(error.clone(), cx))
+                    })
+                    .child(
+                        presentation::actions().child(
+                            action(
+                                self.glass_controls(cx),
+                                "acq-refresh-queue".into(),
+                                crate::tr!("action.refresh-list"),
+                                759,
+                                editable && pane.poll.is_none(),
+                            )
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.poll_acquisition_queue(cx);
+                                cx.notify();
+                            })),
+                        ),
+                    )
             })
             .children(
-                pane.jobs
+                pane.queue
+                    .jobs
                     .iter()
                     .skip(pane.job_page * PAGE)
                     .take(PAGE)
                     .enumerate()
                     .map(|(row, job)| self.acquisition_job(job, row, editable, cx)),
             )
-            .when(pane.jobs.len() > PAGE, |section| {
+            .when(pane.queue.jobs.len() > PAGE, |section| {
                 section.child(self.acquisition_pager(
                     false,
                     pane.job_page,
-                    pane.jobs.len(),
+                    pane.queue.jobs.len(),
                     editable,
                     cx,
                 ))
@@ -116,6 +137,7 @@ impl MainView {
         let id = job.id;
         let (label, tone) = status(job.state);
         let glass = self.glass_controls(cx);
+        let current = self.acquisition.queue.allows_commands();
         let controls = DownloadCommand::for_state(job.state);
         presentation::subgroup(cx)
             .child(
@@ -133,11 +155,21 @@ impl MainView {
             .when_some(
                 transfer_progress(job.state, job.received, job.bytes),
                 |group, (received, percent)| {
-                    let text = crate::trf!(
-                        "acq.download-progress",
-                        received = bytes(received),
-                        total = bytes(job.bytes)
-                    );
+                    let received_label = bytes(received);
+                    let total_label = bytes(job.bytes);
+                    let text = if current {
+                        crate::trf!(
+                            "acq.download-progress",
+                            received = received_label,
+                            total = total_label
+                        )
+                    } else {
+                        crate::trf!(
+                            "acq.download-last-progress",
+                            received = received_label,
+                            total = total_label
+                        )
+                    };
                     group
                         .child(
                             div()
@@ -151,7 +183,7 @@ impl MainView {
                                 .child(Progress::new(percent as f32).size(Size::Xs)),
                         )
                         .child(presentation::note(text, cx))
-                        .when_some(self.acquisition.rates.get(&id).copied(), |row, rate| {
+                        .when_some(self.acquisition.queue.rate(id), |row, rate| {
                             let speed = crate::trf!("acq.download-speed", size = bytes(rate));
                             let remaining = job.bytes.saturating_sub(received);
                             let seconds = (rate != 0).then(|| remaining.div_ceil(rate));
@@ -185,7 +217,7 @@ impl MainView {
                                 format!("acq-{suffix}-{id}"),
                                 label,
                                 760 + row as isize * 4 + column as isize,
-                                editable,
+                                editable && current,
                             )
                             .accessible_name(crate::trf!(
                                 "acq.download-action",

@@ -8,6 +8,8 @@ mod discovery;
 mod network;
 #[path = "acquisition/preferences.rs"]
 mod preferences;
+#[path = "acquisition/queue_snapshot.rs"]
+mod queue_snapshot;
 #[path = "acquisition/search.rs"]
 mod search;
 #[path = "acquisition/storage_quota.rs"]
@@ -16,7 +18,7 @@ mod storage_quota;
 mod view;
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeSet,
     path::PathBuf,
     sync::Arc,
     time::{Duration, Instant},
@@ -27,8 +29,7 @@ use guise::{Size, TextInput};
 
 use crate::{
     acquisition::{
-        self, Action, JobState, JobView, Preview, SavedCatalog, TorrentSearchHit,
-        TorrentSearchQuery,
+        self, Action, Preview, SavedCatalog, TorrentSearchHit, TorrentSearchQuery,
         quality::selection::{KnownVersion, VersionPolicy},
     },
     music::ObjectKind,
@@ -184,12 +185,9 @@ pub(in crate::ui) struct AcquisitionUi {
     selected: BTreeSet<u32>,
     version_policy: VersionPolicy,
     consent: bool,
-    jobs: Vec<JobView>,
-    rate_sample: Option<Instant>,
-    rates: BTreeMap<i64, u64>,
+    queue: queue_snapshot::QueueSnapshot,
     job_page: usize,
     file_page: usize,
-    loaded: bool,
     notice: Option<(String, Tone)>,
     task: Option<Task<()>>,
     poll: Option<Task<()>>,
@@ -247,43 +245,12 @@ impl AcquisitionUi {
             selected: BTreeSet::new(),
             version_policy: VersionPolicy::Any,
             consent: false,
-            jobs: Vec::new(),
-            rate_sample: None,
-            rates: BTreeMap::new(),
+            queue: queue_snapshot::QueueSnapshot::default(),
             job_page: 0,
             file_page: 0,
-            loaded: false,
             notice: None,
             task: None,
             poll: None,
-        }
-    }
-
-    fn sample_transfer_rates(&mut self, jobs: &[JobView], now: Instant) {
-        let before = self.rate_sample.replace(now);
-        self.rates.clear();
-        let Some(elapsed) = before.map(|previous| now.saturating_duration_since(previous)) else {
-            return;
-        };
-        if !(Duration::from_secs(1)..=Duration::from_secs(10)).contains(&elapsed) {
-            return;
-        }
-        let previous: BTreeMap<_, _> = self
-            .jobs
-            .iter()
-            .filter(|job| job.state == JobState::Downloading)
-            .map(|job| (job.id, job.received))
-            .collect();
-        for job in jobs.iter().filter(|job| job.state == JobState::Downloading) {
-            if let Some(rate) = previous
-                .get(&job.id)
-                .and_then(|before| job.received.checked_sub(*before))
-                .filter(|delta| *delta != 0)
-                .map(|delta| (delta as f64 / elapsed.as_secs_f64()) as u64)
-                .filter(|rate| *rate != 0)
-            {
-                self.rates.insert(job.id, rate);
-            }
         }
     }
 
@@ -384,8 +351,8 @@ impl MainView {
     pub(in crate::ui) fn acquisition_route(&mut self, visible: bool, cx: &mut Context<Self>) {
         if !visible {
             self.acquisition.poll = None;
-            self.acquisition.rates.clear();
-            self.acquisition.rate_sample = None;
+            self.acquisition.queue = queue_snapshot::QueueSnapshot::default();
+            self.acquisition.job_page = 0;
             self.acquisition.catalogs_task = None;
             self.acquisition.catalogs.clear();
             self.acquisition.catalogs_loaded = false;
@@ -429,6 +396,10 @@ impl MainView {
         if !self.acquisition.catalogs_loaded {
             self.refresh_acquisition_catalogs(cx);
         }
+        self.poll_acquisition_queue(cx);
+    }
+
+    fn poll_acquisition_queue(&mut self, cx: &mut Context<Self>) {
         if self.acquisition.poll.is_some() {
             return;
         }
@@ -439,31 +410,10 @@ impl MainView {
                     .await;
                 let active = view.update(cx, |view, cx| {
                     let pane = &mut view.acquisition;
-                    pane.loaded = true;
-                    match result {
-                        Ok(jobs) => {
-                            pane.job_page = pane.job_page.min(jobs.len().saturating_sub(1) / PAGE);
-                            pane.sample_transfer_rates(&jobs, Instant::now());
-                            pane.jobs = jobs;
-                        }
-                        Err(error) => {
-                            pane.rates.clear();
-                            pane.rate_sample = None;
-                            pane.notice = Some((error, Tone::Error));
-                            pane.poll = None;
-                            cx.notify();
-                            return false;
-                        }
-                    }
-                    let active = pane.jobs.iter().any(|job| {
-                        matches!(
-                            job.state,
-                            JobState::Queued
-                                | JobState::Downloading
-                                | JobState::Verifying
-                                | JobState::Published
-                        )
-                    });
+                    let active = pane.queue.apply(result, Instant::now());
+                    pane.job_page = pane
+                        .job_page
+                        .min(pane.queue.jobs.len().saturating_sub(1) / PAGE);
                     if !active {
                         pane.poll = None;
                     }
@@ -545,7 +495,7 @@ impl MainView {
     }
 
     fn acquisition_command(&mut self, id: i64, action: Option<Action>, cx: &mut Context<Self>) {
-        if self.acquisition.task.is_some() {
+        if self.acquisition.task.is_some() || !self.acquisition.queue.allows_commands() {
             return;
         }
         self.acquisition.notice = None;
