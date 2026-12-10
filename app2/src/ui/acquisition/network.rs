@@ -303,6 +303,7 @@ impl MainView {
         let page = network.page;
         let (generation, stop) = network.begin();
         network.page = page;
+        network.claim = Some(hit.clone());
         network.approving = true;
         let epoch = pane.search_epoch;
         network.task = Some(cx.spawn(async move |view, cx| {
@@ -324,7 +325,7 @@ impl MainView {
                         edition: hit.edition,
                         file_indices: hit.file_indices,
                         size_bytes: hit.size_bytes,
-                        declared_formats: Vec::new(),
+                        declared_formats: hit.declared_formats,
                     });
                     let picker = acquisition::release_picker(&profile, &hit)?;
                     Ok::<_, String>((picker, hit))
@@ -336,6 +337,10 @@ impl MainView {
                     match result {
                         Ok((picker, hit)) => {
                             if pane.show_search_picker(picker, hit) {
+                                pane.network.claim = None;
+                                pane.network
+                                    .peer
+                                    .update(cx, |input, cx| input.set_text("", cx));
                                 view.refresh_acquisition_catalogs(cx);
                             } else {
                                 pane.network.status =

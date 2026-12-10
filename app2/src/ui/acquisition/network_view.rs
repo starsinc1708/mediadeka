@@ -72,31 +72,25 @@ impl MainView {
                 )
             })
             .when(pane.request.is_some() && enrolled, |section| {
-                section.child(
-                    presentation::actions().child(if searching || network.approving {
-                        action(
-                            glass,
-                            "acq-network-cancel".into(),
-                            crate::tr!("acq.cancel"),
-                            815,
-                            interactive,
-                        )
-                        .on_click(
-                            cx.listener(|view, _, _, cx| view.stop_network_catalog_search(cx)),
-                        )
-                    } else {
-                        action(
-                            glass,
-                            "acq-network-refresh".into(),
-                            crate::tr!("acq.network-refresh"),
-                            815,
-                            editable,
-                        )
-                        .on_click(
-                            cx.listener(|view, _, _, cx| view.start_network_catalog_search(cx)),
-                        )
-                    }),
-                )
+                section.child(presentation::actions().child(if searching {
+                    action(
+                        glass,
+                        "acq-network-cancel".into(),
+                        crate::tr!("acq.cancel"),
+                        815,
+                        interactive,
+                    )
+                    .on_click(cx.listener(|view, _, _, cx| view.stop_network_catalog_search(cx)))
+                } else {
+                    action(
+                        glass,
+                        "acq-network-refresh".into(),
+                        crate::tr!("acq.network-refresh"),
+                        815,
+                        editable,
+                    )
+                    .on_click(cx.listener(|view, _, _, cx| view.start_network_catalog_search(cx)))
+                }))
             })
             .when(network.approving, |section| {
                 section.child(presentation::state(
@@ -240,6 +234,26 @@ impl MainView {
                             "acq.search-file-count",
                             count = hit.file_indices.len()
                         ));
+                        if hit.size_bytes != 0 {
+                            summary.push(crate::trf!(
+                                "acq.search-result-size",
+                                bytes = crate::localization::active().integer(hit.size_bytes)
+                            ));
+                        }
+                        if hit.declared_formats.iter().any(Option::is_some) {
+                            let formats = hit
+                                .declared_formats
+                                .iter()
+                                .map(|format| {
+                                    format.as_ref().map_or_else(
+                                        || crate::tr!("acq.search-format-unreported"),
+                                        |format| format.label(),
+                                    )
+                                })
+                                .collect::<Vec<_>>()
+                                .join(", ");
+                            summary.push(crate::trf!("acq.search-format-declared", formats));
+                        }
                         let label = summary.join(" · ");
                         presentation::subgroup(cx)
                             .child(presentation::note(label, cx))
