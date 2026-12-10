@@ -23,6 +23,7 @@ use crate::{
             track_row,
         },
         fluid_glass::{artwork::Seed, tokens},
+        history::HistoryRow,
         playlist::navigation::{self, Destination},
         theme::{secondary, surface_border},
         workspace::{Route, Target, pins},
@@ -83,15 +84,7 @@ impl MainView {
                 if !in_scope(row.key.connected_source()) || !can_resolve(&row.key, &row.track) {
                     return false;
                 }
-                let identity = match &row.track.media {
-                    Some(media @ Media::File(_)) => (None, Some(media), None),
-                    Some(media) => (row.key.connected_source(), Some(media), None),
-                    None => (
-                        row.key.connected_source(),
-                        None,
-                        Some(row.track.id.as_str()),
-                    ),
-                };
+                let identity = RecentTrackKey::from_row(row);
                 if seen.contains(&identity) {
                     return false;
                 }
@@ -99,12 +92,11 @@ impl MainView {
                 true
             })
             .take(layout.quick_columns + usize::from(spotlight.is_none()))
-            .enumerate()
             .peekable();
         if spotlight.is_none() {
             spotlight = recent
                 .next()
-                .map(|(index, row)| self.recent_track_tile(index, row, layout, true, cx));
+                .map(|row| self.recent_track_tile(row, layout, true, cx));
         }
         let recent = recent.collect::<Vec<_>>();
         let mut collections = self
@@ -130,8 +122,8 @@ impl MainView {
                     )
                     .child(
                         tiles()
-                            .children(recent.into_iter().map(|(index, row)| {
-                                self.recent_track_tile(index, row, layout, false, cx)
+                            .children(recent.into_iter().map(|row| {
+                                self.recent_track_tile(row, layout, false, cx)
                             }))
                             .children(collections.map(|(index, record)| {
                                 let key = record.key.clone();
@@ -232,8 +224,7 @@ impl MainView {
 
     fn recent_track_tile(
         &self,
-        index: usize,
-        row: &crate::ui::history::HistoryRow,
+        row: &HistoryRow,
         layout: Layout,
         featured: bool,
         cx: &Context<Self>,
@@ -244,7 +235,7 @@ impl MainView {
         let visibility = self.prefetch_visibility_probe(
             navigation::track_target(&key, &track).map(Destination::Object),
         );
-        let id = format!("home-recent-track-{index}");
+        let id = RecentTrackKey::from_row(row).element_id();
         let label = crate::trf!("home.play-item", title = track.title);
         let content = Tile {
             title: &track.title,
@@ -496,6 +487,39 @@ impl MainView {
         });
         self.home.resume = Some((target, job));
         cx.notify();
+    }
+}
+
+#[derive(PartialEq)]
+struct RecentTrackKey<'a> {
+    source: Option<(ProviderId, Option<&'a str>)>,
+    media: Option<&'a Media>,
+    fallback: Option<&'a str>,
+}
+
+impl<'a> RecentTrackKey<'a> {
+    fn from_row(row: &'a HistoryRow) -> Self {
+        let media = row.track.media.as_ref();
+        Self {
+            source: match media {
+                Some(Media::File(_)) => None,
+                _ => row.key.connected_source(),
+            },
+            media,
+            fallback: media.is_none().then_some(row.track.id.as_str()),
+        }
+    }
+
+    fn element_id(&self) -> String {
+        let mut identity = DefaultHasher::new();
+        self.source.hash(&mut identity);
+        match self.media {
+            Some(Media::File(path)) => (0u8, path).hash(&mut identity),
+            Some(Media::Url(url)) => (1u8, url).hash(&mut identity),
+            Some(Media::Provider { provider, id }) => (2u8, provider, id).hash(&mut identity),
+            None => (3u8, self.fallback).hash(&mut identity),
+        }
+        format!("home-recent-track-{:x}", identity.finish())
     }
 }
 
