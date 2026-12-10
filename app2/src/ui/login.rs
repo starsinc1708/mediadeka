@@ -54,6 +54,7 @@ pub(super) struct Connection {
     provider: ProviderId,
     form: Option<Form>,
     phase: Phase,
+    save_in_progress: bool,
     scroll: ScrollHandle,
     revealed_field: Rc<Cell<Option<(usize, usize)>>>,
 }
@@ -100,6 +101,7 @@ impl Connection {
             provider,
             form,
             phase: Phase::Setup,
+            save_in_progress: false,
             scroll: ScrollHandle::new(),
             revealed_field: Rc::new(Cell::new(None)),
         }
@@ -425,6 +427,7 @@ impl MainView {
             return;
         };
         login.phase = Phase::Working(None);
+        login.save_in_progress = false;
         // The activated submit button or profile choice leaves the tree.
         window.focus(&self.connection_focus, cx);
         cx.notify();
@@ -457,6 +460,7 @@ impl MainView {
                                     request: request.clone(),
                                     choices,
                                 };
+                                window.focus(&view.connection_focus, cx);
                                 cx.notify();
                             }
                             Outcome::Done(screen) => {
@@ -538,6 +542,7 @@ impl MainView {
             self.catalogue_connections_changed(cx);
             telemetry::catalog_invalidated(CatalogInvalidation::AccountChanged);
         }
+        self.refresh_sound_source_accounts(cx);
         self.sync_like_accounts(cx);
         self.sync_home_sources(cx);
         match self.state.screen() {
@@ -551,6 +556,7 @@ impl MainView {
                     .login
                     .get_or_insert_with(|| Connection::new(provider, cx));
                 login.phase = Phase::Finished;
+                login.save_in_progress = false;
                 self.set_connection_open(modal_provider.is_none());
             }
             _ => {
@@ -600,18 +606,32 @@ impl MainView {
     }
 
     fn close_settings_connection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.is_settings_login()
-            && self.state.dismiss_connection()
-            && let Some(entry) = self.login.take()
-        {
+        if !self.is_settings_login() {
+            return;
+        }
+        if !self.state.dismiss_connection() {
+            self.note_connection_save(cx);
+            return;
+        }
+        if let Some(entry) = self.login.take() {
             self.set_connection_open(false);
             window.focus(&self.provider_focus[provider_index(entry.provider)], cx);
             cx.notify();
         }
     }
 
+    fn note_connection_save(&mut self, cx: &mut Context<Self>) {
+        if let Some(login) = &mut self.login
+            && !login.save_in_progress
+        {
+            login.save_in_progress = true;
+            cx.notify();
+        }
+    }
+
     fn close_connection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.state.can_leave_login() {
+            self.note_connection_save(cx);
             return;
         }
         let provider = self.login.as_ref().map(Connection::provider);
@@ -633,11 +653,13 @@ impl MainView {
 
     fn cancel_connection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.state.can_leave_login() {
+            self.note_connection_save(cx);
             return;
         }
         self.state.cancel();
         if let Some(login) = &mut self.login {
             login.phase = Phase::Finished;
+            login.save_in_progress = false;
         }
         window.focus(&self.connection_focus, cx);
         self.finish_shutdown(cx);
@@ -708,13 +730,41 @@ impl MainView {
             Screen::Pending(intent) => self
                 .route_surface(cx)
                 .child(heading(pending_title(*intent), 25.))
-                .child(message(crate::tr!("account.loading-data"), cx)),
+                .child(status_message(
+                    "account-route-pending",
+                    if *intent == Intent::Guest {
+                        crate::tr!("account.guest-opening")
+                    } else {
+                        crate::tr!("account.loading-data")
+                    }
+                    .to_owned(),
+                    cx,
+                ))
+                .when(*intent == Intent::Guest, |panel| {
+                    panel.child(
+                        actions_row().child(
+                            ControlVariant::TextAction
+                                .text_button(
+                                    Button::new("guest-cancel", crate::tr!("action.cancel"))
+                                        .variant(Variant::Light)
+                                        .tab_order(19),
+                                    self.glass_controls(cx),
+                                )
+                                .on_click(cx.listener(|view, _, window, cx| {
+                                    if matches!(view.state.screen(), Screen::Pending(Intent::Guest))
+                                    {
+                                        view.cancel(window, cx);
+                                    }
+                                })),
+                        ),
+                    )
+                }),
             Screen::Cancelled(intent) => {
                 self.outcome_panel(crate::tr!("account.cancelled-action"), None, *intent, cx)
             }
             Screen::Failed(fail) => self.outcome_panel(
                 crate::tr!("account.could-not-continue"),
-                Some(fail.issue.to_string()),
+                Some(connection_issue_text(&fail.issue).to_owned()),
                 fail.intent,
                 cx,
             ),
@@ -752,20 +802,46 @@ impl MainView {
     ) -> Div {
         self.route_surface(cx)
             .child(heading(title, 26.))
-            .children(detail.map(|detail| message(detail, cx)))
+            .children(detail.map(|detail| {
+                message(detail.clone(), cx)
+                    .id("account-route-error")
+                    .accessibility_id("account-route-error")
+                    .role(Role::Alert)
+                    .aria_label(detail)
+            }))
             .child(
-                actions_row().child(
-                    ControlVariant::DialogAction
-                        .dialog_button(
-                            Button::new("retry", crate::tr!("action.retry"))
-                                .variant(Variant::Light)
-                                .tab_order(1),
-                            self.glass_controls(cx),
+                actions_row()
+                    .child(
+                        ControlVariant::DialogAction
+                            .dialog_button(
+                                Button::new("retry", crate::tr!("action.retry"))
+                                    .variant(Variant::Light)
+                                    .tab_order(1),
+                                self.glass_controls(cx),
+                            )
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.retry(intent, window, cx)
+                            })),
+                    )
+                    .when(intent == Intent::Guest, |actions| {
+                        actions.child(
+                            ControlVariant::TextAction
+                                .text_button(
+                                    Button::new(
+                                        "guest-back-to-options",
+                                        crate::tr!("account.back-to-services"),
+                                    )
+                                    .variant(Variant::Light)
+                                    .tab_order(20),
+                                    self.glass_controls(cx),
+                                )
+                                .on_click(
+                                    cx.listener(|view, _, window, cx| {
+                                        view.show_welcome(window, cx)
+                                    }),
+                                ),
                         )
-                        .on_click(
-                            cx.listener(move |this, _, window, cx| this.retry(intent, window, cx)),
-                        ),
-                ),
+                    }),
             )
     }
 
@@ -866,6 +942,22 @@ async fn run_login(
         })
         .await?;
     Some(work.finish_login_async(&store, result).await)
+}
+
+fn connection_issue_text(issue: &Issue) -> &'static str {
+    match issue {
+        Issue::Provider(error) => match error.kind {
+            ErrorKind::Network => crate::tr!("account.problem-offline"),
+            ErrorKind::Unavailable => crate::tr!("account.problem-unavailable"),
+            ErrorKind::RateLimited { .. } => crate::tr!("settings.connections.rate-limited"),
+            ErrorKind::Expired | ErrorKind::Revoked => crate::tr!("account.problem-expired"),
+            ErrorKind::Rejected => crate::tr!("account.problem-rejected"),
+            ErrorKind::InvalidInput => crate::tr!("account.problem-input"),
+            ErrorKind::Cancelled => crate::tr!("account.cancelled-action"),
+            ErrorKind::InvalidResponse => crate::tr!("account.problem-response"),
+        },
+        Issue::Storage(_) => crate::tr!("account.problem-profile"),
+    }
 }
 
 fn pending_title(intent: Intent) -> &'static str {

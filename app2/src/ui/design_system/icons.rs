@@ -668,7 +668,11 @@ impl AnimatedGlyph {
 
 impl RenderOnce for AnimatedGlyph {
     fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
-        if self.frame.moving || self.repeat_one.is_some_and(|one| one.moving) {
+        if !self.loading
+            && (self.frame.moving || self.repeat_one.is_some_and(|one| one.moving))
+            && window.is_window_active()
+            && window.is_visible()
+        {
             window.request_animation_frame();
         }
         let ink = self.ink.unwrap_or_else(|| window.text_style().color);

@@ -14,6 +14,7 @@ sources:
   - app2/examples/capture_window/studio/entity_navigation.rs
   - app2/examples/capture_window/studio/player_layout.rs
   - app2/src/ui/workspace/startup.rs
+  - app2/src/ui/diagnostics/frames.rs
   - app2/src/music/library/index.rs
   - app2/src/storage/query_plan_tests.rs
   - app2/src/ui/assets/tests/native.rs
@@ -40,6 +41,11 @@ Issue #31 и показ кадров, память и ресурсы D3D11 дл�
 фиксирует команды, поля evidence, границы доказательств и текущий статус
 проверок. Числа публикуются только после фактического прогона на указанном
 окружении.
+
+Открытая панель диагностики повторно использует временные массивы длительностей
+CPU Draw и интервалов между кадрами. Размер выборки ограничен 1024 кадрами
+и одной секундой; массивы освобождаются при закрытии панели. Сбор кадров
+в обычном UI этим изменением не включается.
 
 ## Measurement Environment
 
@@ -360,6 +366,17 @@ PresentMon записывается в отчёт. Обязательные по
 GPU timestamps снимаются отдельно в PIX или WPA. Запуск без PIX/WPA не
 доказывает длительность GPU-стадий. `quality-performance-extended.json`
 остаётся wall-clock измерением offscreen draw и readback.
+
+## Fluid Glass: поверхность нулевого размера
+
+Путь приложения не отправляет шейдер или raster filter, если размер
+фактической области фонового canvas равен нулю хотя бы по одной оси.
+Это устраняет попытку графической работы без области вывода. При
+положительном размере ветка остаётся неизменной, в том числе bounding
+маски оптического прохода, профиль качества, DPR и параметры шейдера.
+Ресурсами атласа, промежуточными render targets и pipeline state по-прежнему
+владеет закреплённый renderer GPUI. Размер выделений и время кадров для
+этого изменения не измерялись.
 
 ## D3D11 Device Loss
 

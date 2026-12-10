@@ -81,6 +81,7 @@ impl<K: Clone + Eq, T: Clone, P: Clone> SharedReads<K, T, P> {
                 let leader = Leader {
                     reads: self,
                     flight,
+                    completed: false,
                 };
                 let result = load(&|progress| {
                     if check_cancelled(cancelled).is_ok() {
@@ -88,8 +89,12 @@ impl<K: Clone + Eq, T: Clone, P: Clone> SharedReads<K, T, P> {
                         leader.flight.completed.notify_all();
                         notify(&progress);
                     }
+                })
+                .and_then(|value| {
+                    check_cancelled(cancelled)?;
+                    Ok(value)
                 });
-                lock(&leader.flight.state).result = Some(result.clone());
+                leader.complete(result.clone());
                 return result;
             }
 
@@ -101,14 +106,19 @@ impl<K: Clone + Eq, T: Clone, P: Clone> SharedReads<K, T, P> {
             loop {
                 check_cancelled(cancelled)?;
                 let state = lock(&flight.state);
+                if state.result.as_ref().is_some_and(|result| {
+                    result
+                        .as_ref()
+                        .is_err_and(|error| error.kind == ErrorKind::Cancelled)
+                }) {
+                    break;
+                }
                 if let Some(progress) = state.progress.get(delivered).cloned() {
                     delivered += 1;
                     drop(state);
+                    check_cancelled(cancelled)?;
                     notify(&progress);
                 } else if let Some(result) = state.result.as_ref() {
-                    if matches!(result, Err(error) if error.kind == ErrorKind::Cancelled) {
-                        break;
-                    }
                     if let Some(trace) = flight.diagnostics {
                         trace.event(None, "flight_shared_result");
                     }
@@ -152,12 +162,13 @@ impl<K: Clone + Eq, T: Clone> SharedReads<K, T> {
                 let leader = Leader {
                     reads: self,
                     flight,
+                    completed: false,
                 };
                 let result = load().await.and_then(|value| {
                     check_cancelled(cancelled)?;
                     Ok(value)
                 });
-                lock(&leader.flight.state).result = Some(result.clone());
+                leader.complete(result.clone());
                 return result;
             }
 
@@ -187,16 +198,42 @@ impl<K: Clone + Eq, T: Clone> SharedReads<K, T> {
 struct Leader<'a, K, T, P> {
     reads: &'a SharedReads<K, T, P>,
     flight: Arc<Flight<K, T, P>>,
+    completed: bool,
+}
+
+impl<K, T, P> Leader<'_, K, T, P> {
+    fn complete(mut self, result: ReadResult<T>) {
+        self.publish(result);
+    }
+
+    fn publish(&mut self, result: ReadResult<T>) {
+        let cancelled = result
+            .as_ref()
+            .is_err_and(|error| error.kind == ErrorKind::Cancelled);
+        let abandoned = {
+            let mut pending = lock(&self.reads.pending);
+            let mut state = lock(&self.flight.state);
+            pending.retain(|flight| !Arc::ptr_eq(flight, &self.flight));
+            let abandoned = if cancelled {
+                std::mem::take(&mut state.progress)
+            } else {
+                Vec::new()
+            };
+            state.result = Some(result);
+            abandoned
+        };
+        self.completed = true;
+        self.flight.completed.notify_all();
+        self.flight.ready.notify_waiters();
+        drop(abandoned);
+    }
 }
 
 impl<K, T, P> Drop for Leader<'_, K, T, P> {
     fn drop(&mut self) {
-        lock(&self.reads.pending).retain(|flight| !Arc::ptr_eq(flight, &self.flight));
-        lock(&self.flight.state)
-            .result
-            .get_or_insert_with(|| Err(cancelled_error()));
-        self.flight.completed.notify_all();
-        self.flight.ready.notify_waiters();
+        if !self.completed {
+            self.publish(Err(cancelled_error()));
+        }
     }
 }
 

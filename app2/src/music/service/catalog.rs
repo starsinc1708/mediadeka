@@ -21,6 +21,44 @@ mod tests;
 
 pub(in crate::music) use discovery::{Discovery, discover};
 
+#[derive(Clone, Copy)]
+pub(in crate::music) enum Sources<'a> {
+    Origin,
+    Connected(&'a [Source]),
+}
+
+impl<'a> Sources<'a> {
+    pub(in crate::music) fn known(self) -> &'a [Source] {
+        match self {
+            Self::Origin => &[],
+            Self::Connected(known) => known,
+        }
+    }
+
+    pub(in crate::music) fn accounts(
+        self,
+        store: &Store,
+        origin: ProviderId,
+    ) -> Result<Vec<Account>, LoadFailure> {
+        if matches!(self, Self::Origin) {
+            return Ok(Vec::new());
+        }
+        Ok(store
+            .accounts()
+            .map_err(display_error)?
+            .into_iter()
+            .filter(|summary| summary.provider != origin)
+            .filter_map(|summary| {
+                store
+                    .account(summary.provider, &summary.profile.id)
+                    .ok()
+                    .flatten()
+            })
+            .filter(|account| matches!(store.account_revoked(account), Ok(false)))
+            .collect())
+    }
+}
+
 pub(in crate::music) struct Source {
     pub(in crate::music) object: ObjectRef,
     account: Option<Account>,
@@ -244,10 +282,22 @@ fn load_scoped(
     };
     let outcome = match entity.kind {
         ObjectKind::Artist => artist::load(
-            store, region, object, profile, cancelled, &forward, &sources,
+            store,
+            region,
+            object,
+            profile,
+            cancelled,
+            &forward,
+            Sources::Connected(&sources),
         ),
         ObjectKind::Album => release::load(
-            store, region, object, profile, cancelled, &forward, &sources,
+            store,
+            region,
+            object,
+            profile,
+            cancelled,
+            &forward,
+            Sources::Connected(&sources),
         ),
         _ => Err(display_error(
             "Этот тип объекта не поддерживается внутренним каталогом.",

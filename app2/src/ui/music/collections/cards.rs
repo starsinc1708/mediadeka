@@ -1,6 +1,9 @@
 use std::borrow::Cow;
 
-use gpui::{Context, Div, IntoElement, SharedString, Toggled, Window, div, prelude::*, px, rgb};
+use gpui::{
+    Context, Div, IntoElement, SharedString, Stateful, Toggled, Window, div, prelude::*, px, rgb,
+};
+use guise::{Icon, IconName};
 
 use crate::{
     music::{
@@ -21,7 +24,7 @@ use crate::{
         },
         fluid_glass::{
             artwork::Seed,
-            tokens::{self, radius},
+            tokens::{self, radius, size, space, text},
         },
         labels::track_count,
         playlist::artwork::playlist_cover,
@@ -36,14 +39,15 @@ use crate::{
 use super::{super::prefetch::entry_target, list::source_marks, motion::Surface};
 use crate::ui::music::detail::hero_motion::{cover_span, painted_fragment, shared_artwork};
 
-const TILE_PADDING: f32 = 8.;
+const TILE_PADDING: f32 = space::SM;
 const TILE_INSET: f32 = TILE_PADDING + 1.;
-const GAP: f32 = 12.;
+const GAP: f32 = space::MD;
 const PREFERRED_EDGE: f32 = 152.;
 const MIN_EDGE: f32 = 124.;
 const DESKTOP_COLUMNS: usize = 8;
 const CAPTION_HEIGHT: f32 = 72.;
-const PIN_HITBOX: f32 = 28.;
+pub(super) const COLLECTION_PIN_TARGET: f32 = size::XS;
+pub(super) const PIN_GROUP: &str = "collection-pinnable";
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct Grid {
@@ -167,7 +171,7 @@ impl MainView {
                     .w(px(grid.tile_width()))
                     .min_w_0()
                     .p(px(TILE_PADDING))
-                    .gap(px(4.))
+                    .gap(px(space::XS))
                     .rounded(px(radius::CONTROL)),
                 material,
                 ControlState::default(),
@@ -195,7 +199,7 @@ impl MainView {
                     .w_full()
                     .truncate()
                     .text_color(secondary())
-                    .text_size(px(12.))
+                    .text_size(px(text::CAPTION))
                     .child(subtitle),
             )
             .child(source_marks(row).flex_none().h(px(16.)))
@@ -211,10 +215,12 @@ impl MainView {
                     view.activate_library_entry(&action, &title, artwork.as_deref(), window, cx);
                 });
             }));
-        let pin = self.collection_pin_control(entry, index, order + 1, cx);
+        let pin = self
+            .collection_pin_control(entry, format!("collection-card-pin-{index}"), order + 1, cx)
+            .map(|pin| pin.absolute().right(px(TILE_PADDING)).bottom(px(space::XS)));
         div()
             .id(("collection-card", index))
-            .group("collection-card")
+            .group(PIN_GROUP)
             .relative()
             .flex_none()
             .child(entity_link::hint(card, &id, order, hint, cx))
@@ -222,13 +228,13 @@ impl MainView {
             .children(pin)
     }
 
-    fn collection_pin_control(
+    pub(super) fn collection_pin_control(
         &self,
         entry: &Entry,
-        index: usize,
+        id: String,
         order: isize,
         cx: &Context<Self>,
-    ) -> Option<impl IntoElement> {
+    ) -> Option<Stateful<Div>> {
         let pin = collection_pin(entry)?;
         let actions = self.music.collections.library_action_token();
         let pinned = self.is_pinned(&pin.id);
@@ -237,31 +243,42 @@ impl MainView {
         } else {
             crate::tr!("action.pin")
         };
-        let id = format!("collection-card-pin-{index}");
+        let material = self.glass_controls(cx);
         let status = self.pin_status(&pin.id);
         Some(
             ControlVariant::GhostIcon
                 .paint(
                     button(id.clone(), format!("{label} · {}", entry.title), order)
                         .debug_selector(|| id.clone())
-                        .absolute()
-                        .right(px(TILE_PADDING))
-                        .bottom(px(4.))
-                        .size(px(PIN_HITBOX))
+                        .size(px(COLLECTION_PIN_TARGET))
+                        .flex_none()
                         .block_mouse_except_scroll()
                         .justify_center()
                         .aria_toggled(Toggled::from(pinned))
-                        .when_some(status, |button, status| button.aria_description(status))
-                        .child(animated_glyph(id, Glyph::Pin, pinned, 16., None, cx)),
-                    self.glass_controls(cx),
+                        .when_some(status, |button, status| {
+                            button
+                                .aria_description(status)
+                                .child(Icon::new(IconName::LoaderCircle).pixel_size(px(space::LG)))
+                        })
+                        .when(status.is_none(), |button| {
+                            button.child(animated_glyph(
+                                id,
+                                Glyph::Pin,
+                                pinned,
+                                space::LG,
+                                None,
+                                cx,
+                            ))
+                        }),
+                    material,
                     ControlState {
                         active: pinned,
                         ..ControlState::default()
                     },
                 )
-                .when(!pinned, |pin| {
-                    pin.opacity(0.55)
-                        .group_hover("collection-card", |style| style.opacity(1.))
+                .when(!pinned && status.is_none() && !material.contrast(), |pin| {
+                    pin.opacity(0.65)
+                        .group_hover(PIN_GROUP, |style| style.opacity(1.))
                         .focus_visible(|style| style.opacity(1.))
                 })
                 .tooltip(guise::tooltip(status.unwrap_or(label)))

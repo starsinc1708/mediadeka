@@ -37,7 +37,7 @@ impl Driver {
         self.cancel_transition();
         self.normalization = normalization;
         if let Some(mpv) = &self.mpv {
-            self.apply_loudness(mpv)?;
+            self.apply_level_processing(mpv)?;
         }
         Ok(())
     }
@@ -49,13 +49,20 @@ impl Driver {
         mpv.apply_equalizer(profile)
     }
 
-    pub(super) fn apply_loudness(&self, mpv: &Mpv) -> Result<(), String> {
-        let normalization = if self.output_mode.bypasses_dsp() {
-            Normalization::Off
+    pub(super) fn apply_level_processing(&self, mpv: &Mpv) -> Result<(), String> {
+        if self.normalization == Normalization::Loudness && !self.output_mode.bypasses_dsp() {
+            mpv.set_option(c"replaygain", c"no")?;
+            if let Err(error) = mpv.apply_loudness(Normalization::Loudness) {
+                if mpv.loudness.get() != Some(Normalization::Loudness) {
+                    mpv.set_option(c"replaygain", self.replaygain_option())?;
+                }
+                return Err(error);
+            }
+            Ok(())
         } else {
-            self.normalization
-        };
-        mpv.apply_loudness(normalization)
+            mpv.apply_loudness(Normalization::Off)?;
+            mpv.set_option(c"replaygain", self.replaygain_option())
+        }
     }
 }
 

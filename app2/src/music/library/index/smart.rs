@@ -1,24 +1,148 @@
 use std::{
     collections::{BTreeMap, HashMap},
-    sync::Arc,
+    ops::Range,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 use crate::{
-    music::{likes::LikeIdentity, normalized},
-    playlist::Media,
+    music::{ObjectKind, likes::LikeIdentity, normalized},
+    playback::{can_resolve, is_opensubsonic_track},
+    playlist::{Media, PlaylistKey},
     providers::ProviderId,
     storage::{
-        SmartHistory, SmartLike, SmartPlaylistFacts, SmartPlaylistRules, SmartSource, Store,
-        StoreError,
+        PlaylistOriginal, SmartHistory, SmartLike, SmartPlaylistFacts, SmartPlaylistRules,
+        SmartSource, Store, StoreError, cache::TrackAvailability,
+        library_projection::LibraryProjection,
     },
 };
 
 use super::{
-    Entry, EntryAction, EntryKey, LibraryGeneration, LibraryIndex, LibraryRow, LibrarySort,
-    MatchLinks, Scope,
+    Entry, EntryAction, EntryKey, LIBRARY_PAGE_SIZE, LibraryGeneration, LibraryIndex, LibraryRow,
+    LibrarySort, MatchLinks, RankedProjection, Scope,
 };
 
+pub(crate) struct SmartProjection {
+    index: Arc<LibraryIndex>,
+    projection: Mutex<LibraryProjection>,
+    expires: Option<i64>,
+    offline: Option<Store>,
+}
+
+pub(super) struct SmartRanks {
+    compiled: Arc<SmartProjection>,
+    rows: Vec<usize>,
+    rank_by_row: Vec<usize>,
+}
+
+impl SmartRanks {
+    pub(super) fn rows(&self, range: Range<usize>) -> &[usize] {
+        self.rows
+            .get(range.start..range.end.min(self.rows.len()))
+            .unwrap_or_default()
+    }
+
+    pub(super) fn anchor_rank(
+        &self,
+        provider: &str,
+        profile: &str,
+        id: &str,
+    ) -> Result<Option<usize>, StoreError> {
+        let row = self
+            .compiled
+            .projection
+            .lock()
+            .map_err(|_| StoreError::InvalidData)?
+            .member_row_id(provider, profile, id)?;
+        Ok(row
+            .and_then(|row| self.rank_by_row.get(row).copied())
+            .filter(|&rank| rank != usize::MAX))
+    }
+}
+
+impl SmartProjection {
+    pub(crate) fn compile(
+        store: &Store,
+        batches: impl IntoIterator<Item = Arc<[Entry]>>,
+        matches: &MatchLinks,
+        changes: &BTreeMap<EntryKey, Option<Arc<[Entry]>>>,
+        rules: &SmartPlaylistRules,
+    ) -> Result<Arc<Self>, StoreError> {
+        let facts = SmartPlaylistFacts::read(store, rules)?;
+        let mut index = smart_index(batches, matches, changes, &facts);
+        if rules.offline_only {
+            let cached = store.cached_recording_retention()?;
+            for row in &mut index.rows {
+                for member in &mut row.members {
+                    member.offline = Some(offline_availability(member.entry(), &cached));
+                }
+            }
+        } else {
+            index.apply_downloads(&store.cached_recordings()?);
+        }
+        let expires = apply_rules(&mut index, rules, &facts, matches);
+        let projection = Mutex::new(index.library_projection(None)?);
+        Ok(Arc::new(Self {
+            index: Arc::new(index),
+            projection,
+            expires,
+            offline: rules.offline_only.then(|| store.clone()),
+        }))
+    }
+
+    pub(crate) fn is_fresh(&self) -> bool {
+        self.expires.is_none_or(|expires| {
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .ok()
+                .and_then(|elapsed| i64::try_from(elapsed.as_secs()).ok());
+            now.is_some_and(|now| now < expires)
+        })
+    }
+
+    pub(crate) fn rank(
+        self: &Arc<Self>,
+        text: &str,
+        sort: LibrarySort,
+    ) -> Result<LibraryGeneration, StoreError> {
+        let downloaded = self.offline.is_some();
+        let (summary, rows) = {
+            let mut projection = self
+                .projection
+                .lock()
+                .map_err(|_| StoreError::InvalidData)?;
+            let summary = projection.rank(
+                std::iter::empty(),
+                normalized(text).split_whitespace(),
+                downloaded,
+                sort.projection_key(),
+            )?;
+            (summary, projection.ordered_row_ids()?)
+        };
+        let mut rank_by_row = vec![usize::MAX; self.index.rows.len()];
+        for (rank, &row) in rows.iter().enumerate() {
+            rank_by_row[row] = rank;
+        }
+        LibraryGeneration::from_ranked(
+            self.index.clone(),
+            RankedProjection::Smart(SmartRanks {
+                compiled: self.clone(),
+                rows,
+                rank_by_row,
+            }),
+            &[],
+            None,
+            downloaded,
+            summary,
+        )
+    }
+}
+
 impl LibraryGeneration {
+    #[cfg(test)]
     pub(crate) fn new_smart(
         store: &Store,
         batches: impl IntoIterator<Item = Arc<[Entry]>>,
@@ -28,17 +152,51 @@ impl LibraryGeneration {
         text: &str,
         sort: LibrarySort,
     ) -> Result<Self, StoreError> {
-        let facts = SmartPlaylistFacts::read(store, rules)?;
-        let mut index = smart_index(batches, matches, changes, &facts);
-        index.apply_downloads(&store.cached_recordings()?);
-        let next = apply_rules(&mut index, rules, &facts, matches);
-        let mut generation = Self::new(index, &[], None, text, false, sort)?;
-        generation.next_smart_refresh_at = next;
-        Ok(generation)
+        SmartProjection::compile(store, batches, matches, changes, rules)?.rank(text, sort)
+    }
+
+    pub(crate) fn compiled_smart(&self) -> Option<&Arc<SmartProjection>> {
+        match &self.projection {
+            RankedProjection::Standalone(_) => None,
+            RankedProjection::Smart(ranks) => Some(&ranks.compiled),
+        }
     }
 
     pub(crate) fn next_smart_refresh_at(&self) -> Option<i64> {
-        self.next_smart_refresh_at
+        self.compiled_smart()?.expires
+    }
+
+    pub(crate) fn freezable_smart_files(
+        &self,
+        store: &Store,
+        cancelled: &AtomicBool,
+    ) -> Result<Vec<PlaylistOriginal>, StoreError> {
+        if self.compiled_smart().is_none() {
+            return Err(StoreError::InvalidData);
+        }
+        let original = store.playlist_original_checker();
+        let mut files = Vec::new();
+        for start in (0..self.total).step_by(LIBRARY_PAGE_SIZE) {
+            if cancelled.load(Ordering::Acquire) {
+                return Err(StoreError::ImportCancelled);
+            }
+            let end = start.saturating_add(LIBRARY_PAGE_SIZE).min(self.total);
+            for (_, row) in self.ranked_rows(start..end)? {
+                let entry = row.playback_entry(&self.scopes, self.only_downloaded);
+                if entry.key.0 == Scope::Local
+                    && let EntryAction::Track(PlaylistKey::Local(_), track) = &entry.action
+                    && let Some(Media::File(path)) = &track.media
+                    && let Some(original) = original(path)
+                {
+                    files.push(original);
+                }
+            }
+        }
+        Ok(files)
+    }
+
+    pub(super) fn smart_offline_store(&self) -> Option<&Store> {
+        self.compiled_smart()?.offline.as_ref()
     }
 }
 
@@ -89,6 +247,30 @@ fn known_identity(entry: &Entry, facts: &SmartPlaylistFacts) -> Option<LikeIdent
         active_identity(identity, facts)
             && (identity.provider.is_some() || matches!(track.media, Some(Media::File(_))))
     })
+}
+
+fn release_year(entry: &Entry, facts: &SmartPlaylistFacts) -> Option<u32> {
+    let Scope::Provider { provider, profile } = &entry.key.0 else {
+        return None;
+    };
+    let EntryAction::Track(_, track) = &entry.action else {
+        return None;
+    };
+    let identity = known_identity(entry, facts)?;
+    if identity.provider != Some(*provider) || identity.profile.as_ref() != Some(profile) {
+        return None;
+    }
+    let years = facts.release_years.get(provider)?;
+    identity
+        .reference()
+        .and_then(|reference| years.get(&reference).copied())
+        .or_else(|| {
+            let album = track.album_ref.as_ref()?;
+            if album.provider != *provider || album.kind != ObjectKind::Album {
+                return None;
+            }
+            years.get(album).copied()
+        })
 }
 
 fn representative(entry: &Entry, source: SmartSource, artist: Option<&str>) -> bool {
@@ -199,6 +381,27 @@ fn history_aliases(
     (groups, known)
 }
 
+fn offline_availability(entry: &Entry, cached: &HashMap<LikeIdentity, bool>) -> TrackAvailability {
+    let EntryAction::Track(playlist, track) = &entry.action else {
+        return TrackAvailability::Missing;
+    };
+    if let Some(Media::File(path)) = &track.media {
+        return if path.is_absolute() && path.to_str().is_some() && path.is_file() {
+            TrackAvailability::Original
+        } else {
+            TrackAvailability::Missing
+        };
+    }
+    if !is_opensubsonic_track(playlist, track) && can_resolve(playlist, track) {
+        match entry.identity().and_then(|identity| cached.get(&identity)) {
+            Some(true) => return TrackAvailability::Download,
+            Some(false) => return TrackAvailability::Cache,
+            None => {}
+        }
+    }
+    TrackAvailability::Missing
+}
+
 fn apply_rules(
     index: &mut LibraryIndex,
     rules: &SmartPlaylistRules,
@@ -220,7 +423,14 @@ fn apply_rules(
             starts
         });
         for member in &mut row.members {
-            member.selectable = representative(member.entry(), rules.source, artist.as_deref());
+            member.selectable = representative(member.entry(), rules.source, artist.as_deref())
+                && (!rules.offline_only || member.downloaded())
+                && rules
+                    .release_year
+                    .is_none_or(|year| release_year(member.entry(), facts) == Some(year));
+        }
+        if rules.offline_only {
+            row.downloaded = row.members.iter().any(|member| member.selectable);
         }
         if !row.members.iter().any(|member| member.selectable)
             || !like_matches(row, rules.liked, facts)

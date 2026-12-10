@@ -1,8 +1,11 @@
+mod object;
+mod organization;
+
 use crate::{tr, trf};
 
 use gpui::{
-    AnyWindowHandle, App, ClipboardItem, Context, Div, ElementId, EntityId, FocusHandle,
-    KeyDownEvent, Role, ScrollHandle, SharedString, Stateful, Toggled, Window, div, prelude::*, px,
+    AnyWindowHandle, ClipboardItem, Context, Div, ElementId, EntityId, FocusHandle, KeyDownEvent,
+    Role, ScrollHandle, SharedString, Stateful, Toggled, Window, div, prelude::*, px,
 };
 use guise::IconName;
 
@@ -28,7 +31,7 @@ use crate::ui::{
 use super::{
     MainView,
     actions::{Edit, ImportPaths, QueueAction},
-    membership::{PlaylistMembershipMenu, local_path, local_recording},
+    membership::{PlaylistMembershipMenu, RemoteWrite, local_path, local_recording},
     navigation::{self, Destination, track_links},
     visibility::{VisibilityMenu, visibility_action, visibility_label},
 };
@@ -36,7 +39,9 @@ use crate::ui::components::{Activate, button};
 
 const WIDTH: f32 = 235.;
 const LINKS_WIDTH: f32 = 278.;
+const MENU_MAX_HEIGHT: f32 = 440.;
 const SUBMENU_MAX_HEIGHT: f32 = 360.;
+const MENU_VIEWPORT_FRACTION: f32 = 0.74;
 const LIBRARY_RADIO_PROVIDERS: [ProviderId; 2] = [ProviderId::Spotify, ProviderId::YandexMusic];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -87,7 +92,11 @@ enum Command {
     LibraryRadioMenu,
     LibraryRadio(ProviderId),
     LibraryPlaylists,
-    AddToPlaylist(playlist_destinations::Target),
+    AddToPlaylist {
+        menu: EntityId,
+        target: playlist_destinations::Target,
+        enabled: bool,
+    },
     SetLocalMembership {
         menu: EntityId,
         id: i64,
@@ -148,6 +157,7 @@ impl Command {
             self,
             Self::Unavailable
                 | Self::LikeChoice { enabled: false, .. }
+                | Self::AddToPlaylist { enabled: false, .. }
                 | Self::SetLocalMembership { enabled: false, .. }
         )
     }
@@ -155,7 +165,7 @@ impl Command {
     fn is_playlist_choice(&self) -> bool {
         matches!(
             self,
-            Self::AddToPlaylist(_) | Self::SetLocalMembership { .. }
+            Self::AddToPlaylist { .. } | Self::SetLocalMembership { .. }
         )
     }
 }
@@ -305,6 +315,9 @@ impl MainView {
         if self.is_settings_login() || self.disconnecting() {
             return;
         }
+        if matches!(kind, MenuKind::ObjectLinks { .. }) {
+            self.request_music_sources(cx);
+        }
         let radio = match kind {
             MenuKind::Track(index) => self
                 .playlist
@@ -327,22 +340,26 @@ impl MainView {
         self.close_track_like_destinations();
         self.close_playlist_visibility();
         let restore = window.focused(cx);
-        let ui = &mut self.playlist;
-        let selected = 0;
-        ui.menu = Some(Menu {
+        let mut menu = Menu {
             kind,
             window: window.window_handle(),
             bounds,
             restore,
-            selected,
+            selected: 0,
             radio,
             recording,
             submenu: None,
             parent_selection: 0,
             scroll: ScrollHandle::new(),
             submenu_scroll: ScrollHandle::new(),
-        });
-        window.focus(&ui.menu_focus, cx);
+        };
+        menu.selected = self
+            .root_menu_items(&menu)
+            .iter()
+            .position(|item| item.command.enabled())
+            .unwrap_or_default();
+        self.playlist.menu = Some(menu);
+        window.focus(&self.playlist.menu_focus, cx);
         if kind == MenuKind::Playlist {
             self.open_playlist_visibility(cx);
         }
@@ -488,15 +505,16 @@ impl MainView {
                 | MenuKind::NowPlaying
         );
         let anchor = menu.bounds.get();
-        let layout = MenuLayout::new(window, width);
+        let layout = MenuLayout::new(window, width)
+            .with_viewport_budget(MENU_VIEWPORT_FRACTION, px(MENU_MAX_HEIGHT));
         let items = self.root_menu_items(menu);
         let bounds = layout.geometry(anchor, align_end, menu_metrics(&items, false));
         let (bounds, panel, child) = if let Some(submenu) = &menu.submenu {
             let searching = matches!(submenu, TrackSubmenu::Playlists(_));
             let likes = matches!(submenu, TrackSubmenu::Likes { .. });
-            let choices = self.track_submenu_items(submenu, cx);
-            let child_layout =
-                MenuLayout::new(window, LINKS_WIDTH).with_max_height(px(SUBMENU_MAX_HEIGHT));
+            let choices = self.track_submenu_items(submenu);
+            let child_layout = MenuLayout::new(window, LINKS_WIDTH)
+                .with_viewport_budget(MENU_VIEWPORT_FRACTION, px(SUBMENU_MAX_HEIGHT));
             let (rows, rules) = menu_metrics(&choices, searching);
             let metrics = (
                 rows + usize::from(likes && self.track_like_status().is_some()),
@@ -574,7 +592,6 @@ impl MainView {
         let child = matches!(level, PopupLevel::Side | PopupLevel::Inline);
         let likes = child && matches!(menu.submenu, Some(TrackSubmenu::Likes { .. }));
         let like_status = likes.then(|| self.track_like_status()).flatten();
-        let pinned = child && matches!(&menu.submenu, Some(TrackSubmenu::Playlists(_)));
         let focused = active && self.playlist.menu_focus.is_focused(window);
         let count = items.len();
         let cursor = if active {
@@ -589,8 +606,13 @@ impl MainView {
             None
         };
         let keyboard_actions = actions.clone();
-        let layout = if pinned { layout.pinned() } else { layout };
+        let scroll = if child {
+            &menu.submenu_scroll
+        } else {
+            &menu.scroll
+        };
         layout
+            .pinned()
             .frame(
                 if likes {
                     "like-destinations-submenu"
@@ -609,13 +631,6 @@ impl MainView {
                 material,
             )
             .when(active, |panel| panel.track_focus(&self.playlist.menu_focus))
-            .when(!pinned, |panel| {
-                panel.track_scroll(if child {
-                    &menu.submenu_scroll
-                } else {
-                    &menu.scroll
-                })
-            })
             .when_some(
                 match (&menu.submenu, child) {
                     (Some(TrackSubmenu::Playlists(choices)), true) => Some(&choices.search),
@@ -668,17 +683,15 @@ impl MainView {
                     .flex()
                     .flex_col()
                     .min_h_0()
-                    .when(pinned, |body| {
-                        body.flex_1()
-                            .overflow_y_scroll()
-                            .track_scroll(&menu.submenu_scroll)
-                    })
+                    .flex_1()
+                    .overflow_y_scroll()
+                    .track_scroll(scroll)
                     .children(items.into_iter().enumerate().map(|(index, item)| {
-                        if let Command::LikeChoice { choice, .. } = item.command {
+                        if let Command::LikeChoice { choice, enabled } = item.command {
                             return self.track_like_row(
                                 choice,
                                 layout,
-                                index == cursor && focused,
+                                enabled && index == cursor && focused,
                                 cx,
                             );
                         }
@@ -719,10 +732,10 @@ impl MainView {
                             }
                             _ => ("playlist-menu-action", index).into(),
                         };
-                        let pointed = index == cursor;
+                        let enabled = item.command.enabled();
+                        let pointed = enabled && index == cursor;
                         let submenu = item.command.opens_submenu();
                         let expanded = !active && pointed;
-                        let enabled = item.command.enabled();
                         let membership = matches!(item.command, Command::SetLocalMembership { .. });
                         let checked = match item.command {
                             Command::Density(density) => Some(self.track_density == density),
@@ -756,18 +769,24 @@ impl MainView {
                             } else {
                                 row.aria_selected(checked)
                             }
-                        })
-                        .when(!enabled, |row| {
-                            row.opacity(0.55)
-                                .cursor_default()
-                                .a11y_synthetic_children(|tree| tree.parent_node().set_disabled())
                         });
-                        let row = overlay::menu_item(
-                            row,
-                            layout,
-                            material,
-                            pointed && (focused || !active),
-                        );
+                        let row = if enabled {
+                            overlay::menu_item(
+                                row,
+                                layout,
+                                material,
+                                pointed && (focused || !active),
+                            )
+                            .when(
+                                item.command.destructive() && !material.contrast(),
+                                |row| {
+                                    row.text_color(gpui::rgb(crate::ui::fluid_glass::tokens::ERROR))
+                                },
+                            )
+                        } else {
+                            overlay::menu_item_disabled(row, layout, material)
+                                .a11y_synthetic_children(|tree| tree.parent_node().set_disabled())
+                        };
                         let row = row.when(checked.is_none(), |row| match &item.command {
                             Command::LibraryRadio(provider) => {
                                 row.child(crate::ui::assets::provider_mark(*provider, 16.))
@@ -819,8 +838,11 @@ impl MainView {
         let Some(menu) = self.playlist.menu.as_ref() else {
             return;
         };
-        let items = self.menu_items(menu, cx);
+        let items = self.menu_items(menu);
         let key = event.keystroke.key.as_str();
+        if key != "tab" && event.keystroke.modifiers.modified() {
+            return;
+        }
         let searching = matches!(menu.submenu, Some(TrackSubmenu::Playlists(_)));
         let submenu_open = menu.submenu.is_some();
         if key == "escape"
@@ -834,7 +856,7 @@ impl MainView {
                 && let Some(menu) = &mut self.playlist.menu
             {
                 menu.selected = selected;
-                menu.submenu_scroll.scroll_to_item(selected + 1);
+                menu.submenu_scroll.scroll_to_item(selected);
                 window.focus(&self.playlist.menu_focus, cx);
                 cx.notify();
             }
@@ -869,7 +891,7 @@ impl MainView {
         let Some(menu) = self.playlist.menu.as_ref() else {
             return false;
         };
-        let items = self.menu_items(menu, cx);
+        let items = self.menu_items(menu);
         let count = items.len();
         if let Some(menu) = self.playlist.menu.as_mut().filter(|_| count > 0) {
             let step = if reverse { count - 1 } else { 1 };
@@ -878,9 +900,8 @@ impl MainView {
                 .find(|&index| items[index].command.enabled())
             {
                 menu.selected = index;
-                let search = usize::from(matches!(menu.submenu, Some(TrackSubmenu::Playlists(_))));
                 if menu.submenu.is_some() {
-                    menu.submenu_scroll.scroll_to_item(index + search);
+                    menu.submenu_scroll.scroll_to_item(index);
                 } else {
                     menu.scroll.scroll_to_item(index);
                 }
@@ -891,9 +912,9 @@ impl MainView {
         true
     }
 
-    fn menu_items(&self, menu: &Menu, cx: &App) -> Vec<Item> {
+    fn menu_items(&self, menu: &Menu) -> Vec<Item> {
         if let Some(submenu) = &menu.submenu {
-            return self.track_submenu_items(submenu, cx);
+            return self.track_submenu_items(submenu);
         }
         self.root_menu_items(menu)
     }
@@ -908,7 +929,7 @@ impl MainView {
             )
         });
         let ui = &self.playlist;
-        match (kind, &ui.open) {
+        let items = match (kind, &ui.open) {
             (MenuKind::LibraryTrack(_), _) => menu
                 .recording
                 .iter()
@@ -955,17 +976,13 @@ impl MainView {
                             ));
                         }
                     }
-                    let has_playback = !items.is_empty();
-                    items.extend(destination.map(|item| item.separated(has_playback)));
+                    items.extend(destination);
                     if self.is_tracks_table() {
-                        items.push(
-                            Item::new(
-                                tr!("playlist.membership.title"),
-                                IconName::ListMusic,
-                                Command::LibraryPlaylists,
-                            )
-                            .separated(!items.is_empty()),
-                        );
+                        items.push(Item::new(
+                            tr!("playlist.membership.title"),
+                            IconName::ListMusic,
+                            Command::LibraryPlaylists,
+                        ));
                     }
                     items.into_iter().chain(like)
                 })
@@ -1016,93 +1033,8 @@ impl MainView {
             .into_iter()
             .map(|(label, icon, kind)| Item::new(label, icon, Command::Import(kind)))
             .collect(),
-            (MenuKind::ObjectLinks { can_search }, _) => self
-                .music_link_copy_entries()
-                .map(|(title, link)| {
-                    Item::new(
-                        title,
-                        IconName::Copy,
-                        Command::CopyMusicLink {
-                            platform: link.platform.clone(),
-                            url: link.url.clone(),
-                        },
-                    )
-                })
-                .chain(can_search.then(|| {
-                    Item::new(
-                        self.music_platform_search_label(),
-                        IconName::Search,
-                        Command::ToggleMusicPlatformSearch,
-                    )
-                    .separated(true)
-                }))
-                .collect(),
-            (MenuKind::ObjectHero { playable }, _) => {
-                let pin = self
-                    .object_action_target()
-                    .and_then(|target| crate::ui::workspace::pins::pin_of_object(&target));
-                playable
-                    .then(|| {
-                        Item::new(
-                            tr!("playlist.queue-end"),
-                            IconName::ListEnd,
-                            Command::ObjectAppend,
-                        )
-                    })
-                    .into_iter()
-                    .chain(self.object_radio_available().then(|| {
-                        Item::new(
-                            tr!("playlist.artist-radio"),
-                            IconName::Radio,
-                            Command::ObjectRadio,
-                        )
-                    }))
-                    .chain(pin.map(|pin| {
-                        let pinned = self.is_pinned(&pin.id);
-                        Item::new(
-                            if pinned {
-                                tr!("action.unpin")
-                            } else {
-                                tr!("action.pin")
-                            },
-                            if pinned {
-                                IconName::PinOff
-                            } else {
-                                IconName::Pin
-                            },
-                            Command::PinObject(pin),
-                        )
-                    }))
-                    .chain(self.catalog_permalink().map(|url| {
-                        Item::new(
-                            tr!("playlist.copy-app-link"),
-                            IconName::Copy,
-                            Command::CopyMusicLink {
-                                platform: "mediadeka".into(),
-                                url,
-                            },
-                        )
-                    }))
-                    .chain(
-                        self.music_link_copy_entries()
-                            .filter(|_| {
-                                self.displayed_music_target().is_some_and(|target| {
-                                    self.workspace.routes.current().music_target() == Some(target)
-                                })
-                            })
-                            .map(|(title, link)| {
-                                Item::new(
-                                    title,
-                                    IconName::Copy,
-                                    Command::CopyMusicLink {
-                                        platform: link.platform.clone(),
-                                        url: link.url.clone(),
-                                    },
-                                )
-                            }),
-                    )
-                    .collect()
-            }
+            (MenuKind::ObjectLinks { can_search }, _) => object::links(self, can_search),
+            (MenuKind::ObjectHero { playable }, _) => object::hero(self, playable),
             (MenuKind::ObjectTrack(index), _) => {
                 let mut items: Vec<_> = radio.into_iter().collect();
                 if let Some(entry) = self.object_radio_entry(index) {
@@ -1193,92 +1125,68 @@ impl MainView {
                 items.extend(radio);
                 if let Some(track) = row.and_then(|index| playlist?.tracks.get(index)) {
                     if let Some(index) = row {
-                        items.push(
-                            Item::new(
-                                tr!("playlist.details"),
-                                IconName::Info,
-                                Command::Details(index),
-                            )
-                            .separated(!items.is_empty()),
-                        );
+                        items.push(Item::new(
+                            tr!("playlist.details"),
+                            IconName::Info,
+                            Command::Details(index),
+                        ));
                     }
-                    for (index, link) in track_links(&open.target.key, track).enumerate() {
-                        let separate = index == 0 && !items.is_empty();
-                        items.push(
-                            Item::new(link.label, link.glyph, Command::Navigate(link.destination))
-                                .separated(separate),
-                        );
-                    }
+                    items.extend(track_links(&open.target.key, track).map(|link| {
+                        Item::new(link.label, link.glyph, Command::Navigate(link.destination))
+                    }));
                     if let Some(index) = row
                         && matches!(open.target.key, PlaylistKey::Local(_))
                         && matches!(track.media, Some(Media::File(_)))
                         && !open.follows_folder()
                         && !ui.local_busy
                     {
-                        items.push(
-                            Item::new(
-                                tr!("playlist.remove-track"),
-                                IconName::Trash,
-                                Command::RemoveLocalTrack(index),
-                            )
-                            .separated(true),
-                        );
+                        items.push(Item::new(
+                            tr!("playlist.remove-track"),
+                            IconName::Trash,
+                            Command::RemoveLocalTrack(index),
+                        ));
                     }
                 } else if row.is_none() {
                     let mut remove = None;
                     if let Some(destination) = navigation::owner(open) {
-                        items.push(
-                            Item::new(
-                                tr!("playlist.owner-profile"),
-                                IconName::UserRound,
-                                Command::Navigate(destination),
-                            )
-                            .separated(!items.is_empty()),
-                        );
+                        items.push(Item::new(
+                            tr!("playlist.owner-profile"),
+                            IconName::UserRound,
+                            Command::Navigate(destination),
+                        ));
                     }
                     if matches!(open.target.key, PlaylistKey::Source { .. })
                         && playlist.is_some()
                         && open.request.is_none()
                     {
-                        items.push(
-                            Item::new(tr!("playlist.refresh"), IconName::Repeat, Command::Refresh)
-                                .separated(!items.is_empty()),
-                        );
+                        items.push(Item::new(
+                            tr!("playlist.refresh"),
+                            IconName::Repeat,
+                            Command::Refresh,
+                        ));
                     }
                     if let PlaylistKey::Local(id) = open.target.key
                         && playlist.is_some()
                     {
-                        let mut separate = !items.is_empty();
                         if !ui.local_busy && !open.is_empty_local() && !open.follows_folder() {
-                            items.push(
-                                Item::new(
-                                    tr!("playlist.add-files"),
-                                    IconName::Plus,
-                                    Command::AddFiles(id),
-                                )
-                                .separated(separate),
-                            );
-                            separate = false;
+                            items.push(Item::new(
+                                tr!("playlist.add-files"),
+                                IconName::Plus,
+                                Command::AddFiles(id),
+                            ));
                         }
                         if !ui.local_busy {
-                            items.push(
-                                Item::new(
-                                    tr!("playlist.export"),
-                                    IconName::FileMusic,
-                                    Command::ExportLocalPlaylist(id),
-                                )
-                                .separated(separate),
-                            );
-                            separate = false;
+                            items.push(Item::new(
+                                tr!("playlist.export"),
+                                IconName::FileMusic,
+                                Command::ExportLocalPlaylist(id),
+                            ));
                         }
-                        items.push(
-                            Item::new(
-                                tr!("playlist.rename"),
-                                IconName::Pencil,
-                                Command::Edit(Edit::Rename(id)),
-                            )
-                            .separated(separate),
-                        );
+                        items.push(Item::new(
+                            tr!("playlist.rename"),
+                            IconName::Pencil,
+                            Command::Edit(Edit::Rename(id)),
+                        ));
                         remove = Some(Item::new(
                             if open.follows_folder() {
                                 tr!("playlist.folder.disconnect")
@@ -1293,15 +1201,11 @@ impl MainView {
                         .and_then(|playlist| playlist.link.as_ref())
                         .or(open.target.link.as_ref())
                     {
-                        let separate = !items.is_empty();
-                        items.push(
-                            Item::new(
-                                tr!("playlist.copy-link"),
-                                IconName::Link,
-                                Command::CopyLink(link.clone()),
-                            )
-                            .separated(separate),
-                        );
+                        items.push(Item::new(
+                            tr!("playlist.copy-link"),
+                            IconName::Link,
+                            Command::CopyLink(link.clone()),
+                        ));
                     }
                     let visibility: Option<(SharedString, Command)> =
                         match self.playlist_visibility_menu() {
@@ -1317,14 +1221,11 @@ impl MainView {
                                 Some((error.into(), Command::Unavailable))
                             }
                             Some(VisibilityMenu::Ready { current, next }) => {
-                                items.push(
-                                    Item::new(
-                                        visibility_label(current),
-                                        IconName::Info,
-                                        Command::Unavailable,
-                                    )
-                                    .separated(!items.is_empty()),
-                                );
+                                items.push(Item::new(
+                                    visibility_label(current),
+                                    IconName::Info,
+                                    Command::Unavailable,
+                                ));
                                 Some((
                                     visibility_action(next).into(),
                                     Command::ChangeVisibility(next),
@@ -1333,15 +1234,16 @@ impl MainView {
                             None => None,
                         };
                     if let Some((title, command)) = visibility {
-                        let separate =
-                            !items.is_empty() && !matches!(command, Command::ChangeVisibility(_));
-                        items.push(Item::new(title, IconName::Info, command).separated(separate));
+                        items.push(Item::new(title, IconName::Info, command));
                     }
-                    let separate = !items.is_empty();
-                    items.extend(remove.map(|item| item.separated(separate)));
+                    items.extend(remove);
                 }
                 items
             }
+        };
+        match kind {
+            MenuKind::Import | MenuKind::Columns { .. } => items,
+            _ => organization::group_actions(items),
         }
     }
 
@@ -1350,6 +1252,30 @@ impl MainView {
             Command::Unavailable => return,
             Command::Back => return self.close_track_submenu(window, cx),
             Command::LibraryPlaylists => return self.open_track_playlists(window, cx),
+            Command::AddToPlaylist {
+                menu,
+                target,
+                enabled: true,
+            } => {
+                self.refresh_library_track_menu(cx);
+                let current = self.playlist.menu.as_ref().is_some_and(|open| {
+                    matches!((&open.kind, &open.submenu),
+                        (MenuKind::LibraryTrack(rank), Some(TrackSubmenu::Playlists(choices)))
+                        if choices.search.entity_id() == menu
+                            && choices.matches_recordings(&self.library_recordings(*rank)))
+                });
+                if !current {
+                    if self
+                        .track_playlist_menu_mut()
+                        .is_some_and(|state| state.search.entity_id() == menu)
+                    {
+                        self.close_track_submenu(window, cx);
+                    }
+                    return;
+                }
+                return self.write_remote_playlist_membership(menu, target, window, cx);
+            }
+            Command::AddToPlaylist { .. } => return,
             Command::ChangeVisibility(visibility) => {
                 return self.change_playlist_visibility(visibility, cx);
             }
@@ -1361,7 +1287,7 @@ impl MainView {
                 enabled: true,
             } => {
                 if let Some(popup) = &self.playlist.menu
-                    && let Some(index) = self.menu_items(popup, cx).iter().position(|item| {
+                    && let Some(index) = self.menu_items(popup).iter().position(|item| {
                         matches!(item.command, Command::SetLocalMembership { id: row, .. } if row == id)
                     })
                     && let Some(popup) = &mut self.playlist.menu
@@ -1456,10 +1382,10 @@ impl MainView {
                     self.start_library_track_radio(entry, provider, window, cx);
                 }
             }
-            Command::AddToPlaylist(target) => self.write_track_playlist(target, cx),
             Command::Unavailable
             | Command::Back
             | Command::LibraryPlaylists
+            | Command::AddToPlaylist { .. }
             | Command::ChangeVisibility(_)
             | Command::LibraryLikeDestinations
             | Command::SetLocalMembership { .. }
@@ -1635,7 +1561,7 @@ impl MainView {
             .filter(|provider| self.connected_provider_profile(*provider).is_some())
     }
 
-    fn track_submenu_items(&self, submenu: &TrackSubmenu, cx: &App) -> Vec<Item> {
+    fn track_submenu_items(&self, submenu: &TrackSubmenu) -> Vec<Item> {
         let mut items = Vec::new();
         if !matches!(submenu, TrackSubmenu::Likes { .. }) {
             items.push(Item::new(
@@ -1661,11 +1587,6 @@ impl MainView {
                 }));
             }
             TrackSubmenu::Playlists(menu) => {
-                let query = crate::music::normalized(&menu.search.read(cx).text());
-                let matches_filter = |title: &str, source: &str| {
-                    let name = crate::music::normalized(&format!("{title} {source}"));
-                    query.split_whitespace().all(|word| name.contains(word))
-                };
                 let menu_id = menu.search.entity_id();
                 if let Some(local) = &menu.local {
                     match &local.rows {
@@ -1674,27 +1595,23 @@ impl MainView {
                         }
                         Some(Err(error)) => items.push(unavailable(error.clone())),
                         Some(Ok(rows)) => {
-                            items.extend(
-                                rows.iter()
-                                    .filter(|row| matches_filter(&row.title, "Mediadeka"))
-                                    .map(|row| {
-                                        let title = if local.pending == Some(row.id) {
-                                            trf!("playlist.membership.saving", title = row.title)
-                                        } else {
-                                            row.title.clone()
-                                        };
-                                        Item::new(
-                                            title,
-                                            IconName::ListMusic,
-                                            Command::SetLocalMembership {
-                                                menu: menu_id,
-                                                id: row.id,
-                                                present: !row.present,
-                                                enabled: !self.playlist.local_busy,
-                                            },
-                                        )
-                                    }),
-                            );
+                            items.extend(rows.visible().map(|row| {
+                                let title = if local.pending == Some(row.id) {
+                                    trf!("playlist.membership.saving", title = row.title)
+                                } else {
+                                    row.title.clone()
+                                };
+                                Item::new(
+                                    title,
+                                    IconName::ListMusic,
+                                    Command::SetLocalMembership {
+                                        menu: menu_id,
+                                        id: row.id,
+                                        present: !row.present,
+                                        enabled: !self.playlist.local_busy,
+                                    },
+                                )
+                            }));
                         }
                     }
                     if let Some(error) = &local.error {
@@ -1708,25 +1625,66 @@ impl MainView {
                     Some(Err(error)) => items.push(unavailable(error.clone())),
                     Some(Ok(choices)) => {
                         let separate = items.len() > 1;
-                        items.extend(
-                            choices
-                                .targets
-                                .iter()
-                                .filter(|target| matches_filter(&target.title, target.platform()))
-                                .enumerate()
-                                .map(|(index, target)| {
-                                    Item::new(
-                                        trf!(
-                                            "playlist.membership.add-provider",
-                                            title = target.title,
-                                            provider = target.platform()
-                                        ),
-                                        IconName::ListMusic,
-                                        Command::AddToPlaylist(target.clone()),
+                        for (index, target) in choices.targets.visible().enumerate() {
+                            let title = &target.title;
+                            let name = target.destination();
+                            let (provider, profile) = target.provider_profile();
+                            let mut enabled = !self.playlist.track_playlist_writing
+                                && self.connected_provider_profile(provider) == Some(profile);
+                            let write = choices.write(target);
+                            let label = match write {
+                                Some(RemoteWrite::Pending) => {
+                                    enabled = false;
+                                    trf!(
+                                        "playlist.membership.saving",
+                                        title = format!("{title} · {name}")
                                     )
-                                    .separated(separate && index == 0)
-                                }),
-                        );
+                                }
+                                Some(RemoteWrite::Added) => {
+                                    enabled = false;
+                                    trf!(
+                                        "playlist.membership.already-added-to",
+                                        title = title,
+                                        provider = name
+                                    )
+                                }
+                                Some(RemoteWrite::Failed { failure, .. }) if failure.retry => {
+                                    trf!(
+                                        "playlist.membership.retry-to",
+                                        title = title,
+                                        provider = name
+                                    )
+                                }
+                                Some(RemoteWrite::Failed { .. }) => {
+                                    enabled = false;
+                                    trf!(
+                                        "playlist.membership.not-written-to",
+                                        title = title,
+                                        provider = name
+                                    )
+                                }
+                                None => trf!(
+                                    "playlist.membership.add-provider",
+                                    title = title,
+                                    provider = name
+                                ),
+                            };
+                            items.push(
+                                Item::new(
+                                    label,
+                                    IconName::ListMusic,
+                                    Command::AddToPlaylist {
+                                        menu: menu_id,
+                                        target: target.clone(),
+                                        enabled,
+                                    },
+                                )
+                                .separated(separate && index == 0),
+                            );
+                            if let Some(RemoteWrite::Failed { failure, .. }) = write {
+                                items.push(unavailable(failure.message.clone()));
+                            }
+                        }
                         if !choices.unavailable.is_empty() {
                             items.push(unavailable(trf!(
                                 "playlist.membership.unavailable",
@@ -1736,7 +1694,7 @@ impl MainView {
                     }
                 }
                 if items.len() == 1 {
-                    items.push(unavailable(if query.is_empty() {
+                    items.push(unavailable(if menu.query.is_empty() {
                         tr!("playlist.membership.no-writable").into()
                     } else {
                         tr!("playlist.membership.no-results").into()
@@ -1745,43 +1703,5 @@ impl MainView {
             }
         }
         items
-    }
-
-    fn write_track_playlist(
-        &mut self,
-        target: playlist_destinations::Target,
-        cx: &mut Context<Self>,
-    ) {
-        if self.playlist.track_playlist_writing {
-            return;
-        }
-        self.playlist.track_playlist_writing = true;
-        cx.spawn(async move |view, cx| {
-            let result = crate::runtime::network()
-                .spawn(move || {
-                    playlist_destinations::append(&target).map(|key| (key, target.title))
-                })
-                .await;
-            let _ = view.update(cx, |view, cx| {
-                view.playlist.track_playlist_writing = false;
-                let notice = match result {
-                    Ok((key, title)) => {
-                        view.playlist.snapshots.forget(&key);
-                        if let Some(open) = &mut view.playlist.open
-                            && open.target.key == key
-                        {
-                            open.request.take();
-                            view.refresh_playlist(cx);
-                        }
-                        trf!("playlist.membership.added", title)
-                    }
-                    Err(error) => trf!("playlist.membership.add-error", error),
-                };
-                view.player
-                    .update(cx, |bar, cx| bar.show_notice(notice, cx));
-                view.finish_shutdown(cx);
-            });
-        })
-        .detach();
     }
 }

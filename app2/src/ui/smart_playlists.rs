@@ -2,31 +2,77 @@ mod editor;
 
 use crate::tr;
 
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::{
+    cell::RefCell,
+    rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 
 use gpui::{Context, Div, Task, Window, div, prelude::*, px};
 use guise::{Button, Size, Variant};
 
-use crate::storage::{SmartHistory, SmartPlaylist, SmartPlaylistRules, Store, StoreError};
+use crate::storage::{
+    PlaylistOriginal, SmartHistory, SmartPlaylist, SmartPlaylistRules, Store, StoreError,
+};
 
 use super::{
     MainView,
     design_system::controls::ControlVariant,
     fluid_glass::tokens::size,
     music::{heading, status},
-    workspace::{LibraryTab, Route},
+    workspace::{LibraryTab, Route, Target},
 };
 
 use editor::{Edit, Editor};
 
 pub(super) struct SmartPlaylistsUi {
-    definitions: Vec<SmartPlaylist>,
+    definitions: Vec<Definition>,
+    matches: RefCell<Option<(String, Rc<[usize]>)>>,
     current: Option<SmartPlaylist>,
     editor: Editor,
     issue: Option<String>,
     read: Option<Task<()>>,
     write: Option<Task<()>>,
     expiry: Option<(i64, Task<()>)>,
+    freeze_read: Option<FreezeRead>,
+    freeze_draft: Option<FreezeDraft>,
+}
+
+struct FreezeRead {
+    cancelled: Arc<AtomicBool>,
+    _task: Task<()>,
+}
+
+impl Drop for FreezeRead {
+    fn drop(&mut self) {
+        self.cancelled.store(true, Ordering::Release);
+    }
+}
+
+struct FreezeDraft {
+    files: Arc<[PlaylistOriginal]>,
+    omitted: usize,
+    actions: Arc<()>,
+}
+
+struct Definition {
+    id: i64,
+    name: String,
+    search_name: String,
+}
+
+impl From<SmartPlaylist> for Definition {
+    fn from(playlist: SmartPlaylist) -> Self {
+        Self {
+            id: playlist.id,
+            search_name: crate::model::normalized(&playlist.name),
+            name: playlist.name,
+        }
+    }
 }
 
 impl SmartPlaylistsUi {
@@ -37,18 +83,41 @@ impl SmartPlaylistsUi {
     pub(super) fn new(cx: &mut Context<MainView>) -> Self {
         Self {
             definitions: Vec::new(),
+            matches: RefCell::default(),
             current: None,
             editor: Editor::new(cx),
             issue: None,
             read: None,
             write: None,
             expiry: None,
+            freeze_read: None,
+            freeze_draft: None,
         }
+    }
+
+    fn matching(&self, query: &str) -> Rc<[usize]> {
+        if let Some((previous, indices)) = self.matches.borrow().as_ref()
+            && previous == query
+        {
+            return indices.clone();
+        }
+        let needle = crate::model::normalized(query);
+        let indices: Rc<[usize]> = self
+            .definitions
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| row.search_name.contains(&needle))
+            .map(|(index, _)| index)
+            .collect::<Vec<_>>()
+            .into();
+        self.matches
+            .replace(Some((query.to_owned(), indices.clone())));
+        indices
     }
 }
 
 enum Read {
-    Definitions(Vec<SmartPlaylist>),
+    Definitions(Vec<Definition>),
     Current(i64, Option<SmartPlaylist>),
 }
 
@@ -75,6 +144,8 @@ impl MainView {
         ui.current = None;
         ui.issue = None;
         ui.editor.reset();
+        ui.freeze_read = None;
+        ui.freeze_draft = None;
         let id = match self.workspace.routes.current() {
             Route::SmartPlaylist(id) => Some(*id),
             Route::Library(LibraryTab::Playlists) => None,
@@ -87,7 +158,9 @@ impl MainView {
                     let store = Store::open_default()?;
                     match id {
                         Some(id) => Ok(Read::Current(id, store.smart_playlist(id)?)),
-                        None => store.smart_playlists().map(Read::Definitions),
+                        None => store.smart_playlists().map(|rows| {
+                            Read::Definitions(rows.into_iter().map(Definition::from).collect())
+                        }),
                     }
                 })
                 .await;
@@ -99,6 +172,7 @@ impl MainView {
                 match result {
                     Ok(Read::Definitions(definitions)) => {
                         view.smart_playlists.definitions = definitions;
+                        view.smart_playlists.matches.get_mut().take();
                     }
                     Ok(Read::Current(_, Some(playlist))) => {
                         view.smart_playlists.current = Some(playlist);
@@ -158,6 +232,112 @@ impl MainView {
         });
     }
 
+    fn prepare_smart_freeze(&mut self, cx: &mut Context<Self>) {
+        let Some(generation) = self.smart_freeze_snapshot().cloned() else {
+            self.smart_playlists.issue = Some(tr!("smart-playlist.freeze-view-changed").into());
+            return;
+        };
+        let Some(actions) = self.library_action_token() else {
+            return;
+        };
+        let selection = self.workspace.routes.selection().0;
+        let total = generation.total;
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let token = cancelled.clone();
+        let task = cx.spawn(async move |view, cx| {
+            let check = token.clone();
+            let result = crate::runtime::disk()
+                .spawn(move || generation.freezable_smart_files(&Store::open_default()?, &check))
+                .await;
+            let _ = view.update(cx, |view, cx| {
+                if view.workspace.routes.selection().0 != selection
+                    || !view
+                        .smart_playlists
+                        .freeze_read
+                        .as_ref()
+                        .is_some_and(|job| Arc::ptr_eq(&job.cancelled, &token))
+                {
+                    return;
+                }
+                view.smart_playlists.freeze_read = None;
+                if view.smart_freeze_snapshot().is_none()
+                    || !view.accepts_library_action(Some(&actions))
+                {
+                    view.smart_playlists.issue =
+                        Some(tr!("smart-playlist.freeze-view-changed").into());
+                } else {
+                    match result {
+                        Ok(files) => {
+                            view.smart_playlists.freeze_draft = Some(FreezeDraft {
+                                omitted: total.saturating_sub(files.len()),
+                                files: files.into(),
+                                actions,
+                            })
+                        }
+                        Err(error) => view.smart_playlists.issue = Some(error.to_string()),
+                    }
+                }
+                cx.notify();
+            });
+        });
+        self.smart_playlists.freeze_read = Some(FreezeRead {
+            cancelled,
+            _task: task,
+        });
+    }
+
+    fn write_smart_freeze(&mut self, name: String, window: &Window, cx: &mut Context<Self>) {
+        let Some(draft) = self.smart_playlists.freeze_draft.as_ref() else {
+            return;
+        };
+        if self.smart_freeze_snapshot().is_none()
+            || !self.accepts_library_action(Some(&draft.actions))
+        {
+            self.smart_playlists.freeze_draft = None;
+            self.smart_playlists.issue = Some(tr!("smart-playlist.freeze-view-changed").into());
+            cx.notify();
+            return;
+        }
+        if draft.files.is_empty() || self.playlist.is_saving() {
+            return;
+        }
+        let files = draft.files.clone();
+        let selection = self.workspace.routes.selection().0;
+        self.smart_playlists.issue = None;
+        self.smart_playlists.write = Some(cx.spawn_in(window, async move |view, cx| {
+            let result = crate::runtime::disk()
+                .spawn(move || {
+                    let name = crate::storage::playlist_name(&name)?.to_owned();
+                    let id = Store::open_default()?.freeze_local_playlist(
+                        &name,
+                        &files,
+                        &AtomicBool::new(false),
+                    )?;
+                    Ok::<_, StoreError>((id, name))
+                })
+                .await;
+            let _ = view.update_in(cx, |view, window, cx| {
+                view.smart_playlists.write = None;
+                if view.workspace.routes.selection().0 == selection {
+                    match result {
+                        Ok((id, name)) => {
+                            view.close_smart_editor(window, cx);
+                            view.navigate(Route::Playlist(Target::local(id, name)), window, cx);
+                        }
+                        Err(error) => view.smart_playlists.issue = Some(error.to_string()),
+                    }
+                } else if result.is_ok()
+                    && view.workspace.routes.current().page() == LibraryTab::Playlists.page()
+                {
+                    view.refresh_local_playlists(cx);
+                }
+                view.finish_shutdown(cx);
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
     fn mutate_smart_playlist(
         &mut self,
         edit: Edit,
@@ -182,6 +362,7 @@ impl MainView {
                         Edit::Delete(id) => store
                             .delete_smart_playlist(id)
                             .map(|_| Mutation::Deleted(id)),
+                        Edit::Freeze => Err(StoreError::InvalidData),
                     }
                 })
                 .await;
@@ -210,7 +391,12 @@ impl MainView {
                 self.smart_playlists
                     .definitions
                     .retain(|entry| entry.id != id);
-                self.smart_playlists.definitions.push(playlist.clone());
+                self.smart_playlists.definitions.push(Definition {
+                    id,
+                    search_name: crate::model::normalized(&playlist.name),
+                    name: playlist.name.clone(),
+                });
+                self.smart_playlists.matches.get_mut().take();
                 self.smart_playlists
                     .definitions
                     .sort_by_key(|entry| std::cmp::Reverse(entry.id));
@@ -241,6 +427,7 @@ impl MainView {
                 self.smart_playlists
                     .definitions
                     .retain(|entry| entry.id != id);
+                self.smart_playlists.matches.get_mut().take();
                 let current_deleted = self.workspace.routes.current() == &Route::SmartPlaylist(id);
                 self.workspace.routes.remove_smart(id);
                 if current_deleted {
@@ -276,17 +463,7 @@ impl MainView {
     }
 
     pub(in crate::ui) fn smart_playlist_count(&self, query: &str) -> usize {
-        self.matching_smart_playlists(query).count()
-    }
-
-    fn matching_smart_playlists(&self, query: &str) -> impl Iterator<Item = &SmartPlaylist> {
-        let query = crate::model::normalized(query);
-        self.smart_playlists
-            .definitions
-            .iter()
-            .filter(move |playlist| {
-                query.is_empty() || crate::model::normalized(&playlist.name).contains(&query)
-            })
+        self.smart_playlists.matching(query).len()
     }
 
     pub(in crate::ui) fn smart_playlist_definitions(
@@ -295,14 +472,17 @@ impl MainView {
         window: &Window,
         cx: &Context<Self>,
     ) -> Div {
-        let mut entries = self.matching_smart_playlists(query).peekable();
+        let visible = self.smart_playlists.matching(query);
+        let entries = visible
+            .iter()
+            .map(|&index| &self.smart_playlists.definitions[index]);
         div()
             .flex()
             .flex_col()
             .gap(px(7.))
             .children(self.smart_editor(window, cx))
             .children(self.smart_definition_issue(cx))
-            .when(entries.peek().is_some(), |section| {
+            .when(!visible.is_empty(), |section| {
                 section
                     .child(
                         heading("smart-playlists-heading", tr!("smart-playlist.heading"))

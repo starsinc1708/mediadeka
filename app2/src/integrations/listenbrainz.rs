@@ -101,6 +101,36 @@ impl Client {
         .map(|_| ())
     }
 
+    pub(crate) fn submit_frozen(
+        &self,
+        item: Value,
+        historical: bool,
+        cancelled: &AtomicBool,
+    ) -> Result<(), Error> {
+        if item
+            .get("listened_at")
+            .and_then(Value::as_i64)
+            .is_none_or(|at| at <= 0)
+            || item
+                .pointer("/track_metadata/artist_name")
+                .and_then(Value::as_str)
+                .is_none_or(str::is_empty)
+            || item
+                .pointer("/track_metadata/track_name")
+                .and_then(Value::as_str)
+                .is_none_or(str::is_empty)
+        {
+            return Err(Error::Rejected);
+        }
+        let kind = if historical { "import" } else { "single" };
+        self.post_json(
+            "/1/submit-listens",
+            &json!({ "listen_type": kind, "payload": [item] }),
+            Some(cancelled),
+        )
+        .map(|_| ())
+    }
+
     pub(crate) fn import(
         &self,
         listens: &[Listen],
@@ -180,7 +210,11 @@ impl Client {
             .pointer("/payload/listens")
             .and_then(Value::as_array)
             .ok_or(Error::InvalidResponse)?;
-        Ok(Some(listens.iter().filter_map(remote_listen).collect()))
+        let page: Vec<_> = listens.iter().filter_map(remote_listen).collect();
+        if !listens.is_empty() && page.is_empty() {
+            return Err(Error::InvalidResponse);
+        }
+        Ok(Some(page))
     }
 
     #[allow(dead_code)]
@@ -576,7 +610,7 @@ pub(crate) struct RadioTag {
     pub tag_count: Option<u64>,
 }
 
-fn listen_json(listen: &Listen, timed: bool) -> Value {
+pub(crate) fn listen_json(listen: &Listen, timed: bool) -> Value {
     let mut additional = Map::new();
     additional.insert("media_player".into(), json!(CLIENT));
     additional.insert("submission_client".into(), json!(CLIENT));
@@ -606,7 +640,10 @@ fn listen_json(listen: &Listen, timed: bool) -> Value {
 }
 
 fn remote_listen(value: &Value) -> Option<RemoteListen> {
-    let listened_at = value.get("listened_at").and_then(Value::as_i64)?;
+    let listened_at = value
+        .get("listened_at")
+        .and_then(Value::as_i64)
+        .filter(|timestamp| *timestamp > 0)?;
     let (artist, title, recording_mbid, release) = metadata_fields(value)?;
     Some(RemoteListen {
         recording_mbid,
@@ -688,7 +725,16 @@ fn user_segment(user: &str) -> Result<String, Error> {
 fn transport_error(error: providers::ProviderError) -> Error {
     match error.kind {
         ErrorKind::Cancelled => Error::Cancelled,
-        ErrorKind::Network => Error::Network,
+        ErrorKind::Network | ErrorKind::Unavailable => Error::Network,
+        ErrorKind::RateLimited { retry_at } => {
+            let delay = retry_at.saturating_duration_since(std::time::Instant::now());
+            Error::RateLimited {
+                retry_at: Some(
+                    now_seconds().saturating_add(delay.as_secs().saturating_add(1) as i64),
+                ),
+            }
+        }
+        ErrorKind::Expired | ErrorKind::Revoked => Error::Revoked,
         _ => Error::InvalidResponse,
     }
 }
@@ -705,19 +751,25 @@ fn status_error(response: &Response<Body>) -> Error {
 }
 
 fn retry_at(headers: &HeaderMap) -> Option<i64> {
-    let value = headers
-        .get("x-ratelimit-reset-in")
-        .or_else(|| headers.get(RETRY_AFTER))
-        .and_then(|value| value.to_str().ok())
-        .map(str::trim)?;
-    if let Ok(seconds) = value.parse::<i64>() {
-        return Some(now_seconds().saturating_add(seconds));
-    }
-    let delay = httpdate::parse_http_date(value)
-        .ok()?
-        .duration_since(SystemTime::now())
-        .ok()?;
-    Some(now_seconds().saturating_add(i64::try_from(delay.as_secs()).unwrap_or(i64::MAX)))
+    let now = now_seconds();
+    [
+        headers.get("x-ratelimit-reset-in"),
+        headers.get(RETRY_AFTER),
+    ]
+    .into_iter()
+    .flatten()
+    .filter_map(|header| {
+        let value = header.to_str().ok()?.trim();
+        if let Ok(seconds) = value.parse::<u64>() {
+            return Some(now.saturating_add(i64::try_from(seconds).unwrap_or(i64::MAX)));
+        }
+        let date = httpdate::parse_http_date(value)
+            .ok()?
+            .duration_since(UNIX_EPOCH)
+            .ok()?;
+        Some(i64::try_from(date.as_secs()).unwrap_or(i64::MAX).max(now))
+    })
+    .max()
 }
 
 fn now_seconds() -> i64 {

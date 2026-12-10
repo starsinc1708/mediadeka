@@ -12,6 +12,7 @@ use gpui::{Context, Pixels, Point, Task, Window};
 use crate::{
     music::library::{
         EntryKey, LIBRARY_PAGE_SIZE, LibraryGeneration, LibraryIndex, LibraryRow, Scope,
+        SmartProjection,
     },
     playback::QueuePlaybackRevision,
     storage::StoreError,
@@ -54,6 +55,7 @@ struct GroupPlayback {
 pub(super) struct LibraryPages {
     current: Option<Arc<LibraryGeneration>>,
     candidate: Option<Arc<LibraryGeneration>>,
+    compiled_smart: Option<Arc<SmartProjection>>,
     actions: Arc<()>,
     build: Option<Job>,
     read: Option<Job>,
@@ -125,7 +127,10 @@ impl LibraryPages {
         }
         self.build = None;
         match result {
-            Ok(generation) => self.candidate = Some(Arc::new(generation)),
+            Ok(generation) => {
+                self.compiled_smart = generation.compiled_smart().cloned();
+                self.candidate = Some(Arc::new(generation));
+            }
             Err(error) => self.failure = Some(PageFailure::Projection(error.to_string())),
         }
         true
@@ -288,6 +293,13 @@ impl Library {
             .map_or(self.location.downloaded, |generation| {
                 generation.only_downloaded
             })
+    }
+
+    pub(super) fn row_smart_offline(&self) -> bool {
+        self.library_pages
+            .as_ref()
+            .and_then(|pages| pages.current.as_ref())
+            .is_some_and(|generation| generation.smart_offline())
     }
 
     pub(super) fn row_len(&self) -> usize {
@@ -464,6 +476,24 @@ impl Library {
 }
 
 impl MainView {
+    pub(in crate::ui) fn smart_freeze_snapshot(&self) -> Option<&Arc<LibraryGeneration>> {
+        self.smart_playlist()?;
+        let library = &self.music.collections;
+        let pages = library.library_pages.as_ref()?;
+        if self.music_request_pending()
+            || library.projection_loading()
+            || library.collection_error().is_some()
+        {
+            return None;
+        }
+        pages.current.as_ref().filter(|generation| {
+            generation.total > 0
+                && generation
+                    .compiled_smart()
+                    .is_some_and(|compiled| compiled.is_fresh())
+        })
+    }
+
     pub(in crate::ui) fn library_action_token(&self) -> Option<Arc<()>> {
         self.music.collections.library_action_token()
     }
@@ -677,6 +707,14 @@ impl MainView {
     }
 
     pub(super) fn rebuild_active_library(&mut self, cx: &mut Context<Self>) {
+        self.schedule_library_projection(false, cx);
+    }
+
+    pub(super) fn rerank_active_library(&mut self, cx: &mut Context<Self>) {
+        self.schedule_library_projection(true, cx);
+    }
+
+    fn schedule_library_projection(&mut self, view_only: bool, cx: &mut Context<Self>) {
         let rules = self.smart_playlist().map(|playlist| playlist.rules.clone());
         let library = &mut self.music.collections;
         let Some(pages) = library.library_pages.as_mut() else {
@@ -685,17 +723,28 @@ impl MainView {
         pages.candidate = None;
         pages.cancel_read();
         pages.group_playback = None;
-        let batches: Vec<_> = std::iter::once(library.local.clone())
-            .chain(
-                library
-                    .sources
-                    .values()
-                    .map(|source| source.entries.clone()),
-            )
-            .collect();
-        let matches = library.matches.clone();
-        let changes = library.changes.clone();
-        let downloads = library.downloads.clone();
+        if !view_only
+            || rules.is_none()
+            || pages
+                .compiled_smart
+                .as_ref()
+                .is_some_and(|compiled| !compiled.is_fresh())
+        {
+            pages.compiled_smart = None;
+        }
+        let compiled = pages.compiled_smart.clone();
+        let inputs = compiled.is_none().then(|| {
+            let batches = std::iter::once(library.local.clone())
+                .chain(
+                    library
+                        .sources
+                        .values()
+                        .map(|source| source.entries.clone()),
+                )
+                .collect::<Vec<_>>();
+            (batches, library.matches.clone(), library.changes.clone())
+        });
+        let downloads = rules.is_none().then(|| library.downloads.clone());
         let location = library.location.clone();
         let selection = self.workspace.routes.selection().0;
         let cancelled = Arc::new(AtomicBool::new(false));
@@ -707,21 +756,20 @@ impl MainView {
                     if check.load(Ordering::Acquire) {
                         return None;
                     }
+                    if let Some(compiled) = compiled {
+                        return Some(compiled.rank(&location.query, location.sort));
+                    }
+                    let (batches, matches, changes) = inputs?;
                     if let Some(rules) = rules {
                         return Some(crate::storage::Store::open_default().and_then(|store| {
-                            LibraryGeneration::new_smart(
-                                &store,
-                                batches,
-                                &matches,
-                                &changes,
-                                &rules,
-                                &location.query,
-                                location.sort,
-                            )
+                            SmartProjection::compile(&store, batches, &matches, &changes, &rules)?
+                                .rank(&location.query, location.sort)
                         }));
                     }
                     let mut index = LibraryIndex::build_with_changes(batches, &matches, &changes);
-                    index.apply_downloads(&downloads);
+                    if let Some(downloads) = downloads {
+                        index.apply_downloads(&downloads);
+                    }
                     if check.load(Ordering::Acquire) {
                         return None;
                     }

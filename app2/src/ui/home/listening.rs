@@ -1,4 +1,7 @@
-use std::sync::Arc;
+use std::{
+    hash::{DefaultHasher, Hash, Hasher},
+    sync::Arc,
+};
 
 use gpui::{
     AnyElement, Context, Div, ElementId, FontWeight, Role, SharedString, Stateful, Window, div,
@@ -20,9 +23,10 @@ use crate::{
             track_row,
         },
         fluid_glass::{artwork::Seed, tokens},
+        history::HistoryRow,
         playlist::navigation::{self, Destination},
         theme::{secondary, surface_border},
-        workspace::{Target, pins},
+        workspace::{Route, Target, pins},
     },
 };
 
@@ -58,7 +62,7 @@ impl MainView {
         let continuation = (additional.peek().is_some()).then(|| {
             let stacked = layout.continuation_rail() && spotlight.is_some();
             let title = if stacked {
-                crate::tr!("home.other-feeds")
+                crate::tr!("home.resume-more")
             } else {
                 crate::tr!("home.resume")
             };
@@ -80,29 +84,21 @@ impl MainView {
                 if !in_scope(row.key.connected_source()) || !can_resolve(&row.key, &row.track) {
                     return false;
                 }
-                let identity = match &row.track.media {
-                    Some(media @ Media::File(_)) => (None, Some(media), None),
-                    Some(media) => (row.key.connected_source(), Some(media), None),
-                    None => (
-                        row.key.connected_source(),
-                        None,
-                        Some(row.track.id.as_str()),
-                    ),
-                };
+                let identity = RecentTrackKey::from_row(row);
                 if seen.contains(&identity) {
                     return false;
                 }
                 seen.push(identity);
                 true
             })
-            .take(layout.quick_columns)
-            .enumerate()
+            .take(layout.quick_columns + usize::from(spotlight.is_none()))
             .peekable();
         if spotlight.is_none() {
             spotlight = recent
                 .next()
-                .map(|(index, row)| self.recent_track_tile(index, row, layout, true, cx));
+                .map(|row| self.recent_track_tile(row, layout, true, cx));
         }
+        let recent = recent.collect::<Vec<_>>();
         let mut collections = self
             .history
             .collections
@@ -113,18 +109,29 @@ impl MainView {
                         .iter()
                         .any(|displayed| displayed.key == record.key)
             })
-            .take(layout.quick_columns)
+            .take(layout.quick_columns.saturating_sub(recent.len()))
             .enumerate()
             .peekable();
-        if recent.peek().is_some() || collections.peek().is_some() {
+        if !recent.is_empty() || collections.peek().is_some() {
             sections.push(
                 section("home-recent", crate::tr!("home.recent"))
-                    .child(section_title(crate::tr!("home.recent")))
+                    .child(
+                        div()
+                            .w_full()
+                            .flex()
+                            .flex_wrap()
+                            .justify_between()
+                            .items_center()
+                            .child(section_title(crate::tr!("home.recent")))
+                            .child(self.home_history_action(layout, cx)),
+                    )
                     .child(
                         tiles()
-                            .children(recent.map(|(index, row)| {
-                                self.recent_track_tile(index, row, layout, false, cx)
-                            }))
+                            .children(
+                                recent
+                                    .into_iter()
+                                    .map(|row| self.recent_track_tile(row, layout, false, cx)),
+                            )
                             .children(collections.map(|(index, record)| {
                                 let key = record.key.clone();
                                 let id = format!("home-recent-collection-{index}");
@@ -155,6 +162,23 @@ impl MainView {
         }
     }
 
+    fn home_history_action(&self, layout: Layout, cx: &Context<Self>) -> Stateful<Div> {
+        use crate::ui::design_system::controls::{ControlState, ControlVariant};
+        let label = crate::tr!("home.open-history");
+        let action = button("home-open-history", label, 39)
+            .h(px(tokens::size::SM))
+            .px(px(tokens::space::SM))
+            .text_size(px(tokens::text::CAPTION))
+            .child(label);
+        ControlVariant::TextAction
+            .paint(action, layout.glass, ControlState::default())
+            .on_activate(cx.listener(|view, _, window, cx| {
+                if !view.is_settings_login() && !view.disconnecting() {
+                    view.navigate(Route::History, window, cx);
+                }
+            }))
+    }
+
     pub(super) fn home_pins(
         &self,
         visible: &[&FeedSource],
@@ -175,17 +199,18 @@ impl MainView {
                 )
             })
             .take(layout.quick_columns)
-            .enumerate()
             .peekable();
         items.peek()?;
         let title = crate::tr!("navigation.pinned");
         Some(
             section("home-pinned-shelf", title)
                 .child(section_title(title))
-                .child(tiles().children(items.map(|(index, pin)| {
+                .child(tiles().children(items.map(|pin| {
                     let id = pin.id.clone();
+                    let mut identity = DefaultHasher::new();
+                    id.hash(&mut identity);
                     tile(
-                        format!("home-pinned-card-{index}"),
+                        format!("home-pinned-card-{:x}", identity.finish()),
                         crate::trf!("home.open-item", title = pin.title),
                         layout,
                         Tile {
@@ -206,8 +231,7 @@ impl MainView {
 
     fn recent_track_tile(
         &self,
-        index: usize,
-        row: &crate::ui::history::HistoryRow,
+        row: &HistoryRow,
         layout: Layout,
         featured: bool,
         cx: &Context<Self>,
@@ -218,7 +242,7 @@ impl MainView {
         let visibility = self.prefetch_visibility_probe(
             navigation::track_target(&key, &track).map(Destination::Object),
         );
-        let id = format!("home-recent-track-{index}");
+        let id = RecentTrackKey::from_row(row).element_id();
         let label = crate::trf!("home.play-item", title = track.title);
         let content = Tile {
             title: &track.title,
@@ -277,8 +301,15 @@ impl MainView {
         let progress = format!("{}%", (fraction * 100.).floor() as u32);
         let position = time_label(record.progress.position_ms as f64 / 1000.);
         let key = record.key.clone();
+        let pending = self
+            .home
+            .resume
+            .as_ref()
+            .is_some_and(|(requested, _)| requested == &key);
         let mut content = collection_tile(record, layout);
-        let detail = if featured {
+        let detail = if pending {
+            crate::tr!("home.restoring-position").to_owned()
+        } else if featured {
             let track = record.progress.index + 1;
             match &key {
                 CollectionKey::LocalAlbum { artist, .. } if !artist.is_empty() => {
@@ -365,7 +396,7 @@ impl MainView {
                 crate::tr!("home.resume"),
                 crate::tr!("action.continue"),
                 Some(meter),
-                self.home.resume.is_some(),
+                pending,
             )
         } else {
             tile(id, label, layout, content).relative().child(meter)
@@ -373,7 +404,7 @@ impl MainView {
         control
             .relative()
             .children(visibility)
-            .when(self.home.resume.is_some(), |control| {
+            .when(pending, |control| {
                 control
                     .aria_description(crate::tr!("home.restoring-position"))
                     .cursor_default()
@@ -409,14 +440,19 @@ impl MainView {
             return;
         }
         let playing_before = self.player_snapshot.clone();
-        self.home.resume = Some(cx.spawn(async move |view, cx| {
+        let scope = self.home.space.clone();
+        let target = key.clone();
+        let job = cx.spawn(async move |view, cx| {
             let result = crate::runtime::database()
                 .spawn(move || Store::open_default()?.collection_listening(key))
                 .await;
             let _ = view.update(cx, |view, cx| {
                 view.home.resume = None;
                 cx.notify();
-                if view.player_snapshot != playing_before {
+                if view.player_snapshot != playing_before
+                    || view.home.space != scope
+                    || view.music_page() != super::Page::Home
+                {
                     return;
                 }
                 match result {
@@ -453,18 +489,49 @@ impl MainView {
                             });
                         });
                     }
-                    result => {
-                        let detail = result
-                            .err()
-                            .map_or_else(String::new, |error| format!(" {error}"));
+                    _ => {
                         view.player.update(cx, |bar, cx| {
-                            bar.show_notice(crate::trf!("home.resume-failed", detail = detail), cx)
+                            bar.show_notice(crate::tr!("home.resume-not-available").to_owned(), cx)
                         });
                     }
                 }
             });
-        }));
+        });
+        self.home.resume = Some((target, job));
         cx.notify();
+    }
+}
+
+#[derive(PartialEq)]
+struct RecentTrackKey<'a> {
+    source: Option<(ProviderId, Option<&'a str>)>,
+    media: Option<&'a Media>,
+    fallback: Option<&'a str>,
+}
+
+impl<'a> RecentTrackKey<'a> {
+    fn from_row(row: &'a HistoryRow) -> Self {
+        let media = row.track.media.as_ref();
+        Self {
+            source: match media {
+                Some(Media::File(_)) => None,
+                _ => row.key.connected_source(),
+            },
+            media,
+            fallback: media.is_none().then_some(row.track.id.as_str()),
+        }
+    }
+
+    fn element_id(&self) -> String {
+        let mut identity = DefaultHasher::new();
+        self.source.hash(&mut identity);
+        match self.media {
+            Some(Media::File(path)) => (0u8, path).hash(&mut identity),
+            Some(Media::Url(url)) => (1u8, url).hash(&mut identity),
+            Some(Media::Provider { provider, id }) => (2u8, provider, id).hash(&mut identity),
+            None => (3u8, self.fallback).hash(&mut identity),
+        }
+        format!("home-recent-track-{:x}", identity.finish())
     }
 }
 
@@ -608,13 +675,18 @@ pub(super) fn tile_base(
     let (title_label, detail_label) = content.labels();
     button(id, label, 38)
         .w(px(layout.quick_width))
-        .h(px(55.))
+        .h(px(if layout.short { 45. } else { 55. }))
         .flex_none()
         .min_w_0()
         .gap(px(8.))
         .px(px(7.))
         .rounded(px(8.))
-        .child(fluid_cover(content.artwork, content.fallback, 36., 5.))
+        .child(fluid_cover(
+            content.artwork,
+            content.fallback,
+            if layout.short { 32. } else { 36. },
+            5.,
+        ))
         .child(
             div()
                 .flex_1()

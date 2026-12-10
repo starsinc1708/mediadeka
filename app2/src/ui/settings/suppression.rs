@@ -22,10 +22,11 @@ use crate::{
         connections::yandex,
         design_system::controls::ControlVariant,
         fluid_glass::tokens::{radius, size, space, text},
-        music::status,
         workspace::Page,
     },
 };
+
+use super::presentation::{self, Tone as StateTone};
 
 const REMOTE_PAGE_SIZE: usize = 12;
 
@@ -55,13 +56,19 @@ struct Open {
     generation: Arc<AtomicBool>,
     local: LocalPage,
     remote: [Option<Result<RemoteList, String>>; 2],
-    notice: Option<Result<(), String>>,
+    notice: Option<UndoNotice>,
 }
 
 impl Drop for Open {
     fn drop(&mut self) {
         self.generation.store(true, Ordering::Relaxed);
     }
+}
+
+enum UndoNotice {
+    Undone,
+    AlreadyAbsent,
+    Failed,
 }
 
 #[derive(Default)]
@@ -169,20 +176,36 @@ impl MainView {
                 .when_some(open, |section, open| {
                     let enabled = interactive && !self.suppression.writing;
                     section
+                        .child(presentation::note(
+                            crate::tr!("settings.suppression.explainer"),
+                            cx,
+                        ))
                         .when(self.suppression.writing, |section| {
-                            section.child(status(
+                            section.child(presentation::state(
                                 "settings-suppression-saving",
                                 crate::tr!("settings.suppression.undoing"),
+                                StateTone::Caution,
+                                cx,
                             ))
                         })
                         .when_some(open.notice.as_ref(), |section, notice| match notice {
-                            Ok(()) => section.child(status(
+                            UndoNotice::Undone => section.child(presentation::state(
                                 "settings-suppression-saved",
                                 crate::tr!("settings.suppression.undone"),
+                                StateTone::Good,
+                                cx,
                             )),
-                            Err(error) => section.child(suppression_error(
+                            UndoNotice::AlreadyAbsent => section.child(presentation::state(
+                                "settings-suppression-already-undone",
+                                crate::tr!("settings.suppression.already-undone"),
+                                StateTone::Neutral,
+                                cx,
+                            )),
+                            UndoNotice::Failed => section.child(presentation::state(
                                 "settings-suppression-write-error",
-                                crate::trf!("settings.suppression.undo-failed", error),
+                                crate::tr!("settings.suppression.undo-failed-brief"),
+                                StateTone::Error,
+                                cx,
                             )),
                         })
                         .child(self.local_suppression_list(&open.local, enabled, cx))
@@ -220,25 +243,31 @@ impl MainView {
         .when(
             local.loading || (!local.loaded && local.error.is_none()),
             |body| {
-                body.child(status(
+                body.child(presentation::state(
                     "settings-suppression-local-loading",
                     crate::tr!("settings.suppression.loading"),
+                    StateTone::Caution,
+                    cx,
                 ))
             },
         )
         .when(
             local.loaded && !local.loading && local.rows.is_empty() && local.error.is_none(),
             |body| {
-                body.child(status(
+                body.child(presentation::state(
                     "settings-suppression-local-empty",
                     crate::tr!("settings.suppression.no-tracks"),
+                    StateTone::Neutral,
+                    cx,
                 ))
             },
         )
-        .when_some(local.error.as_ref(), |body, error| {
-            body.child(suppression_error(
+        .when(local.error.is_some(), |body| {
+            body.child(presentation::state(
                 "settings-suppression-local-error",
-                crate::trf!("settings.suppression.load-error", error),
+                crate::tr!("settings.suppression.read-local-failed"),
+                StateTone::Error,
+                cx,
             ))
             .child(self.suppression_action(
                 "settings-suppression-local-retry".into(),
@@ -280,10 +309,31 @@ impl MainView {
         )
         .w_full()
         .when(open.profile.is_none(), |body| {
-            body.child(status(
+            body.child(presentation::state(
                 "settings-suppression-yandex-disconnected",
                 crate::tr!("settings.suppression.connect-yandex"),
+                StateTone::Neutral,
+                cx,
             ))
+            .child(
+                presentation::actions().child(
+                    ControlVariant::TextAction
+                        .text_button(
+                            Button::new(
+                                "settings-suppression-connections",
+                                crate::tr!("settings.connections"),
+                            )
+                            .variant(Variant::Subtle),
+                            self.glass_controls(cx),
+                        )
+                        .size(Size::Xs)
+                        .tab_order(0)
+                        .disabled(!enabled)
+                        .on_click(cx.listener(|view, _, window, cx| {
+                            view.show_connections_settings(window, cx)
+                        })),
+                ),
+            )
         })
         .when(open.profile.is_some(), |body| {
             body.children([Kind::Track, Kind::Artist].into_iter().map(|kind| {
@@ -323,11 +373,18 @@ impl MainView {
         };
         let body = group(id, heading, kind_index(kind) as isize, cx).pt(px(space::XS));
         match list {
-            None => body.child(status(loading, crate::tr!("settings.suppression.loading"))),
-            Some(Err(message)) => body
-                .child(suppression_error(
+            None => body.child(presentation::state(
+                loading,
+                crate::tr!("settings.suppression.loading"),
+                StateTone::Caution,
+                cx,
+            )),
+            Some(Err(_)) => body
+                .child(presentation::state(
                     error,
-                    crate::trf!("settings.suppression.load-error-message", message),
+                    crate::tr!("settings.suppression.read-yandex-failed"),
+                    StateTone::Error,
+                    cx,
                 ))
                 .child(self.suppression_action(
                     format!("{prefix}-retry"),
@@ -338,7 +395,12 @@ impl MainView {
                     enabled,
                     cx,
                 )),
-            Some(Ok(list)) if list.rows.is_empty() => body.child(status(empty, empty_label)),
+            Some(Ok(list)) if list.rows.is_empty() => body.child(presentation::state(
+                empty,
+                empty_label,
+                StateTone::Neutral,
+                cx,
+            )),
             Some(Ok(list)) => {
                 body.children(list.rows.iter().take(list.visible).enumerate().map(
                     |(index, item)| {
@@ -649,7 +711,7 @@ impl MainView {
         cx: &mut Context<Self>,
     ) {
         self.suppression.writing = false;
-        if result == Ok(true) && matches!(action, Action::UndoLocal(_)) {
+        if result.is_ok() && matches!(action, Action::UndoLocal(_)) {
             self.recommendation_player_changed(cx);
             self.autoplay_player_changed(cx);
         }
@@ -667,13 +729,15 @@ impl MainView {
                         }
                         _ => {}
                     }
-                    open.notice = Some(Ok(()));
+                    open.notice = Some(UndoNotice::Undone);
                 }
                 Ok(false) => {
-                    open.local = LocalPage::default();
-                    self.load_local_suppression(None, cx);
+                    if let Action::UndoLocal(ordinal) = action {
+                        open.local.rows.retain(|row| row.ordinal != ordinal);
+                        open.notice = Some(UndoNotice::AlreadyAbsent);
+                    }
                 }
-                Err(error) => open.notice = Some(Err(error)),
+                Err(_) => open.notice = Some(UndoNotice::Failed),
             }
         } else if self.suppression_open().is_some() {
             self.load_suppression(cx);
@@ -708,14 +772,4 @@ async fn undo_suppression(action: &Action, binding: Option<Account>) -> Result<b
         }
         _ => Ok(false),
     }
-}
-
-fn suppression_error(id: &'static str, message: String) -> Stateful<Div> {
-    div()
-        .id(id)
-        .accessibility_id(id)
-        .role(Role::Alert)
-        .aria_label(message.clone())
-        .text_size(px(text::METADATA))
-        .child(message)
 }

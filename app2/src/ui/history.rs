@@ -729,6 +729,7 @@ impl HistoryUi {
                     .tab_index(fluid::SPACE_FILTER_ORDER)
                     .tab_stop(true),
             ),
+            statistics: statistics::StatisticsUi::new(cx),
             ..Self::default()
         }
     }
@@ -924,6 +925,8 @@ impl MainView {
         }
         self.history.loading = false;
         self.history.error = None;
+        self.history.statistics.clear_detail();
+        self.history.statistics.reset_source_picker();
         self.history.pending =
             offset.filter(|offset| offset.item_ix > 0 || offset.offset_in_item > px(0.));
         self.load_history(cx);
@@ -954,11 +957,6 @@ impl MainView {
         cx.notify();
     }
 
-    #[cfg(test)]
-    pub(in crate::ui) fn history_space_focus(&self) -> Option<&FocusHandle> {
-        self.history.space_focus.as_ref()
-    }
-
     pub(in crate::ui) fn change_history_space(
         &mut self,
         space: Option<Scope>,
@@ -968,7 +966,12 @@ impl MainView {
             return;
         }
         self.history.change_space(space, cx);
+        self.retarget_search_palette(cx);
         self.load_history(cx);
+        if self.history.statistics.is_open() {
+            statistics::reset_scroll(self);
+            self.refresh_listening_stats(cx);
+        }
         cx.notify();
     }
 
@@ -1086,7 +1089,13 @@ impl MainView {
             .into_iter()
             .filter_map(|row| track_destination(&row.key, &row.track))
             .collect::<Vec<_>>();
-        self.prefetch_list_window(covers, targets, scale, cx);
+        self.prefetch_list_window(
+            covers,
+            targets,
+            scale,
+            crate::ui::components::artwork::ArtworkPrefetch::Row,
+            cx,
+        );
     }
 
     fn history_scrollbar(

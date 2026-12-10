@@ -18,6 +18,7 @@ use crate::ui::{
 };
 
 const NAV_ORDER: isize = 80;
+pub(in crate::ui::music) const RELATED_TAB_ORDER: isize = 32_000;
 
 #[derive(Clone, Copy)]
 enum Section {
@@ -60,8 +61,8 @@ impl Section {
         match self {
             Self::Tracks => 89,
             Self::Releases => 374,
-            Self::Related => 349,
-            Self::Biography => 800,
+            Self::Related => RELATED_TAB_ORDER - 1,
+            Self::Biography => RELATED_TAB_ORDER + 8,
         }
     }
 }
@@ -262,27 +263,19 @@ impl RenderOnce for ArtistSections {
                         .children(links),
                 )
             })
-            .when(tracks.is_some() || related.is_some(), |body| {
+            .children(tracks.map(|tracks| tracks.w_full()))
+            .children(self.notice)
+            .when(releases.is_some() || related.is_some(), |body| {
                 body.child(
                     div()
+                        .min_w_0()
                         .flex()
-                        .items_start()
+                        .flex_col()
                         .gap(self.section_gap)
-                        .when(self.compact, |row| row.flex_col())
-                        .children(
-                            tracks.map(|track| {
-                                track.flex_1().when(self.compact, |track| track.w_full())
-                            }),
-                        )
-                        .children(related.map(|related| {
-                            related
-                                .flex_none()
-                                .when(self.compact, |related| related.w_full())
-                        })),
+                        .children(releases)
+                        .children(related),
                 )
             })
-            .children(self.notice)
-            .children(releases)
             .children(biography)
     }
 }

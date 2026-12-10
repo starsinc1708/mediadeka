@@ -1,7 +1,8 @@
 mod cache;
 
 pub(in crate::storage) use cache::{
-    BUDGET_MIGRATION as TAG_CACHE_BUDGET_MIGRATION, install_budget as install_tag_cache_budget,
+    BUDGET_MIGRATION as TAG_CACHE_BUDGET_MIGRATION, MAX_CACHE_BYTES as TAG_CACHE_MAX_BYTES,
+    install_budget as install_tag_cache_budget,
 };
 
 use crate::{tr, trf};
@@ -23,7 +24,10 @@ use lofty::{
 };
 use rusqlite::{Connection, params};
 
-use super::{M3U_BYTES_LIMIT, M3U_TRACK_METADATA_PREFIX, M3uTrackMetadata, Result, StoreError};
+use super::{
+    M3U_BYTES_LIMIT, M3U_TRACK_METADATA_PREFIX, M3uTrackMetadata, PlaylistOriginal, Result,
+    StoreError,
+};
 
 const BATCH_SIZE: usize = 64;
 const PREVIEW_TITLES: usize = 3;
@@ -103,6 +107,30 @@ pub(super) fn stage_tracks(
                 let track = scan.read_track(file, false)?;
                 scan.push(track, file, None)?;
             }
+        }
+        Ok(())
+    })
+}
+
+pub(super) fn stage_original_tracks(
+    connection: &mut Connection,
+    files: &[PlaylistOriginal],
+    cancelled: &AtomicBool,
+    progress: &mut impl FnMut(ImportProgress),
+    original: impl Fn(&Path) -> Option<PlaylistOriginal>,
+) -> Result<Staged> {
+    stage(connection, cancelled, progress, |scan| {
+        for file in files {
+            check_cancelled(cancelled)?;
+            let path = file.path.as_path();
+            if original(path).as_ref() != Some(file) {
+                return Err(input_error(path, tr!("smart-playlist.freeze-file-changed")));
+            }
+            let track = scan.read_track(path, false)?;
+            if Path::new(&track.path) != path || original(path).as_ref() != Some(file) {
+                return Err(input_error(path, tr!("smart-playlist.freeze-file-changed")));
+            }
+            scan.push(track, path, None)?;
         }
         Ok(())
     })

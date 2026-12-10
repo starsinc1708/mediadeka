@@ -81,6 +81,23 @@ fn series_with_episodes() -> (Series, Vec<EpisodeId>) {
 }
 
 #[test]
+fn jellyfin_locator_keeps_saved_format_and_requires_current_profile() {
+    let profile = "viewer";
+    let source = SourceId::for_jellyfin(profile);
+    let item = "A1234567-B123-C123-D123-E123456789AB";
+    let saved =
+        "jellyfin-item:f5b4e40801d2b5f076fe43a34fc23d80:A1234567-B123-C123-D123-E123456789AB";
+
+    assert_eq!(jellyfin_locator(&source, item), saved);
+    assert_eq!(jellyfin_locator_item(profile, saved), Some(item));
+    assert_eq!(jellyfin_locator_item("other-viewer", saved), None);
+    assert_eq!(
+        jellyfin_locator_item(profile, &jellyfin_locator(&source, "a/b")),
+        None
+    );
+}
+
+#[test]
 fn resume_keys_stay_byte_compatible_with_the_existing_player() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("movie.mkv");
@@ -1133,7 +1150,11 @@ fn folder_scan_discovers_local_posters_and_caches_them_by_content() {
     assert_eq!(scan.files.len(), 1);
     assert_eq!(scan.files[0].title, "Северный ветер");
     assert_eq!(scan.files[0].year, Some(2020));
-    assert_eq!(scan.files[0].poster.as_deref(), Some(poster.as_path()));
+    let canonical_poster = poster.canonicalize().unwrap();
+    assert_eq!(
+        scan.files[0].poster.as_deref(),
+        Some(canonical_poster.as_path())
+    );
 
     let cache = profile.path().join("video-posters");
     cache_posters(&mut scan, &cache).unwrap();

@@ -1,7 +1,7 @@
 mod http;
 pub(super) mod jellyfin;
 mod metadata;
-mod musicbrainz;
+pub(in crate::music) mod musicbrainz;
 pub(super) mod short;
 
 use std::{

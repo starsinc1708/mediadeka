@@ -207,7 +207,7 @@ fn release_load_preserves_exact_origin_and_recovers_scoped_alternate_after_revoc
                 profile,
                 &cancel,
                 &|update| result.borrow_mut().push(update),
-                &[]
+                catalog::Sources::Connected(&[]),
             )
             .is_ok()
         );

@@ -23,7 +23,7 @@ fn global_search_matches_saved_likes_outside_the_local_index() {
         .unwrap();
     for (input, expected) in [("elka glaive zimnii", 1), ("ёлка летний", 0)] {
         let query = crate::model::SearchQuery::parse(input).unwrap();
-        let matches = local::matching_tracks(&store, &query, 30).unwrap();
+        let matches = local::matching_tracks(&store, &query, 30, &AtomicBool::new(false)).unwrap();
         assert_eq!(matches.len(), expected, "{input}");
         if let Some(entry) = matches.first() {
             assert_eq!(entry.title, "Ёлка");

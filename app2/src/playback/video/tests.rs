@@ -151,13 +151,13 @@ fn ready() -> Playback {
 pub(crate) fn write_sparse_fixture(path: &Path) {
     std::fs::write(path, include_bytes!("fixtures/sparse-ffv1.mkv")).unwrap();
 }
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn prepare_fixture_socket(socket: &std::net::TcpStream) -> std::io::Result<()> {
     socket.set_nonblocking(false)?;
     socket.set_read_timeout(Some(Duration::from_secs(3)))
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn read_fixture_headers(mut reader: impl std::io::Read) -> std::io::Result<Option<String>> {
     use std::io::{Error, ErrorKind};
 
@@ -1383,4 +1383,94 @@ fn generate_episode(path: &Path) {
         OsStr::new("pcm_s16le"),
         path.as_os_str(),
     ]);
+}
+
+#[cfg(windows)]
+#[test]
+fn closing_jellyfin_while_loading_stops_before_item_and_stream_requests() {
+    use std::{io::Write, net::TcpListener};
+
+    use crate::providers::{Capabilities, Credentials, Profile, ProviderId};
+
+    const USER: &str = "0123456789abcdef0123456789abcdef";
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let address = format!("http://{}/", listener.local_addr().unwrap());
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::open(directory.path()).unwrap();
+    let provider = ProviderId::Jellyfin;
+    let profile = Profile {
+        id: format!("{address}#{USER}"),
+        name: "Fixture user".into(),
+    };
+    let grant = crate::providers::Session {
+        provider,
+        profile: profile.clone(),
+        capabilities: Capabilities {
+            home: true,
+            profile_selection: false,
+            device_code: false,
+        },
+        credentials: Credentials::Jellyfin {
+            server: address,
+            device: "fixture-device".into(),
+            access_token: "fixture-token".into(),
+        },
+    };
+    assert!(store.use_account(&grant, || Some(()), || {}).unwrap());
+    let account = store.preferred_account(provider).unwrap().unwrap();
+    let settings = PlaybackSettings {
+        scope: PlaybackScope::new(provider.as_str(), &profile.id),
+        ..Default::default()
+    };
+    let worker_store = store.clone();
+    let session = Session::spawn(
+        VideoSource::Jellyfin {
+            account,
+            item: "abcdef0123456789abcdef0123456789".into(),
+            resume_ms: 0,
+        },
+        settings,
+        move || Ok(worker_store),
+        |_| panic!("cancelled loading must not produce a frame"),
+    )
+    .unwrap();
+
+    let mut socket = {
+        let deadline = Instant::now() + Duration::from_secs(8);
+        loop {
+            match listener.accept() {
+                Ok((socket, _)) => break socket,
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    assert!(Instant::now() < deadline, "Jellyfin request did not start");
+                    thread::sleep(VIDEO_TICK);
+                }
+                Err(error) => panic!("Jellyfin fixture accept failed: {error}"),
+            }
+        }
+    };
+    prepare_fixture_socket(&socket).unwrap();
+    let request = read_fixture_headers(&mut socket).unwrap().unwrap();
+    assert!(request.starts_with("GET /Users/Me "));
+    assert!(session.send(Command::Close));
+    let body = format!(r#"{{"Id":"{USER}","Name":"Fixture user"}}"#);
+    write!(
+        socket,
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len(),
+    )
+    .unwrap();
+    drop(socket);
+
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while !session.finished.is_closed() && Instant::now() < deadline {
+        thread::sleep(VIDEO_TICK);
+    }
+    let follow_up = listener.accept();
+    store
+        .disconnect_account(provider, &profile.id, || Some(()))
+        .unwrap();
+    assert!(session.finished.is_closed());
+    assert_eq!(session.snapshot().status, Status::Stopped(None));
+    assert!(matches!(follow_up, Err(error) if error.kind() == std::io::ErrorKind::WouldBlock));
 }

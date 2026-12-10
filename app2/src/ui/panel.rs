@@ -14,8 +14,8 @@ pub(super) use queue::queue_row;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    Animation, AnimationExt, AnyElement, Context, Div, FocusHandle, IntoElement, ListAlignment,
-    ListState, Role, ScrollHandle, Stateful, Task, Window, div, prelude::*, px, rgb,
+    Animation, AnimationExt, AnyElement, Context, Div, FocusHandle, IntoElement, KeyDownEvent,
+    ListAlignment, ListState, Role, ScrollHandle, Stateful, Task, Window, div, prelude::*, px, rgb,
 };
 use guise::{Icon, IconName};
 
@@ -23,9 +23,9 @@ use crate::{
     storage::{LocalChange, PanelChange, PanelTab, Store},
     ui::{
         MainView,
-        components::{Activate, button},
+        components::{Activate, button, paint_section_tab},
         design_system::{
-            controls::{ControlState, ControlVariant},
+            controls::{ControlDensity, ControlState, ControlVariant},
             materials::Material,
             motion::{MOTION, out_quad},
         },
@@ -41,10 +41,19 @@ const WIDTH: f32 = 320.;
 /// From this window width the panel takes its own column beside the page.
 /// In narrower Fluid Glass windows the panel shares the workspace surface.
 const INLINE_MIN_WIDTH: f32 = 1440.;
-const DOCK_MIN_CONTENT_WIDTH: f32 = 216.;
-const DOCK_CONTENT_REVEAL_WIDTH: f32 = 44.;
+const DOCK_CONTENT_REVEAL_START: f32 = 0.30;
+const DOCK_CONTENT_REVEAL_RANGE: f32 = 0.55;
 const TAB_GROUP: isize = 590;
 const ACTION_GLYPH_SIZE: f32 = 18.;
+const TABS: [PanelTab; 3] = [PanelTab::Queue, PanelTab::Track, PanelTab::Lyrics];
+
+fn tab_label(tab: PanelTab) -> &'static str {
+    match tab {
+        PanelTab::Queue => crate::tr!("panel.queue"),
+        PanelTab::Track => crate::tr!("panel.track"),
+        PanelTab::Lyrics => crate::tr!("panel.lyrics"),
+    }
+}
 
 pub(super) fn inline(window: &Window) -> bool {
     f32::from(window.viewport_size().width) >= INLINE_MIN_WIDTH
@@ -100,8 +109,10 @@ impl MainView {
         let sample = self.panel.dock_sample;
         #[cfg(not(feature = "capture"))]
         let sample: Option<Duration> = None;
+        self.prepare_inspector_scroll(cx);
         let open = self.panel.open && inline(window);
         let animate = !self.reduced_motion
+            && !cx.reduce_motion()
             && !self.fluid_high_contrast(cx)
             && inline(window)
             && (sample.is_some()
@@ -109,7 +120,15 @@ impl MainView {
                     && window.is_visible()
                     && window.is_window_active()));
         let now = sample.unwrap_or_else(|| self.panel.dock_clock.elapsed());
-        if self.panel.dock.frame(open, now, animate) && sample.is_none() {
+        let changing_dock = self.panel.dock.frame(open, now, animate);
+        if changing_dock
+            || self.reduced_motion
+            || cx.reduce_motion()
+            || self.fluid_high_contrast(cx)
+        {
+            self.panel.inspector = track::InspectorTransition::default();
+        }
+        if changing_dock && sample.is_none() {
             window.request_animation_frame();
         }
     }
@@ -144,6 +163,7 @@ pub(super) struct RightPanel {
     queue_motion: std::rc::Rc<std::cell::RefCell<queue_motion::QueueMotion>>,
     room: shared_listening::RoomPanel,
     track_scroll: ScrollHandle,
+    track_scroll_subject: Option<(crate::playlist::PlaylistKey, String)>,
     inspector: track::InspectorTransition,
     resize: resize::Resize,
     dock: Dock,
@@ -151,6 +171,7 @@ pub(super) struct RightPanel {
     #[cfg(feature = "capture")]
     dock_sample: Option<Duration>,
     focus: FocusHandle,
+    tab_focus: [FocusHandle; 3],
     return_focus: Option<FocusHandle>,
     load: Option<Task<()>>,
     save: Option<Task<()>>,
@@ -171,6 +192,7 @@ impl RightPanel {
             queue_motion: Default::default(),
             room: shared_listening::RoomPanel::new(window, cx),
             track_scroll: ScrollHandle::new(),
+            track_scroll_subject: None,
             inspector: track::InspectorTransition::default(),
             resize: resize::Resize::new(cx),
             dock: Dock::default(),
@@ -178,6 +200,7 @@ impl RightPanel {
             #[cfg(feature = "capture")]
             dock_sample: None,
             focus: cx.focus_handle(),
+            tab_focus: std::array::from_fn(|_| cx.focus_handle()),
             return_focus: None,
             load: None,
             save: None,
@@ -412,7 +435,7 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if move_focus {
+        if move_focus && !self.panel_contains_focus(window, cx) {
             self.panel.return_focus = window.focused(cx);
         }
         self.set_panel_tab(tab, cx);
@@ -602,7 +625,11 @@ impl MainView {
 
     pub(super) fn right_panel(&self, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
         let inline = inline(window);
-        let dock_width = self.docked_panel_width(window);
+        let dock = self.docked_panel_surface(window);
+        let dock_width = dock.width;
+        if !inline {
+            self.reset_unavailable_panel_resize(window, cx);
+        }
         let dock_wrapper = || {
             div()
                 .relative()
@@ -617,19 +644,17 @@ impl MainView {
         let page_panel = self.panel_replaces_page(window);
         let on_playlist = self.music_page() == Page::Playlist;
         let animate = !self.reduced_motion && !cx.reduce_motion() && !self.fluid_high_contrast(cx);
-        if !inline {
-            self.reset_unavailable_panel_resize(window, cx);
-        }
         let body = match self.panel.tab {
             PanelTab::Queue => self.queue_section(window, cx),
             PanelTab::Track => self.track_section(window, cx),
             PanelTab::Lyrics => self.lyrics.clone().into_any_element(),
         };
-        let (body_id, body_label) = match self.panel.tab {
-            PanelTab::Queue => ("right-panel-queue", crate::tr!("panel.queue")),
-            PanelTab::Track => ("right-panel-track", crate::tr!("panel.track")),
-            PanelTab::Lyrics => ("right-panel-lyrics", crate::tr!("panel.lyrics")),
+        let body_id = match self.panel.tab {
+            PanelTab::Queue => "right-panel-queue",
+            PanelTab::Track => "right-panel-track",
+            PanelTab::Lyrics => "right-panel-lyrics",
         };
+        let body_label = tab_label(self.panel.tab);
         let body = div()
             .id(body_id)
             .accessibility_id(body_id)
@@ -637,6 +662,8 @@ impl MainView {
             .aria_label(body_label)
             .flex_1()
             .min_h_0()
+            .min_w_0()
+            .overflow_hidden()
             .flex()
             .flex_col()
             .child(body);
@@ -669,24 +696,21 @@ impl MainView {
                     .occlude()
                     .shadow_lg()
             })
-            .child(self.panel_header(page_panel.then_some(body_label), cx))
+            .child(self.panel_header(
+                page_panel.then_some(body_label),
+                window.viewport_size().height < px(440.),
+                cx,
+            ))
             .child(body)
-            .when(inline, |panel| {
+            .when(inline && dock.strength >= 1., |panel| {
                 panel.relative().child(self.resize_handle(window, cx))
             });
         if inline {
             let content_alpha =
-                out_quad((dock_width - DOCK_MIN_CONTENT_WIDTH) / DOCK_CONTENT_REVEAL_WIDTH);
+                out_quad((dock.strength - DOCK_CONTENT_REVEAL_START) / DOCK_CONTENT_REVEAL_RANGE);
             return Some(
                 dock_wrapper()
-                    .child(
-                        panel
-                            .absolute()
-                            .top_0()
-                            .right_0()
-                            .w(px(dock_width.max(DOCK_MIN_CONTENT_WIDTH)))
-                            .opacity(content_alpha),
-                    )
+                    .child(panel.absolute().top_0().right_0().opacity(content_alpha))
                     .into_any_element(),
             );
         }
@@ -704,36 +728,101 @@ impl MainView {
         Some(panel)
     }
 
-    fn panel_header(&self, title: Option<&'static str>, cx: &Context<Self>) -> Div {
+    fn panel_header(&self, title: Option<&'static str>, compact: bool, cx: &Context<Self>) -> Div {
         let divider = if self.fluid_high_contrast(cx) {
             gpui::Hsla::from(rgb(tokens::contrast::RULE))
         } else {
             gpui::Hsla::from(rgb(tokens::RULE)).alpha(0.55)
         };
+        let glass = self.glass_controls(cx);
+        let tabs = div()
+            .id("right-panel-tabs")
+            .accessibility_id("right-panel-tabs")
+            .role(Role::TabList)
+            .aria_label(crate::tr!("panel.modes"))
+            .min_w_0()
+            .flex()
+            .flex_1()
+            .gap(px(space::XS))
+            .children(TABS.into_iter().enumerate().map(|(index, tab)| {
+                let id = match tab {
+                    PanelTab::Queue => "right-panel-tab-queue",
+                    PanelTab::Track => "right-panel-tab-track",
+                    PanelTab::Lyrics => "right-panel-tab-lyrics",
+                };
+                let selected = self.panel.tab == tab;
+                let label = tab_label(tab);
+                let focus = self.panel.tab_focus[index].clone();
+                let control = button(id, label, TAB_GROUP + 1 + index as isize)
+                    .role(Role::Tab)
+                    .aria_selected(selected)
+                    .aria_keyshortcuts("ArrowLeft ArrowRight Home End")
+                    .track_focus(&focus)
+                    .tab_stop(selected)
+                    .min_w_0()
+                    .flex_1()
+                    .justify_center()
+                    .relative();
+                let control = ControlVariant::Tab.with_density(control, ControlDensity::Compact);
+                paint_section_tab(control, glass, selected)
+                    .text_size(px(tokens::text::CAPTION))
+                    .child(div().min_w_0().truncate().child(label))
+                    .on_activate(cx.listener(move |view, _, window, cx| {
+                        view.activate_panel_tab(index, window, cx);
+                    }))
+                    .on_key_down(cx.listener(move |view, event: &KeyDownEvent, window, cx| {
+                        if event.keystroke.modifiers.modified() {
+                            return;
+                        }
+                        let target = match event.keystroke.key.as_str() {
+                            "left" => (index + TABS.len() - 1) % TABS.len(),
+                            "right" => (index + 1) % TABS.len(),
+                            "home" => 0,
+                            "end" => TABS.len() - 1,
+                            _ => return,
+                        };
+                        window.prevent_default();
+                        cx.stop_propagation();
+                        view.activate_panel_tab(target, window, cx);
+                    }))
+            }));
         div()
             .flex_none()
             .flex()
             .items_center()
-            .h(px(size::LG + space::XS))
-            .px(px(space::MD))
-            .justify_end()
+            .h(px(if compact {
+                size::SM + space::XS
+            } else {
+                size::LG + space::XS
+            }))
+            .px(px(space::SM))
+            .gap(px(space::XS))
             .border_b_1()
             .border_color(divider)
             .when_some(title, |header, title| {
-                header.justify_between().gap(px(space::SM)).child(
+                header.child(
                     div()
                         .id("right-panel-title")
                         .accessibility_id("right-panel-title")
                         .role(Role::Heading)
                         .aria_label(title)
                         .min_w_0()
+                        .max_w(px(112.))
                         .truncate()
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_size(px(tokens::text::CARD_TITLE))
                         .child(title),
                 )
             })
+            .child(tabs)
             .child(self.panel_close(cx))
+    }
+
+    fn activate_panel_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_panel_tab(TABS[index], cx);
+        window.focus(&self.panel.tab_focus[index], cx);
+        self.sync_panel_buttons(cx);
+        cx.notify();
     }
 
     fn panel_close(&self, cx: &Context<Self>) -> AnyElement {

@@ -88,6 +88,11 @@ pub(in crate::state) async fn restore_connection_with_receipt(
         let verify_cancelled = Arc::clone(&cancelled);
         let (prepared, verified) = runtime::network()
             .spawn(move || {
+                let _cause = crate::telemetry::diagnostics::reason(if proactive {
+                    "automatic_sync"
+                } else {
+                    "account_restore"
+                });
                 let verified = if waiter.is_closed() {
                     failed_verification(verification_cancelled(), None)
                 } else {
@@ -287,7 +292,9 @@ fn finish_connection(
         VerifiedConnection::Confirmed(session) => {
             save_connection(store, account, credentials, session)?;
             check_restore_cancelled(cancelled)?;
-            Ok((session.clone(), account.clone()))
+            let mut session = session.clone();
+            store.bind_spotify_credentials(account, &mut session.credentials);
+            Ok((session, account.clone()))
         }
         VerifiedConnection::Failed { error, changed } => {
             if let Some(session) = changed {

@@ -5,7 +5,7 @@ use crate::{
     ui::fluid_glass::{artist_portrait::ArtistPortrait, artwork::Seed, tokens},
 };
 
-use super::super::detail_style::{self, HeroSize, ReleasePresentation};
+use super::super::detail_style::{self, HeroSize};
 use super::hero_motion::{HERO_ARTWORK_SPAN, HeroMotion, shared_artwork};
 
 fn reveal(body: Div, motion: Option<HeroMotion>) -> Div {
@@ -15,10 +15,8 @@ fn reveal(body: Div, motion: Option<HeroMotion>) -> Div {
 pub(super) struct Hero {
     compact: bool,
     artist: bool,
-    content_width: f32,
     size: HeroSize,
     stage: bool,
-    short_release: bool,
 }
 
 pub(super) struct HeroArtwork<'a> {
@@ -29,41 +27,23 @@ pub(super) struct HeroArtwork<'a> {
 }
 
 impl Hero {
-    pub(super) fn portrait_height(size: HeroSize, compact: bool) -> f32 {
-        if compact {
-            (size.cover + 36.).max(122.)
-        } else {
-            (size.cover + 32.).clamp(256., 368.)
-        }
-    }
-
-    pub(super) fn new(
-        kind: ObjectKind,
-        content_width: f32,
-        compact: bool,
-        short: bool,
-        release: ReleasePresentation,
-    ) -> Self {
-        let compact = compact || short;
+    pub(super) fn new(kind: ObjectKind, content_width: f32, compact: bool) -> Self {
+        let stage = matches!(
+            kind,
+            ObjectKind::Album | ObjectKind::Artist | ObjectKind::Playlist | ObjectKind::Collection
+        );
         let size = match kind {
-            ObjectKind::Album => HeroSize::release(content_width, compact, release),
-            ObjectKind::Artist => HeroSize::fluid(content_width, compact, true),
+            ObjectKind::Album | ObjectKind::Artist | ObjectKind::Playlist => {
+                HeroSize::catalog(content_width, compact)
+            }
             ObjectKind::Track | ObjectKind::Station => HeroSize::detail(content_width, compact),
-            _ => HeroSize::fluid(content_width, compact, false),
+            ObjectKind::Collection => HeroSize::fluid(content_width, compact, false),
         };
         Self {
             compact,
             artist: kind == ObjectKind::Artist,
-            content_width,
             size,
-            stage: matches!(
-                kind,
-                ObjectKind::Album
-                    | ObjectKind::Artist
-                    | ObjectKind::Playlist
-                    | ObjectKind::Collection
-            ),
-            short_release: kind == ObjectKind::Album && release != ReleasePresentation::Album,
+            stage,
         }
     }
 
@@ -129,45 +109,50 @@ impl Hero {
             fallback,
             scale,
         } = art;
-        let width = self.content_width.max(0.);
         let body = reveal(body, motion);
+        let radius = (size.cover * 0.035).clamp(6., 12.);
         let row = div()
             .relative()
             .w_full()
-            .when(self.short_release, |row| row.max_w(px(1080.)))
             .flex()
             .items_center()
             .gap(px(size.gap))
             .py(px(size.vertical_inset));
         if self.artist {
-            let body = body.max_w(px(760.));
-            if image.is_none() && banner.is_none() {
-                // The page atmosphere remains when no portrait is available.
-                return row
-                    .min_h(px(if self.compact { 110. } else { 200. }))
-                    .child(body);
-            }
-            let portrait_width = if self.compact {
-                (width * 0.40).min(286.)
-            } else {
-                (width * 0.55).min(760.)
-            };
-            let portrait_height = Self::portrait_height(size, self.compact);
+            let edge = size.cover;
             let portrait = ArtistPortrait {
                 portrait: image.map(gpui::SharedString::from),
                 panorama: banner.map(gpui::SharedString::from),
                 fallback,
-                width: portrait_width,
-                height: portrait_height,
+                width: edge,
+                height: edge,
                 compact: self.compact,
                 high_contrast,
                 decorative: false,
                 decode_edge: None,
             };
             let portrait = shared_artwork(
-                div().flex_none().layer_scale(scale).child(portrait),
+                div()
+                    .size(px(edge))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .layer_scale(scale)
+                    .child(detail_style::catalog_artwork_frame(
+                        div()
+                            .size_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(portrait),
+                        edge,
+                        radius,
+                        0.72,
+                        high_contrast,
+                    )),
                 HERO_ARTWORK_SPAN,
-                motion,
+                motion.filter(|_| image.is_some() || banner.is_some()),
             );
             return row.child(
                 div()
@@ -176,8 +161,8 @@ impl Hero {
                     .flex()
                     .items_center()
                     .gap(px(size.gap))
-                    .child(body)
-                    .when(portrait_width > 0., |row| row.child(portrait)),
+                    .when(edge > 0., |row| row.child(portrait))
+                    .child(body.max_w(px(760.))),
             );
         }
         let artwork = detail_style::cover(image, Some(fallback), size)
@@ -187,7 +172,13 @@ impl Hero {
             .aria_label(crate::tr!("catalog.cover-art"))
             .layer_scale(scale);
         let artwork = shared_artwork(
-            artwork,
+            detail_style::catalog_artwork_frame(
+                div().size_full().child(artwork),
+                size.cover,
+                radius,
+                0.72,
+                high_contrast,
+            ),
             HERO_ARTWORK_SPAN,
             motion.filter(|_| image.is_some()),
         );

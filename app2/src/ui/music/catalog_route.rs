@@ -126,7 +126,7 @@ impl MainView {
                     if let Some(route) = route {
                         view.navigate(route, window, cx);
                     } else {
-                        view.show_catalog_query(kind, query, window, cx);
+                        view.show_submitted_catalog_query(kind, query, window, cx);
                     }
                 }
             });

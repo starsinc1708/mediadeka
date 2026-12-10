@@ -34,18 +34,27 @@ use crate::{
 
 use super::list::{BUTTON_BORDER, COLUMN_HEADER_HEIGHT, ROW_INSET, Table};
 
-pub(super) const TRACK_ACTION_WIDTH: f32 = 105.;
+const WIDE_ACTION_WIDTH: f32 = 105.;
+const COMPACT_ACTION_WIDTH: f32 = 72.;
+
+pub(super) fn track_action_width(width: f32) -> f32 {
+    if width < 620. {
+        COMPACT_ACTION_WIDTH
+    } else {
+        WIDE_ACTION_WIDTH
+    }
+}
 
 const SORTS: [(LibrarySort, &str, &str); 4] = [
-    (
-        LibrarySort::Title,
-        "track-sort-title",
-        "library.title-column",
-    ),
     (
         LibrarySort::Recent,
         "track-sort-recent",
         "library.sort-date",
+    ),
+    (
+        LibrarySort::Title,
+        "track-sort-title",
+        "library.sort-alphabetical",
     ),
     (
         LibrarySort::Artist,
@@ -129,14 +138,23 @@ impl MainView {
 
     pub(super) fn tracks_table_geometry(&self, width: f32) -> Table {
         let [album, artist, source, duration] = self.music.track_table.widths;
-        let cover = if self.tracks_compact() { 26. } else { 42. };
-        let available = (width - cover - TRACK_ACTION_WIDTH - 36.).max(0.);
-        let duration = duration.min((available * 0.18).max(40.));
-        let source = source.min((available * 0.22).max(32.));
+        let narrow = width < 620.;
+        let cover = if self.tracks_compact() || narrow {
+            26.
+        } else {
+            42.
+        };
+        let available = (width - cover - track_action_width(width) - 48.).max(0.);
+        let duration = if narrow { 42. } else { duration.min(68.) };
+        let source = if narrow {
+            34.
+        } else {
+            source.min(available * 0.18).max(36.)
+        };
         let text_room = available - source - duration;
-        let artist = (text_room >= 230.).then_some(artist.min(text_room - 140.));
-        let album = (width >= 790. && text_room - artist.unwrap_or_default() - album >= 140.)
-            .then_some(album);
+        let artist = (text_room >= 236. && width >= 620.).then_some(artist.min(text_room - 144.));
+        let album = (width >= 790. && text_room - artist.unwrap_or_default() >= 264.)
+            .then_some(album.min(text_room - artist.unwrap_or_default() - 144.));
         Table {
             width,
             cover,
@@ -151,12 +169,11 @@ impl MainView {
     }
 
     pub(super) fn tracks_table_height(&self, width: f32) -> u16 {
-        let columns = self.tracks_table_geometry(width).columns;
-        if !self.tracks_compact() {
+        if width < 620. {
+            42
+        } else if !self.tracks_compact() {
             54
-        } else if columns.artist.is_none() && columns.album.is_none() {
-            52
-        } else if columns.album.is_none() {
+        } else if self.tracks_table_geometry(width).columns.album.is_none() {
             43
         } else {
             36
@@ -177,7 +194,7 @@ impl MainView {
             .items_center()
             .gap(px(8.))
             .pl(px(ROW_INSET + BUTTON_BORDER))
-            .pr(px(ROW_INSET + TRACK_ACTION_WIDTH))
+            .pr(px(ROW_INSET + track_action_width(width)))
             .border_b_1()
             .border_color(surface_border())
             .text_size(px(tokens::text::CAPTION))
@@ -271,7 +288,7 @@ impl MainView {
         let material = self.glass_controls(cx);
         let query_active = !self.music.filter.read(cx).is_empty();
         let track_search = if self.music.collections.filters_open {
-            let width = (width * 0.22).clamp(125., 240.);
+            let width = (width * 0.30).clamp(102., 240.);
             let field = div()
                 .id("tracks-local-search")
                 .w(px(width))
@@ -344,12 +361,19 @@ impl MainView {
             .role(Role::Toolbar)
             .aria_label(crate::tr!("library.track-search-and-filters"))
             .flex()
+            .w_full()
+            .min_w_0()
             .items_center()
-            .gap(px(6.))
-            .child(track_search)
+            .gap(px(tokens::space::SM))
             .children(self.library_jump_control(29, cx))
+            .child(track_search)
             .child(self.track_source_filters(cx))
-            .child(self.track_sort_menu(width, window, cx))
+            .child(self.library_download_filter(true, 40, cx))
+            .child(
+                div()
+                    .flex_none()
+                    .child(self.track_sort_menu(width, window, cx)),
+            )
     }
 
     pub(super) fn move_track_column(
@@ -387,7 +411,9 @@ impl MainView {
             .role(Role::Group)
             .aria_label(crate::tr!("library.track-source-and-downloads"))
             .flex()
-            .flex_none()
+            .flex_1()
+            .min_w_0()
+            .overflow_x_scroll()
             .items_center()
             .gap(px(5.))
             .children(
@@ -405,7 +431,8 @@ impl MainView {
                         ControlVariant::GhostIcon
                             .paint(
                                 button(format!("liked-source-{key}"), label, 32 + index as isize)
-                                    .size(px(26.))
+                                    .size(px(tokens::size::XS))
+                                    .flex_none()
                                     .justify_center()
                                     .rounded(px(5.))
                                     .role(Role::CheckBox)
@@ -438,33 +465,6 @@ impl MainView {
                             }))
                     }),
             )
-            .child(self.track_download_filter(cx))
-    }
-
-    fn track_download_filter(&self, cx: &Context<Self>) -> gpui::Stateful<Div> {
-        let active = self.music.collections.location.downloaded;
-        let label = crate::tr!("library.downloads-only");
-        ControlVariant::GhostIcon
-            .paint(
-                button("library-downloaded", label, 40)
-                    .size(px(26.))
-                    .justify_center()
-                    .role(Role::CheckBox)
-                    .aria_toggled(gpui::Toggled::from(active))
-                    .tooltip(guise::tooltip(label))
-                    .child(Icon::new(IconName::Download).pixel_size(px(15.))),
-                self.glass_controls(cx),
-                ControlState {
-                    active,
-                    ..ControlState::default()
-                },
-            )
-            .on_activate(cx.listener(|view, _, _, cx| {
-                view.change_library_filters(
-                    |location| location.downloaded = !location.downloaded,
-                    cx,
-                );
-            }))
     }
 
     #[cfg(feature = "capture")]
@@ -473,13 +473,11 @@ impl MainView {
         window: &Window,
     ) -> Option<(gpui::Point<gpui::Pixels>, f32)> {
         let (row, _) = self.library_track_geometry_for_capture(0, window)?;
-        let duration = self
-            .tracks_table_geometry(self.adaptive_content(window).width)
-            .columns
-            .duration;
+        let width = self.adaptive_content(window).width;
+        let duration = self.tracks_table_geometry(width).columns.duration;
         Some((
             gpui::point(
-                row.right() - px(ROW_INSET + TRACK_ACTION_WIDTH + duration + 3.),
+                row.right() - px(ROW_INSET + track_action_width(width) + duration + 3.),
                 row.top() - px(COLUMN_HEADER_HEIGHT / 2.),
             ),
             duration,
@@ -637,31 +635,20 @@ impl MainView {
         let compact = self.tracks_compact();
         let opened = menu.cursor.is_some();
         let material = self.glass_controls(cx);
-        let full = width >= 850.;
-        let label = crate::trf!("library.sort-and-format-current", label = current.label());
-        let trigger = overlay::dropdown_trigger(
-            button("tracks-sort-trigger", label.clone(), 41)
-                .track_focus(&self.music.library_filters_focus.clone().tab_index(41))
-                .when(!opened, |button| button.tooltip(guise::tooltip(label)))
-                .child(Icon::new(IconName::ListFilter).pixel_size(px(15.)))
-                .when(full, |button| button.child(current.label())),
-            "tracks-sort-trigger",
-            opened,
-            material,
-            cx,
-        )
-        .on_toggle(
-            opened,
-            cx.listener(|view, _, window, cx| {
-                if !view.dismiss_collection_menu(window, cx) {
-                    let current = view.music.collections.location.sort;
-                    let menu = &mut view.music.collection_menu;
-                    menu.cursor = SORTS.iter().position(|&(sort, _, _)| sort == current);
-                    window.focus(&menu.focus, cx);
-                    cx.notify();
-                }
-            }),
-        );
+        let trigger = self
+            .library_track_order_trigger(width < 850., opened, cx)
+            .on_toggle(
+                opened,
+                cx.listener(|view, _, window, cx| {
+                    if !view.dismiss_collection_menu(window, cx) {
+                        let current = view.music.collections.location.sort;
+                        let menu = &mut view.music.collection_menu;
+                        menu.cursor = SORTS.iter().position(|&(sort, _, _)| sort == current);
+                        window.focus(&menu.focus, cx);
+                        cx.notify();
+                    }
+                }),
+            );
         menu.bounds
             .capture(trigger)
             .when_some(menu.cursor, |trigger, cursor| {

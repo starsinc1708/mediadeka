@@ -7,6 +7,11 @@ use url::Url;
 pub(crate) enum VideoSource {
     File(PathBuf),
     TorrServer(TorrServerStream),
+    Jellyfin {
+        account: crate::storage::Account,
+        item: String,
+        resume_ms: u64,
+    },
 }
 
 #[derive(Clone, Debug)]

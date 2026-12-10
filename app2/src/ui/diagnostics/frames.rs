@@ -22,6 +22,8 @@ pub(super) struct FrameHistory {
     started_at: Instant,
     collector: FrameTimingCollector,
     frames: VecDeque<FrameTiming>,
+    draw_times: Vec<Duration>,
+    intervals: Vec<Duration>,
     trace_enabled_here: bool,
 }
 
@@ -32,6 +34,8 @@ impl FrameHistory {
             started_at: Instant::now(),
             collector: FrameTimingCollector::new(),
             frames: VecDeque::new(),
+            draw_times: Vec::new(),
+            intervals: Vec::new(),
             trace_enabled_here: gpui::set_trace_enabled(true),
         }
     }
@@ -63,36 +67,40 @@ impl FrameHistory {
         if self.frames.is_empty() || elapsed.is_zero() {
             return FrameSample::default();
         }
-        let mut draw_times: Vec<_> = self.frames.iter().map(FrameTiming::draw_duration).collect();
+        self.draw_times.clear();
+        self.draw_times
+            .extend(self.frames.iter().map(FrameTiming::draw_duration));
         let over_budget_percent =
             refresh_interval
                 .filter(|interval| !interval.is_zero())
                 .map(|budget| {
-                    let over_budget = draw_times
+                    let over_budget = self
+                        .draw_times
                         .iter()
                         .filter(|&&duration| duration > budget)
                         .count();
-                    100. * over_budget as f64 / draw_times.len() as f64
+                    100. * over_budget as f64 / self.draw_times.len() as f64
                 });
-        let mut intervals: Vec<_> = self
-            .frames
-            .iter()
-            .zip(self.frames.iter().skip(1))
-            .filter_map(|(previous, current)| {
-                let became_dirty = current.dirty_at.unwrap_or(current.draw_start);
-                if became_dirty.saturating_duration_since(previous.draw_end) > IDLE_GAP {
-                    return None;
-                }
-                let interval = current
-                    .draw_end
-                    .saturating_duration_since(previous.draw_end);
-                (!interval.is_zero()).then_some(interval)
-            })
-            .collect();
+        self.intervals.clear();
+        self.intervals.extend(
+            self.frames
+                .iter()
+                .zip(self.frames.iter().skip(1))
+                .filter_map(|(previous, current)| {
+                    let became_dirty = current.dirty_at.unwrap_or(current.draw_start);
+                    if became_dirty.saturating_duration_since(previous.draw_end) > IDLE_GAP {
+                        return None;
+                    }
+                    let interval = current
+                        .draw_end
+                        .saturating_duration_since(previous.draw_end);
+                    (!interval.is_zero()).then_some(interval)
+                }),
+        );
         FrameSample {
             fps: Some(self.frames.len() as f64 / elapsed.as_secs_f64()),
-            cpu_p95_ms: p95_milliseconds(&mut draw_times),
-            interval_p95_ms: p95_milliseconds(&mut intervals),
+            cpu_p95_ms: p95_milliseconds(&mut self.draw_times),
+            interval_p95_ms: p95_milliseconds(&mut self.intervals),
             over_budget_percent,
         }
     }

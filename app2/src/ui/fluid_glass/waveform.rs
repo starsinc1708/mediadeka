@@ -3,11 +3,13 @@
 use std::sync::LazyLock;
 
 use gpui::{
-    Bounds, Corners, Hsla, Pixels, Shader, ShaderError, ShaderInstance, ShaderSource, Window,
+    Bounds, Corners, Hsla, Pixels, Shader, ShaderError, ShaderInstance, ShaderSource, Window, fill,
     point, px, size,
 };
 
-use super::{Geometry, audio::ENVELOPE_POINTS, palette::Palette, reactivity::Waveform, tokens};
+use super::{
+    Geometry, TraceMode, audio::ENVELOPE_POINTS, palette::Palette, reactivity::Waveform, tokens,
+};
 
 const POINTS_PER_SIDE: usize = ENVELOPE_POINTS / 2;
 const _: () = assert!(POINTS_PER_SIDE == gpui::SHADER_PARAM_COUNT);
@@ -23,6 +25,11 @@ static SHADER: LazyLock<Result<Shader, ShaderError>> = LazyLock::new(|| {
     shader
 });
 
+pub(super) fn fits(viewport: gpui::Size<Pixels>) -> bool {
+    viewport.width >= px(tokens::WAVEFORM_MIN_WIDTH)
+        && viewport.height >= px(tokens::WAVEFORM_MIN_HEIGHT)
+}
+
 pub(super) fn paint(
     bounds: Bounds<Pixels>,
     geometry: Geometry,
@@ -30,12 +37,9 @@ pub(super) fn paint(
     trace: Waveform,
     window: &mut Window,
 ) {
-    if bounds.size.width < px(tokens::WAVEFORM_MIN_WIDTH)
-        || bounds.size.height < px(tokens::WAVEFORM_MIN_HEIGHT)
-    {
+    if !fits(bounds.size) {
         return;
     }
-    let Ok(shader) = SHADER.as_ref() else { return };
     let width = (bounds.size.width * 0.105).min(px(tokens::WAVEFORM_MAX_WIDTH));
     let height = px(tokens::WAVEFORM_HEIGHT);
     let center = bounds.center().x;
@@ -54,6 +58,23 @@ pub(super) fn paint(
             [palette.colors[1], palette.colors[2]],
         ])
     {
+        if trace.mode == TraceMode::Spectrum {
+            let step = width / POINTS_PER_SIDE as f32;
+            let ink = Hsla::from(first).alpha(trace.opacity * 0.62);
+            for (index, level) in samples.iter().copied().enumerate() {
+                if level <= 0.001 {
+                    continue;
+                }
+                let bar_height = height * level;
+                let bar = Bounds {
+                    origin: point(x + step * (index as f32 + 0.18), top + height - bar_height),
+                    size: size(step * 0.64, bar_height),
+                };
+                window.paint_quad(fill(bar, ink).corner_radii(px(1.)));
+            }
+            continue;
+        }
+        let Ok(shader) = SHADER.as_ref() else { return };
         let instance = ShaderInstance::default()
             .params(0, samples)
             .color(0, Hsla::from(first).alpha(trace.opacity))

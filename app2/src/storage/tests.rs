@@ -511,6 +511,7 @@ fn settings_connections_preserve_the_collection_and_disconnect_atomically() {
             librespot: Some(SpotifySessionCredentials {
                 username: "primary".into(),
                 auth_data: vec![1],
+                binding: None,
             }),
         },
         capabilities,
@@ -874,6 +875,7 @@ fn selects_each_saved_source_and_previews_a_recent_spotify_feed() {
             librespot: Some(SpotifySessionCredentials {
                 username: profile_id.into(),
                 auth_data: vec![1],
+                binding: None,
             }),
         },
         capabilities,

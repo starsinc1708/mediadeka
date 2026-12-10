@@ -64,6 +64,7 @@ fn line(line: FileLine) -> Option<Line> {
         time_ms: Some(line.start_ms),
         text: line.text,
         romanization: None,
+        translations: Vec::new(),
         words,
     })
 }

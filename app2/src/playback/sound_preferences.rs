@@ -21,6 +21,8 @@ pub(crate) struct SoundPreferences {
     pub normalization: Normalization,
     #[serde(alias = "prefer_internal_audio", deserialize_with = "source_priority")]
     pub source_priority: SourcePriority,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_profile: Option<String>,
 }
 
 fn source_priority<'de, D: Deserializer<'de>>(deserializer: D) -> Result<SourcePriority, D::Error> {
@@ -39,9 +41,26 @@ fn source_priority<'de, D: Deserializer<'de>>(deserializer: D) -> Result<SourceP
 }
 
 impl SoundPreferences {
+    pub(crate) fn set_source_priority(
+        &mut self,
+        priority: SourcePriority,
+        profile: Option<String>,
+    ) {
+        self.source_priority = priority;
+        self.source_profile = profile;
+    }
+
     pub(crate) fn validate(&self) -> Result<(), &'static str> {
         if self.transitions.crossfade_secs > TransitionPreferences::MAX_CROSSFADE {
             return Err(crate::tr!("settings.crossfade-range"));
+        }
+        if self.source_profile.as_ref().is_some_and(|profile| {
+            self.source_priority.provider().is_none()
+                || profile.trim().is_empty()
+                || profile.len() > 4096
+                || profile.chars().any(char::is_control)
+        }) {
+            return Err(crate::tr!("settings.audio-source-profile-unavailable"));
         }
         self.equalizer.validate()
     }

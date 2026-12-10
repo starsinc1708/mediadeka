@@ -51,7 +51,10 @@ impl MainView {
             && !fallback.is_empty();
         let controls = self.glass_controls(cx);
         let ink = Ink::new(true, self.fluid_high_contrast(cx));
-        let needs_sign_in = detail.error.as_ref().filter(|error| error.needs_sign_in);
+        let needs_sign_in = detail
+            .error
+            .as_ref()
+            .filter(|error| error.needs_sign_in && detail.target.object.kind != ObjectKind::Album);
         if detail.links.is_empty() && !can_search && needs_sign_in.is_none() {
             return None;
         }
@@ -288,6 +291,9 @@ impl MainView {
     pub(in crate::ui) fn toggle_music_platform_search(&mut self, cx: &mut Context<Self>) {
         if let Some(detail) = self.music.object.as_mut() {
             detail.search_open = !detail.search_open;
+            if detail.search_open {
+                self.request_music_sources(cx);
+            }
             cx.notify();
         }
     }
@@ -316,7 +322,7 @@ impl MainView {
     }
 }
 
-fn platform_name(platform: &str) -> &str {
+pub(super) fn platform_name(platform: &str) -> &str {
     if platform == "mediadeka" {
         return "Mediadeka";
     }

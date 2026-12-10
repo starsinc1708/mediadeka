@@ -8,15 +8,24 @@ use std::{
 };
 
 use crate::{
-    music::station::recommendations::{
-        self as stations, StationCandidates, StationSessions, StationSource,
+    music::{
+        library::Scope,
+        station::recommendations::{
+            self as stations, StationCandidates, StationSessions, StationSource,
+        },
     },
     playback::QueueEntry,
     providers::ProviderId,
     storage::{Store, StoreError},
 };
 
-use super::{Mix, Mode, Ranking, Selection, antislop, assemble_candidates};
+use super::{
+    Mix, Mode, Ranking, Selection, antislop, assemble_candidates, hybrid::Pick, local_candidates,
+    ranking::RankPolicy,
+};
+
+pub(crate) mod balance;
+pub(crate) use super::ranking::DiscoveryBalance;
 
 const REFILL_REMAINING: usize = 4;
 
@@ -32,7 +41,7 @@ pub(crate) struct Feed {
     personal: Arc<Mix>,
     stations: Arc<[StationSource]>,
     sessions: StationSessions,
-    mode: Mode,
+    policy: RankPolicy,
     access: Access,
 }
 
@@ -41,6 +50,7 @@ pub(crate) struct Batch {
     pub unavailable: Vec<ProviderId>,
     ranking: Ranking,
     candidates: Vec<QueueEntry>,
+    initial: Vec<Pick>,
 }
 
 pub(crate) fn should_refill(position: Option<usize>, queue_len: usize) -> bool {
@@ -88,19 +98,67 @@ pub(crate) fn start(
         personal: Arc::new(personal?),
         stations: sources.into(),
         sessions: StationSessions::default(),
-        mode,
+        policy: RankPolicy::Mode(mode),
         access,
     }
     .finish_batch(store, station_batch, queued, cancelled)
 }
 
+pub(crate) fn start_local(
+    store: &Store,
+    balance: DiscoveryBalance,
+    access: Access,
+    cancelled: &AtomicBool,
+) -> Result<Batch, StoreError> {
+    Feed {
+        personal: Arc::new(Mix::default()),
+        stations: Vec::new().into(),
+        sessions: StationSessions::default(),
+        policy: RankPolicy::LocalWave(balance),
+        access,
+    }
+    .refill(store, &[], cancelled)
+}
+
 impl Feed {
+    pub(crate) fn is_local(&self) -> bool {
+        matches!(self.policy, RankPolicy::LocalWave(_))
+    }
+
+    pub(crate) fn update_preferences(&mut self, mode: Mode, balance: DiscoveryBalance) -> bool {
+        let next = if self.is_local() {
+            RankPolicy::LocalWave(balance)
+        } else {
+            RankPolicy::Mode(mode)
+        };
+        let changed = self.policy != next;
+        self.policy = next;
+        changed
+    }
+
     pub(crate) fn refill(
         mut self,
         store: &Store,
         queued: &[QueueEntry],
         cancelled: &AtomicBool,
     ) -> Result<Batch, StoreError> {
+        if self.is_local() {
+            let now = chrono::Utc::now().timestamp();
+            let candidates = if cancelled.load(Ordering::Acquire) {
+                Vec::new()
+            } else {
+                local_candidates(store, now, cancelled)?
+            };
+            let ranking = Ranking::load_with_policy(store, self.policy, Some(Scope::Local), now)?;
+            let initial = ranking.picks_for_day(&candidates, queued, super::ranking::MIX_LENGTH);
+            return Ok(Batch {
+                feed: self,
+                unavailable: Vec::new(),
+                ranking,
+                candidates,
+                initial,
+            });
+        }
         let stations = read_stations(
             store,
             &self.stations,
@@ -120,9 +178,19 @@ impl Feed {
     ) -> Result<Batch, StoreError> {
         let mut batch = self.merge(store, stations)?;
         let mut filter = antislop::Filter::new(store, batch.feed.access, cancelled);
-        let excluded = filter.entries(&mut batch.candidates, &batch.ranking, queued);
-        if excluded
-            && batch.entries(queued).is_empty()
+        let had_candidates = !batch.candidates.is_empty();
+        let prepared = filter.entries(&mut batch.candidates, &batch.ranking, queued);
+        batch.initial = match prepared {
+            Some(mut picks) => {
+                picks.truncate(super::ranking::MIX_LENGTH);
+                picks
+            }
+            None => batch.picks(queued),
+        };
+        if matches!(batch.feed.access, Access::Live)
+            && had_candidates
+            && !cancelled.load(Ordering::Relaxed)
+            && batch.initial.is_empty()
             && let Some(mut entries) = stations::retry_rotor(
                 store,
                 &batch.feed.stations,
@@ -130,8 +198,11 @@ impl Feed {
                 cancelled,
             )
         {
-            filter.entries(&mut entries, &batch.ranking, queued);
-            batch.candidates.splice(..0, entries);
+            let _ = filter.entries(&mut entries, &batch.ranking, queued);
+            if !entries.is_empty() {
+                batch.candidates.splice(..0, entries);
+                batch.initial = batch.picks(queued);
+            }
         }
         Ok(batch)
     }
@@ -190,22 +261,54 @@ impl Feed {
         unavailable.extend(lost);
         unavailable.sort_unstable();
         unavailable.dedup();
+        let RankPolicy::Mode(mode) = self.policy else {
+            return Err(StoreError::InvalidData);
+        };
         Ok(Batch {
-            ranking: Ranking::load(store, self.mode)?,
+            ranking: Ranking::load(store, mode)?,
             feed: self,
             unavailable,
             candidates,
+            initial: Vec::new(),
         })
     }
 }
 
 impl Batch {
+    pub(crate) fn take_initial_entries(&mut self) -> Vec<QueueEntry> {
+        self.take_initial_picks()
+            .into_iter()
+            .map(|pick| pick.entry)
+            .collect()
+    }
+
+    pub(crate) fn take_initial_picks(&mut self) -> Vec<Pick> {
+        std::mem::take(&mut self.initial)
+    }
+
+    pub(crate) fn update_preferences(&mut self, mode: Mode, balance: DiscoveryBalance) -> bool {
+        let changed = self.feed.update_preferences(mode, balance);
+        if changed {
+            self.ranking.set_policy(self.feed.policy);
+        }
+        changed
+    }
+
+    pub(crate) fn picks(&self, queued: &[QueueEntry]) -> Vec<Pick> {
+        self.ranking
+            .picks_for_day(&self.candidates, queued, super::ranking::MIX_LENGTH)
+    }
+
     pub(crate) fn entries(&self, queued: &[QueueEntry]) -> Vec<QueueEntry> {
         // The ordinary queue also contains already played entries until replaced,
         // so using it here excludes both upcoming and recent wave recordings.
-        self.ranking.entries(&self.candidates, queued)
+        self.picks(queued)
+            .into_iter()
+            .map(|pick| pick.entry)
+            .collect()
     }
 
+    #[cfg(all(test, windows))]
     pub(crate) fn continuation(
         &self,
         queue: u64,

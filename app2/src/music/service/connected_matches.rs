@@ -34,6 +34,7 @@ pub(super) fn find(
     known: &[ConfirmedLink],
     cancelled: &AtomicBool,
 ) -> Result<(Vec<(ObjectRef, ConfirmedLink)>, bool), StoreError> {
+    let _cause = crate::telemetry::diagnostics::reason("cross_service_match");
     if source.reference.provider == ProviderId::OpenSubsonic {
         return Ok((Vec::new(), false));
     }

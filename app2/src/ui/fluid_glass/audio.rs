@@ -10,6 +10,35 @@ mod spectrum;
 pub(super) use loopback::Monitor;
 
 pub(super) const ENVELOPE_POINTS: usize = 32;
+pub(super) const SPECTRUM_BANDS: usize = 32;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct AnalysisDemand {
+    pub(super) envelope: bool,
+    pub(super) features: bool,
+    pub(super) spectrum: bool,
+}
+
+#[cfg(windows)]
+impl AnalysisDemand {
+    pub(super) const INITIAL: Self = Self {
+        envelope: true,
+        features: true,
+        spectrum: false,
+    };
+
+    pub(super) const fn bits(self) -> u8 {
+        (self.envelope as u8) | ((self.features as u8) << 1) | ((self.spectrum as u8) << 2)
+    }
+
+    pub(super) const fn from_bits(bits: u8) -> Self {
+        Self {
+            envelope: bits & 1 != 0,
+            features: bits & 2 != 0,
+            spectrum: bits & 4 != 0,
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct AudioFeatures {
@@ -81,6 +110,7 @@ pub(super) struct Signal {
     pub(super) features: AudioFeatures,
     /// Normalized stereo RMS from the oldest window to the newest one.
     pub(super) envelope: [f32; ENVELOPE_POINTS],
+    pub(super) spectrum: [f32; SPECTRUM_BANDS],
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -91,6 +121,9 @@ pub(in crate::ui) enum Availability {
     Silent,
     Live,
     Unavailable,
+    RouteUnavailable,
+    ReducedMotion,
+    QualityLimited,
 }
 
 impl Availability {
@@ -101,6 +134,9 @@ impl Availability {
             Self::Silent => crate::tr!("visual.silent-audio"),
             Self::Live => crate::tr!("visual.receiving-audio"),
             Self::Unavailable => crate::tr!("visual.audio-unavailable"),
+            Self::RouteUnavailable => crate::tr!("visual.audio-route-unavailable"),
+            Self::ReducedMotion => crate::tr!("visual.audio-paused-reduced-motion"),
+            Self::QualityLimited => crate::tr!("visual.audio-paused-quality"),
         }
     }
 }
@@ -114,8 +150,10 @@ impl Monitor {
         Err(std::io::ErrorKind::Unsupported.into())
     }
 
-    pub(super) fn signal(&self) -> Option<Signal> {
-        Some(Signal::default())
+    pub(super) fn request_analysis(&self, _: AnalysisDemand) {}
+
+    pub(super) fn changed_signal(&self, _: &mut u64) -> Option<Signal> {
+        None
     }
 
     pub(super) fn availability(&self) -> Availability {

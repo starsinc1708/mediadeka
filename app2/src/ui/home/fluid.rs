@@ -10,9 +10,9 @@ use crate::ui::{
     fluid_glass::tokens::{self, space},
 };
 
-use super::{Activate, Layout, MainView, Page, button, listening::Tile};
+use super::{Activate, HomeMode, Layout, MainView, Page, button, listening::Tile};
 
-const SPOTLIGHT_WIDTH: f32 = 820.;
+const SPOTLIGHT_WIDTH: f32 = 880.;
 const SPOTLIGHT_ACTION_GROUP: &str = "home-spotlight-action";
 
 pub(super) fn heading(layout: Layout) -> Stateful<Div> {
@@ -57,13 +57,13 @@ pub(super) fn spotlight(
 ) -> Stateful<Div> {
     let (title_label, detail_label) = content.labels();
     let compact = layout.short || layout.content_width < 500.;
-    let edge = if compact { 88. } else { 176. };
+    let edge = if compact { 56. } else { 96. };
     let control = control
         .group(SPOTLIGHT_ACTION_GROUP)
         .w_full()
         .max_w(px(SPOTLIGHT_WIDTH))
         .rounded(px(8.))
-        .gap(px(if compact { space::LG } else { space::XL }))
+        .gap(px(if compact { space::MD } else { space::LG }))
         .p(px(if compact { space::XS } else { space::SM }));
     let control = layout.glass.paint(control, Tone::Quiet);
     control
@@ -74,7 +74,7 @@ pub(super) fn spotlight(
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .gap(px(if compact { 3. } else { 7. }))
+                .gap(px(if compact { 3. } else { 5. }))
                 .child(
                     div()
                         .text_size(px(tokens::text::CAPTION))
@@ -84,10 +84,10 @@ pub(super) fn spotlight(
                 .child(
                     div()
                         .text_color(rgb(tokens::PRIMARY))
-                        .text_size(px(if compact { 23. } else { 40. }))
-                        .line_height(px(if compact { 28. } else { 46. }))
+                        .text_size(px(if compact { 20. } else { 29. }))
+                        .line_height(px(if compact { 24. } else { 34. }))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .line_clamp(if compact { 1 } else { 2 })
+                        .line_clamp(1)
                         .text_ellipsis()
                         .child(title_label),
                 )
@@ -113,8 +113,17 @@ pub(super) fn spotlight(
                     )
                 })
                 .children(progress)
-                .child(spotlight_action(action, compact, loading, layout)),
+                .when(!compact, |details| {
+                    details.child(spotlight_action(action, false, loading, layout))
+                }),
         )
+        .when(compact, |control| {
+            control.child(
+                spotlight_action(action, true, loading, layout)
+                    .flex_none()
+                    .self_center(),
+            )
+        })
 }
 
 fn spotlight_action(
@@ -123,11 +132,12 @@ fn spotlight_action(
     loading: bool,
     layout: Layout,
 ) -> Stateful<Div> {
+    let icon_only = compact && layout.content_width < 360.;
     let label = div()
         .id("home-spotlight-cta-face")
         .self_start()
-        .h(px(if compact { 28. } else { 36. }))
-        .px(px(space::MD))
+        .h(px(if compact { 26. } else { 32. }))
+        .px(px(if icon_only { space::SM } else { space::MD }))
         .flex()
         .items_center()
         .gap(px(space::SM))
@@ -141,7 +151,8 @@ fn spotlight_action(
             })
             .pixel_size(px(16.)),
         )
-        .child(action);
+        .when(!icon_only, |face| face.child(action))
+        .tooltip(guise::tooltip(action));
     let material = layout.glass;
     let state = ControlState {
         loading,
@@ -171,6 +182,47 @@ fn spotlight_action(
 }
 
 impl MainView {
+    pub(super) fn home_discovery_entry(
+        &self,
+        layout: Layout,
+        cx: &Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        if !self.for_you_supported() {
+            return None;
+        }
+        let title = crate::tr!("home.for-you");
+        let control = button("home-open-for-you", title, 36)
+            .flex_none()
+            .h(px(tokens::size::SM))
+            .px(px(space::SM))
+            .gap(px(space::SM))
+            .tooltip(guise::tooltip(crate::tr!("home.discovery-short")))
+            .text_size(px(tokens::text::BODY))
+            .child(Icon::new(IconName::Sparkles).pixel_size(px(16.)))
+            .child(title)
+            .child(Icon::new(IconName::ChevronRight).pixel_size(px(14.)));
+        Some(
+            ControlVariant::TextAction
+                .paint(control, layout.glass, ControlState::default())
+                .on_activate(cx.listener(|view, _, window, cx| {
+                    view.select_home_mode_from_content(HomeMode::ForYou, window, cx);
+                })),
+        )
+    }
+
+    pub(super) fn home_overview_action(&self, layout: Layout, cx: &Context<Self>) -> Stateful<Div> {
+        let label = crate::tr!("home.discovery-overview");
+        let control = button("home-back-overview", label, 36)
+            .h(px(tokens::size::SM))
+            .px(px(space::SM))
+            .child(label);
+        ControlVariant::SecondaryButton
+            .paint(control, layout.glass, ControlState::default())
+            .on_activate(cx.listener(|view, _, window, cx| {
+                view.select_home_mode_from_content(HomeMode::Overview, window, cx);
+            }))
+    }
+
     pub(super) fn home_library_intro(&self, layout: Layout, cx: &Context<Self>) -> Div {
         let open = button("home-open-library", crate::tr!("home.open-library"), 37)
             .self_start()
@@ -183,15 +235,33 @@ impl MainView {
             .child(crate::tr!("home.open-library"));
         let open =
             ControlVariant::SecondaryButton.paint(open, layout.glass, ControlState::default());
-        div().flex().child(
-            open.flex_none()
-                .on_activate(cx.listener(|view, _, window, cx| {
-                    if view.home.space.is_local() {
-                        view.open_local_tracks(window, cx);
-                    } else {
-                        view.show_music_page(Page::Tracks, window, cx);
-                    }
-                })),
-        )
+        div()
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap(px(space::XS))
+            .when(
+                self.home.space.is_local()
+                    && !self.history_loading()
+                    && self.playlist.local.is_empty(),
+                |body| {
+                    body.child(
+                        div()
+                            .text_size(px(tokens::text::BODY))
+                            .text_color(crate::ui::theme::secondary())
+                            .child(crate::tr!("home.local-empty-help")),
+                    )
+                },
+            )
+            .child(
+                open.flex_none()
+                    .on_activate(cx.listener(|view, _, window, cx| {
+                        if view.home.space.is_local() {
+                            view.open_local_tracks(window, cx);
+                        } else {
+                            view.show_music_page(Page::Tracks, window, cx);
+                        }
+                    })),
+            )
     }
 }

@@ -91,6 +91,7 @@ fn line(verse: &Value, synced: bool) -> Option<Line> {
         time_ms,
         text,
         romanization: None,
+        translations: Vec::new(),
         words,
     })
 }

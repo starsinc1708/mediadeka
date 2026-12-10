@@ -1,5 +1,3 @@
-use std::time::{SystemTime, UNIX_EPOCH};
-
 use rusqlite::{TransactionBehavior, params};
 
 use crate::{
@@ -114,6 +112,7 @@ impl Store {
             &started.entry.track,
             started.source,
             Some(&started.details),
+            started.started_at,
         )
     }
 
@@ -124,7 +123,7 @@ impl Store {
         track: &PlaylistTrack,
         source: SoundSource,
     ) -> Result<()> {
-        self.write_sound(key, track, source, None)
+        self.write_sound(key, track, source, None, chrono::Utc::now().timestamp())
     }
 
     /// Record the start of a playable entry. The timestamp is the current
@@ -135,12 +134,8 @@ impl Store {
         track: &PlaylistTrack,
         source: SoundSource,
         details: Option<&SoundDetails>,
+        started: i64,
     ) -> Result<()> {
-        let started = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|elapsed| elapsed.as_secs())
-            .unwrap_or_default();
-        let started = i64::try_from(started).unwrap_or(i64::MAX);
         let (kind, provider, profile, playlist_id, platform) = key_columns(key)?;
         let (source_kind, source_provider) = source_columns(source);
         let track = serde_json::to_string(track)?;
@@ -175,13 +170,9 @@ impl Store {
         Ok(())
     }
 
-    /// Read the newest entries first, with local calendar fields from SQLite.
+    #[cfg(test)]
     pub(crate) fn listening_history(&self) -> Result<Vec<HistoryRecord>> {
-        self.listening_history_after(0)
-    }
-
-    pub(crate) fn listening_history_after(&self, id: i64) -> Result<Vec<HistoryRecord>> {
-        self.listening_history_in(SpaceKind::All, "", "", id)
+        self.listening_history_in(SpaceKind::All, "", "", 0)
     }
 
     pub(crate) fn listening_history_in(

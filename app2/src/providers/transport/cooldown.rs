@@ -148,7 +148,15 @@ pub(crate) fn http_cooldown(
     request: Request<SendBody>,
     next: MiddlewareNext<'_>,
 ) -> Result<Response<Body>, ureq::Error> {
-    let trace = telemetry::diagnostics::Trace::http(request.uri());
+    http_cooldown_for(request, next, None)
+}
+
+pub(crate) fn http_cooldown_for(
+    request: Request<SendBody>,
+    next: MiddlewareNext<'_>,
+    caller: Option<telemetry::diagnostics::Endpoint>,
+) -> Result<Response<Body>, ureq::Error> {
+    let trace = telemetry::diagnostics::Trace::request(request.uri(), request.headers(), caller);
     let Some(origin) = Origin::from_uri(request.uri()) else {
         return next.handle(request);
     };
@@ -174,21 +182,7 @@ pub(crate) fn http_cooldown(
             .observe(origin, limit, Instant::now());
         response.extensions_mut().insert(limit);
     }
-    if let Some(trace) = trace {
-        match &result {
-            Ok(response) => trace.http_response(
-                response.status().as_u16(),
-                header_retry_after(response.headers(), SystemTime::now()),
-                telemetry::diagnostics::content_length(response.headers()),
-            ),
-            Err(error) => trace.failed(match error {
-                ureq::Error::Timeout(_) => "timeout",
-                ureq::Error::HostNotFound => "dns",
-                ureq::Error::ConnectionFailed => "connection",
-                _ => "network",
-            }),
-        }
-    }
+    telemetry::diagnostics::observed(trace, &mut result);
     result
 }
 
@@ -217,10 +211,7 @@ pub(crate) fn retry_delay(
     }
 }
 
-pub(in crate::providers) fn header_retry_after(
-    headers: &HeaderMap,
-    now: SystemTime,
-) -> Option<Duration> {
+pub(crate) fn header_retry_after(headers: &HeaderMap, now: SystemTime) -> Option<Duration> {
     headers
         .get(RETRY_AFTER)?
         .to_str()

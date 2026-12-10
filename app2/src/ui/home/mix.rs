@@ -8,7 +8,9 @@ use guise::{Button, Size, Variant};
 
 use crate::{
     music::{
-        recommendations::{self, Mode, PLAYLISTS_PER_PROVIDER, Selection, wave},
+        library::Scope,
+        likes::LikeIdentity,
+        recommendations::{self, Mode, PLAYLISTS_PER_PROVIDER, Selection, hybrid::Basis, wave},
         station::recommendations::{self as stations, StationSource},
     },
     playback::QueueEntry,
@@ -16,36 +18,49 @@ use crate::{
     state::HomeView,
     storage::{PanelTab, Store, StoreError},
     ui::{
-        components::{Activate, section_tab},
-        design_system::controls::ControlVariant,
+        components::{
+            Activate, section_tab,
+            slider::{Slider, SliderDrag, slider_with_live_drag},
+        },
+        design_system::controls::{ControlState, ControlVariant, control_availability},
         theme::secondary,
     },
 };
 
 use super::{FeedSource, MainView};
 
+mod balance;
 mod continuation;
-mod feedback;
+mod daily;
+pub(super) mod feedback;
 mod radio;
+mod save;
 
 const MIX_EMPTY: &str = "home.mix-empty";
+
+type Reasons = Vec<(LikeIdentity, Vec<Basis>)>;
 
 #[derive(Default)]
 pub(super) struct MixUi {
     mode: Mode,
+    local_wave_balance: balance::BalanceUi,
+    local_wave_balance_drag: SliderDrag,
+    reasons: Option<(u64, Reasons)>,
     starting: Option<(Start, Job)>,
     notice: Option<String>,
     radio_notice: Option<String>,
     pending_radio_queue: Option<u64>,
     wave: continuation::WaveUi,
     feedback: feedback::FeedbackUi,
+    save: save::SaveUi,
+    daily: daily::DailyUi,
     #[cfg(feature = "capture")]
     pub(super) saved_only: bool,
 }
 
 impl MixUi {
     pub(super) fn is_saving(&self) -> bool {
-        self.feedback.is_saving()
+        self.feedback.is_saving() || self.save.saving() || self.local_wave_balance.saving()
     }
 }
 
@@ -57,9 +72,20 @@ enum Start {
 }
 
 struct Started {
+    reasons: Reasons,
     entries: Vec<QueueEntry>,
     unavailable: Vec<ProviderId>,
     wave: Option<wave::Feed>,
+}
+
+struct StartRequest {
+    kind: Start,
+    selections: Vec<Selection>,
+    stations: Vec<StationSource>,
+    scope: Option<Scope>,
+    local_wave: Option<wave::DiscoveryBalance>,
+    mode: Mode,
+    access: wave::Access,
 }
 
 struct Job {
@@ -80,6 +106,7 @@ impl MixUi {
         }
         self.starting = None;
         self.notice = None;
+        self.daily.suspend();
     }
 
     fn access(&self) -> wave::Access {
@@ -170,9 +197,12 @@ impl MainView {
         refreshing: bool,
         cx: &Context<Self>,
     ) -> Option<Div> {
-        if !self.home.space.is_all() {
-            return None;
-        }
+        let local = (self.home.space.is_all() || self.home.space.is_local())
+            && self
+                .playlist
+                .local
+                .iter()
+                .any(|playlist| playlist.has_files);
         let starting_mix = self
             .home
             .mix
@@ -180,19 +210,32 @@ impl MainView {
             .as_ref()
             .is_some_and(|(start, _)| *start == Start::Mix);
         let busy = self.home.mix.starting.is_some() || self.home.mix.feedback.is_saving();
-        let personal = visible.iter().any(|source| {
-            self.home_mix_selections(source, active, home, refreshing)
-                .next()
-                .is_some()
-        });
-        let wave = personal
-            || visible.iter().any(|source| {
-                !self
-                    .home_station_selections(source, active, home, refreshing)
-                    .is_empty()
+        let personal = !self.home.space.is_local()
+            && visible.iter().any(|source| {
+                self.home_mix_selections(source, active, home, refreshing)
+                    .next()
+                    .is_some()
             });
+        let provider_wave = self.home.space.is_all()
+            && (personal
+                || visible.iter().any(|source| {
+                    !self
+                        .home_station_selections(source, active, home, refreshing)
+                        .is_empty()
+                }));
+        let wave = local || provider_wave;
+        let local_wave_ready = self.home.mix.local_wave_balance.ready;
         let running = self.recommendation_wave_running();
-        if !wave && !running && !busy {
+        let radio = self.home.space.is_all() && self.contextual_radio_running();
+        let radio_notice = self
+            .home
+            .mix
+            .radio_notice
+            .as_deref()
+            .filter(|_| self.home.space.is_all());
+        let can_mix = local || personal;
+        let queue_open = self.panel_is_open_on_queue();
+        if !can_mix && !wave && !running && !radio && radio_notice.is_none() {
             return None;
         }
         let mode = self.home.mix.mode;
@@ -216,53 +259,74 @@ impl MainView {
         };
         let wave_label = if running {
             crate::tr!("home.wave-stop")
+        } else if local && !provider_wave {
+            crate::tr!("home.wave-local")
         } else {
             crate::tr!("home.wave")
         };
-        Some(
+        let mode_editable = self.home.mix.starting.is_none();
+        let modes = (can_mix || wave || running || radio).then(|| {
             div()
+                .id("home-mix-modes")
+                .accessibility_id("home-mix-modes")
+                .role(Role::TabList)
+                .aria_label(crate::tr!("home.recommendation-mode"))
                 .flex()
-                .flex_wrap()
-                .items_center()
-                .gap(px(8.))
-                .child(
-                    div()
-                        .id("home-mix-modes")
-                        .accessibility_id("home-mix-modes")
-                        .role(Role::TabList)
-                        .aria_label(crate::tr!("home.recommendation-mode"))
-                        .flex()
-                        .gap(px(4.))
-                        .children(modes.into_iter().enumerate().map(
-                            |(index, (id, label, option))| {
-                                let order = 34 + index as isize;
-                                let activate = move |view: &mut Self, cx: &mut Context<Self>| {
-                                    view.home.mix.mode = option;
-                                    cx.notify();
-                                };
-                                section_tab(id, label, mode == option, order, glass)
-                                    .on_activate(
-                                        cx.listener(move |view, _, _, cx| activate(view, cx)),
-                                    )
-                                    .into_any_element()
-                            },
-                        )),
+                .gap(px(4.))
+                .children(
+                    modes
+                        .into_iter()
+                        .enumerate()
+                        .map(|(index, (id, label, option))| {
+                            control_availability(
+                                section_tab(id, label, mode == option, 34 + index as isize, glass),
+                                ControlState {
+                                    disabled: !mode_editable,
+                                    ..ControlState::default()
+                                },
+                            )
+                            .when(mode_editable, |tab| {
+                                tab.on_activate(cx.listener(move |view, _, _, cx| {
+                                    view.set_recommendation_mode(option, cx);
+                                }))
+                            })
+                            .into_any_element()
+                        }),
                 )
-                .child(
-                    ControlVariant::TextAction
-                        .text_button(
+        });
+        let starting_wave = self
+            .home
+            .mix
+            .starting
+            .as_ref()
+            .is_some_and(|(start, _)| *start == Start::Wave);
+        let wave_balance = (self.local_wave_running()
+            || local && !provider_wave && (!running || starting_wave))
+            .then(|| self.home_local_wave_balance(mode_editable && local_wave_ready, cx));
+        let actions = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(8.))
+            .children(modes)
+            .when(can_mix, |row| {
+                row.child(
+                    ControlVariant::PrimaryButton
+                        .dialog_button(
                             Button::new("home-build-mix", mix_label)
                                 .variant(Variant::Default)
                                 .size(Size::Xs)
                                 .tab_order(36)
-                                .disabled(busy || !personal),
+                                .disabled(busy),
                             glass,
                         )
                         .on_click(cx.listener(|view, _, window, cx| {
                             view.start_home_mix(Start::Mix, window, cx)
                         })),
                 )
-                .child(
+            })
+            .when(wave || running, |row| {
+                row.child(
                     ControlVariant::SecondaryButton
                         .text_button(
                             Button::new("home-general-wave", wave_label)
@@ -273,7 +337,9 @@ impl MainView {
                                     Variant::Light
                                 })
                                 .tab_order(37)
-                                .disabled(!running && (busy || !wave)),
+                                .disabled(
+                                    !running && (busy || !provider_wave && !local_wave_ready),
+                                ),
                             glass,
                         )
                         .on_click(cx.listener(|view, _, window, cx| {
@@ -283,12 +349,162 @@ impl MainView {
                                 view.start_home_mix(Start::Wave, window, cx);
                             }
                         })),
-                ),
+                )
+            });
+        let starting = self.home.mix.starting.as_ref().map(|(kind, _)| *kind);
+        let active_label = if radio {
+            Some(if starting == Some(Start::Radio) {
+                crate::tr!("home.radio-loading")
+            } else {
+                crate::tr!("home.radio-active")
+            })
+        } else if running {
+            Some(if starting == Some(Start::Wave) {
+                if local && !provider_wave {
+                    crate::tr!("home.wave-local-starting")
+                } else {
+                    crate::tr!("home.wave-starting")
+                }
+            } else if self.local_wave_running() {
+                crate::tr!("home.wave-local-active")
+            } else {
+                crate::tr!("home.wave-active")
+            })
+        } else {
+            None
+        };
+        let activity = active_label.or(radio_notice).map(|label| {
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(8.))
+                .child(
+                    div()
+                        .id("home-wave-activity-status")
+                        .accessibility_id("home-wave-activity-status")
+                        .role(Role::Status)
+                        .aria_label(label)
+                        .text_size(px(12.))
+                        .text_color(secondary())
+                        .child(label.to_owned()),
+                )
+                .when(radio && !queue_open, |status| {
+                    status.child(
+                        ControlVariant::TextAction
+                            .text_button(
+                                Button::new("home-radio-stop", crate::tr!("home.radio-stop"))
+                                    .size(Size::Xs)
+                                    .tab_order(43),
+                                glass,
+                            )
+                            .on_click(cx.listener(|view, _, _, cx| view.stop_contextual_radio(cx))),
+                    )
+                })
+        });
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .child(actions)
+                .children(wave_balance)
+                .children(activity),
         )
     }
 
+    fn home_local_wave_balance(&self, enabled: bool, cx: &Context<Self>) -> Div {
+        let state = &self.home.mix.local_wave_balance;
+        let level = state.value.level();
+        let title = crate::tr!("home.wave-local-balance");
+        div()
+            .w(px(250.))
+            .max_w_full()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(6.))
+                    .text_size(px(12.))
+                    .text_color(secondary())
+                    .child(title)
+                    .child(div().flex_none().child(level.to_string())),
+            )
+            .child(slider_with_live_drag(
+                "home-wave-local-balance",
+                title,
+                38,
+                Slider {
+                    value: f64::from(level),
+                    min: 0.,
+                    max: f64::from(wave::DiscoveryBalance::MAX),
+                    step: 1.,
+                    enabled,
+                },
+                Self::set_local_wave_balance,
+                self.home.mix.local_wave_balance_drag.clone(),
+                cx,
+            ))
+            .when(state.failed, |balance| {
+                let notice = crate::tr!("home.wave-local-balance-write-error");
+                balance.child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(4.))
+                        .child(
+                            div()
+                                .id("home-wave-local-balance-error")
+                                .accessibility_id("home-wave-local-balance-error")
+                                .role(Role::Status)
+                                .aria_label(notice)
+                                .text_size(px(12.))
+                                .text_color(secondary())
+                                .child(notice),
+                        )
+                        .child(
+                            ControlVariant::TextAction
+                                .text_button(
+                                    Button::new(
+                                        "home-wave-local-balance-retry",
+                                        crate::tr!("home.wave-local-balance-retry"),
+                                    )
+                                    .size(Size::Xs)
+                                    .tab_order(39),
+                                    self.glass_controls(cx),
+                                )
+                                .on_click(
+                                    cx.listener(|view, _, _, cx| view.retry_local_wave_balance(cx)),
+                                ),
+                        ),
+                )
+            })
+    }
+
+    pub(super) fn stop_home_recommendation_work(&mut self, cx: &mut Context<Self>) {
+        if self
+            .home
+            .mix
+            .starting
+            .as_ref()
+            .is_some_and(|(kind, _)| *kind == Start::Mix)
+        {
+            self.home.mix.starting = None;
+        }
+        if self.recommendation_wave_running() {
+            self.stop_recommendation_wave(cx);
+        }
+    }
+
     fn start_home_mix(&mut self, kind: Start, window: &Window, cx: &mut Context<Self>) {
-        if !self.home.space.is_all()
+        if (kind != Start::Radio && !self.home_personalization_enabled())
+            || (kind == Start::Wave && !self.home.space.is_all() && !self.home.space.is_local())
             || self.home.mix.starting.is_some()
             || self.home.mix.feedback.is_saving()
         {
@@ -298,7 +514,26 @@ impl MainView {
             return;
         };
         let active = FeedSource::active(home);
-        let sources = FeedSource::available(home);
+        let available = FeedSource::available(home);
+        let sources: Vec<_> = self
+            .home_visible_sources(&available)
+            .into_iter()
+            .cloned()
+            .collect();
+        let selected_space = self.home.space.clone();
+        let scope = match &selected_space {
+            super::HomeSpace::All => None,
+            super::HomeSpace::Local => Some(Scope::Local),
+            super::HomeSpace::Feed(source) => {
+                let Some(profile) = source.profile.clone() else {
+                    return;
+                };
+                Some(Scope::Provider {
+                    provider: source.provider,
+                    profile,
+                })
+            }
+        };
         let selections = sources
             .iter()
             .flat_map(|source| self.home_mix_selections(source, &active, home, refreshing))
@@ -310,7 +545,22 @@ impl MainView {
                 .flat_map(|source| self.home_station_selections(source, &active, home, refreshing))
                 .collect(),
         };
-        if selections.is_empty() && stations.is_empty() {
+        let local = (self.home.space.is_all() || self.home.space.is_local())
+            && self
+                .playlist
+                .local
+                .iter()
+                .any(|playlist| playlist.has_files);
+        let local_wave = kind == Start::Wave
+            && local
+            && (self.home.space.is_local() || (selections.is_empty() && stations.is_empty()));
+        if local_wave && !self.home.mix.local_wave_balance.ready {
+            return;
+        }
+        if selections.is_empty()
+            && stations.is_empty()
+            && !(local_wave || kind == Start::Mix && local)
+        {
             return;
         }
         let cancelled = Arc::new(AtomicBool::new(false));
@@ -320,6 +570,7 @@ impl MainView {
         let before = self.player.read(cx).snapshot().queue_revision;
         let access = self.home.mix.access();
         let mode = self.home.mix.mode;
+        let local_wave_balance = self.home.mix.local_wave_balance.value;
         self.home.mix.pending_radio_queue = None;
         self.home.mix.wave.cancel_refill();
         self.home.mix.notice = None;
@@ -328,11 +579,15 @@ impl MainView {
                 .spawn(move || {
                     load_first(
                         &Store::open_default()?,
-                        kind,
-                        selections,
-                        stations,
-                        mode,
-                        access,
+                        StartRequest {
+                            kind,
+                            selections,
+                            stations,
+                            scope,
+                            local_wave: local_wave.then_some(local_wave_balance),
+                            mode,
+                            access,
+                        },
                         &work,
                     )
                 })
@@ -343,15 +598,24 @@ impl MainView {
                         return;
                     }
                     view.home.mix.starting = None;
-                    let same_sources = view
-                        .state
-                        .home_view()
-                        .is_some_and(|(home, _)| FeedSource::available(home) == sources);
-                    if !same_sources || view.player.read(cx).snapshot().queue_revision != before {
+                    let same_scope = view.home.space == selected_space
+                        && view.state.home_view().is_some_and(|(home, _)| {
+                            let available = FeedSource::available(home);
+                            view.home_visible_sources(&available)
+                                .into_iter()
+                                .eq(sources.iter())
+                        });
+                    if !same_scope || view.player.read(cx).snapshot().queue_revision != before {
                         view.home.mix.notice = Some(crate::tr!("home.mix-stale").into());
                     } else {
                         match result {
-                            Ok(mix) => view.play_home_mix(mix, window, cx),
+                            Ok(mix) => view.play_home_mix(
+                                mix,
+                                (kind == Start::Mix).then_some(mode),
+                                true,
+                                window,
+                                cx,
+                            ),
                             Err(error) => {
                                 eprintln!("Не удалось собрать микс Mediadeka: {error}");
                                 view.home.mix.notice = Some(crate::tr!("home.mix-error").into());
@@ -373,49 +637,97 @@ impl MainView {
         cx.notify();
     }
 
-    fn play_home_mix(&mut self, mix: Started, window: &mut Window, cx: &mut Context<Self>) {
+    fn play_home_mix(
+        &mut self,
+        mut mix: Started,
+        mode: Option<Mode>,
+        open_queue: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if mix.entries.is_empty() {
             self.home.mix.notice = Some(MIX_EMPTY.into());
             return;
         }
+        let previous = self.player.read(cx).queue_replacement_revision();
         self.home.mix.notice = unavailable_notice(&mix.unavailable);
         self.ensure_playlist_favorites(&mix.entries[0].playlist, cx);
+        let entries = std::mem::take(&mut mix.entries);
         self.player.update(cx, |bar, cx| {
-            bar.command(cx, |playback| playback.play(mix.entries, 0));
+            bar.command(cx, |playback| playback.play(entries, 0));
         });
-        let revision = self.player.read(cx).queue_replacement_revision();
+        let bar = self.player.read(cx);
+        let revision = bar.queue_replacement_revision();
+        if previous == revision {
+            return;
+        }
+        let snapshot: Vec<_> = bar.entries().cloned().collect();
+        let space = self.home.space.clone();
+        self.home
+            .mix
+            .save
+            .set_candidate(revision, space, mode, &snapshot);
+        self.home.mix.reasons = (!mix.reasons.is_empty()).then_some((revision, mix.reasons));
         self.home.mix.radio_notice = None;
         self.home
             .mix
             .wave
             .begin(mix.wave.map(|feed| (Start::Wave, feed)), revision);
-        self.open_panel(PanelTab::Queue, false, window, cx);
+        if open_queue {
+            self.open_panel(PanelTab::Queue, false, window, cx);
+        }
     }
 }
 
 fn load_first(
     store: &Store,
-    kind: Start,
-    selections: Vec<Selection>,
-    stations: Vec<StationSource>,
-    mode: Mode,
-    access: wave::Access,
+    request: StartRequest,
     cancelled: &AtomicBool,
 ) -> Result<Started, StoreError> {
+    let StartRequest {
+        kind,
+        selections,
+        stations,
+        scope,
+        local_wave,
+        mode,
+        access,
+    } = request;
     if kind == Start::Wave {
-        let batch = wave::start(store, selections, stations, mode, access, &[], cancelled)?;
+        let mut batch = if let Some(balance) = local_wave {
+            wave::start_local(store, balance, access, cancelled)?
+        } else {
+            wave::start(store, selections, stations, mode, access, &[], cancelled)?
+        };
+        let (entries, reasons) = ranked_entries(batch.take_initial_picks());
         return Ok(Started {
-            entries: batch.entries(&[]),
+            reasons,
+            entries,
             unavailable: batch.unavailable,
             wave: Some(batch.feed),
         });
     }
-    let mix = recommendations::home_mix(store, selections, mode, access, cancelled)?;
+    let (picks, unavailable) =
+        recommendations::home_snapshot(store, selections, mode, scope, access, cancelled)?;
+    let (entries, reasons) = ranked_entries(picks);
     Ok(Started {
-        entries: mix.entries,
-        unavailable: mix.unavailable,
+        reasons,
+        entries,
+        unavailable,
         wave: None,
     })
+}
+
+fn ranked_entries(picks: Vec<recommendations::hybrid::Pick>) -> (Vec<QueueEntry>, Reasons) {
+    let mut entries = Vec::with_capacity(picks.len());
+    let mut reasons = Vec::with_capacity(picks.len());
+    for pick in picks {
+        if let Some(id) = LikeIdentity::from_track(&pick.entry.playlist, &pick.entry.track) {
+            reasons.push((id, pick.reasons));
+        }
+        entries.push(pick.entry);
+    }
+    (entries, reasons)
 }
 
 fn unavailable_notice(unavailable: &[ProviderId]) -> Option<String> {

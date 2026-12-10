@@ -12,7 +12,7 @@ use crate::{
             glass_control::{Material, Tone},
             slider::{Slider, slider_in_window},
         },
-        fluid_glass::{AudioAvailability, Backdrop},
+        fluid_glass::{AudioAvailability, Backdrop, TraceMode, player_trace_fits},
     },
     visual::{AudioChannel, AudioProfile, VisualSettings},
 };
@@ -76,14 +76,14 @@ impl Percentage {
                 "appearance-opacity-slider",
                 "appearance-opacity-input",
                 crate::tr!("settings.glass-opacity"),
-                820,
+                835,
             ),
             Self::Blur => (
                 "appearance-blur-group",
                 "appearance-blur-slider",
                 "appearance-blur-input",
                 crate::tr!("settings.refraction-blur"),
-                825,
+                840,
             ),
             Self::Sensitivity => (
                 "appearance-audio-sensitivity-group",
@@ -162,8 +162,13 @@ struct PrecisePercentage {
 struct Editor {
     field: Entity<TextInput>,
     applied: u8,
+    enabled: bool,
     invalid: bool,
     locale: crate::localization::Locale,
+}
+
+fn parse_percentage(text: &str) -> Option<u8> {
+    text.trim().parse::<u8>().ok().filter(|&value| value <= 100)
 }
 
 impl RenderOnce for PrecisePercentage {
@@ -182,10 +187,20 @@ impl RenderOnce for PrecisePercentage {
                 &field,
                 window,
                 move |editor: &mut Editor, _, event, window, cx| {
-                    let TextInputEvent::Submit(text) = event else {
+                    if !editor.enabled {
                         return;
+                    }
+                    let text = match event {
+                        TextInputEvent::Change(text) => {
+                            if editor.invalid && parse_percentage(text).is_some() {
+                                editor.invalid = false;
+                                cx.notify();
+                            }
+                            return;
+                        }
+                        TextInputEvent::Submit(text) => text,
                     };
-                    let value = text.trim().parse::<u8>().ok().filter(|&value| value <= 100);
+                    let value = parse_percentage(text);
                     editor.invalid = value.is_none();
                     if let Some(value) = value {
                         editor.applied = value;
@@ -205,31 +220,36 @@ impl RenderOnce for PrecisePercentage {
             Editor {
                 field,
                 applied: self.value,
+                enabled: self.enabled,
                 invalid: false,
                 locale,
             }
         });
         let state = editor.read(cx);
         let field = state.field.clone();
-        let invalid = state.invalid && state.applied == self.value;
-        if state.applied != self.value || state.locale != locale {
+        let enabled_changed = state.enabled != self.enabled;
+        let reset_text = state.applied != self.value || (enabled_changed && !self.enabled);
+        let language_changed = state.locale != locale;
+        let invalid = self.enabled && state.invalid && !reset_text;
+        if reset_text || language_changed || enabled_changed {
             editor.update(cx, |state, cx| {
-                let value_changed = state.applied != self.value;
-                let language_changed = state.locale != locale;
-                state.field.update(cx, |field, cx| {
-                    if value_changed {
-                        field.set_text(&self.value.to_string(), cx);
-                    }
-                    if language_changed {
-                        field.set_labels(
-                            "",
-                            crate::trf!("visual.percent-field", label = self.label),
-                            "",
-                            cx,
-                        );
-                    }
-                });
+                if reset_text || language_changed {
+                    state.field.update(cx, |field, cx| {
+                        if reset_text {
+                            field.set_text(&self.value.to_string(), cx);
+                        }
+                        if language_changed {
+                            field.set_labels(
+                                "",
+                                crate::trf!("visual.percent-field", label = self.label),
+                                "",
+                                cx,
+                            );
+                        }
+                    });
+                }
                 state.applied = self.value;
+                state.enabled = self.enabled;
                 state.invalid = invalid;
                 state.locale = locale;
             });
@@ -258,11 +278,22 @@ impl RenderOnce for PrecisePercentage {
 struct SignalStatus {
     backdrop: Option<Entity<Backdrop>>,
     enabled: bool,
+    neutral_background: bool,
 }
 
 impl RenderOnce for SignalStatus {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let availability = if !self.enabled {
+        let high_contrast = crate::ui::theme::fluid_high_contrast(cx);
+        let suppressed = if !self.enabled {
+            Some(crate::tr!("settings.audio-response-disabled"))
+        } else if high_contrast {
+            Some(crate::tr!("visual.audio-paused-high-contrast"))
+        } else if self.neutral_background {
+            Some(crate::tr!("visual.audio-paused-neutral-background"))
+        } else {
+            None
+        };
+        let availability = if suppressed.is_some() {
             None
         } else if let Some(backdrop) = self.backdrop {
             let initial = backdrop.read(cx).audio_availability();
@@ -282,12 +313,13 @@ impl RenderOnce for SignalStatus {
         } else {
             Some(AudioAvailability::Unavailable)
         };
-        let status = availability.map_or(
-            crate::tr!("settings.audio-response-disabled"),
-            AudioAvailability::label,
-        );
-        let ink = if availability == Some(AudioAvailability::Unavailable)
-            && !crate::ui::theme::fluid_high_contrast(cx)
+        let status = suppressed
+            .or_else(|| availability.map(AudioAvailability::label))
+            .unwrap_or_else(|| AudioAvailability::Unavailable.label());
+        let ink = if matches!(
+            availability,
+            Some(AudioAvailability::Unavailable | AudioAvailability::RouteUnavailable)
+        ) && !high_contrast
         {
             rgb(crate::ui::fluid_glass::tokens::WARNING).into()
         } else {
@@ -332,10 +364,87 @@ impl MainView {
         }
     }
 
+    fn audio_trace_modes(
+        &self,
+        glass: Material,
+        interactive: bool,
+        trace_fits: bool,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        let title = crate::tr!("settings.audio-trace-session");
+        let backdrop = self.fluid_backdrop.as_ref();
+        let current = backdrop.map(|backdrop| backdrop.read(cx).trace_mode());
+        let enabled = interactive && backdrop.is_some();
+        let size_hint = (!trace_fits && enabled && current != Some(TraceMode::Off))
+            .then(|| crate::tr!("settings.audio-trace-needs-space"));
+        let mut choices = div()
+            .id("appearance-audio-trace-modes")
+            .role(Role::RadioGroup)
+            .aria_label(title)
+            .when_some(size_hint, |group, hint| group.aria_description(hint))
+            .flex()
+            .flex_wrap()
+            .gap(px(5.));
+        for (index, mode) in TraceMode::ALL.into_iter().enumerate() {
+            let selected = current == Some(mode);
+            let item = button(
+                format!("appearance-audio-trace-{index}"),
+                mode.label(),
+                887 + index as isize,
+            )
+            .role(Role::RadioButton)
+            .tab_stop(enabled)
+            .aria_selected(selected)
+            .aria_toggled(toggled(selected))
+            .h(px(30.))
+            .px(px(9.))
+            .rounded(px(8.))
+            .text_size(px(12.))
+            .child(mode.label())
+            .when(enabled, |item| {
+                item.on_activate(cx.listener(move |view, _, _, cx| {
+                    if let Some(backdrop) = &view.fluid_backdrop {
+                        backdrop.update(cx, |backdrop, cx| backdrop.set_trace_mode(mode, cx));
+                        cx.notify();
+                    }
+                }))
+            });
+            choices = choices.child(glass.paint_enabled(
+                item,
+                if selected {
+                    Tone::Selected
+                } else {
+                    Tone::Quiet
+                },
+                enabled,
+            ));
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(theme(cx).dimmed())
+                    .child(title),
+            )
+            .child(choices)
+            .when_some(size_hint, |group, hint| {
+                group.child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(theme(cx).dimmed())
+                        .child(hint),
+                )
+            })
+    }
+
     fn render_audio_controls(
         &self,
         glass: Material,
         interactive: bool,
+        trace_fits: bool,
         cx: &Context<Self>,
     ) -> gpui::Stateful<Div> {
         let settings = self.appearance.visual.audio;
@@ -451,7 +560,8 @@ impl MainView {
             .child(master)
             .child(SignalStatus {
                 backdrop: self.fluid_backdrop.clone(),
-                enabled: settings.enabled && !self.appearance.visual.surface.neutral,
+                enabled: settings.enabled,
+                neutral_background: self.appearance.visual.surface.neutral,
             })
             .child(presets)
             .child(
@@ -460,7 +570,8 @@ impl MainView {
                     .max_w(px(320.))
                     .child(Percentage::Sensitivity.row(self.appearance.visual, active, cx)),
             )
-            .child(controls);
+            .child(controls)
+            .child(self.audio_trace_modes(glass, active, trace_fits, cx));
         #[cfg(feature = "capture")]
         let section = section.relative().child(
             gpui::canvas(
@@ -482,13 +593,18 @@ struct AudioControls {
 }
 
 impl RenderOnce for AudioControls {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         // Lay out the settings section after the containing shell's render
         // returns. The debug Windows executable has a 1 MiB main stack.
         self.owner
             .update(cx, |view, cx| {
-                view.render_audio_controls(self.glass, self.interactive, cx)
-                    .into_any_element()
+                view.render_audio_controls(
+                    self.glass,
+                    self.interactive,
+                    player_trace_fits(window),
+                    cx,
+                )
+                .into_any_element()
             })
             .unwrap_or_else(|_| gpui::Empty.into_any_element())
     }

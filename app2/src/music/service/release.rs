@@ -66,8 +66,9 @@ pub(super) fn load(
     profile: Option<&str>,
     cancelled: &AtomicBool,
     emit: &impl Fn(PageUpdate),
-    known: &[catalog::Source],
+    sources_plan: catalog::Sources<'_>,
 ) -> Result<(), LoadFailure> {
+    let known = sources_plan.known();
     let query = known
         .first()
         .map(|source| Ok(source.query(store, region)))
@@ -121,20 +122,10 @@ pub(super) fn load(
         }),
         account: query.as_ref().ok().and_then(PageQuery::account).cloned(),
     };
-    let accounts: Vec<_> = store
-        .accounts()
-        .map_err(display_error)?
-        .into_iter()
-        .filter(|summary| summary.provider != object.provider)
-        .filter_map(|summary| {
-            store
-                .account(summary.provider, &summary.profile.id)
-                .ok()
-                .flatten()
-        })
-        .filter(|account| matches!(store.account_revoked(account), Ok(false)))
-        .collect();
-    variants = legacy::cached_variants(&request, object, &accounts);
+    let accounts = sources_plan.accounts(store, object.provider)?;
+    if matches!(sources_plan, catalog::Sources::Connected(_)) || origin.is_none() {
+        variants = legacy::cached_variants(&request, object, &accounts);
+    }
     if !variants.is_empty() && !cancelled.load(Ordering::Relaxed) {
         publish(origin.as_ref(), &variants, emit);
     }

@@ -201,7 +201,7 @@ impl Store {
         let ended_at_ms = i64::try_from(ended_at).map_err(|_| StoreError::InvalidData)?;
         let mut connection = self.connect()?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        transaction.execute(
+        let inserted = transaction.execute(
             "INSERT INTO video_watch_event
                 (provider, profile_id, video_id, title_id, episode_id, started_at_ms,
                  ended_at_ms, position_ms, duration_ms, completed)
@@ -224,6 +224,24 @@ impl Store {
                 watch.completed,
             ],
         )?;
+        if inserted == 0 && watch.completed {
+            transaction.execute(
+                "UPDATE video_watch_event
+                 SET ended_at_ms = MAX(ended_at_ms, ?5), position_ms = ?6,
+                     duration_ms = ?7, completed = 1
+                 WHERE provider = ?1 AND profile_id = ?2 AND video_id = ?3
+                   AND started_at_ms = ?4 AND completed = 0",
+                params![
+                    provider,
+                    profile_id,
+                    item.video.as_str(),
+                    started_at_ms,
+                    ended_at_ms,
+                    position_ms,
+                    duration_ms,
+                ],
+            )?;
+        }
         transaction.execute(
             "DELETE FROM video_watch_event
              WHERE provider = ?1 AND profile_id = ?2 AND id NOT IN (

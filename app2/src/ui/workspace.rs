@@ -32,7 +32,8 @@ pub(super) use content_timing::ContentSample;
 use routes::Routes;
 pub(super) use routes::{
     CatalogPromotion, LibraryLocation, LibraryScroll, LibraryTab, LocalTrackTarget, MusicTarget,
-    Page, PageState, PlaylistLocation, Route, SpaceKey, SpaceView, SpaceViewTicket, Target,
+    Page, PageState, PlaylistLocation, Route, SearchLocation, SearchResultKey, SpaceKey, SpaceView,
+    SpaceViewTicket, Target,
 };
 
 #[derive(Clone, Copy)]
@@ -147,6 +148,11 @@ impl MainView {
             .take_artist_release_focus()
             .or_else(|| self.take_release_link_focus())
             .or(pending)
+            .or_else(|| {
+                let allow =
+                    window.focused(cx).is_none() || self.workspace.page_focus.is_focused(window);
+                self.take_catalog_search_focus(allow)
+            })
         {
             window.focus(&focus, cx);
         } else if !was_visible {
@@ -187,6 +193,7 @@ impl MainView {
             return;
         }
         self.workspace.search.focus_global(window, cx);
+        self.palette_input_changed(cx);
         self.note_first_workspace_action();
     }
 
@@ -449,11 +456,30 @@ impl MainView {
                     .or_else(|| self.release_location(offset).map(PageState::Release))
                     .unwrap_or(PageState::Scroll(offset))
             }
-            Page::Home | Page::Search | Page::Station => {
-                PageState::Scroll(scroll_offset(&self.scroll))
-            }
+            Page::Search => PageState::Search(
+                self.catalog_search_location(
+                    self.workspace
+                        .pending_scroll
+                        .unwrap_or_else(|| scroll_offset(&self.scroll)),
+                ),
+            ),
+            Page::Home | Page::Station => PageState::Scroll(scroll_offset(&self.scroll)),
             Page::Video | Page::Settings => return,
         };
+        use crate::music::library::Scope;
+        let service = match (&state, self.workspace.routes.current()) {
+            (PageState::Library(location), _) => match location.sources.as_slice() {
+                [Scope::Provider { provider, .. }] => Some(*provider),
+                _ => None,
+            },
+            (_, Route::Home) => self.home.space_provider(),
+            (_, Route::History) => match self.history.space() {
+                Some(Scope::Provider { provider, .. }) => Some(*provider),
+                _ => None,
+            },
+            _ => self.workspace.routes.service_space(),
+        };
+        self.workspace.routes.remember_service_space(service);
         self.workspace.routes.remember(state);
         self.capture_space_view(cx);
     }
@@ -464,13 +490,14 @@ impl MainView {
         }
         let route = match page {
             Page::Home => Route::Home,
-            Page::Search => Route::Search {
-                kind: match self.workspace.routes.current() {
+            Page::Search => {
+                let kind = match self.workspace.routes.current() {
                     Route::Search { kind, .. } => *kind,
                     _ => crate::music::ObjectKind::Track,
-                },
-                query: String::new(),
-            },
+                };
+                self.show_catalog_query(kind, String::new(), window, cx);
+                return;
+            }
             Page::History => Route::History,
             Page::Tracks => Route::Library(LibraryTab::Tracks),
             Page::Albums => Route::Library(LibraryTab::Albums),
@@ -480,7 +507,17 @@ impl MainView {
             Page::Video => return,
             Page::Playlist | Page::SmartPlaylist | Page::Object | Page::Station => return,
         };
+        let source = (self.music_page() != page).then(|| self.sidebar_navigation_source(cx));
         self.navigate(route, window, cx);
+        if let Some(source) = source
+            && self.music_page() == page
+        {
+            if page.library_tab().is_some() {
+                self.set_sidebar_library_source(source.as_ref(), cx);
+            } else if page == Page::History {
+                self.change_history_space(source, cx);
+            }
+        }
     }
 
     pub(super) fn show_connections_settings(&mut self, window: &Window, cx: &mut Context<Self>) {
@@ -642,37 +679,6 @@ impl MainView {
         }
     }
 
-    pub(in crate::ui) fn open_space_switcher(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.is_settings_login() || self.disconnecting() {
-            return;
-        }
-        let page = self.music_page();
-        if page == Page::Home {
-            if self.state.home_view().is_some() {
-                self.open_home_space_switcher(window, cx);
-            } else {
-                self.show_music_page(Page::Tracks, window, cx);
-                if self.music_page().library_tab().is_some() {
-                    self.open_library_space_switcher(window, cx);
-                }
-            }
-        } else if page == Page::History {
-            self.focus_history_space_filter(window, cx);
-        } else if page.library_tab().is_some() {
-            self.open_library_space_switcher(window, cx);
-        } else {
-            self.show_music_page(Page::Tracks, window, cx);
-            if self.music_page().library_tab().is_some() {
-                self.open_library_space_switcher(window, cx);
-            }
-        }
-        cx.notify();
-    }
-
     fn show_route_with(&mut self, immediate: bool, cx: &mut Context<Self>) {
         self.close_playlist_visibility();
         self.music.reset_selects();
@@ -693,6 +699,7 @@ impl MainView {
         }
         if page == Page::Settings {
             self.load_sound_download_settings(cx);
+            super::settings::refresh_offline_storage(cx);
             self.load_genius_settings(cx);
             self.load_antislop_settings(cx);
         } else {
@@ -720,6 +727,7 @@ impl MainView {
     pub(in crate::ui) fn restore_scroll_state(&mut self) {
         let offset = match self.workspace.routes.state() {
             PageState::Scroll(offset) => *offset,
+            PageState::Search(location) => location.scroll,
             PageState::Artist(location) => location.scroll,
             PageState::Release(location) => location.scroll,
             _ => Pixels::ZERO,
@@ -748,13 +756,14 @@ impl MainView {
         }
     }
 
-    pub(super) fn settle_home_source_updates(&mut self, window: &Window) {
+    pub(super) fn settle_home_source_updates(&mut self, window: &Window, cx: &mut Context<Self>) {
         if self.music_page() == Page::Home
             && self.workspace.pending_scroll.is_none()
             && self.scroll.offset().y >= Pixels::ZERO
             && !self.panel_replaces_page(window)
         {
             self.publish_deferred_home_sources();
+            self.publish_deferred_home_daily_mix(cx);
         }
     }
 

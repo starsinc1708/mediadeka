@@ -10,20 +10,7 @@ use super::Service;
 
 pub(crate) const OUTBOX_CAPACITY: usize = 10_000;
 
-pub(crate) const OUTBOX_MIGRATION: &str = "
-    CREATE TABLE listening_outbox (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        service TEXT NOT NULL CHECK (service IN ('lastfm', 'listenbrainz')),
-        kind TEXT NOT NULL CHECK (kind IN ('scrobble', 'feedback')),
-        dedupe_key TEXT NOT NULL,
-        payload TEXT NOT NULL,
-        state TEXT NOT NULL CHECK (state IN ('pending', 'blocked')),
-        attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
-        next_at INTEGER NOT NULL DEFAULT 0,
-        created_at INTEGER NOT NULL,
-        UNIQUE (service, kind, dedupe_key)
-    ) STRICT;
-    CREATE INDEX listening_outbox_due ON listening_outbox(state, next_at, id);";
+pub(crate) const OUTBOX_MIGRATION: &str = include_str!("listenbrainz_outbox.sql");
 
 const BACKOFF_SECONDS: [i64; 5] = [30, 120, 600, 3_600, 21_600];
 
@@ -34,6 +21,7 @@ pub(crate) struct Consent {
     pub scrobble: bool,
     pub now_playing: bool,
     pub remote_reads: bool,
+    pub publish_history: bool,
     pub experimental: bool,
 }
 
@@ -49,13 +37,13 @@ pub(crate) enum Report {
     Scrobble,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub(crate) struct ListenKey {
     pub generation: u64,
     pub started_at: i64,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub(crate) struct Listen {
     pub key: ListenKey,
     pub artist: String,
@@ -123,7 +111,7 @@ impl Range {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub(crate) struct RemoteListen {
     pub recording_mbid: Option<String>,
     pub listened_at: i64,

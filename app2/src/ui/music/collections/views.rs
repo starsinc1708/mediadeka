@@ -1501,7 +1501,7 @@ mod tests {
     }
 
     #[test]
-    fn the_toolbar_space_button_focuses_the_history_filter() {
+    fn the_sidebar_space_switcher_opens_on_history_without_leaving_it() {
         let mut cx = TestAppContext::single();
         let window = cx.open_window(size(px(900.), px(660.)), |window, cx| {
             crate::ui::theme::install(cx);
@@ -1518,12 +1518,17 @@ mod tests {
         raw.update(&mut cx, |_, window, cx| window.draw(cx).clear(cx))
             .unwrap();
         let mut visual = gpui::VisualTestContext::from_window(raw, &cx);
-        let bounds = visual.debug_bounds("open-space-switcher").unwrap();
+        let bounds = visual.debug_bounds("library-source-select").unwrap();
         visual.simulate_click(bounds.center(), gpui::Modifiers::default());
         cx.run_until_parked();
         window
             .update(&mut cx, |view, window, cx| {
-                assert_eq!(window.focused(cx), view.history_space_focus().cloned());
+                assert!(matches!(view.workspace.routes.current(), Route::History));
+                assert!(view.music.library_source_select.is_open());
+                assert_eq!(
+                    window.focused(cx).as_ref(),
+                    Some(view.music.library_source_select.menu_focus_for_test())
+                );
             })
             .unwrap();
     }
@@ -1605,9 +1610,12 @@ mod tests {
         cx.run_until_parked();
         raw.update(&mut cx, |_, window, cx| window.draw(cx).clear(cx))
             .unwrap();
-        window
+        let trigger = window
             .update(&mut cx, |view, window, cx| {
+                view.music.library_source_select.focus_trigger(window, cx);
+                let trigger = window.focused(cx).unwrap();
                 view.open_space_switcher(window, cx);
+                trigger
             })
             .unwrap();
         raw.update(&mut cx, |_, window, cx| window.draw(cx).clear(cx))
@@ -1627,7 +1635,7 @@ mod tests {
         press(&mut cx, "end");
         window
             .update(&mut cx, |view, _, _| {
-                assert_eq!(view.music.library_source_select.cursor_for_test(), Some(1));
+                assert_eq!(view.music.library_source_select.cursor_for_test(), Some(2));
             })
             .unwrap();
         press(&mut cx, "home");
@@ -1644,8 +1652,9 @@ mod tests {
             .unwrap();
         press(&mut cx, "escape");
         window
-            .update(&mut cx, |view, _, _| {
+            .update(&mut cx, |view, window, cx| {
                 assert!(!view.music.library_source_select.is_open());
+                assert_eq!(window.focused(cx).as_ref(), Some(&trigger));
             })
             .unwrap();
         press(&mut cx, "down");
@@ -1661,7 +1670,8 @@ mod tests {
                 assert!(view.music.library_source_select.is_open());
             })
             .unwrap();
-        press(&mut cx, "end");
+        press(&mut cx, "home");
+        press(&mut cx, "down");
         press(&mut cx, "space");
         window
             .update(&mut cx, |view, _, _| {

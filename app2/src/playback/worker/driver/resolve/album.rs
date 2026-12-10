@@ -18,7 +18,7 @@ use crate::{
     },
     playlist::PlaylistKey,
     providers::ProviderId,
-    storage::Store,
+    storage::{Account, Store},
 };
 
 use super::{
@@ -93,6 +93,7 @@ fn source_jobs(
                 source,
                 evidence,
                 prepared: prepared.map(Box::new),
+                account: decision.preferred_account.cloned().map(Box::new),
             });
         }
     }
@@ -138,6 +139,7 @@ fn original_job(
                 source: source.clone(),
                 candidate,
                 directory: directory.clone(),
+                account: decision.preferred_account.cloned().map(Box::new),
             }),
             Err(error) => {
                 decision.note(format!("Загрузка оригинала: {error}"));
@@ -273,17 +275,24 @@ pub(super) fn compare_sources(
     download_started: impl FnOnce(),
 ) -> Result<Option<Route>, Failure> {
     let priority = decision.priority;
+    let preferred = decision.preferred_account;
     let candidates = sources(store, entry, decision)
         .into_iter()
         .filter(|(candidate, _)| {
-            let Candidate::Provider { provider, .. } = candidate else {
+            let Candidate::Provider {
+                provider, profile, ..
+            } = candidate
+            else {
                 return false;
             };
             match priority {
                 SourcePriority::PreferInternal => {
                     provider_mode(*provider) == PlaybackMode::Internal
                 }
-                SourcePriority::PreferProvider(preferred) => *provider == preferred,
+                SourcePriority::PreferProvider(provider_id) => {
+                    *provider == provider_id
+                        && preferred.is_none_or(|account| account.profile.id == *profile)
+                }
                 SourcePriority::PreferQuality => true,
                 _ => false,
             }
@@ -305,15 +314,17 @@ pub(super) fn compare_sources(
         priority,
         SourcePriority::PreferQuality | SourcePriority::PreferProvider(_)
     ) {
-        initial.extend(
-            cached_selection(store, entry, decision).filter(|selection| match priority {
-                SourcePriority::PreferProvider(preferred) => selection
-                    .account
-                    .as_ref()
-                    .is_some_and(|account| account.provider == preferred),
+        initial.extend(cached_selection(store, entry, decision).filter(
+            |selection| match priority {
+                SourcePriority::PreferProvider(provider) => {
+                    selection.account.as_ref().is_some_and(|account| {
+                        account.provider == provider
+                            && preferred.is_none_or(|preferred| preferred.same_binding(account))
+                    })
+                }
                 _ => true,
-            }),
-        );
+            },
+        ));
     }
     let competition = run_jobs(
         store,
@@ -324,6 +335,11 @@ pub(super) fn compare_sources(
         Some(PREFERRED_SOURCE_WINDOW),
         download_started,
     )?;
+    if let Some(preferred) = preferred
+        && !store.account_binding_is_current(preferred).unwrap_or(false)
+    {
+        return Ok(None);
+    }
     Ok(competition.route(store, decision))
 }
 
@@ -333,12 +349,14 @@ enum Job {
         source: Candidate,
         evidence: &'static str,
         prepared: Option<Box<Resolved>>,
+        account: Option<Box<Account>>,
     },
     Original {
         provider: ProviderId,
         source: Candidate,
         candidate: Candidate,
         directory: PathBuf,
+        account: Option<Box<Account>>,
     },
 }
 
@@ -389,9 +407,11 @@ impl Job {
                 source,
                 evidence,
                 prepared,
+                account,
             } => {
                 let mut prepared = prepared.map(|resolved| *resolved);
                 let mut decision = Decision::new(stop, &[], false, Preparation::Playback);
+                decision.explicit_account = account.as_deref();
                 match decision.direct(store, entry, source, evidence, &mut prepared) {
                     Ok(Some(mut selection)) => {
                         inspect_stream_quality(&mut selection, stop);
@@ -413,6 +433,7 @@ impl Job {
                 source,
                 candidate,
                 directory,
+                account,
             } => {
                 let metadata_account = metadata_account(entry, Some(store));
                 let original = download::fetch_verified(
@@ -421,7 +442,17 @@ impl Job {
                     &source,
                     entry.track.duration,
                     stop,
-                    super::download::original_for_connection,
+                    |store, provider, profile, id, cancelled| {
+                        if let Some(account) = account.as_deref() {
+                            super::download::original_for_binding(
+                                store, account, provider, profile, id, cancelled,
+                            )
+                        } else {
+                            super::download::original_for_connection(
+                                store, provider, profile, id, cancelled,
+                            )
+                        }
+                    },
                 )
                 .map_err(|error| Problem::media(format!("{}: {error}", provider.display_name())))?;
                 let selection = original

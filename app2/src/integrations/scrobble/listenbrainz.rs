@@ -11,6 +11,10 @@ use super::{
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct ListenBrainzAccount {
     token: String,
+    #[serde(skip)]
+    pub(in crate::integrations) revision: String,
+    #[serde(skip)]
+    pub(in crate::integrations) durable: bool,
     pub(in crate::integrations) name: String,
     #[cfg(test)]
     #[serde(skip)]
@@ -35,6 +39,8 @@ pub(super) fn connect_at(api: &str, token: String) -> Result<ListenBrainzAccount
     }
     Ok(ListenBrainzAccount {
         token,
+        revision: String::new(),
+        durable: false,
         name: answer.user_name.unwrap_or_default(),
         #[cfg(test)]
         endpoint: Some(api.into()),
@@ -46,6 +52,8 @@ impl ListenBrainzAccount {
     pub(in crate::integrations) fn test_at(endpoint: String) -> Self {
         Self {
             token: "fixture-token".into(),
+            revision: String::new(),
+            durable: false,
             name: "ListenBrainz fixture".into(),
             endpoint: Some(endpoint),
         }
@@ -65,7 +73,7 @@ impl ListenBrainzAccount {
             .map_err(error_message)
     }
 
-    fn client(&self) -> Client {
+    pub(in crate::integrations) fn client(&self) -> Client {
         #[cfg(test)]
         let api = self.endpoint.as_deref().unwrap_or(API);
         #[cfg(not(test))]
@@ -74,7 +82,7 @@ impl ListenBrainzAccount {
     }
 }
 
-fn listen(play: &Play) -> Listen {
+pub(in crate::integrations) fn listen(play: &Play) -> Listen {
     let listened_at = play.timestamp();
     Listen {
         key: ListenKey {
@@ -91,7 +99,7 @@ fn listen(play: &Play) -> Listen {
     }
 }
 
-fn error_message(error: Error) -> String {
+pub(crate) fn error_message(error: Error) -> String {
     match error {
         Error::Network => crate::tr!("account.listenbrainz-offline").into(),
         Error::Revoked => crate::tr!("account.listenbrainz-token-refused").into(),

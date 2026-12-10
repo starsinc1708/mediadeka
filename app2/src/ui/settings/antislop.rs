@@ -6,12 +6,12 @@ use crate::{
     ui::{
         MainView,
         components::{Activate, button, glass_control::Tone},
-        design_system::controls::{ControlVariant, switch_color},
+        design_system::controls::{ControlDensity, ControlVariant, switch_color},
         fluid_glass::tokens::{radius, size, space, text},
-        music::status,
-        theme::secondary,
     },
 };
+
+use super::presentation::{self, Tone as StateTone};
 
 pub(in crate::ui) struct AntislopSettings {
     enabled: Option<bool>,
@@ -142,24 +142,31 @@ impl MainView {
         let description = crate::tr!("settings.antislop.description");
         let ready = interactive && settings.pending.is_none();
         let toggle_enabled = ready && settings.enabled.is_some();
-        let toggle = button("settings-antislop-enabled", label, 0)
-            .role(Role::Switch)
-            .aria_description(description)
-            .tab_stop(toggle_enabled)
-            .when_some(settings.enabled, |control, enabled| {
-                control.aria_toggled(Toggled::from(enabled))
-            })
-            .min_h(px(size::SM))
-            .gap(px(space::SM))
-            .px(px(space::XS))
-            .rounded(px(radius::CONTROL))
-            .child(label)
+        let toggle = ControlVariant::TextAction
+            .with_density(
+                button("settings-antislop-enabled", label, 0)
+                    .role(Role::Switch)
+                    .aria_description(description)
+                    .tab_stop(toggle_enabled)
+                    .when_some(settings.enabled, |control, enabled| {
+                        control.aria_toggled(Toggled::from(enabled))
+                    })
+                    .w_full()
+                    .max_w(px(384.))
+                    .justify_between()
+                    .gap(px(space::MD))
+                    .rounded(px(radius::CONTROL)),
+                ControlDensity::Standard,
+            )
+            .child(div().min_w_0().flex_1().child(label))
             .child(
-                Switch::new("settings-antislop-indicator")
-                    .size(Size::Sm)
-                    .color(switch_color(glass))
-                    .checked(settings.enabled.unwrap_or(false))
-                    .disabled(!toggle_enabled),
+                div().flex_none().child(
+                    Switch::new("settings-antislop-indicator")
+                        .size(Size::Sm)
+                        .color(switch_color(glass))
+                        .checked(settings.enabled.unwrap_or(false))
+                        .disabled(!toggle_enabled),
+                ),
             )
             .when(toggle_enabled, |control| {
                 control.on_activate(cx.listener(|view, _, _, cx| {
@@ -237,10 +244,10 @@ impl MainView {
                 .gap(px(space::XS))
                 .text_size(px(text::METADATA))
                 .child(glass.paint_enabled(toggle, Tone::Quiet, toggle_enabled))
-                .child(div().text_color(secondary()).child(description))
+                .child(presentation::note(description, cx))
                 .child(glass.paint_enabled(disclosure, Tone::Quiet, disclosure_enabled))
                 .when_some(settings.pending.as_ref(), |section, operation| {
-                    section.child(status(
+                    section.child(presentation::state(
                         "settings-antislop-pending",
                         if matches!(
                             operation,
@@ -250,12 +257,16 @@ impl MainView {
                         } else {
                             crate::tr!("settings.antislop.saving")
                         },
+                        StateTone::Caution,
+                        cx,
                     ))
                 })
                 .when_some(settings.notice.as_ref(), |section, notice| match notice {
-                    Notice::Restored => section.child(status(
+                    Notice::Restored => section.child(presentation::state(
                         "settings-antislop-restored",
                         crate::tr!("settings.antislop.restored"),
+                        StateTone::Good,
+                        cx,
                     )),
                     Notice::Failed(operation) => {
                         let (message, retry) = match operation {
@@ -270,14 +281,12 @@ impl MainView {
                             }
                         };
                         section
-                            .child(
-                                div()
-                                    .id("settings-antislop-error")
-                                    .accessibility_id("settings-antislop-error")
-                                    .role(Role::Alert)
-                                    .aria_label(message)
-                                    .child(message),
-                            )
+                            .child(presentation::state(
+                                "settings-antislop-error",
+                                message,
+                                StateTone::Error,
+                                cx,
+                            ))
                             .when(retry, |section| {
                                 let operation = operation.clone();
                                 section.child(
@@ -303,9 +312,11 @@ impl MainView {
                 .when_some(settings.rows.as_ref(), |section, rows| {
                     section
                         .when(rows.is_empty(), |section| {
-                            section.child(status(
+                            section.child(presentation::state(
                                 "settings-antislop-empty",
                                 crate::tr!("settings.antislop.empty"),
+                                StateTone::Neutral,
+                                cx,
                             ))
                         })
                         .children(rows.iter().enumerate().map(|(index, track)| {

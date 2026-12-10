@@ -333,6 +333,15 @@ impl Mpv {
             })?;
             self.gapless_hook.set(true);
         }
+        let _ = self.set_option(c"prefetch-playlist", c"yes");
+        let result = self.append_audio_id(input);
+        if result.is_err() {
+            self.end_gapless_prefetch();
+        }
+        result
+    }
+
+    fn append_audio_id(&self, input: &str) -> Result<i64, String> {
         self.command(&["loadfile", input, "append"])?;
         let last = self
             .integer(c"playlist/count")?
@@ -340,6 +349,10 @@ impl Mpv {
             .filter(|index| *index >= 0)
             .ok_or("libmpv не подтвердил следующий трек.")?;
         self.playlist_id(last)
+    }
+
+    pub(super) fn end_gapless_prefetch(&self) {
+        let _ = self.set_option(c"prefetch-playlist", c"no");
     }
 
     pub(super) fn remove_audio(&self, id: i64) -> Result<(), String> {

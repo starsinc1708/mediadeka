@@ -1,9 +1,11 @@
 //! Editorial styles for small interactive surfaces.
 
-use gpui::{AnyElement, App, Div, Hsla, Stateful, div, prelude::*, px, rgb, transparent_black};
+use gpui::{
+    AnyElement, App, BoxShadow, Div, Hsla, Stateful, div, prelude::*, px, rgb, transparent_black,
+};
 
 use super::materials::{Interaction, Kind, Material, action};
-use crate::ui::fluid_glass::tokens::{self, contrast};
+use crate::ui::fluid_glass::tokens::{self, contrast, control as metrics, radius, size, space};
 
 pub(in crate::ui) fn material(cx: &App) -> Material {
     Material::new(Kind::Ghost, super::materials::accent(cx))
@@ -16,6 +18,23 @@ pub(in crate::ui) fn switch_color(material: Material) -> guise::ColorValue {
         .style(Interaction::Rest)
         .flat
         .into()
+}
+
+pub(in crate::ui) fn control_availability(
+    control: Stateful<Div>,
+    state: ControlState,
+) -> Stateful<Div> {
+    control.when(state.disabled || state.loading, |control| {
+        control
+            .tab_stop(false)
+            .cursor_default()
+            .aria_description(if state.loading {
+                crate::tr!("status.loading")
+            } else {
+                crate::tr!("status.unavailable")
+            })
+            .a11y_synthetic_children(|tree| tree.parent_node().set_disabled())
+    })
 }
 
 pub(in crate::ui) fn paint_page_tab(
@@ -38,9 +57,9 @@ pub(in crate::ui) fn paint_page_tab(
 pub(in crate::ui) fn tab_selection_marker(material: Material) -> Div {
     let accent = material.kind(Kind::Emissive).style(Interaction::Rest).flat;
     div()
-        .w(px(18.))
+        .w(px(metrics::SELECTION_WIDTH))
         .max_w_full()
-        .h(px(2.))
+        .h(px(metrics::SELECTION_HEIGHT))
         .rounded_full()
         .bg(accent)
 }
@@ -54,6 +73,17 @@ pub(in crate::ui) fn action_cluster(
     compact: bool,
     actions: Vec<AnyElement>,
 ) -> Stateful<Div> {
+    if actions.len() <= 1 {
+        return div()
+            .id(id)
+            .accessibility_id(id)
+            .role(gpui::Role::Group)
+            .aria_label(crate::tr!("action.more"))
+            .flex()
+            .flex_none()
+            .items_center()
+            .children(actions);
+    }
     let hc = material.contrast();
     let fill = if hc {
         Hsla::from(rgb(contrast::SURFACE))
@@ -65,20 +95,16 @@ pub(in crate::ui) fn action_cluster(
     } else {
         0.45
     });
-    let divider = Hsla::from(rgb(if hc { contrast::RULE } else { tokens::RULE })).alpha(if hc {
-        1.
-    } else {
-        0.55
-    });
+
     let mut children = Vec::with_capacity(actions.len() * 2);
     for (index, action) in actions.into_iter().enumerate() {
         if index > 0 {
             children.push(
                 div()
-                    .w(px(1.))
-                    .h(px(if compact { 14. } else { 16. }))
+                    .w(px(metrics::DIVIDER_WIDTH))
+                    .h(px(if compact { space::MD } else { space::LG }))
                     .flex_none()
-                    .bg(divider)
+                    .bg(edge)
                     .into_any_element(),
             );
         }
@@ -92,17 +118,22 @@ pub(in crate::ui) fn action_cluster(
         .flex()
         .items_center()
         .flex_none()
-        .rounded(px(if compact { 10. } else { 12. }))
+        .rounded(px(if compact {
+            radius::CONTROL
+        } else {
+            radius::INPUT
+        }))
         .bg(fill)
         .border_1()
         .border_color(edge)
-        .p(px(2.))
+        .p(px(metrics::CLUSTER_INSET))
         .children(children)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(in crate::ui) enum ControlVariant {
     PrimaryCircle,
+    PrimaryButton,
     SecondaryButton,
     TransportIcon,
     GhostIcon,
@@ -112,6 +143,31 @@ pub(in crate::ui) enum ControlVariant {
     MenuItem,
     Tab,
     DialogAction,
+}
+
+#[derive(Clone, Copy)]
+pub(in crate::ui) enum ControlDensity {
+    Compact,
+    Standard,
+    Comfortable,
+}
+
+impl ControlDensity {
+    pub(in crate::ui) const fn height(self) -> f32 {
+        match self {
+            Self::Compact => size::XS,
+            Self::Standard => size::SM,
+            Self::Comfortable => size::MD,
+        }
+    }
+
+    const fn horizontal_padding(self) -> f32 {
+        match self {
+            Self::Compact => space::SM,
+            Self::Standard => space::MD,
+            Self::Comfortable => space::LG,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Default, Debug)]
@@ -134,6 +190,19 @@ pub(in crate::ui) struct ControlStyle {
 }
 
 impl ControlVariant {
+    pub fn with_density(self, control: Stateful<Div>, density: ControlDensity) -> Stateful<Div> {
+        let target = density.height();
+        let control = control.min_h(px(target));
+        if matches!(
+            self,
+            Self::PrimaryCircle | Self::TransportIcon | Self::GhostIcon
+        ) {
+            control.min_w(px(target))
+        } else {
+            control.px(px(density.horizontal_padding()))
+        }
+    }
+
     pub fn dialog_button(self, button: guise::Button, material: Material) -> guise::Button {
         self.guise_button(button, material, true)
     }
@@ -183,14 +252,14 @@ impl ControlVariant {
     }
 
     pub fn radius(self, global_search: bool) -> f32 {
-        use tokens::radius;
         match self {
             Self::PrimaryCircle | Self::TransportIcon => radius::PILL,
-            Self::SearchInput if global_search => 22.,
+            Self::SearchInput if global_search => radius::GLOBAL_SEARCH,
             Self::SearchInput => radius::INPUT,
             Self::Tab => radius::THUMB,
-            Self::MenuItem => 7.,
-            Self::SecondaryButton
+            Self::MenuItem => radius::MENU_ITEM,
+            Self::PrimaryButton
+            | Self::SecondaryButton
             | Self::GhostIcon
             | Self::TextAction
             | Self::SelectTrigger
@@ -206,7 +275,7 @@ impl ControlVariant {
         let focus = rgb(if hc {
             contrast::PRIMARY
         } else {
-            tokens::PRIMARY
+            metrics::FOCUS
         })
         .into();
         let muted = rgb(if hc { contrast::PRIMARY } else { action::ICON }).into();
@@ -225,7 +294,7 @@ impl ControlVariant {
                 neutral.alpha(alpha)
             }
         };
-        let (bg, fg, edge) = if matches!(self, Self::PrimaryCircle | Self::DialogAction) {
+        let (bg, fg, edge) = if self.is_primary() {
             let interaction = if pressed {
                 Interaction::Pressed
             } else if hovered {
@@ -234,7 +303,15 @@ impl ControlVariant {
                 Interaction::Rest
             };
             let style = material.kind(Kind::Porcelain).style(interaction);
-            (style.flat, style.ink, transparent_black())
+            if interactive {
+                (style.flat, style.ink, transparent_black())
+            } else {
+                (
+                    rgb(if hc { contrast::SURFACE } else { tokens::HOVER }).into(),
+                    muted,
+                    rgb(if hc { contrast::RULE } else { tokens::RULE }).into(),
+                )
+            }
         } else if self == Self::SearchInput {
             (
                 if hc {
@@ -314,11 +391,11 @@ impl ControlVariant {
             (bg, focus, edge)
         } else {
             let bg = if pressed {
-                wash(0.10)
+                wash(metrics::PRESS_WASH)
             } else if state.active && self == Self::MenuItem {
-                wash(0.12)
+                wash(metrics::SELECT_WASH)
             } else if hovered || state.expanded {
-                wash(0.07)
+                wash(metrics::HOVER_WASH)
             } else if state.active && self == Self::GhostIcon {
                 if hc {
                     rgb(contrast::SELECTED).into()
@@ -330,6 +407,8 @@ impl ControlVariant {
             };
             let fg = if state.active && self != Self::MenuItem {
                 material.active_ink()
+            } else if state.disabled && !hc {
+                rgb(tokens::MUTED).into()
             } else if self == Self::MenuItem || hovered || state.focused {
                 focus
             } else {
@@ -342,12 +421,19 @@ impl ControlVariant {
             bg,
             fg,
             border: if state.focused || hc && menu_cursor {
-                focus.alpha(if hc { 1. } else { 0.65 })
+                focus.alpha(if hc { 1. } else { metrics::FOCUS_BORDER_ALPHA })
             } else {
                 edge
             },
             radius: self.radius(false),
         }
+    }
+
+    fn is_primary(self) -> bool {
+        matches!(
+            self,
+            Self::PrimaryCircle | Self::PrimaryButton | Self::DialogAction
+        )
     }
 
     pub fn paint(
@@ -378,14 +464,26 @@ impl ControlVariant {
                 ..state
             },
         );
+        let clear_focus = self.is_primary() && !state.disabled && !state.loading;
         control
+            .border_1()
             .rounded(px(rest.radius))
             .bg(rest.bg)
             .text_color(rest.fg)
             .border_color(rest.border)
             .hover(move |style| style.bg(hover.bg).text_color(hover.fg))
             .active(move |style| style.bg(press.bg).text_color(press.fg))
-            .focus_visible(move |style| style.border_color(focus.border).text_color(focus.fg))
+            .focus_visible(move |style| {
+                let style = style.text_color(focus.fg);
+                if clear_focus {
+                    style.border_color(rgb(tokens::CANVAS)).shadow(vec![
+                        BoxShadow::new(px(0.), px(0.), focus.border)
+                            .spread_radius(px(metrics::FOCUS_SPREAD)),
+                    ])
+                } else {
+                    style.border_color(focus.border)
+                }
+            })
     }
 
     pub fn surface(self, material: Material, state: ControlState) -> guise::Surface {

@@ -1,8 +1,8 @@
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     path::PathBuf,
     sync::{
-        Arc, Mutex, OnceLock,
+        Arc, Mutex, OnceLock, Weak,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
@@ -177,6 +177,21 @@ impl OriginalSlotState {
 
 type OriginalSlot = Arc<OriginalSlotState>;
 
+fn render_cached_variant_on_compute(
+    slot: OriginalSlot,
+    edge: ArtworkEdge,
+    treatment: decode::Treatment,
+) -> Option<ArtworkImage> {
+    crate::runtime::wait(crate::runtime::compute().spawn_with(
+        crate::runtime::Priority::Interactive,
+        move || {
+            let original = slot.ready()?;
+            let decoded = decode::decode(&original.image)?;
+            Some(ArtworkImage::new(edge.render(decoded, treatment), original))
+        },
+    ))
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(in crate::ui) enum ArtworkClearStatus {
     #[default]
@@ -190,6 +205,7 @@ pub(super) struct ArtworkCache {
     recent: VecDeque<RecentVariant>,
     decoded_bytes: usize,
     originals: VecDeque<(ArtworkSource, OriginalSlot)>,
+    live_originals: HashMap<ArtworkSource, Weak<OriginalSlotState>>,
     profile_directory: Option<PathBuf>,
     palette_store: Arc<OnceLock<Store>>,
     cancelled: Arc<AtomicBool>,
@@ -204,6 +220,7 @@ pub(super) struct RecentVariant {
     request: ArtworkRequest,
     bytes: usize,
     ready: Option<ArtworkImage>,
+    failed_at: Option<Instant>,
     prefetch: bool,
 }
 
@@ -221,6 +238,7 @@ impl ArtworkCache {
             recent: VecDeque::new(),
             decoded_bytes: 0,
             originals: VecDeque::new(),
+            live_originals: HashMap::new(),
             profile_directory,
             palette_store: Arc::new(OnceLock::new()),
             cancelled: Arc::new(AtomicBool::new(false)),
@@ -232,30 +250,33 @@ impl ArtworkCache {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn touch(
         &mut self,
         request: ArtworkRequest,
         bytes: usize,
         ready: Option<ArtworkImage>,
     ) -> Vec<RecentVariant> {
-        self.touch_with(request, bytes, ready, false)
+        self.touch_result(request, bytes, ready, false, false)
     }
 
+    #[cfg(test)]
     pub(super) fn touch_prefetched(
         &mut self,
         request: ArtworkRequest,
         bytes: usize,
         ready: Option<ArtworkImage>,
     ) -> Vec<RecentVariant> {
-        self.touch_with(request, bytes, ready, true)
+        self.touch_result(request, bytes, ready, true, false)
     }
 
-    fn touch_with(
+    pub(super) fn touch_result(
         &mut self,
         request: ArtworkRequest,
         bytes: usize,
         ready: Option<ArtworkImage>,
         prefetch: bool,
+        missed: bool,
     ) -> Vec<RecentVariant> {
         let previous = self
             .recent
@@ -270,6 +291,12 @@ impl ArtworkCache {
         {
             self.trim_originals();
         }
+        let failed_at = missed.then(|| {
+            previous
+                .as_ref()
+                .and_then(|entry| entry.failed_at)
+                .unwrap_or_else(Instant::now)
+        });
         if let Some(previous) = previous {
             self.decoded_bytes -= previous.bytes;
         }
@@ -277,6 +304,7 @@ impl ArtworkCache {
             request,
             bytes,
             ready,
+            failed_at,
             prefetch,
         });
         self.decoded_bytes += bytes;
@@ -313,13 +341,22 @@ impl ArtworkCache {
             .iter()
             .position(|(entry, _)| entry == source)
             .and_then(|index| self.originals.remove(index))
-            .map_or_else(|| Arc::new(OriginalSlotState::default()), |(_, slot)| slot);
-        self.originals
-            .push_back((source.clone(), Arc::clone(&slot)));
+            .map(|(_, slot)| slot)
+            .or_else(|| self.live_originals.get(source).and_then(Weak::upgrade))
+            .unwrap_or_default();
+        self.retain_original(source, Arc::clone(&slot));
+        slot
+    }
+
+    fn retain_original(&mut self, source: &ArtworkSource, slot: OriginalSlot) {
+        self.live_originals
+            .retain(|_, slot| slot.strong_count() > 0);
+        self.live_originals
+            .insert(source.clone(), Arc::downgrade(&slot));
+        self.originals.push_back((source.clone(), slot));
         while self.originals.len() > ORIGINAL_ENTRIES {
             self.originals.pop_front();
         }
-        slot
     }
 
     fn trim_originals(&mut self) {
@@ -349,7 +386,7 @@ impl ArtworkCache {
             .stale_variants
             .iter()
             .position(|(old, _)| old == request)?;
-        let (_, image) = self.stale_variants.swap_remove(index);
+        let (_, image) = self.stale_variants.remove(index);
         self.stale_bytes -= image.bytes;
         Some(image)
     }
@@ -392,6 +429,19 @@ pub(super) fn park_stale(request: ArtworkRequest, image: ArtworkImage, cx: &mut 
     retire_images(cx, dropped.into_iter().map(|artwork| artwork.image));
 }
 
+pub(super) fn resident_colors(
+    source: &ArtworkSource,
+    cx: &mut App,
+) -> Option<Option<ArtworkColors>> {
+    let cache = cx.try_global::<ArtworkCache>()?;
+    let (_, slot) = cache.originals.iter().find(|(key, _)| key == source)?;
+    let original = slot.ready()?;
+    let colors = original.colors;
+    let watch = original.watch.clone();
+    refresh::start_source(source, watch.as_ref(), cx);
+    Some(colors)
+}
+
 pub(super) fn cover_revision(url: &str, cx: &App) -> Option<disk::ContentId> {
     let cache = cx.try_global::<ArtworkCache>()?;
     let (_, slot) = cache
@@ -406,19 +456,32 @@ pub(in crate::ui) fn artwork_clear_status(cx: &App) -> ArtworkClearStatus {
         .map_or(ArtworkClearStatus::Idle, |cache| cache.clear_status)
 }
 
+pub(in crate::ui) const fn artwork_cache_budget() -> u64 {
+    disk::MAX_BYTES
+}
+
 pub(in crate::ui) fn artwork_disk_usage(
     profile_directory: &std::path::Path,
 ) -> std::io::Result<u64> {
     disk::usage(profile_directory)
 }
 
+#[cfg(test)]
 pub(in crate::ui) fn clear_artwork_cache(cx: &mut App) {
+    clear_artwork_cache_when_finished(cx, |_| {});
+}
+
+pub(in crate::ui) fn clear_artwork_cache_when_finished(
+    cx: &mut App,
+    finished: impl FnOnce(&mut App) + 'static,
+) {
     let cache = cx.default_global::<ArtworkCache>();
     if cache.clear_task.is_some() {
         return;
     }
     let Some(profile) = cache.profile_directory.clone() else {
         cache.clear_status = ArtworkClearStatus::Failed;
+        cx.defer(finished);
         cx.refresh_windows();
         return;
     };
@@ -426,6 +489,7 @@ pub(in crate::ui) fn clear_artwork_cache(cx: &mut App) {
     cache.cancelled.store(true, Ordering::Release);
     cache.refreshing = None;
     cache.originals.clear();
+    cache.live_originals.clear();
     cache.decoded_bytes = 0;
     for variant in std::mem::take(&mut cache.recent) {
         discard_variant(variant, cx);
@@ -447,6 +511,7 @@ pub(in crate::ui) fn clear_artwork_cache(cx: &mut App) {
                 ArtworkClearStatus::Failed
             };
             cache.clear_task = None;
+            finished(cx);
             cx.refresh_windows();
         });
     });
@@ -476,6 +541,21 @@ pub(super) fn request_revalidation_for_capture(request: &ArtworkRequest, cx: &mu
     refresh::request_for_capture(&image, request, cx)
 }
 
+pub(super) fn expire_miss(request: &ArtworkRequest, cx: &mut App) {
+    if let Some(entry) = cx
+        .default_global::<ArtworkCache>()
+        .recent
+        .iter_mut()
+        .find(|entry| &entry.request == request)
+        && entry
+            .failed_at
+            .is_some_and(|at| at.elapsed() >= ORIGINAL_RETRY)
+    {
+        entry.failed_at = None;
+        cx.remove_asset::<Artwork>(request);
+    }
+}
+
 pub(super) fn present_result(
     request: &ArtworkRequest,
     value: Option<Option<ArtworkImage>>,
@@ -497,8 +577,7 @@ pub(super) fn present_result(
         .iter()
         .find(|(old, _)| old == request)
         .map(|(_, image)| image.clone());
-    let bytes = stale.as_ref().map_or(0, |artwork| artwork.bytes) + request.edge.byte_bound();
-    (stale.map(Some), bytes)
+    (stale.map(Some), request.edge.byte_bound())
 }
 
 impl Asset for Artwork {
@@ -590,13 +669,8 @@ impl Asset for Artwork {
                             }
                         }
                     }
-                    let original = slot.ready()?;
                     let result = first_variant.or_else(|| {
-                        let decoded = decode_on_compute(original.image.clone())?;
-                        Some(ArtworkImage::new(
-                            render_on_compute(decoded, request.edge, request.treatment),
-                            original,
-                        ))
+                        render_cached_variant_on_compute(slot, request.edge, request.treatment)
                     });
                     if cancelled.load(Ordering::Acquire) {
                         None
@@ -745,6 +819,24 @@ mod tests {
         assert!(cache.recent.iter().any(|entry| entry.request == visible));
         assert!(evicted.iter().any(|entry| entry.prefetch));
         assert!(cache.decoded_bytes <= DECODED_BYTE_BUDGET);
+    }
+
+    #[test]
+    fn evicting_resident_original_does_not_duplicate_a_pending_load() {
+        let mut cache = ArtworkCache::new(None);
+        let source = ArtworkSource::new("https://i.scdn.co/image/pending", false);
+        let worker = cache.original(&source);
+        let loading = worker.loading.lock().unwrap();
+        for index in 0..ORIGINAL_ENTRIES {
+            let other = ArtworkSource::new(&format!("https://i.scdn.co/image/{index}"), false);
+            cache.original(&other);
+        }
+        assert!(!cache.originals.iter().any(|(key, _)| key == &source));
+        let next = cache.original(&source);
+        assert!(Arc::ptr_eq(&worker, &next));
+        assert!(next.loading.try_lock().is_err());
+        assert_eq!(cache.originals.len(), ORIGINAL_ENTRIES);
+        drop(loading);
     }
 
     #[test]

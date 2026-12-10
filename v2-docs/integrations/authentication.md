@@ -6,6 +6,7 @@ sources:
   - app2/src/providers.rs
   - app2/src/providers/yandex/auth.rs
   - app2/src/providers/spotify.rs
+  - app2/src/providers/spotify/catalog_session.rs
   - app2/src/providers/soundcloud/account.rs
   - app2/src/providers/opensubsonic.rs
   - app2/src/state.rs
@@ -115,9 +116,17 @@ pub(crate) fn renew(
   подключённого аккаунта сверяет `credential_ref` и признак отзыва с
   результатом восстановления перед сохранением маршрута. Перед выдачей
   предварительного снимка Home проверяется та же привязка без признака отзыва.
+- Первый запрос Home после входа или переподключения Spotify получает
+  зафиксированную привязку аккаунта. Менеджер сеансов каталога переиспользует
+  сессию в пределах каталога профиля, идентификатора аккаунта,
+  `credential_ref` и client ID. Хранилище передаёт менеджеру проверку
+  текущей привязки. Менеджер вызывает её перед открытием или повторным
+  использованием сеанса и после чтения. Смена привязки и отзыв закрывают
+  устаревшие сеансы. Привязка менеджера существует только в памяти.
 - Библиотечные операции Spotify (`likes::contains`/`set`) при `401` один раз
-  вызывают `spotify_access::prepare_after_expired`, заменяют account и
-  credentials и повторяют операцию. Намерение лайка сохраняется, если повтор
+  вызывают `spotify_access::prepare_for_account` с отклонёнными credentials,
+  получают актуальную пару account и credentials и повторяют операцию.
+  Намерение лайка сохраняется, если повтор
   завершился `Network`/`Cancelled`; `Expired`/`Rejected` удаляют намерение.
   `replay_pending` использует тот же путь после восстановления сессии.
 - Устаревший refresh не перезаписывает новые credentials и не возвращает

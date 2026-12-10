@@ -12,11 +12,13 @@ use super::{Account, Result, Store};
 
 mod budget;
 
-pub(super) use budget::{CATALOG_BUDGET_MIGRATION, CATALOG_DETAIL_SLOTS, install_catalog_budget};
+pub(super) use budget::{
+    CATALOG_BUDGET_MIGRATION, CATALOG_DETAIL_SLOTS, CATALOG_DISK_BYTES,
+    CATALOG_PLAYLIST_DISK_BYTES, CATALOG_PLAYLIST_SLOTS, install_catalog_budget,
+};
 use budget::{
     CATALOG_DISCOVERY_INTERVAL_MS, CATALOG_DISCOVERY_SLOTS, CATALOG_IDENTITY_PREFIX,
-    CATALOG_PLAYLIST_DISK_BYTES, CATALOG_PLAYLIST_LIMIT, CATALOG_PLAYLIST_SLOTS, derived_match,
-    trim_snapshot_class,
+    CATALOG_PLAYLIST_LIMIT, derived_match, trim_snapshot_class,
 };
 
 #[cfg(test)]
@@ -387,6 +389,9 @@ impl Store {
         }
         transaction.commit()?;
         if changed != 0 {
+            if account.provider == ProviderId::Spotify {
+                crate::providers::refresh_spotify_catalog_bindings(self.directory());
+            }
             telemetry::catalog_invalidated(CatalogInvalidation::CredentialRevoked);
         }
         Ok(changed != 0)
@@ -610,7 +615,10 @@ impl Store {
     }
 }
 
-fn account_binding_is_current(connection: &Connection, account: &Account) -> Result<bool> {
+pub(super) fn account_binding_is_current(
+    connection: &Connection,
+    account: &Account,
+) -> Result<bool> {
     Ok(connection.query_row(
         "SELECT EXISTS (SELECT 1 FROM account_source JOIN account USING (provider, profile_id)
          WHERE provider=?1 AND profile_id=?2 AND credential_ref=?3

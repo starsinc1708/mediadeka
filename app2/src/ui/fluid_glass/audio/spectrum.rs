@@ -1,10 +1,10 @@
-use std::f32::consts::TAU;
+use std::{f32::consts::TAU, sync::LazyLock};
 
-use super::AudioFeatures;
+use super::{AudioFeatures, SPECTRUM_BANDS};
 
 pub(super) const SAMPLE_RATE: usize = 48_000;
 pub(super) const FRAME_BYTES: usize = 2 * size_of::<f32>();
-const FFT_SIZE: usize = 2048;
+pub(super) const FFT_SIZE: usize = 2048;
 const HOP_SIZE: usize = FFT_SIZE / 2;
 const HOP_SECONDS: f32 = HOP_SIZE as f32 / SAMPLE_RATE as f32;
 const BAND_ENDS_HZ: [usize; 6] = [60, 250, 500, 2_000, 4_000, 20_001];
@@ -15,18 +15,43 @@ const LOUDNESS_REFERENCE: f32 = 0.12;
 const LOUDNESS_DECAY: f32 = 8.0;
 const MIN_BEAT_INTERVAL: f32 = 0.18;
 
+struct Plan {
+    hann: [f32; FFT_SIZE],
+    twiddles: [(f32, f32); FFT_SIZE / 2],
+    spectral_scale: f32,
+    display_bin_ends: [usize; SPECTRUM_BANDS],
+}
+
+static PLAN: LazyLock<Plan> = LazyLock::new(|| {
+    let hann = std::array::from_fn(|i| (1. - (TAU * i as f32 / (FFT_SIZE - 1) as f32).cos()) * 0.5);
+    let window_energy: f32 = hann.iter().map(|value| value * value).sum();
+    Plan {
+        hann,
+        twiddles: std::array::from_fn(|i| {
+            let (sin, cos) = (-TAU * i as f32 / FFT_SIZE as f32).sin_cos();
+            (cos, sin)
+        }),
+        spectral_scale: 0.5 / (FFT_SIZE as f32 * window_energy),
+        display_bin_ends: std::array::from_fn(|band| {
+            let fraction = (band + 1) as f32 / SPECTRUM_BANDS as f32;
+            let hz = 200. * ((1. + AUDIBLE_END_HZ as f32 / 200.).powf(fraction) - 1.);
+            (hz * FFT_SIZE as f32 / SAMPLE_RATE as f32).round() as usize
+        }),
+    }
+});
+
 #[derive(Debug, Default, PartialEq)]
 pub(super) struct Measurement {
     pub(super) features: AudioFeatures,
     pub(super) envelope_rms: f32,
+    pub(super) bands: [f32; SPECTRUM_BANDS],
 }
 
 pub(super) struct Spectrum {
     ring: [(f32, f32); FFT_SIZE],
     values: [(f32, f32); FFT_SIZE],
-    hann: [f32; FFT_SIZE],
-    twiddles: [(f32, f32); FFT_SIZE / 2],
-    spectral_scale: f32,
+    features_enabled: bool,
+    display_enabled: bool,
     next: usize,
     until_window: usize,
     previous_bins: [f32; FFT_SIZE / 2],
@@ -40,18 +65,11 @@ impl Spectrum {
     pub(super) const HOP: f32 = HOP_SECONDS;
 
     pub(super) fn new() -> Self {
-        let hann: [f32; FFT_SIZE] =
-            std::array::from_fn(|i| (1. - (TAU * i as f32 / (FFT_SIZE - 1) as f32).cos()) * 0.5);
-        let window_energy: f32 = hann.iter().map(|value| value * value).sum();
         Self {
             ring: [(0., 0.); FFT_SIZE],
             values: [(0., 0.); FFT_SIZE],
-            hann,
-            twiddles: std::array::from_fn(|i| {
-                let (sin, cos) = (-TAU * i as f32 / FFT_SIZE as f32).sin_cos();
-                (cos, sin)
-            }),
-            spectral_scale: 0.5 / (FFT_SIZE as f32 * window_energy),
+            features_enabled: true,
+            display_enabled: false,
             next: 0,
             until_window: FFT_SIZE,
             previous_bins: [0.; FFT_SIZE / 2],
@@ -75,11 +93,24 @@ impl Spectrum {
         }
     }
 
+    #[cfg(windows)]
+    pub(super) fn set_demand(&mut self, features: bool, display: bool) {
+        if self.features_enabled != features {
+            self.reset_feature_history();
+            self.features_enabled = features;
+        }
+        self.display_enabled = display;
+    }
+
     pub(super) fn reset(&mut self) {
         self.next = 0;
         self.until_window = FFT_SIZE;
-        self.previous_bins.fill(0.);
         self.loudness = 0.;
+        self.reset_feature_history();
+    }
+
+    fn reset_feature_history(&mut self) {
+        self.previous_bins.fill(0.);
         self.flux_average = 0.;
         self.previous_low = 0.;
         self.beat_cooldown = 0.;
@@ -88,28 +119,66 @@ impl Spectrum {
     fn measure(&mut self) -> Measurement {
         let mut energy = 0.;
         let mut peak = 0.0_f32;
-        for (i, weight) in self.hann.iter().enumerate() {
-            let (left, right) = self.ring[(self.next + i) & (FFT_SIZE - 1)];
-            energy += left * left + right * right;
-            peak = peak.max(left.abs()).max(right.abs());
-            let reversed = i.reverse_bits() >> (usize::BITS - FFT_SIZE.ilog2());
-            // One complex FFT handles both real channels, including opposite phase.
-            self.values[reversed] = (left * weight, right * weight);
+        let frequency_needed = self.features_enabled || self.display_enabled;
+        let samples = self.ring[self.next..]
+            .iter()
+            .chain(self.ring[..self.next].iter());
+        if frequency_needed {
+            let plan = &*PLAN;
+            for (i, (&(left, right), weight)) in samples.zip(&plan.hann).enumerate() {
+                energy += left * left + right * right;
+                peak = peak.max(left.abs()).max(right.abs());
+                let reversed = i.reverse_bits() >> (usize::BITS - FFT_SIZE.ilog2());
+                self.values[reversed] = (left * weight, right * weight);
+            }
+        } else {
+            for &(left, right) in samples {
+                energy += left * left + right * right;
+                peak = peak.max(left.abs()).max(right.abs());
+            }
         }
         let rms = (energy / (2 * FFT_SIZE) as f32).sqrt();
         self.loudness = rms.max(self.loudness * (-HOP_SECONDS / LOUDNESS_DECAY).exp());
-        self.beat_cooldown = (self.beat_cooldown - HOP_SECONDS).max(0.);
+        if self.features_enabled {
+            self.beat_cooldown = (self.beat_cooldown - HOP_SECONDS).max(0.);
+        }
         if rms < QUIET_FLOOR {
-            self.previous_bins.fill(0.);
-            self.flux_average *= 0.96;
-            self.previous_low = 0.;
+            if self.features_enabled {
+                self.previous_bins.fill(0.);
+                self.flux_average *= 0.96;
+                self.previous_low = 0.;
+            }
             return Measurement::default();
         }
 
-        self.fft();
-        let (energy, flux, centroid) = self.measure_bins();
         let gain = (LOUDNESS_REFERENCE / self.loudness).sqrt().clamp(0.65, 5.);
         let level = |amplitude| normalize(amplitude * gain);
+        let mut bands = [0.; SPECTRUM_BANDS];
+        if !frequency_needed {
+            return Measurement {
+                features: AudioFeatures {
+                    rms: level(rms),
+                    peak: level(peak),
+                    ..AudioFeatures::default()
+                },
+                envelope_rms: normalize(rms),
+                bands,
+            };
+        }
+        let plan = &*PLAN;
+        self.fft(plan);
+        let (energy, flux, centroid) = self.measure_bins(&mut bands, plan);
+        if !self.features_enabled {
+            return Measurement {
+                features: AudioFeatures {
+                    rms: level(rms),
+                    peak: level(peak),
+                    ..AudioFeatures::default()
+                },
+                envelope_rms: normalize(rms),
+                bands: bands.map(|power| level(power.sqrt())),
+            };
+        }
         let [sub_bass, bass, low_mid, mid, high_mid, treble] =
             energy.map(|power| level(power.sqrt()));
         let low = (energy[0] + energy[1]).sqrt();
@@ -139,10 +208,15 @@ impl Spectrum {
                 beat_strength: beat,
             },
             envelope_rms: normalize(rms),
+            bands: if self.display_enabled {
+                bands.map(|power| level(power.sqrt()))
+            } else {
+                bands
+            },
         }
     }
 
-    fn fft(&mut self) {
+    fn fft(&mut self, plan: &Plan) {
         for power in 1..=FFT_SIZE.ilog2() {
             let width = 1 << power;
             let half = width / 2;
@@ -150,7 +224,7 @@ impl Spectrum {
             for group in self.values.chunks_exact_mut(width) {
                 let (left, right) = group.split_at_mut(half);
                 for (i, (a, b)) in left.iter_mut().zip(right).enumerate() {
-                    let (cos, sin) = self.twiddles[i * twiddle_step];
+                    let (cos, sin) = plan.twiddles[i * twiddle_step];
                     let rotated = (b.0 * cos - b.1 * sin, b.0 * sin + b.1 * cos);
                     *b = (a.0 - rotated.0, a.1 - rotated.1);
                     *a = (a.0 + rotated.0, a.1 + rotated.1);
@@ -159,25 +233,40 @@ impl Spectrum {
         }
     }
 
-    fn measure_bins(&mut self) -> ([f32; 6], f32, f32) {
+    fn measure_bins(
+        &mut self,
+        display: &mut [f32; SPECTRUM_BANDS],
+        plan: &Plan,
+    ) -> ([f32; 6], f32, f32) {
         let mut energy = [0.; 6];
         let mut total = 0.;
         let mut weighted_hz = 0.;
         let mut flux = 0.;
         let mut previous_total = 0.;
         let mut band = 0;
+        let mut display_band = 0;
         for bin in 1..FFT_SIZE / 2 {
             let hz = bin * SAMPLE_RATE / FFT_SIZE;
             if hz > AUDIBLE_END_HZ {
                 break;
             }
-            while hz >= BAND_ENDS_HZ[band] {
-                band += 1;
-            }
             let power = |(re, im): (f32, f32)| re * re + im * im;
             // These two coefficients give twice the sum of both channels' energies.
             let bin_power = (power(self.values[bin]) + power(self.values[FFT_SIZE - bin]))
-                * self.spectral_scale;
+                * plan.spectral_scale;
+            if self.display_enabled {
+                while display_band + 1 < SPECTRUM_BANDS && bin > plan.display_bin_ends[display_band]
+                {
+                    display_band += 1;
+                }
+                display[display_band] += bin_power;
+            }
+            if !self.features_enabled {
+                continue;
+            }
+            while hz >= BAND_ENDS_HZ[band] {
+                band += 1;
+            }
             energy[band] += bin_power;
             let magnitude = bin_power.sqrt();
             let previous = std::mem::replace(&mut self.previous_bins[bin], magnitude);

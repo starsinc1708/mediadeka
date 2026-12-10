@@ -379,6 +379,7 @@ impl Driver {
                 self.listening = ListeningClock::default();
                 self.frame.listened = Duration::ZERO;
                 self.frame.seek_revision = 0;
+                self.frame.sound.strict_source = source_start.preference.strict_provider();
                 self.reset_transition();
                 self.measured_play = None;
                 self.prefer_uncensored = prefer_uncensored;
@@ -507,7 +508,6 @@ impl Driver {
     fn mpv(&mut self) -> Result<&Mpv, String> {
         if self.mpv.is_none() {
             let mpv = Mpv::open()?;
-            mpv.set_option(c"replaygain", self.replaygain_option())?;
             let _ = mpv.set_option(c"audio-exclusive", self.output_mode.mpv_exclusive());
             mpv.set(c"volume", &self.internal_volume().to_string())?;
             if self.frame.device != DEFAULT_AUDIO_DEVICE {
@@ -526,7 +526,7 @@ impl Driver {
             if let Err(error) = self.apply_equalizer(&mpv) {
                 self.frame.error = Some(error);
             }
-            if let Err(error) = self.apply_loudness(&mpv) {
+            if let Err(error) = self.apply_level_processing(&mpv) {
                 self.frame.error = Some(error);
             }
             self.mpv = Some(mpv);
@@ -546,6 +546,7 @@ impl Driver {
         self.cancel_transition();
         self.frame.sound.decoded_signal = None;
         self.frame.sound.output_signal = None;
+        self.frame.sound.audio_profile = None;
         self.frame.mode = None;
         self.frame.exclusive = AudioSupport::Unknown;
         self.frame.bit_perfect = AudioSupport::Unknown;
@@ -807,6 +808,7 @@ impl Driver {
                     self.frame.sound.decoded_signal = mpv.decoded_signal();
                     self.frame.sound.output_signal = mpv.output_signal();
                 }
+                self.transition_audio_changed();
                 if std::mem::take(&mut self.skip_audio_change) {
                     return Ok(());
                 }
@@ -937,14 +939,13 @@ impl Driver {
     fn apply_output_mode(&self, mpv: &Mpv) -> Result<(), String> {
         let _ = mpv.set_option(c"audio-exclusive", self.output_mode.mpv_exclusive());
         if self.output_mode.bypasses_dsp() {
-            mpv.set_option(c"replaygain", c"no")?;
             mpv.set(c"volume", "100")?;
         } else {
-            mpv.set_option(c"replaygain", self.replaygain_option())?;
             mpv.set(c"volume", &Self::percent(self.frame.volume).to_string())?;
         }
-        self.apply_equalizer(mpv)?;
-        self.apply_loudness(mpv)
+        let level = self.apply_level_processing(mpv);
+        let equalizer = self.apply_equalizer(mpv);
+        level.and(equalizer)
     }
 
     fn replaygain_option(&self) -> &'static std::ffi::CStr {

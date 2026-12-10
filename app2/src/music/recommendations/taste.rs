@@ -22,6 +22,7 @@ const PROFILE_LIMIT: usize = 50;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum TasteEventKind {
+    Started,
     Play,
     Like,
     Skip,
@@ -81,6 +82,7 @@ fn event_sort_key(event: &TasteEvent) -> EventSortKey {
 
 fn kind_rank(kind: TasteEventKind) -> u8 {
     match kind {
+        TasteEventKind::Started => 5,
         TasteEventKind::Play => 0,
         TasteEventKind::Like => 1,
         TasteEventKind::Skip => 2,
@@ -125,6 +127,7 @@ pub(crate) struct SimilarArtist {
     pub artist: String,
     pub name: String,
     pub weight: f32,
+    listening_evidence: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -147,7 +150,7 @@ pub(crate) struct Candidate {
     pub genres: Vec<String>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Reason {
     ColdStart,
     LikedArtist(String),
@@ -204,7 +207,9 @@ impl TasteProfile {
                     TasteEventKind::Play if completed => artist.plays += 1,
                     TasteEventKind::Like => artist.likes += 1,
                     TasteEventKind::Skip | TasteEventKind::Hide => artist.skips += 1,
-                    TasteEventKind::Play | TasteEventKind::PreferArtist => {}
+                    TasteEventKind::Started
+                    | TasteEventKind::Play
+                    | TasteEventKind::PreferArtist => {}
                 }
             }
             if weight > 0.0 {
@@ -233,7 +238,7 @@ impl TasteProfile {
                 TasteEventKind::Like => recording.liked = true,
                 TasteEventKind::Skip => recording.skips += 1,
                 TasteEventKind::Hide => recording.hidden = true,
-                TasteEventKind::Play | TasteEventKind::PreferArtist => {}
+                TasteEventKind::Started | TasteEventKind::Play | TasteEventKind::PreferArtist => {}
             }
         }
 
@@ -363,7 +368,7 @@ pub(crate) fn recommend(
         .filter_map(|candidate| {
             let key = recording_key(&candidate.recording, &candidate.title, &candidate.artist);
             let id = recommendation_id(candidate, &key)?;
-            let evaluation = evaluate(profile, candidate, &key);
+            let evaluation = evaluate(profile, candidate, &key, false);
             let selected = match shelf {
                 Shelf::SimilarArtists => evaluation.similar_artist && !evaluation.known_recording,
                 Shelf::Genre => evaluation.genre_match && !evaluation.known_recording,
@@ -451,20 +456,25 @@ struct RecordingAggregate {
 }
 
 #[derive(Default)]
-struct Evaluation {
-    score: f32,
-    reasons: Vec<Reason>,
-    known_artist: bool,
-    negative_artist: bool,
-    similar_artist: bool,
-    genre_match: bool,
-    repeat: bool,
-    discovery: bool,
-    hidden: bool,
-    known_recording: bool,
+pub(super) struct Evaluation {
+    pub(super) score: f32,
+    pub(super) reasons: Vec<Reason>,
+    pub(super) known_artist: bool,
+    pub(super) negative_artist: bool,
+    pub(super) similar_artist: bool,
+    pub(super) genre_match: bool,
+    pub(super) repeat: bool,
+    pub(super) discovery: bool,
+    pub(super) hidden: bool,
+    pub(super) known_recording: bool,
 }
 
-fn evaluate(profile: &TasteProfile, candidate: &Candidate, key: &str) -> Evaluation {
+pub(super) fn evaluate(
+    profile: &TasteProfile,
+    candidate: &Candidate,
+    key: &str,
+    observed_recording: bool,
+) -> Evaluation {
     let credits = credit_map(&candidate.artist, &candidate.artists);
     let genres = genre_map(&candidate.genres);
     let mut evaluation = Evaluation::default();
@@ -487,9 +497,11 @@ fn evaluate(profile: &TasteProfile, candidate: &Candidate, key: &str) -> Evaluat
             for relation in relations {
                 evaluation.score += relation.weight * credit_share * SIMILAR_WEIGHT;
                 evaluation.similar_artist = true;
-                evaluation
-                    .reasons
-                    .push(Reason::SimilarArtist(relation.name.clone()));
+                if relation.listening_evidence {
+                    evaluation
+                        .reasons
+                        .push(Reason::SimilarArtist(relation.name.clone()));
+                }
             }
         }
     }
@@ -524,7 +536,8 @@ fn evaluate(profile: &TasteProfile, candidate: &Candidate, key: &str) -> Evaluat
             evaluation.reasons.push(Reason::Repeat(recording.plays));
         }
     }
-    if !evaluation.known_recording
+    if !observed_recording
+        && !evaluation.known_recording
         && !evaluation.hidden
         && profile.confidence >= MIN_DISCOVERY_CONFIDENCE
         && (evaluation.known_artist || evaluation.similar_artist || evaluation.genre_match)
@@ -536,13 +549,20 @@ fn evaluate(profile: &TasteProfile, candidate: &Candidate, key: &str) -> Evaluat
     evaluation
 }
 
+#[derive(Clone, Copy, Default)]
+struct PairEvidence {
+    weight: f32,
+    freshest: f32,
+    listening_evidence: bool,
+}
+
 fn build_similar(
     events: &[&TasteEvent],
     now: i64,
     artists: &[ArtistAffinity],
 ) -> BTreeMap<String, Vec<SimilarArtist>> {
     let mut names = BTreeMap::<String, String>::new();
-    let mut links = BTreeMap::<(String, String), f32>::new();
+    let mut links = BTreeMap::<(String, String), PairEvidence>::new();
     let sessions = events
         .iter()
         .copied()
@@ -566,8 +586,9 @@ fn build_similar(
         if left_credits.is_empty() || right_credits.is_empty() {
             continue;
         }
-        let weight = recency(left.at, now).min(recency(right.at, now))
-            / (left_credits.len() * right_credits.len()) as f32;
+        let freshness = recency(left.at, now).min(recency(right.at, now));
+        let weight = freshness / (left_credits.len() * right_credits.len()) as f32;
+        let listened = left.kind == TasteEventKind::Play && right.kind == TasteEventKind::Play;
         for (left_key, left_name) in &left_credits {
             for (right_key, right_name) in &right_credits {
                 if left_key == right_key {
@@ -579,33 +600,36 @@ fn build_similar(
                 names
                     .entry(right_key.clone())
                     .or_insert_with(|| right_name.clone());
-                let pair = ordered_pair(left_key, right_key);
-                *links.entry(pair).or_default() += weight;
+                let evidence = links.entry(ordered_pair(left_key, right_key)).or_default();
+                evidence.weight += weight;
+                evidence.freshest = evidence.freshest.max(freshness);
+                evidence.listening_evidence |= listened;
             }
         }
     }
 
-    let mut grouped = BTreeMap::<String, Vec<(String, f32)>>::new();
-    for ((left, right), weight) in links {
+    let mut grouped = BTreeMap::<String, Vec<(String, PairEvidence)>>::new();
+    for ((left, right), evidence) in links {
         grouped
             .entry(left.clone())
             .or_default()
-            .push((right.clone(), weight));
-        grouped.entry(right).or_default().push((left, weight));
+            .push((right.clone(), evidence));
+        grouped.entry(right).or_default().push((left, evidence));
     }
-    let mut normalized = BTreeMap::<String, Vec<(String, f32)>>::new();
+    let mut normalized = BTreeMap::<String, Vec<(String, f32, bool)>>::new();
     for (source, mut targets) in grouped {
         let max = targets
             .iter()
-            .map(|(_, weight)| *weight)
+            .map(|(_, evidence)| evidence.weight)
             .fold(0.0, f32::max)
             .max(f32::EPSILON);
         targets.sort_by(|left, right| left.0.cmp(&right.0));
-        for (target, weight) in targets {
-            normalized
-                .entry(target)
-                .or_default()
-                .push((source.clone(), weight / max));
+        for (target, evidence) in targets {
+            normalized.entry(target).or_default().push((
+                source.clone(),
+                (evidence.weight / max) * evidence.freshest,
+                evidence.listening_evidence,
+            ));
         }
     }
     let scores = artists
@@ -616,7 +640,7 @@ fn build_similar(
     for (target, relations) in normalized {
         let mut relations = relations
             .into_iter()
-            .filter_map(|(source, weight)| {
+            .filter_map(|(source, weight, listening_evidence)| {
                 let source_score = *scores.get(source.as_str())?;
                 if source_score <= 0.0 {
                     return None;
@@ -626,6 +650,7 @@ fn build_similar(
                     artist: source,
                     name,
                     weight: (weight * source_score).clamp(0.0, 1.0),
+                    listening_evidence,
                 })
             })
             .collect::<Vec<_>>();
@@ -647,6 +672,7 @@ fn build_similar(
 fn event_weight(event: &TasteEvent, now: i64) -> (f32, bool) {
     let decay = recency(event.at, now);
     match event.kind {
+        TasteEventKind::Started => (0.25 * decay, false),
         TasteEventKind::Play => {
             let (weight, completed) = play_weight(event);
             (weight * decay, completed)

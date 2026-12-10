@@ -79,7 +79,8 @@ pub(crate) use history::{HistoryRecord, LIMIT as HISTORY_LIMIT, LocalTimestamp};
 pub(crate) use home_cache::{CONNECTED_FEED_TEST_CHILD, HOME_CACHE_BUSY_OBSERVED};
 pub(crate) use home_cache::{CacheScope, Snapshot};
 pub(crate) use listening_stats::{
-    ListeningStatsPeriod, ListeningStatsReport, listening_metadata_scope,
+    ListeningStatsDetail, ListeningStatsEntity, ListeningStatsPeriod, ListeningStatsReport,
+    ListeningStatsSourceFilter, listening_metadata_scope,
 };
 pub(crate) use local_changes::{LocalChange, LocalChangeReceipt, LocalChangeState};
 pub(crate) use lyrics::LyricsSnapshotSave;
@@ -92,12 +93,12 @@ pub(crate) use pins::{NewPin, PinId, PinnedKind, PinnedObject};
 pub(crate) use playlists::membership::ManualPlaylistMembership;
 pub(crate) use playlists::{
     FavoriteScope, FolderChange, FolderScan, ImportProgress, LocalPlaylistSnapshot,
-    LocalPlaylistSummary, is_m3u_path, playlist_name,
+    LocalPlaylistSummary, PlaylistOriginal, is_m3u_path, playlist_name,
 };
 pub(crate) use recommendations::{HIDDEN_RECOMMENDATIONS_PAGE_SIZE, HiddenRecommendation};
 pub(crate) use smart_playlists::{
     SmartHistory, SmartHistoryPeriod, SmartLike, SmartPlaylist, SmartPlaylistFacts,
-    SmartPlaylistRules, SmartSource,
+    SmartPlaylistRules, SmartSource, valid_smart_release_year,
 };
 
 pub(crate) use sound_cache::staging::{AudioStaging, MAX_STAGED_AUDIO_BYTES};
@@ -780,11 +781,41 @@ impl Store {
         let Some(bytes) = bytes else {
             return Ok(None);
         };
-        let (profile_id, credentials): (String, Credentials) = serde_json::from_slice(&bytes)?;
+        let (profile_id, mut credentials): (String, Credentials) = serde_json::from_slice(&bytes)?;
         if profile_id != account.profile.id || credentials.provider() != account.provider {
             return Err(StoreError::InvalidData);
         }
+        if account.provider == ProviderId::Spotify {
+            if reference != account.credential_ref {
+                return Ok(None);
+            }
+            self.bind_spotify_credentials(account, &mut credentials);
+        }
         Ok(Some(credentials))
+    }
+
+    pub(crate) fn bind_spotify_credentials(
+        &self,
+        account: &Account,
+        credentials: &mut Credentials,
+    ) {
+        if let Credentials::Spotify {
+            librespot: Some(saved),
+            ..
+        } = credentials
+            && account.provider == ProviderId::Spotify
+        {
+            let store = self.clone();
+            let account = account.clone();
+            saved.binding = Some(std::sync::Arc::new(
+                crate::providers::SpotifyCatalogBinding::new(
+                    self.directory().to_path_buf(),
+                    account.profile.id.clone(),
+                    account.catalog_access_digest(),
+                    move || store.account_binding_is_current(&account).ok(),
+                ),
+            ));
+        }
     }
 
     #[cfg(test)]
@@ -967,6 +998,9 @@ impl Store {
         })();
         match saved {
             Ok(Some((route, previous_ref))) => {
+                if provider == ProviderId::Spotify {
+                    crate::providers::refresh_spotify_catalog_bindings(self.directory());
+                }
                 if let Some(previous) = previous_ref {
                     changes.discard_retired(&connection, service, &previous);
                 }
@@ -1106,6 +1140,9 @@ impl Store {
         if !commit_if_current(transaction, permit)? {
             return Ok(None);
         }
+        if provider == ProviderId::Spotify {
+            crate::providers::refresh_spotify_catalog_bindings(self.directory());
+        }
         credential_cleanup::report(changes.recover(&connection));
         drop(changes);
         if let Err(error) = self.clean_sound_cache() {
@@ -1123,6 +1160,11 @@ fn restrict_profile_permissions(directory: &Path, database: &Path) -> Result<()>
         fs::set_permissions(database, fs::Permissions::from_mode(0o600))?;
     }
     Ok(())
+}
+
+fn unsigned_column<T: TryFrom<i64>>(row: &rusqlite::Row<'_>, index: usize) -> rusqlite::Result<T> {
+    let value = row.get(index)?;
+    T::try_from(value).map_err(|_| rusqlite::Error::IntegralValueOutOfRange(index, value))
 }
 
 fn schema_version(connection: &Connection) -> Result<usize> {

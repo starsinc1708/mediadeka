@@ -8,7 +8,7 @@ use guise::{Icon, IconName};
 
 use crate::{
     music::{ObjectKind, ObjectRef},
-    providers::{Home, HomeItem, HomeSection, HomeSectionPage, ProviderId},
+    providers::{ErrorKind, Home, HomeItem, HomeSection, HomeSectionPage, ProviderId},
     state::{HomeContent, HomeView, Issue},
     ui::{
         assets::provider_mark,
@@ -70,26 +70,37 @@ impl MainView {
         layout: Layout,
         cx: &Context<Self>,
     ) -> impl IntoElement {
+        if feed.cold() {
+            return super::skeleton::loading(
+                layout,
+                Some(source.provider),
+                (!self.reduced_motion).then(|| self.presentation_time()),
+            )
+            .into_any_element();
+        }
         let collection = feed.snapshot().map(|snapshot| &snapshot.home);
-        let mut content = home_section(view, self.home_notice_rule(cx))
-            .children(self.feed_notice(source, feed, cx));
+        let mut content = section();
         content = if source.provider == ProviderId::SoundCloud {
             content.child(self.soundcloud_home(collection, source, layout, cx))
         } else {
             content.child(self.feed(collection, source, ShelfSurface::Home, layout, cx))
         };
-        content.when(
-            collection.is_some_and(|home| home.items.is_empty()),
-            |body| {
-                body.child(crate::ui::components::content_state::empty_state(
-                    "home-empty-tracks",
-                    crate::tr!("home.feed-empty"),
-                    None,
-                    IconName::Music2,
-                    cx,
-                ))
-            },
-        )
+        content
+            .children(home_switch_notice(view, self.home_notice_rule(cx)))
+            .children(self.feed_notice(source, feed, cx))
+            .when(
+                feed.issue().is_none() && collection.is_some_and(|home| home.items.is_empty()),
+                |body| {
+                    body.child(crate::ui::components::content_state::empty_state(
+                        "home-empty-tracks",
+                        crate::tr!("home.feed-empty"),
+                        None,
+                        IconName::Music2,
+                        cx,
+                    ))
+                },
+            )
+            .into_any_element()
     }
 
     pub(super) fn combined_music_content(
@@ -104,13 +115,24 @@ impl MainView {
             feed.snapshot()
                 .is_some_and(|snapshot| !snapshot.home.items.is_empty())
         });
-        let busy = feeds.iter().any(|(_, feed)| feed.refreshing);
-        home_section(view, self.home_notice_rule(cx))
-            .children(
-                feeds
-                    .iter()
-                    .filter_map(|(source, feed)| self.feed_notice(*source, *feed, cx)),
-            )
+        let cold = feeds.iter().any(|(_, feed)| feed.cold());
+        let known_empty = !feeds.is_empty()
+            && feeds.iter().all(|(_, feed)| {
+                feed.issue().is_none() && feed.snapshot().is_some_and(|s| s.home.items.is_empty())
+            });
+        let switches = home_switch_notice(view, self.home_notice_rule(cx));
+        let notices = self.home_feed_notices(&feeds, cx);
+        if cold && !has_content {
+            return section()
+                .children(switches)
+                .children(notices)
+                .child(super::skeleton::loading(
+                    layout,
+                    None,
+                    (!self.reduced_motion).then(|| self.presentation_time()),
+                ));
+        }
+        section()
             .child(
                 self.combined_feed(
                     feeds
@@ -120,7 +142,9 @@ impl MainView {
                     cx,
                 ),
             )
-            .when(!has_content && !busy, |body| {
+            .children(switches)
+            .children(notices)
+            .when(known_empty && !has_content, |body| {
                 body.child(crate::ui::components::content_state::empty_state(
                     "home-empty-tracks",
                     crate::tr!("home.feeds-empty"),
@@ -162,43 +186,70 @@ impl MainView {
             ))
     }
 
+    pub(super) fn home_feed_notices(
+        &self,
+        feeds: &[(FeedContext<'_>, Feed<'_>)],
+        cx: &Context<Self>,
+    ) -> Vec<Div> {
+        let partial = feeds.iter().any(|(_, feed)| feed.snapshot().is_some())
+            && feeds
+                .iter()
+                .any(|(_, feed)| feed.issue().is_some() && feed.snapshot().is_none());
+        let mut notices = Vec::new();
+        if partial && feeds.len() > 1 {
+            notices.push(notice(
+                "home-sources-partial".into(),
+                crate::tr!("home.discovery-partial").into(),
+                self.home_notice_rule(cx),
+            ));
+        }
+        notices.extend(
+            feeds
+                .iter()
+                .enumerate()
+                .filter_map(|(index, (source, feed))| {
+                    self.feed_notice_with_id(*source, *feed, Some(index), cx)
+                }),
+        );
+        notices
+    }
+
     fn feed_notice(
         &self,
         source: FeedContext<'_>,
         feed: Feed<'_>,
         cx: &Context<Self>,
     ) -> Option<Div> {
-        let issue = feed.issue();
-        let rule = self.home_notice_rule(cx);
-        if !source.combined && feed.refreshing && issue.is_none() {
-            if feed.snapshot().is_some() {
-                return None;
-            }
-            return Some(notice(
-                "home-refreshing".into(),
-                crate::tr!("home.refreshing").into(),
-                rule,
-            ));
-        }
-        let issue = issue?;
+        self.feed_notice_with_id(source, feed, None, cx)
+    }
+
+    fn feed_notice_with_id(
+        &self,
+        source: FeedContext<'_>,
+        feed: Feed<'_>,
+        index: Option<usize>,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
+        let issue = feed.issue()?;
+        let friendly = friendly_issue(issue);
         let (id, detail) = match feed.content? {
             HomeContent::Partial { .. } => (
                 "home-partial-notice",
-                crate::trf!("home.partial-refresh", issue = issue),
+                crate::trf!("home.partial-refresh", issue = friendly),
             ),
             HomeContent::Cached { .. } => (
                 "home-cache-notice",
-                crate::trf!("home.cached-refresh", issue = issue),
+                crate::trf!("home.cached-refresh", issue = friendly),
             ),
-            _ => ("home-empty-notice", issue.to_string()),
+            _ => ("home-empty-notice", friendly.to_owned()),
         };
-        let (id, detail) = if source.combined {
-            (
-                format!("{id}-{}", source.provider.as_str()),
+        let is_combined = source.combined;
+        let (id, detail) = match index {
+            Some(index) if is_combined => (
+                format!("{id}-{}-{index}", source.provider.as_str()),
                 format!("{} · {detail}", source.provider.display_name()),
-            )
-        } else {
-            (id.to_owned(), detail)
+            ),
+            _ => (id.to_owned(), detail),
         };
         let retry = source.key();
         let reconnect = retry.profile.is_some()
@@ -208,32 +259,43 @@ impl MainView {
         } else {
             crate::tr!("action.retry")
         };
-        let retry_id = if source.combined {
-            format!("home-retry-{}", source.provider.as_str())
+        let accessible_name = if is_combined {
+            format!("{label} · {}", source.provider.display_name())
         } else {
-            "home-retry".into()
+            label.to_owned()
         };
-        Some(notice(id, detail, rule).when(!feed.refreshing, |row| {
-            row.child(
-                ControlVariant::TextAction
-                    .text_button(
-                        guise::Button::new(SharedString::from(retry_id), label)
-                            .variant(guise::Variant::Default)
-                            .accessible_name(label)
-                            .size(guise::Size::Xs)
-                            .tab_order(31),
-                        self.glass_controls(cx),
-                    )
-                    .on_click(cx.listener(move |view, _, window, cx| {
-                        if reconnect {
-                            view.show_music_page(crate::ui::workspace::Page::Settings, window, cx);
-                            view.open_settings_connection(retry.provider, window, cx);
-                        } else {
-                            view.refresh_home_source(retry.clone(), cx);
-                        }
-                    })),
-            )
-        }))
+        let retry_id = index.filter(|_| is_combined).map_or_else(
+            || "home-retry".to_owned(),
+            |i| format!("home-retry-{}-{i}", source.provider.as_str()),
+        );
+        Some(notice(id, detail, self.home_notice_rule(cx)).when(
+            !feed.refreshing && (reconnect || feed.can_refresh()),
+            |row| {
+                row.child(
+                    ControlVariant::TextAction
+                        .text_button(
+                            guise::Button::new(SharedString::from(retry_id), label)
+                                .variant(guise::Variant::Default)
+                                .accessible_name(accessible_name)
+                                .size(guise::Size::Xs)
+                                .tab_order(31),
+                            self.glass_controls(cx),
+                        )
+                        .on_click(cx.listener(move |view, _, window, cx| {
+                            if reconnect {
+                                view.show_music_page(
+                                    crate::ui::workspace::Page::Settings,
+                                    window,
+                                    cx,
+                                );
+                                view.open_settings_connection(retry.provider, window, cx);
+                            } else {
+                                view.refresh_home_source(retry.clone(), cx);
+                            }
+                        })),
+                )
+            },
+        ))
     }
 
     fn home_notice_rule(&self, cx: &Context<Self>) -> Hsla {
@@ -246,10 +308,26 @@ impl MainView {
     }
 }
 
-fn home_section(view: &HomeView, rule: Hsla) -> Div {
-    section().when_some(view.switch_issue.as_ref(), |body, issue| {
-        body.child(notice("home-switch-notice".into(), issue.to_string(), rule))
+fn home_switch_notice(view: &HomeView, rule: Hsla) -> Option<Div> {
+    view.switch_issue.as_ref().map(|issue| {
+        notice(
+            "home-switch-notice".into(),
+            friendly_issue(issue).into(),
+            rule,
+        )
     })
+}
+
+fn friendly_issue(issue: &Issue) -> &'static str {
+    match issue {
+        Issue::Provider(error) if error.needs_sign_in() => crate::tr!("home.discovery-sign-in"),
+        Issue::Provider(error) => match &error.kind {
+            ErrorKind::Network => crate::tr!("home.discovery-offline"),
+            ErrorKind::RateLimited { .. } => crate::tr!("home.discovery-rate-limit"),
+            _ => crate::tr!("home.discovery-unavailable"),
+        },
+        Issue::Storage(_) => crate::tr!("home.discovery-storage-error"),
+    }
 }
 
 fn notice(id: String, detail: String, rule: Hsla) -> Div {
@@ -258,9 +336,9 @@ fn notice(id: String, detail: String, rule: Hsla) -> Div {
         .flex()
         .flex_wrap()
         .items_center()
-        .gap(px(9.))
-        .pl(px(11.))
-        .py(px(7.))
+        .gap(px(8.))
+        .pl(px(10.))
+        .py(px(4.))
         .border_l_1()
         .border_color(rule)
         .child(label(SharedString::from(id), detail).min_w_0().flex_1())
@@ -290,16 +368,23 @@ fn soundcloud_activity(
     glass: Material,
     cx: &Context<MainView>,
 ) -> Stateful<Div> {
-    let legacy = home.sections.is_empty().then_some(home.items.as_slice());
-    let tracks = legacy
+    let legacy = home
+        .sections
+        .is_empty()
+        .then_some(home.items.iter().enumerate())
         .into_iter()
-        .chain(
-            home.sections
-                .iter()
-                .filter(|group| group.page == HomeSectionPage::Activity)
-                .filter_map(|group| section_items(home, group)),
-        )
         .flatten();
+    let tracks = home
+        .sections
+        .iter()
+        .filter(|group| group.page == HomeSectionPage::Activity)
+        .filter_map(|group| section_items(home, group).map(|items| (group.start, items)))
+        .flat_map(|(start, items)| {
+            items
+                .iter()
+                .enumerate()
+                .map(move |(offset, item)| (start + offset, item))
+        });
     section()
         .id("home-activity-feed")
         .accessibility_id("home-activity-feed")
@@ -312,7 +397,7 @@ fn soundcloud_activity(
                 .role(Role::Heading)
                 .aria_label(crate::tr!("home.soundcloud-activity")),
         )
-        .children(tracks.enumerate().map(|(index, track)| {
+        .children(legacy.chain(tracks).map(|(index, track)| {
             track_item(
                 view,
                 source,
@@ -345,8 +430,8 @@ fn label(id: impl Into<SharedString>, text: impl Into<SharedString>) -> Stateful
     div()
         .id(id.clone())
         .accessibility_id(id)
-        .role(Role::Label)
-        .aria_value(text.clone())
+        .role(Role::Status)
+        .aria_label(text.clone())
         .text_size(px(13.))
         .line_height(px(19.))
         .text_color(secondary())

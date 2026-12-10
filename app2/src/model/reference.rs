@@ -191,7 +191,7 @@ fn spotify_id(id: &str) -> bool {
     id.len() == 22 && id.bytes().all(|byte| byte.is_ascii_alphanumeric())
 }
 
-fn jellyfin_item_id(id: &str) -> bool {
+pub(crate) fn jellyfin_item_id(id: &str) -> bool {
     match id.as_bytes() {
         bytes if bytes.len() == 32 => bytes.iter().all(u8::is_ascii_hexdigit),
         bytes if bytes.len() == 36 => bytes.iter().enumerate().all(|(index, byte)| {

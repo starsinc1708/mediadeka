@@ -13,10 +13,12 @@ use url::Url;
 
 use super::{
     PublicLink,
-    http::{self, LookupError, Result},
+    http::{self, Result},
     metadata::{PublicMetadata, items, number, text, track_row, valid_region, year},
     public_link,
 };
+
+pub(in crate::music) use super::http::LookupError;
 
 const REQUEST_INTERVAL: Duration = Duration::from_millis(1_250);
 const MAX_SLOT_WAIT: Duration = Duration::from_secs(3);
@@ -49,7 +51,7 @@ pub(super) fn release(
         relation_active(relation)
             .then(|| relation["release"]["id"].as_str())
             .flatten()
-            .filter(|id| valid_uuid(id))
+            .filter(|id| crate::model::valid_mbid(id))
     });
     let id = releases.next().ok_or(LookupError::Missing)?;
     if releases.any(|other| other != id) {
@@ -129,6 +131,9 @@ fn edition(release: &Value, link: &PublicLink, region: &str) -> Option<PublicMet
         artists: credits(&release["artist-credit"]),
         year: year(&release["date"]),
         barcode: Some(barcode),
+        release_mbid: release["id"]
+            .as_str()
+            .and_then(crate::music::identity::normalize_mbid),
         tracks,
         ..PublicMetadata::default()
     })
@@ -136,17 +141,6 @@ fn edition(release: &Value, link: &PublicLink, region: &str) -> Option<PublicMet
 
 fn credits(value: &Value) -> Vec<String> {
     items(value).filter_map(|row| text(&row["name"])).collect()
-}
-
-fn valid_uuid(id: &str) -> bool {
-    id.len() == 36
-        && id.bytes().enumerate().all(|(index, digit)| {
-            if matches!(index, 8 | 13 | 18 | 23) {
-                digit == b'-'
-            } else {
-                digit.is_ascii_hexdigit()
-            }
-        })
 }
 
 fn valid_barcode(value: &str) -> bool {
@@ -157,7 +151,62 @@ fn url<const N: usize>(base: &str, parameters: [(&str, &str); N]) -> Result<Url>
     Url::parse_with_params(base, parameters).map_err(|_| LookupError::Unsupported)
 }
 
+pub(in crate::music) fn lookup(url: &Url, cancelled: &AtomicBool) -> Result<Value> {
+    request(&http::client(), url, cancelled)
+}
+
+pub(in crate::music) fn contact_configured() -> bool {
+    configured_user_agent().is_some()
+}
+
+fn configured_user_agent() -> Option<String> {
+    let contact = std::env::var("MEDIADEKA_MUSICBRAINZ_CONTACT").ok()?;
+    let value = contact.trim();
+    if value.is_empty()
+        || value.len() > 254
+        || !value
+            .bytes()
+            .all(|byte| byte.is_ascii_graphic() && !matches!(byte, b'(' | b')' | b'\\'))
+    {
+        return None;
+    }
+    let valid_host = |domain: &str| {
+        domain.contains('.')
+            && domain.split('.').all(|label| {
+                !label.is_empty()
+                    && label.len() <= 63
+                    && !label.starts_with('-')
+                    && !label.ends_with('-')
+                    && label
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+            })
+    };
+    let valid = if let Ok(url) = Url::parse(value) {
+        url.scheme() == "https"
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.query().is_none()
+            && url.fragment().is_none()
+            && url.domain().is_some_and(valid_host)
+    } else {
+        value.split_once('@').is_some_and(|(local, domain)| {
+            !local.is_empty()
+                && local.len() <= 64
+                && !local.starts_with('.')
+                && !local.ends_with('.')
+                && !local.contains("..")
+                && local.bytes().all(|byte| {
+                    byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'+' | b'-')
+                })
+                && valid_host(domain)
+        })
+    };
+    valid.then(|| format!("Mediadeka/{} ({value})", env!("CARGO_PKG_VERSION")))
+}
+
 fn request(agent: &Agent, url: &Url, cancelled: &AtomicBool) -> Result<Value> {
+    let user_agent = configured_user_agent().ok_or(LookupError::Unsupported)?;
     let deadline = Instant::now() + MAX_SLOT_WAIT;
     loop {
         if cancelled.load(Ordering::Relaxed) {
@@ -181,7 +230,7 @@ fn request(agent: &Agent, url: &Url, cancelled: &AtomicBool) -> Result<Value> {
         }
         thread::sleep(delay.min(Duration::from_millis(100)));
     }
-    let result = http::json(agent, url.as_str(), cancelled);
+    let result = http::musicbrainz_json(agent, url, &user_agent, cancelled);
     if let Err(LookupError::Temporary(delay)) = result {
         let mut next = NEXT_REQUEST
             .lock()

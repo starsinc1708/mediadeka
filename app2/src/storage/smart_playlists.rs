@@ -5,11 +5,14 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use rusqlite::{OptionalExtension, Row, params};
+use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    model::normalized, music::likes::LikeIdentity, playlist::Media, providers::ProviderId,
+    model::{ObjectKind, ObjectRef, normalized, parse_scoped_key, region},
+    music::likes::LikeIdentity,
+    playlist::Media,
+    providers::ProviderId,
 };
 
 use super::{Result, Store, StoreError, playlist_name, provider_id};
@@ -38,6 +41,10 @@ pub(crate) struct SmartPlaylistRules {
     pub artist: Option<String>,
     pub history: SmartHistory,
     pub liked: SmartLike,
+    #[serde(default)]
+    pub offline_only: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release_year: Option<u32>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
@@ -93,6 +100,10 @@ pub(crate) struct SmartPlaylist {
     pub rules: SmartPlaylistRules,
 }
 
+pub(crate) fn valid_smart_release_year(year: u32) -> bool {
+    (1000..=9999).contains(&year)
+}
+
 fn stored_rule(row: &Row<'_>) -> rusqlite::Result<(i64, String, i64, String)> {
     Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
 }
@@ -124,6 +135,18 @@ fn validate(rules: &SmartPlaylistRules) -> Result<SmartPlaylistRules> {
         return Err(StoreError::PlaylistInput(
             tr!("smart-playlist.artist-required").into(),
         ));
+    }
+    if let Some(year) = rules.release_year {
+        if !valid_smart_release_year(year) {
+            return Err(StoreError::PlaylistInput(
+                tr!("smart-playlist.year-invalid").into(),
+            ));
+        }
+        if rules.source == SmartSource::Local {
+            return Err(StoreError::PlaylistInput(
+                tr!("smart-playlist.year-local-unsupported").into(),
+            ));
+        }
     }
     Ok(rules)
 }
@@ -198,6 +221,7 @@ pub(crate) struct SmartPlaylistFacts {
     pub remote_likes: HashMap<LikeIdentity, bool>,
     pub latest_starts: HashMap<LikeIdentity, i64>,
     pub next_start: HashMap<LikeIdentity, i64>,
+    pub release_years: HashMap<ProviderId, HashMap<ObjectRef, u32>>,
     pub now: i64,
 }
 
@@ -207,6 +231,52 @@ impl SmartPlaylistFacts {
             .duration_since(UNIX_EPOCH)
             .map_or(0, |time| i64::try_from(time.as_secs()).unwrap_or(i64::MAX));
         Self::read_at(store, rules, now)
+    }
+
+    fn read_release_years(
+        connection: &Connection,
+        source: SmartSource,
+    ) -> Result<HashMap<ProviderId, HashMap<ObjectRef, u32>>> {
+        let mut query = connection.prepare(&format!(
+            "SELECT provider, slot,
+                    json_extract(CASE WHEN json_valid(payload) THEN payload END, '$.reference'),
+                    json_extract(CASE WHEN json_valid(payload) THEN payload END, '$.year')
+             FROM music_snapshot JOIN ({ACTIVE_ACCOUNT}) USING (provider, profile_id)
+             WHERE region=?1 AND (slot GLOB 'track:*' OR slot GLOB 'album:*')
+               AND CASE WHEN json_valid(payload) THEN
+                   json_type(payload, '$.year') = 'integer'
+                   AND json_type(payload, '$.reference') = 'object' END
+               AND (?2 IS NULL OR provider=?2)"
+        ))?;
+        let provider = match source {
+            SmartSource::Provider(provider) => Some(provider.as_str()),
+            _ => None,
+        };
+        let mut rows = query.query(params![region(), provider])?;
+        let mut years = HashMap::<_, HashMap<_, _>>::new();
+        while let Some(row) = rows.next()? {
+            let provider = provider_id(&row.get::<_, String>(0)?)?;
+            let slot: String = row.get(1)?;
+            let Some((kind, id)) = parse_scoped_key(&slot) else {
+                continue;
+            };
+            let Ok(reference) = serde_json::from_str::<ObjectRef>(&row.get::<_, String>(2)?) else {
+                continue;
+            };
+            let Ok(year) = u32::try_from(row.get::<_, i64>(3)?) else {
+                continue;
+            };
+            if reference.provider == provider
+                && reference.kind == kind
+                && matches!(kind, ObjectKind::Track | ObjectKind::Album)
+                && reference.id == id
+                && reference.is_valid()
+                && valid_smart_release_year(year)
+            {
+                years.entry(provider).or_default().insert(reference, year);
+            }
+        }
+        Ok(years)
     }
 
     pub(crate) fn read_at(store: &Store, rules: &SmartPlaylistRules, now: i64) -> Result<Self> {
@@ -223,6 +293,9 @@ impl SmartPlaylistFacts {
             facts
                 .active_profiles
                 .insert(provider_id(&provider)?, row.get(1)?);
+        }
+        if rules.release_year.is_some() && rules.source != SmartSource::Local {
+            facts.release_years = Self::read_release_years(&transaction, rules.source)?;
         }
         if rules.liked != SmartLike::Any {
             let mut local = transaction.prepare("SELECT identity FROM liked_local_record")?;

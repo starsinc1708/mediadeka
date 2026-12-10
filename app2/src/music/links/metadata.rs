@@ -29,6 +29,7 @@ pub(crate) struct PublicMetadata {
     pub(crate) duration: Option<u32>,
     pub(crate) isrc: Option<String>,
     pub(crate) barcode: Option<String>,
+    pub(crate) release_mbid: Option<String>,
     pub(crate) tracks: Vec<PlaylistTrack>,
     pub(crate) version: Option<String>,
     pub(crate) artwork: Option<String>,
@@ -45,6 +46,15 @@ impl PublicMetadata {
         page.duration = self.duration;
         page.isrc = self.isrc;
         page.barcode = self.barcode;
+        if page.reference.kind == Album
+            && let Some(mbid) = self.release_mbid
+        {
+            page.release_details = Some(crate::model::ReleaseDetails {
+                musicbrainz_release_id: Some(mbid),
+                track_count: Some(self.tracks.len()),
+                ..Default::default()
+            });
+        }
         page.tracks = self.tracks;
         page.version = self.version;
         page.artwork = self.artwork;

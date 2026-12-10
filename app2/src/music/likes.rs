@@ -105,20 +105,90 @@ pub(crate) struct Destination {
     pub provider: Option<ProviderId>,
     pub profile: Option<String>,
     pub state: State,
+    account: Option<Arc<Account>>,
+}
+
+impl Destination {
+    pub(crate) fn profile_name(&self) -> Option<&str> {
+        self.account
+            .as_ref()
+            .map(|account| account.profile.name.as_str())
+    }
+
+    pub(crate) fn same_binding(&self, other: &Self) -> bool {
+        match (&self.account, &other.account) {
+            (Some(a), Some(b)) => a.same_binding(b),
+            (None, None) => self.provider == other.provider && self.profile == other.profile,
+            _ => false,
+        }
+    }
+
+    pub(crate) fn with_account(mut self, account: Account) -> Self {
+        self.account = Some(Arc::new(account));
+        self
+    }
+
+    pub(crate) fn adopt_binding(&mut self, other: &Self) {
+        if self.provider == other.provider && self.profile == other.profile {
+            self.account.clone_from(&other.account);
+        }
+    }
+
+    pub(crate) fn can_retry(&self) -> bool {
+        !matches!(self.state, State::Error(_))
+    }
+
+    fn account(&self) -> Result<&Account, String> {
+        self.account
+            .as_deref()
+            .filter(|account| {
+                Some(account.provider) == self.provider
+                    && self.profile.as_deref() == Some(account.profile.id.as_str())
+                    && supports_like_write(account.provider)
+            })
+            .ok_or_else(|| tr!("playlist-backend.account-changed").into())
+    }
 }
 
 #[derive(Clone)]
 pub(crate) struct RemoteIntent {
     target: LikeIdentity,
+    account: Account,
     recording: Match,
     liked: bool,
     written_at_ms: i64,
+}
+
+impl RemoteIntent {
+    pub(crate) fn retry_destination(&self, row: Destination) -> Destination {
+        row.with_account(self.account.clone())
+    }
+
+    pub(crate) fn recording(&self) -> &Match {
+        &self.recording
+    }
 }
 
 #[derive(Debug)]
 pub(crate) struct RemoteWriteError {
     pub retry_at: Option<Instant>,
     pub message: String,
+    pub retryable: bool,
+}
+
+#[derive(Debug)]
+pub(crate) enum StageError {
+    Unavailable(String),
+    Retryable(String),
+}
+
+impl StageError {
+    pub(crate) fn into_failure(self) -> (String, bool) {
+        match self {
+            Self::Unavailable(message) => (message, false),
+            Self::Retryable(message) => (message, true),
+        }
+    }
 }
 
 impl From<String> for RemoteWriteError {
@@ -126,6 +196,7 @@ impl From<String> for RemoteWriteError {
         Self {
             retry_at: None,
             message,
+            retryable: true,
         }
     }
 }
@@ -142,6 +213,10 @@ impl From<spotify_access::AccessError> for RemoteWriteError {
         Self {
             retry_at,
             message: error.to_string(),
+            retryable: match error {
+                spotify_access::AccessError::Provider(error) => retry_like_error(error.kind),
+                spotify_access::AccessError::Store(_) => true,
+            },
         }
     }
 }
@@ -168,6 +243,7 @@ pub(crate) fn destinations_for_recordings(
         provider: None,
         profile: None,
         state: State::Local { liked: local },
+        account: None,
     }];
     let links = store.confirmed_track_pairs().map_err(message)?;
     let region = region();
@@ -183,10 +259,12 @@ pub(crate) fn destinations_for_recordings(
             continue;
         }
         let profile = summary.profile.id;
+        let account = store.account(provider, &profile).map_err(message);
         let state = (|| {
-            let Some(account) = store.account(provider, &profile).map_err(message)? else {
+            let Some(account) = account.as_ref().map_err(|error| error.clone())? else {
                 return Err(tr!("playlist-backend.account-changed").into());
             };
+            current_binding(store, account).map_err(message)?;
             let mut references = links.iter().filter_map(|(a, b)| {
                 let other = if a == &subject.identity {
                     b
@@ -227,12 +305,12 @@ pub(crate) fn destinations_for_recordings(
             else {
                 return Ok(State::Unmatched);
             };
-            let snapshot = liked_snapshot(store, &account, &region).map_err(message)?;
+            let snapshot = liked_snapshot(store, account, &region).map_err(message)?;
             let native_saved = snapshot
                 .as_ref()
                 .and_then(|saved| saved.iter().find(|track| track.id == reference.id).cloned());
             let liked = store
-                .remote_like_override(&account, &reference.id)
+                .remote_like_override(account, &reference.id)
                 .map_err(message)?
                 .or_else(|| snapshot.as_ref().map(|_| native_saved.is_some()));
             let recording = Arc::new(Match {
@@ -254,6 +332,7 @@ pub(crate) fn destinations_for_recordings(
             provider: Some(provider),
             profile: Some(profile),
             state,
+            account: account.ok().flatten().map(Arc::new),
         });
     }
     Ok(destinations)
@@ -287,11 +366,12 @@ fn liked_snapshot(
 pub(crate) fn candidates(
     store: &Store,
     subject: &Subject,
-    provider: ProviderId,
-    profile: &str,
+    destination: &Destination,
     cancelled: &AtomicBool,
 ) -> Result<Vec<Match>, String> {
-    let (_, credentials) = account_access(store, provider, profile)?;
+    let account = destination.account()?;
+    let provider = account.provider;
+    let credentials = credentials_for_account(store, account).map_err(message)?;
     let title = subject.track.title.trim();
     let query = format!("{title} {}", subject.track.artist);
     let initial = if provider == ProviderId::Jellyfin {
@@ -300,9 +380,11 @@ pub(crate) fn candidates(
         &query
     };
     let search = |query: &str| {
-        catalog::search(provider, &credentials, ObjectKind::Track, query, cancelled)
+        let matches = catalog::search(provider, &credentials, ObjectKind::Track, query, cancelled)
             .map(|pages| pages.into_iter().filter_map(candidate).collect::<Vec<_>>())
-            .map_err(message)
+            .map_err(message)?;
+        current_binding(store, account).map_err(message)?;
+        Ok::<_, String>(matches)
     };
     let matches = search(initial)?;
     if matches.is_empty() && initial != title {
@@ -317,32 +399,19 @@ pub(crate) fn check_remote(
     recording: &Match,
     cancelled: &AtomicBool,
 ) -> Result<bool, String> {
-    let provider = destination
-        .provider
-        .ok_or(tr!("likes.backend.no-provider"))?;
-    let profile = destination
-        .profile
-        .as_deref()
-        .ok_or(tr!("likes.backend.no-profile"))?;
-    let (account, credentials) = remote_account_access(store, provider, profile, cancelled)?;
-    let recording = native_match(store, &account, recording, cancelled)?;
-    let contains = |account: &Account, credentials: &Credentials| {
-        likes::contains(
-            credentials,
-            &account.profile,
-            &recording.reference,
-            cancelled,
-        )
-    };
-    match contains(&account, &credentials) {
-        Err(error) if provider == ProviderId::Spotify && error.kind == ErrorKind::Expired => {
-            let (renewed, fresh) =
-                spotify_access::prepare_after_expired(store, profile, cancelled, &credentials)
-                    .map_err(message)?;
-            contains(&renewed, &fresh).map_err(message)
-        }
-        result => result.map_err(message),
-    }
+    let _cause = crate::telemetry::diagnostics::reason("like_check");
+    let account = destination.account()?;
+    let credentials = credentials_for_account(store, account).map_err(message)?;
+    let recording = native_match(store, account, recording, cancelled)?;
+    let saved = likes::contains(
+        &credentials,
+        &account.profile,
+        &recording.reference,
+        cancelled,
+    )
+    .map_err(message)?;
+    current_binding(store, account).map_err(message)?;
+    Ok(saved)
 }
 
 fn candidate(mut page: MusicPage) -> Option<Match> {
@@ -381,46 +450,50 @@ pub(crate) fn stage_remote_intent(
     recording: &Match,
     liked: bool,
     cancelled: &AtomicBool,
-) -> Result<RemoteIntent, String> {
-    let provider = destination
-        .provider
-        .ok_or(tr!("likes.backend.no-provider"))?;
-    let profile = destination
-        .profile
-        .as_deref()
-        .ok_or(tr!("likes.backend.no-profile"))?;
+) -> Result<RemoteIntent, StageError> {
+    let account = destination
+        .account()
+        .map_err(StageError::Unavailable)?
+        .clone();
+    current_binding(store, &account).map_err(|error| StageError::Unavailable(message(error)))?;
+    let provider = account.provider;
     if recording.reference.provider != provider {
-        return Err(tr!("likes.backend.wrong-provider").into());
+        return Err(StageError::Unavailable(
+            tr!("likes.backend.wrong-provider").into(),
+        ));
     }
-    let account = store
-        .account(provider, profile)
-        .map_err(message)?
-        .ok_or(tr!("playlist-backend.account-changed"))?;
     let resolve = needs_native_match(recording);
-    let mut recording = native_match(store, &account, recording, cancelled)?;
+    let mut recording =
+        native_match(store, &account, recording, cancelled).map_err(StageError::Retryable)?;
     if needs_native_match(&recording) {
-        return Err(tr!("likes.backend.missing-soundcloud-id").into());
+        return Err(StageError::Unavailable(
+            tr!("likes.backend.missing-soundcloud-id").into(),
+        ));
     }
     if cancelled.load(Ordering::Relaxed) {
-        return Err(tr!("likes.backend.cancelled").into());
+        return Err(StageError::Unavailable(
+            tr!("likes.backend.cancelled").into(),
+        ));
     }
     recording.track.id.clone_from(&recording.reference.id);
     let target = LikeIdentity {
         provider: Some(provider),
-        profile: Some(profile.to_owned()),
+        profile: Some(account.profile.id.clone()),
         id: recording.reference.id.clone(),
     };
     let written_at_ms = if resolve {
         let track = recording.track.clone();
+        let account = account.clone();
         database(store, move |store| {
             store.record_remote_like_intent(&account, &track, liked)
         })
     } else {
         store.record_remote_like_intent(&account, &recording.track, liked)
     }
-    .map_err(message)?;
+    .map_err(|error| StageError::Retryable(message(error)))?;
     Ok(RemoteIntent {
         target,
+        account,
         recording,
         liked,
         written_at_ms,
@@ -430,30 +503,28 @@ pub(crate) fn stage_remote_intent(
 pub(crate) fn set_remote(
     store: &Store,
     subject: &Subject,
-    intent: RemoteIntent,
+    intent: &mut RemoteIntent,
     explicit_match: bool,
     cancelled: &AtomicBool,
 ) -> Result<Option<super::library::LikeChange>, RemoteWriteError> {
     let RemoteIntent {
         target,
+        account,
         recording,
         liked,
         written_at_ms,
     } = intent;
     let provider = recording.reference.provider;
-    let profile = target
-        .profile
-        .as_deref()
-        .expect("a remote intent has a profile");
     let guard = store
-        .lock_remote_like_send(&target, cancelled)
+        .lock_remote_like_send(target, cancelled)
         .map_err(message)?;
     if cancelled.load(Ordering::Relaxed) {
         return Err(tr!("likes.backend.cancelled").to_owned().into());
     }
     let _guard = guard.ok_or_else(|| tr!("likes.backend.send-pending").to_owned())?;
-    let (mut account, mut credentials) =
-        remote_account_access(store, provider, profile, cancelled)?;
+    current_binding(store, account)?;
+    let (ready, mut credentials) = remote_account_access(store, account, cancelled)?;
+    *account = ready;
     if explicit_match {
         database(store, {
             let subject = subject.clone();
@@ -463,18 +534,20 @@ pub(crate) fn set_remote(
         })
         .map_err(message)?;
     }
-    if !send_pending_like(
+    let sent = send_pending_like(
         store,
-        &mut account,
+        account,
         &mut credentials,
         &recording.reference,
-        written_at_ms,
-        liked,
+        *written_at_ms,
+        *liked,
         cancelled,
-    )? {
+    )?;
+    if !sent {
+        current_binding(store, account)?;
         return Ok(None);
     }
-    if !explicit_match && target != subject.identity {
+    if !explicit_match && *target != subject.identity {
         database(store, {
             let subject = subject.clone();
             let target = target.clone();
@@ -483,15 +556,16 @@ pub(crate) fn set_remote(
         })
         .map_err(message)?;
     }
-    let mut track = recording.track;
+    current_binding(store, account)?;
+    let mut track = recording.track.clone();
     track.added = Some(chrono::Utc::now().to_rfc3339());
     Ok(Some(super::library::remote_like_change(
-        target,
+        target.clone(),
         &subject.identity,
         provider,
         &account.profile.id,
         track,
-        liked,
+        *liked,
     )))
 }
 
@@ -540,8 +614,9 @@ pub(crate) fn save_selected(
                         continue;
                     }
                     let saved = stage_remote_intent(store, destination, recording, true, cancelled)
-                        .and_then(|intent| {
-                            set_remote(store, subject, intent, false, cancelled)
+                        .map_err(|error| error.into_failure().0)
+                        .and_then(|mut intent| {
+                            set_remote(store, subject, &mut intent, false, cancelled)
                                 .map_err(|error| error.message)
                         });
                     match saved {
@@ -601,32 +676,41 @@ fn native_match(
     Ok(recording.clone())
 }
 
-fn account_access(
+fn current_binding(store: &Store, account: &Account) -> Result<(), spotify_access::AccessError> {
+    if store.account_binding_is_current(account)? {
+        Ok(())
+    } else {
+        Err(spotify_access::AccessError::Provider(ProviderError {
+            kind: ErrorKind::InvalidInput,
+            message: tr!("playlist-backend.account-changed").into(),
+        }))
+    }
+}
+
+fn credentials_for_account(
     store: &Store,
-    provider: ProviderId,
-    id: &str,
-) -> Result<(Account, Credentials), String> {
-    let account = store
-        .account(provider, id)
-        .map_err(message)?
-        .ok_or(tr!("playlist-backend.account-changed"))?;
-    let credentials = store
-        .credentials(&account)
-        .map_err(message)?
-        .ok_or(tr!("likes.backend.sign-in-again"))?;
-    Ok((account, credentials))
+    account: &Account,
+) -> Result<Credentials, spotify_access::AccessError> {
+    current_binding(store, account)?;
+    let credentials = store.credentials(account)?;
+    current_binding(store, account)?;
+    credentials.ok_or_else(|| {
+        spotify_access::AccessError::Provider(ProviderError {
+            kind: ErrorKind::Expired,
+            message: tr!("likes.backend.sign-in-again").into(),
+        })
+    })
 }
 
 fn remote_account_access(
     store: &Store,
-    provider: ProviderId,
-    profile: &str,
+    account: &Account,
     cancelled: &AtomicBool,
-) -> Result<(Account, Credentials), String> {
-    if provider == ProviderId::Spotify {
-        spotify_access::prepare(store, profile, cancelled).map_err(message)
+) -> Result<(Account, Credentials), spotify_access::AccessError> {
+    if account.provider == ProviderId::Spotify {
+        spotify_access::prepare_for_account(store, account, cancelled, None)
     } else {
-        account_access(store, provider, profile)
+        credentials_for_account(store, account).map(|credentials| (account.clone(), credentials))
     }
 }
 
@@ -649,9 +733,10 @@ pub(crate) fn replay_pending(store: &Store, account: &Account, cancelled: &Atomi
         if cancelled.load(Ordering::Relaxed) {
             return;
         }
-        let Ok((mut account, mut credentials)) =
-            account_access(store, account.provider, &account.profile.id)
-        else {
+        let Ok(Some(mut account)) = store.account(account.provider, &account.profile.id) else {
+            return;
+        };
+        let Ok(mut credentials) = credentials_for_account(store, &account) else {
             return;
         };
         let Some(reference) = target.reference() else {
@@ -689,6 +774,7 @@ fn send_pending_like(
         Some(true) => return Ok(true),
         Some(false) => {}
     }
+    current_binding(store, account)?;
     let sent = set_remote_like(store, account, credentials, reference, liked, cancelled);
     let account = account.clone();
     let id = reference.id.clone();
@@ -724,13 +810,9 @@ fn set_remote_like(
         Err(error)
             if account.provider == ProviderId::Spotify && error.kind == ErrorKind::Expired =>
         {
-            let (fresh_account, fresh_credentials) = spotify_access::prepare_after_expired(
-                store,
-                &account.profile.id,
-                cancelled,
-                credentials,
-            )
-            .map_err(access_error)?;
+            let (fresh_account, fresh_credentials) =
+                spotify_access::prepare_for_account(store, account, cancelled, Some(credentials))
+                    .map_err(access_error)?;
             *account = fresh_account;
             *credentials = fresh_credentials;
             likes::set(credentials, &account.profile, reference, liked, cancelled)

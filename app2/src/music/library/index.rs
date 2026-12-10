@@ -17,8 +17,9 @@ use crate::{
     playlist::{Media, PlaylistKey, PlaylistTrack},
     providers::{HomeItem, ProviderId, collections::Collection},
     storage::{
-        StoreError,
-        library_projection::{LibraryProjection, ProjectionMember},
+        Store, StoreError,
+        cache::TrackAvailability,
+        library_projection::{LibraryProjection, ProjectionMember, ProjectionSummary},
     },
 };
 
@@ -26,6 +27,7 @@ use super::MatchLinks;
 
 mod recordings;
 mod smart;
+pub(crate) use smart::SmartProjection;
 #[cfg(test)]
 mod sql_projection_tests;
 
@@ -318,6 +320,7 @@ struct Member {
     index: usize,
     cached: bool,
     selectable: bool,
+    offline: Option<TrackAvailability>,
 }
 
 impl Member {
@@ -326,7 +329,17 @@ impl Member {
     }
 
     fn downloaded(&self) -> bool {
-        self.cached || self.entry().downloaded
+        self.offline.map_or_else(
+            || self.cached || self.entry().downloaded,
+            |origin| {
+                matches!(
+                    origin,
+                    TrackAvailability::Original
+                        | TrackAvailability::Download
+                        | TrackAvailability::Cache
+                )
+            },
+        )
     }
 }
 
@@ -350,6 +363,14 @@ impl LibraryRow {
     }
 
     pub(crate) fn entry(&self, scopes: &[Scope]) -> &Entry {
+        self.representative(scopes).entry()
+    }
+
+    pub(crate) fn offline_availability(&self, scopes: &[Scope]) -> Option<TrackAvailability> {
+        self.representative(scopes).offline
+    }
+
+    fn representative(&self, scopes: &[Scope]) -> &Member {
         let mut members = self.members.iter().filter(|member| {
             member.selectable && (scopes.is_empty() || scopes.contains(&member.entry().key.0))
         });
@@ -357,8 +378,7 @@ impl LibraryRow {
             .clone()
             .find(|member| member.downloaded())
             .or_else(|| members.next())
-            .map(Member::entry)
-            .unwrap_or_else(|| self.members[0].entry())
+            .unwrap_or(&self.members[0])
     }
 
     pub(crate) fn playback_entry(&self, scopes: &[Scope], only_downloaded: bool) -> &Entry {
@@ -428,15 +448,19 @@ impl LibrarySort {
     }
 }
 
+enum RankedProjection {
+    Standalone(Mutex<LibraryProjection>),
+    Smart(smart::SmartRanks),
+}
+
 pub(crate) struct LibraryGeneration {
-    index: LibraryIndex,
-    projection: Mutex<LibraryProjection>,
+    index: Arc<LibraryIndex>,
+    projection: RankedProjection,
     pub scopes: Vec<Scope>,
     pub group: Option<LibraryGroup>,
     pub only_downloaded: bool,
     pub total: usize,
     pub results: LibraryResults,
-    next_smart_refresh_at: Option<i64>,
 }
 
 impl LibraryGeneration {
@@ -455,6 +479,24 @@ impl LibraryGeneration {
             downloaded,
             sort.projection_key(),
         )?;
+        Self::from_ranked(
+            Arc::new(index),
+            RankedProjection::Standalone(Mutex::new(projection)),
+            scopes,
+            group,
+            downloaded,
+            summary,
+        )
+    }
+
+    fn from_ranked(
+        index: Arc<LibraryIndex>,
+        projection: RankedProjection,
+        scopes: &[Scope],
+        group: Option<&LibraryGroup>,
+        downloaded: bool,
+        summary: ProjectionSummary,
+    ) -> Result<Self, StoreError> {
         let mut scope_counts = BTreeMap::new();
         for ((provider, profile), count) in summary.counts {
             let scope = if provider.is_empty() {
@@ -470,12 +512,11 @@ impl LibraryGeneration {
         }
         Ok(Self {
             index,
-            projection: Mutex::new(projection),
+            projection,
             scopes: scopes.to_vec(),
             group: group.cloned(),
             only_downloaded: downloaded,
             total: summary.total,
-            next_smart_refresh_at: None,
             results: LibraryResults {
                 #[cfg(test)]
                 visible: Vec::new(),
@@ -488,25 +529,50 @@ impl LibraryGeneration {
         })
     }
 
+    fn ranked_rows(
+        &self,
+        range: Range<usize>,
+    ) -> Result<impl Iterator<Item = (usize, &LibraryRow)> + '_, StoreError> {
+        let start = range.start;
+        let (sql, cached) = match &self.projection {
+            RankedProjection::Standalone(projection) => (
+                projection
+                    .lock()
+                    .map_err(|_| StoreError::InvalidData)?
+                    .page(range)?,
+                &[][..],
+            ),
+            RankedProjection::Smart(ranks) => (Vec::new(), ranks.rows(range)),
+        };
+        let rows = sql.into_iter().map(|(rank, row, _)| (rank, row)).chain(
+            cached
+                .iter()
+                .enumerate()
+                .map(move |(offset, &row)| (start + offset, row)),
+        );
+        Ok(rows.map(move |(rank, row)| (rank, &self.index.rows[row])))
+    }
+
     pub(crate) fn window(&self, range: Range<usize>) -> Result<Vec<LibraryRow>, StoreError> {
-        let projection = self
-            .projection
-            .lock()
-            .map_err(|_| StoreError::InvalidData)?;
-        let rows = projection.page(range)?;
-        Ok(rows
-            .into_iter()
-            .map(|(_, row, _)| self.index.rows[row].clone())
+        Ok(self
+            .ranked_rows(range)?
+            .map(|(_, row)| row.clone())
             .collect())
     }
 
     pub(crate) fn anchor_rank(&self, key: &EntryKey) -> Result<Option<usize>, StoreError> {
-        let projection = self
-            .projection
-            .lock()
-            .map_err(|_| StoreError::InvalidData)?;
         let (provider, profile, id) = key_fields(key);
-        Ok(projection.anchor_rank(provider, profile, &id)?)
+        match &self.projection {
+            RankedProjection::Standalone(projection) => Ok(projection
+                .lock()
+                .map_err(|_| StoreError::InvalidData)?
+                .anchor_rank(provider, profile, &id)?),
+            RankedProjection::Smart(ranks) => ranks.anchor_rank(provider, profile, &id),
+        }
+    }
+
+    pub(crate) fn smart_offline(&self) -> bool {
+        self.smart_offline_store().is_some()
     }
 
     pub(crate) fn track_queue(
@@ -516,18 +582,36 @@ impl LibraryGeneration {
     ) -> Result<Option<(Vec<QueueEntry>, usize)>, StoreError> {
         let mut entries = Vec::new();
         let mut current = None;
+        if cancelled.load(Ordering::Acquire) {
+            return Ok(None);
+        }
+        let cached = self
+            .smart_offline_store()
+            .map(Store::cached_recordings)
+            .transpose()?;
         for start in (0..self.total).step_by(LIBRARY_PAGE_SIZE) {
             if cancelled.load(Ordering::Acquire) {
                 return Ok(None);
             }
             let end = start.saturating_add(LIBRARY_PAGE_SIZE).min(self.total);
-            for (rank, row) in (start..end).zip(self.window(start..end)?) {
+            for (rank, row) in self.ranked_rows(start..end)? {
                 let entry = row.playback_entry(&self.scopes, self.only_downloaded);
                 let EntryAction::Track(playlist, track) = &entry.action else {
                     continue;
                 };
                 if !can_resolve(playlist, track) {
                     continue;
+                }
+                if let Some(cached) = &cached {
+                    let still_available = match &track.media {
+                        Some(Media::File(path)) => path.is_file(),
+                        _ => entry
+                            .identity()
+                            .is_some_and(|identity| cached.contains(&identity)),
+                    };
+                    if !still_available {
+                        continue;
+                    }
                 }
                 if selected.is_none_or(|selected| selected == rank) {
                     current.get_or_insert(entries.len());
@@ -554,7 +638,7 @@ impl LibraryGeneration {
                 return Ok(Vec::new());
             }
             let end = start.saturating_add(LIBRARY_PAGE_SIZE).min(self.total);
-            tracks.extend(self.window(start..end)?.into_iter().filter_map(|row| {
+            tracks.extend(self.ranked_rows(start..end)?.filter_map(|(_, row)| {
                 let entry = row.entry(&self.scopes);
                 match &entry.action {
                     EntryAction::Track(key @ PlaylistKey::Local(_), track) if entry.downloaded => {
@@ -641,6 +725,7 @@ impl LibraryIndex {
                         index,
                         cached: false,
                         selectable: true,
+                        offline: None,
                     });
                 }
             }
@@ -655,6 +740,7 @@ impl LibraryIndex {
                     index: 0,
                     cached: false,
                     selectable: true,
+                    offline: None,
                 });
             }
         }

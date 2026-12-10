@@ -5,6 +5,7 @@ type: architecture
 sources:
   - app2/src/model.rs
   - app2/src/model/reference.rs
+  - app2/src/model/video_file.rs
   - app2/src/model/provider.rs
   - app2/src/model/page.rs
   - app2/src/model/home.rs
@@ -25,7 +26,8 @@ used_by:
 
 Хранить общий словарь домена ниже провайдеров: идентификаторы площадок,
 ссылки на объекты, домашние полки, страницы каталога, элементы плейлиста,
-тексты песен и правила идентификаторов площадок.
+тексты песен, правила идентификаторов площадок и поддерживаемые расширения
+видеофайлов.
 
 ## Contracts
 
@@ -36,6 +38,8 @@ pub struct MusicPage { pub reference: ObjectRef, pub title: String, .. }
 pub struct Home { pub title: String, pub items: Vec<HomeItem>, .. }
 pub struct Playlist { pub name: String, pub tracks: Vec<PlaylistTrack>, .. }
 pub(crate) fn valid_id(provider: ProviderId, kind: ObjectKind, id: &str) -> bool;
+pub(crate) fn jellyfin_item_id(id: &str) -> bool;
+pub(crate) fn is_video_file(path: &Path) -> bool;
 pub(crate) fn playlist_id(provider: ProviderId, item: &HomeItem) -> Option<String>;
 pub(crate) fn scoped_key(kind: ObjectKind, id: &str) -> String;
 pub(crate) fn parse_scoped_key(value: &str) -> Option<(ObjectKind, &str)>;
@@ -45,8 +49,12 @@ pub(crate) fn parse_scoped_key(value: &str) -> Option<(ObjectKind, &str)>;
 
 - Модуль не зависит ни от одного модуля crate: только `serde`, `url`, `std` и
   ICU-нормализация не требуются (нормализация текста живёт здесь же).
-- `valid_id` и `playlist_id` — единственные места, где описаны форматы
-  идентификаторов площадок. Провайдеры и музыка вызывают их, а не дублируют.
+- Форматы идентификаторов площадок описаны в `model::reference`. Провайдеры
+  и музыка переиспользуют проверки модели. Для нативного ID Jellyfin
+  адаптер и видеотека вызывают `jellyfin_item_id`.
+- `model::video_file::is_video_file` проверяет расширение без учёта регистра
+  и без обращения к файловой системе. Его используют локальный сканер,
+  наблюдатель папок и каталог TorrServer.
 - Ключи областей `kind:id` строятся и разбираются только через `scoped_key`
   и `parse_scoped_key`. Их байтовое представление входит в сохранённые данные
   и кэш, поэтому изменение формата требует миграции.
@@ -80,6 +88,7 @@ flowchart LR
 
 - `app2/src/model.rs`
 - `app2/src/model/reference.rs` — идентификаторы и публичные адреса объектов
+- `app2/src/model/video_file.rs` — поддерживаемые видеоформаты по расширению
 - `app2/src/model/provider.rs` — идентификаторы площадок и область профиля
 - `app2/src/model/page.rs`, `home.rs`, `playlist.rs`, `lyrics.rs`
 - `app2/src/model/link.rs` — разбор публичных ссылок без сети

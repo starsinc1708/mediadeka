@@ -93,32 +93,35 @@ pub enum Progress {
     Finished,
 }
 
-pub fn progress(state: &PlaybackState, policy: &ProgressPolicy) -> Progress {
-    if state.completed {
-        return Progress::Finished;
-    }
-    if state.duration_ms == 0 {
-        return if state.position_ms == 0 {
+impl ProgressPolicy {
+    pub(crate) fn classify(&self, position_ms: u64, duration_ms: u64, completed: bool) -> Progress {
+        if completed {
+            return Progress::Finished;
+        }
+        if duration_ms == 0 {
+            return if position_ms == 0 {
+                Progress::NotStarted
+            } else {
+                Progress::InProgress
+            };
+        }
+        let ratio = position_ms as f64 / duration_ms as f64;
+        let by_tail =
+            ratio >= 0.9 && position_ms.saturating_add(self.finished_tail_ms) >= duration_ms;
+        if by_tail || ratio >= self.finished_ratio {
+            return Progress::Finished;
+        }
+        let minimum = self.minimum_resume_ms.min(duration_ms / 2).max(1);
+        if position_ms < minimum {
             Progress::NotStarted
         } else {
             Progress::InProgress
-        };
+        }
     }
-    let ratio = state.position_ms as f64 / state.duration_ms as f64;
-    let by_tail = ratio >= 0.9
-        && state.position_ms.saturating_add(policy.finished_tail_ms) >= state.duration_ms;
-    if by_tail || ratio >= policy.finished_ratio {
-        return Progress::Finished;
-    }
-    let minimum = policy
-        .minimum_resume_ms
-        .min(state.duration_ms.saturating_div(2))
-        .max(1);
-    if state.position_ms < minimum {
-        Progress::NotStarted
-    } else {
-        Progress::InProgress
-    }
+}
+
+pub fn progress(state: &PlaybackState, policy: &ProgressPolicy) -> Progress {
+    policy.classify(state.position_ms, state.duration_ms, state.completed)
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

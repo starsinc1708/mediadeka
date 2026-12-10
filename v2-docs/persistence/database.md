@@ -96,6 +96,9 @@ journal_mode = WAL;
   валидацию и сохраняется целиком через `LocalChange::SoundPreferences` на
   исполнителе БД. Настройки входят в журнал локальных изменений и выполненные
   изменения сохраняются при штатном завершении приложения.
+  Предпочтение площадки дополнено необязательным `source_profile`: это ID
+  профиля на указанной площадке, не токен и не ссылка на секрет. SQLite-схема
+  не меняется. Старый выбор без профиля ожидает явного выбора подключения.
 - Таблица `listening_preferences` хранит настройки интеграций одним JSON.
   Пустое или отсутствующее поле `discord_application_id` выбирает
   встроенный Application ID, а непустой корректный ID сохраняет выбор
@@ -282,11 +285,18 @@ journal_mode = WAL;
 | 67 | `media.video-library` | `video_source`, `video_title`, `video_external_id`, `video_season`, `video_episode`, `video_item`, `video_match`, `video_merge`, `video_playback_state`, `video_watch_event`, `video_collection`, `video_collection_item` | implemented |
 | 68 | `media.local-search` | пересборка `local_track_search_doc` и FTS, индекс `local_playlist_track_canonical`, модель метаданных дублирующегося пути (TIM-181) | implemented (wave G) |
 | 69–71 | `domain.canonical-identity` | claims/aliases/release track, перестройка `catalog_entity` | proposed |
-| 72 | `media.personalization` | `listening_outbox` | proposed |
+| 72 | `media.personalization` | `listening_outbox`, `listenbrainz_dispatch`, `listenbrainz_receipt`, `listenbrainz_remote_snapshot` | DDL подготовлен (TIM-71), не зарегистрирован |
 | 73 | `media.madok-wave` | `track_audio`, `track_embedding`, `track_analysis_attempt`, `recommendation_event` | proposed |
 
 Следующий незарезвированный номер — 74; 74–80 зарезервированы за
 `media.device-sync` ([ADR-019](../decisions/ADR-019-device-sync.md), proposed).
+Интеграционный шаг владельца реестра: после настоящих версий 69–71
+добавить `&[crate::integrations::personalization::OUTBOX_MIGRATION]` на позицию 72
+в `app2/src/storage.rs::MIGRATIONS` только в миграционной волне с
+отдельным закрытым барьером отправки. Не переписывать применённые миграции
+и не вводить пустые версии. Точный порядок, условия и список проверок —
+[пакет активации ListenBrainz](../integrations/listenbrainz.md#пакет-активации-durable-outbox-tim-71).
+
 Версия миграции — позиция в append-only реестре `MIGRATIONS`.
 
 Раскладка 66–72 изменена 2026-12-07 волной `wave/integration-2026-12-07e`:

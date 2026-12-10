@@ -42,6 +42,7 @@ pub(crate) fn parse_lrc(source: Source, input: &str) -> Option<Lyrics> {
                 time_ms: Some(time),
                 text: text.clone(),
                 romanization: None,
+                translations: Vec::new(),
                 words,
             });
         }

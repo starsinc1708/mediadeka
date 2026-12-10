@@ -1,6 +1,6 @@
 //! Calendar headings and the compact layout for the existing virtual history.
 
-use crate::{tr, trf};
+use crate::tr;
 
 use gpui::{AnyElement, Context, Div, FontWeight, Hsla, Role, Toggled, div, prelude::*, px, rgb};
 use guise::{Icon, IconName};
@@ -8,11 +8,13 @@ use guise::{Icon, IconName};
 use crate::{
     music::library::Scope,
     ui::{
-        components::glass_control::Tone,
+        components::{
+            content_state::{self, NoticeTone},
+            glass_control::Tone,
+        },
         design_system::controls::{ControlState, ControlVariant},
         fluid_glass::tokens,
         labels::{calendar_date, play_count},
-        music::status,
     },
 };
 
@@ -104,7 +106,46 @@ impl MainView {
                 )
             })
             .child(div().flex_1())
-            .child(self.history_space_filter(cx));
+            .child(self.history_space_filter(
+                tr!("history.journal"),
+                tr!("library.on-computer"),
+                cx,
+            ));
+        let refresh_notice = match (
+            history.rows.is_empty(),
+            history.error.is_some(),
+            history.loading,
+        ) {
+            (false, true, _) => Some(
+                content_state::inline_notice(
+                    "history-refresh-error",
+                    tr!("history.refresh-error"),
+                    NoticeTone::Warning,
+                    cx,
+                )
+                .flex_1(),
+            ),
+            (false, false, true) => Some(content_state::refresh_indicator(
+                "history-refresh",
+                tr!("history.refreshing"),
+                cx,
+            )),
+            _ => None,
+        };
+        let retry = || {
+            ControlVariant::SecondaryButton
+                .paint(
+                    button("history-retry", tr!("action.retry"), 48)
+                        .flex_none()
+                        .h(px(32.))
+                        .px(px(10.))
+                        .rounded(px(tokens::radius::CONTROL))
+                        .child(tr!("action.retry")),
+                    self.glass_controls(cx),
+                    ControlState::default(),
+                )
+                .on_activate(cx.listener(|view, _, _, cx| view.load_history(cx)))
+        };
         div()
             .w_full()
             .pt(px(if compact { 8. } else { 26. }))
@@ -126,20 +167,34 @@ impl MainView {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(tr!("history.title")),
             )
-            .children(
-                history
-                    .error
-                    .as_ref()
-                    .map(|error| status("history-error", trf!("history.read-error", error))),
-            )
             .child(journal)
-            .when(history.rows.is_empty() && history.error.is_none(), |page| {
+            .when_some(refresh_notice, |page, notice| {
+                page.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(tokens::space::SM))
+                        .child(notice)
+                        .children(history.error.is_some().then(&retry)),
+                )
+            })
+            .when(history.rows.is_empty(), |page| {
                 if history.loading {
-                    page.child(crate::ui::components::content_state::loading_state(
+                    page.child(content_state::loading_state(
                         "history-loading",
                         tr!("history.loading"),
                         cx,
                     ))
+                } else if history.error.is_some() {
+                    page.child(
+                        content_state::error_state(
+                            "history-error",
+                            tr!("history.load-error"),
+                            None,
+                            cx,
+                        )
+                        .child(retry()),
+                    )
                 } else {
                     let open = button("history-open-library", tr!("history.open-library"), 49)
                         .h(px(36.))
@@ -154,7 +209,7 @@ impl MainView {
                         ControlState::default(),
                     );
                     page.child(
-                        crate::ui::components::content_state::empty_state(
+                        content_state::empty_state(
                             "history-empty",
                             tr!("history.empty"),
                             Some(tr!("history.start-playing")),
@@ -173,7 +228,12 @@ impl MainView {
 }
 
 impl MainView {
-    fn history_space_filter(&self, cx: &Context<Self>) -> AnyElement {
+    pub(super) fn history_space_filter(
+        &self,
+        label: &str,
+        local_label: &str,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let selected = self.history.space().cloned();
         let accounts = self
             .state
@@ -189,7 +249,7 @@ impl MainView {
             (
                 Some(Scope::Local),
                 "history-space-local".to_owned(),
-                tr!("library.on-computer").to_owned(),
+                local_label.to_owned(),
             ),
         ]
         .into_iter()
@@ -210,7 +270,7 @@ impl MainView {
             .id("history-space-filter")
             .accessibility_id("history-space-filter")
             .role(Role::Group)
-            .aria_label(tr!("history.journal"))
+            .aria_label(label.to_owned())
             .flex()
             .flex_wrap()
             .items_center()

@@ -6,6 +6,7 @@ mod playlist;
 mod provider;
 pub(crate) mod reference;
 mod search;
+pub(crate) mod video_file;
 
 pub use home::{
     Home, HomeItem, HomeSection, HomeSectionPage, HomeSectionStyle, HomeTab, SoundCloudShelf,
@@ -15,8 +16,8 @@ pub(crate) use link::{
     public_link, valid_mbid,
 };
 pub(crate) use lyrics::{
-    Line, Lookup, Lyrics, LyricsVersions, MAX_LINE_BYTES, MAX_TEXT_BYTES, Recording, Source,
-    Timing, Word,
+    Line, Lookup, LyricTranslation, Lyrics, LyricsVersions, MAX_LINE_BYTES, MAX_TEXT_BYTES,
+    Recording, Source, Timing, Word,
 };
 pub(crate) use page::{
     ArtistDetails, ArtistReleaseMetadata, MusicPage, ReleaseDetails, ReleaseKind,

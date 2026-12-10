@@ -1,4 +1,5 @@
 pub(super) mod catalog;
+pub(crate) mod catalog_session;
 mod collection;
 pub(crate) mod connect;
 mod librespot;
@@ -307,6 +308,7 @@ fn exchange<const N: usize>(
     let status = response.status().as_u16();
     if status == 400 {
         let error: Value = decode_body(PROVIDER, &mut response)?;
+        crate::telemetry::diagnostics::oauth_error(&response, &error);
         if error["error"] == "invalid_grant" {
             return Err(ProviderError::new(
                 ErrorKind::Expired,
@@ -644,6 +646,7 @@ mod tests {
             librespot: Some(super::super::SpotifySessionCredentials {
                 username: profile.id.clone(),
                 auth_data: vec![1],
+                binding: None,
             }),
         };
         let mut attempts = Vec::new();
@@ -709,6 +712,7 @@ mod tests {
             librespot: Some(super::super::SpotifySessionCredentials {
                 username: profile.id.clone(),
                 auth_data: vec![1],
+                binding: None,
             }),
         };
         let Err(error) = restore_with(

@@ -13,10 +13,7 @@ use ureq::{Agent, Body, http::Response};
 use url::Url;
 
 use super::{PublicLink, public_link};
-use crate::{
-    providers::{http_cooldown, retry_delay},
-    telemetry,
-};
+use crate::{providers::retry_delay, telemetry};
 
 const BODY_LIMIT: u64 = 8 * 1024 * 1024;
 const RETRY_DELAY: Duration = Duration::from_secs(60);
@@ -24,7 +21,7 @@ const MAX_RETRY_DELAY: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 const MAX_PUBLIC_REDIRECTS: usize = 2;
 
 #[derive(Debug, PartialEq, Eq)]
-pub(super) enum LookupError {
+pub(in crate::music) enum LookupError {
     Missing,
     Unsupported,
     Temporary(Duration),
@@ -43,7 +40,20 @@ pub(super) fn client() -> Agent {
                 .max_redirects(0)
                 .max_redirects_will_error(false)
                 .http_status_as_error(false)
-                .middleware(http_cooldown)
+                .middleware(
+                    |req: ureq::http::Request<ureq::SendBody<'_>>,
+                     next: ureq::middleware::MiddlewareNext<'_>| {
+                        crate::providers::http_cooldown_for(
+                            req,
+                            next,
+                            Some(crate::telemetry::diagnostics::caller(
+                                "third_party",
+                                "ureq_metadata",
+                                "public_metadata",
+                            )),
+                        )
+                    },
+                )
                 .build()
                 .new_agent()
         })
@@ -56,6 +66,43 @@ pub(super) fn json(agent: &Agent, url: &str, cancelled: &AtomicBool) -> Result<V
         let reader = body(&mut response);
         serde_json::from_reader(BufReader::new(reader))
             .map_err(|_| LookupError::Temporary(RETRY_DELAY))
+    })
+}
+
+pub(super) fn musicbrainz_json(
+    agent: &Agent,
+    url: &Url,
+    user_agent: &str,
+    cancelled: &AtomicBool,
+) -> Result<Value> {
+    if url.scheme() != "https"
+        || url.host_str() != Some("musicbrainz.org")
+        || url.port().is_some()
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return Err(LookupError::Unsupported);
+    }
+    with_public_budget(cancelled, || {
+        let response = get_as(
+            agent,
+            url.as_str(),
+            "application/json",
+            user_agent,
+            cancelled,
+        )?;
+        let mut response = match response.status().as_u16() {
+            200 => response,
+            404 => return Err(LookupError::Missing),
+            408 | 425 | 429 | 500..=599 => checked(response)?,
+            _ => return Err(LookupError::Unsupported),
+        };
+        let value = serde_json::from_reader(BufReader::new(body(&mut response)))
+            .map_err(|_| LookupError::Temporary(RETRY_DELAY))?;
+        if cancelled.load(Ordering::Relaxed) {
+            return Err(LookupError::Cancelled);
+        }
+        Ok(value)
     })
 }
 
@@ -124,16 +171,29 @@ fn body(response: &mut Response<Body>) -> impl Read + '_ {
 }
 
 fn get(agent: &Agent, url: &str, accept: &str, cancelled: &AtomicBool) -> Result<Response<Body>> {
+    get_as(
+        agent,
+        url,
+        accept,
+        concat!("Mediadeka/", env!("CARGO_PKG_VERSION")),
+        cancelled,
+    )
+}
+
+fn get_as(
+    agent: &Agent,
+    url: &str,
+    accept: &str,
+    user_agent: &str,
+    cancelled: &AtomicBool,
+) -> Result<Response<Body>> {
     if cancelled.load(Ordering::Relaxed) {
         return Err(LookupError::Cancelled);
     }
     let response = agent
         .get(url)
         .header("Accept", accept)
-        .header(
-            "User-Agent",
-            concat!("Mediadeka/", env!("CARGO_PKG_VERSION")),
-        )
+        .header("User-Agent", user_agent)
         .call()
         .map_err(|_| LookupError::Temporary(RETRY_DELAY))?;
     if cancelled.load(Ordering::Relaxed) {

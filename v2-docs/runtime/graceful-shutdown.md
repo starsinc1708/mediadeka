@@ -3,6 +3,8 @@ id: runtime.graceful-shutdown
 status: implemented
 type: architecture
 sources:
+  - app2/src/ui.rs
+  - app2/src/providers/spotify/catalog_session.rs
   - app2/src/ui/workspace/startup.rs
   - app2/src/ui/shared_room.rs
   - app2/src/media_session/windows.rs
@@ -103,6 +105,11 @@ const SHUTDOWN_LOCAL_GRACE: Duration = Duration::from_secs(7);
   Команда трея завершает приложение тем же путём. Когда ожидание записи
   превышено, выход откладывается и запрос можно повторить.
   Буферизованные команды панели после закрытия канала игнорируются.
+- В Windows и Linux после выхода из цикла событий GPUI приложение
+  завершает менеджер сеансов каталога Spotify. Менеджер останавливает
+  приём запросов, закрывает сеансы и ждёт допущенные операции.
+  В macOS завершение менеджера вызывается обработчиком `on_app_quit`
+  в пределах таймаута GPUI.
 - `SHUTDOWN_GRACE` ограничивает ожидание удалённых лайков и авторизации
   `SignIn`/`Connect`. Запрос помечает переход к записи под тем же мьютексом,
   который выдаёт разрешение на commit. После трёх секунд обработчик закрытия

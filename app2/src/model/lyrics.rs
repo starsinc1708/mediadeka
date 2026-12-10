@@ -95,7 +95,15 @@ pub(crate) struct Line {
     pub text: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub romanization: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub translations: Vec<LyricTranslation>,
     pub words: Vec<Word>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub(crate) struct LyricTranslation {
+    pub language: String,
+    pub text: String,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -154,6 +162,7 @@ impl Lyrics {
                 time_ms: None,
                 text: text.to_owned(),
                 romanization: None,
+                translations: Vec::new(),
                 words: Vec::new(),
             })
             .collect();

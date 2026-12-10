@@ -1,14 +1,16 @@
 use crate::tr;
 
-use super::{Content, MainView, OpenPlaylist, SourceFailure, labels::status_label};
+use super::{Content, MainView, OpenPlaylist, SourceFailure};
 use crate::ui::components::{
-    content_state::{empty_state, error_state, loading_state},
+    content_state::{
+        ContentActivity, ContentAvailability, ContentPresentation, NoticeTone, empty_state,
+    },
     scroll_viewport::{Density, FluidScrollViewport},
     scrollbar::{ScrollChrome, ScrollSurface, with_list_height_hints},
 };
 use crate::ui::design_system::adaptive_layout::{AdaptiveContent, TrackColumns};
 use crate::ui::design_system::controls::ControlVariant;
-use crate::ui::fluid_glass::ShellGeometry;
+use crate::ui::fluid_glass::{ShellGeometry, tokens::space};
 use crate::ui::music::detail::sticky_hero::CollapsingMediaHero;
 use crate::ui::music::detail_style::HeroSize;
 use crate::ui::theme::playlist::{INK_SECONDARY, metrics};
@@ -48,6 +50,8 @@ pub(super) struct Layout {
     pub(super) album_available: bool,
     pub(super) date_available: bool,
     pub(super) duration: f32,
+    pub(super) index_width: Option<f32>,
+    pub(super) cell_gap: f32,
     pub(super) compact: bool,
     pub(super) fluid_hero: Option<HeroSize>,
     pub(super) fluid_ledger: bool,
@@ -61,22 +65,17 @@ impl Layout {
     fn new(width: f32, columns_width: f32, margin: f32, window: &Window, view: &MainView) -> Self {
         let adaptive = Some(view.adaptive_content(window));
         let compact = compact_workspace(window, adaptive);
-        let columns =
-            adaptive.map(|layout| TrackColumns::playlist(layout.table_width(), Default::default()));
+        let usable_width = (width - 2. * margin).min(columns_width).max(0.);
+        let table_width = adaptive.map(|layout| layout.table_width().min(usable_width));
+        let columns = table_width.map(|width| TrackColumns::playlist(width, Default::default()));
         let album_available =
             columns.map_or(columns_width >= 760., |columns| columns.album.is_some());
         let date_available =
             columns.map_or(columns_width >= 935., |columns| columns.date.is_some());
         let columns = columns.map(|columns| columns.with_visibility(view.track_column_visibility));
-        let track_count = view
-            .playlist
-            .open
-            .as_ref()
-            .and_then(OpenPlaylist::playlist)
-            .map_or(0, |playlist| playlist.tracks.len());
-        let fluid_hero =
-            adaptive.map(|layout| HeroSize::playlist(layout.width, compact, track_count));
-        let fluid_ledger = adaptive.is_some_and(|layout| !compact && layout.width >= 1280.);
+        let narrow = usable_width < 560.;
+        let fluid_hero = adaptive.map(|content| HeroSize::catalog(content.width, compact));
+        let fluid_ledger = !compact && usable_width >= 1280.;
         let artist = columns.map_or_else(
             || (columns_width >= 810.).then_some((width * 0.20).clamp(114., 300.)),
             |columns| columns.artist,
@@ -97,15 +96,22 @@ impl Layout {
             added: added.filter(|_| date_available),
             album_available,
             date_available,
-            duration: columns.map_or(if width >= 920. { 87. } else { 57. }, |columns| {
-                columns.duration
-            }),
+            duration: if narrow {
+                44.
+            } else {
+                columns.map_or(57., |columns| columns.duration)
+            },
+            index_width: (!narrow).then_some(28.),
+            cell_gap: if narrow { space::XS } else { metrics::PAD },
             compact,
             fluid_hero,
             fluid_ledger,
             row_height: view.track_density.row_height(),
-            row_cover: view.track_density.cover(),
-            table_width: adaptive.map(|layout| layout.table_width()),
+            row_cover: view
+                .track_density
+                .cover()
+                .min(if narrow { 32. } else { 44. }),
+            table_width,
         }
     }
 
@@ -127,7 +133,7 @@ impl Layout {
             .w_full()
             .flex()
             .items_center()
-            .gap(px(metrics::PAD))
+            .gap(px(self.cell_gap))
             .px(px(metrics::PAD))
     }
 }
@@ -143,6 +149,21 @@ impl OpenPlaylist {
             && self
                 .playlist()
                 .is_some_and(|playlist| playlist.tracks.is_empty())
+    }
+
+    pub(super) fn presentation(&self) -> ContentPresentation {
+        let has_snapshot = self.snapshot().is_some();
+        let notice = match &self.content {
+            Content::Error(_) => Some(NoticeTone::Error),
+            _ => self.refresh_error.as_ref().map(|_| NoticeTone::Warning),
+        };
+        ContentPresentation::resolve(
+            ContentAvailability::from(has_snapshot),
+            ContentActivity::new(
+                matches!(self.content, Content::Loading) || self.request.is_some(),
+                notice,
+            ),
+        )
     }
 
     fn shows_track_toolbar(&self) -> bool {
@@ -358,7 +379,10 @@ impl MainView {
                 Some((covers, targets))
             })
             .unwrap_or_default();
-        self.prefetch_list_window(covers, targets, scale, cx);
+        let artwork = crate::ui::components::artwork::ArtworkPrefetch::PlaylistRow(
+            self.track_density.cover(),
+        );
+        self.prefetch_list_window(covers, targets, scale, artwork, cx);
     }
 
     pub(in crate::ui) fn playlist_hero_light(&self, window: &Window, cx: &Context<Self>) -> f32 {
@@ -373,8 +397,8 @@ impl MainView {
     ) -> Option<CollapsingMediaHero> {
         let adaptive = self.adaptive_content(window);
         let compact = compact_workspace(window, Some(adaptive));
-        let count = self.playlist.open.as_ref()?.playlist()?.tracks.len();
-        self.playlist_media_hero(Some(HeroSize::playlist(adaptive.width, compact, count)), cx)
+        self.playlist.open.as_ref()?.playlist()?;
+        self.playlist_media_hero(Some(HeroSize::catalog(adaptive.width, compact)), cx)
     }
 
     #[cfg(feature = "capture")]
@@ -402,7 +426,7 @@ impl MainView {
         if !self.playlist.open.as_ref()?.shows_track_toolbar() {
             return None;
         }
-        let height = metrics.cover + 2. * metrics.vertical_inset;
+        let height = metrics.expanded_height();
         let offset = self.playlist.list.logical_scroll_top();
         Some(CollapsingMediaHero::new(
             height,
@@ -455,25 +479,47 @@ impl MainView {
             if playlist.tracks.len() == 1 && self.playlist.projected_removed_track(open).is_some() {
                 return div().into_any_element();
             }
-            return layout
-                .table_inset(empty_state(
-                    "playlist-empty",
-                    if matches!(open.content, Content::Partial { .. }) {
-                        tr!("playlist.no-loaded-matches")
-                    } else if playlist.tracks.is_empty() && snapshot.folder_online == Some(false) {
-                        tr!("playlist.folder.connect-drive")
-                    } else if playlist.tracks.is_empty() && open.follows_folder() {
-                        tr!("playlist.folder.add-audio")
-                    } else if playlist.tracks.is_empty() {
-                        tr!("playlist.no-tracks")
-                    } else {
-                        tr!("playlist.no-search-matches")
-                    },
-                    None,
-                    IconName::ListMusic,
-                    cx,
-                ))
-                .into_any_element();
+            let filtered = !self.playlist.query.is_empty() && !playlist.tracks.is_empty();
+            let title = if matches!(open.content, Content::Partial { .. }) {
+                tr!("playlist.no-loaded-matches")
+            } else if playlist.tracks.is_empty() && snapshot.folder_online == Some(false) {
+                tr!("playlist.folder.connect-drive")
+            } else if playlist.tracks.is_empty() && open.follows_folder() {
+                tr!("playlist.folder.add-audio")
+            } else if playlist.tracks.is_empty() {
+                tr!("playlist.no-tracks")
+            } else {
+                tr!("playlist.no-search-matches")
+            };
+            let empty = empty_state(
+                "playlist-empty",
+                title,
+                None,
+                if filtered {
+                    IconName::Search
+                } else {
+                    IconName::ListMusic
+                },
+                cx,
+            )
+            .when(filtered, |empty| {
+                empty.child(
+                    ControlVariant::TextAction
+                        .text_button(
+                            Button::new("playlist-clear-search", tr!("search.clear"))
+                                .size(Size::Xs)
+                                .tab_order(39),
+                            self.glass_controls(cx),
+                        )
+                        .on_click(cx.listener(|view, _, window, cx| {
+                            view.playlist.search.update(cx, |field, cx| {
+                                field.set_text("", cx);
+                                field.focus(window, cx);
+                            });
+                        })),
+                )
+            });
+            return layout.table_inset(empty).into_any_element();
         };
         let track = &playlist.tracks[original];
         let player = &self.player_snapshot;
@@ -507,87 +553,64 @@ impl MainView {
         window: &Window,
         cx: &Context<Self>,
     ) -> Div {
+        let presentation = open.presentation();
         match &open.content {
-            Content::Loading => div().child(loading_state(
+            Content::Loading => div().children(presentation.render_status(
                 "playlist-loading",
                 tr!("playlist.loading"),
+                None,
                 cx,
             )),
-            Content::Error(error) => self.playlist_error(
-                "playlist-unavailable",
-                "playlist-retry",
-                &open.target.key,
-                error,
-                cx,
-            ),
+            Content::Error(error) => {
+                let action =
+                    self.playlist_error_action("playlist-retry", &open.target.key, error, cx);
+                div().children(
+                    presentation
+                        .render_status("playlist-unavailable", error.message.clone(), None, cx)
+                        .map(|status| status.child(action)),
+                )
+            }
             Content::Loaded(_) | Content::Partial { .. } => div()
                 .when(!pinned_toolbar, |intro| {
-                    intro.children(self.local_editor(cx).map(|editor| editor.pb(px(8.))))
+                    intro.children(self.local_editor(cx).map(|editor| editor.pb(px(space::SM))))
                 })
                 .when(!pinned_toolbar && open.shows_track_toolbar(), |intro| {
                     intro.child(self.playlist_toolbar(layout, window, cx))
                 })
                 .when(
-                    open.request.is_some()
-                        && open.complete_snapshot().is_some()
-                        && !open.shows_track_toolbar(),
+                    presentation == ContentPresentation::Refreshing && !open.shows_track_toolbar(),
                     |intro| {
-                        intro.child(status_label(
+                        intro.children(presentation.render_status(
                             "playlist-refreshing",
                             tr!("playlist.refreshing"),
+                            None,
+                            cx,
                         ))
                     },
                 )
                 .when_some(open.refresh_error.as_ref(), |intro, error| {
-                    intro.child(self.playlist_refresh_failure(open, error, cx))
+                    let status = presentation.render_status(
+                        "playlist-refresh-error",
+                        error.message.clone(),
+                        None,
+                        cx,
+                    );
+                    intro.child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(px(space::SM))
+                            .children(status)
+                            .child(self.playlist_error_action(
+                                "playlist-refresh-retry",
+                                &open.target.key,
+                                error,
+                                cx,
+                            )),
+                    )
                 }),
         }
-    }
-
-    fn playlist_refresh_failure(
-        &self,
-        open: &OpenPlaylist,
-        error: &SourceFailure,
-        cx: &Context<Self>,
-    ) -> Div {
-        let status_id = "playlist-refresh-error";
-        let button_id = "playlist-refresh-retry";
-        let key = &open.target.key;
-        if open
-            .playlist()
-            .is_none_or(|playlist| playlist.tracks.is_empty())
-        {
-            return self.playlist_error(status_id, button_id, key, error, cx);
-        }
-        div()
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .child(
-                status_label(status_id, error.message.clone())
-                    .flex_1()
-                    .min_w_0()
-                    .line_clamp(2)
-                    .text_ellipsis()
-                    .tooltip(guise::tooltip(error.message.clone())),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .child(self.playlist_error_action(button_id, key, error, cx)),
-            )
-    }
-
-    fn playlist_error(
-        &self,
-        status_id: &'static str,
-        button_id: &'static str,
-        key: &PlaylistKey,
-        error: &SourceFailure,
-        cx: &Context<Self>,
-    ) -> Div {
-        let action = self.playlist_error_action(button_id, key, error, cx);
-        div().child(error_state(status_id, error.message.clone(), None, cx).child(action))
     }
 
     fn playlist_error_action(
