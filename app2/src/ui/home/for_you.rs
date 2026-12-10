@@ -91,7 +91,7 @@ impl MainView {
         let context = enabled.then(|| self.home_recommendation_context(visible, layout.short, cx)).flatten();
         let saved_mix = self.home_save_mix(cx);
         let daily_mix = enabled.then(|| self.home_personal_mix_section(Category::Daily, layout, cx)).flatten();
-        let library_shelves = enabled.then(|| self.home_local_mix_shelves(layout, cx)).flatten();
+        let library_shelves = self.home_local_mix_shelves(layout, cx);
         if recommendations.is_none()
             && saved_mix.is_none()
             && daily_mix.is_none()
@@ -282,9 +282,11 @@ impl MainView {
             Category::FavoriteArtists,
             Category::WeeklyDiscoveries,
         ];
-        let shelves = categories.into_iter().filter_map(|category| {
-            self.home_personal_mix_section(category, layout, cx)
-        }).collect::<Vec<_>>();
+        let shelves = categories.into_iter()
+            .filter(|&category| self.home_personalization_enabled()
+                || category == Category::RecentlyAdded && self.home_personalization_known_off())
+            .filter_map(|category| self.home_personal_mix_section(category, layout, cx))
+            .collect::<Vec<_>>();
         if shelves.is_empty() {
             return None;
         }

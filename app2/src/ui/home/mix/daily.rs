@@ -38,6 +38,15 @@ impl DailyUi {
         self.play = None;
         self.rollover = None;
     }
+
+    fn keep_recent_additions_only(&mut self) {
+        for category in Category::ALL.into_iter().filter(|category| *category != Category::RecentlyAdded) {
+            self.categories[category.index()] = CategoryUi::default();
+        }
+        if self.play.as_ref().is_some_and(|(category, _)| *category != Category::RecentlyAdded) {
+            self.play = None;
+        }
+    }
 }
 
 fn category_label(category: Category, kind: DailyLabel) -> &'static str {
@@ -71,7 +80,9 @@ enum DailyLabel {
 
 impl MainView {
     fn daily_mix_key(&self, category: Category) -> Option<Key> {
-        if !self.home_personalization_enabled()
+        let permitted = self.home_personalization_enabled()
+            || (category == Category::RecentlyAdded && self.home_personalization_known_off());
+        if !permitted
             || self.music_page() != Page::Home
             || !self.playlist.local.iter().any(|playlist| playlist.has_files)
         {
@@ -117,6 +128,15 @@ impl MainView {
     }
 
     pub(in crate::ui) fn sync_home_daily_mix(&mut self, cx: &mut Context<Self>) {
+        if !self.home_personalization_enabled() {
+            self.home.mix.daily.keep_recent_additions_only();
+            if self.daily_mix_key(Category::RecentlyAdded).is_some() {
+                self.request_home_daily_mix(Category::RecentlyAdded, false, cx);
+            } else {
+                self.home.mix.daily.suspend();
+            }
+            return;
+        }
         if self.daily_mix_key(Category::Daily).is_none() {
             self.home.mix.daily.suspend();
             return;

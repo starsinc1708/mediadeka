@@ -60,6 +60,10 @@ impl MainView {
         self.home.personalization.enabled()
     }
 
+    pub(in crate::ui) fn home_personalization_known_off(&self) -> bool {
+        self.home.personalization.stored == Some(false)
+    }
+
     pub(super) fn load_home_personalization(&mut self, cx: &mut Context<Self>) {
         let state = &self.home.personalization;
         if state.stored.is_none() && state.pending.is_none() && state.failed.is_none() {
@@ -101,6 +105,8 @@ impl MainView {
                 }
                 if view.home_personalization_enabled() {
                     view.sync_home_sources(cx);
+                } else {
+                    view.sync_home_daily_mix(cx);
                 }
                 view.finish_shutdown(cx);
                 cx.notify();
