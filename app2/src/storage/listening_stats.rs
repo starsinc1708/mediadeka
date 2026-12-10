@@ -156,6 +156,7 @@ pub(crate) struct ListeningStatsWeek {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct ListeningStatsTrack {
+    pub recording: String,
     pub title: String,
     pub artist: String,
     pub plays: u64,
@@ -164,6 +165,7 @@ pub(crate) struct ListeningStatsTrack {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct ListeningStatsArtist {
+    pub credit: String,
     pub name: String,
     pub plays: u64,
     pub listened_ms: u64,
@@ -173,6 +175,24 @@ pub(crate) struct ListeningStatsArtist {
 pub(crate) struct ListeningStatsSource {
     pub provider: String,
     pub profile_id: String,
+    pub plays: u64,
+    pub listened_ms: u64,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum ListeningStatsEntity {
+    Recording(String),
+    Artist(String),
+}
+
+pub(crate) struct ListeningStatsDetail {
+    pub plays: u64,
+    pub listened_ms: u64,
+    pub days: Vec<ListeningStatsDay>,
+}
+
+pub(crate) struct ListeningStatsDay {
+    pub date: NaiveDate,
     pub plays: u64,
     pub listened_ms: u64,
 }
@@ -347,12 +367,13 @@ impl Store {
                 WHERE day BETWEEN ?1 AND ?2 GROUP BY recording
                 ORDER BY plays DESC, listened_ms DESC, recording LIMIT ?6
              )
-             SELECT play.title, play.artist, ranked.plays, ranked.listened_ms
+             SELECT play.title, play.artist, ranked.plays, ranked.listened_ms, ranked.recording
              FROM ranked JOIN listening_stats_play AS play ON play.play_id = ranked.representative
              ORDER BY ranked.plays DESC, ranked.listened_ms DESC, ranked.recording"),
             )?
             .query_map(params![first, last, scope, provider, profile, RANK_LIMIT], |row| {
                 Ok(ListeningStatsTrack {
+                    recording: row.get(4)?,
                     title: row.get(0)?,
                     artist: row.get(1)?,
                     plays: unsigned_column(row, 2)?,
@@ -363,7 +384,7 @@ impl Store {
         let artists = transaction
             .prepare(
                 &scoped("SELECT MIN(credit.name), COUNT(DISTINCT credit.play_id),
-                    listening_time_sum(day.listened_ms)
+                    listening_time_sum(day.listened_ms), credit.credit
              FROM scoped AS day
              JOIN listening_stats_credit AS credit USING (play_id)
              WHERE day.day BETWEEN ?1 AND ?2 GROUP BY credit.credit
@@ -371,6 +392,7 @@ impl Store {
             )?
             .query_map(params![first, last, scope, provider, profile, RANK_LIMIT], |row| {
                 Ok(ListeningStatsArtist {
+                    credit: row.get(3)?,
                     name: row.get(0)?,
                     plays: unsigned_column(row, 1)?,
                     listened_ms: unsigned_column(row, 2)?,
@@ -420,6 +442,58 @@ impl Store {
             coverage_start,
             today,
         })
+    }
+
+    pub(crate) fn listening_stats_detail(
+        &self,
+        period: ListeningStatsPeriod,
+        today: NaiveDate,
+        scope: (SpaceKind, &str, &str),
+        entity: &ListeningStatsEntity,
+    ) -> Result<ListeningStatsDetail> {
+        let (kind, provider, profile) = scope;
+        if !super::space_view::valid_key(kind, provider, profile) {
+            return Err(StoreError::InvalidData);
+        }
+        let start = period.start(today).ok_or(StoreError::InvalidData)?;
+        let (key, filter) = match entity {
+            ListeningStatsEntity::Recording(key) => (key, "day.recording = ?6"),
+            ListeningStatsEntity::Artist(key) => (key,
+                "EXISTS (SELECT 1 FROM listening_stats_credit AS credit
+                         WHERE credit.play_id = day.play_id AND credit.credit = ?6)"),
+        };
+        let matched = format!("{SCOPED_DAYS}, matched AS (
+            SELECT day.day, day.play_id, day.listened_ms FROM scoped AS day
+            WHERE day.day BETWEEN ?1 AND ?2 AND {filter}
+        )");
+        let first = start.num_days_from_ce();
+        let last = today.num_days_from_ce();
+        let scope = kind.as_str();
+        let mut connection = self.connect()?;
+        connection.create_aggregate_function(
+            "listening_time_sum",
+            1,
+            FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
+            ListeningTimeSum,
+        )?;
+        let transaction = connection.transaction()?;
+        let (plays, listened_ms) = transaction.query_row(
+            &format!("{matched} SELECT COUNT(DISTINCT play_id), listening_time_sum(listened_ms) FROM matched"),
+            params![first, last, scope, provider, profile, key],
+            |row| Ok((unsigned_column(row, 0)?, unsigned_column(row, 1)?)),
+        )?;
+        let days = transaction.prepare(&format!(
+            "{matched} SELECT day, COUNT(DISTINCT play_id), listening_time_sum(listened_ms)
+             FROM matched GROUP BY day ORDER BY day DESC"
+        ))?.query_map(params![first, last, scope, provider, profile, key], |row| {
+            let day = row.get(0)?;
+            let date = NaiveDate::from_num_days_from_ce_opt(day).ok_or(
+                rusqlite::Error::IntegralValueOutOfRange(0, i64::from(day)),
+            )?;
+            Ok(ListeningStatsDay { date, plays: unsigned_column(row, 1)?, listened_ms: unsigned_column(row, 2)? })
+        })?.collect::<rusqlite::Result<_>>()?;
+        transaction.commit()?;
+        Ok(ListeningStatsDetail { plays, listened_ms, days })
     }
 }
 

@@ -79,7 +79,8 @@ pub(crate) use history::{HistoryRecord, LIMIT as HISTORY_LIMIT, LocalTimestamp};
 pub(crate) use home_cache::{CONNECTED_FEED_TEST_CHILD, HOME_CACHE_BUSY_OBSERVED};
 pub(crate) use home_cache::{CacheScope, Snapshot};
 pub(crate) use listening_stats::{
-    ListeningStatsPeriod, ListeningStatsReport, listening_metadata_scope,
+    ListeningStatsDetail, ListeningStatsEntity, ListeningStatsPeriod, ListeningStatsReport,
+    listening_metadata_scope,
 };
 pub(crate) use local_changes::{LocalChange, LocalChangeReceipt, LocalChangeState};
 pub(crate) use lyrics::LyricsSnapshotSave;

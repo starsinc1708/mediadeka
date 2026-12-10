@@ -924,6 +924,7 @@ impl MainView {
         }
         self.history.loading = false;
         self.history.error = None;
+        self.history.statistics.clear_detail();
         self.history.pending =
             offset.filter(|offset| offset.item_ix > 0 || offset.offset_in_item > px(0.));
         self.load_history(cx);

@@ -2,14 +2,15 @@ use crate::{tr, trf};
 
 use chrono::{Datelike, Local, NaiveDate};
 use gpui::{
-    AccessibleAction, Context, Div, FontWeight, Hsla, IntoElement, KeyDownEvent, Role, Task,
+    AccessibleAction, Context, Div, FocusHandle, FontWeight, Hsla, IntoElement, KeyDownEvent, Role, Task,
     Window, accesskit::ActionData, div, prelude::*, px, relative, rgb,
 };
 
 use crate::{
     localization,
     providers::ProviderId,
-    storage::{AccountSummary, ListeningStatsPeriod as Period, ListeningStatsReport, Store},
+    storage::{AccountSummary, ListeningStatsDetail, ListeningStatsEntity,
+        ListeningStatsPeriod as Period, ListeningStatsReport, Store},
     ui::{
         components::{
             content_state::{NoticeTone, error_state, inline_notice, loading_state, refresh_indicator},
@@ -67,6 +68,18 @@ pub(super) struct StatisticsUi {
     scope: Option<SpaceKey>,
     report: Report,
     task: Option<Task<()>>,
+    detail: Option<DetailView>,
+    detail_task: Option<Task<()>>,
+    detail_generation: u64,
+}
+
+struct DetailView {
+    entity: ListeningStatsEntity,
+    label: String,
+    today: NaiveDate,
+    offset: gpui::Pixels,
+    back_focus: FocusHandle,
+    result: Option<Result<ListeningStatsDetail, ()>>,
 }
 
 impl StatisticsUi {
@@ -80,8 +93,15 @@ impl StatisticsUi {
         self.generation
     }
 
+    pub(super) fn clear_detail(&mut self) {
+        self.detail_generation = self.detail_generation.wrapping_add(1);
+        self.detail_task.take();
+        self.detail.take();
+    }
+
     fn clear(&mut self) {
         self.advance_generation();
+        self.clear_detail();
         self.report = Report::Loading;
     }
 }
@@ -108,6 +128,7 @@ impl MainView {
         }
         let scope = self.history.space_key();
         if !self.listening_stats_scope_matches() {
+            self.history.statistics.clear_detail();
             self.history.statistics.report = Report::Loading;
             self.history.statistics.scope = Some(scope.clone());
             self.history.statistics.accounts = self
@@ -155,6 +176,67 @@ impl MainView {
         cx.notify();
     }
 
+    fn open_listening_stats_detail(
+        &mut self, entity: ListeningStatsEntity, label: String, window: &mut Window, cx: &mut Context<Self>,
+    ) {
+        if self.music_page() != Page::History || !self.listening_stats_scope_matches() { return; }
+        let stats = &mut self.history.statistics;
+        let report = match &stats.report {
+            Report::Ready(report) | Report::Retained(report) if stats.open && stats.detail.is_none() => report,
+            _ => return,
+        };
+        let visible = match &entity {
+            ListeningStatsEntity::Recording(key) => report.tracks.iter().any(|row| row.recording == *key),
+            ListeningStatsEntity::Artist(key) => report.artists.iter().any(|row| row.credit == *key),
+        };
+        if !visible { return; }
+        let offset = ScrollSurface::Area(self.scroll.clone()).offset();
+        let back_focus = cx.focus_handle().tab_index(80).tab_stop(true);
+        window.focus(&back_focus, cx);
+        stats.detail = Some(DetailView { entity, label, today: report.today, offset, back_focus, result: None });
+        reset_scroll(self);
+        self.load_listening_stats_detail(cx);
+    }
+
+    fn load_listening_stats_detail(&mut self, cx: &mut Context<Self>) {
+        let scope = self.history.space_key();
+        let stats = &mut self.history.statistics;
+        let Some(detail) = stats.detail.as_mut() else { return };
+        if stats.detail_task.is_some() { return; }
+        detail.result = None;
+        let today = detail.today;
+        let entity = detail.entity.clone();
+        let generation = stats.detail_generation;
+        let period = stats.period;
+        stats.detail_task = Some(cx.spawn(async move |view, cx| {
+            let result = crate::runtime::database().spawn(move || {
+                Store::open_default()?.listening_stats_detail(
+                    period, today, (scope.kind, &scope.provider, &scope.profile_id), &entity,
+                )
+            }).await;
+            let _ = view.update(cx, |view, cx| {
+                let matches = view.music_page() == Page::History && view.listening_stats_scope_matches();
+                let stats = &mut view.history.statistics;
+                if stats.detail_generation != generation { return; }
+                stats.detail_task.take();
+                if matches && stats.open && stats.period == period
+                    && let Some(detail) = &mut stats.detail
+                {
+                    detail.result = Some(result.map_err(|_| ()));
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    fn close_listening_stats_detail(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let offset = self.history.statistics.detail.as_ref().map(|detail| detail.offset);
+        self.history.statistics.clear_detail();
+        if let Some(offset) = offset { ScrollSurface::Area(self.scroll.clone()).set_offset(offset); }
+        self.focus_history_space_filter(window, cx);
+    }
+
     pub(in crate::ui) fn invalidate_listening_stats(&mut self, cx: &mut Context<Self>) {
         self.history.statistics.clear();
         self.refresh_listening_stats(cx);
@@ -192,6 +274,7 @@ impl MainView {
                                 view.refresh_listening_stats(cx);
                             } else {
                                 view.history.statistics.advance_generation();
+                                view.history.statistics.clear_detail();
                                 cx.notify();
                             }
                         },
@@ -237,12 +320,15 @@ impl MainView {
         };
         let accounts = self.state.home_view().map_or(&[][..], |(home, _)| home.accounts.as_slice());
         let report = |report| {
-            StatisticsInk::new(self.fluid_high_contrast(cx), cx).report(report, width >= 620., accounts)
+            StatisticsInk::new(self.fluid_high_contrast(cx), cx).report(report, width >= 620., accounts, cx)
         };
         let refresh = || {
             refresh_indicator("history-stats-refresh", tr!("history.stats.loading"), cx)
         };
-        let body = match if self.listening_stats_scope_matches() {
+        let body = if let Some(detail) = stats.detail.as_ref().filter(|_| self.listening_stats_scope_matches()) {
+            self.listening_stats_detail_view(detail, cx).into_any_element()
+        } else {
+            match if self.listening_stats_scope_matches() {
             &stats.report
         } else {
             &Report::Loading
@@ -283,6 +369,7 @@ impl MainView {
                 };
                 div().child(notice).child(report(value)).into_any_element()
             }
+            }
         };
         let scroll = surface.clone();
         let set_value = surface.clone();
@@ -320,6 +407,7 @@ impl MainView {
                             let stats = &mut view.history.statistics;
                             if stats.period != period {
                                 stats.period = period;
+                                stats.clear_detail();
                                 stats.report = Report::Loading;
                                 reset_scroll(view);
                                 view.refresh_listening_stats(cx);
@@ -389,6 +477,44 @@ impl MainView {
                     .child(self.scrollbar_guide(surface, chrome, cx)),
             )
     }
+
+    fn listening_stats_detail_view(&self, detail: &DetailView, cx: &Context<Self>) -> Div {
+        let glass = self.glass_controls(cx);
+        let control = |id, label| ControlVariant::SecondaryButton.paint(
+            button(id, label, 80).h(px(tokens::size::SM)).px(px(tokens::space::SM)).child(label),
+            glass, ControlState::default(),
+        );
+        let ink = StatisticsInk::new(self.fluid_high_contrast(cx), cx);
+        let block = div().min_w_0().flex().flex_col().gap(px(tokens::space::SM))
+            .child(div().child(control("history-stats-detail-back", tr!("history.stats.back-to-summary"))
+                .track_focus(&detail.back_focus)
+                .on_activate(cx.listener(|view, _, window, cx| view.close_listening_stats_detail(window, cx)))))
+            .child(div().id("history-stats-detail-title").role(Role::Heading)
+                .text_size(px(tokens::text::SECTION_TITLE)).font_weight(FontWeight::SEMIBOLD)
+                .child(detail.label.clone()));
+        match &detail.result {
+            None => block.child(loading_state("history-stats-detail-loading", tr!("history.stats.loading"), cx)),
+            Some(Err(())) => block.child(error_state(
+                "history-stats-detail-error", tr!("history.stats.loading-error"), None, cx,
+            ).child(control("history-stats-detail-retry", tr!("history.stats.retry"))
+                .on_activate(cx.listener(|view, _, _, cx| view.load_listening_stats_detail(cx))))),
+            Some(Ok(details)) if details.days.is_empty() => block.child(div().text_color(ink.secondary)
+                .child(tr!("history.stats.no-period-data"))),
+            Some(Ok(details)) => block
+                .child(div().role(Role::Status).child(stats_totals(details.listened_ms, details.plays)))
+                .child(div().text_size(px(tokens::text::CAPTION)).text_color(ink.secondary)
+                    .child(tr!("history.stats.detail-days-note")))
+                .children(details.days.iter().map(|day| {
+                    let date = readable_date(&day.date.to_string());
+                    let value = stats_totals(day.listened_ms, day.plays);
+                    div().id(format!("history-stats-detail-{}", day.date)).role(Role::Group)
+                        .aria_label(format!("{date}. {value}")).flex().flex_wrap()
+                        .justify_between().gap(px(tokens::space::SM)).py(px(tokens::space::XS))
+                        .border_b_1().border_color(ink.rule)
+                        .child(date).child(div().text_color(ink.secondary).child(value))
+                })),
+        }
+    }
 }
 
 pub(super) fn reset_scroll(view: &MainView) {
@@ -418,7 +544,7 @@ impl StatisticsInk {
         }
     }
 
-    fn report(&self, report: &ListeningStatsReport, wide: bool, accounts: &[AccountSummary]) -> Div {
+    fn report(&self, report: &ListeningStatsReport, wide: bool, accounts: &[AccountSummary], cx: &Context<MainView>) -> Div {
         let weeks = self.weeks(report);
         let rankings = (!report.tracks.is_empty() || !report.artists.is_empty()).then(|| {
             div()
@@ -435,15 +561,19 @@ impl StatisticsInk {
                             Some(track.artist.as_str()).filter(|artist| !artist.trim().is_empty()),
                             track.plays,
                             track.listened_ms,
+                            Some(ListeningStatsEntity::Recording(track.recording.clone())),
                         )
                     }),
+                    cx,
                 ))
                 .child(self.ranking(
                     "history-stats-artists",
                     tr!("history.stats.top-artists"),
                     report.artists.iter().map(|artist| {
-                        (artist.name.clone(), None, artist.plays, artist.listened_ms)
+                        (artist.name.clone(), None, artist.plays, artist.listened_ms,
+                            Some(ListeningStatsEntity::Artist(artist.credit.clone())))
                     }),
+                    cx,
                 ))
         });
         let measured = report.plays > 0;
@@ -480,7 +610,9 @@ impl StatisticsInk {
                         None,
                         source.plays,
                         source.listened_ms,
+                        None,
                     )),
+                    cx,
                 )))
             .child(match (wide, rankings) {
                 (true, Some(rankings)) => div()
@@ -620,7 +752,8 @@ impl StatisticsInk {
         &self,
         id: &'static str,
         label: &'static str,
-        rows: impl ExactSizeIterator<Item = (String, Option<&'a str>, u64, u64)>,
+        rows: impl ExactSizeIterator<Item = (String, Option<&'a str>, u64, u64, Option<ListeningStatsEntity>)>,
+        cx: &Context<MainView>,
     ) -> Div {
         let empty = rows.len() == 0;
         div()
@@ -637,7 +770,7 @@ impl StatisticsInk {
                         .child(tr!("history.stats.no-period-data")),
                 )
             })
-            .children(rows.enumerate().map(|(index, (name, artist, plays, ms))| {
+            .children(rows.enumerate().map(|(index, (name, artist, plays, ms, entity))| {
                 let position = index + 1;
                 let item = format!("{id}-{position}");
                 let count = play_count(plays);
@@ -655,12 +788,17 @@ impl StatisticsInk {
                     None => trf!("history.stats.ranked-artist", position, name, count, time),
                 };
                 let tooltip = accessible.clone();
-                div()
-                    .id(item.clone())
-                    .accessibility_id(item)
-                    .role(Role::Group)
-                    .aria_label(accessible)
-                    .tooltip(guise::tooltip(tooltip))
+                let opens_detail = entity.is_some();
+                let row = if let Some(entity) = entity {
+                    let name = name.clone();
+                    button(item, accessible, 82 + index as isize + if id == "history-stats-artists" { 10 } else { 0 })
+                        .on_activate(cx.listener(move |view, _, window, cx| {
+                            view.open_listening_stats_detail(entity.clone(), name.clone(), window, cx);
+                        }))
+                } else {
+                    div().id(item.clone()).accessibility_id(item).role(Role::Group).aria_label(accessible)
+                };
+                row.tooltip(guise::tooltip(tooltip))
                     .flex()
                     .items_start()
                     .gap(px(8.))
@@ -700,6 +838,9 @@ impl StatisticsInk {
                                     .child(time),
                             ),
                     )
+                    .when(opens_detail, |row| row.child(
+                        guise::Icon::new(guise::IconName::ChevronRight).pixel_size(px(14.)),
+                    ))
             }))
     }
 }
@@ -741,6 +882,10 @@ fn week_time(ms: u64, end: NaiveDate, coverage_start: Option<NaiveDate>) -> Stri
     } else {
         format_duration(ms)
     }
+}
+
+fn stats_totals(ms: u64, plays: u64) -> String {
+    trf!("history.stats.totals", time = format_duration(ms), count = play_count(plays))
 }
 
 fn format_duration(ms: u64) -> String {
