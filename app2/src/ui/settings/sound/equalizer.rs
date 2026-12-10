@@ -4,7 +4,7 @@ use gpui::{
     App, AppContext as _, Context, Div, Entity, FocusHandle, PathPromptOptions, Role, Task, div,
     prelude::*, px,
 };
-use guise::{Size, TextInput, theme};
+use guise::{Size, TextInput, TextInputEvent, theme};
 #[cfg(all(windows, feature = "capture"))]
 use serde_json::{Value, json};
 
@@ -144,6 +144,12 @@ impl EqEditor {
             preview_valid: Cell::new(false),
             import: None,
         };
+        cx.subscribe(&editor.name, |_, _, event, cx| {
+            if matches!(event, TextInputEvent::Change(_)) {
+                cx.notify();
+            }
+        })
+        .detach();
         for field in editor
             .bands
             .iter()
@@ -362,9 +368,12 @@ impl MainView {
             .as_ref()
             .filter(|name| equalizer.presets.contains_key(*name));
         let draft_changed = selected
-            .and_then(|name| equalizer.presets.get(name))
-            .is_some_and(|saved| {
-                !valid || saved.bands != preview.bands || saved.preamp_db != preview.preamp_db
+            .and_then(|name| equalizer.presets.get_key_value(name))
+            .is_some_and(|(name, saved)| {
+                editor.name.read(cx).text().trim() != name.as_str()
+                    || !valid
+                    || saved.bands != preview.bands
+                    || saved.preamp_db != preview.preamp_db
             });
         div()
             .flex()
