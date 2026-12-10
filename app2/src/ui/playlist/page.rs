@@ -8,7 +8,7 @@ use crate::ui::components::{
 };
 use crate::ui::design_system::adaptive_layout::{AdaptiveContent, TrackColumns};
 use crate::ui::design_system::controls::ControlVariant;
-use crate::ui::fluid_glass::{ShellGeometry, tokens::{space, text}};
+use crate::ui::fluid_glass::{ShellGeometry, tokens::space};
 use crate::ui::music::detail::sticky_hero::CollapsingMediaHero;
 use crate::ui::music::detail_style::HeroSize;
 use crate::ui::theme::playlist::{INK_SECONDARY, metrics};
@@ -26,16 +26,6 @@ pub(super) const PINNED_SEARCH_ROW: f32 = 42.;
 fn compact_workspace(window: &Window, adaptive: Option<AdaptiveContent>) -> bool {
     window.viewport_size().height < px(COMPACT_HEIGHT)
         || adaptive.is_some_and(|layout| layout.compact())
-}
-
-fn playlist_hero_size(width: f32, compact: bool, count: usize) -> HeroSize {
-    let base = HeroSize::playlist(width, compact, count);
-    HeroSize {
-        cover: if compact { base.cover.min(92.) } else { (base.cover * 0.74).clamp(142., 196.) },
-        title: if compact { text::PAGE_TITLE_COMPACT } else { base.title.min(42.) },
-        gap: if compact { space::MD } else { space::XL },
-        vertical_inset: if compact { space::SM } else { space::LG },
-    }
 }
 
 pub(super) fn column_header_height(compact: bool) -> f32 {
@@ -82,9 +72,7 @@ impl Layout {
             columns.map_or(columns_width >= 935., |columns| columns.date.is_some());
         let columns = columns.map(|columns| columns.with_visibility(view.track_column_visibility));
         let narrow = usable_width < 560.;
-        let track_count = view.playlist.open.as_ref().and_then(OpenPlaylist::playlist)
-            .map_or(0, |playlist| playlist.tracks.len());
-        let fluid_hero = adaptive.map(|content| playlist_hero_size(content.width, compact, track_count));
+        let fluid_hero = adaptive.map(|content| HeroSize::catalog(content.width, compact));
         let fluid_ledger = !compact && usable_width >= 1280.;
         let artist = columns.map_or_else(
             || (columns_width >= 810.).then_some((width * 0.20).clamp(114., 300.)),
@@ -397,8 +385,8 @@ impl MainView {
     ) -> Option<CollapsingMediaHero> {
         let adaptive = self.adaptive_content(window);
         let compact = compact_workspace(window, Some(adaptive));
-        let count = self.playlist.open.as_ref()?.playlist()?.tracks.len();
-        self.playlist_media_hero(Some(playlist_hero_size(adaptive.width, compact, count)), cx)
+        self.playlist.open.as_ref()?.playlist()?;
+        self.playlist_media_hero(Some(HeroSize::catalog(adaptive.width, compact)), cx)
     }
 
     #[cfg(feature = "capture")]
@@ -426,7 +414,7 @@ impl MainView {
         if !self.playlist.open.as_ref()?.shows_track_toolbar() {
             return None;
         }
-        let height = metrics.cover + 2. * metrics.vertical_inset;
+        let height = metrics.expanded_height();
         let offset = self.playlist.list.logical_scroll_top();
         Some(CollapsingMediaHero::new(
             height,

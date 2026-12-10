@@ -5,7 +5,7 @@ use crate::{
     ui::fluid_glass::{artist_portrait::ArtistPortrait, artwork::Seed, tokens},
 };
 
-use super::super::detail_style::{self, HeroSize, ReleasePresentation};
+use super::super::detail_style::{self, HeroSize};
 use super::hero_motion::{HERO_ARTWORK_SPAN, HeroMotion, shared_artwork};
 
 fn reveal(body: Div, motion: Option<HeroMotion>) -> Div {
@@ -15,10 +15,9 @@ fn reveal(body: Div, motion: Option<HeroMotion>) -> Div {
 pub(super) struct Hero {
     compact: bool,
     artist: bool,
-    content_width: f32,
     size: HeroSize,
     stage: bool,
-    short_release: bool,
+
 }
 
 pub(super) struct HeroArtwork<'a> {
@@ -29,34 +28,19 @@ pub(super) struct HeroArtwork<'a> {
 }
 
 impl Hero {
-    pub(super) fn new(
-        kind: ObjectKind,
-        content_width: f32,
-        compact: bool,
-        short: bool,
-        release: ReleasePresentation,
-    ) -> Self {
-        let compact = compact || short;
+    pub(super) fn new(kind: ObjectKind, content_width: f32, compact: bool) -> Self {
+        let stage = matches!(
+            kind,
+            ObjectKind::Album | ObjectKind::Artist | ObjectKind::Playlist | ObjectKind::Collection
+        );
         let size = match kind {
-            ObjectKind::Album => HeroSize::release(content_width, compact, release),
-            ObjectKind::Artist => HeroSize::fluid(content_width, compact, true),
+            ObjectKind::Album | ObjectKind::Artist | ObjectKind::Playlist => {
+                HeroSize::catalog(content_width, compact)
+            }
             ObjectKind::Track | ObjectKind::Station => HeroSize::detail(content_width, compact),
-            _ => HeroSize::fluid(content_width, compact, false),
+            ObjectKind::Collection => HeroSize::fluid(content_width, compact, false),
         };
-        Self {
-            compact,
-            artist: kind == ObjectKind::Artist,
-            content_width,
-            size,
-            stage: matches!(
-                kind,
-                ObjectKind::Album
-                    | ObjectKind::Artist
-                    | ObjectKind::Playlist
-                    | ObjectKind::Collection
-            ),
-            short_release: kind == ObjectKind::Album && release != ReleasePresentation::Album,
-        }
+        Self { compact, artist: kind == ObjectKind::Artist, size, stage }
     }
 
     pub(super) fn is_feature(&self) -> bool {
@@ -121,18 +105,16 @@ impl Hero {
             fallback,
             scale,
         } = art;
-        let width = self.content_width.max(0.);
         let body = reveal(body, motion);
         let row = div()
             .relative()
             .w_full()
-            .when(self.short_release, |row| row.max_w(px(1080.)))
             .flex()
             .items_center()
             .gap(px(size.gap))
             .py(px(size.vertical_inset));
         if self.artist {
-            let edge = (width * 0.30).min(size.cover);
+            let edge = size.cover;
             let portrait = ArtistPortrait {
                 portrait: image.map(gpui::SharedString::from),
                 panorama: banner.map(gpui::SharedString::from),

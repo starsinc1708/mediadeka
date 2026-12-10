@@ -2,10 +2,7 @@ use gpui::{Div, Role, Stateful, div, prelude::*, px};
 
 use crate::{
     providers::ProviderId,
-    ui::{
-        assets::provider_mark,
-        fluid_glass::tokens::{space, text},
-    },
+    ui::fluid_glass::tokens::text,
 };
 
 use super::{Detail, detail_style};
@@ -50,19 +47,7 @@ impl ReleaseFacts {
     }
 
     pub(super) fn source(&self) -> Stateful<Div> {
-        let name = crate::trf!("catalog.current-source", name = self.provider.display_name());
-        div()
-            .id("music-release-source")
-            .accessibility_id("music-release-source")
-            .role(Role::Label)
-            .aria_label(name.clone())
-            .flex()
-            .items_center()
-            .min_w_0()
-            .flex_none()
-            .gap(px(space::XS))
-            .tooltip(guise::tooltip(name))
-            .child(provider_mark(self.provider, 15.))
+        detail_style::source_mark("music-release-source", self.provider)
     }
 
     pub(super) fn metadata(&self, ink: detail_style::Ink, compact: bool) -> Option<Div> {

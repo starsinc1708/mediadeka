@@ -616,14 +616,7 @@ impl MainView {
 }
 
 fn playlist_source_mark(provider: crate::providers::ProviderId) -> gpui::Stateful<Div> {
-    div()
-        .id("playlist-source-logo")
-        .accessibility_id("playlist-source-logo")
-        .role(Role::Image)
-        .aria_label(provider.display_name())
-        .flex_none()
-        .tooltip(guise::tooltip(provider.display_name()))
-        .child(provider_mark(provider, 14.))
+    detail_style::source_mark("playlist-source-logo", provider)
 }
 
 fn playlist_title(title: &str, presentation: Layout, ink: gpui::Hsla) -> impl IntoElement {

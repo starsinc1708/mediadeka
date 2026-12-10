@@ -155,17 +155,6 @@ impl Detail {
         }
     }
 
-    pub(super) fn release_presentation(&self) -> detail_style::ReleasePresentation {
-        self.release.release_kind(self.data.as_ref()).map_or_else(
-            || {
-                detail_style::ReleasePresentation::for_page(
-                    self.data.as_ref().map(|data| data.page.as_ref()),
-                )
-            },
-            detail_style::ReleasePresentation::from_kind,
-        )
-    }
-
     pub(super) fn confirmed_release_presentation(
         &self,
     ) -> Option<detail_style::ReleasePresentation> {
@@ -554,7 +543,6 @@ impl MainView {
                                 .as_ref()
                                 .and_then(|data| data.profile.as_deref())
                 });
-        let release = detail.release_presentation();
         let key = detail.data.as_ref().map(playlist_key);
         let title = page
             .map(|page| page.title.as_str())
@@ -579,7 +567,7 @@ impl MainView {
             page.and_then(|page| page.artist_details.as_ref())
                 .and_then(|details| details.banner.as_deref())
         });
-        let hero = Hero::new(kind, content_width, compact, short, release);
+        let hero = Hero::new(kind, content_width, compact);
         let feature = hero.is_feature();
         content = content.when(feature, |content| content.gap(px(22.)));
         let kind_label = match kind {
@@ -817,18 +805,10 @@ impl MainView {
                 && !compact
                 && !matches!(kind, ObjectKind::Artist | ObjectKind::Album)
                 && content_width >= 1260.
-                && (kind != ObjectKind::Album
-                    || release == detail_style::ReleasePresentation::Album)
                 && page.is_some();
             let aside = ledger.then(|| {
                 let value = |text: Option<String>| text.unwrap_or_else(|| "—".to_owned());
                 let mut rows = Vec::new();
-                if kind == ObjectKind::Album {
-                    rows.push((
-                        crate::tr!("catalog.label-year"),
-                        value(page.and_then(|page| page.year).map(|year| year.to_string())),
-                    ));
-                }
                 rows.push((
                     crate::tr!("playlist.caption-tracks"),
                     value(

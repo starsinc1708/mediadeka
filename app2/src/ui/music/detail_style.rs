@@ -1,10 +1,10 @@
 //! Layout and actions shared by Fluid Glass musical detail pages.
 
-use gpui::{Div, FontWeight, Hsla, SharedString, Stateful, div, prelude::*, px, rgb};
+use gpui::{Div, FontWeight, Hsla, Role, SharedString, Stateful, div, prelude::*, px, rgb};
 use guise::IconName;
 
 use crate::{
-    music::{ArtistDetails, MusicPage, ReleaseKind},
+    music::{ArtistDetails, ReleaseKind},
     providers::ProviderId,
     ui::{
         assets::provider_mark,
@@ -85,69 +85,32 @@ impl ReleasePresentation {
         }
     }
 
-    pub(super) fn for_page(page: Option<&MusicPage>) -> Self {
-        let Some(page) = page else { return Self::Album };
-        if let Some(kind) = page
-            .release_details
-            .as_ref()
-            .and_then(|release| release.kind)
-        {
-            return Self::from_kind(kind);
-        }
-        if page.single || page.tracks.len() == 1 {
-            Self::Single
-        } else if (2..=6).contains(&page.tracks.len())
-            && (page.title.ends_with(" - EP")
-                || page
-                    .tracks
-                    .iter()
-                    .map(|track| track.duration.map(u64::from))
-                    .sum::<Option<u64>>()
-                    .is_some_and(|seconds| seconds <= 30 * 60))
-        {
-            Self::Ep
-        } else {
-            Self::Album
-        }
-    }
 }
 
 impl HeroSize {
     pub(in crate::ui) fn album(width: f32, compact: bool) -> Self {
-        Self::release(width, compact, ReleasePresentation::Album)
-    }
-
-    pub(super) fn release(width: f32, compact: bool, release: ReleasePresentation) -> Self {
         let room = hero_room(width);
-        let title = match release {
-            ReleasePresentation::Single => 39. + 8. * room,
-            ReleasePresentation::Ep => 42. + 8. * room,
-            ReleasePresentation::Album => 45. + 9. * room,
-        };
         Self {
             cover: if compact { 92. } else { 190. + 36. * room },
-            title: if compact { text::PAGE_TITLE_COMPACT } else { title },
+            title: if compact { text::PAGE_TITLE_COMPACT } else { 45. + 9. * room },
             gap: if compact { space::LG } else { space::XL + room * space::SM },
             vertical_inset: if compact { space::SM } else { space::LG },
         }
     }
 
-    pub(in crate::ui) fn playlist(width: f32, compact: bool, count: usize) -> Self {
-        if compact {
-            return Self::fluid(width, true, false);
-        }
+    pub(in crate::ui) fn catalog(width: f32, compact: bool) -> Self {
         let room = hero_room(width);
-        let long = count > 8;
+        let edge: f32 = if compact { 92. } else { 178. + 32. * room };
         Self {
-            cover: if long {
-                216. + 48. * room
-            } else {
-                184. + 48. * room
-            },
-            title: 44. + 12. * room,
-            gap: space::XL + room * space::SM,
-            vertical_inset: space::LG + room * space::SM,
+            cover: edge.min((width * 0.34).max(44.)),
+            title: if compact { text::PAGE_TITLE_COMPACT } else { 40. + 8. * room },
+            gap: if compact { space::MD } else { space::XL },
+            vertical_inset: if compact { space::MD } else { space::XL },
         }
+    }
+
+    pub(in crate::ui) fn expanded_height(self) -> f32 {
+        self.cover + self.vertical_inset * 2.
     }
 
     pub(in crate::ui) fn fluid(width: f32, compact: bool, portrait: bool) -> Self {
@@ -292,6 +255,18 @@ pub(in crate::ui) fn catalogue(rows: Vec<(&'static str, String)>, ink: Ink) -> D
                         .child(value),
                 )
         }))
+}
+
+pub(in crate::ui) fn source_mark(id: &'static str, provider: ProviderId) -> Stateful<Div> {
+    let name = crate::trf!("catalog.current-source", name = provider.display_name());
+    div()
+        .id(id)
+        .accessibility_id(id)
+        .role(Role::Label)
+        .aria_label(name.clone())
+        .flex_none()
+        .tooltip(guise::tooltip(name))
+        .child(provider_mark(provider, 15.))
 }
 
 pub(in crate::ui) fn duration_label(seconds: u64) -> String {

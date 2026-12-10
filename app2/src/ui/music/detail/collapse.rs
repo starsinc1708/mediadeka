@@ -50,32 +50,22 @@ impl MainView {
             return None;
         }
         let size = match page.reference.kind {
-            ObjectKind::Album => {
-                detail_style::HeroSize::release(width, compact, detail.release_presentation())
-            }
-            kind => detail_style::HeroSize::fluid(width, compact, kind == ObjectKind::Artist),
+            ObjectKind::Collection => detail_style::HeroSize::fluid(width, compact, false),
+            _ => detail_style::HeroSize::catalog(width, compact),
         };
-        let cover = size.cover.min(340.);
-        let height = cover + size.vertical_inset * 2. + if compact { 8. } else { 0. };
         let offset = scroll_offset(&self.scroll);
         let reduced = self.reduced_motion || self.fluid_high_contrast(cx);
-        let title = size.title.min(64.);
         Some(if page.reference.kind == ObjectKind::Album {
-            let headroom = if compact || self.has_selected_release() {
-                0.
-            } else {
-                28.
-            };
             CollapsingMediaHero::for_release(
-                height + headroom,
-                cover,
-                title,
+                size.expanded_height(),
+                size.cover,
+                size.title,
                 offset,
                 self.scroll.max_offset().y,
                 reduced,
             )
         } else {
-            CollapsingMediaHero::new(height, cover, title, offset, reduced)
+            CollapsingMediaHero::new(size.expanded_height(), size.cover, size.title, offset, reduced)
         })
     }
 
