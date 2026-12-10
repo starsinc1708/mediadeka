@@ -656,7 +656,7 @@ impl LyricsView {
                             .text_color(tone.blend(primary.alpha(emphasis)))
                             .child(romanization.to_owned()),
                     )
-            }
+            })
             .when_some(translation, |content, translation| {
                 let translation_size = size * 0.80;
                 content

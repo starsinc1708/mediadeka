@@ -89,7 +89,7 @@ fn sidecar_romanizations<'a>(root: Node<'a, '_>) -> HashMap<&'a str, String> {
         if let Some(key) = text.attribute("for")
             && !key.is_empty()
             && !romanizations.contains_key(key)
-            && let Some(value) = romanized_text(text)
+            && let Some(value) = auxiliary_text(text)
         {
             romanizations.insert(key, value);
         }
@@ -123,9 +123,9 @@ fn latin_script(lang: &str) -> bool {
 
 fn inline_romanization(node: Node<'_, '_>) -> Option<String> {
     match node.attribute((XML_NS, "lang")) {
-        Some(lang) if latin_script(lang) => romanized_text(node),
+        Some(lang) if latin_script(lang) => auxiliary_text(node),
         Some(_) => None,
-        None => romanized_text(node).filter(|text| {
+        None => auxiliary_text(node).filter(|text| {
             let mut letters = text.chars().filter(|ch| ch.is_alphabetic()).peekable();
             letters.peek().is_some()
                 && letters.all(|ch| {
@@ -142,7 +142,7 @@ fn inline_romanization(node: Node<'_, '_>) -> Option<String> {
     }
 }
 
-fn romanized_text(node: Node<'_, '_>) -> Option<String> {
+fn auxiliary_text(node: Node<'_, '_>) -> Option<String> {
     let mut text = String::new();
     collect(node, &mut text, &mut Vec::new(), 0, None)?;
     let text = text.trim();
@@ -161,7 +161,7 @@ fn inline_translations(node: Node<'_, '_>, original: &str) -> Vec<LyricTranslati
         if translations.iter().any(|entry| entry.language == language) {
             continue;
         }
-        let Some(text) = romanized_text(span).filter(|text| text != original) else {
+        let Some(text) = auxiliary_text(span).filter(|text| text != original) else {
             continue;
         };
         translations.push(LyricTranslation { language, text });
