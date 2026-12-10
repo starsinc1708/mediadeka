@@ -69,7 +69,7 @@
 - [Android TV](media/android-tv.md) — самостоятельный клиент Jellyfin с навигацией пультом.
 - [Вывод на UPnP/DLNA](media/dlna-output.md) — локальные файлы, управление рендерером, возврат к системному выводу.
 - [Видео](media/local-video.md) — локальные файлы, TorrServer и восстановление позиции.
-- [Видеомедиатека](media/video-library.md) — модель и контракт будущего раздела «Видео»: фильмы, сериалы, сезоны, эпизоды, источники, идентичность и продолжение просмотра; экраны — TIM-80/81/110.
+- [Видеомедиатека](media/video-library.md) — индексация локальных папок (TIM-80), серверные источники (TIM-81), экраны каталога (TIM-95), карточки фильмов и сериалов (TIM-160), история и продолжение просмотра (TIM-110).
 - [Навигация](gui/navigation.md) — маршруты и фоновая каноникализация.
 - [Язык настольного интерфейса](gui/localization.md) — выбор языка, ресурсы и добавление переводов.
 - [Взаимодействие](gui/interaction.md) — autoscroll, кадры скрытого окна, громкость, оформление текстов.
@@ -111,6 +111,6 @@
 - [ADR-015](decisions/ADR-015-personalization-consent.md) — источник истины, очередь, согласие и experimental-чтения.
 - [ADR-016](decisions/ADR-016-audio-analysis.md) — собственный DSP над PCM libmpv, границы анализа и отложенный ML.
 - [ADR-017](decisions/ADR-017-audio-output-modes.md) — режимы вывода, подтверждение bit-perfect и отказ от второго движка.
-- [ADR-018](decisions/ADR-018-video-library.md) — модель видеомедиатеки, один медиадвижок libmpv и резерв миграции 67.
+- [ADR-018](decisions/ADR-018-video-library.md) — модель видеомедиатеки, один медиадвижок libmpv и схема каталога (миграция 67).
 - [ADR-019](decisions/ADR-019-device-sync.md) — user-owned target, E2EE, идентичность устройства, change log и конфликты Mediadeka Sync.
 - [ADR-019: пакет ревью](decisions/ADR-019-review-package.md) — MVP-1, транспорт, свойства и вопросы Security/Architect.

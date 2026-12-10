@@ -196,6 +196,7 @@ flowchart TD
     videoLibrary --> model
     videoLibrary --> database
     videoLibrary --> video
+    videoLibrary --> library
     videoLibrary --> videoCatalogsResearch
     videoLibraryDecision --> videoLibrary
     videoLibraryDecision --> database
