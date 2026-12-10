@@ -368,11 +368,18 @@ impl MainView {
                 },
             )
             .when(count > 0, |header| {
-                header.child(
-                    columns(self.library_table(width, true), true)
-                        .border_b_1()
-                        .border_color(surface_border()),
-                )
+                header
+                    .child(
+                        div()
+                            .flex()
+                            .justify_end()
+                            .child(self.library_sort(window, cx)),
+                    )
+                    .child(
+                        columns(self.library_table(width, true), true)
+                            .border_b_1()
+                            .border_color(surface_border()),
+                    )
             })
     }
 

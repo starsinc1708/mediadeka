@@ -1,6 +1,8 @@
 use std::{
     collections::{BTreeMap, HashMap},
-    sync::Arc,
+    ops::Range,
+    sync::{Arc, Mutex},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 use crate::{
@@ -10,25 +12,61 @@ use crate::{
     providers::ProviderId,
     storage::{
         SmartHistory, SmartLike, SmartPlaylistFacts, SmartPlaylistRules, SmartSource, Store,
-        StoreError, cache::TrackAvailability,
+        StoreError, cache::TrackAvailability, library_projection::LibraryProjection,
     },
 };
 
 use super::{
     Entry, EntryAction, EntryKey, LibraryGeneration, LibraryIndex, LibraryRow, LibrarySort,
-    MatchLinks, Scope,
+    MatchLinks, RankedProjection, Scope,
 };
 
-impl LibraryGeneration {
-    pub(crate) fn new_smart(
+pub(crate) struct SmartProjection {
+    index: Arc<LibraryIndex>,
+    projection: Mutex<LibraryProjection>,
+    expires: Option<i64>,
+    offline: Option<Store>,
+}
+
+pub(super) struct SmartRanks {
+    compiled: Arc<SmartProjection>,
+    rows: Vec<usize>,
+    rank_by_row: Vec<usize>,
+}
+
+impl SmartRanks {
+    pub(super) fn rows(&self, range: Range<usize>) -> &[usize] {
+        self.rows
+            .get(range.start..range.end.min(self.rows.len()))
+            .unwrap_or_default()
+    }
+
+    pub(super) fn anchor_rank(
+        &self,
+        provider: &str,
+        profile: &str,
+        id: &str,
+    ) -> Result<Option<usize>, StoreError> {
+        let row = self
+            .compiled
+            .projection
+            .lock()
+            .map_err(|_| StoreError::InvalidData)?
+            .member_row_id(provider, profile, id)?;
+        Ok(row
+            .and_then(|row| self.rank_by_row.get(row).copied())
+            .filter(|&rank| rank != usize::MAX))
+    }
+}
+
+impl SmartProjection {
+    pub(crate) fn compile(
         store: &Store,
         batches: impl IntoIterator<Item = Arc<[Entry]>>,
         matches: &MatchLinks,
         changes: &BTreeMap<EntryKey, Option<Arc<[Entry]>>>,
         rules: &SmartPlaylistRules,
-        text: &str,
-        sort: LibrarySort,
-    ) -> Result<Self, StoreError> {
+    ) -> Result<Arc<Self>, StoreError> {
         let facts = SmartPlaylistFacts::read(store, rules)?;
         let mut index = smart_index(batches, matches, changes, &facts);
         if rules.offline_only {
@@ -41,15 +79,88 @@ impl LibraryGeneration {
         } else {
             index.apply_downloads(&store.cached_recordings()?);
         }
-        let next = apply_rules(&mut index, rules, &facts, matches);
-        let mut generation = Self::new(index, &[], None, text, rules.offline_only, sort)?;
-        generation.smart_offline = rules.offline_only.then(|| store.clone());
-        generation.next_smart_refresh_at = next;
-        Ok(generation)
+        let expires = apply_rules(&mut index, rules, &facts, matches);
+        let projection = Mutex::new(index.library_projection(None)?);
+        Ok(Arc::new(Self {
+            index: Arc::new(index),
+            projection,
+            expires,
+            offline: rules.offline_only.then(|| store.clone()),
+        }))
+    }
+
+    pub(crate) fn is_fresh(&self) -> bool {
+        self.expires.is_none_or(|expires| {
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .ok()
+                .and_then(|elapsed| i64::try_from(elapsed.as_secs()).ok());
+            now.is_some_and(|now| now < expires)
+        })
+    }
+
+    pub(crate) fn rank(
+        self: &Arc<Self>,
+        text: &str,
+        sort: LibrarySort,
+    ) -> Result<LibraryGeneration, StoreError> {
+        let downloaded = self.offline.is_some();
+        let (summary, rows) = {
+            let mut projection = self.projection.lock().map_err(|_| StoreError::InvalidData)?;
+            let summary = projection.rank(
+                std::iter::empty(),
+                normalized(text).split_whitespace(),
+                downloaded,
+                sort.projection_key(),
+            )?;
+            (summary, projection.ordered_row_ids()?)
+        };
+        let mut rank_by_row = vec![usize::MAX; self.index.rows.len()];
+        for (rank, &row) in rows.iter().enumerate() {
+            rank_by_row[row] = rank;
+        }
+        LibraryGeneration::from_ranked(
+            self.index.clone(),
+            RankedProjection::Smart(SmartRanks {
+                compiled: self.clone(),
+                rows,
+                rank_by_row,
+            }),
+            &[],
+            None,
+            downloaded,
+            summary,
+        )
+    }
+}
+
+impl LibraryGeneration {
+    #[cfg(test)]
+    pub(crate) fn new_smart(
+        store: &Store,
+        batches: impl IntoIterator<Item = Arc<[Entry]>>,
+        matches: &MatchLinks,
+        changes: &BTreeMap<EntryKey, Option<Arc<[Entry]>>>,
+        rules: &SmartPlaylistRules,
+        text: &str,
+        sort: LibrarySort,
+    ) -> Result<Self, StoreError> {
+        SmartProjection::compile(store, batches, matches, changes, rules)?.rank(text, sort)
+    }
+
+    pub(crate) fn compiled_smart(&self) -> Option<&Arc<SmartProjection>> {
+        match &self.projection {
+            RankedProjection::Standalone(_) => None,
+            RankedProjection::Smart(ranks) => Some(&ranks.compiled),
+        }
     }
 
     pub(crate) fn next_smart_refresh_at(&self) -> Option<i64> {
-        self.next_smart_refresh_at
+        self.compiled_smart()?.expires
+    }
+
+    pub(super) fn smart_offline_store(&self) -> Option<&Store> {
+        self.compiled_smart()?.offline.as_ref()
     }
 }
 

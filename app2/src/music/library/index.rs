@@ -19,7 +19,7 @@ use crate::{
     storage::{
         Store, StoreError,
         cache::TrackAvailability,
-        library_projection::{LibraryProjection, ProjectionMember},
+        library_projection::{LibraryProjection, ProjectionMember, ProjectionSummary},
     },
 };
 
@@ -27,6 +27,7 @@ use super::MatchLinks;
 
 mod recordings;
 mod smart;
+pub(crate) use smart::SmartProjection;
 #[cfg(test)]
 mod sql_projection_tests;
 
@@ -440,16 +441,19 @@ impl LibrarySort {
     }
 }
 
+enum RankedProjection {
+    Standalone(Mutex<LibraryProjection>),
+    Smart(smart::SmartRanks),
+}
+
 pub(crate) struct LibraryGeneration {
-    index: LibraryIndex,
-    projection: Mutex<LibraryProjection>,
+    index: Arc<LibraryIndex>,
+    projection: RankedProjection,
     pub scopes: Vec<Scope>,
     pub group: Option<LibraryGroup>,
     pub only_downloaded: bool,
     pub total: usize,
     pub results: LibraryResults,
-    next_smart_refresh_at: Option<i64>,
-    smart_offline: Option<Store>,
 }
 
 impl LibraryGeneration {
@@ -468,6 +472,24 @@ impl LibraryGeneration {
             downloaded,
             sort.projection_key(),
         )?;
+        Self::from_ranked(
+            Arc::new(index),
+            RankedProjection::Standalone(Mutex::new(projection)),
+            scopes,
+            group,
+            downloaded,
+            summary,
+        )
+    }
+
+    fn from_ranked(
+        index: Arc<LibraryIndex>,
+        projection: RankedProjection,
+        scopes: &[Scope],
+        group: Option<&LibraryGroup>,
+        downloaded: bool,
+        summary: ProjectionSummary,
+    ) -> Result<Self, StoreError> {
         let mut scope_counts = BTreeMap::new();
         for ((provider, profile), count) in summary.counts {
             let scope = if provider.is_empty() {
@@ -483,13 +505,11 @@ impl LibraryGeneration {
         }
         Ok(Self {
             index,
-            projection: Mutex::new(projection),
+            projection,
             scopes: scopes.to_vec(),
             group: group.cloned(),
             only_downloaded: downloaded,
             total: summary.total,
-            next_smart_refresh_at: None,
-            smart_offline: None,
             results: LibraryResults {
                 #[cfg(test)]
                 visible: Vec::new(),
@@ -506,12 +526,24 @@ impl LibraryGeneration {
         &self,
         range: Range<usize>,
     ) -> Result<impl Iterator<Item = (usize, &LibraryRow)> + '_, StoreError> {
-        let rows = self
-            .projection
-            .lock()
-            .map_err(|_| StoreError::InvalidData)?
-            .page(range)?;
-        Ok(rows.into_iter().map(|(rank, row, _)| (rank, &self.index.rows[row])))
+        let start = range.start;
+        let (sql, cached) = match &self.projection {
+            RankedProjection::Standalone(projection) => (
+                projection
+                    .lock()
+                    .map_err(|_| StoreError::InvalidData)?
+                    .page(range)?,
+                &[][..],
+            ),
+            RankedProjection::Smart(ranks) => (Vec::new(), ranks.rows(range)),
+        };
+        let rows = sql.into_iter().map(|(rank, row, _)| (rank, row)).chain(
+            cached
+                .iter()
+                .enumerate()
+                .map(move |(offset, &row)| (start + offset, row)),
+        );
+        Ok(rows.map(move |(rank, row)| (rank, &self.index.rows[row])))
     }
 
     pub(crate) fn window(&self, range: Range<usize>) -> Result<Vec<LibraryRow>, StoreError> {
@@ -519,16 +551,18 @@ impl LibraryGeneration {
     }
 
     pub(crate) fn anchor_rank(&self, key: &EntryKey) -> Result<Option<usize>, StoreError> {
-        let projection = self
-            .projection
-            .lock()
-            .map_err(|_| StoreError::InvalidData)?;
         let (provider, profile, id) = key_fields(key);
-        Ok(projection.anchor_rank(provider, profile, &id)?)
+        match &self.projection {
+            RankedProjection::Standalone(projection) => Ok(projection
+                .lock()
+                .map_err(|_| StoreError::InvalidData)?
+                .anchor_rank(provider, profile, &id)?),
+            RankedProjection::Smart(ranks) => ranks.anchor_rank(provider, profile, &id),
+        }
     }
 
     pub(crate) fn smart_offline(&self) -> bool {
-        self.smart_offline.is_some()
+        self.smart_offline_store().is_some()
     }
 
     pub(crate) fn track_queue(
@@ -542,8 +576,7 @@ impl LibraryGeneration {
             return Ok(None);
         }
         let cached = self
-            .smart_offline
-            .as_ref()
+            .smart_offline_store()
             .map(Store::cached_recordings)
             .transpose()?;
         for start in (0..self.total).step_by(LIBRARY_PAGE_SIZE) {

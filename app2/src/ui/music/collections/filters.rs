@@ -348,7 +348,7 @@ impl MainView {
         } else {
             self.music.collections.space_ready = true;
         }
-        self.rebuild_active_library(cx);
+        self.rerank_active_library(cx);
         self.reset_list_prefetch(cx);
         if sources_changed {
             self.retarget_search_palette(cx);
@@ -375,7 +375,7 @@ impl MainView {
         }
     }
 
-    fn library_sort(&self, window: &Window, cx: &Context<Self>) -> Div {
+    pub(super) fn library_sort(&self, window: &Window, cx: &Context<Self>) -> Div {
         let selected = self.music.collections.location.sort;
         self.music.library_sort_select.view(
             SelectLabel {
@@ -394,7 +394,10 @@ impl MainView {
                 .collect(),
             |view| &mut view.music.library_sort_select,
             |view, index, _, cx| {
-                view.change_library_filters(|location| location.sort = SORT_OPTIONS[index].0, cx)
+                let sort = SORT_OPTIONS[index].0;
+                if view.music.collections.location.sort != sort {
+                    view.change_library_filters(|location| location.sort = sort, cx);
+                }
             },
             self.glass_controls(cx),
             !self.reduced_motion && !self.fluid_high_contrast(cx),
