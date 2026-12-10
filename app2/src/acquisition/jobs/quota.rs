@@ -191,6 +191,48 @@ mod tests {
     }
 
     #[test]
+    fn published_import_retry_at_full_quota_requires_the_same_local_file() {
+        use std::{fs, io::Write as _};
+        let profile = tempfile::tempdir().unwrap();
+        let jobs = JobStore::open(profile.path()).unwrap();
+        save_storage_quota(profile.path(), StorageQuota::Two).unwrap();
+        let data = b"seed";
+        let size = data.len() as u64;
+        let hash = Sha256::digest(data).into();
+        let id = enqueue(&jobs, 1, &[(0, size)]).unwrap()[0];
+        let mut lease = jobs.claim(id).unwrap();
+        lease.data.write_all(data).unwrap();
+        jobs.verifying(&lease).unwrap();
+        let file = jobs
+            .publish_verified(&lease, &hash, "flac", b"fixture")
+            .unwrap();
+        drop(lease);
+        jobs.recover_interrupted().unwrap();
+        jobs.fail_import(id).unwrap();
+        let mut remaining = (StorageQuota::Two.allowed_reservation() - size) / 2;
+        let mut selection = Vec::new();
+        while remaining != 0 {
+            let bytes = remaining.min(MAX_FILE_BYTES);
+            selection.push((selection.len() as u32, bytes));
+            remaining -= bytes;
+        }
+        let filler = enqueue(&jobs, 2, &selection).unwrap();
+        assert_eq!(enqueue(&jobs, 3, &[(0, 1)]), Err(QUOTA_ERROR.to_owned()));
+
+        jobs.retry(id).unwrap();
+        assert_eq!(jobs.get(id).unwrap().published, Some((file.clone(), hash)));
+        jobs.fail_import(id).unwrap();
+        fs::write(&file, b"else").unwrap();
+        assert_eq!(jobs.retry(id), Err(QUOTA_ERROR.to_owned()));
+        assert_eq!(jobs.get(id).unwrap().state, JobState::Failed);
+        fs::remove_file(&file).unwrap();
+        assert_eq!(jobs.retry(id), Err(QUOTA_ERROR.to_owned()));
+        jobs.cancel(filler[0]).unwrap();
+        jobs.retry(id).unwrap();
+        assert_eq!(jobs.get(id).unwrap().state, JobState::Queued);
+    }
+
+    #[test]
     fn stored_audio_and_temp_workspace_remain_in_the_quota_without_deleting_anything() {
         let profile = tempfile::tempdir().unwrap();
         let jobs = JobStore::open(profile.path()).unwrap();

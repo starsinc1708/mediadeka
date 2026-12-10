@@ -149,10 +149,50 @@ impl JobStore {
 
     pub(crate) fn retry(&self, id: i64) -> Result<(), String> {
         let mut db = self.connect()?;
+        let (generation, publication) = db
+            .query_row(
+                "SELECT j.generation,a.digest,a.extension,a.size FROM jobs j
+                 LEFT JOIN assets a ON j.state='failed' AND a.digest=j.digest
+                     AND a.extension=j.extension AND a.size=j.expected
+                 WHERE j.id=?1 AND j.state IN ('paused','failed')",
+                [id],
+                |r| {
+                    let publication = match r.get::<_, Option<[u8; 32]>>(1)? {
+                        Some(digest) => Some((digest, r.get::<_, String>(2)?, r.get::<_, u32>(3)?)),
+                        None => None,
+                    };
+                    Ok((r.get::<_, i64>(0)?, publication))
+                },
+            )
+            .optional()
+            .map_err(error)?
+            .ok_or("Acquisition job changed or is not in the requested state")?;
+        if let Some((digest, extension, size)) = publication {
+            let path = files::destination(&self.library, &digest, &extension)?;
+            if super::publish::matches_file(&path, &digest, u64::from(size))? {
+                return changed(
+                    db.execute(
+                        "UPDATE jobs SET state='published',generation=generation+1
+                         WHERE id=?1 AND generation=?2 AND state='failed' AND digest=?3
+                           AND extension=?4 AND expected=?5 AND EXISTS(
+                                SELECT 1 FROM assets WHERE digest=?3 AND extension=?4 AND size=?5)",
+                        params![id, generation, digest, extension, size],
+                    )
+                    .map_err(error)?,
+                );
+            }
+        }
         let tx = db
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(error)?;
-        changed(tx.execute("UPDATE jobs SET state='queued',generation=generation+1 WHERE id=?1 AND state IN ('paused','failed')",[id]).map_err(error)?)?;
+        changed(
+            tx.execute(
+                "UPDATE jobs SET state='queued',digest=NULL,extension=NULL,generation=generation+1
+                 WHERE id=?1 AND generation=?2 AND state IN ('paused','failed')",
+                params![id, generation],
+            )
+            .map_err(error)?,
+        )?;
         Self::budget(&tx)?;
         tx.commit().map_err(error)
     }

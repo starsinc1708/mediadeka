@@ -135,10 +135,8 @@ fn no_clobber_duplicate_and_crash_recovery() {
     );
     s.fail_import(id2).unwrap();
     s.retry(id2).unwrap();
-    let lease = s.claim(id2).unwrap();
-    let retained = s.already_published(&digest).unwrap().unwrap();
-    s.reuse_published(&lease, &digest, &retained).unwrap();
-    drop(lease);
+    assert_eq!(s.get(id2).unwrap().published, Some((dest.clone(), digest)));
+    assert!(s.claim(id2).is_err());
     assert_eq!(fs::read_dir(s.library_root()).unwrap().count(), 1);
     let conn = s.connect().unwrap();
     conn.execute("DELETE FROM assets", []).unwrap();
