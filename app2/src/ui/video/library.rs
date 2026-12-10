@@ -1085,9 +1085,11 @@ impl MainView {
         use crate::ui::components::content_state::empty_state;
         let (provider, profile) = self.video_scope();
         let material = self.glass_controls(cx);
-        let detail_row = |key: &str, index, label, target: Option<DetailTarget<'_>>, source_path: Option<&Path>, progress| {
+        let detail_row = |key: &str, index, label, accessible_label, target: Option<DetailTarget<'_>>, source_path: Option<&Path>, progress| {
             let tab_order = 80 + index as isize;
-            let item = detail_video_row(("video-play", index), tab_order, label, target, source_path, progress, material, cx);
+            let item = detail_video_row(
+                ("video-play", index), tab_order, label, accessible_label, target, source_path, progress, material, cx,
+            );
             if target.is_none() {
                 return item.into_any_element();
             }
@@ -1153,7 +1155,7 @@ impl MainView {
                             .filter(|name| local_names.get(name).is_some_and(|count| *count > 1))
                             .and_then(|_| path?.parent());
                         detail_row(
-                            video.video.as_str(), index, name.unwrap_or(&detail.name).to_owned(), target,
+                            video.video.as_str(), index, name.unwrap_or(&detail.name).to_owned(), None, target,
                             source_path, progress_label(video.position_ms, video.duration_ms),
                         )
                     }),
@@ -1189,12 +1191,19 @@ impl MainView {
                 } else {
                     progress_label(episode.position_ms, episode.duration_ms)
                 };
-                let name = if episode.name.trim().is_empty() {
-                    trf!("video.library.episode-label", season = season.number, number = episode.number)
+                let number = trf!("video.library.episode-label", season = season.number, number = episode.number);
+                let name = episode.name.trim();
+                let (label, accessible_label) = if name.is_empty() {
+                    (number, None)
                 } else {
-                    trf!("video.library.episode-name", number = episode.number, name = episode.name)
+                    (
+                        trf!("video.library.episode-name", number = episode.number, name),
+                        Some(format!("{number} · {name}")),
+                    )
                 };
-                season_block = season_block.child(detail_row(episode.id.as_str(), index, name, target, None, progress));
+                season_block = season_block.child(detail_row(
+                    episode.id.as_str(), index, label, accessible_label, target, None, progress,
+                ));
                 index += 1;
             }
             body = body.child(season_block);
@@ -1498,8 +1507,9 @@ impl gpui::RenderOnce for FocusableDetailPlayback {
 }
 
 fn detail_video_row(
-    id: (&'static str, usize), tab_order: isize, label: String, target: Option<DetailTarget<'_>>,
-    source_path: Option<&Path>, progress: String, material: crate::ui::components::glass_control::Material,
+    id: (&'static str, usize), tab_order: isize, label: String, accessible_label: Option<String>,
+    target: Option<DetailTarget<'_>>, source_path: Option<&Path>, progress: String,
+    material: crate::ui::components::glass_control::Material,
     cx: &Context<MainView>,
 ) -> Stateful<Div> {
     use crate::ui::design_system::controls::{ControlState, ControlVariant};
@@ -1509,14 +1519,15 @@ fn detail_video_row(
         status.push_str(" · ");
         status.push_str(&progress);
     }
+    let accessible_label = accessible_label.unwrap_or_else(|| label.clone());
     let row = if let Some(target) = target {
         let locator = target.locator.to_owned();
         ControlVariant::SecondaryButton
-            .paint(button(id, label.clone(), tab_order), material, ControlState::default())
+            .paint(button(id, accessible_label, tab_order), material, ControlState::default())
             .aria_description(status.clone())
             .on_activate(cx.listener(move |view, _, window, cx| view.play_video_locator(&locator, window, cx)))
     } else {
-        div().id(id).role(Role::ListItem).aria_label(label.clone()).aria_description(status.clone())
+        div().id(id).role(Role::ListItem).aria_label(accessible_label).aria_description(status.clone())
     };
     row.w_full()
         .min_w_0()
