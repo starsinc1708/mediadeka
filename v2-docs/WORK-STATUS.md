@@ -9,6 +9,25 @@ sources:
 
 # Состояние работы
 
+## Torrent Production V5 · 10 декабря
+
+[PR #118](https://github.com/starsinc1708/mediadeka/pull/118) на `34105a52` —
+база зависимой ветки V5. В неё отдельно объединён актуальный `main`
+`71d881f2`; общий граф документации сохраняет обе группы связей. Стек
+PR #115–118 не переписывается и не сливается в `main`.
+
+[ADR-020](decisions/ADR-020-bundled-torrent-worker.md) выбирает отдельный
+комплектный libtorrent 2.0.11 worker вместо встраивания C++ в GPUI или
+расширения собственного BEP 3. Одна очередь, старая проверка FLAC, импорт
+и воспроизведение. Опциональная сборка Linux x64 закрепляет SHA-256
+поставляемого helper и выбирает движок для новых согласованных заданий.
+Без доверенного helper нет автоматического перехода на старый транспорт.
+Runbook облачного стенда: [V5 verification](../app2/tests/torrent_acquisition_chain/V5-CLOUD-VERIFICATION.md).
+
+Нативная активация Windows/macOS, внешний BitTorrent, production BEP 9 и
+Progressive Playback в эту поставку не входят. Нативная приёмка и
+кроссплатформенный CI относятся к последующей консолидации.
+
 ## Torrent Network V4 · 10 декабря
 
 Зависимая ветка `implementation/tim-186-torrent-network-v4` создана ровно
