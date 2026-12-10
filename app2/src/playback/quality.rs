@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use super::AudioSupport;
 
 mod decode;
-pub(crate) use decode::validate;
+pub(crate) use decode::{validate, validate_acquired_audio};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct SignalFormat {
