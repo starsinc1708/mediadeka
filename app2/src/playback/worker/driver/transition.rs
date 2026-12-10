@@ -154,9 +154,7 @@ impl Driver {
             if !self.transition_current() {
                 self.cancel_transition();
             } else if let Err(error) = self.poll_incoming() {
-                self.cancel_transition();
-                self.transition.attempted = true;
-                self.frame.error = Some(error);
+                self.cancel_failed_incoming(error);
             }
             return;
         }
@@ -358,11 +356,16 @@ impl Driver {
         })
     }
 
-    fn poll_incoming(&mut self) -> Result<(), String> {
+    fn cancel_failed_incoming(&mut self, error: String) {
+        self.cancel_transition();
+        self.transition.attempted = true;
+        self.frame.error = Some(error);
+    }
+
+    fn poll_incoming_events(&mut self) -> Result<(), String> {
         let Some(Prepared::Crossfade { incoming, .. }) = self.transition.prepared.as_mut() else {
             return Ok(());
         };
-        let playing = self.frame.status == Status::Playing && !incoming.user_paused;
         while let Some(event) = incoming.mpv.next_event() {
             match event {
                 Event::Start(id) => incoming.file.started = id == incoming.file.id,
@@ -392,6 +395,15 @@ impl Driver {
                 _ => {}
             }
         }
+        Ok(())
+    }
+
+    fn poll_incoming(&mut self) -> Result<(), String> {
+        self.poll_incoming_events()?;
+        let Some(Prepared::Crossfade { incoming, .. }) = self.transition.prepared.as_mut() else {
+            return Ok(());
+        };
+        let playing = self.frame.status == Status::Playing && !incoming.user_paused;
         let (start, duration) = match &mut incoming.stage {
             Stage::Warming(started) => {
                 if started.elapsed() >= INCOMING_TIMEOUT {
@@ -443,6 +455,10 @@ impl Driver {
     fn promote_crossfade(&mut self) -> Result<bool, String> {
         if !self.transition_current() {
             self.cancel_transition();
+            return Ok(false);
+        }
+        if let Err(error) = self.poll_incoming_events() {
+            self.cancel_failed_incoming(error);
             return Ok(false);
         }
         let Some(handoff) = self.outgoing_handoff() else {
