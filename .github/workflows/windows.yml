@@ -93,7 +93,7 @@ jobs:
   torrent-worker-candidate:
     if: github.event.pull_request.head.ref == 'implementation/tim-186-torrent-transport-v5'
     runs-on: windows-2025
-    timeout-minutes: 75
+    timeout-minutes: 90
     env:
       VCPKG_REVISION: 9eec002df1cd109f8f104cd966a763daf9751489
       VCPKG_DISABLE_METRICS: '1'
@@ -116,6 +116,13 @@ jobs:
           }
           & (Join-Path $vcpkg 'bootstrap-vcpkg.bat') -disableMetrics
           if ($LASTEXITCODE -ne 0) { throw 'vcpkg bootstrap failed' }
+      - name: Install Rust
+        shell: pwsh
+        run: |
+          rustup toolchain install $env:RUST_VERSION --profile minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Rust installation failed' }
+          rustup override set $env:RUST_VERSION
+          if ($LASTEXITCODE -ne 0) { throw 'Rust toolchain selection failed' }
       - name: Build and verify static Windows candidate
         shell: pwsh
         run: |
@@ -136,5 +143,54 @@ jobs:
         with:
           name: mediadeka-torrent-worker-windows-x64-candidate
           path: ${{ runner.temp }}/mediadeka-torrent-windows-candidate/*/candidate/
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Exercise the paired Windows application and its Job Object
+        shell: pwsh
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $install = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$install) { throw 'Missing Visual Studio x64 tools' }
+          Import-Module (Join-Path $install 'Common7/Tools/Microsoft.VisualStudio.DevShell.dll')
+          Enter-VsDevShell -VsInstallPath $install -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
+          $toolchain = Join-Path $env:RUNNER_TEMP 'mediadeka-vcpkg/scripts/buildsystems/vcpkg.cmake'
+          $output = Join-Path $env:RUNNER_TEMP 'mediadeka-torrent-windows-paired'
+          ./scripts/Build-Release.ps1 -RequireClean -WithTorrentWorker -TorrentWorkerDependencyToolchain $toolchain -OutputDirectory $output
+          $archive = @(Get-ChildItem -LiteralPath $output -Filter '*-paired-validation.zip')
+          if ($archive.Count -ne 1) { throw 'Expected one paired validation archive' }
+          $dir = @(Get-ChildItem -LiteralPath $output -Directory -Filter 'Mediadeka-*-preview-windows-x64-paired-validation')
+          if ($dir.Count -ne 1) { throw 'Expected one paired application directory' }
+          $worker = Join-Path $dir[0].FullName 'mediadeka-torrent-worker.exe'
+          $env:MEDIADEKA_BUNDLED_TORRENT_WORKER_SHA256 = (Get-FileHash -LiteralPath $worker -Algorithm SHA256).Hash.ToLowerInvariant()
+          Push-Location app2
+          try {
+            $lines = @(cargo test --locked --release --target x86_64-pc-windows-msvc --lib --features windows-torrent-worker,embedded-dxbc --no-run --message-format=json)
+            if ($LASTEXITCODE -ne 0) { throw 'Paired acceptance build failed' }
+          } finally {
+            Pop-Location
+          }
+          $tests = @($lines | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object {
+            $_.reason -eq 'compiler-artifact' -and $_.executable -and $_.profile.test -and $_.target.name -eq 'mediadeka'
+          })
+          if ($tests.Count -ne 1) { throw 'Expected one paired acceptance binary' }
+          $fixture = Join-Path $env:RUNNER_TEMP 'mediadeka-windows-app-fixture'
+          New-Item -ItemType Directory -Path $fixture -ErrorAction Stop | Out-Null
+          Copy-Item -LiteralPath $worker -Destination $fixture
+          Copy-Item -LiteralPath $tests[0].executable -Destination (Join-Path $fixture 'acceptance.exe')
+          foreach ($case in @('windows_worker_exits_with_owner_and_releases_the_exclusive_runner',
+                              'cancelling_a_native_transfer_disconnects_and_does_not_import')) {
+            $result = & (Join-Path $fixture 'acceptance.exe') --ignored --exact "acquisition::acceptance::network_acceptance::native::$case" --test-threads=1
+            $result | Write-Output
+            if ($LASTEXITCODE -ne 0 -or -not ($result -match '1 passed; 0 failed')) {
+              throw "Paired acceptance failed: $case"
+            }
+          }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mediadeka-windows-x64-paired-validation
+          path: |
+            ${{ runner.temp }}/mediadeka-torrent-windows-paired/*-paired-validation.zip
+            ${{ runner.temp }}/mediadeka-torrent-windows-paired/SHA256SUMS-windows-x64-paired-validation.txt
           if-no-files-found: error
           retention-days: 7
