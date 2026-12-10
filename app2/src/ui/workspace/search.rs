@@ -661,12 +661,16 @@ impl MainView {
                     .text_size(px(text::CAPTION)).text_color(secondary()).child(item.group));
             }
             let selected = palette.selected.as_ref() == Some(&item.key);
-            if selected {
-                selected_child = Some(index + headings);
-                live = Some(crate::trf!("search.palette-selected", title = item.title.as_str(), index = index + 1, total));
-            }
             let subtitle = item.key.shortcut().map_or_else(|| item.detail.clone(), str::to_owned);
             let name = if subtitle.is_empty() { item.title.clone() } else { format!("{} · {subtitle}", item.title) };
+            if selected {
+                selected_child = Some(index + headings);
+                let spoken = format!("{} · {name}", item.group);
+                live = Some((
+                    crate::trf!("search.palette-selected", title = item.title.as_str(), index = index + 1, total),
+                    crate::trf!("search.palette-selected", title = spoken.as_str(), index = index + 1, total),
+                ));
+            }
             let row = button(("workspace-search-palette-row", item.key.element_key()), name, 800 + index as isize)
                 .role(Role::ListBoxOption).aria_selected(selected).tab_stop(false)
                 .h(px(row_height)).gap(px(space::SM)).px(px(space::SM)).text_size(px(text::METADATA));
@@ -714,7 +718,10 @@ impl MainView {
                 window.request_animation_frame();
             }
         });
-        let status = live.unwrap_or_else(|| crate::tr!("search.palette-hint").to_owned());
+        let (status, accessible_status) = live.unwrap_or_else(|| {
+            let hint = crate::tr!("search.palette-hint").to_owned();
+            (hint.clone(), hint)
+        });
         let panel = div().id("workspace-search-palette-panel")
             .accessibility_id("workspace-search-palette-panel").role(Role::Group)
             .absolute().top(relative(1.)).left_0().right_0().mt(px(space::XS))
@@ -726,7 +733,7 @@ impl MainView {
             }))
             .shadow_lg().child(list)
             .child(div().id("workspace-search-palette-status").accessibility_id("workspace-search-palette-status")
-                .role(Role::Status).aria_label(status.clone()).px(px(space::SM)).pt(px(space::XS))
+                .role(Role::Status).aria_label(accessible_status).px(px(space::SM)).pt(px(space::XS))
                 .text_size(px(text::CAPTION)).text_color(secondary())
                 .child(status));
         Some(deferred(menu_surface(panel, material)).priority(1).into_any_element())
