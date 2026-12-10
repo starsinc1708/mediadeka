@@ -188,25 +188,32 @@ impl Store {
 
     pub(crate) fn recommendation_files(&self, seed: u64) -> Result<Vec<(i64, usize, PlaylistTrack)>> {
         let connection = self.connect()?;
-        let count: u64 = connection.query_row("SELECT COUNT(*) FROM local_playlist_track", [], |row| row.get(0))?;
+        let snapshot = connection.unchecked_transaction()?;
+        let count: u64 = snapshot.query_row("SELECT COUNT(*) FROM local_playlist_track", [], |row| row.get(0))?;
         if count == 0 { return Ok(Vec::new()); }
         let offset = seed.wrapping_mul(6_364_136_223_846_793_005) % count;
-        let mut query = connection.prepare(
-            "SELECT path, title, artist, album, duration, added, playlist_id, ordinal
-             FROM local_playlist_track ORDER BY added DESC, playlist_id DESC, ordinal DESC LIMIT ?1 OFFSET ?2"
-        )?;
-        let mut tracks = Vec::new();
-        let mut seen = HashSet::new();
-        for (start, limit) in [(0, 96), (offset, 384), (0, 384_u64.saturating_sub(count - offset))] {
-            if limit == 0 { continue; }
-            let mut rows = query.query(params![limit, start])?;
-            while let Some(row) = rows.next()? {
-                let path: String = row.get(0)?;
-                if seen.insert(path.clone()) {
-                    tracks.push((row.get(6)?, row.get(7)?, file_track_with_path(row, path)?));
+        let window = 384_u64.min(count);
+        let tail = window.min(count - offset);
+        let tracks = {
+            let mut query = snapshot.prepare(
+                "SELECT path, title, artist, album, duration, added, playlist_id, ordinal
+                 FROM local_playlist_track ORDER BY added DESC, playlist_id DESC, ordinal DESC LIMIT ?1 OFFSET ?2"
+            )?;
+            let mut tracks = Vec::new();
+            let mut seen = HashSet::new();
+            for (start, limit) in [(0, 96), (offset, tail), (0, window - tail)] {
+                if limit == 0 { continue; }
+                let mut rows = query.query(params![limit, start])?;
+                while let Some(row) = rows.next()? {
+                    let path: String = row.get(0)?;
+                    if seen.insert(path.clone()) {
+                        tracks.push((row.get(6)?, row.get(7)?, file_track_with_path(row, path)?));
+                    }
                 }
             }
-        }
+            tracks
+        };
+        snapshot.commit()?;
         Ok(tracks)
     }
 
