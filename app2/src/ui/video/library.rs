@@ -1563,7 +1563,11 @@ fn playback_row_label(title: &str, episode: &str, progress: &str) -> String {
 
 fn progress_label(position_ms: u64, duration_ms: u64) -> String {
     if duration_ms == 0 {
-        return String::new();
+        return if position_ms == 0 {
+            String::new()
+        } else {
+            trf!("video.library.stopped-at", position = position_label(position_ms))
+        };
     }
     let position = position_ms / 1000;
     let duration = duration_ms / 1000;
