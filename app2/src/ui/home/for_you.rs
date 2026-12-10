@@ -79,7 +79,9 @@ impl MainView {
                 .peekable();
         let status = self.home.mix.status(cx);
         let context = self.home_recommendation_context(visible, layout.short, cx);
+        let saved_mix = self.home_save_mix(cx);
         if recommendations.is_none()
+            && saved_mix.is_none()
             && context.is_none()
             && wave.is_none()
             && candidates.peek().is_none()
@@ -239,6 +241,7 @@ impl MainView {
                     .when(queue_count > 0 || open, |row| row.child(queue_control)),
             )
             .children(recommendations)
+            .children(saved_mix)
             .children(context)
             .children(status);
         Some(group.child(layout.glass.paint(hero, Tone::Quiet)).when(has_collections, |group| {

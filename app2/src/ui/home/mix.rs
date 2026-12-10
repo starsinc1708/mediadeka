@@ -29,6 +29,7 @@ use super::{FeedSource, MainView};
 mod continuation;
 mod feedback;
 mod radio;
+mod save;
 
 const MIX_EMPTY: &str = "home.mix-empty";
 
@@ -42,13 +43,14 @@ pub(super) struct MixUi {
     pending_radio_queue: Option<u64>,
     wave: continuation::WaveUi,
     feedback: feedback::FeedbackUi,
+    save: save::SaveUi,
     #[cfg(feature = "capture")]
     pub(super) saved_only: bool,
 }
 
 impl MixUi {
     pub(super) fn is_saving(&self) -> bool {
-        self.feedback.is_saving()
+        self.feedback.is_saving() || self.save.saving()
     }
 }
 
@@ -365,7 +367,7 @@ impl MainView {
                         view.home.mix.notice = Some(crate::tr!("home.mix-stale").into());
                     } else {
                         match result {
-                            Ok(mix) => view.play_home_mix(mix, window, cx),
+                            Ok(mix) => view.play_home_mix(mix, (kind == Start::Mix).then_some(mode), window, cx),
                             Err(error) => {
                                 eprintln!("Не удалось собрать микс Mediadeka: {error}");
                                 view.home.mix.notice = Some(crate::tr!("home.mix-error").into());
@@ -387,18 +389,21 @@ impl MainView {
         cx.notify();
     }
 
-    fn play_home_mix(&mut self, mix: Started, window: &mut Window, cx: &mut Context<Self>) {
+    fn play_home_mix(&mut self, mut mix: Started, mode: Option<Mode>, window: &mut Window, cx: &mut Context<Self>) {
         if mix.entries.is_empty() {
             self.home.mix.notice = Some(MIX_EMPTY.into());
             return;
         }
         self.home.mix.notice = unavailable_notice(&mix.unavailable);
         self.ensure_playlist_favorites(&mix.entries[0].playlist, cx);
+        let entries = std::mem::take(&mut mix.entries);
         self.player.update(cx, |bar, cx| {
-            bar.command(cx, |playback| playback.play(mix.entries, 0));
+            bar.command(cx, |playback| playback.play(entries, 0));
         });
         let bar = self.player.read(cx);
         let revision = bar.queue_replacement_revision();
+        let snapshot: Vec<_> = bar.entries().cloned().collect();
+        self.home.mix.save.set_candidate(revision, mode, &snapshot);
         self.home.mix.reasons = (!mix.reasons.is_empty()).then_some((revision, mix.reasons));
         self.home.mix.radio_notice = None;
         self.home
