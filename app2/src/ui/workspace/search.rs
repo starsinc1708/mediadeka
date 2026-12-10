@@ -78,6 +78,7 @@ struct HistoryItem {
 
 struct Palette {
     generation: u64,
+    query: String,
     scope: Option<HistoryScope>,
     groups: [Vec<Arc<Entry>>; 4],
     rows: Vec<Arc<Entry>>,
@@ -95,6 +96,7 @@ impl Default for Palette {
     fn default() -> Self {
         Self {
             generation: 0,
+            query: String::new(),
             scope: None,
             groups: std::array::from_fn(|_| Vec::new()),
             rows: Vec::new(),
@@ -113,6 +115,7 @@ impl Default for Palette {
 impl Palette {
     fn reset(&mut self) {
         self.generation = self.generation.wrapping_add(1);
+        self.query.clear();
         self.scope = None;
         if let Some(cancelled) = self.cancelled.take() {
             cancelled.store(true, Ordering::Relaxed);
@@ -214,22 +217,25 @@ impl SearchBar {
     }
 
     fn query_changed(&mut self, scope: HistoryScope, cx: &mut Context<MainView>) {
-        if self.text(cx).trim().is_empty() || self.text(cx).trim_start().starts_with('>') {
-            self.reset_palette();
-            cx.notify();
-        } else {
-            self.refresh_palette(scope, cx);
-        }
-    }
-
-    fn refresh_palette(&mut self, scope: HistoryScope, cx: &mut Context<MainView>) {
-        self.reset_palette();
-        let generation = self.palette.generation;
-        let query = self.text(cx).trim().to_owned();
-        if query.is_empty() || (!scope.sources.includes_local() && !scope.sources.includes_remote()) {
+        let text = self.text(cx);
+        let query = text.trim();
+        if self.palette.query == query && self.palette.scope.as_ref() == Some(&scope) {
             return;
         }
+        self.refresh_palette(scope, query.to_owned(), cx);
+    }
+
+    fn refresh_palette(&mut self, scope: HistoryScope, query: String, cx: &mut Context<MainView>) {
+        self.reset_palette();
+        let generation = self.palette.generation;
+        self.palette.query.clone_from(&query);
         self.palette.scope = Some(scope.clone());
+        if query.is_empty() || query.starts_with('>')
+            || (!scope.sources.includes_local() && !scope.sources.includes_remote())
+        {
+            cx.notify();
+            return;
+        }
         let cancelled = Arc::new(AtomicBool::new(false));
         self.palette.cancelled = Some(Arc::clone(&cancelled));
         self.palette.pending = true;
@@ -521,8 +527,11 @@ impl MainView {
 
     pub(in crate::ui) fn retarget_search_palette(&mut self, cx: &mut Context<Self>) {
         let search = &self.workspace.search;
-        if !search.torrserver_input && !search.hide_suggestions && !search.text(cx).trim().is_empty() {
-            self.palette_input_changed(cx);
+        let text = search.text(cx);
+        let query = text.trim();
+        if !search.torrserver_input && !search.hide_suggestions && !query.is_empty() {
+            let scope = self.history_scope(cx);
+            self.workspace.search.refresh_palette(scope, query.to_owned(), cx);
         } else {
             self.workspace.search.reset_palette();
             cx.notify();
@@ -541,7 +550,7 @@ impl MainView {
         let scope = self.history_scope(cx);
         let mut rows = Vec::new();
         if !input.starts_with('>') {
-            let scoped_results = search.palette.scope.as_ref() == Some(&scope);
+            let scoped_results = search.palette.query == input && search.palette.scope.as_ref() == Some(&scope);
             for (group, kind) in PALETTE_KINDS.into_iter().enumerate().filter(|_| scoped_results) {
                 for entry in search.palette.groups[group].iter()
                     .filter(|entry| scope.sources.contains(&entry.key.0))
