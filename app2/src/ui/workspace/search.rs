@@ -639,7 +639,12 @@ impl MainView {
                 Some(if command_mode {
                     crate::tr!("search.palette-empty-actions")
                 } else {
-                    crate::tr!("search.palette-empty-catalog")
+                    let sources = self.catalog_search_origin(cx);
+                    if !sources.includes_local() && !sources.includes_remote() {
+                        crate::tr!("search.scope-unavailable")
+                    } else {
+                        crate::tr!("search.palette-empty-catalog")
+                    }
                 }.to_owned())
             } else { None }
         });

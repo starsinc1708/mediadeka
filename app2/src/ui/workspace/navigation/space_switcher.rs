@@ -175,6 +175,7 @@ impl MainView {
                     && self.state.home_view().is_some_and(|(home, _)| self.sidebar_guest_source(home) == Some(provider))
                 {
                     self.set_sidebar_home_source(None, Some(provider), cx);
+                    self.retarget_catalog_search(None, cx);
                     self.retarget_search_palette(cx);
                 }
             }
@@ -186,14 +187,12 @@ impl MainView {
                 let key = SpaceKey::from_sources(scope.as_slice());
                 if !self.space_key_connected(&key) { return; }
                 self.set_sidebar_home_source(scope.as_ref(), None, cx);
+                self.retarget_catalog_search(scope.as_ref(), cx);
                 if self.music_page().library_tab().is_some() {
                     self.set_sidebar_library_source(scope.as_ref(), cx);
                 } else if self.music_page() == Page::History {
                     self.change_history_space(scope.clone(), cx);
                 } else {
-                    if self.music_page() == Page::Search {
-                        self.retarget_catalog_search(scope.as_ref(), cx);
-                    }
                     self.retarget_search_palette(cx);
                 }
                 self.persist_space_selection(key);

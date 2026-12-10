@@ -253,6 +253,7 @@ impl MainView {
     }
 
     pub(in crate::ui) fn retarget_catalog_search(&mut self, scope: Option<&Scope>, cx: &mut Context<Self>) {
+        self.music.catalog_address = None;
         let Route::Search { kind, query } = self.workspace.routes.current().clone() else { return };
         let requested = scope.cloned().map_or(SearchSources::All, |scope| SearchSources::Only(vec![scope]));
         let sources = self.connected_search_sources(&requested);
@@ -310,7 +311,17 @@ impl MainView {
         if self.open_catalogue_address(kind, &query, window, cx) {
             return;
         }
-        self.show_catalog_query(kind, query, window, cx);
+        self.show_submitted_catalog_query(kind, query, window, cx);
+    }
+
+    pub(super) fn show_submitted_catalog_query(
+        &mut self,
+        kind: ObjectKind,
+        query: String,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_catalog_query_with_intent(kind, query, window, cx, true);
     }
 
     pub(in crate::ui) fn show_catalog_query(
@@ -320,13 +331,25 @@ impl MainView {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
+        self.show_catalog_query_with_intent(kind, query, window, cx, false);
+    }
+
+    fn show_catalog_query_with_intent(
+        &mut self,
+        kind: ObjectKind,
+        query: String,
+        window: &Window,
+        cx: &mut Context<Self>,
+        explicitly_submitted: bool,
+    ) {
         let context = CatalogContext {
             query: query.trim().to_owned(),
             session: self.catalog_search_session(),
             sources: self.catalog_search_origin(cx),
         };
         let changed = self.music.search.remember_scope(context);
-        let explicit_url = matches!(SearchInput::new(kind, &query), Some(SearchInput::Url(_)));
+        let explicit_url = explicitly_submitted
+            && matches!(SearchInput::new(kind, &query), Some(SearchInput::Url(_)));
         if matches!(self.workspace.routes.current(),
             Route::Search { kind: current, query: text } if *current == kind && *text == query)
         {
@@ -348,6 +371,7 @@ impl MainView {
     }
 
     pub(in crate::ui) fn catalog_search_accounts_changed(&mut self, cx: &mut Context<Self>) {
+        self.music.catalog_address = None;
         if let Route::Search { kind, query } = self.workspace.routes.current().clone() {
             self.restart_catalog_search(kind, query, cx);
         }
@@ -660,7 +684,9 @@ impl MainView {
                 |page| {
                     page.child(crate::ui::components::content_state::empty_state(
                         "music-search-empty",
-                        if no_connected_accounts && !link {
+                        if !search.active_sources.includes_local() && !search.active_sources.includes_remote() && !link {
+                            crate::tr!("search.scope-unavailable")
+                        } else if no_connected_accounts && !link {
                             crate::tr!("search.empty-disconnected")
                         } else {
                             crate::tr!("search.empty")

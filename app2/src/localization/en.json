@@ -1259,6 +1259,7 @@
   "search.palette-searching": "Searching your library…",
   "search.recent": "Recent searches",
   "search.refreshing": "Refreshing results…",
+  "search.scope-unavailable": "No searchable sources in this space. Choose another music space.",
   "search.scope-hint": "Search your library by title, or open a public music link.",
   "search.start": "Start music search",
   "search.torrserver-instruction": "Enter a server address (for example http://127.0.0.1:8090/) or a TorrServer /stream URL with hash, index and play.",

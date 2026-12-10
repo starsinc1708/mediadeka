@@ -1259,6 +1259,7 @@
   "search.palette-searching": "Ищем в медиатеке…",
   "search.recent": "Недавние запросы",
   "search.refreshing": "Обновляем результаты…",
+  "search.scope-unavailable": "В этом пространстве нет доступных источников. Выберите другое пространство.",
   "search.scope-hint": "По названиям ищем в медиатеке. Публичные ссылки тоже можно открыть.",
   "search.start": "Начать поиск музыки",
   "search.torrserver-instruction": "Введите адрес сервера (например, http://127.0.0.1:8090/) или ссылку TorrServer /stream с hash, index и play.",
