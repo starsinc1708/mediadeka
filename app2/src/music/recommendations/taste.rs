@@ -366,7 +366,7 @@ pub(crate) fn recommend(
         .filter_map(|candidate| {
             let key = recording_key(&candidate.recording, &candidate.title, &candidate.artist);
             let id = recommendation_id(candidate, &key)?;
-            let evaluation = evaluate(profile, candidate, &key);
+            let evaluation = evaluate(profile, candidate, &key, false);
             let selected = match shelf {
                 Shelf::SimilarArtists => evaluation.similar_artist && !evaluation.known_recording,
                 Shelf::Genre => evaluation.genre_match && !evaluation.known_recording,
@@ -467,7 +467,9 @@ pub(super) struct Evaluation {
     pub(super) known_recording: bool,
 }
 
-pub(super) fn evaluate(profile: &TasteProfile, candidate: &Candidate, key: &str) -> Evaluation {
+pub(super) fn evaluate(
+    profile: &TasteProfile, candidate: &Candidate, key: &str, observed_recording: bool,
+) -> Evaluation {
     let credits = credit_map(&candidate.artist, &candidate.artists);
     let genres = genre_map(&candidate.genres);
     let mut evaluation = Evaluation::default();
@@ -529,7 +531,8 @@ pub(super) fn evaluate(profile: &TasteProfile, candidate: &Candidate, key: &str)
             evaluation.reasons.push(Reason::Repeat(recording.plays));
         }
     }
-    if !evaluation.known_recording
+    if !observed_recording
+        && !evaluation.known_recording
         && !evaluation.hidden
         && profile.confidence >= MIN_DISCOVERY_CONFIDENCE
         && (evaluation.known_artist || evaluation.similar_artist || evaluation.genre_match)

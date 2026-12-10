@@ -82,13 +82,10 @@ impl Context<'_> {
             artists: credits,
             genres: facts.map(|f| f.genres.clone()).unwrap_or_default(),
         };
-        let evaluation = taste::evaluate(self.profile, &candidate, &candidate.recording);
-        let known_recording = observed.likes || observed.skip.is_some()
+        let known_recording = observed.starts > 0 || observed.likes || observed.skip.is_some()
             || matches!(self.policy, RankPolicy::LocalWave(_)) && observed.requested;
-        let mut reasons: Vec<_> = evaluation.reasons.into_iter()
-            .filter(|reason| !known_recording || *reason != taste::Reason::Discovery)
-            .map(Basis::Taste)
-            .collect();
+        let evaluation = taste::evaluate(self.profile, &candidate, &candidate.recording, known_recording);
+        let mut reasons: Vec<_> = evaluation.reasons.into_iter().map(Basis::Taste).collect();
         let confidence = self.profile.confidence.clamp(0.0, 1.0);
         let mut score = evaluation.score.clamp(-2.0, 2.0) * confidence;
         if observed.likes {
@@ -107,11 +104,11 @@ impl Context<'_> {
             score += 0.6;
         }
         let familiar = observed.starts > 0 || observed.likes;
-        let unobserved = !familiar && !known_recording;
+        let unobserved = !known_recording;
         let familiar_strength = 3.0 + 0.1 * observed.starts.min(5) as f32;
         match self.policy {
             RankPolicy::Mode(Mode::Familiar) if familiar => score += familiar_strength,
-            RankPolicy::Mode(Mode::Discoveries) if observed.starts == 0 => {
+            RankPolicy::Mode(Mode::Discoveries) if unobserved => {
                 score += 3.0;
                 reasons.push(Basis::NotInRecentHistory);
             }
