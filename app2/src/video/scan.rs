@@ -1,4 +1,5 @@
 use std::{
+    borrow::Cow,
     collections::HashSet,
     fmt, fs,
     io::{self, Cursor, Read},
@@ -556,7 +557,7 @@ pub fn parse_name_with_folders(stem: &str, folders: &[&str]) -> ParsedName {
         {
             return None;
         }
-        let (title, year) = split_year(folder);
+        let (title, year) = split_year(&without_frame_sizes(folder));
         title
             .filter(|title| is_usable_folder_title(title))
             .map(|title| (title, year))
@@ -589,6 +590,8 @@ struct ParsedStem {
 }
 
 fn parse_stem(stem: &str) -> ParsedStem {
+    let name = without_frame_sizes(stem);
+    let stem = name.as_ref();
     if let Some((title, season, episode, remainder)) = episode_marker(stem) {
         let (title, year) = split_year(&title);
         let fallback = trf!("video.episode-name", episode);
@@ -611,6 +614,53 @@ fn parse_stem(stem: &str) -> ParsedStem {
         episode: None,
         episode_name: String::new(),
     }
+}
+
+fn without_frame_sizes(name: &str) -> Cow<'_, str> {
+    let mut previous = 0;
+    let mut start = 0;
+    let mut result = String::new();
+    for (end, separator) in name
+        .match_indices(|c: char| !c.is_alphanumeric())
+        .chain(std::iter::once((name.len(), "")))
+    {
+        if is_frame_size(&name[start..end]) {
+            result.push_str(&name[previous..start]);
+            previous = end;
+        }
+        start = end + separator.len();
+    }
+    if previous == 0 {
+        Cow::Borrowed(name)
+    } else {
+        result.push_str(&name[previous..]);
+        Cow::Owned(result)
+    }
+}
+
+fn is_frame_size(token: &str) -> bool {
+    let Some((width, height)) = token.split_once(['x', 'X']) else {
+        return false;
+    };
+    let landscape = |w: &str, h: &str| {
+        matches!(
+            (w, h),
+            ("320", "240")
+                | ("352", "240" | "288")
+                | ("640", "360" | "480")
+                | ("720", "480" | "576")
+                | ("854", "480")
+                | ("1280", "720")
+                | ("1440", "1080")
+                | ("1920", "1080")
+                | ("2048", "1080")
+                | ("2560", "1440")
+                | ("3840", "2160")
+                | ("4096", "2160")
+                | ("7680", "4320")
+        )
+    };
+    landscape(width, height) || landscape(height, width)
 }
 
 fn is_usable_stem_title(title: &str) -> bool {
