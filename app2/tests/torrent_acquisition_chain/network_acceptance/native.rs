@@ -200,7 +200,12 @@ fn windows_worker_exits_with_owner_and_releases_the_exclusive_runner() {
         observed
             .recv_timeout(Duration::from_secs(12))
             .unwrap_or_else(|error| {
-                panic!("native peer not observed: {error}; {:?}", snapshot(&path))
+                let status = snapshot(&path).map(|jobs| {
+                    jobs.into_iter()
+                        .map(|job| (job.state, job.error))
+                        .collect::<Vec<_>>()
+                });
+                panic!("native peer not observed: {error}; {status:?}")
             })
             .starts_with(b"-LT")
     );

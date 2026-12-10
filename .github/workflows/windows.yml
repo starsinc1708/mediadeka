@@ -20,7 +20,7 @@ on:
         type: string
 
 concurrency:
-  group: windows-${{ github.event_name == 'push' && github.run_id || github.event.pull_request.number || github.ref }}
+  group: windows-${{ (github.event_name == 'push' || inputs.reuse_run) && github.run_id || github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions:
