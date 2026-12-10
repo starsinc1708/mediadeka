@@ -36,6 +36,7 @@ flowchart TD
     musicScope[media.musicscope-providers]
     musicScopeScope[media.musicscope-scope]
     musicScopeDecision[decision.musicscope-scope]
+    librarySourcePresets[decision.library-source-presets]
     madokWave[media.madok-wave]
     audioAnalysis[media.audio-analysis]
     audioAnalysisDecision[decision.audio-analysis]
@@ -301,6 +302,9 @@ flowchart TD
     musicScopeDecision --> model
     musicScopeDecision --> recommendations
     musicScopeDecision --> database
+    librarySourcePresets --> musicScopeDecision
+    librarySourcePresets --> musicScopeScope
+    librarySourcePresets --> database
     madokWave --> recommendations
     madokWave --> library
     madokWave --> database
@@ -417,6 +421,7 @@ flowchart TD
     musicscopeComposition --> model
     musicscopeComposition --> database
     musicscopeComposition --> identity
+    musicscopeComposition -.-> librarySourcePresets
     providerExtensions --> provider
     providerExtensions --> auth
     providerExtensions --> http
