@@ -4,7 +4,7 @@ use std::path::Path;
 
 use crate::model::{SearchQuery, normalized_search};
 
-use super::{SourceCandidate, registry::visit_searchable_catalogs};
+use super::{SourceCandidate, manifest::DeclaredAudioFormat, registry::visit_searchable_catalogs};
 
 const MAX_QUERY_BYTES: usize = 512;
 const MAX_RESULTS: usize = 64;
@@ -31,6 +31,7 @@ pub(crate) struct TorrentSearchHit {
     pub(crate) edition: Option<String>,
     pub(crate) file_indices: Vec<u32>,
     pub(crate) size_bytes: u64,
+    pub(crate) declared_formats: Vec<Option<DeclaredAudioFormat>>,
 }
 
 pub(crate) fn search_authorized_torrents(
@@ -140,12 +141,16 @@ impl PreparedSearch {
         let mut distinct_titles = false;
         let mut file_indices = vec![first.index as u32];
         let mut size_bytes = first.bytes;
+        let mut declared_formats = vec![first.audio_format];
         for file in files {
             distinct_titles |= file.title.as_deref() != first_title;
             file_indices.push(file.index as u32);
             size_bytes = size_bytes.saturating_add(file.bytes);
+            declared_formats.push(file.audio_format);
         }
         file_indices.sort_unstable();
+        declared_formats.sort_unstable();
+        declared_formats.dedup();
         Some(TorrentSearchHit {
             catalog_pin: catalog_pin.to_owned(),
             source_id: source.source_id.clone(),
@@ -164,6 +169,7 @@ impl PreparedSearch {
             edition: source.edition.clone(),
             file_indices,
             size_bytes,
+            declared_formats,
         })
     }
 }

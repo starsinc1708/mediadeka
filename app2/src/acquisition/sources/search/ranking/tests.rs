@@ -1,3 +1,4 @@
+use super::super::DeclaredAudioFormat::{Aiff, Flac, Mp3, Wav};
 use super::*;
 
 fn hit(pin: &str, id: &str, selections: &[u32]) -> TorrentSearchHit {
@@ -13,6 +14,7 @@ fn hit(pin: &str, id: &str, selections: &[u32]) -> TorrentSearchHit {
         year: Some(2001),
         file_indices: selections.to_vec(),
         size_bytes: 4096,
+        declared_formats: vec![None],
     }
 }
 
@@ -141,5 +143,42 @@ fn dedup_collapses_only_identical_authorized_choices_and_keeps_stable_order() {
             .filter(|r| r.authority == "Another holder")
             .count(),
         1
+    );
+}
+
+#[test]
+fn format_hint_sorts_ties_after_relevance_and_never_promotes_a_mixed_album() {
+    let candidate = |id, formats| TorrentSearchHit {
+        declared_formats: formats,
+        ..hit("approved", id, &[0, 1])
+    };
+    let mut less_relevant = candidate("low-relevance-flac", vec![Some(Flac)]);
+    less_relevant.track = Some("Hidden Place remix".into());
+    let ranked = rank_candidates(
+        vec![
+            candidate("b-mp3", vec![Some(Mp3)]),
+            candidate("z-wav", vec![Some(Wav)]),
+            candidate("y-flac-aiff", vec![Some(Flac), Some(Aiff)]),
+            candidate("u-unknown", vec![None]),
+            candidate("m-mixed-unreported", vec![None, Some(Flac)]),
+            candidate("a-mixed-lossy", vec![Some(Flac), Some(Mp3)]),
+            less_relevant,
+        ],
+        &query(),
+    );
+    assert_eq!(
+        ranked
+            .iter()
+            .map(|hit| hit.source_id.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "y-flac-aiff",
+            "z-wav",
+            "m-mixed-unreported",
+            "u-unknown",
+            "a-mixed-lossy",
+            "b-mp3",
+            "low-relevance-flac"
+        ]
     );
 }

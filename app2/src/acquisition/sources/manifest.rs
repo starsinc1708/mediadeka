@@ -50,6 +50,37 @@ pub(crate) struct FileEvidence {
     pub(crate) bytes: u64,
     pub(crate) sha256: String,
     pub(crate) version: Option<String>,
+    pub(crate) audio_format: Option<DeclaredAudioFormat>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum DeclaredAudioFormat {
+    Flac,
+    Wav,
+    Aiff,
+    Mp3,
+    Aac,
+    Opus,
+    Vorbis,
+}
+
+impl DeclaredAudioFormat {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Flac => "FLAC",
+            Self::Wav => "WAV",
+            Self::Aiff => "AIFF",
+            Self::Mp3 => "MP3",
+            Self::Aac => "AAC",
+            Self::Opus => "Opus",
+            Self::Vorbis => "Vorbis",
+        }
+    }
+
+    pub(super) fn lossless_container(self) -> bool {
+        matches!(self, Self::Flac | Self::Wav | Self::Aiff)
+    }
 }
 
 impl CatalogManifest {

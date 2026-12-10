@@ -40,7 +40,7 @@ fn install_fixture(profile: &Path) -> (String, TcpListener) {
             "files": [
                 {"title":"Deuxième", "index":1, "bytes":4096,
                  "sha256":format!("{:x}", Sha256::digest(&data[4096..]))},
-                {"title":"Première", "index":0, "bytes":4096,
+                {"title":"Première", "index":0, "bytes":4096, "audio_format":"flac",
                  "sha256":format!("{:x}", Sha256::digest(&data[..4096]))}
             ]
         }]
@@ -74,6 +74,7 @@ fn searches_verified_metadata_and_narrows_track_selectors_without_connecting() {
     assert_eq!(hit.file_indices, [0]);
     assert_eq!(hit.track.as_deref(), Some("Première"));
     assert_eq!(hit.size_bytes, 4096);
+    assert_eq!(hit.declared_formats, [Some(DeclaredAudioFormat::Flac)]);
     assert!(hit.authority.contains("fixture:approved"));
 
     query.track = None;
@@ -81,6 +82,10 @@ fn searches_verified_metadata_and_narrows_track_selectors_without_connecting() {
     assert_eq!(hits[0].file_indices, [0, 1]);
     assert_eq!(hits[0].track, None);
     assert_eq!(hits[0].size_bytes, 8192);
+    assert_eq!(
+        hits[0].declared_formats,
+        [None, Some(DeclaredAudioFormat::Flac)]
+    );
     query.year = Some(2019);
     assert!(
         search_authorized_torrents(profile.path(), &query)

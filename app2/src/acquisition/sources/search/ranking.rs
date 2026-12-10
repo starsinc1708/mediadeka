@@ -66,6 +66,7 @@ impl Relevance {
 struct Ranked {
     hit: TorrentSearchHit,
     rank: [u8; 8],
+    format_rank: u8,
     names: [String; 4],
 }
 
@@ -78,7 +79,22 @@ impl Ranked {
             normalized_search(hit.edition.as_deref().unwrap_or_default()),
         ];
         let rank = query.rank(&names, hit.year);
-        Self { hit, rank, names }
+        let format_rank = hit
+            .declared_formats
+            .iter()
+            .map(|format| match format {
+                Some(format) if format.lossless_container() => 2,
+                None => 1,
+                Some(_) => 0,
+            })
+            .min()
+            .unwrap_or(1);
+        Self {
+            hit,
+            rank,
+            format_rank,
+            names,
+        }
     }
 
     fn compare(&self, other: &Self) -> Ordering {
@@ -86,6 +102,7 @@ impl Ranked {
         let [other_track, other_album, other_artist, other_edition] = &other.names;
         Reverse(self.rank)
             .cmp(&Reverse(other.rank))
+            .then_with(|| other.format_rank.cmp(&self.format_rank))
             .then_with(|| {
                 (artist, album, self.hit.year, edition, track).cmp(&(
                     other_artist,
@@ -112,6 +129,7 @@ fn compare_exact(left: &TorrentSearchHit, right: &TorrentSearchHit) -> Ordering 
                 &left.title,
                 &left.authority,
                 left.size_bytes,
+                &left.declared_formats,
             )
                 .cmp(&(
                     &right.artist,
@@ -122,6 +140,7 @@ fn compare_exact(left: &TorrentSearchHit, right: &TorrentSearchHit) -> Ordering 
                     &right.title,
                     &right.authority,
                     right.size_bytes,
+                    &right.declared_formats,
                 ))
         })
 }
