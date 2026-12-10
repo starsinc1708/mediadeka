@@ -545,6 +545,9 @@ impl MainView {
             .flex()
             .flex_col()
             .gap(px(15.));
+        if let Route::PublicMusic { link } = self.workspace.routes.current() {
+            return content.child(self.public_music_card(link, compact || short, cx));
+        }
         let in_release = self.has_selected_release();
         if let Route::LocalTrack(target) = self.workspace.routes.current()
             && !in_release

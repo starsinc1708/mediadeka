@@ -8,13 +8,13 @@ use sha2::{Digest, Sha256};
 use crate::{
     acquisition::import::import_published,
     music::likes::LikeIdentity,
-    playback::{QueueEntry, SoundSource, SourceKey, SourcePreference},
+    playback::{QueueEntry, SoundSource, SourceKey, SourcePreference, soloist::Preparation},
     playlist::{Media, PlaylistKey},
     providers::ProviderId,
     storage::Store,
 };
 
-use super::super::{Candidate, Decision, Resolve, Route, resolve, soloist::Preparation};
+use super::super::{Candidate, Decision, Resolve, Route, resolve};
 use super::is_managed_candidate;
 
 #[test]

@@ -1,3 +1,5 @@
+pub(crate) mod catalog;
+
 use std::{
     sync::{
         Mutex,
@@ -207,6 +209,10 @@ fn configured_user_agent() -> Option<String> {
 
 fn request(agent: &Agent, url: &Url, cancelled: &AtomicBool) -> Result<Value> {
     let user_agent = configured_user_agent().ok_or(LookupError::Unsupported)?;
+    request_as(agent, url, &user_agent, cancelled)
+}
+
+fn request_as(agent: &Agent, url: &Url, user_agent: &str, cancelled: &AtomicBool) -> Result<Value> {
     let deadline = Instant::now() + MAX_SLOT_WAIT;
     loop {
         if cancelled.load(Ordering::Relaxed) {
@@ -230,7 +236,7 @@ fn request(agent: &Agent, url: &Url, cancelled: &AtomicBool) -> Result<Value> {
         }
         thread::sleep(delay.min(Duration::from_millis(100)));
     }
-    let result = http::musicbrainz_json(agent, url, &user_agent, cancelled);
+    let result = http::musicbrainz_json(agent, url, user_agent, cancelled);
     if let Err(LookupError::Temporary(delay)) = result {
         let mut next = NEXT_REQUEST
             .lock()

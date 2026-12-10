@@ -6,7 +6,7 @@ use super::reference::{
     yandex_tag_url,
 };
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct PublicLink {
     pub(crate) platform: String,
     pub(crate) kind: ObjectKind,

@@ -174,7 +174,7 @@ fn deezer(
     Ok(result)
 }
 
-fn deezer_metadata(response: &Value, kind: ObjectKind) -> Option<PublicMetadata> {
+pub(super) fn deezer_metadata(response: &Value, kind: ObjectKind) -> Option<PublicMetadata> {
     let title = text(&response[if kind == Artist { "name" } else { "title" }])?;
     let mut artists = names(&response["contributors"]);
     if artists.is_empty()
@@ -223,7 +223,7 @@ fn deezer_metadata(response: &Value, kind: ObjectKind) -> Option<PublicMetadata>
     })
 }
 
-fn apple_collection(
+pub(super) fn apple_collection(
     agent: &Agent,
     link: &PublicLink,
     cancelled: &AtomicBool,
@@ -233,30 +233,57 @@ fn apple_collection(
         .path_segments()
         .and_then(|mut path| path.next())
         .ok_or(LookupError::Unsupported)?;
-    let entity = if link.kind == Album { "song" } else { "album" };
-    let lookup = Url::parse_with_params(
+    let mut lookup = Url::parse_with_params(
         "https://itunes.apple.com/lookup",
         [
             ("id", link.id.as_str()),
             ("country", region),
-            ("entity", entity),
             ("limit", "200"),
         ],
     )
     .map_err(|_| LookupError::Unsupported)?;
-    let data = http::json(agent, lookup.as_str(), cancelled)?;
+    let entity = match link.kind {
+        Artist => Some("album"),
+        Album => Some("song"),
+        Track => None,
+        _ => return Err(LookupError::Unsupported),
+    };
+    if let Some(entity) = entity {
+        lookup.query_pairs_mut().append_pair("entity", entity);
+    }
+    let data = super::itunes_catalog::request(agent, &lookup, cancelled)?;
     apple_result(&data, link, region).ok_or(LookupError::Missing)
 }
 
 fn apple_result(response: &Value, link: &PublicLink, region: &str) -> Option<PublicMetadata> {
     let results = &response["results"];
+    if link.kind == Track {
+        let row = items(results).find(|row| {
+            row["wrapperType"] == "track"
+                && row["kind"] == "song"
+                && number_string(&row["trackId"]).as_ref() == Some(&link.id)
+        })?;
+        return Some(PublicMetadata {
+            title: text(&row["trackName"])?,
+            artists: text(&row["artistName"]).into_iter().collect(),
+            album: text(&row["collectionName"]),
+            year: year(&row["releaseDate"]),
+            duration: number(&row["trackTimeMillis"]),
+            isrc: text(&row["isrc"]),
+            ..PublicMetadata::default()
+        });
+    }
     if link.kind == Artist {
         let artist = items(results).find(|row| {
             row["wrapperType"] == "artist"
                 && number_string(&row["artistId"]).as_ref() == Some(&link.id)
         })?;
         let releases = items(results)
-            .filter(|row| row["wrapperType"] == "collection" && row["collectionType"] == "Album")
+            .filter(|row| {
+                row["wrapperType"] == "collection"
+                    && row["collectionType"] == "Album"
+                    && number_string(&row["artistId"]).as_ref() == Some(&link.id)
+            })
             .filter_map(|row| {
                 let id = number_string(&row["collectionId"])?;
                 let url = format!("https://music.apple.com/{region}/album/{id}");

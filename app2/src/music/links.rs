@@ -1,4 +1,7 @@
+pub(in crate::music) mod deezer_catalog;
+pub(in crate::music) mod discogs_catalog;
 mod http;
+pub(in crate::music) mod itunes_catalog;
 pub(super) mod jellyfin;
 mod metadata;
 pub(in crate::music) mod musicbrainz;

@@ -10,6 +10,7 @@ pub(in crate::ui) mod detail;
 pub(super) mod detail_style;
 mod object_content;
 mod prefetch;
+mod public_catalog;
 mod relations;
 pub(in crate::ui) mod release_profile;
 mod search;
@@ -68,6 +69,11 @@ pub(super) struct MusicUi {
     library_sort_select: components::overlay::Select,
     collection_menu: collections::CollectionMenu,
     object: Option<detail::Detail>,
+    public_display_window: Option<public_catalog::DisplayWindow>,
+    public_display_timer: Option<Task<()>>,
+    public_detail: Option<
+        Result<crate::music::independent::CatalogDetail, crate::music::independent::CatalogError>,
+    >,
     track_release: Option<detail::track_release::ReleaseTracks>,
     artist_discography: Option<ScopedPage>,
     artist_play: Option<MusicTarget>,
@@ -141,6 +147,9 @@ impl MusicUi {
             library_sort_select: components::overlay::Select::new(40, cx),
             collection_menu: collections::CollectionMenu::new(cx),
             object: None,
+            public_detail: None,
+            public_display_window: None,
+            public_display_timer: None,
             track_release: None,
             artist_discography: None,
             artist_play: None,
@@ -189,6 +198,9 @@ impl MainView {
         self.music.request = None;
         self.music.relation = None;
         self.music.object = None;
+        self.music.public_detail = None;
+        self.music.public_display_window = None;
+        self.music.public_display_timer = None;
         self.music.track_release = None;
         self.music.collections = collections::Library::default();
         self.music.search.clear_results();
@@ -206,6 +218,7 @@ impl MainView {
             Route::Object(target) | Route::Catalog { hint: target, .. } => {
                 self.load_music_object(target, cx)
             }
+            Route::PublicMusic { link, .. } => self.load_public_detail(link, cx),
             Route::Search { kind, query } => self.search_music(kind, query, cx),
             Route::Library(tab) => self.restore_library(tab, cx),
             _ => {}

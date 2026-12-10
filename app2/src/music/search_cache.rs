@@ -45,6 +45,7 @@ static CACHE: Mutex<Cache> = Mutex::new(Cache {
 });
 
 pub(crate) fn clear() {
+    super::independent::clear();
     let mut cache = lock_cache();
     EPOCH.fetch_add(1, Ordering::Relaxed);
     cache.entries.clear();

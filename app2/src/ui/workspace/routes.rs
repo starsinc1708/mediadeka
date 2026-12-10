@@ -136,6 +136,9 @@ pub(in crate::ui) enum Route {
     Library(LibraryTab),
     Playlist(Target),
     SmartPlaylist(i64),
+    PublicMusic {
+        link: crate::model::PublicLink,
+    },
     Object(MusicTarget),
     Catalog {
         id: crate::music::CatalogId,
@@ -170,7 +173,10 @@ impl Route {
             Self::Library(tab) => tab.page(),
             Self::Playlist(_) => Page::Playlist,
             Self::SmartPlaylist(_) => Page::SmartPlaylist,
-            Self::Object(_) | Self::Catalog { .. } | Self::LocalTrack(_) => Page::Object,
+            Self::PublicMusic { .. }
+            | Self::Object(_)
+            | Self::Catalog { .. }
+            | Self::LocalTrack(_) => Page::Object,
             Self::Station(_) => Page::Station,
             Self::Video => Page::Video,
             Self::Settings => Page::Settings,
@@ -179,6 +185,9 @@ impl Route {
 
     pub(in crate::ui) fn same_destination(&self, other: &Self) -> bool {
         match (self, other) {
+            (Self::PublicMusic { link: a, .. }, Self::PublicMusic { link: b, .. }) => {
+                a.same_address(b)
+            }
             (Self::Catalog { id: a, .. }, Self::Catalog { id: b, .. }) => a == b,
             (Self::Object(a), Self::Object(b)) | (Self::Station(a), Self::Station(b)) => {
                 a.object == b.object && a.profile == b.profile
@@ -347,6 +356,7 @@ pub(in crate::ui) struct PlaylistLocation {
 
 #[derive(Clone, Eq, PartialEq)]
 pub(in crate::ui) enum SearchResultKey {
+    Public(crate::model::PublicLink),
     Saved(EntryKey),
     Catalog(ObjectRef, Option<String>),
 }
@@ -357,6 +367,8 @@ pub(in crate::ui) struct SearchLocation {
     pub(in crate::ui) session: Option<(ProviderId, String)>,
     pub(in crate::ui) sources: Option<crate::music::library::SearchSources>,
     pub(in crate::ui) focus: Option<SearchResultKey>,
+    pub(in crate::ui) independent_scope: bool,
+    pub(in crate::ui) independent_requested: bool,
 }
 
 /// The single page state kept by a history entry. The variant follows the

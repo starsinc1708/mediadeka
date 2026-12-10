@@ -1,0 +1,157 @@
+use serde_json::Value;
+
+use super::{CatalogError, CatalogHit, CatalogResult, Entity};
+use crate::music::identity::{IdentityScheme, normalize_isrc, normalize_upc};
+
+fn text(value: &Value) -> Option<String> {
+    let value = value.as_str()?.trim();
+    (!value.is_empty() && value.len() <= 1024).then(|| value.to_owned())
+}
+
+fn credits(row: &Value) -> Vec<String> {
+    row["artist-credit"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .take(64)
+        .filter_map(|credit| text(&credit["name"]).or_else(|| text(&credit["artist"]["name"])))
+        .collect()
+}
+
+fn year(row: &Value) -> Option<u32> {
+    row["first-release-date"]
+        .as_str()
+        .or_else(|| row["date"].as_str())?
+        .get(..4)?
+        .parse()
+        .ok()
+        .filter(|n| (1000..=9999).contains(n))
+}
+
+pub(super) fn hit(entity: Entity, row: &Value) -> Option<CatalogHit> {
+    let link = entity.link(row["id"].as_str()?)?;
+    let title = text(
+        &row[if entity == Entity::Artist {
+            "name"
+        } else {
+            "title"
+        }],
+    )?;
+    let mut item = CatalogHit::new(link, title);
+    item.artists = credits(row);
+    item.year = year(row);
+    item.identities
+        .push((entity.scheme(), item.link.id.clone()));
+    item.edition = match entity {
+        Entity::Release => {
+            let mut fields = Vec::new();
+            for key in ["disambiguation", "date", "country"] {
+                if let Some(value) = text(&row[key]) {
+                    fields.push(value);
+                }
+            }
+            for format in row["media"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .take(8)
+                .filter_map(|medium| text(&medium["format"]))
+            {
+                if !fields.contains(&format) {
+                    fields.push(format);
+                }
+            }
+            (!fields.is_empty()).then(|| fields.join(" · "))
+        }
+        Entity::Group => text(&row["primary-type"]),
+        _ => text(&row["disambiguation"]),
+    };
+    if entity == Entity::Release
+        && let Some(code) = row["barcode"].as_str().and_then(normalize_upc)
+    {
+        item.identities.push((IdentityScheme::Upc, code));
+    }
+    if entity == Entity::Recording {
+        for isrc in row["isrcs"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .take(30)
+            .filter_map(Value::as_str)
+            .filter_map(normalize_isrc)
+        {
+            if !item
+                .identities
+                .iter()
+                .any(|(scheme, id)| *scheme == IdentityScheme::Isrc && id == &isrc)
+            {
+                item.identities.push((IdentityScheme::Isrc, isrc));
+            }
+        }
+        let releases = row["releases"].as_array();
+        if let Some([one]) = releases.map(Vec::as_slice) {
+            item.album = text(&one["title"]);
+        }
+    }
+    if entity == Entity::Release && row["cover-art-archive"]["front"].as_bool() == Some(true) {
+        item.artwork = Some(format!(
+            "https://coverartarchive.org/release/{}/front-250",
+            item.link.id
+        ));
+    }
+    Some(item)
+}
+
+pub(super) fn list(entity: Entity, raw: &Value, limit: usize) -> CatalogResult<Vec<CatalogHit>> {
+    let rows = raw[entity.key()]
+        .as_array()
+        .ok_or(CatalogError::Unavailable)?;
+    let mut seen = std::collections::HashSet::new();
+    Ok(rows
+        .iter()
+        .take(limit)
+        .filter_map(|row| hit(entity, row))
+        .filter(|item| seen.insert(item.link.id.clone()))
+        .collect())
+}
+
+pub(super) fn tracks(raw: &Value) -> CatalogResult<Vec<CatalogHit>> {
+    let media = raw["media"].as_array().ok_or(CatalogError::Unavailable)?;
+    let mut ordered = std::collections::BTreeMap::new();
+    let mut disc_ids = std::collections::HashSet::new();
+    for disc in media {
+        let n = disc["position"]
+            .as_u64()
+            .filter(|n| *n > 0)
+            .ok_or(CatalogError::Unavailable)?;
+        if !disc_ids.insert(n) {
+            return Err(CatalogError::Unavailable);
+        }
+        let records = disc["tracks"].as_array().ok_or(CatalogError::Unavailable)?;
+        if disc["track-count"].as_u64() != Some(records.len() as u64)
+            || ordered.len().saturating_add(records.len()) > 10_000
+        {
+            return Err(CatalogError::Unavailable);
+        }
+        for row in records {
+            let pos = row["position"]
+                .as_u64()
+                .filter(|p| *p > 0)
+                .ok_or(CatalogError::Unavailable)?;
+            let mut item =
+                hit(Entity::Recording, &row["recording"]).ok_or(CatalogError::Unavailable)?;
+            if let Some(title) = text(&row["title"]) {
+                item.title = title;
+            }
+            let track_credits = credits(row);
+            if !track_credits.is_empty() {
+                item.artists = track_credits;
+            }
+            item.album = text(&raw["title"]);
+            if ordered.insert((n, pos), item).is_some() {
+                return Err(CatalogError::Unavailable);
+            }
+        }
+    }
+    Ok(ordered.into_values().collect())
+}

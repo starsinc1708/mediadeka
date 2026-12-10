@@ -1,0 +1,221 @@
+use super::{CatalogDetail, CatalogError, CatalogHit, CatalogResult, CatalogSource, rank};
+use crate::{
+    model::{ObjectKind, PublicLink},
+    music::shared_reads::{SharedReads, check_cancelled},
+};
+use std::{
+    collections::VecDeque,
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum Operation {
+    Search(ObjectKind, String),
+    Detail(PublicLink),
+}
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct Key {
+    source: CatalogSource,
+    market: String,
+    op: Operation,
+    generation: u64,
+}
+#[derive(Clone, Debug, serde::Serialize)]
+enum Payload {
+    Search(Vec<CatalogHit>),
+    Detail(CatalogDetail),
+}
+struct Entry {
+    key: Key,
+    data: Payload,
+    expires: Instant,
+    bytes: usize,
+}
+
+static EPOCH: AtomicU64 = AtomicU64::new(0);
+static CACHE: Mutex<VecDeque<Entry>> = Mutex::new(VecDeque::new());
+static FLIGHTS: SharedReads<Key, CatalogResult<Payload>> = SharedReads::new();
+const BUDGET: usize = 2 * 1024 * 1024;
+
+pub(super) fn clear() {
+    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    EPOCH.fetch_add(1, Ordering::Relaxed);
+    cache.clear();
+}
+
+pub(super) fn project_relations(rows: &mut [(usize, CatalogHit)], market: &str) {
+    let now = Instant::now();
+    let cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    let pages = cache
+        .iter()
+        .filter(|e| {
+            e.key.market == market && e.key.source == CatalogSource::MusicBrainz && e.expires > now
+        })
+        .filter_map(|e| match &e.data {
+            Payload::Detail(page) => Some(&page.item),
+            _ => None,
+        });
+    let mut relations = std::collections::BTreeMap::new();
+    for page in pages {
+        for target in &page.sources {
+            if CatalogSource::from_link(target) == Some(CatalogSource::Discogs)
+                && target.kind == page.link.kind
+                && rank::grouped(target) == rank::grouped(&page.link)
+            {
+                let owner = relations
+                    .entry(target.url.as_str())
+                    .or_insert(Some((&page.link, target)));
+                if owner.is_some_and(|(link, _)| *link != page.link) {
+                    *owner = None;
+                }
+            }
+        }
+    }
+    for (owner, target) in relations.into_values().flatten() {
+        if let Some((_, row)) = rows.iter_mut().find(|(_, row)| row.link == *owner)
+            && !row.sources.contains(target)
+        {
+            row.sources.push(target.clone());
+        }
+    }
+}
+
+fn perform(
+    source: CatalogSource,
+    region: &str,
+    op: Operation,
+    stop: &AtomicBool,
+    fetch: impl FnOnce() -> CatalogResult<Payload>,
+) -> CatalogResult<Payload> {
+    if stop.load(Ordering::Relaxed) {
+        return Err(CatalogError::Cancelled);
+    }
+    source.allowed()?;
+    if source == CatalogSource::Discogs {
+        return fetch();
+    }
+    let key = Key {
+        source,
+        market: region.to_owned(),
+        op,
+        generation: EPOCH.load(Ordering::Relaxed),
+    };
+    {
+        let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        cache.retain(|x| x.expires > Instant::now());
+        if let Some(i) = cache.iter().position(|x| x.key == key)
+            && let Some(entry) = cache.remove(i)
+        {
+            let data = entry.data.clone();
+            cache.push_back(entry);
+            return Ok(data);
+        }
+    }
+    FLIGHTS
+        .read(&key, stop, || {
+            let result = fetch();
+            check_cancelled(stop)?;
+            if let Ok(data) = &result
+                && matches!(source, CatalogSource::MusicBrainz | CatalogSource::ITunes)
+                && let Ok(encoded) = serde_json::to_vec(data)
+                && encoded.len() <= 256 * 1024
+            {
+                let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+                if key.generation == EPOCH.load(Ordering::Relaxed) {
+                    let ttl = if matches!(data,Payload::Search(hits) if hits.is_empty()) {
+                        45
+                    } else {
+                        600
+                    };
+                    cache.retain(|v| v.key != key && v.expires > Instant::now());
+                    cache.push_back(Entry {
+                        key: key.clone(),
+                        data: data.clone(),
+                        bytes: encoded.len(),
+                        expires: Instant::now() + Duration::from_secs(ttl),
+                    });
+                    let mut bytes = cache.iter().map(|e| e.bytes).sum::<usize>();
+                    while cache.len() > 64 || bytes > BUDGET {
+                        if let Some(e) = cache.pop_front() {
+                            bytes -= e.bytes;
+                        } else {
+                            break;
+                        }
+                    }
+                }
+            }
+            Ok(result)
+        })
+        .map_err(|_| {
+            if stop.load(Ordering::Relaxed) {
+                CatalogError::Cancelled
+            } else {
+                CatalogError::Unavailable
+            }
+        })?
+}
+
+pub(super) fn search(
+    source: CatalogSource,
+    kind: ObjectKind,
+    query: &str,
+    market: &str,
+    stop: &AtomicBool,
+) -> CatalogResult<Vec<CatalogHit>> {
+    match perform(
+        source,
+        market,
+        Operation::Search(kind, query.to_owned()),
+        stop,
+        || {
+            let hits = source
+                .search(kind, query, market, stop)?
+                .into_iter()
+                .take(50)
+                .filter(|x| x.link.kind == kind)
+                .filter_map(|x| rank::clean(x, source))
+                .collect();
+            Ok(Payload::Search(hits))
+        },
+    )? {
+        Payload::Search(hits) => Ok(hits),
+        _ => Err(CatalogError::Unavailable),
+    }
+}
+
+pub(super) fn detail(
+    source: CatalogSource,
+    link: &PublicLink,
+    market: &str,
+    stop: &AtomicBool,
+) -> CatalogResult<CatalogDetail> {
+    match perform(
+        source,
+        market,
+        Operation::Detail(link.clone()),
+        stop,
+        || {
+            let detail = source.detail(link, market, stop)?;
+            if !detail.item.link.same_address(link)
+                || (source == CatalogSource::MusicBrainz && detail.item.link.url != link.url)
+            {
+                return Err(CatalogError::Missing);
+            }
+            let item = rank::clean(detail.item, source).ok_or(CatalogError::Missing)?;
+            let related = detail
+                .related
+                .into_iter()
+                .take(100)
+                .filter_map(|x| rank::clean(x, source))
+                .collect();
+            Ok(Payload::Detail(CatalogDetail { item, related }))
+        },
+    )? {
+        Payload::Detail(detail) => Ok(detail),
+        _ => Err(CatalogError::Unavailable),
+    }
+}

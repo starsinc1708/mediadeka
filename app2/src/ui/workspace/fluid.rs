@@ -150,7 +150,7 @@ impl MainView {
     ) -> Option<PageAtmosphere<'_>> {
         let ambient = match self.workspace.routes.current() {
             Route::Home | Route::Station(_) => Ambient::Home,
-            Route::Search { .. } => Ambient::Search,
+            Route::Search { .. } | Route::PublicMusic { .. } => Ambient::Search,
             Route::History => Ambient::History,
             Route::Playlist(target) => {
                 return Some(
@@ -203,7 +203,7 @@ fn exposure(route: &Route, local_group: Option<f32>) -> f32 {
 
     match route {
         Route::Home | Route::Station(_) => atmosphere::HOME,
-        Route::Search { .. } => atmosphere::SEARCH,
+        Route::Search { .. } | Route::PublicMusic { .. } => atmosphere::SEARCH,
         Route::Settings => atmosphere::SETTINGS,
         Route::Video => atmosphere::LIBRARY,
         Route::Playlist(_) | Route::SmartPlaylist(_) => atmosphere::PLAYLIST,
