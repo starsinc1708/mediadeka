@@ -29,6 +29,7 @@ use super::{
 };
 
 const PER_SOURCE: usize = 2;
+const MAX_SERVICE_CARDS: usize = 4;
 pub(super) const QUEUE_ORDER: isize = 38;
 const QUEUE: &str = "home-for-you-queue";
 
@@ -78,7 +79,7 @@ impl MainView {
                         .filter(move |(_, _, object)| seen.insert(object.clone()))
                         .take(PER_SOURCE)
                 })
-                .take(layout.quick_columns.saturating_sub(usize::from(wave.is_some())))
+                .take(MAX_SERVICE_CARDS - usize::from(wave.is_some()))
                 .peekable();
         let status = self.home.mix.status(cx);
         let context = self.home_recommendation_context(visible, layout.short, cx);
