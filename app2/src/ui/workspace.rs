@@ -187,6 +187,7 @@ impl MainView {
             return;
         }
         self.workspace.search.focus_global(window, cx);
+        self.palette_input_changed(cx);
         self.note_first_workspace_action();
     }
 
@@ -478,13 +479,14 @@ impl MainView {
         }
         let route = match page {
             Page::Home => Route::Home,
-            Page::Search => Route::Search {
-                kind: match self.workspace.routes.current() {
+            Page::Search => {
+                let kind = match self.workspace.routes.current() {
                     Route::Search { kind, .. } => *kind,
                     _ => crate::music::ObjectKind::Track,
-                },
-                query: String::new(),
-            },
+                };
+                self.show_catalog_query(kind, String::new(), window, cx);
+                return;
+            }
             Page::History => Route::History,
             Page::Tracks => Route::Library(LibraryTab::Tracks),
             Page::Albums => Route::Library(LibraryTab::Albums),

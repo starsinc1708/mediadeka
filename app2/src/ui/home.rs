@@ -189,16 +189,6 @@ impl HomeUi {
         self.space.feed().map(|feed| feed.provider)
     }
 
-    pub(in crate::ui) fn includes_palette_scope(&self, scope: &crate::music::library::Scope) -> bool {
-        use crate::music::library::Scope;
-        match (&self.space, scope) {
-            (HomeSpace::All, _) | (HomeSpace::Local, Scope::Local) => true,
-            (HomeSpace::Feed(source), Scope::Provider { provider, profile }) =>
-                source.provider == *provider && source.profile.as_ref() == Some(profile),
-            _ => false,
-        }
-    }
-
     pub(in crate::ui) fn catalog_search_sources(&self) -> Option<Vec<crate::music::library::Scope>> {
         use crate::music::library::Scope;
         match &self.space {

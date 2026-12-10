@@ -722,10 +722,6 @@ pub(super) struct HistoryUi {
 }
 
 impl HistoryUi {
-    pub(in crate::ui) fn includes_palette_scope(&self, scope: &Scope) -> bool {
-        self.space.as_ref().is_none_or(|active| active == scope)
-    }
-
     pub(super) fn new(cx: &mut Context<MainView>) -> Self {
         Self {
             space_focus: Some(
@@ -972,6 +968,7 @@ impl MainView {
             return;
         }
         self.history.change_space(space, cx);
+        self.retarget_search_palette(cx);
         self.load_history(cx);
         cx.notify();
     }

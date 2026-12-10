@@ -247,7 +247,9 @@ impl MainView {
         });
         let before_scroll = self.music.collections.scroll();
         let library = &mut self.music.collections;
+        let before_sources = library.location.sources.clone();
         library.change_filters(change);
+        let sources_changed = library.location.sources != before_sources;
         let key_changed = before
             .as_ref()
             .is_some_and(|(_, key, _)| key != &SpaceKey::from_sources(&library.location.sources));
@@ -279,6 +281,9 @@ impl MainView {
         }
         self.rebuild_active_library(cx);
         self.reset_list_prefetch(cx);
+        if sources_changed {
+            self.retarget_search_palette(cx);
+        }
         cx.notify();
     }
 

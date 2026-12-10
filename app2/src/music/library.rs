@@ -71,6 +71,20 @@ pub(crate) enum SearchSources {
 }
 
 impl SearchSources {
+    pub(crate) fn contains(&self, scope: &Scope) -> bool {
+        match scope {
+            Scope::Local => self.includes_local(),
+            Scope::Provider { provider, profile } => self.includes_account(*provider, profile),
+        }
+    }
+
+    pub(crate) fn includes_remote(&self) -> bool {
+        match self {
+            Self::All => true,
+            Self::Only(scopes) => scopes.iter().any(|scope| scope.provider().is_some()),
+        }
+    }
+
     pub(crate) fn includes_local(&self) -> bool {
         match self {
             Self::All => true,
@@ -89,6 +103,7 @@ impl SearchSources {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn search_saved(
     kind: ObjectKind,
     query: &str,
@@ -118,7 +133,7 @@ pub(crate) fn search_saved_in(
     let Some(query) = super::SearchQuery::parse(query) else {
         return Ok(());
     };
-    if cancelled.load(Ordering::Relaxed) {
+    if cancelled.load(Ordering::Relaxed) || (!sources.includes_local() && !sources.includes_remote()) {
         return Ok(());
     }
     let store = Store::open_default()?;
@@ -144,6 +159,9 @@ pub(crate) fn search_saved_in(
             emit(local);
         }
     }
+    if !sources.includes_remote() || cancelled.load(Ordering::Relaxed) {
+        return Ok(());
+    }
     let region = region();
     for summary in store.accounts()? {
         if cancelled.load(Ordering::Relaxed) {
@@ -155,10 +173,13 @@ pub(crate) fn search_saved_in(
         if let Some(account) = store.account(summary.provider, &summary.profile.id)?
             && let Some(collection) = cached_data(&store, &account, &region, kind)?
         {
-            emit(matches(
+            let entries = matches(
                 index::source_entries(account.provider, &account.profile.id, collection),
                 SAVED_SOURCE_LIMIT,
-            ));
+            );
+            if !cancelled.load(Ordering::Relaxed) {
+                emit(entries);
+            }
         }
     }
     Ok(())

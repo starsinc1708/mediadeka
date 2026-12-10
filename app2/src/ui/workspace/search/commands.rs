@@ -3,7 +3,7 @@ use guise::IconName;
 
 use crate::{
     model::{SearchQuery, index_text},
-    music::library::{EntryKey, Scope},
+    music::library::{EntryKey, Scope, SearchSources},
     storage::PinId,
     ui::{
         MainView,
@@ -80,22 +80,6 @@ pub(super) struct Row {
 }
 
 impl MainView {
-    pub(super) fn palette_scope_visible(&self, scope: &Scope, sources: &[Scope]) -> bool {
-        if let Scope::Provider { provider, profile } = scope
-            && !self.state.home_view().is_some_and(|(home, _)| home.accounts.iter().any(|account|
-                account.provider == *provider && account.profile.id == *profile))
-        {
-            return false;
-        }
-        if self.music_page() == Page::Home {
-            self.home.includes_palette_scope(scope)
-        } else if self.music_page() == Page::History {
-            self.history.includes_palette_scope(scope)
-        } else {
-            sources.is_empty() || sources.contains(scope)
-        }
-    }
-
     fn palette_pin(&self) -> Option<PinRequest> {
         match self.workspace.routes.current() {
             Route::Playlist(target) => Some(pins::pin_of_target(target)),
@@ -104,7 +88,7 @@ impl MainView {
         }
     }
 
-    pub(super) fn palette_commands(&self, input: &str, sources: &[Scope], cx: &App) -> Vec<Row> {
+    pub(super) fn palette_commands(&self, input: &str, sources: &SearchSources, cx: &App) -> Vec<Row> {
         let input = input.trim();
         let query = SearchQuery::parse(input);
         if (!input.is_empty() && query.is_none()) || self.disconnecting() || self.is_settings_login()
@@ -140,7 +124,7 @@ impl MainView {
             push(Choice::Space, Run::Space, crate::tr!("search.palette-space"), "", "MusicScope scope пространство");
             if let Some(pin) = self.palette_pin()
                 && self.pin_status(&pin.id).is_none()
-                && self.palette_scope_visible(&pin_scope(&pin.id), sources)
+                && sources.contains(&pin_scope(&pin.id))
             {
                 let pinned = self.is_pinned(&pin.id);
                 push(Choice::Pin(pin.id.clone(), pinned), Run::Pin(pin),
@@ -161,7 +145,7 @@ impl MainView {
         let mut added = 0;
         if !self.workspace.routes.video_section() {
             for pin in self.pins.items() {
-                if !self.palette_scope_visible(&pin_scope(&pin.id), sources) { continue; }
+                if !sources.contains(&pin_scope(&pin.id)) { continue; }
                 let detail = format!("{} · {}", crate::tr!("navigation.pinned"), pins::kind_label(pin.id.kind));
                 if query.as_ref().is_some_and(|q| !q.matches_index(&index_text(&format!("{} {detail} pins", pin.title)))) {
                     continue;

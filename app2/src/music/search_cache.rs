@@ -97,6 +97,9 @@ pub(crate) fn search_catalogs_in(
     cancelled: &AtomicBool,
     emit: impl Fn(Result<SearchBatch, String>) + Sync,
 ) -> Result<(), String> {
+    if cancelled.load(Ordering::Relaxed) || !sources.includes_remote() {
+        return Ok(());
+    }
     let store = Store::open_default().map_err(|error| error.to_string())?;
     let accounts: Vec<_> = store.accounts().map_err(|error| error.to_string())?
         .into_iter()
