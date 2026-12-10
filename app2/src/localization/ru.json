@@ -390,6 +390,7 @@
   "history.stats.plays-short": "{count} просл.",
   "history.stats.ranked-artist": "{position}. {name}, {count}, {time}",
   "history.stats.ranked-track": "{position}. {name}, {artist}, {count}, {time}",
+  "history.stats.retained": "Не удалось обновить статистику. Показаны загруженные данные.",
   "history.stats.retry": "Повторить",
   "history.stats.save-error": "Не удалось сохранить статистику. Замеры остаются в очереди до повторной попытки закрытия.",
   "history.stats.scroll": "Прокрутка статистики",

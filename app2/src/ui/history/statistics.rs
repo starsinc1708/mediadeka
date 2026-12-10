@@ -12,7 +12,7 @@ use crate::{
     storage::{ListeningStatsPeriod as Period, ListeningStatsReport, Store},
     ui::{
         components::{
-            content_state::{error_state, loading_state},
+            content_state::{NoticeTone, error_state, inline_notice, loading_state, refresh_indicator},
             scroll_viewport::{Density, FluidScrollViewport},
             scrollbar::{ScrollChrome, ScrollSurface, scrollbar_element},
             section_tab,
@@ -52,6 +52,7 @@ enum Report {
     Loading,
     Ready(ListeningStatsReport),
     Failed,
+    Retained(ListeningStatsReport),
 }
 
 #[derive(Default)]
@@ -130,13 +131,18 @@ impl MainView {
                     cx.notify();
                     return;
                 }
-                stats.report = match result {
-                    Ok(report) => Report::Ready(report),
+                match result {
+                    Ok(report) => stats.report = Report::Ready(report),
                     Err(error) => {
                         eprintln!("Не удалось прочитать статистику прослушивания: {error}");
-                        Report::Failed
+                        stats.report = match std::mem::take(&mut stats.report) {
+                            Report::Ready(report) | Report::Retained(report) => {
+                                Report::Retained(report)
+                            }
+                            _ => Report::Failed,
+                        };
                     }
-                };
+                }
                 cx.notify();
             });
         }));
@@ -200,6 +206,35 @@ impl MainView {
         let width = self.adaptive_content(window).width;
         let surface = ScrollSurface::Area(self.scroll.clone());
         let chrome = ScrollChrome::new(window);
+        let retry = || {
+            ControlVariant::SecondaryButton
+                .paint(
+                    button("history-stats-retry", tr!("history.stats.retry"), 46)
+                        .flex_none()
+                        .h(px(32.))
+                        .px(px(10.))
+                        .rounded(px(tokens::radius::CONTROL))
+                        .child(tr!("history.stats.retry")),
+                    glass,
+                    ControlState::default(),
+                )
+                .on_activate(cx.listener(|view, _, _, cx| {
+                    let stats = &mut view.history.statistics;
+                    if stats.task.is_some() {
+                        return;
+                    }
+                    if matches!(stats.report, Report::Failed) {
+                        stats.report = Report::Loading;
+                    }
+                    view.refresh_listening_stats(cx);
+                }))
+        };
+        let report = |report| {
+            StatisticsInk::new(self.fluid_high_contrast(cx), cx).report(report, width >= 620.)
+        };
+        let refresh = || {
+            refresh_indicator("history-stats-refresh", tr!("history.stats.loading"), cx)
+        };
         let body = match if self.listening_stats_scope_matches() {
             &stats.report
         } else {
@@ -215,26 +250,32 @@ impl MainView {
                 None,
                 cx,
             )
-            .child(
-                ControlVariant::SecondaryButton
-                    .paint(
-                        button("history-stats-retry", tr!("history.stats.retry"), 46)
-                            .h(px(32.))
-                            .px(px(10.))
-                            .rounded(px(tokens::radius::CONTROL))
-                            .child(tr!("history.stats.retry")),
-                        glass,
-                        ControlState::default(),
-                    )
-                    .on_activate(cx.listener(|view, _, _, cx| {
-                        view.history.statistics.report = Report::Loading;
-                        view.refresh_listening_stats(cx);
-                    })),
-            )
+            .child(retry())
             .into_any_element(),
-            Report::Ready(report) => StatisticsInk::new(self.fluid_high_contrast(cx), cx)
-                .report(report, width >= 620.)
+            Report::Ready(value) => div()
+                .children(stats.task.is_some().then(&refresh))
+                .child(report(value))
                 .into_any_element(),
+            Report::Retained(value) => {
+                let notice = if stats.task.is_some() {
+                    refresh().into_any_element()
+                } else {
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(tokens::space::SM))
+                        .child(inline_notice(
+                            "history-stats-refresh-error",
+                            tr!("history.stats.retained"),
+                            NoticeTone::Warning,
+                            cx,
+                        ))
+                        .child(retry())
+                        .into_any_element()
+                };
+                div().child(notice).child(report(value)).into_any_element()
+            }
         };
         let scroll = surface.clone();
         let set_value = surface.clone();

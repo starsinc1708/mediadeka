@@ -390,6 +390,7 @@
   "history.stats.plays-short": "Plays: {count}",
   "history.stats.ranked-artist": "{position}. {name}, {count}, {time}",
   "history.stats.ranked-track": "{position}. {name}, {artist}, {count}, {time}",
+  "history.stats.retained": "Couldn’t update statistics. Showing the loaded results.",
   "history.stats.retry": "Retry",
   "history.stats.save-error": "Couldn't save statistics. Listening records stay queued until you try closing again.",
   "history.stats.scroll": "Scroll statistics",
