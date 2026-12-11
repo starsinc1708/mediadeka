@@ -19,6 +19,8 @@ sources:
   - app2/src/ui/acquisition/storage_quota.rs
   - app2/src/ui/acquisition/network.rs
   - experiments/torrent-magnet/src/authorization.rs
+  - scripts/Check-Mac-TorrentWorkerPair.py
+  - scripts/Check-Mac-TorrentWorkerPairTests.py
 depends_on:
   - media.local-library
   - media.desktop-sound
@@ -774,6 +776,26 @@ SHA-256, Job Object и тестом выхода владельца и осво�
 исправлена ошибка Bash 3.2 при упаковке приложения без воркера. Отдельный
 macOS-кандидат воркера и механизм остановки по закрытию проверочного канала
 пока не включены в .app.
+
+Отдельный офлайн-preflight пары (TIM-186, база `c8d52366`):
+`python3 scripts/Check-Mac-TorrentWorkerPair.py <ожидаемый-полный-SHA> <каталог-кандидата> <распакованный-Mediadeka.app>`.
+SHA берётся из ожидаемого чистого checkout независимо от манифеста.
+Проверка сопоставляет точный формат манифеста standalone-кандидата
+(`application_bundled: false`, macOS arm64, target 15.0, libtorrent 2.0.11,
+заявленный smoke `pass`) с контрольными суммами исходного и вложенного
+воркера в `Contents/MacOS/mediadeka-torrent-worker`. В той же папке
+обязателен обычный исполняемый `mediadeka`. Проверяются точные имена,
+отсутствие ссылок в проверяемых компонентах, границы размеров манифеста
+и воркера и заголовки thin arm64 Mach-O. Входом служат доверенные,
+уже распакованные и неизменяемые во время проверки каталоги; это не
+распаковщик и не криптографическое доказательство происхождения.
+Самостоятельный скрипт сборки воркера и сборка приложения не меняются.
+В облачном Linux (Python 3.12.16) шесть тестов
+`python3 -B scripts/Check-Mac-TorrentWorkerPairTests.py -v` прошли на
+искусственных байтах без запуска Mach-O. Подпись, LC_RPATH, зависимости,
+ABI, подключение транспорта к приложению и нативный сквозной сценарий
+до сих пор требуют отдельных проверок. Этот шаг не является сборкой
+или приёмкой полноценного macOS-пакета.
 
 На Windows приложению нельзя наследовать окружение владельца при запуске
 worker. В его UTF-16-блоке допускается только `SystemRoot` из
