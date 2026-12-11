@@ -34,8 +34,32 @@ struct ItemFocus {
     entered: Cell<bool>,
 }
 
+#[derive(IntoElement)]
+struct KeyboardFocusReveal(RevealFocusedItem);
+
+impl RenderOnce for KeyboardFocusReveal {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        self.0.render_for_input(window, cx, true)
+    }
+}
+
 impl RenderOnce for RevealFocusedItem {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        self.render_for_input(window, cx, false)
+    }
+}
+
+impl RevealFocusedItem {
+    pub(in crate::ui) fn keyboard_only(self) -> impl IntoElement {
+        KeyboardFocusReveal(self)
+    }
+
+    fn render_for_input(
+        self,
+        window: &mut Window,
+        cx: &mut App,
+        keyboard_only: bool,
+    ) -> impl IntoElement {
         let state = window.use_keyed_state(self.id.clone(), cx, |_, cx| ItemFocus {
             scope: cx.focus_handle(),
             entered: Cell::new(false),
@@ -62,7 +86,7 @@ impl RenderOnce for RevealFocusedItem {
                     );
                     capture.set(Some((*bounds, visible)));
                 }
-                if was_focused {
+                if was_focused || (keyboard_only && !window.last_input_was_keyboard()) {
                     return;
                 }
                 let distance = if bounds.top() < top {
@@ -76,7 +100,8 @@ impl RenderOnce for RevealFocusedItem {
                 let scroll = scroll.clone();
                 let reveal = reveal.clone();
                 window.defer(cx, move |window, cx| {
-                    if reveal.contains_focused(window, cx)
+                    if (!keyboard_only || window.last_input_was_keyboard())
+                        && reveal.contains_focused(window, cx)
                         && scroll_offset(&scroll) == offset
                         && set_handle_offset(&scroll, offset + distance)
                     {
