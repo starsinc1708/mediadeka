@@ -446,10 +446,12 @@ impl PlayerBar {
         if source.is_some()
             && let Some(fallback) = details.source_fallback
         {
-            fields.push((
-                crate::tr!("settings.audio-source-priority"),
-                fallback.label(),
-            ));
+            if let Some(label) = fallback.profile_label() {
+                fields.push((crate::tr!("settings.audio-source-priority"), label));
+            }
+            if let Some(label) = fallback.version_label() {
+                fields.push((crate::tr!("player.recording-version"), label.to_owned()));
+            }
         }
         if let Some(mode) = self.playback.playback_mode() {
             let label = match mode {

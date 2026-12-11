@@ -30,21 +30,25 @@ pub(crate) enum SourcePreference {
     Only(SourceKey),
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum SourceFallback {
-    PreferredProfile(ProviderId),
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct SourceFallback {
+    pub(crate) preferred_profile: Option<ProviderId>,
+    pub(crate) uncensored_version: bool,
 }
 
 impl SourceFallback {
-    pub(crate) fn label(self) -> String {
-        match self {
-            Self::PreferredProfile(provider) => {
-                crate::trf!(
-                    "playback.preferred-profile-unavailable",
-                    provider = provider.display_name()
-                )
-            }
-        }
+    pub(crate) fn profile_label(self) -> Option<String> {
+        self.preferred_profile.map(|provider| {
+            crate::trf!(
+                "playback.preferred-profile-unavailable",
+                provider = provider.display_name()
+            )
+        })
+    }
+
+    pub(crate) fn version_label(self) -> Option<&'static str> {
+        self.uncensored_version
+            .then(|| crate::tr!("playback.uncensored-version-unavailable"))
     }
 }
 

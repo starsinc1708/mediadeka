@@ -6,6 +6,8 @@ mod prefetch;
 mod tests;
 #[cfg(all(test, windows, feature = "capture"))]
 mod uncensored_native;
+#[cfg(test)]
+mod version_fallback_tests;
 
 use std::{
     path::PathBuf,
@@ -832,9 +834,17 @@ impl<'a> Decision<'a> {
     }
 
     fn preferred_profile_unavailable(&mut self, provider: ProviderId) {
-        let fallback = SourceFallback::PreferredProfile(provider);
-        self.note(fallback.label());
-        self.fallback = Some(fallback);
+        let fallback = self.fallback.get_or_insert_with(SourceFallback::default);
+        fallback.preferred_profile = Some(provider);
+        if let Some(label) = fallback.profile_label() {
+            self.note(label);
+        }
+    }
+
+    fn uncensored_unavailable(&mut self) {
+        let fallback = self.fallback.get_or_insert_with(SourceFallback::default);
+        fallback.uncensored_version = true;
+        self.note(crate::tr!("playback.uncensored-version-unavailable").into());
     }
 
     fn matching_files(&mut self, store: &Store, entry: &QueueEntry) -> Vec<PathBuf> {
@@ -932,22 +942,26 @@ impl<'a> Decision<'a> {
         else {
             return Ok(None);
         };
-        let Some(id) = providers::yandex::uncensored_track_id(&recording.id) else {
-            return Ok(None);
-        };
-        let Ok(Some(account)) = origin_account(store, entry, recording.provider) else {
-            return Ok(None);
-        };
-        self.direct(
-            store,
-            entry,
-            Candidate::UncensoredYandex {
-                profile: account.profile.id,
-                id: id.into(),
+        let version = match providers::yandex::uncensored_track_id(&recording.id) {
+            Some(id) => match origin_account(store, entry, recording.provider) {
+                Ok(Some(account)) => self.direct(
+                    store,
+                    entry,
+                    Candidate::UncensoredYandex {
+                        profile: account.profile.id,
+                        id: id.into(),
+                    },
+                    crate::tr!("playback.source-original-stream"),
+                    &mut None,
+                )?,
+                _ => None,
             },
-            crate::tr!("playback.source-original-stream"),
-            &mut None,
-        )
+            None => None,
+        };
+        if version.is_none() {
+            self.uncensored_unavailable();
+        }
+        Ok(version)
     }
 
     fn streams(
