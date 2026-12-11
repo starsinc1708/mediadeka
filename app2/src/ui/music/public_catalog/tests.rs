@@ -8,6 +8,234 @@ use crate::{
     model::public_link,
 };
 
+fn related_hit(kind: ObjectKind, entity: &str, name: &str) -> CatalogHit {
+    let path = match kind {
+        ObjectKind::Artist => "artist",
+        ObjectKind::Album => "release",
+        ObjectKind::Track => "recording",
+        _ => unreachable!(),
+    };
+    CatalogHit::new(
+        PublicLink {
+            platform: "musicbrainz".into(),
+            kind,
+            id: entity.into(),
+            url: format!("https://musicbrainz.org/{path}/{entity}"),
+        },
+        name.into(),
+    )
+}
+
+#[test]
+fn public_relation_identity_uses_address_and_disc_slot_not_title_or_order() {
+    let first = related_hit(
+        ObjectKind::Track,
+        "10000000-1111-2222-3333-666666666666",
+        "Same title",
+    );
+    let mut origin = first.clone();
+    origin.disc_track = Some((2, 1));
+    let mut other = first;
+    other.disc_track = Some((1, 1));
+    let same_title = related_hit(
+        ObjectKind::Track,
+        "20000000-1111-2222-3333-666666666666",
+        "Same title",
+    );
+    let mut detail = CatalogDetail {
+        item: related_hit(
+            ObjectKind::Album,
+            "30000000-1111-2222-3333-666666666666",
+            "Album",
+        ),
+        related: vec![same_title, origin.clone(), other],
+        partial: true,
+    };
+    let key = PublicRelation::from_hit(&origin);
+    assert_eq!(key.find(&detail), Some(1));
+    detail.related.swap(1, 2);
+    assert_eq!(key.find(&detail), Some(2));
+    detail.related.push(origin);
+    assert!(key.find(&detail).is_none());
+    detail.related.truncate(2);
+    assert!(key.find(&detail).is_none());
+}
+
+struct DeferredPublicDetail;
+
+impl gpui::Global for DeferredPublicDetail {}
+
+pub(super) fn defer_public_detail(cx: &gpui::App) -> bool {
+    cx.has_global::<DeferredPublicDetail>()
+}
+
+impl MainView {
+    pub(in crate::ui) fn render_public_card_for_focus_test(&self, cx: &Context<Self>) -> Div {
+        match self.workspace.routes.current() {
+            Route::PublicMusic { link } => self.public_music_card(link, true, 600., cx),
+            _ => div(),
+        }
+    }
+
+    pub(in crate::ui) fn set_public_detail_for_focus_test(
+        &mut self,
+        detail: Option<CatalogResult<CatalogDetail>>,
+        cx: &mut Context<Self>,
+    ) {
+        cx.set_global(DeferredPublicDetail);
+        self.music.public_detail = detail;
+        cx.notify();
+    }
+}
+
+#[test]
+fn public_back_focus_follows_only_the_navigated_relation_edge() {
+    use crate::{appearance::Appearance, ui::workspace::PageState};
+    use gpui::TestAppContext;
+
+    let artist = related_hit(
+        ObjectKind::Artist,
+        "10000000-1111-2222-3333-666666666666",
+        "Artist",
+    );
+    let selected = related_hit(
+        ObjectKind::Album,
+        "20000000-1111-2222-3333-666666666666",
+        "Same title",
+    );
+    let other = related_hit(
+        ObjectKind::Album,
+        "30000000-1111-2222-3333-666666666666",
+        "Same title",
+    );
+    let from = Route::PublicMusic {
+        link: artist.link.clone(),
+    };
+    let to = Route::PublicMusic {
+        link: selected.link.clone(),
+    };
+    let detail = CatalogDetail {
+        item: artist,
+        related: vec![other, selected.clone()],
+        partial: true,
+    };
+    let mut context = TestAppContext::single();
+    context.update(|cx| cx.set_global(DeferredPublicDetail));
+    let window = context.add_window(|window, cx| {
+        crate::ui::theme::install(cx);
+        MainView::new(window, cx, false, Some(true), Appearance::default())
+    });
+    let assert_restored = |view: &MainView, window: &Window, cx: &Context<MainView>| {
+        let focused = window.focused(cx).unwrap();
+        assert_eq!(focused.tab_index, FIRST_RESULT_TAB_INDEX + 1);
+        assert!(focused.tab_stop);
+        assert!(view.public_relation_focus_guard().is_none());
+    };
+
+    window
+        .update(&mut context, |view, window, cx| {
+            view.workspace.routes.restore(from.clone());
+            let saved = px(72.);
+            view.workspace.routes.remember(PageState::Scroll(saved));
+            view.restore_scroll_state();
+            view.music.public_detail = Some(Ok(detail.clone()));
+            view.open_public_result(
+                selected.clone(),
+                Some(PublicRelation::from_hit(&selected)),
+                window,
+                cx,
+            );
+            assert!(view.workspace.routes.current().same_destination(&to));
+            window.blur(cx);
+            view.step_workspace_route(false, window, cx);
+            assert!(view.workspace.routes.current().same_destination(&from));
+            assert!(matches!(view.workspace.routes.state(), PageState::Scroll(scroll) if *scroll == saved));
+            view.restore_workspace_focus(true, window, cx);
+            assert!(view.public_relation_focus_guard().is_some());
+            assert!(view.take_public_relation_focus(cx).is_none());
+            view.music.public_detail = Some(Ok(detail.clone()));
+            view.restore_workspace_focus(true, window, cx);
+            assert_restored(view, window, cx);
+        })
+        .unwrap();
+
+    window
+        .update(&mut context, |view, window, cx| {
+            window.blur(cx);
+            view.step_workspace_route(true, window, cx);
+            assert!(view.workspace.routes.current().same_destination(&to));
+            assert!(view.public_relation_focus_guard().is_none());
+
+            window.blur(cx);
+            view.step_workspace_route(false, window, cx);
+            let external = cx.focus_handle().tab_index(7).tab_stop(true);
+            window.focus(&external, cx);
+            view.focus_workspace_page();
+            view.restore_workspace_focus(true, window, cx);
+            assert_eq!(window.focused(cx), Some(external.clone()));
+            assert!(view.public_relation_focus_guard().is_none());
+            view.music.public_detail = Some(Ok(detail.clone()));
+            view.restore_workspace_focus(true, window, cx);
+            assert_eq!(window.focused(cx), Some(external.clone()));
+
+            window.blur(cx);
+            view.step_workspace_route(true, window, cx);
+            window.blur(cx);
+            view.step_workspace_route(false, window, cx);
+            view.music.public_detail = Some(Ok(detail.clone()));
+            view.restore_workspace_focus(true, window, cx);
+            assert_restored(view, window, cx);
+
+            view.navigate(to.clone(), window, cx);
+            assert!(!view.workspace.routes.can_step(true));
+            window.blur(cx);
+            view.step_workspace_route(false, window, cx);
+            view.music.public_detail = Some(Ok(detail.clone()));
+            assert!(view.public_relation_focus_guard().is_none());
+            view.restore_workspace_focus(true, window, cx);
+            assert_ne!(
+                window.focused(cx).unwrap().tab_index,
+                FIRST_RESULT_TAB_INDEX + 1
+            );
+
+            view.navigate_public_result(
+                to.clone(),
+                None,
+                Some(PublicRelation::from_hit(&selected)),
+                window,
+                cx,
+            );
+            window.focus(&external, cx);
+            view.focus_workspace_page();
+            view.step_workspace_route(false, window, cx);
+            view.music.public_detail = Some(Ok(detail.clone()));
+            view.restore_workspace_focus(true, window, cx);
+            assert_eq!(window.focused(cx), Some(external));
+
+            view.navigate_public_result(
+                to,
+                None,
+                Some(PublicRelation::from_hit(&selected)),
+                window,
+                cx,
+            );
+            window.blur(cx);
+            view.step_workspace_route(false, window, cx);
+            let mut missing = detail.clone();
+            missing.related.pop();
+            view.music.public_detail = Some(Ok(missing));
+            view.restore_workspace_focus(true, window, cx);
+            assert!(view.public_relation_focus_guard().is_none());
+            view.music.public_detail = Some(Ok(detail));
+            view.restore_workspace_focus(true, window, cx);
+            assert_ne!(
+                window.focused(cx).unwrap().tab_index,
+                FIRST_RESULT_TAB_INDEX + 1
+            );
+        })
+        .unwrap();
+}
+
 #[test]
 fn discogs_relation_does_not_claim_metadata_attribution() {
     let musicbrainz = PublicLink {

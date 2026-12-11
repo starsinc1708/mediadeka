@@ -32,8 +32,8 @@ pub(super) use content_timing::ContentSample;
 use routes::Routes;
 pub(super) use routes::{
     CatalogPromotion, LibraryLocation, LibraryScroll, LibraryTab, LocalTrackTarget, MusicTarget,
-    Page, PageState, PlaylistLocation, Route, SearchLocation, SearchResultKey, SpaceKey, SpaceView,
-    SpaceViewTicket, Target,
+    Page, PageState, PlaylistLocation, PublicRelation, Route, SearchLocation, SearchResultKey,
+    SpaceKey, SpaceView, SpaceViewTicket, Target,
 };
 
 #[derive(Clone, Copy)]
@@ -80,6 +80,7 @@ pub(super) struct Workspace {
     content_band: Cell<Option<LayoutBand>>,
     mounted: bool,
     page_focus: FocusHandle,
+    history_back_focus: FocusHandle,
     pending_focus: Option<FocusHandle>,
     /// A restored scroll position waits here until its page has data.
     pending_scroll: Option<Pixels>,
@@ -102,6 +103,7 @@ impl Workspace {
             content_band: Cell::new(None),
             mounted: false,
             page_focus: cx.focus_handle(),
+            history_back_focus: cx.focus_handle().tab_index(8).tab_stop(true),
             pending_focus: None,
             pending_scroll: None,
             startup: startup::Startup::default(),
@@ -129,9 +131,28 @@ impl MainView {
         let pending = self.workspace.pending_focus.take();
         if !visible || self.is_settings_login() || self.soloist.is_open() {
             self.music.discard_alias_focus_restore(|| true);
+            self.cancel_public_relation_focus();
             return;
         }
         let panel_replaces_page = self.panel_replaces_page(window);
+        if panel_replaces_page {
+            self.cancel_public_relation_focus();
+        } else if let Some(guard) = self.public_relation_focus_guard() {
+            let current = window.focused(cx);
+            if current.as_ref() != guard.as_ref() {
+                self.cancel_public_relation_focus();
+            } else if let Some(focus) = self.take_public_relation_focus(cx) {
+                window.focus(&focus, cx);
+            } else if !self.workspace.page_focus.is_focused(window)
+                && (!self.workspace.history_back_focus.is_focused(window)
+                    || !self.workspace_history_enabled(false))
+            {
+                let page = self.workspace.page_focus.clone();
+                window.focus(&page, cx);
+                self.follow_public_relation_focus(page);
+            }
+            return;
+        }
         let alias_focus_discarded = self.music.discard_alias_focus_restore(|| {
             panel_replaces_page
                 || (window.focused(cx).is_some()
@@ -529,6 +550,16 @@ impl MainView {
     }
 
     pub(super) fn navigate(&mut self, route: Route, window: &Window, cx: &mut Context<Self>) {
+        self.navigate_with_public_relation(route, None, window, cx);
+    }
+
+    pub(in crate::ui) fn navigate_with_public_relation(
+        &mut self,
+        route: Route,
+        origin: Option<PublicRelation>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.workspace.startup.loading {
             return;
         }
@@ -537,7 +568,9 @@ impl MainView {
         }
         self.note_first_workspace_action();
         self.remember_page_state(cx);
-        self.workspace.routes.push(route);
+        self.workspace
+            .routes
+            .push_with_public_relation(route, origin);
         self.show_route(window, cx);
     }
 
@@ -569,11 +602,33 @@ impl MainView {
             return;
         }
         let source = self.workspace.routes.artwork_origin_for_step(forward);
+        let relation_back = if forward {
+            None
+        } else {
+            self.workspace
+                .routes
+                .public_relation_for_back()
+                .map(|origin| {
+                    let guard = window.focused(cx);
+                    let restore = !self.panel_replaces_page(window)
+                        && !self.is_settings_login()
+                        && !self.soloist.is_open()
+                        && (guard.is_none()
+                            || self.workspace.page_focus.contains_focused(window, cx)
+                            || self.workspace.history_back_focus.is_focused(window));
+                    (origin, restore.then_some(guard))
+                })
+        };
         self.note_first_workspace_action();
         self.remember_page_state(cx);
         self.workspace.routes.step(forward);
-        self.show_route(window, cx);
-        if window.last_input_was_keyboard() && !self.workspace.routes.can_step(forward) {
+        self.show_route_with_focus(window, cx, relation_back.is_none());
+        if let Some((origin, guard)) = relation_back {
+            self.workspace.pending_focus = None;
+            if let Some(guard) = guard {
+                self.restore_public_relation_focus(origin, guard);
+            }
+        } else if window.last_input_was_keyboard() && !self.workspace.routes.can_step(forward) {
             self.focus_workspace_page();
         }
         if let Some(source) = source {
@@ -627,13 +682,18 @@ impl MainView {
     }
 
     pub(super) fn show_route(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.show_route_with_focus(window, cx, true);
+    }
+
+    fn show_route_with_focus(&mut self, window: &Window, cx: &mut Context<Self>, focus_page: bool) {
         self.remember_inspector_subject();
         self.panel
             .discard_return_focus(&self.music.track_lyrics_focus);
         let leaving_panel = self.panel_replaces_page(window);
-        if leaving_panel
-            || self.workspace.page_focus.contains_focused(window, cx)
-            || window.focused(cx).is_none()
+        if focus_page
+            && (leaving_panel
+                || self.workspace.page_focus.contains_focused(window, cx)
+                || window.focused(cx).is_none())
         {
             self.focus_workspace_page();
         }

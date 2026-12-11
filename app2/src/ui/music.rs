@@ -70,6 +70,7 @@ pub(super) struct MusicUi {
     collection_menu: collections::CollectionMenu,
     object: Option<detail::Detail>,
     public_display_window: Option<public_catalog::DisplayWindow>,
+    public_relation_focus: Option<public_catalog::RelationFocus>,
     public_display_timer: Option<Task<()>>,
     public_hint: Option<crate::music::independent::CatalogHit>,
     public_detail: Option<
@@ -151,6 +152,7 @@ impl MusicUi {
             public_hint: None,
             public_detail: None,
             public_display_window: None,
+            public_relation_focus: None,
             public_display_timer: None,
             track_release: None,
             artist_discography: None,
@@ -203,6 +205,7 @@ impl MainView {
         self.music.public_hint = None;
         self.music.public_detail = None;
         self.music.public_display_window = None;
+        self.music.public_relation_focus = None;
         self.music.public_display_timer = None;
         self.music.track_release = None;
         self.music.collections = collections::Library::default();
