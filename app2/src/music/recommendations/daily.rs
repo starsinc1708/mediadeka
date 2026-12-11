@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     music::{library::Scope, normalized},
     playback::QueueEntry,
-    playlist::{Media, PlaylistKey},
+    playlist::{Media, PlaylistKey, PlaylistTrack},
     storage::{FavoriteScope, SpaceKind, Store, StoreError},
 };
 
@@ -172,6 +172,52 @@ fn available_mix(
     Ok((!mix.tracks.is_empty()).then_some(mix))
 }
 
+fn available_library_track(
+    store: &Store,
+    entry: &QueueEntry,
+) -> Result<Option<PlaylistTrack>, StoreError> {
+    let Some(path) = entry.library_file() else {
+        return Ok(None);
+    };
+    if !Path::new(path).is_file() {
+        return Ok(None);
+    }
+    let Some((_, current)) = store.local_library_track(path)? else {
+        return Ok(None);
+    };
+    let cached = &entry.track;
+    Ok((current.title == cached.title
+        && current.artist == cached.artist
+        && current.album == cached.album
+        && current.duration == cached.duration)
+        .then_some(current))
+}
+
+pub(crate) fn save_local_mix(
+    store: &Store,
+    name: &str,
+    entries: &[QueueEntry],
+) -> Result<(i64, usize), StoreError> {
+    let check_original = store.playlist_original_checker();
+    let mut originals = Vec::with_capacity(entries.len());
+    for entry in entries {
+        let Some(path) = entry.library_file().map(Path::new) else {
+            continue;
+        };
+        if let Some(original) = check_original(path)
+            && original.matches_path(path)
+            && available_library_track(store, entry)?.is_some()
+        {
+            originals.push(original);
+        }
+    }
+    if originals.is_empty() {
+        return Err(StoreError::InvalidData);
+    }
+    let id = store.freeze_local_playlist(name, &originals, &AtomicBool::new(false))?;
+    Ok((id, originals.len()))
+}
+
 pub(crate) fn available_tracks(
     store: &Store,
     category: Category,
@@ -204,23 +250,9 @@ pub(crate) fn available_tracks(
         if cancelled.load(Ordering::Acquire) {
             return Ok(Vec::new());
         }
-        let Some(path) = track.entry.library_file() else {
+        let Some(current) = available_library_track(store, &track.entry)? else {
             continue;
         };
-        if !Path::new(path).is_file() {
-            continue;
-        }
-        let Some((_, current)) = store.local_library_track(path)? else {
-            continue;
-        };
-        let cached = &track.entry.track;
-        if current.title != cached.title
-            || current.artist != cached.artist
-            || current.album != cached.album
-            || current.duration != cached.duration
-        {
-            continue;
-        }
         if let Some(candidates) = &repeat_candidates
             && !candidates.iter().any(|(_, _, fresh, plays)| {
                 fresh.id == track.entry.track.id

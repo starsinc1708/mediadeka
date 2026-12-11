@@ -1,10 +1,8 @@
-use std::{path::PathBuf, sync::atomic::AtomicBool};
-
 use gpui::{Context, Div, Role, Stateful, Task, div, prelude::*, px};
 use guise::{Button, Size};
 
 use crate::{
-    music::recommendations::Mode,
+    music::recommendations::{Mode, daily},
     playback::QueueEntry,
     storage::{Store, StoreError},
     ui::{
@@ -29,13 +27,13 @@ struct Candidate {
     revision: u64,
     space: HomeSpace,
     name: String,
-    files: Vec<PathBuf>,
+    entries: Vec<QueueEntry>,
 }
 
 struct Receipt {
     id: i64,
     name: String,
-    actual: Option<usize>,
+    actual: usize,
     expected: usize,
 }
 
@@ -70,11 +68,8 @@ impl SaveUi {
         self.candidate = mode
             .filter(|_| space.is_local() || space.is_all())
             .and_then(|mode| {
-                let files: Vec<_> = entries
-                    .iter()
-                    .map(|entry| entry.library_file().map(PathBuf::from))
-                    .collect::<Option<_>>()?;
-                if files.is_empty() {
+                if entries.is_empty() || entries.iter().any(|entry| entry.library_file().is_none())
+                {
                     return None;
                 }
                 let name = match mode {
@@ -86,7 +81,7 @@ impl SaveUi {
                     revision,
                     space,
                     name,
-                    files,
+                    entries: entries.to_vec(),
                 })
             });
     }
@@ -107,13 +102,14 @@ impl MainView {
         let body = div().flex().flex_wrap().items_center().gap(px(space::SM));
         if let Some(Ok(receipt)) = result {
             let target = Target::local(receipt.id, receipt.name.clone());
-            let message = match receipt.actual {
-                Some(actual) if actual < receipt.expected => crate::trf!(
+            let message = if receipt.actual < receipt.expected {
+                crate::trf!(
                     "home.mix-saved-partial",
-                    count = actual,
+                    count = receipt.actual,
                     total = receipt.expected
-                ),
-                _ => crate::tr!("home.mix-saved").to_owned(),
+                )
+            } else {
+                crate::tr!("home.mix-saved").to_owned()
             };
             return Some(
                 body.child(status(message)).child(
@@ -170,32 +166,19 @@ impl MainView {
         let Some(candidate) = save.candidate_in(revision, &self.home.space) else {
             return;
         };
-        let files = candidate.files.clone();
+        let entries = candidate.entries.clone();
         let name = candidate.name.clone();
         save.result = None;
         save.pending = Some(cx.spawn(async move |view, cx| {
             let result = crate::runtime::disk()
                 .spawn(move || {
-                    if !files.iter().all(|file| file.is_file()) {
-                        return Err(StoreError::InvalidData);
-                    }
-                    let store = Store::open_default()?;
-                    let id = store.import_local_playlist(
-                        &name,
-                        &files,
-                        &AtomicBool::new(false),
-                        |_| {},
-                    )?;
-                    let actual = store
-                        .local_playlist(id)
-                        .ok()
-                        .flatten()
-                        .map(|list| list.tracks.len());
+                    let (id, actual) =
+                        daily::save_local_mix(&Store::open_default()?, &name, &entries)?;
                     Ok::<_, StoreError>(Receipt {
                         id,
                         name,
                         actual,
-                        expected: files.len(),
+                        expected: entries.len(),
                     })
                 })
                 .await;
