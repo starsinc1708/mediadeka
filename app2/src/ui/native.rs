@@ -136,6 +136,47 @@ pub(super) fn hide_window_border(window: &Window) -> i32 {
     }
 }
 
+#[cfg(target_os = "linux")]
+pub(super) fn hide_x11_frame(window: &Window) -> Option<()> {
+    use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
+    use x11rb::{
+        protocol::xproto::{ConnectionExt, PropMode},
+        wrapper::ConnectionExt as _,
+        xcb_ffi::XCBConnection,
+    };
+
+    if !matches!(window.window_decorations(), gpui::Decorations::Server) {
+        return None;
+    }
+    let RawWindowHandle::Xcb(handle) = HasWindowHandle::window_handle(window).ok()?.as_raw() else {
+        return None;
+    };
+    let RawDisplayHandle::Xcb(display) = window.display_handle().ok()?.as_raw() else {
+        return None;
+    };
+    let connection = unsafe {
+        XCBConnection::from_raw_xcb_connection(display.connection?.as_ptr(), false).ok()?
+    };
+    let hints = connection
+        .intern_atom(false, b"_MOTIF_WM_HINTS")
+        .ok()?
+        .reply()
+        .ok()?
+        .atom;
+    const DECORATIONS: u32 = 1 << 1;
+    connection
+        .change_property32(
+            PropMode::REPLACE,
+            handle.window.get(),
+            hints,
+            hints,
+            &[DECORATIONS, 0, 0, 0, 0],
+        )
+        .ok()?
+        .check()
+        .ok()
+}
+
 #[cfg(target_os = "macos")]
 pub(super) fn hide_window_buttons(window: &Window) {
     use objc2_app_kit::{NSView, NSWindowButton};

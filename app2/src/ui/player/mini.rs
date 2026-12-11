@@ -222,6 +222,8 @@ pub(in crate::ui) struct MiniPlayer {
     pinned: bool,
     #[cfg(all(windows, feature = "capture"))]
     pub(super) border_status: i32,
+    #[cfg(target_os = "linux")]
+    x11_frameless: bool,
     mode_focus: FocusHandle,
     pin_focus: FocusHandle,
     _subscriptions: [Subscription; 4],
@@ -240,6 +242,8 @@ impl MiniPlayer {
         let _border_status = native::hide_window_border(window);
         #[cfg(target_os = "macos")]
         native::hide_window_buttons(window);
+        #[cfg(target_os = "linux")]
+        let x11_frameless = native::hide_x11_frame(window).is_some();
         let mini = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {
             let _ = mini.update(cx, |view, cx| view.checkpoint(window, true, cx));
@@ -263,6 +267,8 @@ impl MiniPlayer {
             pinned,
             #[cfg(all(windows, feature = "capture"))]
             border_status: _border_status,
+            #[cfg(target_os = "linux")]
+            x11_frameless,
             mode_focus: cx.focus_handle().tab_index(4).tab_stop(true),
             pin_focus: cx.focus_handle().tab_index(6).tab_stop(true),
             _subscriptions: subscriptions,
@@ -474,9 +480,10 @@ impl Render for MiniPlayer {
             (tokens::CANVAS, tokens::PRIMARY, tokens::SECONDARY)
         };
         let decorations = window.window_decorations();
-        let client_resize = matches!(decorations, Decorations::Client { tiling } if !tiling.bottom && !tiling.right)
-            && !window.is_fullscreen()
-            && !window.is_maximized();
+        let client_resize = matches!(decorations, Decorations::Client { tiling } if !tiling.bottom && !tiling.right);
+        #[cfg(target_os = "linux")]
+        let client_resize = client_resize || self.x11_frameless;
+        let client_resize = client_resize && !window.is_fullscreen() && !window.is_maximized();
         let viewport = window.viewport_size();
         let mode = self.mode;
         let room = f32::from(viewport.height);
