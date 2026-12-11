@@ -27,8 +27,8 @@ use crate::{
 };
 
 use super::{Result, Store, StoreError, unsigned_column};
-pub(super) use folders::LOCAL_FOLDERS_MIGRATION;
 pub(crate) use folders::{FolderChange, FolderScan};
+pub(super) use folders::{LOCAL_FOLDERS_MIGRATION, OfflineFolderQueue};
 pub(crate) use imports::{ImportProgress, is_m3u_path};
 pub(super) use imports::{
     TAG_CACHE_BUDGET_MIGRATION, TAG_CACHE_MAX_BYTES, install_tag_cache_budget,

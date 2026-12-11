@@ -1,7 +1,7 @@
 use std::{
     collections::{HashMap, HashSet},
     fs, io,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     sync::atomic::AtomicBool,
 };
 
@@ -24,6 +24,86 @@ pub(crate) enum FolderScan {
     Changed,
     Unchanged,
     Retry,
+}
+
+pub(in crate::storage) struct OfflineFolderQueue {
+    protected_root: Option<PathBuf>,
+    roots: HashMap<PathBuf, bool>,
+}
+
+impl OfflineFolderQueue {
+    pub(in crate::storage) fn new(store: &Store) -> Self {
+        Self {
+            protected_root: super::acquired::protected_root(store).ok(),
+            roots: HashMap::new(),
+        }
+    }
+
+    pub(in crate::storage) fn retains(
+        &mut self,
+        connection: &Connection,
+        playlist: i64,
+        file: &Path,
+    ) -> Result<bool> {
+        let Some(protected) = self.protected_root.as_deref() else {
+            return Ok(false);
+        };
+        let Some(path) = file.to_str().filter(|_| file.is_absolute()) else {
+            return Ok(false);
+        };
+        if file.ancestors().skip(1).any(|parent| {
+            parent
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| {
+                    name.eq_ignore_ascii_case("torrent-acquisition")
+                        || name.eq_ignore_ascii_case("sound-cache")
+                })
+        }) {
+            return Ok(false);
+        }
+        let stored_root = connection
+            .prepare_cached(
+                "SELECT folder.path FROM local_playlist_folder AS folder
+                 JOIN local_playlist_track AS track USING(playlist_id)
+                 WHERE track.path=?1 COLLATE BINARY AND folder.playlist_id=?2
+                 LIMIT 1",
+            )?
+            .query_row(params![path, playlist], |row| row.get::<_, String>(0))
+            .optional()?;
+        let Some(root) = stored_root.map(PathBuf::from) else {
+            return Ok(false);
+        };
+        if !root.is_absolute()
+            || root.starts_with(protected)
+            || !file
+                .strip_prefix(imports::display_path(&root).as_ref())
+                .is_ok_and(|relative| {
+                    let mut components = relative.components();
+                    matches!(components.next(), Some(Component::Normal(_)))
+                        && components.all(|part| matches!(part, Component::Normal(_)))
+                })
+        {
+            return Ok(false);
+        }
+        Ok(*self
+            .roots
+            .entry(root)
+            .or_insert_with_key(|root| folder_root_unavailable(root)))
+    }
+}
+
+fn folder_root_unavailable(root: &Path) -> bool {
+    if fs::symlink_metadata(root).is_ok_and(|metadata| !metadata.is_dir()) {
+        return false;
+    }
+    match fs::read_dir(root) {
+        Ok(mut entries) => entries.next().is_none(),
+        Err(error) => !matches!(
+            error.kind(),
+            io::ErrorKind::InvalidInput | io::ErrorKind::NotADirectory
+        ),
+    }
 }
 
 impl Store {
