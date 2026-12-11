@@ -293,12 +293,13 @@ fn raw_discogs_tracklist_links_to_its_fresh_exact_parent() {
                 .is_none()
         );
 
-        let track =
-            public_link("https://musicbrainz.org/recording/12345678-1234-1234-1234-123456789abc")
-                .unwrap();
         let detailed_tracks = Ok(CatalogDetail {
             item: item.clone(),
-            related: vec![CatalogHit::new(track, "Typed track".into())],
+            related: vec![related_hit(
+                ObjectKind::Track,
+                "12345678-1234-1234-1234-123456789abc",
+                "Typed track",
+            )],
             partial: false,
         });
         assert!(
@@ -322,16 +323,18 @@ fn raw_discogs_tracklist_links_to_its_fresh_exact_parent() {
 
 #[test]
 fn discogs_relation_does_not_label_a_musicbrainz_tracklist() {
-    let musicbrainz =
-        public_link("https://musicbrainz.org/release/12345678-1234-1234-1234-123456789abc")
-            .unwrap();
+    let mut item = related_hit(
+        ObjectKind::Album,
+        "12345678-1234-1234-1234-123456789abc",
+        "Fixture release",
+    );
+    let musicbrainz = item.link.clone();
     let discogs = PublicLink {
         platform: "discogs".into(),
         kind: ObjectKind::Album,
         id: "release:42".into(),
         url: "https://www.discogs.com/release/42".into(),
     };
-    let mut item = CatalogHit::new(musicbrainz.clone(), "Fixture release".into());
     item.sources.push(discogs);
     item.tracklist.push("Fixture track".into());
     let detail = Ok(CatalogDetail {
@@ -346,8 +349,8 @@ fn discogs_relation_does_not_label_a_musicbrainz_tracklist() {
 #[test]
 fn public_display_uses_artwork_from_the_same_item_as_the_header() {
     const ID: &str = "12345678-1234-1234-1234-123456789abc";
-    let link = public_link(&format!("https://musicbrainz.org/release/{ID}")).unwrap();
-    let mut hint = CatalogHit::new(link.clone(), "Search result".into());
+    let mut hint = related_hit(ObjectKind::Album, ID, "Search result");
+    let link = hint.link.clone();
     let hint_art = format!("https://coverartarchive.org/release/{ID}/front-250");
     hint.artwork = Some(hint_art.clone());
     fn shown_artwork(display: PublicDisplay<'_>) -> Option<&str> {
@@ -404,7 +407,10 @@ fn public_display_uses_artwork_from_the_same_item_as_the_header() {
     let accepted = select_public_display(&link, Some(&with_cover), Some(&hint), true);
     assert_eq!(shown_artwork(accepted), Some(detail_art));
 
-    let wrong = public_link(&format!("https://musicbrainz.org/release-group/{ID}")).unwrap();
+    let wrong = PublicLink {
+        url: format!("https://musicbrainz.org/release-group/{ID}"),
+        ..link.clone()
+    };
     let wrong_cover = format!("https://coverartarchive.org/release-group/{ID}/front-250");
     let mut unrelated = CatalogHit::new(wrong, "Release group".into());
     unrelated.artwork = Some(wrong_cover);

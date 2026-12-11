@@ -240,11 +240,11 @@ fn legacy_track_confirmation_requires_manual_selection_for_acquired_audio() {
         setup_failed: false,
         prefetched: None,
         prefer_uncensored: true,
-        preference: SourcePreference::Only(SourceKey::Local(local_path)),
+        preference: SourcePreference::Only(SourceKey::Local(local_path.clone())),
     };
     let options = source_options(&request.entry, Some(&store));
     assert!(options.iter().any(|option| {
-        option.key == SourceKey::Local(path.clone())
+        option.key == SourceKey::Local(local_path.clone())
             && option.readiness == SourceReadiness::NeedsVerification
     }));
     assert!(matches!(

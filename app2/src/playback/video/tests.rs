@@ -660,11 +660,11 @@ fn resume_prefers_state_over_legacy() {
 #[test]
 fn next_episode_prepares_its_own_saved_position_and_tracks() {
     let profile = tempfile::tempdir().unwrap();
-    let folder = profile.path().join("show");
+    let folder = profile.path().join("Fixture series");
     std::fs::create_dir_all(&folder).unwrap();
     for (name, data) in [
-        ("Show S01E01.mkv", b"first".as_slice()),
-        ("Show S01E02.mkv", b"second".as_slice()),
+        ("Fixture series S01E01.mkv", b"first".as_slice()),
+        ("Fixture series S01E02.mkv", b"second".as_slice()),
     ] {
         std::fs::write(folder.join(name), data).unwrap();
     }
@@ -672,7 +672,7 @@ fn next_episode_prepares_its_own_saved_position_and_tracks() {
     let source = crate::video::Source::local_folder(
         crate::video::SourceId::stable(&[&folder_key]),
         &folder,
-        "Show",
+        "Fixture series",
     )
     .unwrap();
     let path = profile.path().join("profile");

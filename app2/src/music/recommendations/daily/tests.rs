@@ -96,6 +96,7 @@ fn existing_file_with_different_indexed_metadata_does_not_inherit_a_snapshot() {
         entries[3].entry.track.id.clone(),
     ];
     let database = rusqlite::Connection::open(directory.path().join("mediadeka.sqlite3")).unwrap();
+    crate::storage::register_functions(&database).unwrap();
     let changed = database
         .execute(
             "UPDATE local_playlist_track SET title = 'Different recording' WHERE path = ?1",
@@ -147,6 +148,7 @@ fn save_mix_keeps_only_unchanged_files_from_its_own_library_in_snapshot_order() 
         .collect();
 
     let database = rusqlite::Connection::open(directory.path().join("mediadeka.sqlite3")).unwrap();
+    crate::storage::register_functions(&database).unwrap();
     database
         .execute(
             "UPDATE local_playlist_track SET title = 'Different recording' WHERE path = ?1",
@@ -442,6 +444,7 @@ fn weekly_requires_file_history_and_rechecks_index_dates_after_restart() {
     let (oldest, newest) = recent_dates(week, WEEKLY_CANDIDATE_DAYS).unwrap();
     let database = profile.path().join("mediadeka.sqlite3");
     let db = rusqlite::Connection::open(&database).unwrap();
+    crate::storage::register_functions(&db).unwrap();
     for (index, track) in tracks.iter().enumerate() {
         db.execute(
             "UPDATE local_playlist_track SET artist = ?1, added = ?2 WHERE path = ?3",

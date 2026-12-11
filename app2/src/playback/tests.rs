@@ -38,7 +38,9 @@ fn retry_after_strict_failure_keeps_the_attempt_profile_until_an_explicit_fallba
 
     let mut playback = Playback::new();
     playback.silent_capture = true;
-    playback.queue.replace(vec![entry(0, None)], 0);
+    playback
+        .queue
+        .replace(vec![entry(0, Some(Media::File("fixture.flac".into())))], 0);
     playback.start_current_with(
         19.5,
         None,

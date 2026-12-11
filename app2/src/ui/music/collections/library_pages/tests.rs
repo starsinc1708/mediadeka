@@ -565,7 +565,7 @@ fn merged_library() -> Library {
                     entries: source_entries(
                         spotify,
                         "profile",
-                        Collection::Liked(vec![liked_track("spotify-1", spotify)]),
+                        Collection::Liked(vec![liked_track("0000000000000000000001", spotify)]),
                     )
                     .into(),
                 },
@@ -576,7 +576,7 @@ fn merged_library() -> Library {
                     entries: source_entries(
                         youtube,
                         "profile",
-                        Collection::Liked(vec![liked_track("youtube-1", youtube)]),
+                        Collection::Liked(vec![liked_track("aBCdeFGhijk", youtube)]),
                     )
                     .into(),
                 },
@@ -586,6 +586,10 @@ fn merged_library() -> Library {
         library_pages: Some(LibraryPages::default()),
         ..Library::default()
     };
+    library.matches.native.push((
+        library.sources[&spotify].entries[0].object().unwrap(),
+        library.sources[&youtube].entries[0].object().unwrap(),
+    ));
     library.publish_test_library_snapshot(false);
     library
 }

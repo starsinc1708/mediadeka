@@ -1715,6 +1715,7 @@ mod tests {
     fn clicking_a_library_track_queues_the_filtered_list_beyond_the_viewport() {
         use crate::{music::library::LibrarySort, playback::Playback, playlist::Media};
 
+        let files = tempfile::tempdir().unwrap();
         let mut cx = TestAppContext::single();
         let window = cx.open_window(size(px(900.), px(660.)), |window, cx| {
             crate::ui::theme::install(cx);
@@ -1738,8 +1739,14 @@ mod tests {
                     let EntryAction::Track(_, track) = &mut entry.action else {
                         panic!("expected track entry");
                     };
-                    if index != 2 {
-                        track.media = Some(Media::File(track.id.clone().into()));
+                    if index % 2 == 0 && index != 2 {
+                        let file = files.path().join(format!("{}.flac", track.id));
+                        std::fs::write(
+                            &file,
+                            include_bytes!("../../../../tests/torrent_acquisition_chain/one.flac"),
+                        )
+                        .unwrap();
+                        track.media = Some(Media::File(file));
                     }
                 }
                 entries.reverse();
@@ -1756,6 +1763,7 @@ mod tests {
                     },
                     cx,
                 );
+                view.music.collections.folder_refresh.take();
             })
             .unwrap();
         cx.run_until_parked();
@@ -1887,6 +1895,7 @@ mod tests {
                 );
                 assert!(view.playlist_menu_open());
                 view.change_library_filters(|location| location.downloaded = true, cx);
+                view.music.collections.folder_refresh.take();
                 assert!(!view.music.collections.row_downloaded_filter());
             })
             .unwrap();

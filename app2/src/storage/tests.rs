@@ -1552,9 +1552,9 @@ fn disconnecting_last_provider_preserves_local_data_and_live_catalog_redirects()
         )
         .unwrap()
     };
-    let bound = scoped("710");
-    let orphan = scoped("711");
-    let orphan_binding = scoped("712");
+    let bound = scoped("00000000000000000000000000000710");
+    let orphan = scoped("00000000000000000000000000000711");
+    let orphan_binding = scoped("00000000000000000000000000000712");
     let canonical = store.resolve_catalog_binding(&public).unwrap();
     let previous = store.resolve_catalog_binding(&bound).unwrap();
     let orphan_id = store.resolve_catalog_binding(&orphan).unwrap();

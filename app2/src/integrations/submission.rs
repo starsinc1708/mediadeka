@@ -488,7 +488,7 @@ mod tests {
         listenbrainz.set_consent(consent);
         listenbrainz.set_enabled(true);
         let mut current = play.clone();
-        current.at = listenbrainz.scrobble_since.unwrap();
+        listenbrainz.scrobble_since = Some(play.at);
 
         lastfm.set_consent(consent);
         assert!(!lastfm.dispatch(Kind::Scrobble, &play, &deliveries));
@@ -506,7 +506,7 @@ mod tests {
 
         lastfm.set_account(Some(account));
         let rebound = lastfm.scrobble_since.unwrap();
-        current.at = rebound - std::time::Duration::from_nanos(1);
+        current.at = rebound - std::time::Duration::from_millis(1);
         lastfm.set_enabled(true);
         assert!(!lastfm.dispatch(Kind::Scrobble, &current, &deliveries));
         assert!(!queued.permit.load(Ordering::Acquire));
