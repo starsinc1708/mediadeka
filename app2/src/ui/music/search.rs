@@ -330,6 +330,31 @@ fn public_text_query(kind: ObjectKind, text: &str) -> bool {
         && crate::music::independent::public_query(text.trim())
 }
 
+fn requests_public_catalog(
+    location: &SearchLocation,
+    session: &SearchSession,
+    kind: ObjectKind,
+    query: &str,
+) -> bool {
+    location.independent_scope
+        && location.independent_requested
+        && &location.session == session
+        && public_text_query(kind, query)
+}
+
+fn retains_public_request(
+    location: &SearchLocation,
+    session: &SearchSession,
+    kind: ObjectKind,
+    query: &str,
+    input: &str,
+) -> bool {
+    location.independent_requested
+        && &location.session == session
+        && input.trim() == query
+        && public_text_query(kind, query)
+}
+
 enum ResultUpdate {
     Saved(Vec<Arc<Entry>>),
     SavedComplete(Vec<EntryKey>),
@@ -496,11 +521,16 @@ impl MainView {
             PageState::Search(location) if location.sources.as_ref() == Some(&sources) && location.session == session && location.independent_scope==independent_scope);
         let was_url = matches!(SearchInput::new(kind, &query), Some(SearchInput::Url(_)));
         if !same_scope || was_url {
+            let input = self.workspace.search.text(cx);
+            let independent_requested = matches!(self.workspace.routes.state(),
+                PageState::Search(location)
+                    if retains_public_request(location, &session, kind, &query, &input));
             self.workspace
                 .routes
                 .remember(PageState::Search(SearchLocation {
                     session,
                     independent_scope,
+                    independent_requested,
                     sources: Some(sources),
                     ..SearchLocation::default()
                 }));
@@ -692,12 +722,7 @@ impl MainView {
         };
         let matching_session = location.session == session;
         self.music.search.independent_scope = location.independent_scope && matching_session;
-        let independent = self.music.search.independent_scope
-            && location.independent_requested
-            && matches!(
-                kind,
-                ObjectKind::Track | ObjectKind::Album | ObjectKind::Artist
-            );
+        let independent = requests_public_catalog(&location, &session, kind, &query);
 
         let requested = match location.sources {
             Some(sources) if matching_session => sources,
@@ -1583,11 +1608,98 @@ mod tests {
 
 #[cfg(test)]
 mod independent_query_tests {
-    use super::{ObjectKind, public_text_query};
+    use super::{
+        ObjectKind, SearchLocation, public_text_query, requests_public_catalog,
+        retains_public_request,
+    };
+
+    #[test]
+    fn changing_spaces_keeps_only_the_same_submitted_public_query() {
+        let session = None;
+        let query = "Овсянкин";
+        let kind = ObjectKind::Artist;
+        let all_music = SearchLocation {
+            independent_scope: true,
+            independent_requested: true,
+            ..Default::default()
+        };
+        let local = SearchLocation {
+            independent_scope: false,
+            independent_requested: retains_public_request(&all_music, &session, kind, query, query),
+            ..Default::default()
+        };
+        assert!(requests_public_catalog(&all_music, &session, kind, query));
+        assert!(!requests_public_catalog(&local, &session, kind, query));
+        let back_to_all = SearchLocation {
+            independent_scope: true,
+            independent_requested: retains_public_request(&local, &session, kind, query, query),
+            ..Default::default()
+        };
+        assert!(requests_public_catalog(&back_to_all, &session, kind, query));
+
+        for input in ["другой артист", ""] {
+            assert!(!retains_public_request(
+                &local, &session, kind, query, input
+            ));
+        }
+        let other_session = Some((super::ProviderId::YandexMusic, "other".into()));
+        assert!(!retains_public_request(
+            &local,
+            &other_session,
+            kind,
+            query,
+            query
+        ));
+        assert!(!requests_public_catalog(
+            &back_to_all,
+            &other_session,
+            kind,
+            query
+        ));
+        assert!(!retains_public_request(
+            &local,
+            &session,
+            ObjectKind::Playlist,
+            query,
+            query
+        ));
+        let all_from_local_only = SearchLocation {
+            independent_scope: true,
+            independent_requested: retains_public_request(
+                &SearchLocation::default(),
+                &session,
+                kind,
+                query,
+                query,
+            ),
+            ..Default::default()
+        };
+        assert!(!requests_public_catalog(
+            &all_from_local_only,
+            &session,
+            kind,
+            query
+        ));
+        for address in [
+            "https://music.apple.com/us/artist/42",
+            "mbid:artist:89ad4ac3-39f7-470e-963a-56509c546377",
+            "89ad4ac3-39f7-470e-963a-56509c546377",
+        ] {
+            assert!(!retains_public_request(
+                &local, &session, kind, address, address
+            ));
+            assert!(!requests_public_catalog(
+                &back_to_all,
+                &session,
+                kind,
+                address
+            ));
+        }
+    }
 
     #[test]
     fn guest_all_music_routes_public_text_but_local_only_does_not() {
-        use super::{MainView, PageState, Route, Scope, SearchLocation, SearchSources};
+        use super::{MainView, PageState, Route, Scope, SearchSources};
         use crate::{
             appearance::Appearance,
             state::{ActiveSession, HomeContent, HomeView, Intent, Screen},
