@@ -1,5 +1,6 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use serde_json::Value;
 use url::Url;
 
 use super::metadata::items;
@@ -78,7 +79,7 @@ pub(crate) fn verify_token(token: &str) -> CatalogResult<()> {
         ],
     )
     .map_err(|_| CatalogError::Unavailable)?;
-    let result = client::json(&url, Some(token), &AtomicBool::new(false))?;
+    let result = client::json(&url, token, &AtomicBool::new(false))?;
     result["results"]
         .is_array()
         .then_some(())
@@ -103,7 +104,7 @@ pub(crate) fn search(
     if query.is_empty() || query.len() > 1024 || query.chars().any(char::is_control) {
         return Ok(Vec::new());
     }
-    let token = client::token()?.ok_or(CatalogError::CredentialRequired)?;
+    let token = client::required_token()?;
     let url = Url::parse_with_params(
         "https://api.discogs.com/database/search",
         [
@@ -114,7 +115,7 @@ pub(crate) fn search(
         ],
     )
     .map_err(|_| CatalogError::Unavailable)?;
-    let data = client::json(&url, Some(&token), stop)?;
+    let data = client::json(&url, &token, stop)?;
     let hits = data["results"]
         .as_array()
         .ok_or(CatalogError::Unavailable)?;
@@ -130,12 +131,24 @@ pub(crate) fn detail(
     _region: &str,
     stop: &AtomicBool,
 ) -> CatalogResult<CatalogDetail> {
+    detail_with(link, stop, client::required_token, client::json)
+}
+
+fn detail_with(
+    link: &PublicLink,
+    stop: &AtomicBool,
+    token: impl FnOnce() -> CatalogResult<String>,
+    mut json: impl FnMut(&Url, &str, &AtomicBool) -> CatalogResult<Value>,
+) -> CatalogResult<CatalogDetail> {
     let (entity, id) = Entity::identify(link).ok_or(CatalogError::Missing)?;
+    if stop.load(Ordering::Relaxed) {
+        return Err(CatalogError::Cancelled);
+    }
+    let token = token()?;
     let base = format!("{ORIGIN}/{}s/{id}", entity.name());
-    let token = client::token()?;
-    let data = client::json(
+    let data = json(
         &Url::parse(&base).map_err(|_| CatalogError::Unavailable)?,
-        token.as_deref(),
+        &token,
         stop,
     )?;
     let item = rows::detail(&data, entity, id).ok_or(CatalogError::Missing)?;
@@ -165,7 +178,7 @@ pub(crate) fn detail(
                     [("page", page.to_string()), ("per_page", PAGE.to_string())],
                 )
                 .map_err(|_| CatalogError::Unavailable)?;
-                let list = client::json(&url, token.as_deref(), stop)?;
+                let list = json(&url, &token, stop)?;
                 let paging = &list["pagination"];
                 if paging["page"].as_u64() != Some(page as u64) {
                     return Err(CatalogError::Unavailable);

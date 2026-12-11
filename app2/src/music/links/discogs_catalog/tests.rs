@@ -75,12 +75,12 @@ fn no_network_for_wrong_origin_unsupported_queries_or_cancelled_search() {
     let foreign = Url::parse("https://discogs.com.invalid/database/search").unwrap();
     let stop = AtomicBool::new(false);
     assert!(matches!(
-        client::json(&foreign, Some("fixture"), &stop),
+        client::json(&foreign, "fixture", &stop),
         Err(CatalogError::Unavailable)
     ));
     let userinfo = Url::parse("https://wrong@api.discogs.com/database/search").unwrap();
     assert!(matches!(
-        client::json(&userinfo, Some("fixture"), &stop),
+        client::json(&userinfo, "fixture", &stop),
         Err(CatalogError::Unavailable)
     ));
     assert!(
@@ -92,4 +92,75 @@ fn no_network_for_wrong_origin_unsupported_queries_or_cancelled_search() {
         search(ObjectKind::Artist, "Artist", "US", &AtomicBool::new(true)),
         Err(CatalogError::Cancelled)
     ));
+}
+
+#[test]
+fn discogs_detail_requires_a_credential_before_any_request() {
+    let stop = AtomicBool::new(false);
+    for entity in [Entity::Artist, Entity::Master, Entity::Release] {
+        let link = entity.link(7);
+        let got = detail_with(
+            &link,
+            &stop,
+            || Err(CatalogError::CredentialRequired),
+            |_, _, _| panic!("anonymous detail reached transport"),
+        );
+        assert!(matches!(got, Err(CatalogError::CredentialRequired)));
+        assert!(link.url.starts_with("https://www.discogs.com/"));
+    }
+
+    let cancelled = AtomicBool::new(true);
+    assert!(matches!(
+        detail_with(
+            &Entity::Artist.link(7),
+            &cancelled,
+            || panic!("cancelled detail read credential"),
+            |_, _, _| panic!("cancelled detail reached transport"),
+        ),
+        Err(CatalogError::Cancelled)
+    ));
+
+    assert!(matches!(
+        client::json(
+            &Url::parse("https://api.discogs.com/artists/7").unwrap(),
+            "",
+            &stop,
+        ),
+        Err(CatalogError::CredentialRequired)
+    ));
+}
+
+#[test]
+fn discogs_artist_detail_uses_the_same_credential_for_followup_pages() {
+    let stop = AtomicBool::new(false);
+    let mut calls = Vec::new();
+    let result = detail_with(
+        &Entity::Artist.link(7),
+        &stop,
+        || Ok("fixture-test-token".into()),
+        |url, token, request_stop| {
+            assert!(std::ptr::eq(request_stop, &stop));
+            assert_eq!(token, "fixture-test-token");
+            calls.push(url.path().to_owned());
+            match calls.len() {
+                1 => {
+                    assert_eq!(url.path(), "/artists/7");
+                    Ok(json!({"id":7,"name":"Fixture Artist"}))
+                }
+                2 => {
+                    assert_eq!(url.path(), "/artists/7/releases");
+                    Ok(
+                        json!({"pagination":{"page":1,"pages":1,"items":1},"releases":[
+                            {"id":22,"type":"release","title":"Fixture Release"}
+                        ]}),
+                    )
+                }
+                _ => panic!("unexpected Discogs request"),
+            }
+        },
+    )
+    .unwrap();
+    assert_eq!(calls, ["/artists/7", "/artists/7/releases"]);
+    assert_eq!(result.related.len(), 1);
+    assert_eq!(result.related[0].link, Entity::Release.link(22));
 }

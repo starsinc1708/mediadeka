@@ -26,34 +26,37 @@ const UA: &str = concat!(
     " (+https://github.com/starsinc1708/mediadeka)"
 );
 
-pub(super) fn token() -> CatalogResult<Option<String>> {
+pub(super) fn required_token() -> CatalogResult<String> {
     crate::storage::Store::open_default()
         .and_then(|store| store.discogs_credential())
-        .map(|(_, token)| token)
-        .map_err(|_| CatalogError::Unavailable)
+        .map_err(|_| CatalogError::Unavailable)?
+        .1
+        .ok_or(CatalogError::CredentialRequired)
 }
 
-pub(super) fn json(url: &Url, token: Option<&str>, stop: &AtomicBool) -> CatalogResult<Value> {
+pub(super) fn json(url: &Url, token: &str, stop: &AtomicBool) -> CatalogResult<Value> {
     if url.origin().ascii_serialization() != super::ORIGIN
         || !url.username().is_empty()
         || url.password().is_some()
     {
         return Err(CatalogError::Unavailable);
     }
+    if !crate::storage::discogs::valid_token(token) {
+        return Err(CatalogError::CredentialRequired);
+    }
+    let mut auth = HeaderValue::try_from(format!("Discogs token={token}"))
+        .map_err(|_| CatalogError::CredentialRequired)?;
+    auth.set_sensitive(true);
     let agent = super::super::http::client();
     providers::with_service_budget(Service::PublicLinks, Some(stop), || {
         pace(stop)?;
-        let mut req = agent
+        let mut response = agent
             .get(url.as_str())
             .header("User-Agent", UA)
-            .header("Accept", "application/json");
-        if let Some(token) = token {
-            let mut auth = HeaderValue::try_from(format!("Discogs token={token}"))
-                .map_err(|_| CatalogError::CredentialRequired)?;
-            auth.set_sensitive(true);
-            req = req.header("Authorization", auth);
-        }
-        let mut response = req.call().map_err(|_| CatalogError::Temporary(BACKOFF))?;
+            .header("Accept", "application/json")
+            .header("Authorization", auth)
+            .call()
+            .map_err(|_| CatalogError::Temporary(BACKOFF))?;
         if stop.load(Ordering::Relaxed) {
             return Err(CatalogError::Cancelled);
         }
