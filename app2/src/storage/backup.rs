@@ -639,19 +639,26 @@ fn parse_backup(bytes: &[u8], policy: ImportPolicy) -> Result<ParsedBackup> {
 
 fn mark_missing_sections(raw: &Value, omitted: &mut Vec<String>) -> Result<()> {
     let sections = raw.as_object().ok_or(StoreError::BackupInvalid)?;
-    for (field, label) in [
-        ("settings", "settings"),
-        ("playlists", "playlists"),
-        ("likes", "likes"),
-        ("pins", "pins"),
-        ("listening_history", "listening-history"),
-        ("video_history", "video-history"),
-        ("smart_playlists", "smart-playlists"),
-        ("space", "space"),
-        ("recommendation_reactions", "recommendations"),
-    ] {
-        if !sections.contains_key(field) && !omitted.iter().any(|name| name == label) {
-            omitted.push(label.to_owned());
+    let wire = serde_json::to_value(Sections::default())?;
+    let expected = wire.as_object().ok_or(StoreError::BackupInvalid)?;
+    for (field, shape) in expected {
+        let incomplete = match (sections.get(field), shape.as_object()) {
+            (None, _) => true,
+            (Some(value), Some(fields)) => {
+                let present = value.as_object().ok_or(StoreError::BackupInvalid)?;
+                fields.keys().any(|key| !present.contains_key(key))
+            }
+            (Some(_), None) => false,
+        };
+        if incomplete {
+            let label = if field == "recommendation_reactions" {
+                "recommendations".to_owned()
+            } else {
+                field.replace('_', "-")
+            };
+            if !omitted.contains(&label) {
+                omitted.push(label);
+            }
         }
     }
     Ok(())
@@ -4483,6 +4490,101 @@ mod tests {
         assert_eq!(
             after.playlists.playlists.len(),
             before.playlists.playlists.len() + 1
+        );
+    }
+
+    #[test]
+    fn current_schema_missing_compound_field_merges_present_data_without_replace() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = Store::open(directory.path().join("source")).unwrap();
+        let target_directory = directory.path().join("target");
+        let target = Store::open(&target_directory).unwrap();
+        let track = directory.path().join("track.flac");
+        fs::write(&track, b"synthetic path fixture").unwrap();
+        sample_profile(&target, &track);
+        source
+            .connect()
+            .unwrap()
+            .execute(
+                "INSERT INTO favorite_track (kind, provider, profile_id, track_id)
+                 VALUES ('local', '', '', 'recovered-favorite')",
+                [],
+            )
+            .unwrap();
+        let before = read_sections(&target.connect().unwrap()).unwrap();
+        assert_eq!(before.likes.local.len(), 1);
+        assert_eq!(before.likes.favorites.len(), 1);
+
+        let complete = source.export_profile_backup().unwrap();
+        let mut archive: Value = serde_json::from_slice(&complete).unwrap();
+        assert_eq!(archive["sections"]["settings"]["appearance"], Value::Null);
+        assert_eq!(archive["sections"]["likes"]["local"], json!([]));
+        assert!(
+            target
+                .preview_profile_backup_with(&complete, ImportPolicy::Replace)
+                .is_ok()
+        );
+        let report_label = |key| match key {
+            "settings" => "settings",
+            "playlists" => "playlists",
+            "likes" => "likes",
+            "pins" => "pins",
+            "space" => "space",
+            _ => panic!("unexpected wire section object: {key}"),
+        };
+        for (section, value) in archive["sections"].as_object().unwrap() {
+            if let Some(fields) = value.as_object() {
+                for key in fields.keys() {
+                    let mut sections = archive["sections"].clone();
+                    sections[section].as_object_mut().unwrap().remove(key);
+                    let mut omitted = vec!["video-history".to_owned()];
+                    mark_missing_sections(&sections, &mut omitted).unwrap();
+                    mark_missing_sections(&sections, &mut omitted).unwrap();
+                    assert_eq!(
+                        omitted,
+                        ["video-history", report_label(section.as_str())],
+                        "{section}.{key}"
+                    );
+                }
+            }
+        }
+        archive["sections"]["likes"]
+            .as_object_mut()
+            .unwrap()
+            .remove("local");
+        archive["sections"]["likes"]["future_field"] = json!({"unknown": true});
+        let incomplete = reseal(archive);
+        let database = target_directory.join(super::super::DATABASE);
+        let db_before = fs::read(&database).unwrap();
+        assert!(matches!(
+            target.preview_profile_backup_with(&incomplete, ImportPolicy::Replace),
+            Err(StoreError::BackupMergeOnly)
+        ));
+        assert!(matches!(
+            target.import_profile_backup(&incomplete, ImportPolicy::Replace),
+            Err(StoreError::BackupMergeOnly)
+        ));
+        assert_eq!(fs::read(&database).unwrap(), db_before);
+        assert_eq!(read_sections(&target.connect().unwrap()).unwrap(), before);
+
+        let warning = BackupWarning::OmittedSections {
+            sections: vec!["likes".into()],
+        };
+        let preview = target.preview_profile_backup(&incomplete).unwrap();
+        assert!(preview.warnings.contains(&warning));
+        let report = target
+            .import_profile_backup(&incomplete, ImportPolicy::Merge)
+            .unwrap();
+        assert!(report.warnings.contains(&warning));
+        let after = read_sections(&target.connect().unwrap()).unwrap();
+        assert_eq!(after.likes.local, before.likes.local);
+        assert_eq!(after.likes.favorites.len(), 2);
+        assert!(
+            after
+                .likes
+                .favorites
+                .iter()
+                .any(|row| row.track_id == "recovered-favorite")
         );
     }
 
