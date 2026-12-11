@@ -30,6 +30,7 @@ TIM-185/186/189/100/157/36. План приёмки и решения владе
 [Linear](https://linear.app/timofey-argus/document/mediadeka-research-lead-local-first-intelligent-music-library-067d285583df).
 Первый этап работает с локальной закрытой раздачей, не ожидает Canonical Identity
 и не подменяет оригинал другим изданием, форматом или источником.
+Матрица заявлений источника, допуска и доказательств закрытого стенда: [TIM-185](../research/local-first-acquisition.md#tim-185-заявленные-сведения-допуск-и-подтверждённая-приёмка).
 
 ## Сквозной контракт
 
