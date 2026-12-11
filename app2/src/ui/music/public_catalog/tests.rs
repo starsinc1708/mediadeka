@@ -36,6 +36,86 @@ fn discogs_relation_does_not_claim_metadata_attribution() {
 }
 
 #[test]
+fn raw_discogs_tracklist_links_to_its_fresh_exact_parent() {
+    for namespace in ["release", "master"] {
+        let link = PublicLink {
+            platform: "discogs".into(),
+            kind: ObjectKind::Album,
+            id: format!("{namespace}:42"),
+            url: format!("https://www.discogs.com/{namespace}/42"),
+        };
+        let mut item = CatalogHit::new(link.clone(), "Fixture release".into());
+        item.tracklist.push("Fixture track".into());
+
+        let detail = Ok(CatalogDetail {
+            item: item.clone(),
+            related: vec![],
+            partial: false,
+        });
+        let shown = select_public_display(&link, Some(&detail), None, true);
+        assert_eq!(
+            shown.discogs_tracklist_origin(),
+            Some(("Data provided by Discogs.", link.url.as_str()))
+        );
+        let expired = select_public_display(&link, Some(&detail), None, false);
+        assert!(expired.discogs_tracklist_origin().is_none());
+        assert!(
+            select_public_display(&link, None, Some(&item), true)
+                .discogs_tracklist_origin()
+                .is_none()
+        );
+
+        let track =
+            public_link("https://musicbrainz.org/recording/12345678-1234-1234-1234-123456789abc")
+                .unwrap();
+        let detailed_tracks = Ok(CatalogDetail {
+            item: item.clone(),
+            related: vec![CatalogHit::new(track, "Typed track".into())],
+            partial: false,
+        });
+        assert!(
+            select_public_display(&link, Some(&detailed_tracks), None, true)
+                .discogs_tracklist_origin()
+                .is_none()
+        );
+        item.tracklist.clear();
+        let empty = Ok(CatalogDetail {
+            item,
+            related: vec![],
+            partial: false,
+        });
+        assert!(
+            select_public_display(&link, Some(&empty), None, true)
+                .discogs_tracklist_origin()
+                .is_none()
+        );
+    }
+}
+
+#[test]
+fn discogs_relation_does_not_label_a_musicbrainz_tracklist() {
+    let musicbrainz =
+        public_link("https://musicbrainz.org/release/12345678-1234-1234-1234-123456789abc")
+            .unwrap();
+    let discogs = PublicLink {
+        platform: "discogs".into(),
+        kind: ObjectKind::Album,
+        id: "release:42".into(),
+        url: "https://www.discogs.com/release/42".into(),
+    };
+    let mut item = CatalogHit::new(musicbrainz.clone(), "Fixture release".into());
+    item.sources.push(discogs);
+    item.tracklist.push("Fixture track".into());
+    let detail = Ok(CatalogDetail {
+        item,
+        related: vec![],
+        partial: false,
+    });
+    let display = select_public_display(&musicbrainz, Some(&detail), None, true);
+    assert!(display.discogs_tracklist_origin().is_none());
+}
+
+#[test]
 fn public_display_uses_artwork_from_the_same_item_as_the_header() {
     const ID: &str = "12345678-1234-1234-1234-123456789abc";
     let link = public_link(&format!("https://musicbrainz.org/release/{ID}")).unwrap();

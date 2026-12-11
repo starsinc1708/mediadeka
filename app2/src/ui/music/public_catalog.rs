@@ -31,6 +31,7 @@ use super::{
 };
 
 const DISPLAY_TTL: Duration = Duration::from_secs(5 * 60 * 60);
+const DISCOGS_DATA_CREDIT: &str = "Data provided by Discogs.";
 
 #[derive(Clone, Copy)]
 pub(super) struct DisplayWindow(Instant, SystemTime);
@@ -82,7 +83,7 @@ fn caption(hit: &CatalogHit) -> String {
 fn public_origin_label(hit: &CatalogHit, link: &PublicLink) -> Option<&'static str> {
     let source = CatalogSource::from_link(link)?;
     Some(match source {
-        CatalogSource::Discogs if hit.link.same_address(link) => "Data provided by Discogs.",
+        CatalogSource::Discogs if hit.link.same_address(link) => DISCOGS_DATA_CREDIT,
         CatalogSource::Discogs => crate::tr!("independent.discogs-link"),
         CatalogSource::ITunes => crate::tr!("independent.apple-link"),
         _ => source.name(),
@@ -107,6 +108,26 @@ fn original(hit: &CatalogHit) -> Option<OriginalRequest> {
 struct PublicDisplay<'a> {
     detail: Option<&'a CatalogResult<CatalogDetail>>,
     hit: Option<&'a CatalogHit>,
+}
+
+impl<'a> PublicDisplay<'a> {
+    fn discogs_tracklist_origin(&self) -> Option<(&'static str, &'a str)> {
+        let detail = self.detail?.as_ref().ok()?;
+        let hit = &detail.item;
+        let link = &hit.link;
+        (link.kind == ObjectKind::Album
+            && CatalogSource::from_link(link) == Some(CatalogSource::Discogs)
+            && show_raw_tracklist(detail))
+        .then_some((DISCOGS_DATA_CREDIT, link.url.as_str()))
+    }
+}
+
+fn show_raw_tracklist(detail: &CatalogDetail) -> bool {
+    !detail.item.tracklist.is_empty()
+        && !detail
+            .related
+            .iter()
+            .any(|row| row.link.kind == ObjectKind::Track)
 }
 
 fn select_public_display<'a>(
@@ -407,7 +428,9 @@ impl MainView {
         width: f32,
         cx: &Context<Self>,
     ) -> Div {
-        let PublicDisplay { detail, hit } = self.public_display(link);
+        let display = self.public_display(link);
+        let discogs_tracklist_credit = display.discogs_tracklist_origin();
+        let PublicDisplay { detail, hit } = display;
         let mut page = div().flex().flex_col().gap(px(12.)).max_w(px(1040.));
         if let Some(hit) = hit {
             page = page
@@ -447,7 +470,6 @@ impl MainView {
             ));
         }
         let hit = &detail.item;
-        let mut track_rows = false;
         for kind in [ObjectKind::Artist, ObjectKind::Album, ObjectKind::Track] {
             let related: Vec<_> = detail
                 .related
@@ -458,7 +480,6 @@ impl MainView {
             if related.is_empty() {
                 continue;
             }
-            track_rows |= kind == ObjectKind::Track;
             let (id, label) = match kind {
                 ObjectKind::Artist => ("public-music-artists", crate::tr!("library.artists")),
                 ObjectKind::Album if hit.link.kind == ObjectKind::Artist => (
@@ -476,7 +497,7 @@ impl MainView {
                         .map(|(i, hit)| self.public_catalog_row(hit, None, i, cx)),
                 );
         }
-        page.when(!track_rows && !hit.tracklist.is_empty(), |page| {
+        page.when(show_raw_tracklist(detail), |page| {
             page.child(
                 heading(
                     "public-music-tracklist",
@@ -484,6 +505,17 @@ impl MainView {
                 )
                 .text_size(px(tokens::text::SECTION_TITLE)),
             )
+            .children(discogs_tracklist_credit.map(|(label, url)| {
+                let url = url.to_owned();
+                ControlVariant::TextAction
+                    .text_button(
+                        Button::new("public-music-tracklist-discogs-credit", label)
+                            .variant(Variant::Light)
+                            .size(Size::Xs),
+                        self.glass_controls(cx),
+                    )
+                    .on_click(move |_, _, cx| cx.open_url(&url))
+            }))
             .children(hit.tracklist.iter().enumerate().map(|(i, title)| {
                 div()
                     .id(("public-music-track-name", i))
