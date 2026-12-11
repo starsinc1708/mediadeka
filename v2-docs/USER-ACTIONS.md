@@ -154,6 +154,22 @@ SDK сопоставил его с `UNKNOWN_REASON` (`0`). Загрузка, HTT
 [Спецификация Google Cast на Android](media/android-cast.md) ·
 [Диагностика подключения Google Cast](https://support.google.com/chromecast/answer/3249268?co=GENIE.Platform%3DAndroid).
 
+## Android и Android TV: устройства для приёмки
+
+[TIM-105](https://linear.app/timofey-argus/issue/TIM-105) ·
+[TIM-161](https://linear.app/timofey-argus/issue/TIM-161) ·
+[TIM-162](https://linear.app/timofey-argus/issue/TIM-162) · NOT VERIFIED.
+Для сборки и проверок сначала нужен готовый cloud Android SDK Platform 36,
+`adb` и раздельные образы телефона/TV; это блокер среды, не запрос к владельцу
+устанавливать SDK на свой ПК. Телефон проверяется на разрешённых локальных
+файлах, TV — на изолированной тестовой сессии Jellyfin, без передачи пароля
+или токена в чат. Для финальной аппаратной отметки отдельно нужны телефон
+(фон/блокировка/разрешения) и Android TV с физическим пультом
+(запуск/IME/навигация/фокус/звук). Эмулятор не подтверждает физический пульт,
+реальное аудиоустройство или Cast. [Google Cast](media/android-cast.md)
+остаётся отдельным аппаратным сценарием Issue #2.
+[Матрица и очередность](research/platforms.md#tim-105-статус-android-и-android-tv-по-коду).
+
 ## Подлинность установщика настольного обновления
 
 [Issue #10](https://github.com/starsinc1708/mediadeka/issues/10) · ACTION_REQUIRED · Дальнейшее расширение дорожной карты.

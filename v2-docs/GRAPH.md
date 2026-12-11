@@ -407,6 +407,7 @@ flowchart TD
     platformsResearch --> executors
     platformsResearch --> sound
     platformsResearch --> android
+    platformsResearch -.-> deviceSyncDecision
     architectureAuditResearch --> boundaries
     architectureAuditResearch --> overview
     architectureAuditResearch --> directive

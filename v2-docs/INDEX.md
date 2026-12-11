@@ -30,7 +30,7 @@
 - [Аудиодвижок и DSP](research/audio-dsp.md) — границы реального времени, libmpv-фильтры и визуализация (TIM-46).
 - [Видеокаталоги](research/video-catalogs.md) — локальная видеотека, метаданные и внешние каталоги (TIM-47).
 - [Провайдеры](research/provider-matrix.md) — матрица возможностей, авторизации и рисков площадок (TIM-48).
-- [Платформы и устройства](research/platforms.md) — desktop, Android, TV, DLNA, Cast и capability-флаги (TIM-49).
+- [Платформы и устройства](research/platforms.md) — desktop, Android, TV, DLNA и Cast (TIM-49); границы и условия приёмки Android/TV (TIM-105).
 - [Архитектурный аудит](research/architecture-audit.md) — границы модулей, долги и приоритеты (TIM-63).
 - [Распознавание записей](research/recording-recognition.md) — Chromaprint/AcoustID, альтернативы, заявленные лицензии, приватность и локальный прототип (TIM-147).
 - [Пользовательские MusicScope](research/musicscope-composition.md) — именованные наборы источников, дубликаты и UX без второй медиатеки (TIM-146).
