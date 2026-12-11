@@ -20,12 +20,12 @@ use crate::{
         design_system::controls::ControlVariant,
         fluid_glass::{PageAtmosphere, artwork::Seed, tokens},
         settings::OriginalRequest,
-        workspace::{MusicTarget, Page, Route, SearchResultKey},
+        workspace::{MusicTarget, PageState, PublicRelation, Route, SearchResultKey},
     },
 };
 
 use super::{
-    SearchArtwork, SearchRowStyle,
+    FIRST_RESULT_TAB_INDEX, SearchArtwork, SearchRowStyle,
     detail::hero::{Hero, HeroArtwork},
     detail_style, heading, row, run_job, status,
 };
@@ -131,7 +131,92 @@ fn select_public_display<'a>(
     PublicDisplay { detail, hit }
 }
 
+pub(in crate::ui::music) enum PublicRowKind<'a> {
+    Search(&'a FocusHandle),
+    Related,
+}
+
+pub(super) struct RelationFocus {
+    origin: PublicRelation,
+    applied: Option<(usize, FocusHandle)>,
+}
+
+impl PublicRelation {
+    fn from_hit(hit: &CatalogHit) -> Self {
+        Self {
+            link: hit.link.clone(),
+            disc_track: hit.disc_track,
+        }
+    }
+
+    fn matches_hit(&self, hit: &CatalogHit) -> bool {
+        self.link.same_address(&hit.link) && self.disc_track == hit.disc_track
+    }
+
+    fn find(&self, detail: &CatalogDetail) -> Option<usize> {
+        let mut rows = detail
+            .related
+            .iter()
+            .enumerate()
+            .filter(|(_, hit)| self.matches_hit(hit))
+            .filter(|(_, hit)| CatalogSource::from_link(&hit.link).is_some());
+        let (index, _) = rows.next()?;
+        rows.next().is_none().then_some(index)
+    }
+}
+
 impl MainView {
+    pub(in crate::ui) fn restore_public_relation_focus(&mut self, leaving: &Route) {
+        self.music.public_relation_focus = match self.workspace.routes.state() {
+            PageState::Public(location) => location.origin.as_ref().and_then(|(origin, target)| {
+                target.same_destination(leaving).then(|| RelationFocus {
+                    origin: origin.clone(),
+                    applied: None,
+                })
+            }),
+            _ => None,
+        };
+    }
+
+    pub(in crate::ui) fn cancel_public_relation_focus(&mut self) {
+        if self
+            .music
+            .public_relation_focus
+            .as_ref()
+            .is_some_and(|focus| focus.applied.is_none())
+        {
+            self.music.public_relation_focus = None;
+        }
+    }
+
+    pub(in crate::ui) fn take_public_relation_focus(
+        &mut self,
+        cx: &Context<Self>,
+    ) -> Option<FocusHandle> {
+        let focus = self.music.public_relation_focus.as_ref()?;
+        if focus.applied.is_some() {
+            return None;
+        }
+        let Route::PublicMusic { link } = self.workspace.routes.current() else {
+            return None;
+        };
+        let detail = self.public_display(link).detail?;
+        let index = detail
+            .as_ref()
+            .ok()
+            .and_then(|page| focus.origin.find(page));
+        let Some(index) = index else {
+            self.music.public_relation_focus = None;
+            return None;
+        };
+        let handle = cx
+            .focus_handle()
+            .tab_index(FIRST_RESULT_TAB_INDEX + index as isize)
+            .tab_stop(true);
+        self.music.public_relation_focus.as_mut()?.applied = Some((index, handle.clone()));
+        Some(handle)
+    }
+
     fn public_display(&self, link: &PublicLink) -> PublicDisplay<'_> {
         select_public_display(
             link,
@@ -149,14 +234,20 @@ impl MainView {
         PageAtmosphere::local(link.kind, &[&link.platform, &link.url], artwork)
     }
 
-    fn open_public_result(&mut self, hit: CatalogHit, window: &Window, cx: &mut Context<Self>) {
+    fn open_public_result(
+        &mut self,
+        hit: CatalogHit,
+        origin: Option<PublicRelation>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         let link = hit.link.clone();
         let fallback = Route::PublicMusic { link: link.clone() };
         let canonical = hit.canonical.clone();
         let hint = usable_hint(&hit).then_some(hit);
         let Some(id) = canonical.filter(|_| super::catalog_route::is_catalogue_kind(link.kind))
         else {
-            self.open_public_fallback(fallback, hint, window, cx);
+            self.navigate_public_result(fallback, hint, origin, window, cx);
             return;
         };
         let kind = link.kind;
@@ -206,23 +297,33 @@ impl MainView {
                         })
                     });
                 if let Some(route) = route {
-                    view.navigate(route, window, cx);
+                    view.navigate_public_result(route, None, origin, window, cx);
                 } else {
-                    view.open_public_fallback(fallback, hint, window, cx);
+                    view.navigate_public_result(fallback, hint, origin, window, cx);
                 }
             });
         }));
     }
 
-    fn open_public_fallback(
+    fn navigate_public_result(
         &mut self,
         route: Route,
         hint: Option<CatalogHit>,
+        origin: Option<PublicRelation>,
         window: &Window,
         cx: &mut Context<Self>,
     ) {
+        if !self.workspace.routes.current().same_destination(&route)
+            && let PageState::Public(location) = self.workspace.routes.state()
+        {
+            let mut location = location.clone();
+            location.origin = origin.map(|origin| (origin, route.clone()));
+            self.workspace.routes.remember(PageState::Public(location));
+        }
         self.navigate(route.clone(), window, cx);
-        if self.workspace.routes.current().same_destination(&route) {
+        if matches!(route, Route::PublicMusic { .. })
+            && self.workspace.routes.current().same_destination(&route)
+        {
             self.music.public_hint = hint;
             cx.notify();
         }
@@ -328,17 +429,28 @@ impl MainView {
             )
     }
 
-    pub(super) fn public_catalog_row(
+    pub(in crate::ui::music) fn public_catalog_row(
         &self,
         hit: &CatalogHit,
-        focus: Option<&FocusHandle>,
+        kind: PublicRowKind<'_>,
         index: usize,
         cx: &Context<Self>,
     ) -> Div {
         let target = hit.clone();
         let expires = limited_hit(hit);
         let link = hit.link.clone();
-        let related = focus.is_none();
+        let related = matches!(kind, PublicRowKind::Related);
+        let focus = match kind {
+            PublicRowKind::Search(focus) => Some(focus),
+            PublicRowKind::Related => self
+                .music
+                .public_relation_focus
+                .as_ref()
+                .filter(|focus| focus.origin.matches_hit(hit))
+                .and_then(|focus| focus.applied.as_ref())
+                .filter(|(row, _)| *row == index)
+                .map(|(_, focus)| focus),
+        };
         let title = hit.disc_track.map_or_else(
             || hit.title.clone(),
             |(disc, track)| format!("{disc}.{track:02}  {}", hit.title),
@@ -370,10 +482,11 @@ impl MainView {
             if !valid || (expires && !view.fresh_public_display()) {
                 return;
             }
-            if view.music_page() == Page::Search {
+            if !related {
                 view.remember_catalog_result_focus(SearchResultKey::Public(link.clone()));
             }
-            view.open_public_result(target.clone(), window, cx);
+            let origin = related.then(|| PublicRelation::from_hit(&target));
+            view.open_public_result(target.clone(), origin, window, cx);
         }));
         let request = (related && hit.link.kind == ObjectKind::Track && !expires)
             .then(|| original(hit))
@@ -468,13 +581,11 @@ impl MainView {
                 ObjectKind::Album => ("public-music-releases", crate::tr!("catalog.releases")),
                 _ => ("public-music-related", crate::tr!("independent.tracklist")),
             };
-            page = page
-                .child(heading(id, label).text_size(px(tokens::text::SECTION_TITLE)))
-                .children(
-                    related
-                        .into_iter()
-                        .map(|(i, hit)| self.public_catalog_row(hit, None, i, cx)),
-                );
+            page =
+                page.child(heading(id, label).text_size(px(tokens::text::SECTION_TITLE)))
+                    .children(related.into_iter().map(|(i, hit)| {
+                        self.public_catalog_row(hit, PublicRowKind::Related, i, cx)
+                    }));
         }
         page.when(!track_rows && !hit.tracklist.is_empty(), |page| {
             page.child(

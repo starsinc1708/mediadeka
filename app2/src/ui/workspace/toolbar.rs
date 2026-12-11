@@ -176,6 +176,9 @@ impl MainView {
             )
         };
         let control = control(id, title, glyph, order, enabled, false, false)
+            .when(!forward, |control| {
+                control.track_focus(&self.workspace.history_back_focus)
+            })
             .size(Size::Md)
             .radius(Size::Sm)
             .variant(Variant::Subtle)

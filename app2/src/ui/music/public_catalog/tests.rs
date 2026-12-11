@@ -8,6 +8,152 @@ use crate::{
     model::public_link,
 };
 
+fn related_hit(kind: ObjectKind, entity: &str, name: &str) -> CatalogHit {
+    let path = match kind {
+        ObjectKind::Artist => "artist",
+        ObjectKind::Album => "release",
+        ObjectKind::Track => "recording",
+        _ => unreachable!(),
+    };
+    CatalogHit::new(
+        PublicLink {
+            platform: "musicbrainz".into(),
+            kind,
+            id: entity.into(),
+            url: format!("https://musicbrainz.org/{path}/{entity}"),
+        },
+        name.into(),
+    )
+}
+
+#[test]
+fn public_relation_identity_uses_address_and_disc_slot_not_title_or_order() {
+    let first = related_hit(
+        ObjectKind::Track,
+        "10000000-1111-2222-3333-666666666666",
+        "Same title",
+    );
+    let mut origin = first.clone();
+    origin.disc_track = Some((2, 1));
+    let mut other = first;
+    other.disc_track = Some((1, 1));
+    let same_title = related_hit(
+        ObjectKind::Track,
+        "20000000-1111-2222-3333-666666666666",
+        "Same title",
+    );
+    let mut detail = CatalogDetail {
+        item: related_hit(
+            ObjectKind::Album,
+            "30000000-1111-2222-3333-666666666666",
+            "Album",
+        ),
+        related: vec![same_title, origin.clone(), other],
+        partial: true,
+    };
+    let key = PublicRelation::from_hit(&origin);
+    assert_eq!(key.find(&detail), Some(1));
+    detail.related.swap(1, 2);
+    assert_eq!(key.find(&detail), Some(2));
+    detail.related.push(origin);
+    assert!(key.find(&detail).is_none());
+    detail.related.truncate(2);
+    assert!(key.find(&detail).is_none());
+}
+
+#[test]
+fn public_back_waits_for_exact_related_row_and_does_not_take_external_focus() {
+    use crate::{appearance::Appearance, ui::workspace::PageState};
+    use gpui::TestAppContext;
+
+    let artist = related_hit(
+        ObjectKind::Artist,
+        "10000000-1111-2222-3333-666666666666",
+        "Artist",
+    );
+    let selected = related_hit(
+        ObjectKind::Album,
+        "20000000-1111-2222-3333-666666666666",
+        "Same title",
+    );
+    let other = related_hit(
+        ObjectKind::Album,
+        "30000000-1111-2222-3333-666666666666",
+        "Same title",
+    );
+    let source = Route::PublicMusic {
+        link: artist.link.clone(),
+    };
+    let destination = Route::PublicMusic {
+        link: selected.link.clone(),
+    };
+    let detail = CatalogDetail {
+        item: artist,
+        related: vec![other, selected.clone()],
+        partial: true,
+    };
+    let mut context = TestAppContext::single();
+    let window = context.add_window(|window, cx| {
+        crate::ui::theme::install(cx);
+        MainView::new(window, cx, false, Some(true), Appearance::default())
+    });
+    window
+        .update(&mut context, |view, window, cx| {
+            let origin = PublicRelation::from_hit(&selected);
+            let scroll = px(72.);
+            view.workspace.routes.restore(source);
+            let PageState::Public(location) = view.workspace.routes.state() else {
+                panic!("expected a public-card location");
+            };
+            let mut location = location.clone();
+            location.origin = Some((origin, destination.clone()));
+            location.scroll = scroll;
+            view.workspace.routes.remember(PageState::Public(location));
+            view.workspace.routes.push(destination.clone());
+            view.workspace.routes.step(false);
+            view.restore_scroll_state();
+            view.remember_page_state(cx);
+            let PageState::Public(location) = view.workspace.routes.state() else {
+                panic!("expected the previous public-card location");
+            };
+            assert_eq!(location.scroll, scroll);
+            view.restore_workspace_focus(true, window, cx);
+            window.blur(cx);
+            view.restore_public_relation_focus(&Route::Settings);
+            assert!(view.take_public_relation_focus(cx).is_none());
+            view.restore_public_relation_focus(&destination);
+            assert!(view.take_public_relation_focus(cx).is_none());
+
+            view.music.public_detail = Some(Ok(detail.clone()));
+            view.restore_workspace_focus(true, window, cx);
+            let restored = window.focused(cx).unwrap();
+            assert_eq!(restored.tab_index, FIRST_RESULT_TAB_INDEX + 1);
+            assert!(restored.tab_stop);
+            assert!(view.take_public_relation_focus(cx).is_none());
+
+            view.restore_public_relation_focus(&destination);
+            let outside = cx.focus_handle();
+            window.focus(&outside, cx);
+            view.restore_workspace_focus(true, window, cx);
+            assert_eq!(window.focused(cx), Some(outside));
+            assert!(view.take_public_relation_focus(cx).is_none());
+
+            view.restore_public_relation_focus(&destination);
+            view.music
+                .public_detail
+                .as_mut()
+                .unwrap()
+                .as_mut()
+                .unwrap()
+                .related
+                .pop();
+            assert!(view.take_public_relation_focus(cx).is_none());
+            view.music.public_detail = Some(Ok(detail));
+            assert!(view.take_public_relation_focus(cx).is_none());
+        })
+        .unwrap();
+}
+
 #[test]
 fn discogs_relation_does_not_claim_metadata_attribution() {
     let musicbrainz = PublicLink {

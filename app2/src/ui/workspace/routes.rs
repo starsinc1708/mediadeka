@@ -1,6 +1,7 @@
 use std::time::Instant;
 
 use crate::{
+    model::PublicLink,
     music::{
         CatalogId, ObjectKind, ObjectRef,
         library::{EntryKey, LibraryGroup, LibrarySort, Scope},
@@ -371,12 +372,25 @@ pub(in crate::ui) struct SearchLocation {
     pub(in crate::ui) independent_requested: bool,
 }
 
+#[derive(Clone)]
+pub(in crate::ui) struct PublicRelation {
+    pub(in crate::ui) link: PublicLink,
+    pub(in crate::ui) disc_track: Option<(u32, u32)>,
+}
+
+#[derive(Clone, Default)]
+pub(in crate::ui) struct PublicLocation {
+    pub(in crate::ui) scroll: Pixels,
+    pub(in crate::ui) origin: Option<(PublicRelation, Route)>,
+}
+
 /// The single page state kept by a history entry. The variant follows the
 /// route kind, so one entry never carries state for two different pages.
 #[derive(Clone)]
 pub(in crate::ui) enum PageState {
     Scroll(Pixels),
     Search(SearchLocation),
+    Public(PublicLocation),
     Artist(crate::ui::music::artist_profile::ArtistLocation),
     Release(crate::ui::music::release_profile::ReleaseLocation),
     History(ListOffset),
@@ -389,6 +403,7 @@ impl PageState {
         match route {
             Route::History => Self::History(ListOffset::default()),
             Route::Search { .. } => Self::Search(SearchLocation::default()),
+            Route::PublicMusic { .. } => Self::Public(PublicLocation::default()),
             Route::Library(_) | Route::SmartPlaylist(_) => {
                 Self::Library(LibraryLocation::default())
             }

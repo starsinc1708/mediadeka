@@ -32,8 +32,8 @@ pub(super) use content_timing::ContentSample;
 use routes::Routes;
 pub(super) use routes::{
     CatalogPromotion, LibraryLocation, LibraryScroll, LibraryTab, LocalTrackTarget, MusicTarget,
-    Page, PageState, PlaylistLocation, Route, SearchLocation, SearchResultKey, SpaceKey, SpaceView,
-    SpaceViewTicket, Target,
+    Page, PageState, PlaylistLocation, PublicRelation, Route, SearchLocation, SearchResultKey,
+    SpaceKey, SpaceView, SpaceViewTicket, Target,
 };
 
 #[derive(Clone, Copy)]
@@ -80,6 +80,7 @@ pub(super) struct Workspace {
     content_band: Cell<Option<LayoutBand>>,
     mounted: bool,
     page_focus: FocusHandle,
+    history_back_focus: FocusHandle,
     pending_focus: Option<FocusHandle>,
     /// A restored scroll position waits here until its page has data.
     pending_scroll: Option<Pixels>,
@@ -102,6 +103,7 @@ impl Workspace {
             content_band: Cell::new(None),
             mounted: false,
             page_focus: cx.focus_handle(),
+            history_back_focus: cx.focus_handle().tab_index(8).tab_stop(true),
             pending_focus: None,
             pending_scroll: None,
             startup: startup::Startup::default(),
@@ -129,9 +131,17 @@ impl MainView {
         let pending = self.workspace.pending_focus.take();
         if !visible || self.is_settings_login() || self.soloist.is_open() {
             self.music.discard_alias_focus_restore(|| true);
+            self.cancel_public_relation_focus();
             return;
         }
         let panel_replaces_page = self.panel_replaces_page(window);
+        if panel_replaces_page
+            || (window.focused(cx).is_some()
+                && !self.workspace.page_focus.is_focused(window)
+                && !self.workspace.history_back_focus.is_focused(window))
+        {
+            self.cancel_public_relation_focus();
+        }
         let alias_focus_discarded = self.music.discard_alias_focus_restore(|| {
             panel_replaces_page
                 || (window.focused(cx).is_some()
@@ -148,6 +158,7 @@ impl MainView {
             .take_artist_release_focus()
             .or_else(|| self.take_release_link_focus())
             .or(pending)
+            .or_else(|| self.take_public_relation_focus(cx))
             .or_else(|| {
                 let allow =
                     window.focused(cx).is_none() || self.workspace.page_focus.is_focused(window);
@@ -453,11 +464,17 @@ impl MainView {
             Page::History => PageState::History(self.history_position()),
             Page::Playlist => PageState::Playlist(self.playlist.location(cx)),
             Page::Object => {
-                let offset = self.remembered_scroll_offset();
-                self.artist_location(offset)
-                    .map(PageState::Artist)
-                    .or_else(|| self.release_location(offset).map(PageState::Release))
-                    .unwrap_or(PageState::Scroll(offset))
+                let scroll = self.remembered_scroll_offset();
+                if let PageState::Public(location) = self.workspace.routes.state() {
+                    let mut location = location.clone();
+                    location.scroll = scroll;
+                    PageState::Public(location)
+                } else {
+                    self.artist_location(scroll)
+                        .map(PageState::Artist)
+                        .or_else(|| self.release_location(scroll).map(PageState::Release))
+                        .unwrap_or(PageState::Scroll(scroll))
+                }
             }
             Page::Search => {
                 PageState::Search(self.catalog_search_location(self.remembered_scroll_offset()))
@@ -569,10 +586,18 @@ impl MainView {
             return;
         }
         let source = self.workspace.routes.artwork_origin_for_step(forward);
+        let leaving = (!forward
+            && (window.focused(cx).is_none()
+                || self.workspace.page_focus.contains_focused(window, cx)
+                || self.workspace.history_back_focus.is_focused(window)))
+        .then(|| self.workspace.routes.current().clone());
         self.note_first_workspace_action();
         self.remember_page_state(cx);
         self.workspace.routes.step(forward);
         self.show_route(window, cx);
+        if let Some(leaving) = leaving {
+            self.restore_public_relation_focus(&leaving);
+        }
         if window.last_input_was_keyboard() && !self.workspace.routes.can_step(forward) {
             self.focus_workspace_page();
         }
@@ -731,6 +756,7 @@ impl MainView {
         let offset = match self.workspace.routes.state() {
             PageState::Scroll(offset) => *offset,
             PageState::Search(location) => location.scroll,
+            PageState::Public(location) => location.scroll,
             PageState::Artist(location) => location.scroll,
             PageState::Release(location) => location.scroll,
             _ => Pixels::ZERO,

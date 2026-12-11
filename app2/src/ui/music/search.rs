@@ -1421,7 +1421,7 @@ impl MainView {
             .children(public_only.iter().enumerate().map(|(index, row)| {
                 self.public_catalog_row(
                     &row.hit,
-                    Some(&row.focus),
+                    super::public_catalog::PublicRowKind::Search(&row.focus),
                     search.saved.len() + search.candidates.len() + index,
                     cx,
                 )
