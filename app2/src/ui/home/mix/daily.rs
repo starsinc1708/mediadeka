@@ -32,9 +32,26 @@ pub(super) struct DailyUi {
 #[derive(Default)]
 struct CategoryUi {
     snapshots: Snapshots,
-    request: Option<(Key, i64, Job)>,
+    request: Option<(MixRequest, Job)>,
     attempted: Option<(Key, i64)>,
     notice: Option<(Key, i64, &'static str)>,
+}
+
+#[derive(Clone, Copy)]
+struct MixRequest {
+    key: Key,
+    day: i64,
+    force: bool,
+}
+
+impl MixRequest {
+    fn matches(self, key: Key, day: i64) -> bool {
+        self.key == key && self.day == day
+    }
+}
+
+fn preserve_refresh(request: Option<MixRequest>, key: Option<Key>, day: i64) -> bool {
+    request.is_some_and(|request| request.force && key.is_some_and(|key| request.matches(key, day)))
 }
 
 impl DailyUi {
@@ -163,7 +180,7 @@ impl MainView {
             daily.categories[category.index()]
                 .request
                 .as_ref()
-                .is_some_and(|(pending, _, _)| *pending == key)
+                .is_some_and(|(pending, _)| pending.matches(key, category.today()))
                 || daily
                     .play
                     .as_ref()
@@ -235,7 +252,7 @@ impl MainView {
         let daily = &mut self.home.mix.daily;
         let state = &mut daily.categories[Category::Daily.index()];
         state.snapshots.remove_hidden_local_recording(&identity.id);
-        let was_loading = state.request.take().is_some();
+        let interrupted = state.request.take().map(|(request, _)| request);
         let today = Category::Daily.today();
         let needs_reload = key.is_some_and(|key| state.snapshots.visible(key, today).is_none());
         if daily
@@ -245,9 +262,13 @@ impl MainView {
         {
             daily.play = None;
         }
-        if was_loading || needs_reload {
+        if interrupted.is_some() || needs_reload {
             state.attempted = None;
-            self.request_home_daily_mix(Category::Daily, false, cx);
+            self.request_home_daily_mix(
+                Category::Daily,
+                preserve_refresh(interrupted, key, today),
+                cx,
+            );
         }
     }
 
@@ -275,7 +296,7 @@ impl MainView {
                 || state
                     .request
                     .as_ref()
-                    .is_some_and(|(pending, at, _)| *pending == key && *at == day))
+                    .is_some_and(|(request, _)| request.matches(key, day)))
         {
             return;
         }
@@ -362,8 +383,7 @@ impl MainView {
             });
         });
         self.home.mix.daily.categories[category.index()].request = Some((
-            key,
-            day,
+            MixRequest { key, day, force },
             Job {
                 cancelled,
                 _task: task,
@@ -406,7 +426,7 @@ impl MainView {
         let Some(mix) = self.home_personal_mix(category, cx) else {
             return;
         };
-        if category == Category::Daily && self.home.mix.feedback.is_saving() {
+        if category == Category::Daily && self.home.mix.feedback.local_hide_pending() {
             return;
         }
         let (day, generated_at) = (mix.day, mix.generated_at);
@@ -433,7 +453,7 @@ impl MainView {
                     return;
                 }
                 view.home.mix.daily.play = None;
-                if (category == Category::Daily && view.home.mix.feedback.is_saving())
+                if (category == Category::Daily && view.home.mix.feedback.local_hide_pending())
                     || view.workspace.routes.selection().0 != route
                     || view.daily_mix_key(category) != Some(key)
                     || view.player.read(cx).snapshot().queue_revision != queue
@@ -507,5 +527,52 @@ impl MainView {
             },
         ));
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hide_restart_retains_only_an_explicit_refresh_for_the_same_mix_and_day() {
+        let local = Key {
+            category: Category::Daily,
+            space: Space::Local,
+            mode: Mode::Familiar,
+        };
+        let request = MixRequest {
+            key: local,
+            day: 10,
+            force: true,
+        };
+        assert!(preserve_refresh(Some(request), Some(local), 10));
+        assert!(!preserve_refresh(Some(request), None, 10));
+        assert!(!preserve_refresh(Some(request), Some(local), 11));
+        for other in [
+            Key {
+                space: Space::All,
+                ..local
+            },
+            Key {
+                mode: Mode::Discoveries,
+                ..local
+            },
+            Key {
+                category: Category::WeeklyDiscoveries,
+                ..local
+            },
+        ] {
+            assert!(!preserve_refresh(Some(request), Some(other), 10));
+        }
+        assert!(!preserve_refresh(
+            Some(MixRequest {
+                force: false,
+                ..request
+            }),
+            Some(local),
+            10,
+        ));
+        assert!(!preserve_refresh(None, Some(local), 10));
     }
 }

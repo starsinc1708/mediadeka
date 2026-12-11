@@ -21,6 +21,7 @@ use crate::{
 #[derive(Default)]
 pub(super) struct FeedbackUi {
     task: Option<Task<()>>,
+    pending_local_hide: bool,
     notice: Option<(LikeIdentity, String)>,
 }
 
@@ -44,6 +45,14 @@ impl FeedbackUi {
     pub(in crate::ui) fn is_saving(&self) -> bool {
         self.task.is_some()
     }
+
+    pub(super) fn local_hide_pending(&self) -> bool {
+        self.pending_local_hide && self.is_saving()
+    }
+}
+
+fn hides_local_mix_recording(identity: &LikeIdentity, reaction: Reaction) -> bool {
+    reaction == Reaction::Hide && identity.provider.is_none() && identity.profile.is_none()
 }
 
 fn feedback_status(id: &'static str, message: &str) -> Stateful<Div> {
@@ -400,16 +409,19 @@ impl MainView {
         };
         mix.wave.cancel_refill();
         mix.feedback.notice = None;
+        let local_hide = hides_local_mix_recording(&identity, reaction);
+        mix.feedback.pending_local_hide = local_hide;
         mix.feedback.task = Some(cx.spawn(async move |view, cx| {
             let stored = crate::runtime::database()
                 .spawn(move || set_reaction(&Store::open_default()?, &target, reaction))
                 .await;
             let _ = view.update(cx, |view, cx| {
-                if stored.is_ok() && reaction == Reaction::Hide {
+                if stored.is_ok() && local_hide {
                     view.daily_local_recommendation_hidden(&identity, cx);
                 }
                 let feedback = &mut view.home.mix.feedback;
                 feedback.task = None;
+                feedback.pending_local_hide = false;
                 feedback.notice = Some((
                     identity,
                     match stored {
@@ -433,4 +445,29 @@ impl MainView {
         self.autoplay_player_changed(cx);
         cx.notify();
     }
+}
+
+#[cfg(test)]
+#[test]
+fn only_local_hide_is_a_daily_play_barrier() {
+    use crate::providers::ProviderId;
+
+    let local = LikeIdentity {
+        provider: None,
+        profile: None,
+        id: "same".into(),
+    };
+    let other_profile = LikeIdentity {
+        profile: Some("other".into()),
+        ..local.clone()
+    };
+    let provider = LikeIdentity {
+        provider: Some(ProviderId::YandexMusic),
+        profile: Some("account".into()),
+        ..local.clone()
+    };
+    assert!(hides_local_mix_recording(&local, Reaction::Hide));
+    assert!(!hides_local_mix_recording(&local, Reaction::MoreLikeThis));
+    assert!(!hides_local_mix_recording(&other_profile, Reaction::Hide));
+    assert!(!hides_local_mix_recording(&provider, Reaction::Hide));
 }
