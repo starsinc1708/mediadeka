@@ -503,10 +503,12 @@ impl Playback {
     }
 
     pub(crate) fn retry_audio_automatically_once(&mut self) {
-        if self.failed_strict_source().is_none() {
+        let Some(retry) = self.failed_strict_retry().cloned() else {
             return;
-        }
-        self.start_current_with(self.position(), None, SourceStart::default());
+        };
+        let mut start = retry.into_start();
+        start.preference = SourcePreference::Automatic;
+        self.start_current_with(self.position(), None, start);
     }
 
     pub(crate) fn retry_strict_source(&mut self) {
