@@ -177,12 +177,13 @@ impl TestStore {
                 .is_some(),
             "fixture account could not be stored",
         )?;
-        let id = session.profile.id;
+        let id = session.profile.id.clone();
         self.profile = Some(id.clone());
         let catalog = Catalog::open(&self.store, &id)?;
         let pages = providers::catalog::search(
             PROVIDER,
             &session.credentials,
+            &session.profile,
             ObjectKind::Track,
             "QA Twelve",
             &cancelled,

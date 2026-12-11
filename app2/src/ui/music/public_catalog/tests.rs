@@ -513,7 +513,7 @@ fn guest_track_search_imports_selected_original_after_consent() {
         assert!(
             job.state != acquisition::JobState::Failed && Instant::now() < deadline,
             "guest acquisition did not import: {:?}",
-            job.error
+            job.failure
         );
         thread::sleep(Duration::from_millis(25));
     }
