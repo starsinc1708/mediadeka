@@ -143,11 +143,15 @@ fn apple_catalog_result(
     let title = text(&album["collectionName"])?;
     let mut slots = BTreeMap::new();
     let mut partial = false;
+    let mut disc_count = number(&album["discCount"]);
     for row in items(results).filter(|row| {
         row["wrapperType"] == "track"
             && row["kind"] == "song"
             && number_string(&row["collectionId"]).as_ref() == Some(&link.id)
     }) {
+        if let Some(declared) = number(&row["discCount"]) {
+            partial |= *disc_count.get_or_insert(declared) != declared;
+        }
         let Some(position) = number(&row["discNumber"])
             .filter(|n| *n > 0)
             .zip(number(&row["trackNumber"]).filter(|n| *n > 0))
@@ -182,6 +186,7 @@ fn apple_catalog_result(
         .filter_map(|(position, track)| Some((position, track?)))
         .unzip();
     partial |= number(&album["trackCount"]).is_none_or(|n| n as usize != tracks.len());
+    partial |= !complete_positions(&positions, disc_count);
     let parents = apple_parents(album, region, false);
     Some(AppleCatalogDetail {
         meta: PublicMetadata {
@@ -198,6 +203,22 @@ fn apple_catalog_result(
         partial,
         parents,
     })
+}
+
+fn complete_positions(positions: &[(u32, u32)], declared_discs: Option<u32>) -> bool {
+    let (mut disc, mut track) = (0u32, 0u32);
+    for &(next_disc, next_track) in positions {
+        let consecutive = if next_disc == disc {
+            track.checked_add(1) == Some(next_track)
+        } else {
+            disc.checked_add(1) == Some(next_disc) && next_track == 1
+        };
+        if !consecutive {
+            return false;
+        }
+        (disc, track) = (next_disc, next_track);
+    }
+    disc > 0 && declared_discs.is_none_or(|declared| declared == disc)
 }
 
 fn apple_parents(row: &Value, region: &str, album: bool) -> Vec<(PublicLink, String)> {
@@ -295,6 +316,38 @@ mod tests {
                 assert!(detail.strict().tracks.is_empty());
                 rows.reverse();
             }
+        }
+    }
+
+    #[test]
+    fn apple_track_count_cannot_prove_missing_slots_or_discs() {
+        let link = public_link("https://music.apple.com/fr/album/1234").unwrap();
+        let response = |second: (u32, u32), discs: Option<u32>| {
+            json!({"results": [
+                {"wrapperType":"collection", "collectionType":"Album", "collectionId":1234,
+                    "collectionName":"Set", "trackCount":2},
+                {"wrapperType":"track", "kind":"song", "collectionId":1234, "trackId":7,
+                    "trackName":"Opening", "artistName":"Artist", "discNumber":1, "trackNumber":1,
+                    "discCount":discs},
+                {"wrapperType":"track", "kind":"song", "collectionId":1234, "trackId":8,
+                    "trackName":"Next", "artistName":"Artist", "discNumber":second.0,
+                    "trackNumber":second.1}
+            ]})
+        };
+        for (next_slot, declared_discs) in [((1, 3), None), ((3, 1), None), ((2, 1), Some(3))] {
+            let detail =
+                apple_catalog_result(&response(next_slot, declared_discs), &link, "fr").unwrap();
+            assert!(detail.partial);
+            assert_eq!(detail.positions, [(1, 1), next_slot]);
+            assert_eq!(detail.meta.tracks.len(), 2);
+            assert!(detail.strict().tracks.is_empty());
+        }
+
+        for declared_discs in [None, Some(2)] {
+            let detail =
+                apple_catalog_result(&response((2, 1), declared_discs), &link, "fr").unwrap();
+            assert!(!detail.partial);
+            assert_eq!(detail.strict().tracks.len(), 2);
         }
     }
 }
