@@ -1,7 +1,8 @@
 use gpui::{Context, Window};
 
 use crate::{
-    music::{CatalogBinding, CatalogEntity, CatalogId, ObjectKind},
+    model::{PublicLink, public_link},
+    music::{CatalogBinding, CatalogEntity, CatalogId, ObjectKind, independent::CatalogSource},
     providers::ProviderId,
     storage::Store,
     ui::{
@@ -96,6 +97,14 @@ impl MainView {
         if link.is_none() && !url {
             return false;
         }
+        let apple = apple_catalog_address(value, self.independent_search_scope(cx));
+        let apple_lookup = apple.clone();
+        let initial_search_state = apple.as_ref().map(|_| {
+            (
+                self.catalog_search_session(),
+                self.workspace.search.text(cx),
+            )
+        });
         let profile = self
             .connected_provider_profile(ProviderId::Jellyfin)
             .map(str::to_owned);
@@ -103,10 +112,12 @@ impl MainView {
         let lookup = query.clone();
         let selection = self.workspace.routes.selection().0;
         self.music.catalog_address = Some(cx.spawn_in(window, async move |view, cx| {
-            let entity = crate::runtime::database()
+            let (entity, native) = crate::runtime::database()
                 .spawn(move || {
-                    let store = Store::open_default().ok()?;
-                    match link {
+                    let Ok(store) = Store::open_default() else {
+                        return (None, None);
+                    };
+                    let entity = match link {
                         Some((kind, id)) => store
                             .catalog_entity(&id)
                             .ok()
@@ -116,15 +127,58 @@ impl MainView {
                             .catalog_by_address(&lookup, profile.as_deref())
                             .ok()
                             .flatten(),
-                    }
+                    };
+                    let native = apple_lookup.filter(|_| entity.is_none()).and_then(|apple| {
+                        store
+                            .native_music_alias(&crate::model::region(), &apple)
+                            .ok()
+                            .flatten()
+                            .filter(|object| {
+                                object.kind == apple.kind
+                                    && !object.provider.is_profile_scoped()
+                                    && object.is_valid()
+                            })
+                    });
+                    (entity, native)
                 })
                 .await;
-            let route = entity.and_then(route_to_entity);
             let _ = view.update_in(cx, |view, window, cx| {
                 if view.workspace.routes.selection().0 == selection {
                     view.music.catalog_address = None;
-                    if let Some(route) = route {
-                        view.navigate(route, window, cx);
+                    if let Some((session, text)) = initial_search_state
+                        && (view.catalog_search_session() != session
+                            || view.workspace.search.text(cx) != text
+                            || !view.independent_search_scope(cx))
+                    {
+                        return;
+                    }
+                    let native = native.and_then(|object| {
+                        let profile = view.connected_provider_profile(object.provider)?;
+                        Some(MusicTarget {
+                            object,
+                            profile: Some(profile.to_owned()),
+                            title: String::new(),
+                            artwork: None,
+                        })
+                    });
+                    if let Some(route) =
+                        address_route(entity.and_then(route_to_entity), native, apple)
+                    {
+                        if let Route::PublicMusic { link } = &route
+                            && view.workspace.routes.current().same_destination(&route)
+                        {
+                            if !view.music_request_pending()
+                                && view
+                                    .music
+                                    .public_detail
+                                    .as_ref()
+                                    .is_some_and(Result::is_err)
+                            {
+                                view.load_public_detail(link.clone(), cx);
+                            }
+                        } else {
+                            view.navigate(route, window, cx);
+                        }
                     } else {
                         view.show_submitted_catalog_query(kind, query, window, cx);
                     }
@@ -151,6 +205,33 @@ fn catalog_address(value: &str) -> Option<(ObjectKind, CatalogId)> {
         _ => return None,
     };
     Some((kind, CatalogId::parse(id)?))
+}
+
+fn apple_catalog_address(value: &str, independent: bool) -> Option<PublicLink> {
+    if !independent || value.len() > 2048 || value.chars().any(char::is_control) {
+        return None;
+    }
+    let link = public_link(value)?;
+    (CatalogSource::from_link(&link) == Some(CatalogSource::ITunes)
+        && matches!(
+            link.kind,
+            ObjectKind::Artist | ObjectKind::Album | ObjectKind::Track
+        )
+        && link
+            .id
+            .parse::<u64>()
+            .is_ok_and(|id| id != 0 && id.to_string() == link.id))
+    .then_some(link)
+}
+
+fn address_route(
+    canonical: Option<Route>,
+    native: Option<MusicTarget>,
+    apple: Option<PublicLink>,
+) -> Option<Route> {
+    canonical
+        .or_else(|| native.map(Route::Object))
+        .or_else(|| apple.map(|link| Route::PublicMusic { link }))
 }
 
 fn route_to_entity(entity: CatalogEntity) -> Option<Route> {
@@ -190,6 +271,78 @@ mod tests {
     };
 
     use super::*;
+
+    #[test]
+    fn submitted_apple_addresses_keep_their_type_and_respect_catalog_scope() {
+        for (address, kind, id) in [
+            (
+                "https://itunes.apple.com/ru/artist/fixture/42",
+                ObjectKind::Artist,
+                "42",
+            ),
+            (
+                "https://music.apple.com/ru/album/fixture/42",
+                ObjectKind::Album,
+                "42",
+            ),
+            (
+                "https://music.apple.com/us/song/42",
+                ObjectKind::Track,
+                "42",
+            ),
+            (
+                "https://music.apple.com/us/album/fixture/42?i=17",
+                ObjectKind::Track,
+                "17",
+            ),
+        ] {
+            assert!(apple_catalog_address(address, false).is_none());
+            let apple = apple_catalog_address(address, true).unwrap();
+            assert_eq!(apple.kind, kind);
+            assert_eq!(apple.id, id);
+            assert!(matches!(
+                address_route(None, None, Some(apple)),
+                Some(Route::PublicMusic { link }) if link.kind == kind && link.id == id
+            ));
+        }
+        for address in [
+            "https://music.apple.com/us/playlist/fixture/pl.fixture",
+            "https://music.apple.com/us/album/0",
+            "https://music.apple.com/us/album/001",
+            "https://music.apple.com/us/album/42?i=wrong",
+            "https://music.apple.com.example.test/us/album/42",
+            "https://www.deezer.com/album/42",
+        ] {
+            assert!(apple_catalog_address(address, true).is_none(), "{address}");
+        }
+    }
+
+    #[test]
+    fn confirmed_catalog_or_connected_alias_precedes_apple_metadata() {
+        let apple = apple_catalog_address("https://music.apple.com/us/album/42", true).unwrap();
+        let alias = MusicTarget {
+            object: ObjectRef::native(ProviderId::YandexMusic, ObjectKind::Album, "55".into())
+                .unwrap(),
+            profile: Some("fixture".into()),
+            title: String::new(),
+            artwork: None,
+        };
+        let canonical = Route::Catalog {
+            id: CatalogId::parse("01aa1201201201201201201201201201").unwrap(),
+            hint: alias.clone(),
+        };
+        assert!(
+            address_route(
+                Some(canonical.clone()),
+                Some(alias.clone()),
+                Some(apple.clone())
+            ) == Some(canonical)
+        );
+        assert!(
+            address_route(None, Some(alias.clone()), Some(apple)) == Some(Route::Object(alias))
+        );
+        assert!(address_route(None, None, None).is_none());
+    }
 
     struct CachedRelease(Entity<MainView>);
 
