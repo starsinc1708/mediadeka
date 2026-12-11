@@ -34,7 +34,6 @@ use crate::{
         design_system::controls::ControlVariant,
         fluid_glass::tokens,
         playlist::navigation::Destination,
-        theme::surface_border,
         workspace::{MusicTarget, Page, PageState, Route, SearchLocation, SearchResultKey, Target},
     },
 };
@@ -1125,9 +1124,7 @@ impl MainView {
                     .aria_label(crate::tr!("search.categories"))
                     .flex()
                     .flex_wrap()
-                    .gap(px(4.))
-                    .border_b_1()
-                    .border_color(surface_border())
+                    .gap(px(tokens::space::XS))
                     .children(
                         [
                             (ObjectKind::Track, crate::tr!("library.tracks")),

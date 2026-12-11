@@ -279,7 +279,7 @@ impl MainView {
                                         )
                                 })
                                 .when(!full, |links| {
-                                    links.child(library_separator(sidebar)).children(
+                                    links.children(
                                         sidebar.library().iter().copied().enumerate().map(
                                             |(index, link)| {
                                                 self.reveal_sidebar_focus(
@@ -558,10 +558,6 @@ fn section_label(label: &'static str) -> Div {
         .text_size(px(text::CAPTION))
         .text_color(rgb(fluid::SECONDARY))
         .child(label)
-}
-
-fn library_separator(layout: SidebarLayout) -> Div {
-    div().h(px(layout.separator_height())).flex_none()
 }
 
 #[cfg(feature = "capture")]

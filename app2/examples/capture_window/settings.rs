@@ -1037,27 +1037,51 @@ async fn answer_artwork_prompt(
     clear: bool,
     cx: &mut AsyncApp,
 ) -> gpui::Result<()> {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        BM_CLICK, GW_OWNER, GetDlgItem, GetLastActivePopup, GetWindow, GetWindowTextW, IDCANCEL,
-        IDOK, IsWindow, PostMessageW,
+    use windows_sys::Win32::{
+        Foundation::HWND,
+        UI::WindowsAndMessaging::{
+            BM_CLICK, EnumChildWindows, GW_OWNER, GetClassNameW, GetLastActivePopup, GetWindow,
+            GetWindowTextW, IsWindow, PostMessageW,
+        },
     };
+
+    #[derive(Default)]
+    struct Buttons {
+        cancel: Option<HWND>,
+        confirm: Option<HWND>,
+    }
+
+    unsafe extern "system" fn find_button(child: HWND, data: isize) -> i32 {
+        let mut class = [0; 32];
+        let length = unsafe { GetClassNameW(child, class.as_mut_ptr(), class.len() as i32) };
+        if !class[..length as usize]
+            .iter()
+            .copied()
+            .eq("Button".encode_utf16())
+        {
+            return 1;
+        }
+        let mut title = [0; 128];
+        let length = unsafe { GetWindowTextW(child, title.as_mut_ptr(), title.len() as i32) };
+        let buttons = unsafe { &mut *(data as *mut Buttons) };
+        match String::from_utf16_lossy(&title[..length as usize]).as_str() {
+            "Очистить кэш обложек" => buttons.confirm = Some(child),
+            "Отменить" => buttons.cancel = Some(child),
+            _ => {}
+        }
+        1
+    }
 
     let owner = raw.update(cx, |_, window, _| super::live_motion::hwnd(window))??;
     let deadline = Instant::now() + Duration::from_secs(5);
     let dialog = loop {
         let popup = unsafe { GetLastActivePopup(owner) };
         if !popup.is_null() && popup != owner && unsafe { GetWindow(popup, GW_OWNER) } == owner {
-            let yes = unsafe { GetDlgItem(popup, IDOK) };
-            let mut title = [0; 128];
-            let length = unsafe { GetWindowTextW(yes, title.as_mut_ptr(), title.len() as i32) };
-            if String::from_utf16_lossy(&title[..length as usize]) == "Очистить кэш обложек"
-            {
-                let button = if clear {
-                    yes
-                } else {
-                    unsafe { GetDlgItem(popup, IDCANCEL) }
-                };
-                if button.is_null() || unsafe { PostMessageW(button, BM_CLICK, 0, 0) } == 0 {
+            let mut buttons = Buttons::default();
+            unsafe { EnumChildWindows(popup, Some(find_button), (&raw mut buttons) as isize) };
+            if let (Some(confirm), Some(cancel)) = (buttons.confirm, buttons.cancel) {
+                let button = if clear { confirm } else { cancel };
+                if unsafe { PostMessageW(button, BM_CLICK, 0, 0) } == 0 {
                     return Err(io::Error::other("Не удалось ответить на подтверждение.").into());
                 }
                 break popup;

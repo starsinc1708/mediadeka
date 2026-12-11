@@ -153,7 +153,6 @@ pub(in crate::ui) const TITLEBAR: f32 = 48.;
 pub(in crate::ui) const NAV_FULL_MIN_HEIGHT: f32 = 720.;
 pub(in crate::ui) const NAV_FULL_PINNED_MIN_HEIGHT: f32 = 760.;
 pub(in crate::ui) const NAV_DENSE_PINNED_MAX_HEIGHT: f32 = 480.;
-pub(in crate::ui) const NAV_SHORT_SEPARATOR: f32 = 14.;
 pub(in crate::ui) const NAV_ROW: f32 = 40.;
 pub(in crate::ui) const NAV_GAP: f32 = 6.;
 pub(in crate::ui) const NAV_DENSE_ROW: f32 = 28.;

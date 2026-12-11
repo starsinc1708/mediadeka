@@ -574,6 +574,10 @@ impl MainView {
             .set_layout(layout, display_ready, loading);
     }
 
+    fn pinned_library_header(&self) -> bool {
+        self.is_tracks_table() && self.music.collections.row_len() > 0
+    }
+
     pub(in crate::ui) fn library_view(
         &self,
         margin: f32,
@@ -722,7 +726,7 @@ impl MainView {
         .accessibility_id(id)
         .role(Role::List)
         .aria_label(title);
-        if !self.is_tracks_table() {
+        if !self.pinned_library_header() {
             return viewport.into_any_element();
         }
         div()
@@ -828,7 +832,7 @@ impl MainView {
                     .collection_tiles(index, grid, window, cx)
                     .into_any_element(),
             }
-        } else if self.is_tracks_table() {
+        } else if self.pinned_library_header() {
             div().h(px(0.)).into_any_element()
         } else {
             self.library_header(width, wide, show_tabs, group_hero_height, window, cx)

@@ -59,6 +59,14 @@ impl Personalization {
 }
 
 impl MainView {
+    #[cfg(feature = "capture")]
+    pub fn enable_home_personalization_for_capture(&mut self) {
+        self.home.personalization = Personalization {
+            stored: Some(true),
+            ..Default::default()
+        };
+    }
+
     pub(in crate::ui) fn home_personalization_enabled(&self) -> bool {
         self.home.personalization.enabled()
     }

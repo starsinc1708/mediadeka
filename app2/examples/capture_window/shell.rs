@@ -748,6 +748,7 @@ async fn capture_empty_search(
             break;
         }
         if Instant::now() >= deadline {
+            std::fs::write(directory.join("search-empty-timeout-a11y.json"), tree)?;
             return Err(io::Error::other(format!(
                 "{}: запрос qzzq не показал итог поиска без результатов.",
                 scene.name
@@ -785,7 +786,8 @@ fn completed_empty_search(tree: &serde_json::Value) -> bool {
     node(tree, "music-search-empty").is_some_and(|empty| {
         empty["aria"]["role"] == "Status"
             && empty["aria"]["label"]
-                == "В медиатеке ничего не найдено. Подключите площадку для поиска в её каталоге."
+                == "В доступных источниках совпадений не найдено. Не все каталоги вернули результат."
+            && node(tree, "public-catalog-status").is_some()
     }) && node(tree, "home-search").is_some_and(|field| field["aria"]["value"] == "qzzq")
         && node(tree, "music-search-prompt").is_none()
         && node(tree, "music-search-loading").is_none()

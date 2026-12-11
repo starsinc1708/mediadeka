@@ -31,6 +31,7 @@ mod yandex;
 #[derive(Clone, Copy)]
 enum CaptureMode {
     Standard(&'static str),
+    GuestFresh,
     Workspace,
     Scroll,
     SoundCloud,
@@ -142,7 +143,7 @@ pub(super) fn run(mut arguments: impl Iterator<Item = OsString>) -> gpui::Result
         .ok_or_else(argument_error)?;
     let mut mode = match arguments.next().as_deref().and_then(|value| value.to_str()) {
         Some("skeleton") => CaptureMode::Standard("skeleton"),
-        Some("fresh") => CaptureMode::Standard("fresh"),
+        Some("fresh") => CaptureMode::GuestFresh,
         Some("workspace") => CaptureMode::Workspace,
         Some("cached") => CaptureMode::Standard("cached"),
         Some("empty") => CaptureMode::Standard("empty"),
@@ -167,6 +168,9 @@ pub(super) fn run(mut arguments: impl Iterator<Item = OsString>) -> gpui::Result
         _ => return Err(argument_error().into()),
     };
     let mut profile_path = arguments.next().map(PathBuf::from);
+    if matches!(mode, CaptureMode::GuestFresh) && profile_path.is_some() {
+        mode = CaptureMode::Standard("fresh");
+    }
     if matches!(mode, CaptureMode::ShelfMotion { .. }) && profile_path.is_some() {
         return Err(argument_error().into());
     }
@@ -197,7 +201,11 @@ pub(super) fn run(mut arguments: impl Iterator<Item = OsString>) -> gpui::Result
         mode = CaptureMode::Listening(id);
     }
     let check_overlay = matches!(mode, CaptureMode::Scroll) && profile_path.is_none();
-    let profile = profile_path.as_deref().unwrap_or(temporary_profile.path());
+    let profile = if matches!(mode, CaptureMode::Standard("empty")) {
+        temporary_profile.path()
+    } else {
+        profile_path.as_deref().unwrap_or(temporary_profile.path())
+    };
     let restore = profile.join("mediadeka.sqlite3").is_file();
     if matches!(
         mode,
@@ -360,7 +368,8 @@ async fn capture(
     let expected = match mode {
         CaptureMode::Standard(expected) => expected,
         CaptureMode::SoundCloudPartial => "partial",
-        CaptureMode::Workspace
+        CaptureMode::GuestFresh
+        | CaptureMode::Workspace
         | CaptureMode::Combined
         | CaptureMode::CombinedWide
         | CaptureMode::Listening(_)
@@ -418,12 +427,28 @@ async fn capture(
     }
     if expected == "skeleton" {
         window.update(cx, |view, window, cx| {
-            view.start_home_skeleton_for_capture(window, cx)
+            view.start_home_skeleton_for_capture(window, cx);
+            view.return_home_from_listening_fixture(window, cx);
+            view.sample_welcome(Duration::ZERO, None, cx);
         })?;
+        super::sound::activate_accessibility(raw, cx)?;
         let path = output.join(format!("home-{}-skeleton.png", scene.name));
         draw(raw, scene, Some(&path), cx)?;
+        let tree = home_capture_tree(raw, &path, cx)?;
+        if super::sound::node(&tree, "home-skeleton")
+            .is_none_or(|status| status["aria"]["role"] != "Status")
+        {
+            return Err(io::Error::other("GPUI: на Главной нет состояния загрузки.").into());
+        }
         if scene.name == "desktop" {
-            let first = rendered_pixel(raw, 300, 330, cx)?;
+            let probe = window.update(cx, |view, _, _| {
+                let viewport = view.home_scroll_bounds_for_capture();
+                point(
+                    viewport.left() + viewport.size.width * 0.1,
+                    viewport.top() + viewport.size.height * 0.56,
+                )
+            })?;
+            let first = rendered_pixel(raw, probe, cx)?;
             window.update(cx, |view, _, cx| {
                 view.sample_welcome(Duration::from_millis(700), None, cx)
             })?;
@@ -433,20 +458,27 @@ async fn capture(
                 Some(&output.join("home-desktop-skeleton-700ms.png")),
                 cx,
             )?;
-            let peak = rendered_pixel(raw, 300, 330, cx)?;
-            if first == peak {
-                return Err(io::Error::other(
-                    "GPUI: пульсация skeleton не изменила пиксель кадра.",
-                )
+            let peak = rendered_pixel(raw, probe, cx)?;
+            window.update(cx, |view, _, cx| {
+                view.sample_welcome(Duration::from_millis(1400), None, cx)
+            })?;
+            draw(raw, scene, None, cx)?;
+            let cycle = rendered_pixel(raw, probe, cx)?;
+            if first == peak || first != cycle {
+                return Err(io::Error::other(format!(
+                    "GPUI: пульсация skeleton в {probe:?}: {first:?} → {peak:?} → {cycle:?}."
+                ))
                 .into());
             }
-            println!("GPUI: пульсация skeleton, RGB в (300, 330) {first:?} → {peak:?} за 700 мс.");
+            println!("GPUI: пульсация skeleton, RGB в {probe:?} {first:?} → {peak:?} → {cycle:?}.");
         }
         raw.update(cx, |_, window, _| window.remove_window())?;
         return Ok(());
     }
 
     window.update(cx, |view, window, cx| match mode {
+        CaptureMode::Standard("empty") => view.show_local_guest_issue_for_capture(window, cx),
+        CaptureMode::GuestFresh => view.show_local_guest_feed_for_capture(window, cx),
         CaptureMode::SoundCloudPartial => view.show_soundcloud_partial_for_capture(window, cx),
         _ => view.start_home_for_capture(restore, window, cx),
     })?;
@@ -475,7 +507,16 @@ async fn capture(
     ) {
         window.update(cx, |view, _, cx| view.filter_active_home_for_capture(cx))?;
     }
-    if matches!(mode, CaptureMode::Scroll | CaptureMode::Workspace) {
+    let standard_home = matches!(
+        mode,
+        CaptureMode::GuestFresh | CaptureMode::Standard("fresh" | "empty")
+    );
+    if standard_home {
+        window.update(cx, |view, window, cx| {
+            view.return_home_from_listening_fixture(window, cx)
+        })?;
+        super::sound::activate_accessibility(raw, cx)?;
+    } else if matches!(mode, CaptureMode::Scroll | CaptureMode::Workspace) {
         super::sound::activate_accessibility(raw, cx)?;
         draw(raw, scene, None, cx)?;
         activate_control(raw, "home-page", cx)?;
@@ -487,12 +528,40 @@ async fn capture(
     }
 
     draw(raw, scene, None, cx)?;
-    if actual == "fresh" {
+    if matches!(mode, CaptureMode::GuestFresh) && scene.width == 800. {
+        window.update(cx, |view, _, cx| {
+            let origin = view.home_shelf_origin_for_capture();
+            view.set_home_scroll_offset_for_capture((origin - 12.).max(0.), cx);
+        })?;
+    }
+    if actual == "fresh" && !matches!(mode, CaptureMode::GuestFresh) {
         // Square recommendation covers arrive from the live source after the feed itself.
         cx.background_executor().timer(Duration::from_secs(2)).await;
     }
     let path = output.join(format!("home-{}-{actual}.png", scene.name));
     draw(raw, scene, Some(&path), cx)?;
+    if standard_home {
+        let tree = home_capture_tree(raw, &path, cx)?;
+        let node = |id| super::sound::node(&tree, id);
+        if expected == "empty"
+            && (node("home-empty-notice").is_none_or(|status| status["aria"]["role"] != "Status")
+                || node("home-retry").is_none()
+                || node("home-item-0").is_some())
+        {
+            return Err(
+                io::Error::other("GPUI: нет сообщения и повтора на пустой Главной.").into(),
+            );
+        }
+        if matches!(mode, CaptureMode::GuestFresh)
+            && (node("home-item-0").is_none_or(|item| item["aria"]["label"] != "Тихие улицы")
+                || node("home-item-1")
+                    .is_none_or(|item| item["aria"]["label"] != "Отражения в окнах"))
+        {
+            return Err(
+                io::Error::other("GPUI: Главная не показала тестовую гостевую витрину.").into(),
+            );
+        }
+    }
     if matches!(mode, CaptureMode::Workspace) {
         let (rail, content, viewport) = window.update(cx, |view, window, _| {
             view.workspace_layout_for_capture(window)
@@ -566,6 +635,22 @@ async fn capture(
     Ok(())
 }
 
+fn home_capture_tree(
+    raw: AnyWindowHandle,
+    frame: &Path,
+    cx: &mut AsyncApp,
+) -> gpui::Result<serde_json::Value> {
+    let tree = super::sound::accessibility(raw, &frame.with_extension("json"), cx)?;
+    if super::sound::node(&tree, "home-title")
+        .is_none_or(|title| title["aria"]["role"] != "Heading")
+        || super::sound::node(&tree, "home-page")
+            .is_none_or(|link| link["aria"]["toggled"] != "True")
+    {
+        return Err(io::Error::other("GPUI: не открыта Главная.").into());
+    }
+    Ok(tree)
+}
+
 async fn capture_scroll_positions(
     window: WindowHandle<mediadeka::MainView>,
     raw: AnyWindowHandle,
@@ -624,9 +709,12 @@ async fn capture_combined(
     const JELLYFIN: &str = "home-space-account-jellyfin";
     const ALL: &str = "home-space-all";
     const MODE: &str = "home-mode-select";
+    const MANAGE: &str = "space-manage-connections";
+    const ALL_LABEL: &str = "Пространство · Все источники";
     activate_accessibility(raw, cx)?;
     window.update(cx, |view, window, cx| {
         view.start_home_skeleton_for_capture(window, cx);
+        view.enable_home_personalization_for_capture();
         view.show_combined_home_for_capture(cx);
         view.return_home_from_listening_fixture(window, cx);
     })?;
@@ -653,8 +741,11 @@ async fn capture_combined(
         cx,
     )?;
     if node(&collapsed, TOGGLE).is_none_or(|button| {
-        button["aria"]["expanded"] != false || button["aria"]["label"] != "Пространство · Все"
+        button["aria"]["expanded"] != false || button["aria"]["label"] != ALL_LABEL
     }) || node(&collapsed, ALL).is_some()
+        || node(&collapsed, MANAGE).is_some()
+        || node(&collapsed, "refresh").is_none()
+        || node(&collapsed, "home-add-account").is_none()
         || node(&collapsed, "home-for-you-queue").is_some()
     {
         return Err(io::Error::other("Пространство не свёрнуто при входе на главную.").into());
@@ -673,8 +764,7 @@ async fn capture_combined(
     )?;
     if node(&open, TOGGLE).is_none_or(|button| button["aria"]["expanded"] != true)
         || node(&open, "home-space-menu").is_none_or(|group| group["aria"]["role"] != "Menu")
-        || node(&open, "refresh").is_none()
-        || node(&open, "home-add-account").is_none()
+        || node(&open, MANAGE).is_none_or(|item| item["aria"]["label"] != "Подключения")
         || node(&open, ALL).is_none_or(|item| item["aria"]["selected"] != true)
         || node(&open, JELLYFIN).is_none()
     {
@@ -700,7 +790,7 @@ async fn capture_combined(
     };
     if !switcher_focused(&escaped)
         || node(&escaped, TOGGLE).is_none_or(|button| {
-            button["aria"]["expanded"] != false || button["aria"]["label"] != "Пространство · Все"
+            button["aria"]["expanded"] != false || button["aria"]["label"] != ALL_LABEL
         })
         || node(&escaped, "home-space-menu").is_some()
         || window.update(cx, |view, _, _| view.combined_home_semantics_for_capture())? != all
@@ -997,13 +1087,18 @@ async fn capture_youtube_mixes(
 
 fn rendered_pixel(
     raw: AnyWindowHandle,
-    x: u32,
-    y: u32,
+    position: Point<gpui::Pixels>,
     cx: &mut AsyncApp,
 ) -> gpui::Result<[u8; 3]> {
     raw.update(cx, |_, window, _| {
         let frame = window.render_to_image()?;
-        let [red, green, blue, _] = frame.get_pixel(x, y).0;
+        let scale = window.scale_factor();
+        let x = (f32::from(position.x) * scale).round() as u32;
+        let y = (f32::from(position.y) * scale).round() as u32;
+        let [red, green, blue, _] = frame
+            .get_pixel_checked(x, y)
+            .ok_or_else(|| io::Error::other("Точка скелетона вне кадра."))?
+            .0;
         Ok([red, green, blue])
     })?
 }
