@@ -238,7 +238,7 @@ fn partial_directory_walk_preserves_index_until_a_complete_scan() {
     use std::os::unix::fs::PermissionsExt;
 
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().join("share");
+    let root = temp.path().canonicalize().unwrap().join("share");
     let child = root.join("Album");
     fs::create_dir_all(&child).unwrap();
     let hidden = child.join("Hidden.wav");
