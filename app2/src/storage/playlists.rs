@@ -122,6 +122,12 @@ pub(crate) struct PlaylistOriginal {
     size: u64,
 }
 
+impl PlaylistOriginal {
+    pub(crate) fn matches_path(&self, path: &Path) -> bool {
+        self.path == path
+    }
+}
+
 enum PlaylistImport<'a> {
     General(&'a [PathBuf]),
     Originals(&'a [PlaylistOriginal]),

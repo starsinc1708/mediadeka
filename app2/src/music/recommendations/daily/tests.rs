@@ -121,6 +121,64 @@ fn existing_file_with_different_indexed_metadata_does_not_inherit_a_snapshot() {
 }
 
 #[test]
+fn save_mix_keeps_only_unchanged_files_from_its_own_library_in_snapshot_order() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::open(directory.path()).unwrap();
+    let paths = ["z-first", "changed", "removed", "a-last"].map(|name| {
+        let path = directory.path().join(format!("{name}.wav"));
+        fs::write(&path, b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x80\x3e\0\0\x02\0\x10\0data\x02\0\0\0\0\0").unwrap();
+        path
+    });
+    let playlist = store.create_local_playlist("Fixture", &paths).unwrap();
+    let entries: Vec<_> = store
+        .local_playlist(playlist)
+        .unwrap()
+        .unwrap()
+        .tracks
+        .into_iter()
+        .enumerate()
+        .map(|(index, track)| QueueEntry {
+            playlist: PlaylistKey::Local(playlist),
+            playlist_revision: None,
+            index,
+            track,
+            recommendations: Vec::new(),
+        })
+        .collect();
+
+    let database = rusqlite::Connection::open(directory.path().join("mediadeka.sqlite3")).unwrap();
+    database
+        .execute(
+            "UPDATE local_playlist_track SET title = 'Different recording' WHERE path = ?1",
+            [&entries[1].track.id],
+        )
+        .unwrap();
+    database
+        .execute(
+            "DELETE FROM local_playlist_track WHERE path = ?1",
+            [&entries[2].track.id],
+        )
+        .unwrap();
+    assert!(paths.iter().all(|path| path.is_file()));
+
+    let other_directory = tempfile::tempdir().unwrap();
+    let other_store = Store::open(other_directory.path()).unwrap();
+    assert!(save_local_mix(&other_store, "Foreign snapshot", &entries).is_err());
+    assert!(other_store.local_playlists().unwrap().is_empty());
+    assert!(save_local_mix(&store, "Stale snapshot", &entries[1..3]).is_err());
+    assert_eq!(store.local_playlists().unwrap().len(), 1);
+
+    let (saved, count) = save_local_mix(&store, "Valid part", &entries).unwrap();
+    assert_eq!(count, 2);
+    let list = store.local_playlist(saved).unwrap().unwrap();
+    let actual: Vec<_> = list.tracks.iter().map(|track| track.id.as_str()).collect();
+    assert_eq!(
+        actual,
+        [entries[0].track.id.as_str(), entries[3].track.id.as_str()]
+    );
+}
+
+#[test]
 fn offline_forgotten_favorites_from_measured_history_and_own_like() {
     use crate::{music::likes::LikeIdentity, playback::ListeningCheckpoint};
 
