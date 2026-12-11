@@ -267,58 +267,80 @@ async fn read_artist(
         ..Default::default()
     };
     if let Ok(Ok(data)) = overview {
-        let artist_union = &data["artistUnion"];
-        if field(artist_union, "id").is_none_or(|id| id == reference.id)
-            && field(artist_union, "uri").is_none_or(|id| id == self::uri(reference))
-        {
-            set_track_play_counts(
-                &mut page,
-                track_play_counts(&artist_union["discography"]["topTracks"]["items"]),
-            );
-            details.banner =
-                artwork_from_images(PROVIDER, &artist_union["visuals"]["headerImage"]["sources"]);
-            details.monthly_listeners = artist_union["stats"]["monthlyListeners"].as_u64();
-            let profile = &artist_union["profile"];
-            if let Some(bio) = profile["biography"]["text"]
-                .as_str()
-                .and_then(plain_biography)
-            {
-                details.biography = Some(bio);
-            }
-            details.genres = profile["genres"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|genre| {
-                    genre
-                        .as_str()
-                        .and_then(nonempty)
-                        .or_else(|| field(genre, "name"))
-                })
-                .collect();
-            let profile_urls = profile["externalLinks"]["items"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|row| row["url"].as_str());
-            details
-                .identity_ids
-                .extend(profile_urls.clone().filter_map(musicbrainz_artist_from_url));
-            details
-                .profile_links
-                .extend(profile_urls.filter_map(artist_link));
-            let discography = &artist_union["discography"];
-            details.releases_extended = artist_discography_complete(discography);
-            page.releases = artist_releases(discography, &page.title, &mut details);
-            page.artwork =
-                artwork_from_images(PROVIDER, &artist_union["visuals"]["avatarImage"]["sources"])
-                    .or(page.artwork);
-        }
+        apply_artist_overview(&mut page, &mut details, &data);
     }
     page.releases
         .extend(embedded_artist_releases(&artist, &page.title, &mut details));
     page.artist_details = Some(details);
     Ok(page)
+}
+
+fn apply_artist_overview(page: &mut MusicPage, details: &mut ArtistDetails, data: &Value) {
+    let Some(artist_union) = bound_artist_overview(data, &page.reference) else {
+        return;
+    };
+    set_track_play_counts(
+        page,
+        track_play_counts(&artist_union["discography"]["topTracks"]["items"]),
+    );
+    details.banner =
+        artwork_from_images(PROVIDER, &artist_union["visuals"]["headerImage"]["sources"]);
+    details.monthly_listeners = artist_union["stats"]["monthlyListeners"].as_u64();
+    let profile = &artist_union["profile"];
+    if let Some(bio) = profile["biography"]["text"]
+        .as_str()
+        .and_then(plain_biography)
+    {
+        details.biography = Some(bio);
+    }
+    details.genres = profile["genres"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|genre| {
+            genre
+                .as_str()
+                .and_then(nonempty)
+                .or_else(|| field(genre, "name"))
+        })
+        .collect();
+    let profile_urls = profile["externalLinks"]["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|row| row["url"].as_str());
+    details
+        .identity_ids
+        .extend(profile_urls.clone().filter_map(musicbrainz_artist_from_url));
+    details
+        .profile_links
+        .extend(profile_urls.filter_map(artist_link));
+    let discography = &artist_union["discography"];
+    details.releases_extended = artist_discography_complete(discography);
+    page.releases = artist_releases(discography, &page.title, details);
+    if let Some(artwork) =
+        artwork_from_images(PROVIDER, &artist_union["visuals"]["avatarImage"]["sources"])
+    {
+        page.artwork = Some(artwork);
+    }
+}
+
+fn bound_artist_overview<'a>(data: &'a Value, reference: &ObjectRef) -> Option<&'a Value> {
+    let artist = data.get("artistUnion")?;
+    let id = artist.get("id").filter(|value| !value.is_null());
+    let artist_uri = artist.get("uri").filter(|value| !value.is_null());
+    if (id.is_none() && artist_uri.is_none())
+        || id.is_some_and(|value| value.as_str() != Some(reference.id.as_str()))
+        || artist_uri.is_some_and(|value| {
+            value
+                .as_str()
+                .and_then(|value| value.strip_prefix("spotify:artist:"))
+                != Some(reference.id.as_str())
+        })
+    {
+        return None;
+    }
+    Some(artist)
 }
 
 async fn album_play_counts(session: &Session, reference: &ObjectRef) -> BTreeMap<String, u64> {
