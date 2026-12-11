@@ -116,7 +116,7 @@ fn folder_root_unavailable(root: &Path) -> bool {
         return false;
     }
     match fs::read_dir(root) {
-        Ok(mut entries) => folder_first_entry_unavailable(entries.next()),
+        Ok(mut entries) => folder_is_empty(entries.next()).unwrap_or(true),
         Err(error) => !matches!(
             error.kind(),
             io::ErrorKind::InvalidInput | io::ErrorKind::NotADirectory
@@ -124,8 +124,8 @@ fn folder_root_unavailable(root: &Path) -> bool {
     }
 }
 
-fn folder_first_entry_unavailable<T>(entry: Option<io::Result<T>>) -> bool {
-    !matches!(entry, Some(Ok(_)))
+fn folder_is_empty<T>(entry: Option<io::Result<T>>) -> io::Result<bool> {
+    Ok(entry.transpose()?.is_none())
 }
 
 impl Store {
@@ -234,7 +234,7 @@ impl Store {
             [id],
             |row| row.get(0),
         )?;
-        if staged_empty && existing > 0 && fs::read_dir(root)?.next().is_none() {
+        if staged_empty && existing > 0 && folder_is_empty(fs::read_dir(root)?.next())? {
             return Ok(FolderScan::Unchanged);
         }
         let changed: bool = transaction.query_row(
@@ -311,7 +311,7 @@ impl Store {
             return Ok(FolderScan::Unchanged);
         };
         imports::check_cancelled(cancelled)?;
-        let root_empty = fs::read_dir(&root)?.next().transpose()?.is_none();
+        let root_empty = folder_is_empty(fs::read_dir(&root)?.next())?;
 
         let mut missing = Vec::new();
         let mut directories = Vec::new();
