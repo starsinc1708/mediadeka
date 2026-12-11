@@ -659,6 +659,7 @@
   "history.stats.no-period-data": "No data for this period",
   "history.stats.no-plays": "No plays during this period.",
   "history.stats.period": "Statistics period",
+  "history.stats.period-change": "Change from previous period: {time} · {count}",
   "history.stats.period-partial": "Measurements began during this period.",
   "history.stats.plays-short": "Plays: {count}",
   "history.stats.previous-period": "Previous period",

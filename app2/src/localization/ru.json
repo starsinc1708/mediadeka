@@ -659,6 +659,7 @@
   "history.stats.no-period-data": "Нет данных за этот период",
   "history.stats.no-plays": "За этот период нет прослушиваний.",
   "history.stats.period": "Период статистики",
+  "history.stats.period-change": "К предыдущему периоду: {time} · {count}",
   "history.stats.period-partial": "Замеры начались внутри этого периода.",
   "history.stats.plays-short": "{count} просл.",
   "history.stats.previous-period": "Предыдущий период",

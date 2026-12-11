@@ -1012,6 +1012,12 @@ impl StatisticsInk {
             plays: span.plays,
             listened_ms: span.listened_ms,
         });
+        let change = current
+            .as_ref()
+            .zip(previous.as_ref())
+            .and_then(|(current, previous)| {
+                measurement_change(current, previous, report.coverage_start)
+            });
         let summary = |id, label: &'static str, span: MeasurementSpan| {
             let start = readable_date(&span.start.to_string());
             let end = readable_date(&span.end.to_string());
@@ -1020,8 +1026,7 @@ impl StatisticsInk {
             } else {
                 trf!("history.stats.week-range", first = start, last = end)
             };
-            let coverage =
-                MeasurementCoverage::in_span(span.start, span.end, report.coverage_start);
+            let coverage = span.coverage(report.coverage_start);
             let value = match coverage {
                 MeasurementCoverage::Unmeasured => tr!("history.stats.unmeasured").to_owned(),
                 _ => stats_totals(span.listened_ms, span.plays),
@@ -1087,6 +1092,16 @@ impl StatisticsInk {
                         )
                     })),
             )
+            .children(change.map(|label| {
+                div()
+                    .id("history-stats-period-change")
+                    .accessibility_id("history-stats-period-change")
+                    .role(Role::Label)
+                    .aria_label(label.clone())
+                    .text_size(px(tokens::text::CAPTION))
+                    .text_color(self.secondary)
+                    .child(label)
+            }))
     }
 
     fn weeks(&self, report: &ListeningStatsReport) -> Div {
@@ -1299,6 +1314,12 @@ struct MeasurementSpan {
     listened_ms: u64,
 }
 
+impl MeasurementSpan {
+    fn coverage(&self, first: Option<NaiveDate>) -> MeasurementCoverage {
+        MeasurementCoverage::in_span(self.start, self.end, first)
+    }
+}
+
 fn source_filter_label(filter: &SourceFilter, accounts: &[AccountSummary]) -> String {
     match filter {
         SourceFilter::All => tr!("history.stats.all-audio-sources").to_owned(),
@@ -1359,6 +1380,31 @@ impl MeasurementCoverage {
             _ => Self::Unmeasured,
         }
     }
+}
+
+fn measurement_change(
+    current: &MeasurementSpan,
+    previous: &MeasurementSpan,
+    first: Option<NaiveDate>,
+) -> Option<String> {
+    if !matches!(current.coverage(first), MeasurementCoverage::Covered)
+        || !matches!(previous.coverage(first), MeasurementCoverage::Covered)
+    {
+        return None;
+    }
+    let time = signed_change(current.listened_ms, previous.listened_ms, format_duration);
+    let count = signed_change(current.plays, previous.plays, play_count);
+    Some(trf!("history.stats.period-change", time, count))
+}
+
+fn signed_change(current: u64, previous: u64, format: impl FnOnce(u64) -> String) -> String {
+    let sign = match current.cmp(&previous) {
+        std::cmp::Ordering::Less => "−",
+        std::cmp::Ordering::Equal => "",
+        std::cmp::Ordering::Greater => "+",
+    };
+    let magnitude = format(current.abs_diff(previous));
+    format!("{sign}{magnitude}")
 }
 
 fn week_time(ms: u64, start: NaiveDate, end: NaiveDate, first: Option<NaiveDate>) -> String {
@@ -1427,6 +1473,40 @@ mod tests {
         assert!(matches!(detail.report, Report::Loading));
         detail.report.receive(Err(()));
         assert!(matches!(detail.report, Report::Failed));
+    }
+
+    #[test]
+    fn period_change_compares_covered_measured_time_and_plays_independently() {
+        let first = NaiveDate::from_ymd_opt(2026, 11, 23).unwrap();
+        let span = |offset, listened_ms, plays| MeasurementSpan {
+            start: first + Days::new(offset),
+            end: first + Days::new(offset + 6),
+            listened_ms,
+            plays,
+        };
+        let previous = span(0, 60_000, 5);
+        let selected = span(7, 180_000, 3);
+        for start in [None, Some(first + Days::new(1)), Some(selected.start)] {
+            assert_eq!(measurement_change(&selected, &previous, start), None);
+        }
+        assert_eq!(
+            measurement_change(&selected, &previous, Some(first)).as_deref(),
+            Some("К предыдущему периоду: +2 мин · −2 прослушивания")
+        );
+        localization::activate(localization::Locale::English);
+        let zero = span(0, 0, 0);
+        assert_eq!(
+            measurement_change(&selected, &zero, Some(first)).as_deref(),
+            Some("Change from previous period: +3 min · +3 plays")
+        );
+        assert_eq!(
+            measurement_change(&span(7, 0, 0), &previous, Some(first)).as_deref(),
+            Some("Change from previous period: −1 min · −5 plays")
+        );
+        assert_eq!(
+            measurement_change(&span(7, 0, 0), &zero, Some(first)).as_deref(),
+            Some("Change from previous period: 0 s · 0 plays")
+        );
     }
 
     #[test]
