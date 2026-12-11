@@ -156,10 +156,14 @@ impl MainView {
         .on_click(cx.listener(|view, _, window, cx| view.begin_torrserver_input(window, cx)))
     }
 
-    fn history_button(&self, forward: bool, cx: &Context<Self>) -> guise::ActionIcon {
-        let enabled = self.workspace.routes.can_step(forward)
+    pub(super) fn workspace_history_enabled(&self, forward: bool) -> bool {
+        self.workspace.routes.can_step(forward)
             && !self.is_settings_login()
-            && !self.disconnecting();
+            && !self.disconnecting()
+    }
+
+    fn history_button(&self, forward: bool, cx: &Context<Self>) -> guise::ActionIcon {
+        let enabled = self.workspace_history_enabled(forward);
         let (id, title, glyph, order) = if forward {
             (
                 "workspace-forward",
@@ -198,6 +202,198 @@ impl MainView {
             }))
         } else {
             control
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        appearance::Appearance,
+        model::PublicLink,
+        music::{
+            ObjectKind,
+            independent::{CatalogDetail, CatalogError, CatalogHit},
+        },
+        ui::workspace::{PublicRelation, Route},
+    };
+    use gpui::{
+        AnyWindowHandle, Entity, FocusHandle, InputEvent as _, KeyUpEvent, Keystroke, Render,
+        TestAppContext,
+    };
+
+    struct HistoryFixture {
+        view: Entity<MainView>,
+        external: FocusHandle,
+    }
+
+    impl Render for HistoryFixture {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let external = self.external.clone();
+            self.view.update(cx, |view, cx| {
+                view.restore_workspace_focus(true, window, cx);
+                div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .id("test-external-control")
+                            .track_focus(&external)
+                            .child("External"),
+                    )
+                    .child(view.history_button(false, cx))
+                    .child(
+                        div()
+                            .id("test-workspace-page")
+                            .track_focus(&view.workspace.page_focus)
+                            .child(view.render_public_card_for_focus_test(cx)),
+                    )
+            })
+        }
+    }
+
+    fn detail_item(kind: ObjectKind, namespace: &str, id: &str) -> CatalogHit {
+        CatalogHit::new(
+            PublicLink {
+                platform: "musicbrainz".into(),
+                kind,
+                id: id.into(),
+                url: format!("https://musicbrainz.org/{namespace}/{id}"),
+            },
+            namespace.into(),
+        )
+    }
+
+    #[test]
+    fn disabled_oldest_back_focus_moves_to_page_and_stays_owned_through_loading() {
+        let artist = detail_item(
+            ObjectKind::Artist,
+            "artist",
+            "10000000-1111-2222-3333-666666666666",
+        );
+        let album = detail_item(
+            ObjectKind::Album,
+            "release",
+            "20000000-1111-2222-3333-666666666666",
+        );
+        let public_route = |hit: &CatalogHit| Route::PublicMusic {
+            link: hit.link.clone(),
+        };
+        let detail = CatalogDetail {
+            item: artist.clone(),
+            related: vec![album.clone()],
+            partial: true,
+        };
+        let mut context = TestAppContext::single();
+        let music = context.add_window(|window, cx| {
+            crate::ui::theme::install(cx);
+            MainView::new(window, cx, false, Some(true), Appearance::default())
+        });
+        let (view, back, page) = music
+            .update(&mut context, |view, _, cx| {
+                (
+                    cx.entity(),
+                    view.workspace.history_back_focus.clone(),
+                    view.workspace.page_focus.clone(),
+                )
+            })
+            .unwrap();
+        let external = context.update(|cx| cx.focus_handle().tab_index(3).tab_stop(true));
+        let history =
+            AnyWindowHandle::from(context.open_window(gpui::size(px(800.), px(400.)), |_, _| {
+                HistoryFixture {
+                    view: view.clone(),
+                    external: external.clone(),
+                }
+            }));
+
+        for (result, move_before_draw, move_during_load, finds_row) in [
+            (Ok(detail.clone()), false, false, true),
+            (
+                Ok(CatalogDetail {
+                    related: Vec::new(),
+                    ..detail.clone()
+                }),
+                false,
+                false,
+                false,
+            ),
+            (Err(CatalogError::Unavailable), false, false, false),
+            (Ok(detail.clone()), true, false, false),
+            (Ok(detail.clone()), false, true, false),
+        ] {
+            history
+                .update(&mut context, |_, window, cx| {
+                    view.update(cx, |view, cx| {
+                        view.workspace.routes.restore(public_route(&artist));
+                        view.set_public_detail_for_focus_test(None, cx);
+                        view.navigate_with_public_relation(
+                            public_route(&album),
+                            Some(PublicRelation {
+                                link: album.link.clone(),
+                                disc_track: None,
+                            }),
+                            window,
+                            cx,
+                        );
+                        assert!(view.workspace_history_enabled(false));
+                    });
+                    window.draw(cx).clear(cx);
+                    window.focus(&external, cx);
+                    window.focus_next(cx);
+                    assert!(back.is_focused(window));
+                    window.draw(cx).clear(cx);
+                    let enter = Keystroke::parse("enter").unwrap();
+                    window.dispatch_keystroke(enter.clone(), cx);
+                    window.dispatch_event(KeyUpEvent { keystroke: enter }.to_platform_input(), cx);
+                    view.update(cx, |view, _| {
+                        assert!(!view.workspace_history_enabled(false));
+                        assert!(
+                            view.workspace
+                                .routes
+                                .current()
+                                .same_destination(&public_route(&artist))
+                        );
+                    });
+                    assert!(back.is_focused(window));
+                    if move_before_draw {
+                        window.focus(&external, cx);
+                    }
+                    window.draw(cx).clear(cx);
+                    assert_eq!(
+                        window.focused(cx),
+                        Some(if move_before_draw {
+                            external.clone()
+                        } else {
+                            page.clone()
+                        })
+                    );
+                    if move_during_load {
+                        window.focus(&external, cx);
+                        window.draw(cx).clear(cx);
+                    }
+
+                    view.update(cx, |view, cx| {
+                        view.set_public_detail_for_focus_test(Some(result), cx);
+                    });
+                    window.draw(cx).clear(cx);
+                    if finds_row {
+                        let focused = window.focused(cx).unwrap();
+                        assert!(focused.tab_stop && focused.tab_index == 100);
+                    } else {
+                        assert_eq!(
+                            window.focused(cx),
+                            Some(if move_before_draw || move_during_load {
+                                external.clone()
+                            } else {
+                                page.clone()
+                            })
+                        );
+                    }
+                })
+                .unwrap();
         }
     }
 }

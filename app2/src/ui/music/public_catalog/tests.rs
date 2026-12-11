@@ -69,6 +69,25 @@ pub(super) fn defer_public_detail(cx: &gpui::App) -> bool {
     cx.has_global::<DeferredPublicDetail>()
 }
 
+impl MainView {
+    pub(in crate::ui) fn render_public_card_for_focus_test(&self, cx: &Context<Self>) -> Div {
+        match self.workspace.routes.current() {
+            Route::PublicMusic { link } => self.public_music_card(link, true, 600., cx),
+            _ => div(),
+        }
+    }
+
+    pub(in crate::ui) fn set_public_detail_for_focus_test(
+        &mut self,
+        detail: Option<CatalogResult<CatalogDetail>>,
+        cx: &mut Context<Self>,
+    ) {
+        cx.set_global(DeferredPublicDetail);
+        self.music.public_detail = detail;
+        cx.notify();
+    }
+}
+
 #[test]
 fn public_back_focus_follows_only_the_navigated_relation_edge() {
     use crate::{appearance::Appearance, ui::workspace::PageState};

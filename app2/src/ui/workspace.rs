@@ -143,7 +143,10 @@ impl MainView {
                 self.cancel_public_relation_focus();
             } else if let Some(focus) = self.take_public_relation_focus(cx) {
                 window.focus(&focus, cx);
-            } else if current.is_none() {
+            } else if !self.workspace.page_focus.is_focused(window)
+                && (!self.workspace.history_back_focus.is_focused(window)
+                    || !self.workspace_history_enabled(false))
+            {
                 let page = self.workspace.page_focus.clone();
                 window.focus(&page, cx);
                 self.follow_public_relation_focus(page);
