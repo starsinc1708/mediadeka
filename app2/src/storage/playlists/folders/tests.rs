@@ -8,12 +8,16 @@ use crate::{
 };
 
 #[test]
-fn only_a_successful_first_directory_entry_proves_a_nonempty_root() {
-    assert!(folder_first_entry_unavailable::<()>(None));
-    assert!(!folder_first_entry_unavailable(Some(Ok(()))));
-    assert!(folder_first_entry_unavailable::<()>(Some(Err(
-        io::ErrorKind::PermissionDenied.into(),
-    ))));
+fn folder_emptiness_distinguishes_an_unreadable_first_entry_from_a_real_entry() {
+    assert!(folder_is_empty::<()>(None).unwrap());
+    assert!(!folder_is_empty(Some(Ok(()))).unwrap());
+    let error = io::ErrorKind::PermissionDenied;
+    assert_eq!(
+        folder_is_empty::<()>(Some(Err(error.into())))
+            .unwrap_err()
+            .kind(),
+        error
+    );
 }
 
 #[test]
