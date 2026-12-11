@@ -9,6 +9,163 @@ sources:
 
 # Состояние работы
 
+## Финальная автономная консолидация · 11 декабря 2026
+
+Ветка [`implementation/linear-github-issues`](https://github.com/starsinc1708/mediadeka/tree/implementation/linear-github-issues) продолжена от
+`5449334de21b540d654759cfdfd27db89d8d40b7`. Проверенная ревизия кода
+`456d6801a9fb12b64520c34b6d88266aac7d4961`. Вершина ветки включает эту запись
+о приёмке. Защищённые удалённые refs на момент сверки — `main` `71d881f2`,
+`feature/torrent-acquisition` `f51fa967`.
+
+| Работа | Интеграция и остаток |
+| --- | --- |
+| Компиляция | `b0ecb39b` исправляет `JobView::failure` в тесте загрузки и передаёт `&session.profile` в нативном тесте Navidrome. На базе с `capture,embedded-dxbc` воспроизведены `E0609` и `E0061`. `456d6801` восстанавливает компиляцию обычных тестов через `gpui_platform/test-support` и импорт `CollectionView` под `cfg(test)`. |
+| TIM-95 | `796df765` включает все три коммита до `f3bcd46a`. Стабильные ключи строк истории и продолжения просмотра, прокрутка при фокусе с клавиатуры, [спецификация](media/video-library.md). Ревью `APPROVED`. Компактный headless GPUI-тест прошёл. Нативная приёмка с локальной медиатекой, Jellyfin и разными DPI остаётся открытой. Linear `In Review`. |
+| TIM-153 | `82fee039`, `20dff784` восстанавливают из `433abcaa` рабочую индикацию недоступной площадки, выбранный профиль в редакторе и регрессию перезапуска, отзыва и повторного входа. Ревью `APPROVED` для среза [v1](media/smart-playlists.md). Сохраняется динамический выбор активного аккаунта. Постоянная привязка требует решения по [ADR-023](decisions/ADR-023-smart-playlist-account-binding.md) и проверок старого клиента, копий и отката. Linear `In Progress`. |
+| TIM-168 | `0b7f3a56` включает исправленный `8bf7e0ea`. Побайтное различение путей на Linux и сохранение прежнего ключа при доказанном алиасе каждой компоненты. Проверены жёсткие ссылки, точный приоритет уже зарегистрированного корня, явные удаления и неполное сканирование. [Спецификация](media/local-library.md). Ревью `APPROVED` на исходном `a01240f5`; затронутые исходники совпадают с интеграцией. Открыта сквозная приёмка на пользовательском оборудовании. Алиасы ограничены ASCII, неоднозначное удаление в пустом корне ждёт подтверждения. Linear `In Review`. |
+
+### Проверки
+
+- Windows x64, Rust 1.100.0. Чистое дерево `456d6801`, отдельный target
+  `C:/Users/starsinc/.codex/worktrees/autonomous-final/mediadeka-open/app2/target`.
+  `cargo check --locked --bin mediadeka --tests` прошёл, предупреждения
+  без `capture` сохраняются. Строгий Clippy прошёл с `capture,embedded-dxbc`.
+- Девять целевых тестов с `capture,embedded-dxbc` прошли за 1,26 с:
+  `video_list_focus`, `smart_playlist_reports_unavailable_service_and_follows_active_account_after_reopen`
+  и `storage::playlists::folders::tests`. SHA-256 тестового EXE
+  `90FF0FAED7FEAA5BFD59EFB3ECC6D421479DDE8574127A53E6222CB1F0292E1E`.
+  Путь внутри target — `debug/build/mediadeka/91273610d1c9a759/out/mediadeka-91273610d1c9a759.exe`.
+- Linux, Rust 1.100.0, WSL2 `6.18.33.2-microsoft-standard-WSL2`. Изолированный
+  probe с модулями сканирования из `a01240f5` и отдельной SQLite прошёл на
+  ext4, VFAT, VFAT с недоступным подкаталогом и CIFS. Для CIFS использован
+  SMB3 loopback к Samba 4.19.5, монтирование с `serverino,nocase`.
+  `tim168-agent/probe/target/debug/tim168-probe`, SHA-256
+  `f4aae121166205a02218d6524093f8b4dc11dc972e6cf6fd2899e8c35c2e5bc3`.
+- `cargo fmt --all -- --check`, `cargo xtask quality --architecture --gui --docs --comments`
+  и `git diff --check` прошли. Проверки в этой волне локальные и целевые.
+
+### Сверка Linear и GitHub
+
+Сверены 35 карточек Mediadeka, связанных с аудитом веток. Результаты
+срезов сохранены в [LEAD Control Center](https://linear.app/timofey-argus/document/mediadeka-lead-control-center-i-podklyuchenie-agentov-963e6950dec8).
+Закрытый [GitHub #11](https://github.com/starsinc1708/mediadeka/issues/11)
+покрывает первоначальные smart-правила и M3U8. Постоянная привязка
+к аккаунту остаётся в TIM-153. Закрытый [GitHub #4](https://github.com/starsinc1708/mediadeka/issues/4)
+относится к исходному подключению и обновлению папок. Актуальная приёмка
+томов ведётся в TIM-168. [GitHub #27](https://github.com/starsinc1708/mediadeka/issues/27),
+[#28](https://github.com/starsinc1708/mediadeka/issues/28) и [#16](https://github.com/starsinc1708/mediadeka/issues/16)
+открыты, дополнительные сеансы нативной приёмки остаются в Linear.
+GitHub #74 закрыт, TIM-27 имеет статус `Done`. TIM-186 остаётся
+`In Progress`. Наблюдательная сводка Windows уже представлена `ab125f02`.
+Ветка `c82ff869` перенесла полный набор правок восстановления фокуса
+TIM-192, что подтверждено сравнением деревьев Git.
+
+### Реестр `task/*`
+
+Проверены 28 локальных и 64 удалённые вершины. Для каждой сохранён тег
+`archive/autonomous-final-2026-12-11/{local,origin}/task/<имя>`,
+для базы — `archive/autonomous-final-2026-12-11/base`. На GitHub опубликованы
+и сверены 65 тегов. Локальные теги сохраняют исходные точки локальных веток.
+Удалены 28 локальных и 63 удалённые обработанные ветки. Три чистых
+локальных worktree переведены в detached HEAD на своих SHA.
+На origin оставлена `task/TIM-153-smart-filters` с неперенесённым кодом
+постоянной привязки. Статусы веток отражают сохранность кода и историю Git.
+
+| Ref | Ветка | Исходный SHA | Результат аудита |
+| --- | --- | --- | --- |
+| local | `task/TIM-143-acceptance-fix` | `557c6e38` | Эквивалентные патчи в `5449334d`. |
+| local | `task/TIM-158-acceptance-fix` | `3c55d054` | Эквивалентные патчи в `5449334d`. |
+| local | `task/TIM-27-acceptance-fix` | `2abbc402` | Эквивалентные патчи в `5449334d`. |
+| local | `task/TIM-67-acceptance-fix` | `02061b1e` | Эквивалентные патчи в `5449334d`. |
+| local | `task/TIM-78-consolidation-search` | `d7a0e531` | Эквивалентные патчи в `5449334d`. |
+| local | `task/TIM-84-consolidation-recommendations` | `2226583e` | Эквивалентные патчи в `5449334d`. |
+| local | `task/full-consolidation-docker` | `654e9228` | Эквивалентные патчи в `5449334d`. |
+| local | `task/full-consolidation-jellyfin-cancel` | `1869746e` | Эквивалентные патчи в `5449334d`. |
+| local | `task/full-consolidation-poster-contrast` | `409d241a` | Эквивалентные патчи в `5449334d`. |
+| local | `task/full-consolidation-spotify-lifecycle` | `d5812e79` | Эквивалентные патчи в `5449334d`. |
+| local | `task/full-consolidation-storage` | `9d84bd1c` | Эквивалентные патчи в `5449334d`. |
+| local | `task/full-consolidation-transport` | `a7429e90` | Сборка, relay и тесты перенесены. `78b04443` содержит эквивалентное исправление lint. |
+| local | `task/full-consolidation-transport-lints` | `6dd59968` | Эквивалентные патчи в `5449334d`. |
+| local | `task/full-consolidation-visual-harness` | `61c53bad` | Эквивалентные патчи в `5449334d`. |
+| local | `task/polish-2-compact` | `d2d979e7` | Эквивалентные патчи в `5449334d`. |
+| local | `task/polish-2-home-publication` | `9bcc571d` | Эквивалентные патчи в `5449334d`. |
+| local | `task/polish-2-library-fixture` | `ebaabc71` | Целевой Stage4 сценарий покрыт `e03bf3f7` и `03c163d5`. |
+| local | `task/polish-2-research` | `474f2f4c` | Эквивалентные патчи в `5449334d`. |
+| local | `task/polish-2-settings-focus-visibility` | `cb3f3c97` | Эквивалентные патчи в `5449334d`. |
+| local | `task/polish-2-settings-native-tab` | `e5d317de` | Эквивалентные патчи в `5449334d`. |
+| local | `task/polish-2-stage4-search-probe` | `9a8bd650` | Stage4 закрыт `03c163d5`. Дерево слияния совпадает с базой. |
+| local | `task/polish-2-ux` | `bdf9b9e8` | Эквивалентные патчи в `5449334d`. |
+| local | `task/polish-3-gpui` | `9c1620d9` | Эквивалентные патчи в `5449334d`. |
+| local | `task/polish-3-performance` | `eb671c30` | Эквивалентные патчи в `5449334d`. |
+| local | `task/polish-3-qa` | `799d1234` | Эквивалентные патчи в `5449334d`. |
+| local | `task/polish-api` | `d5046163` | Эквивалентные патчи в `5449334d`. |
+| local | `task/polish-capture` | `01422028` | Эквивалентные патчи в `5449334d`. |
+| local | `task/polish-settings` | `e6e3d99d` | Эквивалентные патчи в `5449334d`. |
+| origin | `task/TIM-100-changed-original-retry` | `56619022` | В истории `5449334d`. |
+| origin | `task/TIM-114-local-fallback` | `0733b055` | В истории `5449334d`. |
+| origin | `task/TIM-138-compact-stats-focus-types` | `1374b5f3` | В истории `5449334d`. |
+| origin | `task/TIM-138-compact-stats-scroll` | `ee2f2e4a` | В истории `5449334d`. |
+| origin | `task/TIM-152-failed-video-audio-handoff` | `4606aa64` | В истории `5449334d`. |
+| origin | `task/TIM-153-smart-filters` | `433abcaa` | Оставлена. Прототип записи `source_profile` в v1 ждёт решения по [ADR-023](decisions/ADR-023-smart-playlist-account-binding.md). |
+| origin | `task/TIM-153-smart-playlist-version-fence-adr` | `165e7112` | В истории `5449334d`. |
+| origin | `task/TIM-156-honest-original-picker` | `1dc980b4` | В истории `5449334d`. |
+| origin | `task/TIM-156-local-file-availability` | `6fc8b991` | В истории `5449334d`. |
+| origin | `task/TIM-157-bulk-queue-receipts` | `00f67bc2` | Эквивалент `0b611912`. Дерево слияния совпадает с базой. |
+| origin | `task/TIM-157-bulk-rebased` | `0b611912` | В истории `5449334d`. |
+| origin | `task/TIM-168-folder-read-error` | `9053da2f` | В истории `5449334d`. |
+| origin | `task/TIM-168-linux-connected-path-case` | `8bf7e0ea` | Перенесена и исправлена в `0b7f3a56`, проверена на ext4, VFAT и CIFS. |
+| origin | `task/TIM-168-preserve-disconnected-folder-queue` | `e7456de6` | В истории `5449334d`. |
+| origin | `task/TIM-168-queue-flac-fixture-path` | `c8d52366` | В истории `5449334d`. |
+| origin | `task/TIM-168-queue-root-enumeration` | `64221834` | В истории `5449334d`. |
+| origin | `task/TIM-170-confirmed-audio-profile` | `7f81dbba` | В истории `5449334d`. |
+| origin | `task/TIM-170-stateful-source-tooltip` | `82b9b596` | В истории `5449334d`. |
+| origin | `task/TIM-171-deferred-empty-guard` | `220e951f` | В истории `5449334d`. |
+| origin | `task/TIM-183-artwork-source` | `ae7caba2` | Тот же патч в `21a2bbd4`. |
+| origin | `task/TIM-183-artwork-source-rebased` | `21a2bbd4` | В истории `5449334d`. |
+| origin | `task/TIM-184-artist-metadata-binding` | `524b3bc3` | В истории `5449334d`. |
+| origin | `task/TIM-186-debian-installed-provenance` | `3ebd25e5` | В истории `5449334d`. |
+| origin | `task/TIM-186-macos-app-worker-same-revision` | `386474c5` | В истории `5449334d`. |
+| origin | `task/TIM-186-macos-pair-preflight` | `ae4e2b89` | В истории `5449334d`. |
+| origin | `task/TIM-186-paired-debian-dispatch` | `2522544d` | В истории `5449334d`. |
+| origin | `task/TIM-186-paired-debian-dispatch-literal-ref` | `57a91aeb` | В истории `5449334d`. |
+| origin | `task/TIM-186-windows-evidence-rebased` | `ab125f02` | В истории `5449334d`. |
+| origin | `task/TIM-186-windows-paired-evidence` | `db91c580` | Заменена `ab125f02`. Сводка Windows наблюдательная. |
+| origin | `task/TIM-186-windows-paired-evidence-nonblocking` | `b038e560` | Заменена `ab125f02`. Дерево слияния совпадает с базой. |
+| origin | `task/TIM-188-spotify-playlist-wire` | `b0cd0a61` | В истории `5449334d`. |
+| origin | `task/TIM-189-uncensored-fallback` | `13046df6` | В истории `5449334d`. |
+| origin | `task/TIM-190-canonical-offline-review` | `ac3c2319` | В истории `5449334d`. |
+| origin | `task/TIM-190-dash-deluxe` | `1171776b` | В истории `5449334d`. |
+| origin | `task/TIM-192-apple-guest-address` | `058e9ecb` | Тот же патч в `08c8bf60`. |
+| origin | `task/TIM-192-apple-guest-rebased` | `08c8bf60` | В истории `5449334d`. |
+| origin | `task/TIM-192-apple-track-slot-conflicts` | `d2cfd327` | В истории `5449334d`. |
+| origin | `task/TIM-192-capture-route-audit` | `510092ce` | В истории `5449334d`. |
+| origin | `task/TIM-192-continue-catalog-pagination` | `b4506556` | Эквивалент `20a38659`. Дерево слияния совпадает с базой. |
+| origin | `task/TIM-192-deezer-access-gate` | `33dbca59` | В истории `5449334d`. |
+| origin | `task/TIM-192-discogs-detail-credential` | `48707f3c` | В истории `5449334d`. |
+| origin | `task/TIM-192-discogs-tracklist-attribution` | `c4e18447` | В истории `5449334d`. |
+| origin | `task/TIM-192-guest-back-discogs-rebased` | `c82ff869` | В истории `5449334d`. |
+| origin | `task/TIM-192-guest-oldest-back-focus` | `0a4a99b8` | В `c82ff869` полностью. Дерево слияния совпадает с базой. |
+| origin | `task/TIM-192-guest-related-card-back-focus` | `722c836c` | В `c82ff869` через цепочку до `0a4a99b8`. |
+| origin | `task/TIM-192-guest-relation-history-edge` | `fc0e62e1` | В `c82ff869` через цепочку до `0a4a99b8`. |
+| origin | `task/TIM-192-musicbrainz-credit-navigation` | `c224134a` | В истории `5449334d`. |
+| origin | `task/TIM-192-pagination-rebased` | `20a38659` | В истории `5449334d`. |
+| origin | `task/TIM-192-retain-public-search-on-space-switch` | `cd295d4f` | В истории `5449334d`. |
+| origin | `task/TIM-193-restore-safety` | `63148a38` | В истории `5449334d`. |
+| origin | `task/TIM-54-history-prune-watermark` | `b54266c2` | В истории `5449334d`. |
+| origin | `task/TIM-70-keep-pause-automatic-retry` | `24cc7062` | В истории `5449334d`. |
+| origin | `task/TIM-70-provider-cancel-export` | `e2a104c5` | В истории `5449334d`. |
+| origin | `task/TIM-70-wavpack-source-ranking` | `c81991fd` | В истории `5449334d`. |
+| origin | `task/TIM-79-palette-recents-scope` | `df45d9a6` | В истории `5449334d`. |
+| origin | `task/TIM-85-daily-local-hide` | `67e48e5f` | В истории `5449334d`. |
+| origin | `task/TIM-85-snapshot-save` | `339cf4ce` | В истории `5449334d`. |
+| origin | `task/TIM-85-weekly-evidence` | `cd85c4bf` | В истории `5449334d`. |
+| origin | `task/TIM-86-preserve-queue-on-radio-start` | `af948056` | В истории `5449334d`. |
+| origin | `task/TIM-88-statistics-acceptance` | `191a4396` | В истории `5449334d`. |
+| origin | `task/TIM-93-audio-observation-rebased` | `ce6fed5e` | В истории `5449334d`. |
+| origin | `task/TIM-93-current-audio-observation` | `4b90b845` | Эквивалент `ce6fed5e`. Дерево слияния совпадает с базой. |
+| origin | `task/TIM-95-189-headless-test-compilation` | `8961792f` | В истории `5449334d`. |
+| origin | `task/TIM-95-video-list-keyboard-focus` | `f3bcd46a` | Перенесена вместе с историей в `796df765`. |
+
 ## Автономная интеграция · 10 декабря
 
 Рабочая ветка `implementation/linear-github-issues` от `f51fa967`
