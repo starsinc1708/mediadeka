@@ -12,7 +12,7 @@ use crate::model::{
     valid_mbid,
 };
 
-use super::{ScopedPage, barcode};
+use super::{ScopedPage, barcode, identity};
 
 pub(super) use load::load;
 
@@ -239,16 +239,7 @@ pub(super) fn compatible_edition_labels(
         (None, Some(version)) => left.ends_with(&format!(" {version}")),
         (None, None) => true,
     };
-    labels_match && edition_qualifiers(left) == edition_qualifiers(right)
-}
-
-fn edition_qualifiers(title: &str) -> [bool; 3] {
-    let words = || title.split_whitespace();
-    [
-        words().any(|word| matches!(word, "deluxe" | "делюкс")),
-        words().any(|word| matches!(word, "live" | "концерт" | "концертная" | "концертный")),
-        words().any(|word| matches!(word, "remaster" | "remastered" | "ремастер")),
-    ]
+    labels_match && identity::version_markers(left) == identity::version_markers(right)
 }
 
 fn edition_match(

@@ -196,6 +196,41 @@ fn a_release_mbid_groups_localized_titles_but_deluxe_stays_separate() {
 }
 
 #[test]
+fn shared_release_id_does_not_group_conflicting_version_markers() {
+    for (left, right, expected) in [
+        ("Релиз (Clean)", "Release (Explicit)", 2),
+        ("Релиз", "Release (Remix)", 2),
+        ("Релиз (ремикс)", "Release (Remix)", 1),
+    ] {
+        let mut yandex = artist(ProviderId::YandexMusic, "101");
+        let mut spotify = artist(ProviderId::Spotify, "AAAAAAAAAAAAAAAAAAAAAA");
+        for (page, id, title) in [
+            (&mut yandex, "album:303", left),
+            (&mut spotify, "spotify:album:BBBBBBBBBBBBBBBBBBBBBB", right),
+        ] {
+            release(page, id, title, "", "2024", ReleaseKind::Album);
+            details(page)
+                .release_metadata
+                .get_mut(id)
+                .unwrap()
+                .musicbrainz_release_id = Some(MBID.into());
+        }
+        let profile = ArtistProfile::new(vec![scope(yandex, "ya"), scope(spotify, "sp")]);
+        assert_eq!(profile.releases.len(), expected, "{left} / {right}");
+        for (provider, id) in [(ProviderId::YandexMusic, "ya"), (ProviderId::Spotify, "sp")] {
+            assert!(
+                profile
+                    .releases
+                    .iter()
+                    .flat_map(|release| &release.variants)
+                    .any(|variant| variant.object.provider == provider
+                        && variant.profile.as_deref() == Some(id))
+            );
+        }
+    }
+}
+
+#[test]
 fn musicbrainz_artist_url_is_exact_and_date_fullness_is_preserved() {
     assert_eq!(
         musicbrainz_artist_from_url(&format!("https://musicbrainz.org/artist/{MBID}")),
