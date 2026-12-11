@@ -365,7 +365,7 @@ impl MainView {
                     }))
                     .children(provider.map(|provider| {
                         property(
-                            crate::tr!("track.service"),
+                            crate::tr!("track.metadata-source"),
                             div()
                                 .flex()
                                 .min_w_0()
@@ -378,15 +378,20 @@ impl MainView {
                     }))
                     .when(local, |details| {
                         details.child(property(
-                            crate::tr!("track.source"),
+                            crate::tr!("track.metadata-source"),
                             crate::tr!("library.on-computer"),
                             ink,
                         ))
                     })
             });
         let (source, sound) = player.sound_report();
-        let audio = report::source_for_subject(status, matches_current, source)
-            .map(|source| current_sound(source, sound, ink));
+        let audio = report::source_for_subject(
+            status,
+            matches_current,
+            source,
+            sound.audio_profile.as_deref(),
+        )
+        .map(|(source, profile)| current_sound(source, profile, sound, ink));
         let split_details =
             short && !super::inline(window) && window.viewport_size().width >= px(760.);
         let metadata = (details.is_some() || audio.is_some()).then(|| {
@@ -499,8 +504,14 @@ fn property(label: &'static str, value: impl IntoElement, ink: Ink) -> Div {
         .child(div().flex_1().min_w_0().truncate().child(value))
 }
 
-fn current_sound(source: SoundSource, details: &SoundDetails, ink: Ink) -> Stateful<Div> {
-    let source_label = source.label();
+fn current_sound(
+    source: SoundSource,
+    profile: Option<&str>,
+    details: &SoundDetails,
+    ink: Ink,
+) -> Stateful<Div> {
+    let label = source.label();
+    let source_label = profile.map_or_else(|| label.to_owned(), |name| format!("{label} · {name}"));
     let quality = details.quality.as_ref();
     let codec = quality
         .filter(|quality| !quality.codec.trim().is_empty())
@@ -527,9 +538,9 @@ fn current_sound(source: SoundSource, details: &SoundDetails, ink: Ink) -> State
         .accessibility_id("track-panel-sound-details")
         .role(Role::Group)
         .aria_label(if measured {
-            crate::tr!("player.sound-quality")
+            crate::tr!("player.sound-quality").to_owned()
         } else {
-            source_label
+            source_label.clone()
         })
         .min_w_0()
         .border_t_1()
@@ -539,7 +550,7 @@ fn current_sound(source: SoundSource, details: &SoundDetails, ink: Ink) -> State
         .flex_col()
         .gap(px(space::XS))
         .child(property(
-            crate::tr!("track.source"),
+            crate::tr!("track.audio-source"),
             div()
                 .flex()
                 .min_w_0()
@@ -550,7 +561,13 @@ fn current_sound(source: SoundSource, details: &SoundDetails, ink: Ink) -> State
                         .provider()
                         .map(|provider| provider_mark(provider, 16.)),
                 )
-                .child(div().truncate().child(source_label)),
+                .child(
+                    div()
+                        .id("track-panel-audio-source-label")
+                        .truncate()
+                        .tooltip(guise::tooltip(source_label.clone()))
+                        .child(source_label),
+                ),
             ink,
         ))
         .children(codec.map(|codec| property(crate::tr!("track.codec"), codec, ink)))
