@@ -35,7 +35,8 @@ related:
 | Событие | Что запускается | Назначение |
 | --- | --- | --- |
 | PR в `main` | Windows `check`; Linux x64 и macOS arm64 сборка, тесты и smoke | Обязательные проверки; срабатывает на любой PR в `main` |
-| `workflow_dispatch` | Те же проверки; Windows `candidate` при `full=true` | Управляемый прогон, релиз-кандидат, повтор после инфраструктурного сбоя |
+| `workflow_dispatch` без специального режима | Те же проверки; Windows `candidate` при `full=true` | Управляемый прогон, релиз-кандидат, повтор после инфраструктурного сбоя |
+| Linux/macOS `workflow_dispatch` с `paired_debian_worker=true` в `implementation/linear-github-issues` или `feature/torrent-acquisition` | Только `debian-torrent-worker` | Адресная сборка и проверка установленного Debian 13 amd64 с комплектным worker |
 | Windows `workflow_dispatch` с `paired=true` в `feature/torrent-acquisition` | Только Windows `torrent-worker-candidate` | Адресная упаковка и облачная приёмка одного SHA |
 | Push в `feature/torrent-acquisition` с `[windows-package]` в сообщении HEAD | Только Windows `torrent-worker-candidate` | Комплектный предпросмотр каталога и загрузок на финальном SHA без общего CI |
 | Push в `feature/torrent-acquisition` с `[windows-diagnose-preview]` | Только Windows `torrent-worker-candidate` с `reuse_run=48650419626` | Повтор диагностики опубликованного ZIP без пересборки; проверка происхождения и совпадения продуктовых файлов сохраняется |
@@ -45,9 +46,25 @@ related:
 
 `workflow_dispatch` доступен для любой ветки через выбор ref. Windows `full`
 по умолчанию `false`; включайте его только для релизного кандидата. Пакеты
-Linux/macOS собираются на PR и на любом dispatch для smoke; релизными считаются
+Linux/macOS собираются на PR и обычном dispatch для smoke; релизными считаются
 только артефакты dispatch на `main`. Один полный прогон на волну — это процесс,
 а не техническое ограничение: workflow срабатывает на любой PR в `main`.
+
+Для отдельно разрешённой проверки комплекта Debian укажите
+`gh workflow run linux-macos.yml --ref implementation/linear-github-issues -f paired_debian_worker=true`
+или выберите ветку `feature/torrent-acquisition`. Job переиспользует сборку,
+установку и закрытый сценарий на авторских FLAC. При этом обычные Linux и
+macOS jobs не запускаются, обязательные PR-проверки и прежние сценарии
+старых веток не меняются. Запрос этого режима с другой ветки или тега
+завершается ошибкой до checkout, без сборки и публикации артефакта. Это
+проверка Debian-комплекта, а не поддержка worker на macOS.
+
+[Для ручного запуска GitHub требует workflow в ветке по умолчанию](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow).
+Выбор другой ветки не отменяет это условие. В текущем `main`
+workflow уже зарегистрирован, но новое поле в его схеме ещё отсутствует.
+Доступность поля в форме GitHub и приём запроса с ним на выбранном ref
+не проверялись. Если GitHub не принимает новый параметр, обычный dispatch
+не заменяет адресную проверку: дождитесь штатного обновления workflow.
 
 При открытом PR для адресной упаковки используйте коммит с `[skip ci]` и
 `gh workflow run windows.yml --ref feature/torrent-acquisition -f paired=true`.

@@ -4,6 +4,11 @@ on:
   pull_request:
     branches: [main, implementation/tim-186-torrent-network-v4, implementation/tim-186-artist-torrent-search]
   workflow_dispatch:
+    inputs:
+      paired_debian_worker:
+        description: Run only the paired Debian 13 worker check on an approved integration branch
+        type: boolean
+        default: false
 
 concurrency:
   group: linux-macos-${{ github.event.pull_request.number || github.ref }}
@@ -23,7 +28,23 @@ defaults:
     working-directory: app2
 
 jobs:
+  reject-unsupported-paired-debian-ref:
+    if: >-
+      github.event_name == 'workflow_dispatch' && inputs.paired_debian_worker &&
+      (github.ref_type != 'branch' ||
+       (github.ref_name != 'implementation/linear-github-issues' &&
+        github.ref_name != 'feature/torrent-acquisition'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Require an approved integration branch
+        working-directory: .
+        run: |
+          echo "::error::The paired Debian check is available only on implementation/linear-github-issues and feature/torrent-acquisition. Select one of these branches."
+          exit 1
+
   linux-x64:
+    if: github.event_name != 'workflow_dispatch' || !inputs.paired_debian_worker
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -83,6 +104,7 @@ jobs:
           if-no-files-found: error
 
   macos-arm64:
+    if: github.event_name != 'workflow_dispatch' || !inputs.paired_debian_worker
     runs-on: macos-15
     timeout-minutes: 60
     steps:
@@ -144,7 +166,14 @@ jobs:
           if-no-files-found: error
 
   debian-torrent-worker:
-    if: github.event.pull_request.head.ref == 'implementation/tim-186-torrent-transport-v5' || github.event.pull_request.head.ref == 'implementation/tim-157-music-acquisition-experience' || (github.event_name == 'workflow_dispatch' && github.ref_name == 'implementation/tim-186-torrent-transport-v5')
+    if: >-
+      github.event.pull_request.head.ref == 'implementation/tim-186-torrent-transport-v5' ||
+      github.event.pull_request.head.ref == 'implementation/tim-157-music-acquisition-experience' ||
+      (github.event_name == 'workflow_dispatch' &&
+       ((!inputs.paired_debian_worker && github.ref_name == 'implementation/tim-186-torrent-transport-v5') ||
+        (inputs.paired_debian_worker && github.ref_type == 'branch' &&
+         (github.ref_name == 'implementation/linear-github-issues' ||
+          github.ref_name == 'feature/torrent-acquisition'))))
     runs-on: ubuntu-24.04
     container: debian:13
     timeout-minutes: 90
