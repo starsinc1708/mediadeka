@@ -5,6 +5,8 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
+#[cfg(test)]
+mod list_focus_tests;
 mod remote;
 mod torrents;
 
@@ -1044,8 +1046,9 @@ impl MainView {
                 position = position_label(entry.position_ms)
             )
         };
-        button(
-            ("video-history", index),
+        let id = format!("video-history-{}", entry.id);
+        let row = button(
+            id.clone(),
             playback_row_label(&entry.title_name, &detail, &trailing),
             65 + index as isize,
         )
@@ -1096,8 +1099,8 @@ impl MainView {
         )
         .on_activate(cx.listener(move |view, _, _, cx| {
             view.open_video_title(title.clone(), kind, cx);
-        }))
-        .into_any_element()
+        }));
+        self.reveal_video_list_row(id, row)
     }
 
     fn video_continue_block(&self, cx: &Context<Self>) -> Div {
@@ -1167,7 +1170,15 @@ impl MainView {
         } else {
             playback_row_label(&entry.title_name, &detail, &trailing)
         };
-        button(("video-continue", index), label, 60 + index as isize)
+        let id = format!(
+            "video-continue-{}-{}",
+            entry.title,
+            entry
+                .episode
+                .as_ref()
+                .map_or("", |episode| episode.as_str())
+        );
+        let row = button(id.clone(), label, 60 + index as isize)
             .w_full()
             .flex()
             .items_center()
@@ -1231,8 +1242,20 @@ impl MainView {
             )
             .on_activate(cx.listener(move |view, _, _, cx| {
                 view.open_video_title(title.clone(), kind, cx);
-            }))
-            .into_any_element()
+            }));
+        self.reveal_video_list_row(id, row)
+    }
+
+    fn reveal_video_list_row(&self, id: String, row: Stateful<Div>) -> AnyElement {
+        RevealFocusedItem {
+            id: (gpui::ElementId::from("video-list-focus"), id).into(),
+            item: row.into_any_element(),
+            scroll: self.video_library.scroll.clone(),
+            top_clearance: gpui::Pixels::ZERO,
+            #[cfg(all(test, windows, feature = "capture"))]
+            capture: None,
+        }
+        .into_any_element()
     }
 
     fn video_detail_body(&self, detail: &VideoDetail, cx: &Context<Self>) -> Div {
