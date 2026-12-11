@@ -435,6 +435,7 @@ jobs:
           retention-days: 7
       - name: Report Windows paired evidence
         if: ${{ always() }}
+        continue-on-error: true
         shell: pwsh
         env:
           CHECKOUT_SHA: ${{ steps.paired-checkout.outputs.commit }}
