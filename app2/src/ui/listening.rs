@@ -20,12 +20,12 @@ use super::{
     MainView,
     components::{Activate, button, glass_control::Tone},
     design_system::{
-        controls::{paint_page_tab, tab_selection_marker},
+        controls::{ControlVariant, selection_fill},
         materials::Material,
         motion::{MOTION, Slide},
     },
     fluid_glass::{
-        tokens::{size, space, text},
+        tokens::{radius, size, space, text},
         transition_motion_configured,
     },
     music::detail::hero_motion::{HeroMotion, IMMERSIVE_ARTWORK_SPAN, PLAYER_ARTWORK_SPAN},
@@ -581,10 +581,10 @@ impl MainView {
                     .flex()
                     .flex_none()
                     .gap(px(space::XS))
-                    .child(self.listening_tab(mode, ListeningMode::Cover, tab_width, cx))
-                    .child(self.listening_tab(mode, ListeningMode::Lyrics, tab_width, cx))
                     .relative()
-                    .child(self.listening_tab_marker(mode, glass, tab_width, window, cx)),
+                    .child(self.listening_tab_marker(mode, glass, tab_width, window, cx))
+                    .child(self.listening_tab(mode, ListeningMode::Cover, tab_width, cx))
+                    .child(self.listening_tab(mode, ListeningMode::Lyrics, tab_width, cx)),
             )
             .child(
                 header_wing()
@@ -619,13 +619,13 @@ impl MainView {
         let slot = slide.map_or_else(|| mode.tab_slot(), |slide| slide.position(now));
         div()
             .absolute()
-            .bottom(px(2.))
+            .top_0()
             .left_0()
             .w(px(tab_width))
-            .flex()
-            .justify_center()
+            .h(px(size::SM))
+            .rounded(px(radius::CONTROL))
+            .bg(selection_fill(glass.contrast()))
             .layer_translate(point(px(slot * (tab_width + space::XS)), px(0.)))
-            .child(tab_selection_marker(glass))
     }
 
     fn listening_tab(
@@ -652,7 +652,11 @@ impl MainView {
             .track_focus(self.listening.tab_focus(tab))
             .role(Role::Tab)
             .aria_selected(selected);
-        let control = paint_page_tab(control, self.glass_controls(cx), selected)
+        let control = ControlVariant::Tab
+            .paint(control, self.glass_controls(cx), Default::default())
+            .when(selected, |tab| {
+                tab.text_color(self.glass_controls(cx).focus())
+            })
             .w(px(tab_width))
             .h(px(size::SM))
             .justify_center()

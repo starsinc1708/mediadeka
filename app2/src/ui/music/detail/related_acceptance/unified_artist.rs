@@ -214,6 +214,7 @@ async fn verify_reopened_artist(
     window.update(cx, |view, _, cx| view.show_combined_home_for_capture(cx))?;
     open_artist_from_address(window, LINK_ARTIST, cx)?;
     wait_route(window, LINK_PROVIDER, ObjectKind::Artist, LINK_ARTIST, cx).await?;
+    open_releases(window, cx).await?;
     wait_control(window, "combined artist after profile reopen", cx, |tree| {
         (discography_count(tree) == 4).then(|| "artist-discography".into())
     })
@@ -231,6 +232,7 @@ async fn verify_reopened_artist(
     window.update(cx, |view, native, cx| {
         view.submit_catalog(ObjectKind::Artist, internal.clone(), native, cx);
     })?;
+    open_releases(window, cx).await?;
     wait_control(
         window,
         "combined artist opened by internal address",
@@ -276,8 +278,14 @@ async fn verify_window(
     let deluxe = release_id(MAIN_PROVIDER, DELUXE);
     let ep = release_id(MAIN_PROVIDER, EP);
     let single = release_id(LINK_PROVIDER, SINGLE);
-    wait_control(window, "combined discography", cx, |tree| {
-        node(tree, &single).is_some().then(|| single.clone())
+    wait_control(window, "artist overview release shelf", cx, |tree| {
+        node(tree, "artist-show-releases").map(|_| "artist-show-releases".into())
+    })
+    .await?;
+    wait_for(window, cx, "combined artist metadata", |view, _| {
+        view.displayed_music_object()
+            .and_then(|detail| detail.artist.as_ref())
+            .is_some_and(|profile| profile.sources.len() == 2 && profile.releases.len() == 4)
     })
     .await?;
     let artist_catalog_id = canonical_id(window, cx).await?;
@@ -294,43 +302,57 @@ async fn verify_window(
             .await;
     }
     let overview = capture(window, scene, "from-search", cx)?;
+    assert!(active_tab(&overview, "artist-section-overview"));
+    assert!(node(&overview, "music-artist-show-tracks").is_none());
+    assert!(node(&overview, "artist-filter-types").is_none());
+    assert!(!nodes(&overview).any(|item| item["aria"]["label"] == format!("Spotify · {MAIN_BIO}")));
     for caption in [
-        "Spotify · 31\u{202f}440 слушателей за месяц".to_owned(),
-        "Яндекс Музыка · 7\u{202f}100 слушателей за месяц".to_owned(),
+        "Spotify · 31\u{202f}440 слушателей за месяц",
+        "Яндекс Музыка · 7\u{202f}100 слушателей за месяц",
+    ] {
+        assert!(nodes(&overview).any(|item| item["aria"]["label"] == caption));
+    }
+    press(window, "artist-section-information", cx)?;
+    let information = capture(window, scene, "from-search-information", cx)?;
+    assert!(active_tab(&information, "artist-section-information"));
+    assert_eq!(discography_count(&information), 0);
+    for caption in [
         format!("Spotify · {MAIN_BIO}"),
         format!("Яндекс Музыка · {LINK_BIO}"),
         format!("Жанры · Spotify, Яндекс Музыка · {MAIN_GENRE}"),
         format!("Жанры · Яндекс Музыка · {LINK_GENRE}"),
     ] {
         assert!(
-            nodes(&overview).any(|item| item["aria"]["label"] == caption),
+            nodes(&information).any(|item| item["aria"]["label"] == caption),
             "Missing provider label: {caption}"
         );
     }
+    press(window, "artist-section-overview", cx)?;
+    press(window, "artist-show-releases", cx)?;
+    wait_control(window, "combined discography", cx, |tree| {
+        node(tree, &single).is_some().then(|| single.clone())
+    })
+    .await?;
+    let discography = capture(window, scene, "from-search-discography", cx)?;
+    assert!(active_tab(&discography, "artist-section-releases"));
     assert_eq!(
-        discography_order(&overview),
+        focused_control(&discography),
+        Some(named("artist-section-releases").as_str())
+    );
+    assert_eq!(
+        discography_order(&discography),
         [&deluxe, &standard, &ep, &single]
     );
-    assert!(node(&overview, &standard).is_some());
     assert!(
-        node(&overview, &linked).is_none(),
+        node(&discography, &linked).is_none(),
         "one card for the linked album"
     );
-    assert!(node(&overview, &deluxe).is_some());
-    assert!(node(&overview, &ep).is_some());
     assert!(
         node(
-            &overview,
+            &discography,
             &format!("artist-release-source-yandex-music-{LINK_ALBUM}")
         )
         .is_some()
-    );
-
-    press(window, "artist-section-releases", cx)?;
-    let discography = capture(window, scene, "from-search-discography", cx)?;
-    assert_eq!(
-        focused_control(&discography),
-        Some(named("artist-section-releases-content").as_str())
     );
     assert_eq!(
         node(&discography, &deluxe).unwrap()["aria"]["label"],
@@ -383,6 +405,7 @@ async fn verify_window(
             .await;
     }
     let returned = capture(window, scene, "restored-after-back", cx)?;
+    assert!(active_tab(&returned, "artist-section-releases"));
     assert_eq!(discography_count(&returned), 1);
     assert_eq!(focused_control(&returned), Some(named(&linked).as_str()));
     wait_visible_release(window, &linked, cx).await?;
@@ -449,6 +472,7 @@ async fn verify_window(
     .await?;
     press(window, &library, cx)?;
     wait_route(window, MAIN_PROVIDER, ObjectKind::Artist, MAIN_ARTIST, cx).await?;
+    open_releases(window, cx).await?;
     wait_control(window, "combined discography from library", cx, |tree| {
         (discography_count(tree) == 4).then(|| "artist-discography".into())
     })
@@ -484,6 +508,7 @@ async fn verify_window(
     })?;
     open_artist_from_address(window, LINK_ARTIST, cx)?;
     wait_route(window, LINK_PROVIDER, ObjectKind::Artist, LINK_ARTIST, cx).await?;
+    open_releases(window, cx).await?;
     wait_control(window, "same releases on confirmed source", cx, |tree| {
         (discography_count(tree) == 4).then(|| "artist-discography".into())
     })
@@ -492,6 +517,7 @@ async fn verify_window(
     capture(window, scene, "from-confirmed-artist", cx)?;
     open_artist_from_address(window, OTHER_ARTIST, cx)?;
     wait_route(window, LINK_PROVIDER, ObjectKind::Artist, OTHER_ARTIST, cx).await?;
+    open_releases(window, cx).await?;
     let other = capture(window, scene, "same-name-unrelated", cx)?;
     let namesake_catalog_id = canonical_id(window, cx).await?;
     assert_ne!(namesake_catalog_id, artist_catalog_id);
@@ -507,7 +533,7 @@ async fn verify_window(
                 "high_contrast": scene.contrast, "reduced_motion": scene.reduced_motion,
                 "search_library_and_album_credit": true, "linked_edition_card_count": 1, "deluxe_separate": true,
                 "audience_biographies_and_genres_have_separate_provider_labels": true,
-                "yandex_album_id": LINK_ALBUM, "restored_filter_scroll_and_focus": true,
+                "yandex_album_id": LINK_ALBUM, "restored_tab_filter_scroll_and_focus": true,
                 "keyboard_focused_release_control_is_fully_visible": true,
                 "played_confirmed_album_edition": scene.name == "wide",
                 "wasapi_output": output,
@@ -536,6 +562,18 @@ fn open_artist_from_address(
     window.update(cx, |view, native, cx| {
         view.submit_catalog(ObjectKind::Artist, url, native, cx)
     })
+}
+
+pub(super) async fn open_releases(
+    window: WindowHandle<MainView>,
+    cx: &mut AsyncApp,
+) -> gpui::Result<()> {
+    let id = "artist-section-releases";
+    wait_control(window, "releases tab", cx, |tree| {
+        node(tree, id).map(|_| id.into())
+    })
+    .await?;
+    press(window, id, cx)
 }
 
 async fn wait_route(
@@ -700,6 +738,13 @@ pub(super) async fn sample_audio_output(
     window: WindowHandle<MainView>,
     cx: &mut AsyncApp,
 ) -> gpui::Result<Value> {
+    if env::var("MEDIADEKA_LOCALIZATION_CAPTURE").as_deref() == Ok("1") {
+        let state = window.update(cx, |view, _, cx| view.sound_state_for_capture(cx))?;
+        let state = state.ok_or_else(|| io::Error::other("Missing capture audio state"))?;
+        assert_eq!(state["audio_output"], "null");
+        println!("Isolated playback {state}");
+        return Ok(Value::Null);
+    }
     let start = Instant::now();
     loop {
         window.update(cx, |view, _, cx| {
@@ -803,6 +848,11 @@ pub(super) fn named(id: &str) -> String {
 
 fn release_id(provider: ProviderId, id: &str) -> String {
     format!("artist-release-open-{}-{id}", provider.as_str())
+}
+
+pub(super) fn active_tab(tree: &Value, id: &str) -> bool {
+    node(tree, id)
+        .is_some_and(|tab| tab["aria"]["role"] == "Tab" && tab["aria"]["selected"] == true)
 }
 
 fn discography_count(tree: &Value) -> usize {

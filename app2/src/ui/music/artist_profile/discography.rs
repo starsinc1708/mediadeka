@@ -26,16 +26,15 @@ use crate::{
 };
 
 use super::super::{
-    detail::Detail,
-    heading,
+    detail::{Detail, artist_sections::shelf_count},
     virtual_rows::{LARGE_SECTION, virtual_rows},
 };
-use super::{ReleaseFilters, ReleaseFocus};
+use super::{ReleaseFilters, ReleaseFocus, ReleaseType};
 
 #[derive(Clone, Copy)]
 enum Filter {
     Source(Option<ProviderId>),
-    Kind(Option<ReleaseKind>),
+    Kind(ReleaseType),
     Order(bool),
     Reset,
 }
@@ -75,8 +74,6 @@ impl MainView {
         top_clearance: Pixels,
         cx: &Context<Self>,
     ) -> Option<Div> {
-        #[cfg(all(test, windows, feature = "capture"))]
-        self.music.artist_release_focus_bounds.set(None);
         let profile = detail.artist.as_ref()?;
         if profile.releases.is_empty() {
             return None;
@@ -100,17 +97,22 @@ impl MainView {
             (
                 "artist-type-album",
                 crate::tr!("library.albums"),
-                ReleaseKind::Album,
+                ReleaseType::Album,
             ),
+            ("artist-type-ep", "EP", ReleaseType::Ep),
             (
                 "artist-type-single",
                 crate::tr!("catalog.singles"),
-                ReleaseKind::Single,
+                ReleaseType::Single,
             ),
-            ("artist-type-ep", "EP", ReleaseKind::Ep),
+            (
+                "artist-type-other",
+                crate::tr!("catalog.other-release-types"),
+                ReleaseType::Other,
+            ),
         ];
-        let show_types =
-            filters.kind.is_some() || detail.discography.kinds.into_iter().any(|kind| kind);
+        let show_types = filters.kind != ReleaseType::All
+            || detail.discography.kinds.into_iter().any(|kind| kind);
         let releases = detail.discography.indices.clone();
         let release_count = releases.len();
         let controls = div()
@@ -132,7 +134,7 @@ impl MainView {
                 let all = self.artist_filter(
                     "artist-type-all",
                     crate::tr!("catalog.all-types"),
-                    Filter::Kind(None),
+                    Filter::Kind(ReleaseType::All),
                     382,
                     filters,
                     cx,
@@ -140,14 +142,14 @@ impl MainView {
                 let types = type_controls
                     .into_iter()
                     .enumerate()
-                    .filter(|(index, (_, _, kind))| {
-                        detail.discography.kinds[*index] || filters.kind == Some(*kind)
+                    .filter(|(_, (_, _, kind))| {
+                        detail.discography.kinds[*kind as usize] || filters.kind == *kind
                     })
                     .map(|(index, (id, name, kind))| {
                         self.artist_filter(
                             id,
                             name,
-                            Filter::Kind(Some(kind)),
+                            Filter::Kind(kind),
                             383 + index as isize,
                             filters,
                             cx,
@@ -167,7 +169,7 @@ impl MainView {
                         "artist-sort-newest",
                         crate::tr!("catalog.newest-first"),
                         Filter::Order(false),
-                        386,
+                        387,
                         filters,
                         cx,
                     ),
@@ -175,7 +177,7 @@ impl MainView {
                         "artist-sort-oldest",
                         crate::tr!("catalog.oldest-first"),
                         Filter::Order(true),
-                        387,
+                        388,
                         filters,
                         cx,
                     ),
@@ -186,7 +188,7 @@ impl MainView {
                     "artist-filter-reset",
                     crate::tr!("action.reset"),
                     Filter::Reset,
-                    388,
+                    389,
                     filters,
                     cx,
                 )))
@@ -287,10 +289,11 @@ impl MainView {
                     .flex()
                     .flex_col()
                     .gap(px(10.))
-                    .child(
-                        heading("music-object-releases", crate::tr!("catalog.discography"))
-                            .text_size(px(22.)),
-                    )
+                    .child(self.artist_release_heading(
+                        crate::tr!("catalog.discography"),
+                        false,
+                        cx,
+                    ))
                     .child(controls)
                     .when(release_count == 0, |section| {
                         let message = if profile.releases.is_empty() && self.music_request_pending()
@@ -320,6 +323,47 @@ impl MainView {
                             .child(cards),
                     ),
             ),
+        )
+    }
+
+    pub(in crate::ui::music) fn artist_release_preview(
+        &self,
+        detail: &Detail,
+        compact: bool,
+        width: f32,
+        top_clearance: Pixels,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
+        let profile = detail.artist.as_ref()?;
+        if profile.releases.is_empty() {
+            return None;
+        }
+        let gap = if compact { space::SM } else { space::MD };
+        let card_width = if compact { 124. } else { 156. };
+        let limit = shelf_count(width, card_width, gap);
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(space::SM))
+                .child(self.artist_release_heading(crate::tr!("catalog.releases"), true, cx))
+                .child(div().flex().gap(px(gap)).children(
+                    profile.releases.iter().take(limit).enumerate().filter_map(
+                        |(index, release)| {
+                            let (first, others) = release.variants.split_first()?;
+                            Some(self.artist_release_card(
+                                detail,
+                                release,
+                                first,
+                                others.iter(),
+                                compact,
+                                top_clearance,
+                                400 + index as isize * 8,
+                                cx,
+                            ))
+                        },
+                    ),
+                )),
         )
     }
 

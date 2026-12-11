@@ -148,6 +148,7 @@ impl MainView {
         let details = playback.sound_details();
         Some(serde_json::json!({
             "source": source.label(),
+            "audio_output": playback.observed_audio_output(),
             "quality": quality.map(|quality| quality.label()),
             "codec": quality.map(|quality| &quality.codec),
             "bitrate_bps": quality.and_then(|quality| quality.bitrate_bps),

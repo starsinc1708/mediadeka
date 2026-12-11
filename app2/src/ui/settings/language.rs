@@ -14,6 +14,8 @@ use crate::{
     },
 };
 
+use super::presentation;
+
 struct LanguageInstalled;
 
 impl Global for LanguageInstalled {}
@@ -105,20 +107,17 @@ impl MainView {
             .flex_col()
             .gap(px(space::SM))
             .child(
-                div()
-                    .id("settings-language-heading")
-                    .accessibility_id("settings-language-heading")
-                    .role(Role::Heading)
-                    .text_size(px(18.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(title),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap(px(space::SM))
-                    .children(choices),
+                presentation::control_row()
+                    .child(
+                        div()
+                            .id("settings-language-heading")
+                            .accessibility_id("settings-language-heading")
+                            .role(Role::Heading)
+                            .text_size(px(text::CARD_TITLE))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(title),
+                    )
+                    .child(presentation::row_actions().children(choices)),
             )
             .when(self.language_settings.save_failed, |section| {
                 section.child(

@@ -86,7 +86,14 @@ pub(super) async fn verify(
     .await?;
     settle(cx).await;
     settle_atmosphere(window, 8, cx)?;
-    frame(raw, scene, output, "stage-artist", cx)?;
+    let artist = frame(raw, scene, output, "stage-artist", cx)?;
+    require(
+        node(&artist, "artist-section-overview").is_some_and(|tab| tab["aria"]["selected"] == true)
+            && node(&artist, "artist-show-releases").is_some()
+            && node(&artist, "music-artist-biography-text").is_none(),
+        "Шапка артиста открывает обзор с подборкой релизов. Биография доступна во вкладке информации.",
+    )?;
+    report.insert("artist_overview".into(), true.into());
     super::album::verify_short_releases(window, scene, output, high_contrast, cx).await?;
 
     let profile = std::env::var("MEDIADEKA_PROFILE_DIR")

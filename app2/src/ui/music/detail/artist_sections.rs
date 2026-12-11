@@ -1,328 +1,323 @@
-//! In-page artist navigation over the workspace's existing scroll surface.
-
-use std::{cell::Cell, rc::Rc};
-
 use gpui::{
-    AnyElement, App, Div, FocusHandle, IntoElement, Pixels, Role, ScrollHandle, Stateful, Window,
-    div, prelude::*, px, rgb,
+    Context, Div, FocusHandle, IntoElement, Pixels, Role, Stateful, Window, div, prelude::*, px,
 };
 
-use crate::ui::{
-    components::{
-        Activate, button,
-        glass_control::Material,
-        scrollbar::{scroll_offset, set_handle_offset},
+use crate::{
+    music::{ObjectKind, ScopedPage},
+    playlist::PlaylistKey,
+    ui::{
+        MainView,
+        components::{Activate, button, scrollbar::set_handle_offset, section_tab},
+        design_system::controls::{ControlDensity, ControlState, ControlVariant},
+        fluid_glass::tokens::{space, text},
     },
-    design_system::controls::{ControlState, ControlVariant},
-    fluid_glass::tokens::{self, size, space, text},
 };
+
+use super::{Detail, TrackListLayout, detail_style, identity_facts};
 
 const NAV_ORDER: isize = 80;
 pub(in crate::ui::music) const RELATED_TAB_ORDER: isize = 32_000;
+pub(in crate::ui::music) const ARTIST_CONTENT_WIDTH: f32 = 800.;
 
-#[derive(Clone, Copy)]
-enum Section {
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(in crate::ui::music) enum ArtistTab {
+    #[default]
+    Overview,
     Tracks,
     Releases,
+    Information,
     Related,
-    Biography,
 }
 
-impl Section {
+impl ArtistTab {
+    const ALL: [Self; 5] = [
+        Self::Overview,
+        Self::Tracks,
+        Self::Releases,
+        Self::Information,
+        Self::Related,
+    ];
+
     fn label(self) -> &'static str {
         match self {
+            Self::Overview => crate::tr!("catalog.overview"),
             Self::Tracks => crate::tr!("library.tracks"),
             Self::Releases => crate::tr!("catalog.releases"),
+            Self::Information => crate::tr!("catalog.artist-information"),
             Self::Related => crate::tr!("catalog.related-artists"),
-            Self::Biography => crate::tr!("catalog.biography"),
         }
     }
 
-    fn destination(self) -> &'static str {
+    fn id(self) -> &'static str {
         match self {
-            Self::Tracks => "artist-section-tracks-content",
-            Self::Releases => "artist-section-releases-content",
-            Self::Related => "artist-section-related-content",
-            Self::Biography => "artist-section-biography-content",
-        }
-    }
-
-    fn link(self) -> &'static str {
-        match self {
+            Self::Overview => "artist-section-overview",
             Self::Tracks => "artist-section-tracks",
             Self::Releases => "artist-section-releases",
+            Self::Information => "artist-section-information",
             Self::Related => "artist-section-related",
-            Self::Biography => "artist-section-biography",
         }
     }
 
-    fn first_tab(self) -> isize {
-        // Place the programmatic destination before its existing actions.
+    fn panel_id(self) -> &'static str {
         match self {
-            Self::Tracks => 89,
-            Self::Releases => 374,
-            Self::Related => RELATED_TAB_ORDER - 1,
-            Self::Biography => RELATED_TAB_ORDER + 8,
+            Self::Overview => "artist-section-overview-content",
+            Self::Tracks => "artist-section-tracks-content",
+            Self::Releases => "artist-section-releases-content",
+            Self::Information => "artist-section-information-content",
+            Self::Related => "artist-section-related-content",
         }
     }
+
+    fn order(self) -> isize {
+        NAV_ORDER + self as isize
+    }
 }
 
-struct Anchor {
-    section: Section,
-    top: Rc<Cell<Option<Pixels>>>,
-    focus: FocusHandle,
-}
+pub(in crate::ui::music) struct ArtistTabFocus([FocusHandle; ArtistTab::ALL.len()]);
 
-impl Anchor {
-    fn body(&self, body: AnyElement, material: Material) -> Stateful<Div> {
-        let top = self.top.clone();
-        let focus_color = rgb(if material.contrast() {
-            tokens::contrast::PRIMARY
-        } else {
-            tokens::PRIMARY
-        });
-        div()
-            .on_children_prepainted(move |children, _, _| {
-                top.set(children.first().map(|bounds| bounds.top()));
-            })
-            .id(self.section.destination())
-            .accessibility_id(self.section.destination())
-            .role(Role::Group)
-            .aria_label(self.section.label())
-            .track_focus(&self.focus)
-            .tab_stop(false)
-            .min_w_0()
-            .border_t_1()
-            .border_color(gpui::transparent_black())
-            .focus_visible(move |body| body.border_color(focus_color))
-            .child(body)
+impl ArtistTabFocus {
+    pub(in crate::ui::music) fn new(cx: &Context<MainView>) -> Self {
+        Self(ArtistTab::ALL.map(|tab| cx.focus_handle().tab_index(tab.order()).tab_stop(true)))
     }
 
-    fn link(
+    fn get(&self, tab: ArtistTab) -> &FocusHandle {
+        &self.0[tab as usize]
+    }
+}
+
+impl MainView {
+    pub(super) fn artist_sections(
         &self,
-        index: usize,
-        material: Material,
-        scroll: ScrollHandle,
-        clearance: Pixels,
-        on_scroll: Rc<dyn Fn(&mut App)>,
-    ) -> Stateful<Div> {
-        let top = self.top.clone();
-        let focus = self.focus.clone();
-        section_link(self.section.link(), self.section.label(), index, material).on_activate(
-            move |_, window, cx| {
-                if let Some(top) = top.get() {
-                    let target = scroll_offset(&scroll) + top - scroll.bounds().top() - clearance;
-                    on_scroll(cx);
-                    set_handle_offset(&scroll, target);
-                    window.focus(&focus, cx);
-                    window.refresh();
-                }
-            },
-        )
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum SectionAvailability {
-    Loading,
-    Ready,
-    Empty,
-    Unsupported,
-    Failed,
-}
-
-impl SectionAvailability {
-    fn of(body: bool, supported: bool, pending: bool, failed: bool) -> Self {
-        if body {
-            Self::Ready
-        } else if pending {
-            Self::Loading
-        } else if failed {
-            Self::Failed
-        } else if !supported {
-            Self::Unsupported
-        } else {
-            Self::Empty
-        }
-    }
-}
-
-pub(super) struct SectionContent {
-    availability: SectionAvailability,
-    body: Option<AnyElement>,
-}
-
-impl SectionContent {
-    pub(super) fn resolve(
-        body: Option<AnyElement>,
-        supported: bool,
-        pending: bool,
-        failed: bool,
-    ) -> Self {
-        Self {
-            availability: SectionAvailability::of(body.is_some(), supported, pending, failed),
-            body,
-        }
-    }
-
-    fn ready(self) -> Option<AnyElement> {
-        if self.availability == SectionAvailability::Ready {
-            self.body
-        } else {
-            None
-        }
-    }
-}
-
-#[derive(IntoElement)]
-pub(super) struct ArtistSections {
-    pub tracks: SectionContent,
-    pub related: SectionContent,
-    pub releases: SectionContent,
-    pub biography: SectionContent,
-    pub notice: Option<Div>,
-    pub compact: bool,
-    pub section_gap: Pixels,
-    pub scroll: ScrollHandle,
-    pub on_scroll: Rc<dyn Fn(&mut App)>,
-    pub clearance: Pixels,
-    pub material: Material,
-}
-
-impl RenderOnce for ArtistSections {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let focus = window.use_keyed_state("artist-section-focus", cx, |_, cx| {
-            [
-                Section::Tracks,
-                Section::Releases,
-                Section::Related,
-                Section::Biography,
-            ]
-            .map(|section| {
-                cx.focus_handle()
-                    .tab_index(section.first_tab())
-                    .tab_stop(false)
-            })
+        detail: &Detail,
+        data: &ScopedPage,
+        key: &PlaylistKey,
+        (compact, width): (bool, f32),
+        pinned_header: Option<Pixels>,
+        cx: &Context<Self>,
+    ) -> Div {
+        #[cfg(all(test, windows, feature = "capture"))]
+        self.music.artist_release_focus_bounds.set(None);
+        let ink = detail_style::Ink::new(true, self.fluid_high_contrast(cx));
+        let clearance = pinned_header.map_or(Pixels::ZERO, |_| {
+            super::CollapsingMediaHero::collapsed_height()
         });
-        let mut links = Vec::new();
-        let mut section = |kind, section: SectionContent| {
-            section.ready().map(|body| {
-                let anchor = Anchor {
-                    section: kind,
-                    top: Rc::new(Cell::new(None)),
-                    focus: focus.read(cx)[kind as usize].clone(),
-                };
-                links.push(anchor.link(
-                    links.len() + 1,
-                    self.material,
-                    self.scroll.clone(),
-                    self.clearance + px(space::SM),
-                    self.on_scroll.clone(),
-                ));
-                anchor.body(body, self.material)
-            })
+        let releases = detail
+            .artist
+            .as_ref()
+            .is_some_and(|profile| !profile.releases.is_empty());
+        let related = self.artist_related_items(data);
+        let information = detail.artist.as_ref().map_or_else(
+            || {
+                self.artist_biography(&data.page, cx)
+                    .map(IntoElement::into_any_element)
+            },
+            |profile| {
+                self.artist_information(profile)
+                    .map(IntoElement::into_any_element)
+            },
+        );
+        let identity = identity_facts::section(data, &detail.links, ink);
+        let mut available = [
+            true,
+            !data.page.tracks.is_empty(),
+            releases || self.has_artist_release_cards(data),
+            information.is_some() || identity.is_some(),
+            !related.is_empty(),
+        ];
+        if self.music_request_pending() {
+            available[detail.artist_tab as usize] = true;
+        }
+        let active = if available[detail.artist_tab as usize] {
+            detail.artist_tab
+        } else {
+            ArtistTab::Overview
         };
-        let tracks = section(Section::Tracks, self.tracks);
-        let releases = section(Section::Releases, self.releases);
-        let related = section(Section::Related, self.related);
-        let biography = section(Section::Biography, self.biography);
+        let tabs: Vec<_> = ArtistTab::ALL
+            .into_iter()
+            .filter(|tab| available[*tab as usize])
+            .collect();
+        let content = div().flex().flex_col().gap(px(space::LG));
+        let panel = match active {
+            ArtistTab::Overview => {
+                let width = width.min(ARTIST_CONTENT_WIDTH);
+                let releases = self
+                    .artist_release_preview(detail, compact, width, clearance, cx)
+                    .or_else(|| self.object_releases(detail, data, compact, Some(width), cx));
+                content
+                    .w_full()
+                    .max_w(px(ARTIST_CONTENT_WIDTH))
+                    .children(self.object_tracks(
+                        detail,
+                        &data.page,
+                        key,
+                        TrackListLayout {
+                            compact,
+                            width,
+                            overview: true,
+                        },
+                        pinned_header,
+                        cx,
+                    ))
+                    .children(releases)
+                    .children(self.related_artists(data, related, width, true, cx))
+            }
+            ArtistTab::Tracks => content.children(self.object_tracks(
+                detail,
+                &data.page,
+                key,
+                TrackListLayout {
+                    compact,
+                    width,
+                    overview: false,
+                },
+                pinned_header,
+                cx,
+            )),
+            ArtistTab::Releases => content.children(
+                self.artist_releases(detail, compact, width, clearance, cx)
+                    .or_else(|| self.object_releases(detail, data, compact, None, cx)),
+            ),
+            ArtistTab::Information => content
+                .max_w(px(760.))
+                .children(information)
+                .children(identity),
+            ArtistTab::Related => {
+                content.children(self.related_artists(data, related, width, false, cx))
+            }
+        };
         div()
+            .min_w_0()
             .flex()
             .flex_col()
-            .gap(px(if self.compact { space::XS } else { space::LG }))
-            .when(!links.is_empty(), |body| {
-                body.child(
-                    div()
-                        .id("artist-section-navigation")
-                        .accessibility_id("artist-section-navigation")
-                        .role(Role::Navigation)
-                        .aria_label(crate::tr!("catalog.artist-sections"))
-                        .flex()
-                        .flex_wrap()
-                        .gap(px(space::XS))
-                        .border_b_1()
-                        .border_color(rgb(if self.material.contrast() {
-                            tokens::contrast::RULE
-                        } else {
-                            tokens::RULE
-                        }))
-                        .child(
-                            section_link(
-                                "artist-section-overview",
-                                crate::tr!("catalog.overview"),
-                                0,
-                                self.material,
-                            )
-                            .on_activate(move |_, window, cx| {
-                                (self.on_scroll)(cx);
-                                if set_handle_offset(&self.scroll, Pixels::ZERO) {
-                                    window.refresh();
-                                }
-                            }),
-                        )
-                        .children(links),
-                )
+            .gap(px(if compact { space::SM } else { space::LG }))
+            .when(tabs.len() > 1, |body| {
+                body.child(self.artist_tab_bar(tabs, active, cx))
             })
-            .children(tracks.map(|tracks| tracks.w_full()))
-            .children(self.notice)
-            .when(releases.is_some() || related.is_some(), |body| {
-                body.child(
-                    div()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .gap(self.section_gap)
-                        .children(releases)
-                        .children(related),
-                )
+            .child(
+                panel
+                    .id(active.panel_id())
+                    .accessibility_id(active.panel_id())
+                    .role(Role::TabPanel)
+                    .aria_label(active.label()),
+            )
+    }
+
+    fn artist_tab_bar(
+        &self,
+        tabs: Vec<ArtistTab>,
+        active: ArtistTab,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let glass = self.glass_controls(cx);
+        div()
+            .id("artist-section-navigation")
+            .accessibility_id("artist-section-navigation")
+            .role(Role::TabList)
+            .aria_label(crate::tr!("catalog.artist-sections"))
+            .flex()
+            .flex_wrap()
+            .gap(px(space::XS))
+            .children(tabs.iter().copied().map(|tab| {
+                section_tab(tab.id(), tab.label(), tab == active, tab.order(), glass)
+                    .aria_keyshortcuts("ArrowLeft ArrowRight Home End")
+                    .track_focus(self.music.artist_tab_focus.get(tab))
+                    .on_activate(cx.listener(move |view, _, window, cx| {
+                        view.select_artist_tab(tab, window, cx);
+                    }))
+            }))
+            .on_key_down(
+                cx.listener(move |view, event: &gpui::KeyDownEvent, window, cx| {
+                    if event.keystroke.modifiers.modified() {
+                        return;
+                    }
+                    let Some(index) = tabs
+                        .iter()
+                        .position(|tab| view.music.artist_tab_focus.get(*tab).is_focused(window))
+                    else {
+                        return;
+                    };
+                    let next = match event.keystroke.key.as_str() {
+                        "left" => (index + tabs.len() - 1) % tabs.len(),
+                        "right" => (index + 1) % tabs.len(),
+                        "home" => 0,
+                        "end" => tabs.len() - 1,
+                        _ => return,
+                    };
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    view.select_artist_tab(tabs[next], window, cx);
+                }),
+            )
+    }
+
+    pub(in crate::ui::music) fn artist_release_heading(
+        &self,
+        label: &'static str,
+        preview: bool,
+        cx: &Context<Self>,
+    ) -> Div {
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(space::SM))
+            .child(
+                super::heading("music-object-releases", label).text_size(px(text::SECTION_TITLE)),
+            )
+            .when(preview, |header| {
+                header.child(self.open_artist_tab_action(
+                    "artist-show-releases",
+                    crate::tr!("catalog.all-releases"),
+                    374,
+                    ArtistTab::Releases,
+                    cx,
+                ))
             })
-            .children(biography)
+    }
+
+    pub(in crate::ui::music) fn open_artist_tab_action(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        order: isize,
+        tab: ArtistTab,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let variant = ControlVariant::TextAction;
+        let control = variant.with_density(button(id, label, order), ControlDensity::Compact);
+        variant
+            .paint(control, self.glass_controls(cx), ControlState::default())
+            .flex_none()
+            .text_size(px(text::CAPTION))
+            .child(label)
+            .on_activate(cx.listener(move |view, _, window, cx| {
+                view.select_artist_tab(tab, window, cx);
+            }))
+    }
+
+    fn select_artist_tab(&mut self, tab: ArtistTab, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(detail) = self
+            .music
+            .object
+            .as_mut()
+            .filter(|detail| detail.target.object.kind == ObjectKind::Artist)
+        else {
+            return;
+        };
+        window.focus(self.music.artist_tab_focus.get(tab), cx);
+        if detail.artist_tab != tab {
+            detail.artist_tab = tab;
+            detail.artist_return = None;
+            detail.artist_restore = None;
+            self.cancel_workspace_scroll_restore();
+            self.stop_workspace_scrolling();
+            set_handle_offset(&self.scroll, Pixels::ZERO);
+            self.reset_list_prefetch(cx);
+            cx.notify();
+        }
     }
 }
 
-fn section_link(
-    id: &'static str,
-    label: &'static str,
-    index: usize,
-    material: Material,
-) -> Stateful<Div> {
-    ControlVariant::TextAction.paint(
-        button(id, label, NAV_ORDER + index as isize)
-            .role(Role::Link)
-            .h(px(size::XS))
-            .px(px(space::SM))
-            .text_size(px(text::NAVIGATION))
-            .child(label),
-        material,
-        ControlState::default(),
-    )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::SectionAvailability;
-
-    #[test]
-    fn availability_orders_content_pending_failure_and_support() {
-        assert_eq!(
-            SectionAvailability::of(true, true, false, false),
-            SectionAvailability::Ready
-        );
-        assert_eq!(
-            SectionAvailability::of(false, true, true, false),
-            SectionAvailability::Loading
-        );
-        assert_eq!(
-            SectionAvailability::of(false, true, false, true),
-            SectionAvailability::Failed
-        );
-        assert_eq!(
-            SectionAvailability::of(false, false, false, false),
-            SectionAvailability::Unsupported
-        );
-        assert_eq!(
-            SectionAvailability::of(false, true, false, false),
-            SectionAvailability::Empty
-        );
-    }
+pub(in crate::ui::music) fn shelf_count(width: f32, card_width: f32, gap: f32) -> usize {
+    ((width + gap) / (card_width + gap)).floor().clamp(1., 5.) as usize
 }

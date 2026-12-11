@@ -14,7 +14,6 @@ pub(super) mod track_release;
 use std::{
     borrow::Cow,
     cell::Cell,
-    rc::Rc,
     sync::{Arc, atomic::Ordering},
 };
 
@@ -53,6 +52,7 @@ use super::{
     MusicUi, PlaybackAction,
     artist_profile::{Discography, FocusRestore, ReleaseFilters, ReleaseFocus},
     catalog_route, detail_style, heading,
+    object_content::TrackListLayout,
     release_profile::ReleaseView,
     run_job, status,
 };
@@ -70,7 +70,7 @@ pub(super) struct Detail {
     pub(super) copied_platform: Option<String>,
     pub(super) search_open: bool,
     discover_sources: bool,
-    pub(super) show_all_tracks: bool,
+    pub(super) artist_tab: artist_sections::ArtistTab,
     pub(super) singles_filter: Option<bool>,
     pub(super) artist: Option<ArtistProfile>,
     pub(super) discography: Discography,
@@ -114,7 +114,7 @@ impl Detail {
             copied_platform: None,
             search_open: false,
             discover_sources: false,
-            show_all_tracks: false,
+            artist_tab: Default::default(),
             singles_filter: None,
             artist: None,
             discography: Default::default(),
@@ -1260,8 +1260,8 @@ impl MainView {
             );
             content = content.child(hero_frame);
         }
-        let show_tracks_first = (glass_compact && kind != ObjectKind::Track
-            || matches!(kind, ObjectKind::Album | ObjectKind::Artist))
+        let show_tracks_first = kind != ObjectKind::Artist
+            && (glass_compact && kind != ObjectKind::Track || kind == ObjectKind::Album)
             && page.is_some_and(|page| !page.tracks.is_empty());
         let mut status = if uses_shared_presentation(kind) {
             self.artist_release_status(detail, cx)
@@ -1340,79 +1340,32 @@ impl MainView {
             return content;
         }
         let standalone_release = kind == ObjectKind::Album && !in_release;
-        let clearance = collapsing.map_or(gpui::Pixels::ZERO, |_| {
-            CollapsingMediaHero::collapsed_height()
-        });
         if let Some((data, key)) = detail.data.as_ref().zip(key) {
-            let related = (kind == ObjectKind::Artist)
-                .then(|| self.related_artists(data, content_width, cx))
-                .flatten();
             let track_width = content_width;
+            let pinned_header =
+                collapsing.map(|hero| hero.height() + self.object_hero_columns_height());
+            if kind == ObjectKind::Artist {
+                return content.children(status.take()).child(self.artist_sections(
+                    detail,
+                    data,
+                    &key,
+                    (compact, track_width),
+                    pinned_header,
+                    cx,
+                ));
+            }
             let tracks = self.object_tracks(
                 detail,
                 &data.page,
                 &key,
-                (compact, track_width),
-                collapsing.map(|hero| hero.height() + self.object_hero_columns_height()),
+                TrackListLayout {
+                    compact,
+                    width: track_width,
+                    overview: false,
+                },
+                pinned_header,
                 cx,
             );
-            if kind == ObjectKind::Artist {
-                let pending = self.music_request_pending();
-                let failed = detail.error.is_some();
-                let related_supported = data.page.artist_details.is_some();
-                let biography_supported = artist.map_or(related_supported, |profile| {
-                    profile
-                        .sources
-                        .iter()
-                        .any(|source| source.page.artist_details.is_some())
-                });
-                return content
-                    .child(artist_sections::ArtistSections {
-                        tracks: artist_sections::SectionContent::resolve(
-                            tracks.map(IntoElement::into_any_element),
-                            true,
-                            pending,
-                            failed,
-                        ),
-                        related: artist_sections::SectionContent::resolve(
-                            related.map(IntoElement::into_any_element),
-                            related_supported,
-                            pending,
-                            failed,
-                        ),
-                        releases: artist_sections::SectionContent::resolve(
-                            self.artist_releases(detail, compact, content_width, clearance, cx)
-                                .or_else(|| self.object_releases(detail, data, compact, cx))
-                                .map(IntoElement::into_any_element),
-                            true,
-                            pending,
-                            failed,
-                        ),
-                        biography: artist_sections::SectionContent::resolve(
-                            artist.map_or_else(
-                                || {
-                                    self.artist_biography(&data.page, cx)
-                                        .map(IntoElement::into_any_element)
-                                },
-                                |profile| {
-                                    self.artist_information(profile)
-                                        .map(IntoElement::into_any_element)
-                                },
-                            ),
-                            biography_supported,
-                            pending,
-                            failed,
-                        ),
-                        notice: status.take(),
-                        compact,
-                        section_gap: px(if feature { 28. } else { 13. }),
-                        scroll: self.scroll.clone(),
-                        on_scroll: Rc::new(self.workspace_scroll_input(cx)),
-                        clearance,
-                        material: controls,
-                    })
-                    .children(identity_facts::section(data, &detail.links, ink));
-            }
             let empty_release = kind == ObjectKind::Album
                 && data.page.tracks.is_empty()
                 && detail.error.is_none()
@@ -1450,7 +1403,7 @@ impl MainView {
                         ),
                 )
                 .children(status.take())
-                .children(self.artist_releases(detail, compact, content_width, clearance, cx).or_else(|| self.object_releases(detail, data, compact, cx)))
+                .children(self.object_releases(detail, data, compact, None, cx))
                 .children(artist.map_or_else(
                     || self.artist_biography(&data.page, cx).map(IntoElement::into_any_element),
                     |profile| self.artist_information(profile).map(IntoElement::into_any_element),

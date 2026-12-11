@@ -1013,7 +1013,8 @@ impl Select {
             ControlVariant::SelectTrigger.paint(
                 button(label.trigger, name.clone(), self.order)
                     .aria_expanded(opened)
-                    .size(px(tokens::size::SM))
+                    .h(px(tokens::size::SM))
+                    .w_full()
                     .justify_center()
                     .tooltip(guise::tooltip(name))
                     .child(Icon::new(IconName::Layers).pixel_size(px(18.))),

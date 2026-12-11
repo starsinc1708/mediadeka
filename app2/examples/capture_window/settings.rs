@@ -100,7 +100,7 @@ pub(super) fn host_sonora_gallery() -> gpui::Result<()> {
     Ok(())
 }
 
-pub(super) fn run(output: PathBuf, high_contrast: bool) -> gpui::Result<()> {
+pub(super) fn run(output: PathBuf, high_contrast: bool, layout_only: bool) -> gpui::Result<()> {
     fs::create_dir_all(&output)?;
     if let Some(profile) = env::var_os(LYRICS_PROFILE) {
         return reopen_lyrics_settings(PathBuf::from(profile), output, high_contrast);
@@ -120,6 +120,13 @@ pub(super) fn run(output: PathBuf, high_contrast: bool) -> gpui::Result<()> {
         )
         .unwrap_or_else(|error| fail(error));
         cx.spawn(async move |cx| {
+            if layout_only {
+                if let Err(error) = capture_layout(&output, high_contrast, cx).await {
+                    fail(error);
+                }
+                let _ = anchor.update(cx, |_, window, _| window.remove_window());
+                return;
+            }
             for (index, scene) in SETTINGS_SCENES.into_iter().enumerate() {
                 if let Err(error) =
                     capture(scene, &output, index > 0, high_contrast, profile.path(), cx).await
@@ -1158,6 +1165,58 @@ async fn capture_artwork_clear(
         "GPUI: очистка обложек сохранила фокус, очередь и профиль ({})",
         scene.name
     );
+    Ok(())
+}
+
+async fn capture_layout(output: &Path, high_contrast: bool, cx: &mut AsyncApp) -> gpui::Result<()> {
+    let extra = [
+        Scene {
+            name: "1280x720",
+            width: 1280.,
+            height: 720.,
+            ..SETTINGS_SCENES[0]
+        },
+        Scene {
+            name: "1440x900",
+            width: 1440.,
+            height: 900.,
+            ..SETTINGS_SCENES[0]
+        },
+        Scene {
+            name: "minimum-125",
+            dpi: 120,
+            ..SETTINGS_SCENES[1]
+        },
+    ];
+    for (index, scene) in SETTINGS_SCENES.into_iter().chain(extra).enumerate() {
+        let window = open_settings(scene, index > 0, high_contrast, cx).await?;
+        let raw = AnyWindowHandle::from(window);
+        for (section, action) in [
+            ("connections", "settings-sign-in-opensubsonic"),
+            ("library", "settings-connect-folder"),
+            ("appearance", "appearance-palette-auto"),
+        ] {
+            window.update(cx, |view, _, cx| {
+                view.set_home_scroll_offset_for_capture(0., cx)
+            })?;
+            draw(raw, scene, None, cx)?;
+            let heading = format!("settings-{section}");
+            activate_control(raw, &format!("{heading}-shortcut"), cx)?;
+            let stem = format!("settings-{}-{section}", scene.name);
+            draw(raw, scene, Some(&output.join(format!("{stem}.png"))), cx)?;
+            let tree = accessibility(raw, &output.join(format!("{stem}-a11y.json")), cx)?;
+            require_node(&tree, action)?;
+            if tree["gpui_focus"].as_str().is_none_or(|focus| {
+                tree["nodes"][focus]["element_id"] != format!("Name({heading:?})")
+            }) {
+                return Err(io::Error::other(format!(
+                    "Ярлык {heading} не передал фокус заголовку."
+                ))
+                .into());
+            }
+        }
+        raw.update(cx, |_, window, _| window.remove_window())?;
+    }
     Ok(())
 }
 

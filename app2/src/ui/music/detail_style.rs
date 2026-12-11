@@ -123,6 +123,20 @@ impl HeroSize {
         }
     }
 
+    pub(super) fn artist(width: f32, compact: bool) -> Self {
+        let room = hero_room(width);
+        Self {
+            cover: if compact { 76. } else { 124. + 20. * room },
+            title: if compact {
+                text::PAGE_TITLE_COMPACT
+            } else {
+                text::PAGE_TITLE + 6. * room
+            },
+            gap: if compact { space::MD } else { space::LG },
+            vertical_inset: if compact { space::SM } else { space::LG },
+        }
+    }
+
     pub(in crate::ui) fn expanded_height(self) -> f32 {
         self.cover + self.vertical_inset * 2.
     }

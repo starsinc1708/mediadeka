@@ -58,8 +58,8 @@ impl MainView {
                     .debug_selector(|| "home-accounts".into())
                     .h(px(size::SM))
                     .flex_none()
-                    .gap(px(space::XS))
-                    .px(px(if compact { 0. } else { space::SM }))
+                    .gap(px(space::SM))
+                    .px(px(if compact { 0. } else { space::MD }))
                     .rounded(px(playlist::RADIUS)),
                 self.glass_controls(cx),
                 ControlState::default(),
@@ -70,11 +70,16 @@ impl MainView {
             .when(compact, |card| card.justify_center())
             .child(
                 Icon::new(IconName::Plug)
-                    .pixel_size(px(playlist::metrics::GLYPH))
+                    .pixel_size(px(18.))
                     .color(secondary()),
             )
             .when(compact, |card| {
-                card.children(state.map(|(_, _, color)| status_dot(color)))
+                card.relative().children(state.map(|(_, _, color)| {
+                    status_dot(color)
+                        .absolute()
+                        .right(px(space::SM))
+                        .bottom(px(space::XS))
+                }))
             })
             .when(!compact, |card| {
                 card.children(accounts.iter().take(MARKS).map(|account| {

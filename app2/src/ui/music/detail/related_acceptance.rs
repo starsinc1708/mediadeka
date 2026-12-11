@@ -165,6 +165,7 @@ async fn verify(
     assert!(portrait.contains(details.monthly_listeners_caption.as_deref().unwrap()));
     assert!(portrait.contains("music-object-artwork"));
     assert!(!portrait.contains(LEGACY_CURRENT) && !portrait.contains(LEGACY_DUPLICATE));
+    unified_artist::press(window, "artist-section-related", cx)?;
     let target = ObjectRef::from_item(PROVIDER, &details.related[1]).unwrap();
     let destination_title = &details.related[1].title;
     let before_count = window.update(cx, |view, _, _| view.player_snapshot.queue_len)?;
@@ -179,22 +180,21 @@ async fn verify(
         cx.notify();
     })?;
     let tree = tab_to(window, destination_title, cx)?;
+    assert!(unified_artist::active_tab(&tree, "artist-section-related"));
     if compact {
         assert_eq!(tree["frame"]["scale_factor"], 1.5);
     }
     let focused = draw(window, mode, "related-focused", cx)?;
     assert!(focused.contains("music-object-artwork"));
-    if !compact {
-        let cover = window.update(cx, |view, window, _| {
-            view.rendered_hero_artwork_for_capture(window)
-        })?;
-        assert!(
-            cover.is_some_and(|bounds| bounds.size.width > px(120.)),
-            "the wide reduced-motion Hero must still occupy its remaining scroll footprint"
-        );
-    }
+    let cover = window.update(cx, |view, window, _| {
+        view.rendered_hero_artwork_for_capture(window)
+    })?;
+    assert!(cover.is_some_and(|bounds| {
+        bounds.size.width == bounds.size.height
+            && bounds.size.width >= px(44.)
+            && bounds.size.width <= px(144.)
+    }));
     let scroll = window.update(cx, |view, _, _| view.scroll.offset())?;
-    assert!(scroll.y < px(0.));
     let enter = Keystroke::parse("enter")?;
     key(window, &enter, cx)?;
     wait_for(window, cx, destination_title, |view, _| {
@@ -219,20 +219,26 @@ async fn verify(
             && view.music_semantics_for_capture()["details"]["title"] == title
     })
     .await?;
-    draw(window, mode, "returned", cx)?;
+    let returned = serde_json::from_str::<Value>(&draw(window, mode, "returned", cx)?)?;
+    assert!(unified_artist::active_tab(
+        &returned,
+        "artist-section-related"
+    ));
     let resumed = window.update(cx, |view, _, cx| {
         assert!(matches!(view.player_snapshot.status, Status::Playing));
         assert_eq!(view.player_snapshot.queue_len, before_count);
         let resumed = view.player.read(cx).position();
         assert!(resumed > position);
         assert!((view.scroll.offset().y - scroll.y).abs() < px(2.));
-        view.scroll
-            .set_offset(point(px(0.), -view.scroll.max_offset().y));
-        cx.notify();
         resumed
     })?;
-    let end = draw(window, mode, "biography", cx)?;
-    assert!(end.contains("Об исполнителе"));
+    unified_artist::press(window, "artist-section-information", cx)?;
+    let biography = serde_json::from_str::<Value>(&draw(window, mode, "biography", cx)?)?;
+    assert!(unified_artist::active_tab(
+        &biography,
+        "artist-section-information"
+    ));
+    assert!(unified_artist::node(&biography, "music-artist-biography-text").is_some());
     println!(
         "{mode}: {} → {} ({}) → Back, playback {position:.2} → {resumed:.2} s, scroll restored {:.1} DIP",
         title,

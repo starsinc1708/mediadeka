@@ -85,7 +85,6 @@ pub(in crate::ui) const SHELF_TAB_ARTWORK: u32 = 0x4b3a2f;
 
 // Login and settings
 pub(in crate::ui) const SETTINGS_ERROR_BACKGROUND: u32 = 0x402638;
-pub(in crate::ui) const SETTINGS_ROW_DIVIDER: u32 = DIVIDER;
 
 pub(in crate::ui) fn notice_surface(warning: bool) -> Hsla {
     if warning {

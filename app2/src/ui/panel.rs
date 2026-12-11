@@ -729,11 +729,6 @@ impl MainView {
     }
 
     fn panel_header(&self, title: Option<&'static str>, compact: bool, cx: &Context<Self>) -> Div {
-        let divider = if self.fluid_high_contrast(cx) {
-            gpui::Hsla::from(rgb(tokens::contrast::RULE))
-        } else {
-            gpui::Hsla::from(rgb(tokens::RULE)).alpha(0.55)
-        };
         let glass = self.glass_controls(cx);
         let tabs = div()
             .id("right-panel-tabs")
@@ -763,7 +758,9 @@ impl MainView {
                     .flex_1()
                     .justify_center()
                     .relative();
-                let control = ControlVariant::Tab.with_density(control, ControlDensity::Compact);
+                let control = ControlVariant::Tab
+                    .with_density(control, ControlDensity::Compact)
+                    .px(px(space::XS));
                 paint_section_tab(control, glass, selected)
                     .text_size(px(tokens::text::CAPTION))
                     .child(div().min_w_0().truncate().child(label))
@@ -795,10 +792,8 @@ impl MainView {
             } else {
                 size::LG + space::XS
             }))
-            .px(px(space::SM))
+            .px(px(space::MD))
             .gap(px(space::XS))
-            .border_b_1()
-            .border_color(divider)
             .when_some(title, |header, title| {
                 header.child(
                     div()

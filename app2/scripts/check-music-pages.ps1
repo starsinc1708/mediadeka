@@ -161,14 +161,15 @@ try {
     $report.artist = [ordered]@{ title = Semantic $artist;
         related = Semantic (Await { Element $root 'music-related-artists' } 'Related artist panel missing.');
         releases = Semantic (Await { Element $root 'music-object-releases' } 'Artist releases missing.') }
-    $showTracks = Await { Element $root 'music-artist-show-tracks' } 'Artist track disclosure missing.'
+    $showTracks = Await { Element $root 'music-artist-show-tracks' } 'Artist track tab action missing.'
     Invoke-Element $showTracks
-    $null = Await { (Element $root 'music-artist-show-tracks').Current.Name -eq 'Свернуть треки' } 'Artist tracks did not expand.'
-    $report.artist.expandedTracks = $true
+    $null = Await { Element $root 'artist-section-tracks-content' } 'The full artist track list did not open.'
+    $report.artist.tracksTab = $true
     Invoke-Element (Await { Element $root 'workspace-back' } 'Back action missing.')
     $null = Await { (Element $root 'music-object-title').Current.Name -eq $VerifiedReleaseTitle } 'Back did not restore the release.'
     Invoke-Element (Await { Element $root 'workspace-forward' } 'Forward action missing.')
     $null = Await { (Element $root 'music-object-title').Current.Name -like '*Страусов' } 'Forward did not restore the artist.'
+    $null = Await { Element $root 'artist-section-tracks-content' } 'Forward did not restore the artist tracks tab.'
     $report.history = $true
 
     Invoke-Element (Await { Element $root 'home-liked' } 'Liked navigation missing.')

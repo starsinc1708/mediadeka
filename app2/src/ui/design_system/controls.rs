@@ -37,36 +37,14 @@ pub(in crate::ui) fn control_availability(
     })
 }
 
-pub(in crate::ui) fn paint_page_tab(
-    control: Stateful<Div>,
-    material: Material,
-    selected: bool,
-) -> Stateful<Div> {
-    ControlVariant::Tab
-        .paint(control, material, ControlState::default())
-        .rounded(px(tokens::radius::CONTROL))
-        .when(selected, |tab| {
-            tab.text_color(rgb(if material.contrast() {
-                contrast::PRIMARY
-            } else {
-                tokens::PRIMARY
-            }))
-        })
+pub(in crate::ui) fn selection_fill(high_contrast: bool) -> Hsla {
+    if high_contrast {
+        rgb(contrast::SELECTED).into()
+    } else {
+        Hsla::from(rgb(action::HOVER)).alpha(metrics::SELECT_WASH)
+    }
 }
 
-pub(in crate::ui) fn tab_selection_marker(material: Material) -> Div {
-    let accent = material.kind(Kind::Emissive).style(Interaction::Rest).flat;
-    div()
-        .w(px(metrics::SELECTION_WIDTH))
-        .max_w_full()
-        .h(px(metrics::SELECTION_HEIGHT))
-        .rounded_full()
-        .bg(accent)
-}
-
-/// A neutral shared surface for related secondary commands. Each child keeps
-/// its own hover, focus and semantics; the cluster only supplies the backing
-/// and the hairline dividers, so no command is duplicated.
 pub(in crate::ui) fn action_cluster(
     id: &'static str,
     material: Material,
@@ -90,26 +68,6 @@ pub(in crate::ui) fn action_cluster(
     } else {
         Hsla::from(rgb(tokens::SURFACE)).alpha(0.55)
     };
-    let edge = Hsla::from(rgb(if hc { contrast::RULE } else { tokens::RULE })).alpha(if hc {
-        1.
-    } else {
-        0.45
-    });
-
-    let mut children = Vec::with_capacity(actions.len() * 2);
-    for (index, action) in actions.into_iter().enumerate() {
-        if index > 0 {
-            children.push(
-                div()
-                    .w(px(metrics::DIVIDER_WIDTH))
-                    .h(px(if compact { space::MD } else { space::LG }))
-                    .flex_none()
-                    .bg(edge)
-                    .into_any_element(),
-            );
-        }
-        children.push(action);
-    }
     div()
         .id(id)
         .accessibility_id(id)
@@ -125,9 +83,14 @@ pub(in crate::ui) fn action_cluster(
         }))
         .bg(fill)
         .border_1()
-        .border_color(edge)
+        .border_color(if hc {
+            rgb(contrast::RULE).into()
+        } else {
+            transparent_black()
+        })
         .p(px(metrics::CLUSTER_INSET))
-        .children(children)
+        .gap(px(metrics::DIVIDER_WIDTH))
+        .children(actions)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -135,6 +98,7 @@ pub(in crate::ui) enum ControlVariant {
     PrimaryCircle,
     PrimaryButton,
     SecondaryButton,
+    DestructiveButton,
     TransportIcon,
     GhostIcon,
     TextAction,
@@ -256,7 +220,7 @@ impl ControlVariant {
             Self::PrimaryCircle | Self::TransportIcon => radius::PILL,
             Self::SearchInput if global_search => radius::GLOBAL_SEARCH,
             Self::SearchInput => radius::INPUT,
-            Self::Tab => radius::THUMB,
+            Self::Tab | Self::DestructiveButton => radius::CONTROL,
             Self::MenuItem => radius::MENU_ITEM,
             Self::PrimaryButton
             | Self::SecondaryButton
@@ -326,7 +290,17 @@ impl ControlVariant {
                     neutral.alpha(0.065)
                 },
             )
-        } else if self == Self::SecondaryButton {
+        } else if self == Self::DestructiveButton && interactive && !hc {
+            let ink = Hsla::from(rgb(tokens::ERROR));
+            let alpha = if pressed {
+                0.18
+            } else if hovered {
+                0.14
+            } else {
+                0.08
+            };
+            (ink.alpha(alpha), ink, transparent_black())
+        } else if matches!(self, Self::SecondaryButton | Self::DestructiveButton) {
             let bg = if hc {
                 rgb(if state.active || pressed {
                     contrast::SELECTED
@@ -361,6 +335,21 @@ impl ControlVariant {
                     focus
                 },
                 edge,
+            )
+        } else if self == Self::Tab && state.active && interactive {
+            let fill = if hc {
+                selection_fill(true)
+            } else if pressed {
+                wash(metrics::PRESS_WASH)
+            } else if hovered {
+                wash(metrics::SELECT_WASH + metrics::HOVER_WASH)
+            } else {
+                selection_fill(false)
+            };
+            (
+                fill,
+                if hc { material.active_ink() } else { focus },
+                transparent_black(),
             )
         } else if self == Self::SelectTrigger {
             let engaged = state.active || state.expanded;
@@ -515,8 +504,10 @@ mod tests {
         tokens::SURFACE,
         tokens::ELEVATED,
     ];
-    const VARIANTS: [ControlVariant; 10] = [
+    const VARIANTS: [ControlVariant; 12] = [
         ControlVariant::PrimaryCircle,
+        ControlVariant::PrimaryButton,
+        ControlVariant::DestructiveButton,
         ControlVariant::SecondaryButton,
         ControlVariant::TransportIcon,
         ControlVariant::GhostIcon,

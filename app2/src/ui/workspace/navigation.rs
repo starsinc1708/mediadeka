@@ -14,11 +14,8 @@ use crate::{
     ui::{
         MainView,
         assets::mark,
-        components::{
-            Activate, button, fluid_selection_marker, focus_reveal::RevealFocusedItem,
-            paint_section_tab,
-        },
-        design_system::controls::{ControlState, ControlVariant},
+        components::{Activate, button, focus_reveal::RevealFocusedItem, paint_section_tab},
+        design_system::controls::{ControlState, ControlVariant, selection_fill},
         fluid_glass::tokens::{self as fluid, radius, space, text},
     },
 };
@@ -30,8 +27,8 @@ use crate::ui::theme::playlist::metrics::{NAV_COMPACT, NAV_WIDTH};
 pub(super) use layout::SidebarLayout;
 use layout::{Destination, PRIMARY, SETTINGS};
 
-const FULL_NAV_TOP_PADDING: f32 = 14.;
-const FULL_NAV_LINK_MARGIN: f32 = 20.;
+const FULL_NAV_TOP_PADDING: f32 = space::LG;
+const FULL_NAV_LINK_MARGIN: f32 = space::SM;
 
 pub(super) struct SidebarMotion {
     pub(super) from: f32,
@@ -282,7 +279,7 @@ impl MainView {
                                         )
                                 })
                                 .when(!full, |links| {
-                                    links.child(library_separator(compact, sidebar)).children(
+                                    links.child(library_separator(sidebar)).children(
                                         sidebar.library().iter().copied().enumerate().map(
                                             |(index, link)| {
                                                 self.reveal_sidebar_focus(
@@ -369,7 +366,8 @@ impl MainView {
                             .min_w_0()
                             .min_h_0()
                             .justify_center()
-                            .gap(px(space::XS))
+                            .gap(px(space::SM))
+                            .text_size(px(text::NAVIGATION))
                             .when(compact, |tab| tab.w_full().tooltip(guise::tooltip(label)))
                             .when(!compact, |tab| tab.h_full()),
                         material,
@@ -442,13 +440,7 @@ impl MainView {
                 .top(px(position))
                 .h(px(layout.row()))
                 .rounded(px(radius::CONTROL))
-                .bg(fluid_highlight(high_contrast))
-                .when(high_contrast, |highlight| {
-                    highlight
-                        .border_1()
-                        .border_color(rgb(fluid::contrast::ACCENT))
-                })
-                .child(fluid_selection_marker(high_contrast)),
+                .bg(selection_fill(high_contrast)),
         )
     }
 
@@ -495,9 +487,7 @@ impl MainView {
             })
             .when(!compact, |link| link.px(px(NAV_INSET)))
             .when(selected && page == Page::Settings, |link| {
-                link.relative()
-                    .bg(fluid_highlight(high_contrast))
-                    .child(fluid_selection_marker(high_contrast))
+                link.bg(selection_fill(high_contrast))
             })
             .text_color(if selected {
                 if high_contrast {
@@ -517,17 +507,7 @@ impl MainView {
                 FontWeight::MEDIUM
             });
         let link = link
-            .child(Icon::new(glyph).pixel_size(px(18.)).color(if selected {
-                if high_contrast {
-                    gpui::Hsla::from(rgb(fluid::contrast::ACCENT))
-                } else {
-                    gpui::Hsla::from(rgb(fluid::ACCENT))
-                }
-            } else if high_contrast {
-                gpui::Hsla::from(rgb(fluid::contrast::SECONDARY))
-            } else {
-                gpui::Hsla::from(rgb(fluid::SECONDARY))
-            }))
+            .child(Icon::new(glyph).pixel_size(px(18.)))
             .when(!compact, |link| {
                 link.child(div().min_w_0().truncate().child(label))
             });
@@ -568,14 +548,6 @@ fn section_tabs_height(compact: bool) -> f32 {
     }
 }
 
-fn fluid_highlight(high_contrast: bool) -> gpui::Hsla {
-    if high_contrast {
-        rgb(fluid::contrast::SELECTED).into()
-    } else {
-        gpui::Hsla::from(rgb(fluid::ACTIVE)).alpha(0.72)
-    }
-}
-
 fn section_label(label: &'static str) -> Div {
     div()
         .h(px(CONTROL_SMALL))
@@ -588,21 +560,8 @@ fn section_label(label: &'static str) -> Div {
         .child(label)
 }
 
-fn library_separator(compact: bool, layout: SidebarLayout) -> Div {
-    div()
-        .h(px(layout.separator_height()))
-        .flex_none()
-        .flex()
-        .items_center()
-        .justify_center()
-        .px(px(NAV_INSET))
-        .child(
-            div()
-                .h(px(1.))
-                .bg(rgb(fluid::RULE))
-                .when(compact, |line| line.w(px(24.)))
-                .when(!compact, |line| line.w_full()),
-        )
+fn library_separator(layout: SidebarLayout) -> Div {
+    div().h(px(layout.separator_height())).flex_none()
 }
 
 #[cfg(feature = "capture")]

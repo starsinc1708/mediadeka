@@ -2,7 +2,7 @@ use gpui::{
     AnyElement, App, Context, Div, FontWeight, IntoElement, KeyDownEvent, Role, SharedString,
     Window, div, hsla, prelude::*, px, rgb,
 };
-use guise::{Button, Icon, IconName, Variant};
+use guise::{Button, Icon, IconName, Size, theme};
 
 use crate::{
     providers::ProviderId,
@@ -17,7 +17,9 @@ use crate::ui::{
         controls::{ControlState, ControlVariant},
         materials::Material,
     },
-    theme::{ACCENT, SECONDARY, SETTINGS_ERROR_BACKGROUND, SETTINGS_ROW_DIVIDER, secondary},
+    fluid_glass::tokens::{space, text},
+    settings::presentation,
+    theme::{SETTINGS_ERROR_BACKGROUND, secondary},
 };
 
 const DASHBOARD: &str = "https://developer.spotify.com/dashboard/soloist";
@@ -52,66 +54,73 @@ impl MainView {
             .clone()
             .tab_index(order)
             .tab_stop(interactive);
-        let control = Button::new("settings-soloist", crate::tr!("soloist.configure"))
-            .variant(Variant::Default)
+        let glass = self.glass_controls(cx);
+        let palette = theme(cx);
+        let control = ControlVariant::SecondaryButton
+            .text_button(
+                Button::new("settings-soloist", crate::tr!("soloist.configure")),
+                glass,
+            )
             .track_focus(&focus)
             .accessible_name(crate::tr!("soloist.configure-a11y"))
-            .size(guise::Size::Xs);
+            .size(Size::Xs);
         let control = if interactive {
             control.on_click(cx.listener(|view, _, window, cx| view.open_soloist(None, window, cx)))
         } else {
             control.disabled(true)
         };
-        div()
+        presentation::control_row()
             .id("settings-soloist-row")
             .accessibility_id("settings-soloist-row")
             .role(Role::Group)
             .aria_label("Spotify Soloist")
-            .min_h(px(52.))
-            .px(px(13.))
-            .gap(px(12.))
-            .border_t_1()
-            .border_color(rgb(SETTINGS_ROW_DIVIDER))
-            .flex()
-            .items_center()
-            .child(
-                div()
-                    .size(px(25.))
-                    .flex_none()
-                    .flex()
-                    .justify_center()
-                    .items_center()
-                    .child(
-                        Icon::new(IconName::Headphones)
-                            .pixel_size(px(17.))
-                            .color(gpui::Hsla::from(rgb(ACCENT))),
-                    ),
-            )
+            .py(px(space::XS))
             .child(
                 div()
                     .flex_1()
-                    .min_w_0()
+                    .min_w(px(128.))
                     .flex()
-                    .flex_col()
+                    .items_start()
+                    .gap(px(space::SM))
                     .child(
                         div()
-                            .text_size(px(14.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child("Spotify Soloist"),
+                            .size(px(space::XL))
+                            .flex_none()
+                            .flex()
+                            .justify_center()
+                            .items_center()
+                            .child(
+                                Icon::new(IconName::Headphones)
+                                    .pixel_size(px(space::LG))
+                                    .color(palette.dimmed().hsla()),
+                            ),
                     )
                     .child(
                         div()
-                            .id("settings-soloist-status")
-                            .accessibility_id("settings-soloist-status")
-                            .role(Role::Status)
-                            .aria_label(status.clone())
-                            .text_size(px(12.))
-                            .text_color(rgb(SECONDARY))
-                            .truncate()
-                            .child(status),
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .child(
+                                div()
+                                    .text_size(px(text::CARD_TITLE))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child("Spotify Soloist"),
+                            )
+                            .child(
+                                div()
+                                    .id("settings-soloist-status")
+                                    .accessibility_id("settings-soloist-status")
+                                    .role(Role::Status)
+                                    .aria_label(status.clone())
+                                    .text_size(px(text::CAPTION))
+                                    .line_height(px(text::CAPTION * 1.4))
+                                    .text_color(palette.dimmed())
+                                    .child(status),
+                            ),
                     ),
             )
-            .child(control)
+            .child(presentation::row_actions().child(control))
     }
 
     pub(in crate::ui) fn soloist_overlay(

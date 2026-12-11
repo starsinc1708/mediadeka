@@ -12,7 +12,7 @@ mod language;
 mod lyrics_typography;
 mod network_diagnostics;
 mod offline_storage;
-mod presentation;
+pub(super) mod presentation;
 mod public_catalog;
 #[cfg(feature = "capture")]
 mod shader_debug;
@@ -28,7 +28,7 @@ use gpui::{
     Context, Div, FontWeight, IntoElement, Pixels, Role, Stateful, Window, canvas, div, prelude::*,
     px,
 };
-use guise::{Icon, IconName, theme};
+use guise::theme;
 
 use crate::state::{HomeView, Intent, Screen};
 
@@ -105,7 +105,6 @@ impl MainView {
     ) -> impl IntoElement {
         let interactive = !busy && !self.is_settings_login() && !self.soloist.is_open();
         let glass = self.glass_controls(cx);
-        let palette = theme(cx);
         let gap = px(if compact { space::LG } else { space::SECTION });
         let anchors: [SectionOffset; SETTINGS_SECTIONS.len()] =
             std::array::from_fn(|_| SectionOffset::default());
@@ -124,14 +123,14 @@ impl MainView {
             .line_height(px(title_size * 1.12))
             .font_weight(FontWeight::SEMIBOLD)
             .child(crate::tr!("settings.title"));
-        div().w_full().flex().child(
+        div().w_full().pr(px(space::MD)).flex().child(
             div()
                 .id("settings-page")
                 .accessibility_id("settings-page")
                 .role(Role::Group)
                 .aria_label(crate::tr!("settings.title"))
                 .w_full()
-                .max_w(px(1180.))
+                .max_w(px(960.))
                 .flex()
                 .flex_col()
                 .gap(gap)
@@ -142,9 +141,6 @@ impl MainView {
                         .flex_wrap()
                         .items_end()
                         .justify_between()
-                        .pb(px(if compact { 8. } else { 14. }))
-                        .border_b_1()
-                        .border_color(palette.border())
                         .child(
                             div()
                                 .flex()
@@ -181,11 +177,6 @@ impl MainView {
                 )
                 .child(
                     self.settings_section(1, section_size, compact, &anchors[1], cx)
-                        .child(presentation::intro(
-                            crate::tr!("settings.library.music-folders"),
-                            crate::tr!("settings.library.music-folders-description"),
-                            cx,
-                        ))
                         .child(self.local_folder_settings(interactive, cx))
                         .child(
                             presentation::subgroup(cx)
@@ -262,12 +253,9 @@ impl MainView {
         div()
             .w_full()
             .min_w_0()
-            .border_t_1()
-            .border_color(theme(cx).border())
-            .pt(px(if compact { space::MD } else { space::LG }))
             .flex()
             .flex_col()
-            .gap(px(space::MD))
+            .gap(px(if compact { space::MD } else { space::LG }))
             .child(self.settings_section_heading(index, heading_size, anchor, cx))
     }
 
@@ -369,7 +357,6 @@ impl MainView {
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         let glass = self.glass_controls(cx);
-        let palette = theme(cx);
         div()
             .id("settings-shortcuts")
             .accessibility_id("settings-shortcuts")
@@ -401,11 +388,6 @@ impl MainView {
                                 Tone::Quiet,
                             )
                             .child(title)
-                            .child(
-                                Icon::new(IconName::ArrowDown)
-                                    .pixel_size(px(text::METADATA))
-                                    .color(palette.dimmed().hsla()),
-                            )
                             .on_activate(cx.listener(move |view, _, window, cx| {
                                 let Some(offset) = anchor.get() else {
                                     return;
@@ -448,6 +430,9 @@ impl MainView {
                 canvas(
                     move |bounds, window, cx| {
                         let offset = bounds.top() - scroll.bounds().top() - scroll.offset().y;
+                        let clearance = (scroll.bounds().size.height * 0.05)
+                            .clamp(px(space::LG), px(space::SECTION));
+                        let offset = offset - clearance;
                         anchor.set(Some(offset));
                         if let Some(view) = jump {
                             window.defer(cx, move |window, cx| {

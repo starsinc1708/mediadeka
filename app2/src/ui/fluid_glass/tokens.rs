@@ -9,7 +9,7 @@ pub(in crate::ui) const PRIMARY: u32 = 0xf0edf4;
 pub(in crate::ui) const SECONDARY: u32 = 0xb5afbe;
 pub(in crate::ui) const MUTED: u32 = 0x9a94a3;
 pub(in crate::ui) const ACCENT: u32 = 0xffb778;
-pub(in crate::ui) const ACTIVE: u32 = 0x392b25;
+pub(in crate::ui) const ACTIVE: u32 = 0x393641;
 pub(in crate::ui) const RULE: u32 = 0x3b3642;
 pub(in crate::ui) const ERROR: u32 = 0xff9b9e;
 pub(in crate::ui) const WARNING: u32 = 0xffcb92;
@@ -81,11 +81,8 @@ pub(in crate::ui) mod control {
     pub const FOCUS: u32 = super::PRIMARY;
     pub const FOCUS_BORDER_ALPHA: f32 = 0.80;
     pub const FOCUS_SPREAD: f32 = 2.;
-    pub const SELECTION_WIDTH: f32 = 18.;
-    pub const SELECTION_HEIGHT: f32 = 2.;
-    pub const SELECTION_BOTTOM: f32 = 1.;
-    pub const CLUSTER_INSET: f32 = 2.;
     pub const DIVIDER_WIDTH: f32 = 1.;
+    pub const CLUSTER_INSET: f32 = 2.;
     pub const HOVER_WASH: f32 = 0.07;
     pub const PRESS_WASH: f32 = 0.10;
     pub const SELECT_WASH: f32 = 0.12;
@@ -95,11 +92,11 @@ pub(in crate::ui) mod control {
 
 pub(in crate::ui) mod popover {
     pub const RADIUS: f32 = 12.;
-    pub const INSET: f32 = 6.;
+    pub const INSET: f32 = super::space::SM;
     pub const OPACITY: f32 = 0.88;
-    pub const GLOSS: f32 = 0.27;
+    pub const GLOSS: f32 = 0.14;
     pub const BLUR: f32 = 18.;
-    pub const ITEM: f32 = 34.;
+    pub const ITEM: f32 = super::size::MD;
     pub const ICON: f32 = 18.;
     pub const DIVIDER: f32 = 7.;
     pub const ANCHOR_GAP: f32 = 5.;

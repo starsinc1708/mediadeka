@@ -447,6 +447,7 @@ async fn verify_window(
     assert_eq!(canonical_id(window, cx).await?, standard_catalog_id);
 
     open_address(window, YANDEX, ObjectKind::Artist, YANDEX_ARTIST, cx)?;
+    super::unified_artist::open_releases(window, cx).await?;
     let release_card = format!("artist-release-open-yandex-music-{YANDEX_ALBUM}");
     wait_source(window, &release_card, cx).await?;
     press(window, &release_card, cx)?;

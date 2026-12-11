@@ -17,9 +17,9 @@ use crate::{
     storage::LocalChange,
     ui::{
         MainView,
-        components::{Activate, button, glass_control::Tone},
-        design_system::controls::{ControlState, control_availability},
-        fluid_glass::tokens,
+        components::{Activate, button},
+        design_system::controls::{ControlState, ControlVariant, control_availability},
+        fluid_glass::tokens::{self, space, text},
         theme::secondary,
     },
 };
@@ -36,7 +36,7 @@ impl MainView {
         let glass = self.glass_controls(cx);
         let palette = theme(cx);
         let interactive = !self.is_settings_login() && !self.soloist.is_open();
-        let row_gap = px(if compact { 12. } else { 18. });
+        let row_gap = px(if compact { space::MD } else { space::LG });
         let control = |id: &'static str, label: &'static str, selected: bool, order: isize| {
             let choice = button(id, label, order)
                 .role(Role::RadioButton)
@@ -46,27 +46,23 @@ impl MainView {
                 } else {
                     Toggled::False
                 })
-                .h(px(32.))
-                .px(px(12.))
-                .rounded(px(9.))
-                .text_size(px(13.))
+                .h(px(tokens::size::SM))
+                .px(px(space::MD))
+                .text_size(px(text::METADATA))
                 .font_weight(if selected {
                     FontWeight::SEMIBOLD
                 } else {
                     FontWeight::MEDIUM
                 })
                 .child(label);
-            glass.paint_enabled(
-                choice,
-                if selected {
-                    Tone::Selected
-                } else {
-                    Tone::Quiet
-                },
-                interactive,
-            )
+            let state = ControlState {
+                active: selected,
+                disabled: !interactive,
+                ..ControlState::default()
+            };
+            control_availability(ControlVariant::Tab.paint(choice, glass, state), state)
         };
-        let mut palette_choices = div().flex().flex_wrap().items_center().gap(px(8.));
+        let mut palette_choices = div().flex().flex_wrap().items_center().gap(px(space::SM));
         for (index, choice) in GlassPalette::ALL.into_iter().enumerate() {
             let selected = self.appearance.palette == choice;
             let id = match choice {
@@ -99,13 +95,13 @@ impl MainView {
             .aria_label(crate::tr!("settings.palette.heading"))
             .flex()
             .items_start()
-            .gap(px(8.))
+            .gap(px(space::SM))
             .child(
                 div()
                     .flex_none()
                     .flex()
                     .items_center()
-                    .h(px(32.))
+                    .h(px(tokens::size::SM))
                     .w(px(if compact { 118. } else { 150. }))
                     .text_size(px(12.))
                     .text_color(palette.dimmed())
@@ -119,7 +115,7 @@ impl MainView {
             .gap(row_gap)
             .child(
                 div()
-                    .text_size(px(13.))
+                    .text_size(px(text::METADATA))
                     .text_color(palette.dimmed())
                     .child(crate::tr!("settings.palette.instant")),
             )
@@ -128,18 +124,14 @@ impl MainView {
             .child(self.track_columns_control(interactive, cx))
             .child(
                 div()
-                    .border_t_1()
-                    .border_color(palette.border())
-                    .pt(px(if compact { 14. } else { 20. }))
+                    .pt(px(space::SM))
                     .child(self.visual_settings(compact, cx)),
             );
         #[cfg(feature = "capture")]
         if self.settings_diagnostics {
             section = section.child(
                 div()
-                    .border_t_1()
-                    .border_color(palette.border())
-                    .pt(px(if compact { 14. } else { 20. }))
+                    .pt(px(space::SM))
                     .flex()
                     .flex_col()
                     .gap(px(12.))
@@ -155,7 +147,7 @@ impl MainView {
                         .id("appearance-error")
                         .accessibility_id("appearance-error")
                         .role(Role::Alert)
-                        .text_size(px(13.))
+                        .text_size(px(text::METADATA))
                         .text_color(rgb(tokens::contrast::ACCENT))
                         .child(error),
                 )
@@ -177,14 +169,14 @@ impl MainView {
         div()
             .flex()
             .items_start()
-            .gap(px(10.))
+            .gap(px(space::SM))
             .child(
                 div()
                     .flex_none()
                     .flex()
                     .items_center()
                     .h(px(tokens::size::SM))
-                    .text_size(px(13.))
+                    .text_size(px(text::METADATA))
                     .text_color(secondary())
                     .child(crate::tr!("settings.palette.density")),
             )
@@ -193,7 +185,7 @@ impl MainView {
                     .flex()
                     .flex_wrap()
                     .items_center()
-                    .gap(px(10.))
+                    .gap(px(space::SM))
                     .flex_1()
                     .min_w_0()
                     .children(
@@ -229,14 +221,14 @@ impl MainView {
         div()
             .flex()
             .items_start()
-            .gap(px(10.))
+            .gap(px(space::SM))
             .child(
                 div()
                     .flex_none()
                     .flex()
                     .items_center()
                     .h(px(tokens::size::SM))
-                    .text_size(px(13.))
+                    .text_size(px(text::METADATA))
                     .text_color(secondary())
                     .child(crate::tr!("settings.palette.columns")),
             )
@@ -245,7 +237,7 @@ impl MainView {
                     .flex()
                     .flex_wrap()
                     .items_center()
-                    .gap(px(10.))
+                    .gap(px(space::SM))
                     .flex_1()
                     .min_w_0()
                     .children(

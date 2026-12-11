@@ -18,13 +18,16 @@ use crate::{
     },
 };
 
-use super::{detail::Detail, detail_style, heading};
+use super::{
+    detail::{Detail, artist_sections::ArtistTab},
+    detail_style, heading,
+};
 use discography::{open_id, play_id, source_id};
 
 #[derive(Clone, Default, PartialEq, Eq)]
 pub(in crate::ui) struct ReleaseFilters {
     sources: BTreeSet<ProviderId>,
-    kind: Option<ReleaseKind>,
+    kind: ReleaseType,
     oldest_first: bool,
 }
 
@@ -34,7 +37,7 @@ impl ReleaseFilters {
     }
 
     fn accepts(&self, release: &ArtistRelease) -> bool {
-        self.kind.is_none_or(|kind| release.kind == Some(kind))
+        self.kind.accepts(release.kind)
             && release
                 .variants
                 .iter()
@@ -42,11 +45,37 @@ impl ReleaseFilters {
     }
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum ReleaseType {
+    #[default]
+    All,
+    Album,
+    Ep,
+    Single,
+    Other,
+}
+
+impl ReleaseType {
+    fn of(kind: Option<ReleaseKind>) -> Self {
+        match kind {
+            Some(ReleaseKind::Album) => Self::Album,
+            Some(ReleaseKind::Ep) => Self::Ep,
+            Some(ReleaseKind::Single) => Self::Single,
+            None => Self::Other,
+        }
+    }
+
+    fn accepts(self, kind: Option<ReleaseKind>) -> bool {
+        self == Self::All || self == Self::of(kind)
+    }
+}
+
 #[derive(Clone)]
 pub(in crate::ui) struct ArtistLocation {
     pub(in crate::ui) scroll: Pixels,
     pub(super) filters: ReleaseFilters,
-    pub(super) show_all_tracks: bool,
+    pub(super) tab: ArtistTab,
+    pub(super) singles_filter: Option<bool>,
     pub(super) focus: Option<ReleaseFocus>,
 }
 
@@ -106,7 +135,7 @@ impl FocusRestore {
 pub(super) struct Discography {
     indices: std::rc::Rc<[usize]>,
     sources: BTreeSet<ProviderId>,
-    kinds: [bool; 3],
+    kinds: [bool; 5],
     max_actions: usize,
     has_caption: bool,
 }
@@ -119,7 +148,8 @@ impl Detail {
     ) {
         self.release_filters =
             location.map_or_else(ReleaseFilters::default, |place| place.filters.clone());
-        self.show_all_tracks = location.is_some_and(|place| place.show_all_tracks);
+        self.artist_tab = location.map_or(ArtistTab::default(), |place| place.tab);
+        self.singles_filter = location.and_then(|place| place.singles_filter);
         self.artist_return = location.and_then(|place| place.focus.clone());
         self.artist_restore = self
             .artist_return
@@ -175,7 +205,7 @@ impl Detail {
             .iter()
             .any(|&i| profile.releases[i].date.is_some() || profile.releases[i].kind.is_some());
         let mut sources = BTreeSet::new();
-        let mut kinds = [false; 3];
+        let mut kinds = [false; 5];
         for release in &profile.releases {
             sources.extend(
                 release
@@ -183,12 +213,7 @@ impl Detail {
                     .iter()
                     .map(|variant| variant.object.provider),
             );
-            match release.kind {
-                Some(ReleaseKind::Album) => kinds[0] = true,
-                Some(ReleaseKind::Single) => kinds[1] = true,
-                Some(ReleaseKind::Ep) => kinds[2] = true,
-                None => {}
-            }
+            kinds[ReleaseType::of(release.kind) as usize] = true;
         }
         self.discography = Discography {
             sources,
@@ -213,7 +238,8 @@ impl MainView {
         (detail.target.object.kind == crate::music::ObjectKind::Artist).then(|| ArtistLocation {
             scroll,
             filters: detail.release_filters.clone(),
-            show_all_tracks: detail.show_all_tracks,
+            tab: detail.artist_tab,
+            singles_filter: detail.singles_filter,
             focus: detail.artist_return.clone(),
         })
     }
@@ -226,19 +252,35 @@ impl MainView {
             detail
                 .artist
                 .as_ref()
-                .is_some_and(|profile| restore.available(profile, &detail.release_filters))
+                .is_some_and(|profile| self.artist_focus_available(detail, profile, restore))
         }) || !self.music_request_pending()
     }
 
     pub(in crate::ui) fn take_artist_release_focus(&mut self) -> Option<FocusHandle> {
-        let detail = self.music.object.as_mut()?;
-        let restore = detail.artist_restore.as_mut()?;
-        if restore.applied || !restore.available(detail.artist.as_ref()?, &detail.release_filters) {
+        let detail = self.music.object.as_ref()?;
+        let restore = detail.artist_restore.as_ref()?;
+        if restore.applied || !self.artist_focus_available(detail, detail.artist.as_ref()?, restore)
+        {
             return None;
         }
+        let detail = self.music.object.as_mut()?;
+        let restore = detail.artist_restore.as_mut()?;
         restore.applied = true;
         detail.restoring_alias_focus = false;
         Some(restore.handle.clone())
+    }
+
+    fn artist_focus_available(
+        &self,
+        detail: &Detail,
+        profile: &ArtistProfile,
+        restore: &FocusRestore,
+    ) -> bool {
+        match detail.artist_tab {
+            ArtistTab::Overview => restore.available(profile, &ReleaseFilters::default()),
+            ArtistTab::Releases => restore.available(profile, &detail.release_filters),
+            _ => false,
+        }
     }
 
     pub(super) fn artist_sources(

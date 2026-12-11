@@ -55,6 +55,7 @@ impl MainView {
         }
         let size = match page.reference.kind {
             ObjectKind::Collection => detail_style::HeroSize::fluid(width, compact, false),
+            ObjectKind::Artist => detail_style::HeroSize::artist(width, compact),
             _ => detail_style::HeroSize::catalog(width, compact),
         };
         let offset = scroll_offset(&self.scroll);

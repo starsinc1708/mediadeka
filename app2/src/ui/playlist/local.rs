@@ -6,13 +6,15 @@ use std::sync::{
 };
 
 use gpui::{Context, Div, Role, div, prelude::*, px, rgb};
-use guise::{Button, Icon, IconName, Variant};
+use guise::{Button, Icon, IconName, Size, Variant};
 
 use crate::{
     storage::ImportProgress,
     ui::{
-        components::{Activate, button, heading},
+        components::{Activate, button},
         design_system::controls::{ControlState, ControlVariant},
+        fluid_glass::tokens::space,
+        settings::presentation,
         theme::PRIMARY,
     },
 };
@@ -295,22 +297,33 @@ impl MainView {
         cx: &Context<Self>,
     ) -> Div {
         let ui = &self.playlist;
-        let button = Button::new("settings-connect-folder", tr!("playlist.folder.connect"))
-            .variant(Variant::Default)
+        let glass = self.glass_controls(cx);
+        let connect = ControlVariant::SecondaryButton
+            .text_button(
+                Button::new("settings-connect-folder", tr!("playlist.folder.connect")),
+                glass,
+            )
+            .size(Size::Xs)
             .disabled(!interactive || ui.local_busy)
             .tab_order(699)
             .on_click(cx.listener(|view, _, _, cx| {
                 view.choose_playlist_paths(super::actions::ImportPaths::ConnectedFolder, cx);
             }));
+        let info = presentation::intro(
+            tr!("settings.library.music-folders"),
+            tr!("settings.library.music-folders-description"),
+            cx,
+        );
         div()
+            .w_full()
+            .min_w_0()
             .flex()
             .flex_col()
-            .gap(px(8.))
-            .child(heading(tr!("playlist.folder.heading"), 18.))
+            .gap(px(space::SM))
             .child(
-                div().child(
-                    ControlVariant::DialogAction.dialog_button(button, self.glass_controls(cx)),
-                ),
+                presentation::control_row()
+                    .child(div().flex_1().min_w(px(128.)).child(info))
+                    .child(presentation::row_actions().child(connect)),
             )
             .children(
                 ui.import
@@ -494,13 +507,16 @@ impl MainView {
                                 },
                             )
                             .variant(Variant::Light);
-                            ControlVariant::DialogAction
-                                .dialog_button(button, self.glass_controls(cx))
-                                .disabled(ui.local_busy)
-                                .tab_order(27)
-                                .on_click(
-                                    cx.listener(|view, _, _, cx| view.submit_local_change(cx)),
-                                )
+                            let action = if matches!(edit, Edit::Delete(_)) {
+                                ControlVariant::DestructiveButton
+                                    .text_button(button, self.glass_controls(cx))
+                            } else {
+                                ControlVariant::DialogAction
+                                    .dialog_button(button, self.glass_controls(cx))
+                            };
+                            action.disabled(ui.local_busy).tab_order(27).on_click(
+                                cx.listener(|view, _, _, cx| view.submit_local_change(cx)),
+                            )
                         })
                         .child(
                             Button::new("playlist-cancel-edit", tr!("playlist.cancel"))

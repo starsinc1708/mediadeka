@@ -325,10 +325,11 @@ fn shade(input: ShaderInput) -> vec4<f32> {
         * influence * (1.0 - dock_grade) * (0.92 + 0.14 * light.energy);
     color += spill;
     let caustic = junction_caustic(caustic_ray * dimensions, junction, light);
-    color += caustic;
+    color += 0.52 * caustic;
     let focused = color + (color - light.canvas) * (0.24 * flutes.y);
-    let neutral_chrome = max(dock_grade * 0.72, rail_grade * 0.62);
-    let subdued = mix(mix(focused, NEUTRAL_CANVAS, 0.24 * reading_grade), GLASS_TINT, neutral_chrome);
+    let neutral_chrome = max(dock_grade * 0.78, rail_grade * 0.74);
+    let ambient = mix(focused, vec3<f32>(dot(focused, vec3<f32>(0.2126, 0.7152, 0.0722))), 0.26);
+    let subdued = mix(mix(ambient, NEUTRAL_CANVAS, 0.16 + 0.32 * reading_grade), GLASS_TINT, neutral_chrome);
     let vignette = select(
         1.0,
         1.0 - 0.30 * smoothstep(0.30, 0.92, length((uv - vec2<f32>(0.5)) * vec2<f32>(1.05, 1.15))),
