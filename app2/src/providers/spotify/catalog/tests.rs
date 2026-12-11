@@ -164,3 +164,69 @@ fn spotify_track_metadata_retains_album_and_individual_artist_ids() {
     assert_eq!(page.artist_credits, page.tracks[0].artist_credits);
     assert_eq!(page.album_ref, page.tracks[0].album_ref);
 }
+
+#[test]
+fn spotify_artist_overview_only_enriches_the_bound_artist() {
+    use serde_json::json;
+
+    const ID: &str = "0000000000000000000001";
+    const URI: &str = "spotify:artist:0000000000000000000001";
+    let reference = ObjectRef::native(PROVIDER, ObjectKind::Artist, ID.to_owned()).unwrap();
+    let fixture = |address: Value| {
+        let mut artist = json!({
+            "profile": {
+                "biography": {"text": "Optional biography"},
+                "genres": ["Rock"],
+                "externalLinks": {"items": [
+                    {"url": "https://musicbrainz.org/artist/12345678-1234-1234-1234-123456789abc"}
+                ]}
+            },
+            "stats": {"monthlyListeners": 0}
+        });
+        artist
+            .as_object_mut()
+            .unwrap()
+            .extend(address.as_object().unwrap().clone());
+        json!({"artistUnion": artist})
+    };
+    for (address, bound) in [
+        (json!({}), false),
+        (json!({"id": null, "uri": null}), false),
+        (json!({"id": ID}), true),
+        (json!({"id": ID, "uri": null}), true),
+        (json!({"id": null, "uri": URI}), true),
+        (json!({"id": ID, "uri": URI}), true),
+        (json!({"id": 1, "uri": URI}), false),
+        (json!({"id": ID, "uri": {}}), false),
+        (json!({"id": "", "uri": URI}), false),
+        (json!({"id": "0000000000000000000002", "uri": URI}), false),
+        (
+            json!({"id": ID, "uri": "spotify:album:0000000000000000000001"}),
+            false,
+        ),
+    ] {
+        let mut page = MusicPage::new(reference.clone(), "Protobuf name".into());
+        page.artwork = Some("https://i.scdn.co/image/protobuf".into());
+        let original_page = page.clone();
+        let original_details = ArtistDetails {
+            biography: Some("Protobuf biography".into()),
+            ..Default::default()
+        };
+        let mut details = original_details.clone();
+
+        apply_artist_overview(&mut page, &mut details, &fixture(address));
+
+        assert_eq!(page, original_page);
+        if bound {
+            assert_eq!(details.biography.as_deref(), Some("Optional biography"));
+            assert_eq!(details.genres, ["Rock"]);
+            assert_eq!(details.monthly_listeners, Some(0));
+            assert_eq!(
+                details.identity_ids,
+                ["12345678-1234-1234-1234-123456789abc"]
+            );
+        } else {
+            assert_eq!(details, original_details);
+        }
+    }
+}
