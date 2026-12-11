@@ -302,6 +302,21 @@ fn shared_release_id_does_not_group_conflicting_version_markers() {
             2,
         ),
         (
+            "Title — Live at Wembley Deluxe",
+            None,
+            "Title — Live at Wembley",
+            None,
+            2,
+        ),
+        (
+            "Title — Live at Wembley Deluxe",
+            Some("Live at Wembley Deluxe"),
+            "Название — Live at Wembley Deluxe",
+            None,
+            1,
+        ),
+        ("Title — Live at Deluxe", None, "Название — Live", None, 1),
+        (
             "Title (Clean) — Remix Deluxe",
             None,
             "Title (Explicit) — Remix Deluxe",

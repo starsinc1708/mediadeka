@@ -268,9 +268,19 @@ fn title_has_edition(mut title: &str, version: &str) -> bool {
 }
 
 fn edition_title_markers(mut title: &str) -> BTreeSet<identity::VersionMarker> {
+    use identity::VersionMarker::{Live, Remaster};
+
     let mut markers = BTreeSet::new();
     while let Some((base, tail)) = edition_tail(title) {
         if let Some(suffix) = identity::edition_suffix_markers(tail) {
+            if (suffix.contains(&Live) || suffix.contains(&Remaster))
+                && let Some((qualified, ending)) = legacy_edition_tail(tail)
+                && dashed_edition_tail(title.trim_end()) == Some((base, tail))
+                && identity::edition_suffix_markers(qualified).as_ref() == Some(&suffix)
+                && let Some(ending_markers) = identity::edition_suffix_markers(ending)
+            {
+                markers.extend(ending_markers);
+            }
             markers.extend(suffix);
         }
         title = base;
@@ -287,17 +297,21 @@ fn edition_tail(title: &str) -> Option<(&str, &str)> {
             (!base.trim().is_empty()).then_some((base, tail))
         });
     bracket.or_else(|| {
-        let dashed = [" - ", " – ", " — "]
-            .into_iter()
-            .filter_map(|separator| title.rsplit_once(separator))
-            .filter(|(base, _)| !base.trim().is_empty())
-            .max_by_key(|(base, _)| base.len());
+        let dashed = dashed_edition_tail(title);
         legacy_edition_tail(title)
             .filter(|(base, _)| {
                 dashed.is_none_or(|(_, tail)| base.trim_end().len() > title.len() - tail.len())
             })
             .or(dashed)
     })
+}
+
+fn dashed_edition_tail(title: &str) -> Option<(&str, &str)> {
+    [" - ", " – ", " — "]
+        .into_iter()
+        .filter_map(|separator| title.rsplit_once(separator))
+        .filter(|(base, _)| !base.trim().is_empty())
+        .max_by_key(|(base, _)| base.len())
 }
 
 fn legacy_edition_tail(title: &str) -> Option<(&str, &str)> {
