@@ -9,7 +9,8 @@ const MAX_PACKET: usize = 8 * 1024 * 1024;
 
 const FIELDS: &str = "SELECT j.id,j.torrent,g.approval,j.file_index,j.expected,j.received,j.state,j.digest,j.extension,
     j.label,j.version,a.quality FROM jobs j JOIN grants g ON j.torrent=g.torrent
-    LEFT JOIN assets a ON a.digest=j.digest AND j.state IN ('published','imported')";
+    LEFT JOIN assets a ON a.digest=j.digest AND a.extension=j.extension AND a.size=j.expected
+    AND j.state IN ('published','imported','failed')";
 
 impl JobStore {
     pub(crate) fn enqueue_approved(

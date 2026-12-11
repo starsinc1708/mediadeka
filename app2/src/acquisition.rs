@@ -108,6 +108,12 @@ pub(crate) struct QualityView {
     pub suspected_lossy_source: bool,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum JobFailure {
+    TransferOrVerification,
+    Import,
+}
+
 #[derive(Clone)]
 pub(crate) struct JobView {
     pub id: i64,
@@ -115,7 +121,7 @@ pub(crate) struct JobView {
     pub received: u64,
     pub bytes: u64,
     pub state: JobState,
-    pub error: Option<String>,
+    pub failure: Option<JobFailure>,
     pub quality: Option<QualityView>,
 }
 
@@ -401,33 +407,36 @@ pub(crate) fn snapshot(profile_dir: &Path) -> Result<Vec<JobView>, String> {
     {
         let _ = kick(profile_dir);
     }
-    Ok({
-        let rows = jobs;
-        rows.into_iter()
-            .map(|job| {
-                let quality = job
-                    .quality
-                    .as_deref()
-                    .and_then(|raw| serde_json::from_slice::<QualityView>(raw).ok())
-                    .map(|mut q| {
-                        q.version = job.version.clone();
-                        q
-                    });
-                JobView {
-                    id: job.id,
-                    label: job.label.unwrap_or_else(|| {
-                        format!("{} · {}", &hex(&job.info_hash)[..8], job.file_index + 1)
-                    }),
-                    received: job.received_bytes,
-                    bytes: job.expected_bytes,
-                    state: job.state,
-                    error: (job.state == JobState::Failed)
-                        .then(|| "The transfer or audio validation failed".to_owned()),
-                    quality,
-                }
-            })
-            .collect()
-    })
+    Ok(jobs.into_iter().map(download_row).collect())
+}
+
+fn download_row(job: Job) -> JobView {
+    let failure = (job.state == JobState::Failed).then(|| {
+        if job.quality.is_some() {
+            JobFailure::Import
+        } else {
+            JobFailure::TransferOrVerification
+        }
+    });
+    let quality = job
+        .quality
+        .as_deref()
+        .and_then(|raw| serde_json::from_slice::<QualityView>(raw).ok())
+        .map(|mut quality| {
+            quality.version = job.version;
+            quality
+        });
+    JobView {
+        id: job.id,
+        label: job
+            .label
+            .unwrap_or_else(|| format!("{} · {}", &hex(&job.info_hash)[..8], job.file_index + 1)),
+        received: job.received_bytes,
+        bytes: job.expected_bytes,
+        state: job.state,
+        failure,
+        quality,
+    }
 }
 
 pub(crate) fn command(profile_dir: &Path, id: i64, action: Action) -> Result<(), String> {

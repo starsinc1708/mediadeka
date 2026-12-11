@@ -151,7 +151,7 @@ fn wait(profile: &Path, id: i64, target: JobState) {
             row.state != JobState::Failed && Instant::now() < until,
             "expected {target:?}, got {:?}: {:?}",
             row.state,
-            row.error
+            row.failure
         );
         thread::sleep(Duration::from_millis(30));
     }

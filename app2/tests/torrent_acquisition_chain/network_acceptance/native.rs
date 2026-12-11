@@ -246,7 +246,7 @@ fn windows_worker_exits_with_owner_and_releases_the_exclusive_runner() {
             .unwrap_or_else(|error| {
                 let status = snapshot(&path).map(|jobs| {
                     jobs.into_iter()
-                        .map(|job| (job.state, job.error))
+                        .map(|job| (job.state, job.failure))
                         .collect::<Vec<_>>()
                 });
                 let replay = diagnose_owned_failure(&path, id);

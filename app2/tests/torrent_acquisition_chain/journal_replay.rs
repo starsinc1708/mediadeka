@@ -151,3 +151,77 @@ fn crash_after_catalog_commit_replays_without_duplication_or_user_data_loss() {
         1
     );
 }
+
+#[test]
+fn mixed_download_rows_preserve_verified_quality_when_only_import_fails() {
+    use super::{JobFailure, QualityView, download_row};
+
+    let profile = tempfile::tempdir().unwrap();
+    let jobs = JobStore::open(profile.path()).unwrap();
+    let packet = b"owned download-row fixture";
+    let selection = [
+        (0, AUDIO.len() as u64),
+        (1, ORIGINAL.len() as u64),
+        (2, ORIGINAL.len() as u64),
+        (3, ORIGINAL.len() as u64),
+    ];
+    let ids = jobs
+        .enqueue_approved([9; 20], digest(packet), &selection, packet, &[])
+        .unwrap();
+    let quality = serde_json::to_vec(&QualityView {
+        codec: "flac".into(),
+        bitrate_bps: None,
+        sample_rate_hz: 44_100,
+        bit_depth: Some(16),
+        duration_ms: 390,
+        version: None,
+        suspected_lossy_source: false,
+    })
+    .unwrap();
+    let publish = |id, bytes: &[u8]| {
+        let mut lease = jobs.claim(id).unwrap();
+        lease.data.write_all(bytes).unwrap();
+        jobs.verifying(&lease).unwrap();
+        jobs.publish_verified(&lease, &digest(bytes), "flac", &quality)
+            .unwrap()
+    };
+    let imported = publish(ids[0], AUDIO);
+    jobs.mark_imported(ids[0]).unwrap();
+    let pending = publish(ids[1], ORIGINAL);
+    jobs.fail_import(ids[1]).unwrap();
+    for (id, cancel) in [(ids[2], true), (ids[3], false)] {
+        let mut lease = jobs.claim(id).unwrap();
+        lease.data.write_all(&ORIGINAL[..1024]).unwrap();
+        jobs.progress(&lease, 1024).unwrap();
+        if cancel {
+            jobs.cancel(id).unwrap();
+        } else {
+            jobs.fail(&lease).unwrap();
+        }
+    }
+
+    let rows = jobs
+        .list()
+        .unwrap()
+        .into_iter()
+        .map(download_row)
+        .collect::<Vec<_>>();
+    assert_eq!(rows.iter().map(|row| row.id).collect::<Vec<_>>(), ids);
+    assert_eq!((rows[0].state, rows[0].failure), (JobState::Imported, None));
+    assert_eq!(
+        (rows[1].state, rows[1].failure),
+        (JobState::Failed, Some(JobFailure::Import))
+    );
+    assert_eq!(rows[1].quality.as_ref().unwrap().codec, "flac");
+    assert_eq!(
+        (rows[2].state, rows[2].failure, rows[2].received),
+        (JobState::Cancelled, None, 0)
+    );
+    assert_eq!(rows[3].failure, Some(JobFailure::TransferOrVerification));
+    assert!(rows[2].quality.is_none() && rows[3].quality.is_none());
+
+    jobs.retry(ids[1]).unwrap();
+    assert_eq!(jobs.get(ids[1]).unwrap().state, JobState::Published);
+    assert_eq!(fs::read(imported).unwrap(), AUDIO);
+    assert_eq!(fs::read(pending).unwrap(), ORIGINAL);
+}

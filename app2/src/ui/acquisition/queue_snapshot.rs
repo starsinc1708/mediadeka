@@ -101,7 +101,7 @@ mod tests {
             received,
             bytes: 100,
             quality: None,
-            error: None,
+            failure: None,
         }
     }
 

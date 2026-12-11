@@ -206,6 +206,7 @@
   "acq.download-progress-name": "Download progress: {title}",
   "acq.download-progress": "{received} of {total}",
   "acq.download-error-help": "The file could not be received or verified. You can try again or cancel it.",
+  "acq.download-import-failed": "The file was verified, but could not be added to the library. You can try again or cancel.",
   "acq.download-action": "{action}: {title}",
   "acq.empty": "No downloads in the queue.",
   "acq.all": "Select all offered files",

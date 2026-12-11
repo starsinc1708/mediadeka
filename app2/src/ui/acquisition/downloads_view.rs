@@ -2,7 +2,7 @@ use gpui::{Context, Div, FontWeight, Role, div, prelude::*};
 use guise::{Progress, Size};
 
 use crate::{
-    acquisition::{Action, JobState, JobView},
+    acquisition::{Action, JobFailure, JobState, JobView},
     ui::{MainView, settings::offline_storage::bytes},
 };
 
@@ -206,11 +206,12 @@ impl MainView {
                         })
                 },
             )
-            .when(job.state == JobState::Failed, |group| {
-                group.child(presentation::note(
-                    crate::tr!("acq.download-error-help"),
-                    cx,
-                ))
+            .when_some(job.failure, |group, failure| {
+                let message = match failure {
+                    JobFailure::Import => crate::tr!("acq.download-import-failed"),
+                    JobFailure::TransferOrVerification => crate::tr!("acq.download-error-help"),
+                };
+                group.child(presentation::note(message, cx))
             })
             .when(!controls.is_empty(), |group| {
                 group.child(
@@ -237,17 +238,13 @@ impl MainView {
                 )
             })
             .when(self.acquisition.technical_details, |group| {
-                group
-                    .when_some(job.quality.as_ref(), |group, audio| {
-                        group
-                            .child(presentation::note(quality_view::quality_line(audio), cx))
-                            .when(audio.suspected_lossy_source, |group| {
-                                group.child(presentation::note(crate::tr!("acq.lossy"), cx))
-                            })
-                    })
-                    .when_some(job.error.as_ref(), |group, error| {
-                        group.child(presentation::note(error.clone(), cx))
-                    })
+                group.when_some(job.quality.as_ref(), |group, audio| {
+                    group
+                        .child(presentation::note(quality_view::quality_line(audio), cx))
+                        .when(audio.suspected_lossy_source, |group| {
+                            group.child(presentation::note(crate::tr!("acq.lossy"), cx))
+                        })
+                })
             })
     }
 }

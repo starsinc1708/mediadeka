@@ -206,6 +206,7 @@
   "acq.download-progress-name": "Ход загрузки: {title}",
   "acq.download-progress": "{received} из {total}",
   "acq.download-error-help": "Не удалось получить или проверить файл. Можно повторить попытку или отменить загрузку.",
+  "acq.download-import-failed": "Файл прошёл проверку, но его не удалось добавить в медиатеку. Можно повторить попытку или отменить загрузку.",
   "acq.download-action": "{action}: {title}",
   "acq.empty": "В очереди пока нет загрузок.",
   "acq.all": "Выбрать все предложенные файлы",
