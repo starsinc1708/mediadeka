@@ -105,7 +105,25 @@ torrent_check_runtime_loader() {
         torrent_worker_fail 'The packaged worker did not load and reject an empty unapproved request.'
 }
 
+torrent_check_archive_identity() {
+    local identity
+    identity="$(dpkg-deb --show --showformat='${Package}:${Architecture}' "$1")" &&
+        [[ "$identity" == "mediadeka:amd64" ]] ||
+        torrent_worker_fail 'Expected a mediadeka:amd64 Debian archive.'
+}
+
+torrent_check_installed_owners() {
+    local path owner
+    for path in /usr/bin/mediadeka /usr/lib/mediadeka/{mediadeka,mediadeka-torrent-worker,libmpv.so.2} \
+        /usr/share/doc/mediadeka/build-info.json; do
+        owner="$(LC_ALL=C dpkg-query -S "$path")" &&
+            [[ "$owner" == "mediadeka: $path" || "$owner" == "mediadeka:amd64: $path" ]] ||
+            torrent_worker_fail "Installed path is not uniquely owned by mediadeka:amd64: $path" || return
+    done
+}
+
 torrent_check_archive_paths() {
+    torrent_check_archive_identity "$1" || return
     dpkg-deb --fsys-tarfile "$1" | python3 -c '
 import sys
 import tarfile
@@ -183,6 +201,7 @@ torrent_verify_installed() {
         installed_version="$(torrent_installed_version mediadeka)" &&
         [[ "$expected" == "$installed_version" ]] ||
         torrent_worker_fail 'The exact Mediadeka archive has not been installed through dpkg/apt.' || return
+    torrent_check_installed_owners || return
     for path in /usr/lib "$installed" "$installed/mediadeka" "$installed/mediadeka-torrent-worker"; do
         [[ ! -L "$path" && "$(stat -c '%u:%g:%a' "$path")" == 0:0:755 ]] ||
             torrent_worker_fail "Untrusted ownership or modes: $path" || return
