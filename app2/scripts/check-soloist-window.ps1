@@ -1,11 +1,29 @@
 param(
     [string]$Executable = "$PSScriptRoot/../target/acceptance/soloist-setup/package/mediadeka.exe",
     [string]$Capture = "$PSScriptRoot/../target/debug/examples/capture-window.exe",
-    [string]$SpotifyDatabase = "$env:LOCALAPPDATA/Mediadeka/app2/mediadeka.sqlite3",
+    [string]$SpotifyDatabase,
     [string]$Evidence = "$PSScriptRoot/../target/acceptance/soloist-setup"
 )
 
 $ErrorActionPreference = 'Stop'
+if ([string]::IsNullOrWhiteSpace($SpotifyDatabase)) {
+    throw 'Specify -SpotifyDatabase with an explicitly approved, isolated test-account SQLite snapshot.'
+}
+if (!(Test-Path -LiteralPath $SpotifyDatabase -PathType Leaf)) {
+    throw 'The -SpotifyDatabase test-account snapshot must be an existing file.'
+}
+$SpotifyDatabase = (Resolve-Path -LiteralPath $SpotifyDatabase).ProviderPath
+if (![string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
+    $defaultDatabase = [IO.Path]::GetFullPath(
+        (Join-Path $env:LOCALAPPDATA 'Mediadeka/app2/mediadeka.sqlite3')
+    )
+    if ([string]::Equals($SpotifyDatabase, $defaultDatabase, [StringComparison]::OrdinalIgnoreCase)) {
+        throw 'The default Mediadeka profile database is not an isolated test-account snapshot.'
+    }
+}
+if ((Get-Item -LiteralPath $SpotifyDatabase).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+    throw 'The -SpotifyDatabase test-account snapshot must not be a symbolic link or reparse point.'
+}
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 Add-Type -TypeDefinition @'
 using System;
