@@ -30,6 +30,7 @@ pub(super) struct BulkUi {
     confirming: bool,
     consent: bool,
     result: Option<(String, Tone)>,
+    needs_attention: bool,
 }
 
 impl BulkUi {
@@ -95,6 +96,7 @@ impl MainView {
         bulk.plan = None;
         bulk.consent = false;
         bulk.result = None;
+        bulk.needs_attention = false;
         bulk.task = Some(cx.spawn(async move |view, cx| {
             let result = runtime::disk()
                 .spawn(move || {
@@ -141,14 +143,18 @@ impl MainView {
                     bulk.confirming = false;
                     bulk.task = None;
                     bulk.result = Some(match result {
-                        Ok(report) => (
-                            crate::trf!(
-                                "acq.bulk-result",
-                                queued = report.queued.len(),
-                                skipped = report.skipped
-                            ),
-                            Tone::Neutral,
-                        ),
+                        Ok(report) => {
+                            bulk.needs_attention = report.needs_attention;
+                            (
+                                crate::trf!(
+                                    "acq.bulk-result",
+                                    queued = report.queued.len(),
+                                    existing = report.existing,
+                                    skipped = report.skipped
+                                ),
+                                Tone::Neutral,
+                            )
+                        }
                         Err(_) => (crate::tr!("acq.bulk-queue-failed").into(), Tone::Error),
                     });
                     view.refresh_acquisition(cx);
@@ -218,6 +224,14 @@ impl MainView {
                         "acq-bulk-result",
                         message.clone(),
                         *tone,
+                        cx,
+                    ))
+                })
+                .when(bulk.needs_attention, |panel| {
+                    panel.child(presentation::state(
+                        "acq-bulk-attention",
+                        crate::tr!("acq.bulk-attention"),
+                        Tone::Caution,
                         cx,
                     ))
                 })

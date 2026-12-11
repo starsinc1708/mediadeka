@@ -1,4 +1,4 @@
-use super::{JobState, JobStore};
+use super::{AdmissionDisposition, JobState, JobStore};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
@@ -14,6 +14,57 @@ impl JobStore {
     ) -> Result<Vec<i64>, String> {
         self.enqueue_approved(hash, Sha256::digest(packet).into(), selection, &packet, &[])
     }
+}
+
+#[test]
+fn repeated_confirmation_classifies_existing_jobs_without_resuming_them() {
+    let profile = tempfile::tempdir().unwrap();
+    let store = JobStore::open(profile.path()).unwrap();
+    let packet = [1; 32];
+    let submit = |selection| {
+        store.enqueue_with_native_policy(
+            [2; 20],
+            Sha256::digest(packet).into(),
+            selection,
+            &packet,
+            &[],
+            Ok(()),
+        )
+    };
+    let issued = submit(&[(0, 8), (1, 8), (2, 8), (3, 8)]).unwrap();
+    assert!(
+        issued
+            .iter()
+            .all(|job| job.disposition == AdmissionDisposition::Queued)
+    );
+    let paused = issued[0].id;
+    let failed = issued[1].id;
+    let cancelled = issued[2].id;
+    let queued = issued[3].id;
+    store.pause(paused).unwrap();
+    let lease = store.claim(failed).unwrap();
+    store.fail(&lease).unwrap();
+    drop(lease);
+    store.cancel(cancelled).unwrap();
+
+    let forwarded = submit(&[(0, 8), (1, 8), (2, 8), (3, 8), (4, 8)]).unwrap();
+    assert_eq!(
+        forwarded[..4]
+            .iter()
+            .map(|job| (job.id, job.disposition))
+            .collect::<Vec<_>>(),
+        [
+            (paused, AdmissionDisposition::Existing),
+            (failed, AdmissionDisposition::Existing),
+            (cancelled, AdmissionDisposition::Requeued),
+            (queued, AdmissionDisposition::Existing),
+        ]
+    );
+    assert_eq!(forwarded[4].disposition, AdmissionDisposition::Queued);
+    assert_eq!(store.get(paused).unwrap().state, JobState::Paused);
+    assert_eq!(store.get(failed).unwrap().state, JobState::Failed);
+    assert_eq!(store.get(cancelled).unwrap().state, JobState::Queued);
+    assert_eq!(store.list().unwrap().len(), 5);
 }
 
 #[test]
@@ -454,14 +505,16 @@ fn existing_registered_receipt_authorizes_new_tracks_without_switching_backend()
     let store = JobStore::open(profile.path()).unwrap();
     let denial = || Err("outside the closed native policy".to_string());
     let add = |torrent, file, packet: &[u8], strict| {
-        store.enqueue_with_native_policy(
-            torrent,
-            Sha256::digest(packet).into(),
-            &[(file, 8)],
-            packet,
-            &[],
-            strict,
-        )
+        store
+            .enqueue_with_native_policy(
+                torrent,
+                Sha256::digest(packet).into(),
+                &[(file, 8)],
+                packet,
+                &[],
+                strict,
+            )
+            .map(|jobs| jobs.into_iter().map(|job| job.id).collect::<Vec<_>>())
     };
     assert_eq!(
         add([7; 20], 0, &new, denial()).unwrap_err(),

@@ -54,6 +54,19 @@ const MAX_QUALITY_BYTES: usize = 4096;
 
 pub(crate) type JobPresentation = (u32, String, Option<String>);
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum AdmissionDisposition {
+    Queued,
+    Requeued,
+    Existing,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct JobAdmission {
+    pub(super) id: i64,
+    pub(super) disposition: AdmissionDisposition,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum JobState {
     Queued,
