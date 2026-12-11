@@ -56,8 +56,13 @@ Linux/macOS собираются на PR и обычном dispatch для smoke
 установку и закрытый сценарий на авторских FLAC. При этом обычные Linux и
 macOS jobs не запускаются, обязательные PR-проверки и прежние сценарии
 старых веток не меняются. Запрос этого режима с другой ветки или тега
-завершается ошибкой до checkout, без сборки и публикации артефакта. Это
-проверка Debian-комплекта, а не поддержка worker на macOS.
+завершается ошибкой до checkout, установки зависимостей, сборки и публикации
+артефакта. [Сравнение строк в выражениях GitHub Actions не учитывает регистр](https://docs.github.com/en/actions/reference/workflows-and-actions/expressions#operators),
+поэтому первым шагом opt-in job дополнительно сравнивается полный `GITHUB_REF`
+буквально: только `refs/heads/implementation/linear-github-issues` или
+`refs/heads/feature/torrent-acquisition` с точным регистром. Другой регистр,
+тег с тем же коротким именем и пустой ref не допускаются. Это проверка
+Debian-комплекта, а не поддержка worker на macOS.
 
 [Для ручного запуска GitHub требует workflow в ветке по умолчанию](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow).
 Выбор другой ветки не отменяет это условие. В текущем `main`

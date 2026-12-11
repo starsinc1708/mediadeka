@@ -182,6 +182,14 @@ jobs:
         shell: bash
         working-directory: .
     steps:
+      - name: Verify the exact paired Debian branch
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.paired_debian_worker }}
+        run: |
+          if [ "${GITHUB_REF:-}" != 'refs/heads/implementation/linear-github-issues' ] &&
+             [ "${GITHUB_REF:-}" != 'refs/heads/feature/torrent-acquisition' ]; then
+            echo "::error::Select an approved branch with its exact name for the paired Debian check."
+            exit 1
+          fi
       - name: Install native dependencies from signed Debian repositories
         run: |
           apt-get update
