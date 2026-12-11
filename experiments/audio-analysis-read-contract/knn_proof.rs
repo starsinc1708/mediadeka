@@ -270,53 +270,74 @@ fn partitions_and_exact_copy_evidence_are_independent_of_cosine() {
 
 #[test]
 #[ignore = "bounded synthetic benchmark, no target performance assertion"]
-fn synthetic_10k_flat_top20() {
+fn synthetic_10k_50k_flat_top20() {
     use std::{hint::black_box, time::Instant};
 
+    const WARM_QUERIES: u64 = 10;
+    const TIMED_QUERIES: u64 = 100;
     let partition = Partition {
         profile: 1,
         model: 4,
         version: 3,
         dim: 64,
     };
-    let mut snapshot = Snapshot::new(partition).unwrap();
-    let mut value = 17_u64;
-    for id in 0..10_000 {
-        let vector: Vec<_> = (0..partition.dim)
-            .map(|_| {
-                value = value
-                    .wrapping_mul(6_364_136_223_846_793_005)
-                    .wrapping_add(1);
-                ((value >> 40) as i32 - (1 << 23)) as f32
-            })
-            .collect();
-        assert!(snapshot.append(
-            partition,
-            Row {
-                id,
-                verified_content: None
-            },
-            &blob(&vector)
-        ));
-    }
     let active = AtomicBool::new(false);
-    for seed in 0..10 {
-        black_box(snapshot.nearest(partition, seed, 20, &active).unwrap());
+    for (round, sizes) in [[10_000_u64, 50_000], [50_000, 10_000]]
+        .into_iter()
+        .enumerate()
+    {
+        for rows in sizes {
+            let start_build = Instant::now();
+            let mut snapshot = Snapshot::new(partition).unwrap();
+            let mut value = 17_u64;
+            for id in 0..rows {
+                let vector: Vec<_> = (0..partition.dim)
+                    .map(|_| {
+                        value = value
+                            .wrapping_mul(6_364_136_223_846_793_005)
+                            .wrapping_add(1);
+                        ((value >> 40) as i32 - (1 << 23)) as f32
+                    })
+                    .collect();
+                assert!(snapshot.append(
+                    partition,
+                    Row {
+                        id,
+                        verified_content: None
+                    },
+                    &blob(&vector)
+                ));
+            }
+            let build_us = start_build.elapsed().as_micros();
+            for seed in 0..WARM_QUERIES {
+                black_box(snapshot.nearest(partition, seed, 20, &active).unwrap());
+            }
+            let mut samples_ns = Vec::with_capacity(TIMED_QUERIES as usize);
+            for seed in WARM_QUERIES..WARM_QUERIES + TIMED_QUERIES {
+                let start = Instant::now();
+                let hits = black_box(snapshot.nearest(partition, seed, 20, &active).unwrap());
+                samples_ns.push(start.elapsed().as_nanos());
+                assert_eq!(hits.len(), 20);
+            }
+            let mut ranked = samples_ns.clone();
+            ranked.sort_unstable();
+            let quantile = |percent: usize| ranked[(ranked.len() * percent).div_ceil(100) - 1];
+            println!(
+                "round={} rows={} dim={} n={} p50_ns={} p95_ns={} p99_ns={} build_us={} vectors_bytes={} row_bytes={} reserved_bytes={}",
+                round + 1,
+                rows,
+                partition.dim,
+                samples_ns.len(),
+                quantile(50),
+                quantile(95),
+                quantile(99),
+                build_us,
+                snapshot.vectors.len() * size_of::<f32>(),
+                snapshot.rows.len() * size_of::<Row>(),
+                snapshot.rows.capacity() * size_of::<Row>()
+                    + snapshot.vectors.capacity() * size_of::<f32>(),
+            );
+            println!("raw_ns round={} rows={}: {samples_ns:?}", round + 1, rows);
+        }
     }
-    let mut sample = Vec::new();
-    for seed in 10..110 {
-        let start = Instant::now();
-        let hits = black_box(snapshot.nearest(partition, seed, 20, &active).unwrap());
-        sample.push(start.elapsed().as_micros());
-        assert_eq!(hits.len(), 20);
-    }
-    sample.sort_unstable();
-    println!(
-        "10k × 64; 100 top-20 queries; p50={} μs; p95={} μs; payload={} bytes; capacity={} bytes",
-        sample[49],
-        sample[94],
-        snapshot.rows.len() * size_of::<Row>() + snapshot.vectors.len() * size_of::<f32>(),
-        snapshot.rows.capacity() * size_of::<Row>()
-            + snapshot.vectors.capacity() * size_of::<f32>(),
-    );
 }
