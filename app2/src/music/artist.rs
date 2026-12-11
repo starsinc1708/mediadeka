@@ -264,7 +264,7 @@ fn title_has_edition(mut title: &str, version: &str) -> bool {
         }
         title = base;
     }
-    legacy_edition_tail(title).is_some_and(|tail| normalized(tail) == version)
+    false
 }
 
 fn edition_title_markers(mut title: &str) -> BTreeSet<identity::VersionMarker> {
@@ -274,9 +274,6 @@ fn edition_title_markers(mut title: &str) -> BTreeSet<identity::VersionMarker> {
             markers.extend(suffix);
         }
         title = base;
-    }
-    if let Some(tail) = legacy_edition_tail(title) {
-        markers.extend(identity::version_markers(tail));
     }
     markers
 }
@@ -290,15 +287,20 @@ fn edition_tail(title: &str) -> Option<(&str, &str)> {
             (!base.trim().is_empty()).then_some((base, tail))
         });
     bracket.or_else(|| {
-        [" - ", " – ", " — "]
+        let dashed = [" - ", " – ", " — "]
             .into_iter()
             .filter_map(|separator| title.rsplit_once(separator))
             .filter(|(base, _)| !base.trim().is_empty())
-            .max_by_key(|(base, _)| base.len())
+            .max_by_key(|(base, _)| base.len());
+        legacy_edition_tail(title)
+            .filter(|(base, _)| {
+                dashed.is_none_or(|(_, tail)| base.trim_end().len() > title.len() - tail.len())
+            })
+            .or(dashed)
     })
 }
 
-fn legacy_edition_tail(title: &str) -> Option<&str> {
+fn legacy_edition_tail(title: &str) -> Option<(&str, &str)> {
     use identity::VersionMarker::{Deluxe, Live, Remaster};
 
     let mut tail = title.trim_end();
@@ -308,6 +310,9 @@ fn legacy_edition_tail(title: &str) -> Option<&str> {
             break;
         };
         let suffix = &title[base.len()..];
+        if suffix.contains(['(', ')', '[', ']']) {
+            break;
+        }
         if !base.trim().is_empty()
             && identity::edition_suffix_markers(suffix).is_some_and(|markers| {
                 markers
@@ -315,7 +320,7 @@ fn legacy_edition_tail(title: &str) -> Option<&str> {
                     .all(|m| matches!(m, Deluxe | Live | Remaster))
             })
         {
-            best = Some(suffix);
+            best = Some((base, suffix));
         }
         tail = base.trim_end();
     }

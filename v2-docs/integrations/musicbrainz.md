@@ -215,7 +215,8 @@ vs recording MBID; ручное решение после смены профи�
   известные конечные уточнения: `(Live at Wembley)`, `(Live in Berlin)`,
   `(Live from Paris)` и `(Remastered by Bob Ludwig)` отмечают версию;
   `(Live Forever)` и `(Remastered Life)` не трактуются как версии.
-  Технический хвост после `(Clean)` или `(Explicit)` не скрывает маркер.
+  Технический хвост либо традиционное окончание вроде Deluxe после
+  `(Clean)` или `(Explicit)` не скрывает маркер.
   Это признак каталогизации, а не проверка содержимого аудиофайла
   (`app2/src/music/artist.rs`, `app2/src/music/identity.rs`).
 

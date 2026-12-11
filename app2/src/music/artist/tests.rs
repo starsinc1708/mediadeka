@@ -258,6 +258,63 @@ fn shared_release_id_does_not_group_conflicting_version_markers() {
             None,
             2,
         ),
+        (
+            "Title (Live) [Bonus Tracks] Deluxe",
+            None,
+            "Title Deluxe",
+            None,
+            2,
+        ),
+        (
+            "Title (Clean) Deluxe",
+            None,
+            "Title (Explicit) Deluxe",
+            None,
+            2,
+        ),
+        (
+            "Title (Clean) Deluxe",
+            Some("Clean"),
+            "Название [чистая версия] делюкс",
+            Some("Clean"),
+            1,
+        ),
+        ("Title", Some("Clean"), "Title (Clean) Deluxe", None, 2),
+        (
+            "Title Deluxe",
+            Some("Clean"),
+            "Title (Clean) Deluxe",
+            None,
+            1,
+        ),
+        (
+            "Edition (Cover Me) Deluxe",
+            None,
+            "Накрой меня делюкс",
+            None,
+            1,
+        ),
+        (
+            "Title (Live at Wembley) Deluxe",
+            None,
+            "Title (Live at Wembley)",
+            None,
+            2,
+        ),
+        (
+            "Title (Clean) — Remix Deluxe",
+            None,
+            "Title (Explicit) — Remix Deluxe",
+            None,
+            2,
+        ),
+        (
+            "Title (Clean) — Live at Wembley",
+            None,
+            "Title (Explicit) — Live at Wembley",
+            None,
+            2,
+        ),
     ] {
         let mut yandex = artist(ProviderId::YandexMusic, "101");
         let mut spotify = artist(ProviderId::Spotify, "AAAAAAAAAAAAAAAAAAAAAA");
@@ -291,6 +348,26 @@ fn shared_release_id_does_not_group_conflicting_version_markers() {
                         && variant.profile.as_deref() == Some(id))
             );
         }
+    }
+}
+
+#[test]
+fn edition_suffix_peeling_strictly_shortens_titles() {
+    for mut title in [
+        " Название (Clean) — Live at Wembley Deluxe  ",
+        "Альбом (Live) [Bonus Tracks] делюкс",
+        "Title ( [ — Remastered",
+        "Title ] — ",
+        "  ",
+    ] {
+        for _ in 0..title.len() {
+            let Some((base, _)) = edition_tail(title) else {
+                break;
+            };
+            assert!(base.len() < title.len());
+            title = base;
+        }
+        assert!(edition_tail(title).is_none());
     }
 }
 
