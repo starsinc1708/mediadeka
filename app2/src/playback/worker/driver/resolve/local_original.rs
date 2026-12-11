@@ -1,6 +1,10 @@
 use std::{path::Path, sync::atomic::AtomicBool};
 
-use crate::{acquisition::import::original_evidence, playback::QueueEntry, storage::Store};
+use crate::{
+    acquisition::import::{looks_like_managed_library_file, original_evidence},
+    playback::QueueEntry,
+    storage::Store,
+};
 
 use super::{Candidate, Resolved, local_selection};
 
@@ -10,35 +14,11 @@ fn managed_location(path: &Path) -> bool {
 }
 
 fn acquisition_library_location(path: &Path) -> bool {
-    fn has_acquisition_library(path: &Path) -> bool {
-        path.ancestors().skip(1).any(|parent| {
-            parent
-                .file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| {
-                    name.eq_ignore_ascii_case("library")
-                        && parent
-                            .parent()
-                            .and_then(Path::file_name)
-                            .and_then(|name| name.to_str())
-                            .is_some_and(|name| name.eq_ignore_ascii_case("torrent-acquisition"))
-                })
-        })
-    }
-
-    fn has_digest_name(path: &Path) -> bool {
-        path.file_stem()
-            .and_then(|name| name.to_str())
-            .is_some_and(|name| {
-                name.len() == 64 && name.bytes().all(|byte| byte.is_ascii_hexdigit())
-            })
-    }
-
-    (has_digest_name(path) && has_acquisition_library(path))
+    looks_like_managed_library_file(path)
         || path
             .canonicalize()
             .ok()
-            .is_some_and(|target| has_digest_name(&target) && has_acquisition_library(&target))
+            .is_some_and(|target| looks_like_managed_library_file(&target))
 }
 
 fn is_managed_under(root: &Path, path: &Path) -> bool {

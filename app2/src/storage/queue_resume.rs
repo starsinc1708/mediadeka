@@ -364,7 +364,8 @@ mod tests {
             unindexed,
         ]);
         let mut snapshot = before.queue_resume_update(None).unwrap();
-        snapshot.progress.current = Some(1);
+        snapshot.progress.current = Some(3);
+        snapshot.progress.repeat = crate::playback::Repeat::One;
         snapshot.progress.position_ms = 24;
         store.save_queue_resume(&snapshot, true).unwrap();
         drop(store);
@@ -372,7 +373,7 @@ mod tests {
         fs::rename(&mounted, &detached).unwrap();
         let store = Store::open(&profile).unwrap();
         let queue = store.queue_resume().unwrap().unwrap();
-        assert_eq!(queue.progress.current, Some(1));
+        assert_eq!(queue.progress.current, Some(2));
         assert_eq!(queue.progress.position_ms, 24);
         assert_eq!(queue.plan.order.len(), 3);
         let rows = |queue: &QueueResume| {
@@ -400,6 +401,8 @@ mod tests {
         assert!(restored.dormant());
         assert_eq!(restored.status(), &crate::playback::Status::Idle);
         assert_eq!(restored.position(), 0.024);
+        assert!(restored.repeat() == crate::playback::Repeat::One);
+        assert_eq!(restored.current_index(), Some(2));
         assert_eq!(restored.current().unwrap().track.id, indexed.id);
         store
             .save_queue_resume(&restored.queue_resume_update(None).unwrap(), true)
@@ -411,12 +414,14 @@ mod tests {
             rows(&empty_mount),
             ["other".to_owned(), indexed.id.clone(), indexed.id.clone()]
         );
+        assert_eq!(empty_mount.progress.current, Some(2));
         assert_eq!(empty_mount.progress.position_ms, 24);
+        assert!(empty_mount.progress.repeat == crate::playback::Repeat::One);
         fs::remove_dir_all(&mounted).unwrap();
         fs::rename(&detached, &mounted).unwrap();
         let remounted = store.queue_resume().unwrap().unwrap();
         assert_eq!(rows(&remounted), rows(&empty_mount));
-        assert_eq!(remounted.progress.current, Some(1));
+        assert_eq!(remounted.progress.current, Some(2));
         assert_eq!(remounted.progress.position_ms, 24);
         assert!(indexed_path.is_file());
 

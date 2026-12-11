@@ -75,6 +75,34 @@ impl OriginalEvidence {
     }
 }
 
+pub(crate) fn looks_like_managed_library_file(path: &Path) -> bool {
+    fn has_acquisition_library(path: &Path) -> bool {
+        path.ancestors().skip(1).any(|parent| {
+            parent
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| {
+                    name.eq_ignore_ascii_case("library")
+                        && parent
+                            .parent()
+                            .and_then(Path::file_name)
+                            .and_then(|name| name.to_str())
+                            .is_some_and(|name| name.eq_ignore_ascii_case("torrent-acquisition"))
+                })
+        })
+    }
+
+    fn has_digest_name(path: &Path) -> bool {
+        path.file_stem()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| {
+                name.len() == 64 && name.bytes().all(|byte| byte.is_ascii_hexdigit())
+            })
+    }
+
+    has_digest_name(path) && has_acquisition_library(path)
+}
+
 pub(crate) fn original_evidence(store: &Store, path: &Path) -> Option<OriginalEvidence> {
     if !path.is_absolute() {
         return None;

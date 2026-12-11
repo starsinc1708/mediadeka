@@ -8,6 +8,99 @@ use crate::{
 };
 
 #[test]
+fn only_a_successful_first_directory_entry_proves_a_nonempty_root() {
+    assert!(folder_first_entry_unavailable::<()>(None));
+    assert!(!folder_first_entry_unavailable(Some(Ok(()))));
+    assert!(folder_first_entry_unavailable::<()>(Some(Err(
+        io::ErrorKind::PermissionDenied.into(),
+    ))));
+}
+
+#[test]
+fn queue_restore_does_not_confuse_ordinary_folder_names_with_managed_storage() {
+    use sha2::{Digest, Sha256};
+
+    let directory = tempfile::tempdir().unwrap();
+    let profile = directory.path().join("profile");
+    let store = Store::open(&profile).unwrap();
+    let cancelled = AtomicBool::new(false);
+    let ordinary = directory.path().join("torrent-acquisition/sound-cache");
+    fs::create_dir_all(&ordinary).unwrap();
+    let ordinary_file = ordinary.join("Track.wav");
+    write_album_track(&ordinary_file);
+    let (ordinary_id, _) = store
+        .connect_local_folder(&ordinary, &cancelled, |_| {})
+        .unwrap();
+    let ordinary_track = store
+        .local_playlist(ordinary_id)
+        .unwrap()
+        .unwrap()
+        .tracks
+        .remove(0);
+    fs::rename(&ordinary, ordinary.with_file_name("detached")).unwrap();
+
+    let managed = store.acquired_library_root().unwrap();
+    fs::create_dir_all(&managed).unwrap();
+    let bytes = include_bytes!("../../../tests/torrent_acquisition_chain/one.flac");
+    let digest = Sha256::digest(bytes);
+    let managed_file = managed.join(format!("{digest:x}.flac"));
+    fs::write(&managed_file, bytes).unwrap();
+    let (managed_id, managed_track) = crate::acquisition::import::import_published(
+        &store,
+        &managed,
+        &managed_file,
+        &digest.into(),
+        None,
+        &cancelled,
+    )
+    .unwrap();
+    fs::remove_file(&managed_file).unwrap();
+
+    let foreign = directory.path().join("foreign/torrent-acquisition/library");
+    fs::create_dir_all(&foreign).unwrap();
+    let foreign_file = foreign.join(format!("{:064x}.wav", 0));
+    write_album_track(&foreign_file);
+    let (foreign_id, _) = store
+        .connect_local_folder(&foreign, &cancelled, |_| {})
+        .unwrap();
+    let foreign_track = store
+        .local_playlist(foreign_id)
+        .unwrap()
+        .unwrap()
+        .tracks
+        .remove(0);
+    fs::remove_file(&foreign_file).unwrap();
+
+    let cache = store.audio_directory();
+    fs::create_dir_all(&cache).unwrap();
+    let cache_file = cache.join("Cached.wav");
+    write_album_track(&cache_file);
+    let (cache_id, _) = store
+        .connect_local_folder(&cache, &cancelled, |_| {})
+        .unwrap();
+    let cache_track = store
+        .local_playlist(cache_id)
+        .unwrap()
+        .unwrap()
+        .tracks
+        .remove(0);
+    fs::remove_file(&cache_file).unwrap();
+
+    let db = store.connect().unwrap();
+    let mut helper = OfflineFolderQueue::new(&store);
+    let mut check = |id, track: crate::playlist::PlaylistTrack| {
+        let Some(Media::File(path)) = track.media else {
+            panic!("expected an exact indexed file");
+        };
+        helper.retains(&db, id, &path).unwrap()
+    };
+    assert!(check(ordinary_id, ordinary_track));
+    assert!(!check(managed_id, managed_track));
+    assert!(!check(foreign_id, foreign_track));
+    assert!(!check(cache_id, cache_track));
+}
+
+#[test]
 fn connected_folder_survives_restart_and_a_missing_disk() {
     let directory = tempfile::tempdir().unwrap();
     let profile = directory.path().join("profile");

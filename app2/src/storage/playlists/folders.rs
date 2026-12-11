@@ -27,14 +27,19 @@ pub(crate) enum FolderScan {
 }
 
 pub(in crate::storage) struct OfflineFolderQueue {
-    protected_root: Option<PathBuf>,
+    profile_namespaces: Option<[PathBuf; 2]>,
     roots: HashMap<PathBuf, bool>,
 }
 
 impl OfflineFolderQueue {
     pub(in crate::storage) fn new(store: &Store) -> Self {
+        let audio_directory = store.audio_directory();
+        let profile_namespaces = super::acquired::protected_root(store)
+            .ok()
+            .zip(audio_directory.file_name())
+            .map(|(acquisition, cache_name)| [acquisition.with_file_name(cache_name), acquisition]);
         Self {
-            protected_root: super::acquired::protected_root(store).ok(),
+            profile_namespaces,
             roots: HashMap::new(),
         }
     }
@@ -45,21 +50,13 @@ impl OfflineFolderQueue {
         playlist: i64,
         file: &Path,
     ) -> Result<bool> {
-        let Some(protected) = self.protected_root.as_deref() else {
+        let Some(namespaces) = &self.profile_namespaces else {
             return Ok(false);
         };
         let Some(path) = file.to_str().filter(|_| file.is_absolute()) else {
             return Ok(false);
         };
-        if file.ancestors().skip(1).any(|parent| {
-            parent
-                .file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| {
-                    name.eq_ignore_ascii_case("torrent-acquisition")
-                        || name.eq_ignore_ascii_case("sound-cache")
-                })
-        }) {
+        if crate::acquisition::import::looks_like_managed_library_file(file) {
             return Ok(false);
         }
         let stored_root = connection
@@ -75,7 +72,10 @@ impl OfflineFolderQueue {
             return Ok(false);
         };
         if !root.is_absolute()
-            || root.starts_with(protected)
+            || namespaces.iter().any(|namespace| {
+                in_profile_namespace(&root, namespace)
+                    || in_profile_namespace(file, imports::display_path(namespace).as_ref())
+            })
             || !file
                 .strip_prefix(imports::display_path(&root).as_ref())
                 .is_ok_and(|relative| {
@@ -93,17 +93,39 @@ impl OfflineFolderQueue {
     }
 }
 
+fn in_profile_namespace(path: &Path, namespace: &Path) -> bool {
+    if path.starts_with(namespace) {
+        return true;
+    }
+    #[cfg(windows)]
+    if let Some((profile, name)) = namespace.parent().zip(namespace.file_name()) {
+        return path
+            .strip_prefix(profile)
+            .ok()
+            .and_then(|relative| relative.components().next())
+            .is_some_and(|part| match part {
+                Component::Normal(component) => component.eq_ignore_ascii_case(name),
+                _ => false,
+            });
+    }
+    false
+}
+
 fn folder_root_unavailable(root: &Path) -> bool {
     if fs::symlink_metadata(root).is_ok_and(|metadata| !metadata.is_dir()) {
         return false;
     }
     match fs::read_dir(root) {
-        Ok(mut entries) => entries.next().is_none(),
+        Ok(mut entries) => folder_first_entry_unavailable(entries.next()),
         Err(error) => !matches!(
             error.kind(),
             io::ErrorKind::InvalidInput | io::ErrorKind::NotADirectory
         ),
     }
+}
+
+fn folder_first_entry_unavailable<T>(entry: Option<io::Result<T>>) -> bool {
+    !matches!(entry, Some(Ok(_)))
 }
 
 impl Store {
