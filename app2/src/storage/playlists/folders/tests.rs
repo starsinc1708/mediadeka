@@ -312,6 +312,115 @@ fn incremental_removals_resolve_a_symlinked_ancestor() {
     assert_eq!(cached, [kept.to_str().unwrap()]);
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn connected_folder_keeps_case_distinct_tracks_through_reconciliation() {
+    let directory = tempfile::tempdir().unwrap();
+    let folder = directory.path().join("Music");
+    fs::create_dir(&folder).unwrap();
+    let folder = folder.canonicalize().unwrap();
+    let upper = folder.join("Track.wav");
+    let lower = folder.join("track.wav");
+    write_titled_track(&upper, "Upper original");
+    if lower.exists() {
+        return;
+    }
+    let store = Store::open(directory.path().join("profile")).unwrap();
+    let cancelled = AtomicBool::new(false);
+    let (id, _) = store
+        .connect_local_folder(&folder, &cancelled, |_| {})
+        .unwrap();
+    let snapshot = || {
+        store
+            .local_playlist(id)
+            .unwrap()
+            .unwrap()
+            .tracks
+            .into_iter()
+            .map(|track| (track.id, (track.title, track.added.unwrap())))
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    let upper_key = upper.to_str().unwrap();
+    let lower_key = lower.to_str().unwrap();
+    store
+        .connect()
+        .unwrap()
+        .execute(
+            "UPDATE local_playlist_track SET added = '2020-01-01' WHERE playlist_id = ?1",
+            [id],
+        )
+        .unwrap();
+    write_titled_track(&lower, "Lower new");
+
+    let mut staged = store.connect().unwrap();
+    assert!(
+        imports::stage_changes(&mut staged, &[], std::slice::from_ref(&lower), &cancelled).unwrap()
+    );
+    let transaction = staged.transaction().unwrap();
+    let changed = upsert_staged(&transaction, id).unwrap();
+    assert_eq!(changed, 1);
+    assert!(matches!(
+        finish_changes(transaction, id, changed, &cancelled).unwrap(),
+        FolderScan::Changed
+    ));
+    let files = snapshot();
+    assert_eq!(files.len(), 2);
+    assert_eq!(
+        files[upper_key],
+        ("Upper original".into(), "2020-01-01".into())
+    );
+    assert_eq!(files[lower_key].0, "Lower new");
+    let lower_added = files[lower_key].1.clone();
+    assert_ne!(lower_added, "2020-01-01");
+
+    fs::remove_file(&upper).unwrap();
+    assert!(matches!(
+        store
+            .apply_local_folder_changes(
+                id,
+                &folder,
+                &HashMap::from([(upper, FolderChange::Removed)]),
+                &cancelled,
+            )
+            .unwrap(),
+        FolderScan::Changed
+    ));
+    assert_eq!(
+        snapshot().into_values().collect::<Vec<_>>(),
+        [("Lower new".to_owned(), lower_added)]
+    );
+
+    store
+        .connect()
+        .unwrap()
+        .execute(
+            "UPDATE local_playlist_track SET added = '2021-01-01' WHERE playlist_id = ?1",
+            [id],
+        )
+        .unwrap();
+    let replacement = folder.join("TRACK.wav");
+    fs::rename(&lower, &replacement).unwrap();
+    assert!(matches!(
+        store.rescan_local_folder(id, &folder, &cancelled).unwrap(),
+        FolderScan::Changed
+    ));
+    let cached: Vec<String> = store
+        .connect()
+        .unwrap()
+        .prepare("SELECT path FROM local_tag_cache ORDER BY path")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    let replacement = replacement.to_str().unwrap();
+    assert_eq!(cached, [replacement]);
+    let files = snapshot();
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[replacement].0, "Lower new");
+    assert_ne!(files[replacement].1, "2021-01-01");
+}
+
 #[test]
 fn folder_title_change_refreshes_the_search_index() {
     let directory = tempfile::tempdir().unwrap();

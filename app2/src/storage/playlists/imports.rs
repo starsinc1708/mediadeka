@@ -226,11 +226,12 @@ fn stage(
     read: impl FnOnce(&mut Scan<'_>) -> Result<()>,
 ) -> Result<Staged> {
     // This connection owns the staged occurrences until publication or cancellation.
-    connection.execute_batch(
+    connection.execute_batch(super::folders::folder_path_sql!(
         "CREATE TEMP TABLE import_track AS
          SELECT ordinal, path, title, artist, album, duration FROM local_playlist_track WHERE 0;
-         CREATE INDEX temp.import_track_path ON import_track(path COLLATE NOCASE);",
-    )?;
+         CREATE INDEX temp.import_track_path ON import_track(path"
+            + ");",
+    ))?;
     let protected = connection
         .path()
         .and_then(|path| Path::new(path).parent())

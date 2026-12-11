@@ -9,6 +9,17 @@ use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, 
 
 use super::{ImportProgress, Result, Store, StoreError, date_added, imports};
 
+macro_rules! folder_path_sql {
+    ($prefix:literal $(+ $suffix:literal)+ $(,)?) => {{
+        #[cfg(target_os = "linux")]
+        const SQL: &str = concat!($prefix $(, " COLLATE BINARY", $suffix)+);
+        #[cfg(not(target_os = "linux"))]
+        const SQL: &str = concat!($prefix $(, " COLLATE NOCASE", $suffix)+);
+        SQL
+    }};
+}
+pub(super) use folder_path_sql;
+
 pub(in crate::storage) const LOCAL_FOLDERS_MIGRATION: &str = "CREATE TABLE local_playlist_folder (
     playlist_id INTEGER PRIMARY KEY REFERENCES local_playlist(id) ON DELETE CASCADE,
     path TEXT NOT NULL UNIQUE CHECK (length(path) > 0)
@@ -151,15 +162,20 @@ impl Store {
             return Ok(FolderScan::Unchanged);
         }
         transaction.execute(
-            "CREATE TEMP TABLE folder_tracks AS
+            folder_path_sql!(
+                "CREATE TEMP TABLE folder_tracks AS
              SELECT staged.ordinal, staged.path, staged.title, staged.artist,
                     staged.album, staged.duration, COALESCE(old.added, ?2) AS added
              FROM temp.import_track staged
              LEFT JOIN (
                  SELECT path, MIN(added) AS added
                  FROM local_playlist_track WHERE playlist_id = ?1
-                 GROUP BY path COLLATE NOCASE
-             ) old ON old.path COLLATE NOCASE = staged.path COLLATE NOCASE",
+                 GROUP BY path"
+                    + "
+             ) old ON old.path"
+                    + " = staged.path"
+                    + ""
+            ),
             params![id, date_added()],
         )?;
         transaction.execute(
@@ -174,12 +190,18 @@ impl Store {
             [id],
         )?;
         transaction.execute(
-            "DELETE FROM local_tag_cache
-             WHERE (path = ?1 COLLATE NOCASE
-                    OR substr(path, 1, length(?1) + 1) = ?1 || ?2 COLLATE NOCASE)
+            folder_path_sql!(
+                "DELETE FROM local_tag_cache
+             WHERE (path = ?1"
+                    + "
+                    OR substr(path, 1, length(?1) + 1) = ?1 || ?2"
+                    + ")
                AND NOT EXISTS (
                    SELECT 1 FROM temp.folder_tracks AS staged
-                   WHERE staged.path COLLATE NOCASE = local_tag_cache.path COLLATE NOCASE)",
+                   WHERE staged.path"
+                    + " = local_tag_cache.path"
+                    + ")"
+            ),
             params![key, std::path::MAIN_SEPARATOR_STR],
         )?;
         transaction.execute(
@@ -251,10 +273,13 @@ impl Store {
         if staged {
             complete = imports::stage_changes(&mut connection, &directories, &files, cancelled)?;
             connection.execute(
-                "DELETE FROM temp.import_track
+                folder_path_sql!(
+                    "DELETE FROM temp.import_track
                  WHERE rowid NOT IN (
-                     SELECT MIN(rowid) FROM temp.import_track GROUP BY path COLLATE NOCASE
-                 )",
+                     SELECT MIN(rowid) FROM temp.import_track GROUP BY path"
+                        + "
+                 )"
+                ),
                 [],
             )?;
         }
@@ -336,59 +361,75 @@ fn canonical_missing_path(path: &Path) -> Option<PathBuf> {
 
 fn delete_path(transaction: &Transaction<'_>, id: i64, path: &str) -> Result<usize> {
     let tracks = transaction
-        .prepare_cached(
+        .prepare_cached(folder_path_sql!(
             "DELETE FROM local_playlist_track
          WHERE playlist_id = ?1
-           AND (path = ?2 COLLATE NOCASE
-                OR substr(path, 1, length(?2) + 1) = ?2 || ?3 COLLATE NOCASE)",
-        )?
+           AND (path = ?2"
+                + "
+                OR substr(path, 1, length(?2) + 1) = ?2 || ?3"
+                + ")"
+        ))?
         .execute(params![id, path, std::path::MAIN_SEPARATOR_STR])?;
     transaction
-        .prepare_cached(
+        .prepare_cached(folder_path_sql!(
             "DELETE FROM local_tag_cache
-         WHERE path = ?1 COLLATE NOCASE
-            OR substr(path, 1, length(?1) + 1) = ?1 || ?2 COLLATE NOCASE",
-        )?
+         WHERE path = ?1"
+                + "
+            OR substr(path, 1, length(?1) + 1) = ?1 || ?2"
+                + ""
+        ))?
         .execute(params![path, std::path::MAIN_SEPARATOR_STR])?;
     Ok(tracks)
 }
 
 fn prune_staged(transaction: &Transaction<'_>, id: i64, prefix: &str) -> Result<usize> {
     let tracks = transaction
-        .prepare_cached(
+        .prepare_cached(folder_path_sql!(
             "DELETE FROM local_playlist_track
          WHERE playlist_id = ?1
-           AND (path = ?2 COLLATE NOCASE
-                OR substr(path, 1, length(?2) + 1) = ?2 || ?3 COLLATE NOCASE)
+           AND (path = ?2"
+                + "
+                OR substr(path, 1, length(?2) + 1) = ?2 || ?3"
+                + ")
            AND NOT EXISTS (
                SELECT 1 FROM temp.import_track AS staged
-               WHERE staged.path COLLATE NOCASE = local_playlist_track.path COLLATE NOCASE)",
-        )?
+               WHERE staged.path"
+                + " = local_playlist_track.path"
+                + ")"
+        ))?
         .execute(params![id, prefix, std::path::MAIN_SEPARATOR_STR])?;
     transaction
-        .prepare_cached(
+        .prepare_cached(folder_path_sql!(
             "DELETE FROM local_tag_cache
-         WHERE (path = ?1 COLLATE NOCASE
-                OR substr(path, 1, length(?1) + 1) = ?1 || ?2 COLLATE NOCASE)
+         WHERE (path = ?1"
+                + "
+                OR substr(path, 1, length(?1) + 1) = ?1 || ?2"
+                + ")
            AND NOT EXISTS (
                SELECT 1 FROM temp.import_track AS staged
-               WHERE staged.path COLLATE NOCASE = local_tag_cache.path COLLATE NOCASE)",
-        )?
+               WHERE staged.path"
+                + " = local_tag_cache.path"
+                + ")"
+        ))?
         .execute(params![prefix, std::path::MAIN_SEPARATOR_STR])?;
     Ok(tracks)
 }
 
 fn upsert_staged(transaction: &Transaction<'_>, id: i64) -> Result<usize> {
     let updated = transaction.execute(
-        "UPDATE local_playlist_track
+        folder_path_sql!(
+            "UPDATE local_playlist_track
          SET title = staged.title, artist = staged.artist,
              album = staged.album, duration = staged.duration
          FROM temp.import_track AS staged
          WHERE local_playlist_track.playlist_id = ?1
-           AND staged.path COLLATE NOCASE = local_playlist_track.path COLLATE NOCASE
+           AND staged.path"
+                + " = local_playlist_track.path"
+                + "
            AND (local_playlist_track.title, local_playlist_track.artist,
                 local_playlist_track.album, local_playlist_track.duration)
-               IS NOT (staged.title, staged.artist, staged.album, staged.duration)",
+               IS NOT (staged.title, staged.artist, staged.album, staged.duration)"
+        ),
         [id],
     )?;
     let base: i64 = transaction.query_row(
@@ -397,7 +438,8 @@ fn upsert_staged(transaction: &Transaction<'_>, id: i64) -> Result<usize> {
         |row| row.get(0),
     )?;
     let inserted = transaction.execute(
-        "INSERT INTO local_playlist_track
+        folder_path_sql!(
+            "INSERT INTO local_playlist_track
          (playlist_id, ordinal, path, title, artist, album, duration, added)
          SELECT ?1, ?2 + row_number() OVER (ORDER BY staged.path) - 1,
                 staged.path, staged.title, staged.artist, staged.album,
@@ -406,7 +448,10 @@ fn upsert_staged(transaction: &Transaction<'_>, id: i64) -> Result<usize> {
          WHERE NOT EXISTS (
              SELECT 1 FROM local_playlist_track AS old
              WHERE old.playlist_id = ?1
-               AND old.path COLLATE NOCASE = staged.path COLLATE NOCASE)",
+               AND old.path"
+                + " = staged.path"
+                + ")"
+        ),
         params![id, base, date_added()],
     )?;
     Ok(updated + inserted)
