@@ -1,6 +1,6 @@
 use gpui::Context;
 
-#[cfg(feature = "capture")]
+#[cfg(any(test, feature = "capture"))]
 use crate::storage::CollectionView;
 
 use crate::{

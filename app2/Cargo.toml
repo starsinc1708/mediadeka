@@ -76,6 +76,9 @@ webview2-com = "0.39.1"
 wry = { version = "0.57.3", default-features = false }
 zip = { version = "9.8.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
+[dev-dependencies]
+gpui_platform = { workspace = true, features = ["test-support"] }
+
 [build-dependencies]
 embed-resource = "3"
 resvg = { version = "0.46", default-features = false }

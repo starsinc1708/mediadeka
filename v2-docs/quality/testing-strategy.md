@@ -10,6 +10,7 @@ sources:
   - docs/AUDIT-2026-12-01.md
   - docs/QUALITY.md
   - app2/examples/capture_window.rs
+  - app2/Cargo.toml
   - app2/examples/capture_window/profile_resilience.rs
   - app2/examples/capture_window/stand.rs
   - app2/src/ui/workspace/startup/profile_resilience.rs
@@ -440,6 +441,10 @@ PCM-файл без вывода звука на аудиоустройство.
   [Контракт рекомендаций](../media/recommendations.md#антислоп).
 
 ## Запуск
+
+При сборке тестов Cargo включает `gpui_platform/test-support` через
+dev-зависимость. Флаг `capture` нужен для примера `capture-window` и сценариев,
+которые используют код приложения под этим флагом.
 
 - Тесты Jellyfin для Android TV проверяют сохранение базового пути сервера,
   ограничения локального HTTP, привязку потока к подключению и расчёт
