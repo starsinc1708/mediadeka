@@ -208,8 +208,56 @@ fn video_error_label(error: &PlaybackError) -> String {
     }
 }
 
+struct VideoAudioHandoff {
+    player: WeakEntity<PlayerBar>,
+    token: u64,
+}
+
+async fn wait_for_video_worker(finished: async_channel::Receiver<()>) {
+    while finished.recv().await.is_ok() {}
+}
+
+impl VideoAudioHandoff {
+    fn release(self, finished: Option<async_channel::Receiver<()>>, cx: &mut App) {
+        if let Some(finished) = finished.filter(|finished| !finished.is_closed()) {
+            cx.spawn(async move |cx| {
+                wait_for_video_worker(finished).await;
+                cx.update(|cx| self.release_current(cx));
+            })
+            .detach();
+        } else {
+            self.release_current(cx);
+        }
+    }
+
+    fn release_current(self, cx: &mut App) {
+        let _ = self
+            .player
+            .update(cx, |bar, cx| bar.release_video(self.token, cx));
+    }
+}
+
+fn video_session_start(
+    backend: std::io::Result<Session>,
+    audio_handoff: &mut Option<VideoAudioHandoff>,
+    cx: &mut App,
+) -> (Option<Session>, Snapshot) {
+    let mut status = Snapshot::default();
+    match backend {
+        Ok(playback) => (Some(playback), status),
+        Err(error) => {
+            status.status = Status::Error(PlaybackError::Start(error.to_string()));
+            if let Some(handoff) = audio_handoff.take() {
+                handoff.release(None, cx);
+            }
+            (None, status)
+        }
+    }
+}
+
 struct VideoWindow {
     picture: Entity<VideoView>,
+    audio_handoff: Option<VideoAudioHandoff>,
     playback: Option<Session>,
     status: Snapshot,
     focus: FocusHandle,
@@ -303,38 +351,17 @@ impl VideoWindow {
                 Session::open_source(source, settings, publish)
             }
         };
-        let mut status = Snapshot::default();
-        let playback = match backend {
-            Ok(playback) => Some(playback),
-            Err(error) => {
-                status.status = Status::Error(PlaybackError::Start(error.to_string()));
-                None
-            }
-        };
+        let mut audio_handoff = Some(VideoAudioHandoff {
+            player,
+            token: handoff,
+        });
+        let (playback, status) = video_session_start(backend, &mut audio_handoff, cx);
         let view = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {
             view.update(cx, |view, cx| view.begin_close(window, cx))
                 .unwrap_or(true)
         });
-        cx.on_release(move |view, cx| {
-            if let Some(playback) = view.playback.take() {
-                let finished = playback.shutdown();
-                if finished.is_closed() {
-                    let _ = player.update(cx, |bar, cx| bar.release_video(handoff, cx));
-                    return;
-                }
-                cx.spawn(async move |cx| {
-                    let _ = finished.recv().await;
-                    cx.update(|cx| {
-                        let _ = player.update(cx, |bar, cx| bar.release_video(handoff, cx));
-                    });
-                })
-                .detach();
-            } else {
-                let _ = player.update(cx, |bar, cx| bar.release_video(handoff, cx));
-            }
-        })
-        .detach();
+        cx.on_release(|view, cx| view.release_audio(cx)).detach();
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let quit_save = cx.on_app_quit(|view, _| {
@@ -364,6 +391,7 @@ impl VideoWindow {
         }
         Self {
             picture,
+            audio_handoff,
             playback,
             status,
             focus,
@@ -378,6 +406,13 @@ impl VideoWindow {
             accepts_external_subtitles,
             details_scroll: ScrollHandle::default(),
             window_title: title,
+        }
+    }
+
+    fn release_audio(&mut self, cx: &mut App) {
+        let finished = self.playback.take().map(Session::shutdown);
+        if let Some(handoff) = self.audio_handoff.take() {
+            handoff.release(finished, cx);
         }
     }
 
@@ -420,6 +455,7 @@ impl VideoWindow {
             }
             Status::Error(_) => {
                 self.closing = false;
+                self.release_audio(cx);
                 false
             }
             _ => true,
@@ -1039,13 +1075,116 @@ mod guard_tests {
     }
 
     #[test]
-    fn a_second_open_is_blocked_and_closing_releases_audio_once() {
+    fn failed_video_releases_only_the_matching_lease_after_worker_exit() {
         let mut context = TestAppContext::single();
         let window = context.add_window(|window, cx| {
             crate::ui::theme::install(cx);
             MainView::new(window, cx, false, Some(true), Appearance::default())
         });
-        let path = std::env::temp_dir().join("mediadeka-video-guard.mkv");
+        let (sender, finished) = async_channel::bounded(1);
+        let token = window
+            .update(&mut context, |view, _, cx| {
+                let (token, _) = view.player.update(cx, PlayerBar::suspend_for_video);
+                VideoAudioHandoff {
+                    player: view.player.downgrade(),
+                    token,
+                }
+                .release(Some(finished), cx);
+                token
+            })
+            .unwrap();
+        sender.try_send(()).unwrap();
+        context.run_until_parked();
+        assert!(
+            window
+                .update(&mut context, |view, _, cx| view
+                    .player
+                    .read(cx)
+                    .video_holds_audio())
+                .unwrap()
+        );
+        drop(sender);
+        context.run_until_parked();
+        assert!(
+            !window
+                .update(&mut context, |view, _, cx| view
+                    .player
+                    .read(cx)
+                    .video_holds_audio())
+                .unwrap()
+        );
+
+        let (stale_sender, finished) = async_channel::bounded(1);
+        let next = window
+            .update(&mut context, |view, _, cx| {
+                let (next, _) = view.player.update(cx, PlayerBar::suspend_for_video);
+                assert_ne!(token, next);
+                VideoAudioHandoff {
+                    player: view.player.downgrade(),
+                    token,
+                }
+                .release(Some(finished), cx);
+                next
+            })
+            .unwrap();
+        drop(stale_sender);
+        context.run_until_parked();
+        assert!(
+            window
+                .update(&mut context, |view, _, cx| view
+                    .player
+                    .read(cx)
+                    .video_holds_audio())
+                .unwrap()
+        );
+        window
+            .update(&mut context, |view, _, cx| {
+                view.player
+                    .update(cx, |bar, cx| bar.release_video(next, cx));
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn synchronous_video_start_failure_reports_error_and_returns_audio_immediately() {
+        let mut context = TestAppContext::single();
+        let window = context.add_window(|window, cx| {
+            crate::ui::theme::install(cx);
+            MainView::new(window, cx, false, Some(true), Appearance::default())
+        });
+        window
+            .update(&mut context, |view, _, cx| {
+                let (token, _) = view.player.update(cx, PlayerBar::suspend_for_video);
+                assert!(view.player.read(cx).video_holds_audio());
+                let mut handoff = Some(VideoAudioHandoff {
+                    player: view.player.downgrade(),
+                    token,
+                });
+                let (playback, status) = video_session_start(
+                    Err(std::io::Error::other("fixture worker cannot start")),
+                    &mut handoff,
+                    cx,
+                );
+                assert!(playback.is_none());
+                assert!(handoff.is_none());
+                assert_eq!(
+                    status.status,
+                    Status::Error(PlaybackError::Start("fixture worker cannot start".into()))
+                );
+                assert!(!view.player.read(cx).video_holds_audio());
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn a_failed_video_window_keeps_error_visible_without_holding_audio() {
+        let mut context = TestAppContext::single();
+        let window = context.add_window(|window, cx| {
+            crate::ui::theme::install(cx);
+            MainView::new(window, cx, false, Some(true), Appearance::default())
+        });
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("missing-video.mkv");
         window
             .update(&mut context, |view, window, cx| {
                 view.open_selected_video(path.clone(), window, cx);
@@ -1070,29 +1209,39 @@ mod guard_tests {
             .update(&mut context, |view, _, _| view.local_video.window)
             .unwrap()
             .expect("video window");
-        window
-            .update(&mut context, |view, window, cx| {
-                view.open_selected_video(path, window, cx);
-                assert!(view.player.read(cx).video_holds_audio());
-            })
-            .unwrap();
-        handle
-            .update(&mut context, |_, window, _| window.remove_window())
-            .unwrap();
         let deadline = Instant::now() + Duration::from_secs(8);
         loop {
+            context.executor().advance_clock(STATE_POLL);
             context.run_until_parked();
+            let terminal_error = handle
+                .update(&mut context, |view, _, _| {
+                    matches!(view.status.status, Status::Error(_))
+                })
+                .unwrap();
             let held = window
                 .update(&mut context, |view, _, cx| {
                     view.player.read(cx).video_holds_audio()
                 })
                 .unwrap();
-            if !held {
+            if terminal_error && !held {
                 break;
             }
-            assert!(Instant::now() < deadline, "audio was not released");
+            assert!(
+                Instant::now() < deadline,
+                "failed video kept the audio lease"
+            );
             std::thread::sleep(Duration::from_millis(10));
         }
+        let player = window
+            .update(&mut context, |view, _, _| view.player.clone())
+            .unwrap();
+        let (next, _) = player.update(&mut context, PlayerBar::suspend_for_video);
+        handle
+            .update(&mut context, |_, window, _| window.remove_window())
+            .unwrap();
+        context.run_until_parked();
+        assert!(player.read(&context).video_holds_audio());
+        player.update(&mut context, |bar, cx| bar.release_video(next, cx));
     }
 }
 
