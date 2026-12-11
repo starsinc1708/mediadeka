@@ -414,19 +414,21 @@ impl MainView {
                 }
                 let tracks = match result {
                     Ok(tracks) if !tracks.is_empty() => tracks,
-                    other => {
-                        let unavailable = other.is_ok();
+                    Ok(_) => {
                         let state = &mut view.home.mix.daily.categories[category.index()];
-                        if unavailable {
-                            state.snapshots.clear_visible(key);
-                        }
-                        let kind = if unavailable {
-                            DailyLabel::Empty
-                        } else {
-                            DailyLabel::Error
-                        };
-                        state.notice =
-                            Some((key, category.today(), category_label(category, kind)));
+                        state.snapshots.clear(key);
+                        state.request = None;
+                        state.attempted = None;
+                        view.request_home_daily_mix(category, false, cx);
+                        return;
+                    }
+                    Err(_) => {
+                        let state = &mut view.home.mix.daily.categories[category.index()];
+                        state.notice = Some((
+                            key,
+                            category.today(),
+                            category_label(category, DailyLabel::Error),
+                        ));
                         cx.notify();
                         return;
                     }

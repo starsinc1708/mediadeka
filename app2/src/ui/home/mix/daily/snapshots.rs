@@ -53,10 +53,6 @@ impl Snapshots {
         true
     }
 
-    pub(super) fn clear_visible(&mut self, key: Key) {
-        self.0[index(key)].visible = None;
-    }
-
     pub(super) fn clear(&mut self, key: Key) {
         self.0[index(key)] = Slot::default();
     }
@@ -127,5 +123,33 @@ mod tests {
         assert!(!snapshots.publish(local, day));
         assert_eq!(version(&snapshots, local), Some(5));
         assert!(snapshots.visible(local, day - 1).is_none());
+    }
+
+    #[test]
+    fn empty_play_check_requires_a_new_accept_before_publishing_a_replacement() {
+        let local = Key {
+            category: Category::RecentlyAdded,
+            space: Space::Local,
+            mode: Mode::Familiar,
+        };
+        let all = Key {
+            space: Space::All,
+            ..local
+        };
+        let day = 42;
+        let mut snapshots = Snapshots::default();
+        snapshots.accept(local, mix(day - 1, 1), false);
+        snapshots.accept(local, mix(day, 2), true);
+        snapshots.accept(all, mix(day, 3), false);
+        snapshots.accept(all, mix(day, 4), true);
+
+        snapshots.clear(local);
+        assert!(snapshots.visible(local, day).is_none());
+        assert!(!snapshots.publish(local, day));
+        assert!(snapshots.publish(all, day));
+        assert_eq!(snapshots.visible(all, day).unwrap().generated_at, 4);
+
+        snapshots.accept(local, mix(day, 2), true);
+        assert_eq!(snapshots.visible(local, day).unwrap().generated_at, 2);
     }
 }
