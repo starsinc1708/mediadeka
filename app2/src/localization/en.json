@@ -116,6 +116,7 @@
   "acq.unregistered-source": "No authorized match in your saved catalogs. Add a catalog from the rights holder first.",
   "acq.catalog-version": "Catalog version: {version}",
   "acq.retry": "Retry",
+  "acq.retry-changed-file": "The file in the originals folder has changed. It was not overwritten. Restore the original or move the changed file to another folder, then retry.",
   "acq.magnet-empty": "Paste a magnet link first.",
   "acq.catalog-revoke-confirm": "Confirm revoke",
   "acq.stop-revoke": "Keep catalog",

@@ -154,6 +154,42 @@ fn no_clobber_duplicate_and_crash_recovery() {
     );
 }
 
+#[test]
+fn changed_published_original_keeps_failed_import_until_owner_restores_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = JobStore::open(dir.path()).unwrap();
+    let flac = include_bytes!("../../../tests/torrent_acquisition_chain/one.flac");
+    let digest: [u8; 32] = Sha256::digest(flac).into();
+    let id = store
+        .enqueue([9; 20], [3; 32], &[(0, flac.len() as u64)])
+        .unwrap()[0];
+    let mut lease = store.claim(id).unwrap();
+    lease.data.write_all(flac).unwrap();
+    store.verifying(&lease).unwrap();
+    let path = store
+        .publish_verified(&lease, &digest, "flac", b"fixture")
+        .unwrap();
+    drop(lease);
+    store.fail_import(id).unwrap();
+    let mut changed = flac.to_vec();
+    *changed.last_mut().unwrap() ^= 1;
+    fs::write(&path, &changed).unwrap();
+    let store = JobStore::open(dir.path()).unwrap();
+    for _ in 0..2 {
+        assert_eq!(store.retry(id), Err(super::RetryError::ChangedOriginal));
+        let job = store.get(id).unwrap();
+        assert_eq!(job.state, JobState::Failed);
+        assert_eq!(job.quality.as_deref(), Some(b"fixture".as_slice()));
+        assert!(job.published.is_none());
+        assert!(store.claim(id).is_err());
+        assert_eq!(fs::read(&path).unwrap(), changed);
+    }
+    fs::write(&path, flac).unwrap();
+    store.retry(id).unwrap();
+    assert_eq!(store.get(id).unwrap().published, Some((path, digest)));
+    assert!(store.claim(id).is_err());
+}
+
 #[cfg(unix)]
 #[test]
 fn refuses_redirected_stage() {
