@@ -11,6 +11,10 @@ sources:
   - app2/src/storage/vault.rs
   - .github/workflows/windows.yml
   - .github/workflows/linux-macos.yml
+  - scripts/Select-Desktop-Source.sh
+  - scripts/Build-Desktop-Release.sh
+  - scripts/Check-Desktop-Release.sh
+  - scripts/Check-Installed-Debian-Torrent.sh
   - android/app/build.gradle.kts
   - android/tv/build.gradle.kts
   - android/settings.gradle.kts
@@ -70,6 +74,40 @@ capability-флагов. Живые устройства не проверяли
 | Видео | отдельное окно | отдельное окно | отдельное окно | нет | нет |
 | Провайдеры | все шесть | все шесть | все шесть | нет | Jellyfin |
 | Хранилище секретов | Credential Manager | keyring/libsecret | Keychain | Учётных данных сервисов нет | Android Keystore, AES-GCM |
+
+## TIM-104: покрытие настольных пакетов
+
+Аудит 2026-12-11 UTC относится к публичному дереву
+[`3a592f30b943b631cee6a002928cdf8fb09f4d42`](https://github.com/starsinc1708/mediadeka/tree/3a592f30b943b631cee6a002928cdf8fb09f4d42)
+(`4b9c599afa8ef9f3f6d22fe0b972712452716543`) ветки
+`implementation/linear-github-issues`. В нём есть предыдущие Windows и
+Unix точки, но ни одна из них не имеет того же итогового дерева.
+[Windows push этого SHA](https://github.com/starsinc1708/mediadeka/actions/runs/48678909093):
+все три задания пропущены; по этому SHA не найдено PR/dispatch-прогонов с
+Linux/macOS пакетами. `main` `71d881f21d77fd7062d615f442a64731d2f5bf6d`
+не содержит этот кандидат; его [проверка merge](https://github.com/starsinc1708/mediadeka/actions/runs/48547999404/job/149157180708)
+относится к другому дереву PR №114.
+
+| Пакет и точка | Доказанное на этой точке | Что не подтверждено |
+| --- | --- | --- |
+| Windows x64 paired Preview, `73c097e84a972dc1dda615cc03f9c62c2b2b2439` | [Windows job](https://github.com/starsinc1708/mediadeka/actions/runs/48667118562/job/149583101385) подтверждает статический worker, авторский FLAC, импорт и штатный libmpv. [ZIP](https://github.com/starsinc1708/mediadeka/actions/runs/48667118562/artifacts/16466399818), внутренний SHA-256 `b7ee552f80b87191696239fc2cef4d07bf67f3302fa562cc551d6b27a5be7f4e`. Windows Server 2025 x64 10.0.26100 и Rust `1.100.0`. | Гостевой ввод и wide-приёмка не прошли; чистая клиентская Windows и пакет на `3a592f30` — NOT VERIFIED. Хеши EXE и разбор GUI принадлежат [TIM-126](../quality/beta-release-readiness.md#tim-126-аудит-windows-preview). |
+| Ubuntu x64 обычный DEB, `f51fa967cd8c2efcc49dc1f917d92f4f611b0c8b` | [Linux job](https://github.com/starsinc1708/mediadeka/actions/runs/48662842520/job/149568258419) собрал пакет на Ubuntu 24.04.5, Rust `1.100.0`, bundled libmpv `0.40.0`; 1255 библиотечных тестов прошли, 60 пропущены. Smoke проверяет извлечённый EXE под Xvfb/X11, PulseAudio с ненулевым синтетическим сигналом, Jellyfin loopback, видео и seek. [Actions-архив](https://github.com/starsinc1708/mediadeka/actions/runs/48662842520/artifacts/16463603973), SHA-256 внешнего ZIP `3acb6f35dfa36df13d3c509d91251658bfa9a4479efb71b06f0dccb92aa4e445`. | Это не установка через APT на чистой Ubuntu, не Wayland или реальный PipeWire/ALSA; worker отсутствует в обычном DEB. Итоговый Linux-пакет — NOT VERIFIED. |
+| Debian 13 amd64, специальный DEB с worker, `3c7787873d073703807ac5d056a4d0b78e0dbe4e` | [PR №121, job](https://github.com/starsinc1708/mediadeka/actions/runs/48600683038/job/149345771497), строки 5666–5729 и 5768–5785: контрольная сумма DEB проверена, `apt-get` установил `0.2.1~preview+debian13`; непривилегированный сценарий Xvfb запустил EXE из `/usr/lib/mediadeka`, получил оба авторских FLAC и сверил опубликованные байты. Rust `1.100.0`, GNU C++ `14.2.0`, системный `libtorrent-rasterbar2.0t64=2.0.11-1`. EXE `4ffebbd02f4edd4da1072f7a8e7b15d9679f1b904a2b984efc3652d6d23f7ab6`; worker `9541499637d2835ae215c2dc52c2259ad44a17036817aaac0604971f3fb65d2c`. [Actions-архив](https://github.com/starsinc1708/mediadeka/actions/runs/48600683038/artifacts/16433850216), внешний SHA-256 `d9f61fed914fde121360e7c3942b37d832d6443418bd78d3a7956d43aa77da3c`. | Доказан импорт ранее поставленного в очередь альбома, не управление загрузкой с экрана и не воспроизведение звука в этом job. Debian job на `f51fa967` был skipped. Актуальный paired Debian — NOT VERIFIED. |
+| macOS arm64 обычный ZIP, `f51fa967cd8c2efcc49dc1f917d92f4f611b0c8b` | [macOS job](https://github.com/starsinc1708/mediadeka/actions/runs/48662842520/job/149568258797): macOS 15.8.2 (24H232), Rust `1.100.0`, Xcode 16.4 (16F6), Metal `32023.620`, bundled libmpv `0.40.0`; 1249 библиотечных тестов прошли, 59 пропущены. Проверены целостность .app, нативное окно, software video и seek, CoreAudio на BlackHole; измерения PCM-пика нет. [Actions-архив](https://github.com/starsinc1708/mediadeka/actions/runs/48662842520/artifacts/16464164127), внешний SHA-256 `893e6cb8fa1cacd27db08b50836e0223c35af1960b3cc8c5fbfbc5e97e8a05d5`. | Ad hoc проверка не доказывает Developer ID/notarization. Полный нативный UX, реальный звуковой выход и текущий ZIP — NOT VERIFIED. Worker не включён в .app; в скрипте не предусмотрен paired macOS ZIP. |
+
+SHA-256 внешнего архива Actions не является SHA-256 внутреннего DEB/ZIP.
+Linux/macOS логи подтверждают `sha256sum -c`/`shasum -c`, но не выводят само
+значение внутреннего пакета. Для него использовать вложенные файлы
+`SHA256SUMS-linux-x64.txt`, `SHA256SUMS-linux-x64-debian13.txt` и
+`SHA256SUMS-macos-arm64.txt` из соответствующего архива; полные Unix
+артефакты в этом аудите не скачивались. Для повторного прогона сначала
+сверить строку `Package source`: CI использует SHA головы PR только при
+совпадении дерева checkout, иначе пакет относится к объединённому дереву.
+
+На одном будущем кандидате отдельно проверить MusicScope, ввод/фокус,
+локальный звук и видео, чистый и обновлённый профиль с откатом, keyring/Keychain,
+ручную установку/обновление и отсутствие ложной доступности FFT вне Windows.
+Сборка, CI, нативные устройства и новая публикация в рамках аудита не запускались.
 
 ## TIM-105: статус Android и Android TV по коду
 
