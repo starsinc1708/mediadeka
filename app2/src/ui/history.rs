@@ -95,9 +95,9 @@ mod space_filter_tests {
         let cx = gpui::TestAppContext::single();
         cx.update(|cx| {
             let mut history = HistoryUi::default();
-            history.apply(vec![record(2), record(1)], cx);
+            history.apply(vec![record(2), record(1)], Some((1, 1)), cx);
             assert!(history.loaded);
-            assert_eq!(history.latest_id(), 2);
+            assert_eq!(history.after_id, 2);
             assert_eq!(history.list.item_count(), HEADER_ITEMS + 2);
             let generation = history.generation;
 
@@ -107,8 +107,47 @@ mod space_filter_tests {
             assert_ne!(history.generation, generation);
             assert!(!history.loaded);
             assert!(history.rows.is_empty());
-            assert_eq!(history.latest_id(), 0);
+            assert_eq!(history.after_id, 0);
             assert_eq!(history.list.item_count(), HEADER_ITEMS);
+        });
+    }
+
+    #[test]
+    fn history_retention_prunes_a_scope_without_losing_its_cursor_or_surviving_focus() {
+        let cx = gpui::TestAppContext::single();
+        cx.update(|cx| {
+            let mut history = HistoryUi::default();
+            let mut newer = record(3);
+            newer.started = 20;
+            let mut expired = record(9);
+            expired.started = 10;
+            history.apply(vec![newer, expired], Some((10, 9)), cx);
+            let focus = history.row_focus.get(0).unwrap().clone();
+
+            history.apply(Vec::new(), Some((17, 8)), cx);
+            assert_eq!(
+                history.rows.iter().map(|row| row.id).collect::<Vec<_>>(),
+                [3]
+            );
+            assert_eq!(history.row_focus.get(0), Some(&focus));
+            assert_eq!(history.list.item_count(), HEADER_ITEMS + 1);
+            assert_eq!(history.after_id, 9);
+
+            let mut late = record(10);
+            late.started = 18;
+            history.apply(vec![late], Some((17, 8)), cx);
+            assert_eq!(
+                history.rows.iter().map(|row| row.id).collect::<Vec<_>>(),
+                [3, 10]
+            );
+            assert_eq!(history.after_id, 10);
+
+            history.apply(Vec::new(), None, cx);
+            assert!(history.rows.is_empty());
+            assert_eq!(history.list.item_count(), HEADER_ITEMS);
+            assert_eq!(history.after_id, 10);
+            history.change_space(Some(Scope::Local), cx);
+            assert_eq!(history.after_id, 0);
         });
     }
 }
@@ -154,7 +193,7 @@ mod focus_tests {
     fn history_focus_survives_insertion_and_keeps_scroll_anchor(cx: &mut gpui::TestAppContext) {
         cx.update(|cx| {
             let mut history = HistoryUi::default();
-            history.apply(vec![record(2), record(1)], cx);
+            history.apply(vec![record(2), record(1)], Some((1, 1)), cx);
             let focus = history.row_focus.get(1).unwrap().clone();
             let title = history.rows[1].title_focus.clone();
             assert!(title.is_some());
@@ -162,7 +201,7 @@ mod focus_tests {
                 item_ix: 2,
                 offset_in_item: px(4.),
             });
-            history.apply(vec![record(3)], cx);
+            history.apply(vec![record(3)], Some((1, 1)), cx);
             assert_eq!(history.row_focus.get(2), Some(&focus));
             assert_eq!(history.rows[2].title_focus, title);
             assert_eq!(history.list.item_count(), 4);
@@ -216,7 +255,8 @@ mod focus_tests {
                 view.workspace
                     .routes
                     .push(crate::ui::workspace::Route::History);
-                view.history.apply((1..=90).rev().map(record).collect(), cx);
+                view.history
+                    .apply((1..=90).rev().map(record).collect(), Some((1, 1)), cx);
                 cx.notify();
             })
             .unwrap();
@@ -710,6 +750,7 @@ pub(super) struct HistoryUi {
     error: Option<String>,
     task: Option<Task<()>>,
     loaded: bool,
+    after_id: i64,
     /// A restored position waits here until the rows have data.
     pending: Option<ListOffset>,
     space: Option<Scope>,
@@ -749,6 +790,7 @@ impl Default for HistoryUi {
             error: None,
             task: None,
             loaded: false,
+            after_id: 0,
             pending: None,
             space: None,
             space_focus: None,
@@ -786,6 +828,7 @@ impl HistoryUi {
         self.space = space;
         self.generation = self.generation.wrapping_add(1);
         self.loaded = false;
+        self.after_id = 0;
         self.rows.clear();
         self.pending = None;
         self.error = None;
@@ -797,8 +840,24 @@ impl HistoryUi {
         self.list.logical_scroll_top()
     }
 
-    pub(super) fn apply(&mut self, records: Vec<HistoryRecord>, cx: &gpui::App) {
+    pub(super) fn apply(
+        &mut self,
+        records: Vec<HistoryRecord>,
+        oldest_retained: Option<(i64, i64)>,
+        cx: &gpui::App,
+    ) {
+        if let Some(latest) = records.iter().map(|record| record.id).max() {
+            self.after_id = self.after_id.max(latest);
+        }
         if self.loaded {
+            if let Some(oldest) = oldest_retained {
+                self.rows.truncate(
+                    self.rows
+                        .partition_point(|row| (row.started, row.id) >= oldest),
+                );
+            } else {
+                self.rows.clear();
+            }
             for record in records.into_iter().rev() {
                 let position = self.rows.binary_search_by(|row| {
                     (record.started, record.id).cmp(&(row.started, row.id))
@@ -901,10 +960,6 @@ impl HistoryUi {
             .map(|target| (adjacent, target.clone()));
         }
         None
-    }
-
-    fn latest_id(&self) -> i64 {
-        self.rows.iter().map(|row| row.id).max().unwrap_or_default()
     }
 
     fn settle(&mut self) {

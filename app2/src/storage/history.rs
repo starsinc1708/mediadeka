@@ -1,4 +1,4 @@
-use rusqlite::{TransactionBehavior, params};
+use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
 use crate::{
     playback::{SoundDetails, SoundSource, SoundStarted},
@@ -105,6 +105,11 @@ pub(crate) struct HistoryRecord {
     pub time: LocalTimestamp,
 }
 
+pub(crate) struct HistoryUpdate {
+    pub records: Vec<HistoryRecord>,
+    pub oldest_retained: Option<(i64, i64)>,
+}
+
 impl Store {
     pub(crate) fn record_sound(&self, started: &SoundStarted) -> Result<()> {
         self.write_sound(
@@ -183,6 +188,31 @@ impl Store {
         id: i64,
     ) -> Result<Vec<HistoryRecord>> {
         Self::read_listening_history_in(&self.connect()?, kind, provider, profile_id, id)
+    }
+
+    pub(crate) fn listening_history_update(
+        &self,
+        kind: SpaceKind,
+        provider: &str,
+        profile_id: &str,
+        after_id: i64,
+    ) -> Result<HistoryUpdate> {
+        let mut connection = self.connect()?;
+        let transaction = connection.transaction()?;
+        let oldest_retained = transaction
+            .query_row(
+                "SELECT started, id FROM listening_history ORDER BY started ASC, id ASC LIMIT 1",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let records =
+            Self::read_listening_history_in(&transaction, kind, provider, profile_id, after_id)?;
+        transaction.commit()?;
+        Ok(HistoryUpdate {
+            records,
+            oldest_retained,
+        })
     }
 
     pub(super) fn read_listening_history(
@@ -442,6 +472,71 @@ mod tests {
         assert_eq!(rows[0].platform, None);
         assert_eq!(rows[0].source, SoundSource::LocalFile);
         assert!(rows[0].time.month >= 1);
+    }
+
+    #[test]
+    fn filtered_history_update_reports_global_retention_and_late_starts() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        let local = PlaylistKey::Local(1);
+        let other = PlaylistKey::Source {
+            provider: ProviderId::Jellyfin,
+            profile: Some("other-profile".into()),
+            id: "remote-list".into(),
+        };
+        let write = |key, title, started| {
+            store
+                .write_sound(key, &entry(title), SoundSource::LocalFile, None, started)
+                .unwrap();
+        };
+        let update = |after_id| {
+            store
+                .listening_history_update(SpaceKind::Local, "", "", after_id)
+                .unwrap()
+        };
+        let empty = update(0);
+        assert!(empty.records.is_empty());
+        assert_eq!(empty.oldest_retained, None);
+        write(&local, "pruned", 10);
+        write(&local, "retained", 10);
+        let initial = update(0);
+        let [retained, pruned] = initial.records.as_slice() else {
+            panic!("expected both local starts");
+        };
+        assert_eq!(initial.oldest_retained, Some((10, pruned.id)));
+
+        store
+            .connect()
+            .unwrap()
+            .execute(
+                "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i < ?1)
+                 INSERT INTO listening_history
+                    (started, playlist_kind, provider, profile_id, playlist_id, platform,
+                     source_kind, source_provider, track)
+                 SELECT 20, 'source', 'jellyfin', 'other-profile', 'remote-list', 'jellyfin',
+                        'local', '', track
+                 FROM n CROSS JOIN listening_history WHERE id = ?2",
+                params![(LIMIT - 2) as i64, retained.id],
+            )
+            .unwrap();
+        write(&other, "retention boundary", 20);
+        let delta = update(retained.id);
+        assert!(delta.records.is_empty());
+        assert_eq!(delta.oldest_retained, Some((10, retained.id)));
+
+        write(&local, "late but retained", 15);
+        let delta = update(retained.id);
+        let [late] = delta.records.as_slice() else {
+            panic!("expected the late local start");
+        };
+        assert_eq!(late.track.title, "late but retained");
+        assert!(late.id > retained.id);
+        assert_eq!(delta.oldest_retained, Some((15, late.id)));
+
+        write(&local, "late and expired", 9);
+        let delta = update(late.id);
+        assert!(delta.records.is_empty());
+        assert_eq!(delta.oldest_retained, Some((15, late.id)));
     }
 
     #[test]
