@@ -598,7 +598,7 @@ fn parse_backup(bytes: &[u8], policy: ImportPolicy) -> Result<ParsedBackup> {
         return Err(StoreError::BackupTooLarge);
     }
     let root: Value = serde_json::from_slice(bytes).map_err(|_| StoreError::BackupInvalid)?;
-    let file: BackupFile =
+    let mut file: BackupFile =
         serde_json::from_value(root.clone()).map_err(|_| StoreError::BackupInvalid)?;
     if file.format != FORMAT {
         return Err(StoreError::BackupUnsupported);
@@ -628,10 +628,33 @@ fn parse_backup(bytes: &[u8], policy: ImportPolicy) -> Result<ParsedBackup> {
         return Err(StoreError::BackupInvalid);
     }
     file.sections.validate()?;
+    if file.schema_version == current {
+        mark_missing_sections(&root["sections"], &mut file.omitted)?;
+    }
     if policy == ImportPolicy::Replace && !file.omitted.is_empty() {
         return Err(StoreError::BackupMergeOnly);
     }
     Ok(ParsedBackup { file })
+}
+
+fn mark_missing_sections(raw: &Value, omitted: &mut Vec<String>) -> Result<()> {
+    let sections = raw.as_object().ok_or(StoreError::BackupInvalid)?;
+    for (field, label) in [
+        ("settings", "settings"),
+        ("playlists", "playlists"),
+        ("likes", "likes"),
+        ("pins", "pins"),
+        ("listening_history", "listening-history"),
+        ("video_history", "video-history"),
+        ("smart_playlists", "smart-playlists"),
+        ("space", "space"),
+        ("recommendation_reactions", "recommendations"),
+    ] {
+        if !sections.contains_key(field) && !omitted.iter().any(|name| name == label) {
+            omitted.push(label.to_owned());
+        }
+    }
+    Ok(())
 }
 
 fn digest(value: &Value) -> String {
@@ -4397,6 +4420,70 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM local_playlist", [], |row| row.get(0))
             .unwrap();
         assert_eq!(total, 2);
+    }
+
+    #[test]
+    fn current_schema_missing_section_does_not_replace_nonempty_profile() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = Store::open(directory.path().join("source")).unwrap();
+        let target_directory = directory.path().join("target");
+        let target = Store::open(&target_directory).unwrap();
+        let track = directory.path().join("track.flac");
+        fs::write(&track, b"synthetic path fixture").unwrap();
+        insert_playlist(&source.connect().unwrap(), "Recovered", &track, "One", None);
+        sample_profile(&target, &track);
+        let before = read_sections(&target.connect().unwrap()).unwrap();
+        assert!(!before.listening_history.is_empty());
+
+        let complete = source.export_profile_backup().unwrap();
+        let mut archive: Value = serde_json::from_slice(&complete).unwrap();
+        assert_eq!(archive["omitted"], json!([]));
+        assert_eq!(archive["sections"]["listening_history"], json!([]));
+        for key in archive["sections"].as_object().unwrap().keys() {
+            let mut sections = archive["sections"].clone();
+            sections.as_object_mut().unwrap().remove(key);
+            let mut omitted = Vec::new();
+            mark_missing_sections(&sections, &mut omitted).unwrap();
+            assert_eq!(omitted.len(), 1, "{key}");
+        }
+        assert!(
+            target
+                .preview_profile_backup_with(&complete, ImportPolicy::Replace)
+                .is_ok()
+        );
+        archive["sections"]
+            .as_object_mut()
+            .unwrap()
+            .remove("listening_history");
+        let incomplete = reseal(archive);
+        let database = target_directory.join(super::super::DATABASE);
+        let db_before = fs::read(&database).unwrap();
+        assert!(matches!(
+            target.preview_profile_backup_with(&incomplete, ImportPolicy::Replace),
+            Err(StoreError::BackupMergeOnly)
+        ));
+        assert!(matches!(
+            target.import_profile_backup(&incomplete, ImportPolicy::Replace),
+            Err(StoreError::BackupMergeOnly)
+        ));
+        assert_eq!(fs::read(&database).unwrap(), db_before);
+        assert_eq!(read_sections(&target.connect().unwrap()).unwrap(), before);
+
+        let warning = BackupWarning::OmittedSections {
+            sections: vec!["listening-history".into()],
+        };
+        let preview = target.preview_profile_backup(&incomplete).unwrap();
+        assert!(preview.warnings.contains(&warning));
+        let report = target
+            .import_profile_backup(&incomplete, ImportPolicy::Merge)
+            .unwrap();
+        assert!(report.warnings.contains(&warning));
+        let after = read_sections(&target.connect().unwrap()).unwrap();
+        assert_eq!(after.listening_history, before.listening_history);
+        assert_eq!(
+            after.playlists.playlists.len(),
+            before.playlists.playlists.len() + 1
+        );
     }
 
     #[test]
