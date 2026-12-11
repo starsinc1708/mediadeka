@@ -508,7 +508,7 @@ fn explicit_case_distinct_removals_reach_an_empty_connected_root() {
             .connect()
             .unwrap()
             .query_row("SELECT COUNT(*) FROM local_tag_cache", [], |row| row
-                .get::<_, usize>(0))
+                .get::<_, i64>(0))
             .unwrap(),
         0
     );

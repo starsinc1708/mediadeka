@@ -20,9 +20,17 @@ sources:
 
 Настольные манифесты используют версию 0.3.0. PR в `main` проходит
 обязательные `check`, `linux-x64` и `macos-arm64`. Пакеты для публикации
-собираются правомочными workflow из merge-коммита `main` с проверкой
+собирает GitHub Actions из merge-коммита `main` с проверкой
 происхождения и SHA-256. Критерии внешней приёмки ведутся в
 [USER-ACTIONS](USER-ACTIONS.md). [Изменения выпуска](../CHANGELOG.md).
+
+В [PR №123](https://github.com/starsinc1708/mediadeka/pull/123) первый
+[Windows-прогон](https://github.com/starsinc1708/mediadeka/actions/runs/48780890969/job/149968709119)
+выявил устаревшие фикстуры. Первый
+[Linux-прогон](https://github.com/starsinc1708/mediadeka/actions/runs/48780891025/job/149968709037)
+выявил чтение SQLite `COUNT(*)` как `usize` в тесте TIM-168.
+Исправлены фикстуры и тип тестового столбца. Обязательные проверки
+выполняются на обновлённом кандидате.
 
 ## Финальная автономная консолидация · 11 декабря 2026
 
