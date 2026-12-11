@@ -4,12 +4,12 @@ use crate::{acquisition::import::original_evidence, playback::QueueEntry, storag
 
 use super::{Candidate, Resolved, local_selection};
 
-pub(super) fn managed_location(path: &Path) -> bool {
+fn managed_location(path: &Path) -> bool {
     crate::profile::directory()
         .is_some_and(|profile| is_managed_under(&profile.join("torrent-acquisition/library"), path))
 }
 
-pub(super) fn acquisition_library_location(path: &Path) -> bool {
+fn acquisition_library_location(path: &Path) -> bool {
     fn has_acquisition_library(path: &Path) -> bool {
         path.ancestors().skip(1).any(|parent| {
             parent
@@ -72,11 +72,18 @@ fn is_managed_under(root: &Path, path: &Path) -> bool {
             .is_some_and(|(path, root)| path.parent() == Some(root.as_path()))
 }
 
-pub(super) fn is_managed_candidate(store: &Store, path: &Path) -> bool {
+fn is_managed_candidate(store: &Store, path: &Path) -> bool {
     store
         .acquired_library_root()
         .is_ok_and(|root| is_managed_under(&root, path))
         || managed_location(path)
+}
+
+pub(super) fn requires_current_profile_proof(store: Option<&Store>, path: &Path) -> bool {
+    store.map_or_else(
+        || managed_location(path),
+        |store| is_managed_candidate(store, path),
+    ) || acquisition_library_location(path)
 }
 
 pub(super) fn select(
