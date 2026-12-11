@@ -9,6 +9,38 @@ pub(super) fn managed_location(path: &Path) -> bool {
         .is_some_and(|profile| is_managed_under(&profile.join("torrent-acquisition/library"), path))
 }
 
+pub(super) fn acquisition_library_location(path: &Path) -> bool {
+    fn has_acquisition_library(path: &Path) -> bool {
+        path.ancestors().skip(1).any(|parent| {
+            parent
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| {
+                    name.eq_ignore_ascii_case("library")
+                        && parent
+                            .parent()
+                            .and_then(Path::file_name)
+                            .and_then(|name| name.to_str())
+                            .is_some_and(|name| name.eq_ignore_ascii_case("torrent-acquisition"))
+                })
+        })
+    }
+
+    fn has_digest_name(path: &Path) -> bool {
+        path.file_stem()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| {
+                name.len() == 64 && name.bytes().all(|byte| byte.is_ascii_hexdigit())
+            })
+    }
+
+    (has_digest_name(path) && has_acquisition_library(path))
+        || path
+            .canonicalize()
+            .ok()
+            .is_some_and(|target| has_digest_name(&target) && has_acquisition_library(&target))
+}
+
 fn is_managed_under(root: &Path, path: &Path) -> bool {
     let Some(parent) = path.parent() else {
         return false;

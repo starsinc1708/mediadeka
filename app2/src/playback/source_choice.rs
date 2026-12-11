@@ -112,15 +112,27 @@ impl SourcePriority {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum SourceReadiness {
+    Standard,
+    NeedsVerification,
+}
+
 #[derive(Clone)]
 pub(crate) struct SourceOption {
     pub key: SourceKey,
     pub source: SoundSource,
     pub quality: Option<AudioQuality>,
     pub label_detail: Option<String>,
+    pub readiness: SourceReadiness,
 }
 
 impl SourceOption {
+    pub(crate) fn readiness_label(&self) -> Option<&'static str> {
+        (self.readiness == SourceReadiness::NeedsVerification)
+            .then_some(crate::tr!("player.verify-managed-original-on-play"))
+    }
+
     pub(crate) fn label(&self) -> String {
         let mut label = self.source.label().to_owned();
         if let Some(detail) = &self.label_detail {

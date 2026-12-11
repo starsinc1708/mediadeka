@@ -10,10 +10,14 @@ sources:
   - app2/src/playback/eq_response.rs
   - app2/src/playback/mpv.rs
   - app2/src/playback/sound_preferences.rs
+  - app2/src/playback/source_choice.rs
   - app2/src/playback/transitions.rs
   - app2/src/playback/worker.rs
   - app2/src/playback/worker/driver.rs
   - app2/src/playback/worker/driver/equalizer.rs
+  - app2/src/playback/worker/driver/resolve.rs
+  - app2/src/playback/worker/driver/resolve/local_original.rs
+  - app2/src/playback/worker/driver/resolve/local_original/tests.rs
   - app2/src/playback/worker/driver/transition.rs
   - app2/src/playback/video.rs
   - app2/src/storage/sound_preferences.rs
@@ -81,6 +85,16 @@ related:
 отменяют проверку, запоздалый результат не применяется. Кэш, поток,
 метаданные каталога и непроверенные локальные файлы не получают такую
 отметку. Сетевой поиск и детали транспорта в эту проверку не входят.
+
+В меню ручного выбора источника ([TIM-156](https://linear.app/timofey-argus/issue/TIM-156))
+управляемый оригинал предлагается только при наличии безопасного пути и
+записи хранилища загрузок текущего профиля. Чужие и непроиндексированные
+файлы из управляемой библиотеки не предлагаются. Быстрая проверка пути
+и индекса выполняется в фоновом SQLite-пуле, без чтения аудиобайтов.
+Пометка «Проверка при воспроизведении» означает ожидающую проверку, а не
+подтверждённое качество или офлайн-доступность. При выборе существующий
+воркер заново сверяет полный хеш и не переключается на другой источник при
+отказе. Обычные файлы, кэш и сетевые источники используют прежние правила.
 
 ## Тракт
 

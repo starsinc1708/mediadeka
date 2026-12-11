@@ -1251,6 +1251,7 @@
   "player.turn-off": "Выключить",
   "player.uncensored": "Без цензуры",
   "player.unmute": "Включить звук",
+  "player.verify-managed-original-on-play": "Проверка при воспроизведении",
   "player.volume": "Громкость",
   "playlist-backend.account-busy": "Подключение занято. Повторите действие.",
   "playlist-backend.account-changed": "Подключение изменилось.",

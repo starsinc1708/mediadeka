@@ -29,6 +29,7 @@ use crate::{
         AudioQuality, ExternalPlayback, PlaybackMode, QueueEntry, SoundSource, SourceFallback,
         SourceKey, SourceOption, SourcePreference, SourcePriority, is_opensubsonic_track,
         soloist::{Preparation, SoloistAudio},
+        source_choice::SourceReadiness,
     },
     playlist::Media,
     providers::{self, OpenSubsonicStream, ProviderId, StreamOffer},
@@ -258,17 +259,16 @@ fn source_options(entry: &QueueEntry, store: Option<&Store>) -> Vec<SourceOption
     let mut decision = Decision::new(&cancelled, &[], false, Preparation::Prefetch);
     let mut options = Vec::new();
     if let Some(Media::File(path)) = &entry.track.media
-        && file_input(path).is_ok()
+        && let Some(option) = local_option(path.clone(), store)
     {
-        options.push(local_option(path.clone()));
+        options.push(option);
     }
     if let Some(store) = store {
         options.extend(
             decision
                 .matching_files(store, entry)
                 .into_iter()
-                .filter(|path| file_input(path).is_ok())
-                .map(local_option),
+                .filter_map(|path| local_option(path, Some(store))),
         );
         if !is_opensubsonic_track(&entry.playlist, &entry.track)
             && let Some(cache) = cached_selection(store, entry, &mut decision)
@@ -279,6 +279,7 @@ fn source_options(entry: &QueueEntry, store: Option<&Store>) -> Vec<SourceOption
                 source: SoundSource::Cached,
                 quality: cache.quality,
                 label_detail: None,
+                readiness: SourceReadiness::Standard,
             });
         }
         options.extend(
@@ -307,6 +308,7 @@ fn source_options(entry: &QueueEntry, store: Option<&Store>) -> Vec<SourceOption
                         source: provider_source(provider),
                         quality: None,
                         label_detail: Some(account.profile.name),
+                        readiness: SourceReadiness::Standard,
                     })
                 }),
         );
@@ -317,21 +319,34 @@ fn source_options(entry: &QueueEntry, store: Option<&Store>) -> Vec<SourceOption
             source: SoundSource::Link,
             quality: None,
             label_detail: None,
+            readiness: SourceReadiness::Standard,
         });
     }
     options
 }
 
-fn local_option(path: PathBuf) -> SourceOption {
+fn local_option(path: PathBuf, store: Option<&Store>) -> Option<SourceOption> {
+    file_input(&path).ok()?;
+    let readiness = if store.map_or_else(
+        || local_original::managed_location(&path),
+        |store| local_original::is_managed_candidate(store, &path),
+    ) || local_original::acquisition_library_location(&path)
+    {
+        crate::acquisition::import::original_evidence(store?, &path)?;
+        SourceReadiness::NeedsVerification
+    } else {
+        SourceReadiness::Standard
+    };
     let label_detail = path
         .file_name()
         .map(|name| name.to_string_lossy().into_owned());
-    SourceOption {
+    Some(SourceOption {
         key: SourceKey::Local(path),
         source: SoundSource::LocalFile,
         quality: None,
         label_detail,
-    }
+        readiness,
+    })
 }
 
 fn resolve(
