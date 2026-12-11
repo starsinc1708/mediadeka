@@ -418,3 +418,104 @@ fn daily_hides_only_exact_local_reactions_on_reopen_and_before_play() {
         assert_eq!(persisted.tracks.len(), 3);
     }
 }
+
+#[test]
+fn weekly_requires_file_history_and_rechecks_index_dates_after_restart() {
+    use crate::playback::SoundSource;
+
+    let profile = tempfile::tempdir().unwrap();
+    let store = Store::open(profile.path()).unwrap();
+    let paths = ["first", "second", "third"].map(|name| {
+        let path = profile.path().join(format!("{name}.wav"));
+        fs::write(&path, b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x80\x3e\0\0\x02\0\x10\0data\x02\0\0\0\0\0").unwrap();
+        path
+    });
+    let playlist = store.create_local_playlist("Weekly", &paths).unwrap();
+    let local = PlaylistKey::Local(playlist);
+    let tracks = store.local_playlist(playlist).unwrap().unwrap().tracks;
+    let key = Key {
+        category: Category::WeeklyDiscoveries,
+        space: Space::Local,
+        mode: Mode::Familiar,
+    };
+    let week = key.category.today();
+    let (oldest, newest) = recent_dates(week, WEEKLY_CANDIDATE_DAYS).unwrap();
+    let database = profile.path().join("mediadeka.sqlite3");
+    let db = rusqlite::Connection::open(&database).unwrap();
+    for (index, track) in tracks.iter().enumerate() {
+        db.execute(
+            "UPDATE local_playlist_track SET artist = ?1, added = ?2 WHERE path = ?3",
+            rusqlite::params![format!("Discovery {index}"), newest.to_string(), track.id],
+        )
+        .unwrap();
+    }
+    let history = |number: usize, file: bool, days: i64| {
+        let mut track = tracks[0].clone();
+        track.artist = format!("Observed {number}");
+        let path = profile.path().join(format!("observed-{number}.wav"));
+        track.id = path.to_str().unwrap().to_owned();
+        track.media = Some(if file {
+            Media::File(path)
+        } else {
+            Media::Url("https://example.invalid/fixture".into())
+        });
+        store
+            .record_history(
+                &local,
+                &track,
+                if file {
+                    SoundSource::LocalFile
+                } else {
+                    SoundSource::Link
+                },
+            )
+            .unwrap();
+        db.execute(
+            "UPDATE listening_history SET started = ?1 WHERE id = (SELECT MAX(id) FROM listening_history)",
+            [chrono::Utc::now().timestamp() - days * DAY],
+        )
+        .unwrap();
+    };
+    history(0, false, 40);
+    for artist in 1..=3 {
+        history(artist, true, 1);
+    }
+    let cancel = AtomicBool::new(false);
+    assert!(
+        generate(&store, key, week, 1, false, &cancel)
+            .unwrap()
+            .is_none()
+    );
+    history(4, true, 40);
+    let first = generate(&store, key, week, 2, false, &cancel)
+        .unwrap()
+        .unwrap();
+    assert_eq!(first.tracks.len(), 3);
+    let ids: Vec<_> = first
+        .tracks
+        .iter()
+        .map(|t| t.entry.track.id.clone())
+        .collect();
+    drop(store);
+    db.execute(
+        "UPDATE local_playlist_track SET added = ?1 WHERE path = ?2",
+        rusqlite::params![oldest.pred_opt().unwrap().to_string(), &ids[1]],
+    )
+    .unwrap();
+    db.execute(
+        "UPDATE local_playlist_track SET added = ?1 WHERE path = ?2",
+        rusqlite::params![oldest.to_string(), &ids[0]],
+    )
+    .unwrap();
+    let reopened = Store::open(profile.path()).unwrap();
+    let restored = load(&reopened, key, week, &cancel).unwrap().unwrap();
+    assert_eq!(restored.generated_at, 2);
+    assert_eq!(
+        restored
+            .tracks
+            .iter()
+            .map(|t| &t.entry.track.id)
+            .collect::<Vec<_>>(),
+        [&ids[0], &ids[2]]
+    );
+}

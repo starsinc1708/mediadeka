@@ -236,9 +236,11 @@ pub(crate) fn available_tracks(
     let hidden = (category == Category::Daily)
         .then(|| store.locally_hidden_recording_ids())
         .transpose()?;
-    let dates = (category == Category::RecentlyAdded)
-        .then(|| recent_dates(day))
-        .transpose()?;
+    let dates = match category {
+        Category::RecentlyAdded => Some(recent_dates(day, RECENT_WINDOW_DAYS)?),
+        Category::WeeklyDiscoveries => Some(recent_dates(day, WEEKLY_CANDIDATE_DAYS)?),
+        _ => None,
+    };
     let repeat_candidates = (category == Category::OnRepeat)
         .then(|| repeat_candidates(store, day))
         .transpose()?;
@@ -310,7 +312,8 @@ pub(crate) fn available_tracks(
         }
         if let Some((oldest, newest)) = dates
             && (!recent_date(current.added.as_deref(), oldest, newest)
-                || current.added != track.entry.track.added)
+                || (category == Category::RecentlyAdded
+                    && current.added != track.entry.track.added))
         {
             continue;
         }
@@ -399,13 +402,16 @@ pub(crate) fn generate(
     Ok(Some(mix))
 }
 
-fn recent_dates(day: i64) -> Result<(chrono::NaiveDate, chrono::NaiveDate), StoreError> {
+fn recent_dates(
+    day: i64,
+    window: i64,
+) -> Result<(chrono::NaiveDate, chrono::NaiveDate), StoreError> {
     let date = |day: i64| {
         chrono::DateTime::from_timestamp(day * DAY, 0)
             .map(|date| date.date_naive())
             .ok_or(StoreError::InvalidData)
     };
-    Ok((date(day - RECENT_WINDOW_DAYS + 1)?, date(day)?))
+    Ok((date(day - window + 1)?, date(day)?))
 }
 
 fn recent_date(date: Option<&str>, oldest: chrono::NaiveDate, newest: chrono::NaiveDate) -> bool {
@@ -418,7 +424,7 @@ fn recently_added(
     day: i64,
     cancelled: &AtomicBool,
 ) -> Result<Vec<DailyTrack>, StoreError> {
-    let (oldest, newest) = recent_dates(day)?;
+    let (oldest, newest) = recent_dates(day, RECENT_WINDOW_DAYS)?;
     let mut tracks = Vec::new();
     for (playlist, index, track) in store.recently_added_library_files(
         &oldest.to_string(),
@@ -590,13 +596,10 @@ struct WeeklyEvidence {
 
 impl WeeklyEvidence {
     fn load(store: &Store, cancelled: &AtomicBool) -> Result<Option<Self>, StoreError> {
-        let cutoff = chrono::Utc::now()
-            .timestamp()
-            .saturating_sub(WEEKLY_OBSERVED_DAYS * DAY);
+        let now = chrono::Utc::now().timestamp();
+        let cutoff = now.saturating_sub(WEEKLY_OBSERVED_DAYS * DAY);
         let history = store.listening_history_in(SpaceKind::Local, "", "", 0)?;
-        if !history.iter().any(|row| row.started <= cutoff) {
-            return Ok(None);
-        }
+        let mut spans_window = false;
         let mut known_artists = HashSet::new();
         let mut observed_paths = HashSet::new();
         let mut recent_artists = HashSet::new();
@@ -607,6 +610,10 @@ impl WeeklyEvidence {
             let Some(Media::File(path)) = &row.track.media else {
                 continue;
             };
+            if row.source != crate::playback::SoundSource::LocalFile || row.started > now {
+                continue;
+            }
+            spans_window |= row.started <= cutoff;
             if let Some(path) = path.to_str() {
                 observed_paths.insert(path.to_owned());
             }
@@ -618,7 +625,7 @@ impl WeeklyEvidence {
                 known_artists.insert(artist);
             }
         }
-        if recent_artists.len() < WEEKLY_MIN_ARTISTS {
+        if !spans_window || recent_artists.len() < WEEKLY_MIN_ARTISTS {
             return Ok(None);
         }
         let mut blocked = store.local_like_ids(FavoriteScope::Local)?;
@@ -652,22 +659,19 @@ fn weekly_discoveries(
     let Some(evidence) = WeeklyEvidence::load(store, cancelled)? else {
         return Ok(Vec::new());
     };
-    let date = |day: i64| {
-        chrono::DateTime::from_timestamp(day * DAY, 0)
-            .map(|date| date.date_naive().to_string())
-            .ok_or(StoreError::InvalidData)
-    };
-    let oldest = date(week - WEEKLY_CANDIDATE_DAYS + 1)?;
-    let newest = date(week)?;
+    let (oldest, newest) = recent_dates(week, WEEKLY_CANDIDATE_DAYS)?;
     let mut artists = HashSet::new();
     let mut tracks = Vec::new();
-    for (playlist, index, track) in
-        store.recently_added_library_files(&oldest, &newest, WEEKLY_CANDIDATES)?
-    {
+    for (playlist, index, track) in store.recently_added_library_files(
+        &oldest.to_string(),
+        &newest.to_string(),
+        WEEKLY_CANDIDATES,
+    )? {
         if cancelled.load(Ordering::Acquire) {
             return Ok(Vec::new());
         }
-        if !evidence.accepts(&track)
+        if !recent_date(track.added.as_deref(), oldest, newest)
+            || !evidence.accepts(&track)
             || !Path::new(&track.id).is_file()
             || !artists.insert(normalized(track.artist.trim()))
         {
