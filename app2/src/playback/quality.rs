@@ -79,7 +79,11 @@ impl AudioQuality {
         if let Some(estimated) = self.spectral_bitrate_bps {
             return (false, estimated, self.sample_rate_hz.min(48_000));
         }
-        (self.is_lossless(), bitrate, self.sample_rate_hz)
+        (
+            self.lossless_support() == AudioSupport::Available,
+            bitrate,
+            self.sample_rate_hz,
+        )
     }
 
     pub(crate) fn label(&self) -> String {
@@ -130,16 +134,22 @@ impl AudioQuality {
         self
     }
 
-    pub(super) fn source_quality_support(&self) -> (AudioSupport, AudioSupport) {
+    fn lossless_support(&self) -> AudioSupport {
         use AudioSupport::{Available, Unavailable, Unknown};
 
-        let lossless = match self.codec.as_str() {
+        match self.codec.as_str() {
             "aac" | "aac_latm" | "ac3" | "eac3" | "mp2" | "mp3" | "opus" | "vorbis" | "wmav1"
             | "wmav2" => Unavailable,
             "wavpack" => Unknown,
             _ if self.is_lossless() && self.spectral_bitrate_bps.is_none() => Available,
             _ => Unknown,
-        };
+        }
+    }
+
+    pub(super) fn source_quality_support(&self) -> (AudioSupport, AudioSupport) {
+        use AudioSupport::{Available, Unavailable, Unknown};
+
+        let lossless = self.lossless_support();
         let integer_pcm_depth = self
             .codec
             .strip_prefix("pcm_s")
@@ -244,6 +254,17 @@ mod tests {
             SignalFormat::software_match(Some(&side), None),
             AudioSupport::Unknown
         );
+    }
+
+    #[test]
+    fn ambiguous_wavpack_cannot_outrank_confirmed_lossless() {
+        let wavpack = AudioQuality::new("wavpack".into(), Some(1_500_000), 96_000);
+        let flac = AudioQuality::new("flac".into(), Some(600_000), 44_100);
+        assert_eq!(
+            wavpack.source_quality_support().0,
+            super::AudioSupport::Unknown
+        );
+        assert!(flac.rank() > wavpack.rank());
     }
 
     #[test]

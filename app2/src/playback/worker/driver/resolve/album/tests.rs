@@ -265,6 +265,38 @@ fn internal_preference_keeps_exact_originals_and_bounds_fallback() {
 }
 
 #[test]
+fn album_keeps_confirmed_lossless_over_higher_bitrate_unclassified_wavpack() {
+    let source = SoundSource::Stream(ProviderId::YandexMusic);
+    for priority in [SourcePriority::Automatic, SourcePriority::PreferQuality] {
+        let selection = |options| {
+            compete(
+                options,
+                Vec::new(),
+                &AtomicBool::new(false),
+                Duration::ZERO,
+                None,
+                priority,
+                |(), _| unreachable!(),
+            )
+            .best
+            .unwrap()
+            .1
+            .source
+        };
+        let ambiguous = || stream(source, declared_stream_quality(Some("wavpack"), Some(1500)));
+        let cached = || {
+            stream(
+                SoundSource::Cached,
+                Some(AudioQuality::new("flac".into(), Some(600_000), 44_100)),
+            )
+        };
+        assert_eq!(selection(vec![ambiguous(), cached()]), SoundSource::Cached);
+        assert_eq!(selection(vec![cached(), ambiguous()]), SoundSource::Cached);
+        assert_eq!(selection(vec![ambiguous()]), source);
+    }
+}
+
+#[test]
 fn rejected_source_leaves_ready_audio_and_unknown_container_has_no_rank() {
     assert!(declared_stream_quality(Some("mp4"), None).is_none());
     let cached = stream(
