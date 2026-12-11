@@ -196,6 +196,197 @@ fn a_release_mbid_groups_localized_titles_but_deluxe_stays_separate() {
 }
 
 #[test]
+fn shared_release_id_does_not_group_conflicting_version_markers() {
+    for (left, left_version, right, right_version, expected) in [
+        ("Релиз (Clean)", None, "Release (Explicit)", None, 2),
+        ("Релиз", None, "Release — Remix", None, 2),
+        ("Релиз [ремикс]", None, "Release (Remix)", None, 1),
+        ("Clean Slate", None, "С чистого листа", None, 1),
+        ("Edition (Cover Me)", None, "Накрой меня", None, 1),
+        (
+            "Cover Me",
+            Some("Remaster"),
+            "Накрой меня",
+            Some("Remaster"),
+            1,
+        ),
+        (
+            "Release (Radio Edit)",
+            Some("Radio Edit"),
+            "Release (Radio Edit)",
+            Some("Edit"),
+            2,
+        ),
+        ("Title", None, "Title Deluxe Edition", None, 2),
+        ("Title", None, "Title Live", None, 2),
+        ("Title", None, "Title 2011 Remastered", None, 2),
+        ("Title Remaster", None, "Title Deluxe Remastered", None, 2),
+        ("Title", Some("Radio Edit"), "Title [Radio Edit]", None, 1),
+        ("Title", Some("Explicit"), "Title (Clean)", None, 2),
+        (
+            "Title (Clean) [Remaster]",
+            Some("Clean"),
+            "Title (Clean) (Remaster)",
+            None,
+            1,
+        ),
+        (
+            "Title (Clean)",
+            Some("Explicit"),
+            "Title (Clean)",
+            Some("Explicit"),
+            2,
+        ),
+        (
+            "Title (Clean) [Remaster]",
+            None,
+            "Title (Explicit) [Remaster]",
+            None,
+            2,
+        ),
+        ("Title (Live at Wembley)", None, "Title", None, 2),
+        ("Title (Live Forever)", None, "Жить вечно", None, 1),
+        ("Title (Live in Berlin)", None, "Title", None, 2),
+        ("Title (Live from Paris)", None, "Title", None, 2),
+        ("Title (Live from)", None, "Title", None, 1),
+        ("Title (Remastered by Bob Ludwig)", None, "Title", None, 2),
+        ("Title (Remastered Life)", None, "Title", None, 1),
+        (
+            "Title (Clean) [Bonus Tracks]",
+            None,
+            "Title (Explicit) [Bonus Tracks]",
+            None,
+            2,
+        ),
+        (
+            "Title (Live) [Bonus Tracks] Deluxe",
+            None,
+            "Title Deluxe",
+            None,
+            2,
+        ),
+        (
+            "Title (Clean) Deluxe",
+            None,
+            "Title (Explicit) Deluxe",
+            None,
+            2,
+        ),
+        (
+            "Title (Clean) Deluxe",
+            Some("Clean"),
+            "Название [чистая версия] делюкс",
+            Some("Clean"),
+            1,
+        ),
+        ("Title", Some("Clean"), "Title (Clean) Deluxe", None, 2),
+        (
+            "Title Deluxe",
+            Some("Clean"),
+            "Title (Clean) Deluxe",
+            None,
+            1,
+        ),
+        (
+            "Edition (Cover Me) Deluxe",
+            None,
+            "Накрой меня делюкс",
+            None,
+            1,
+        ),
+        (
+            "Title (Live at Wembley) Deluxe",
+            None,
+            "Title (Live at Wembley)",
+            None,
+            2,
+        ),
+        (
+            "Title — Live at Wembley Deluxe",
+            None,
+            "Title — Live at Wembley",
+            None,
+            2,
+        ),
+        (
+            "Title — Live at Wembley Deluxe",
+            Some("Live at Wembley Deluxe"),
+            "Название — Live at Wembley Deluxe",
+            None,
+            1,
+        ),
+        ("Title — Live at Deluxe", None, "Название — Live", None, 1),
+        (
+            "Title (Clean) — Remix Deluxe",
+            None,
+            "Title (Explicit) — Remix Deluxe",
+            None,
+            2,
+        ),
+        (
+            "Title (Clean) — Live at Wembley",
+            None,
+            "Title (Explicit) — Live at Wembley",
+            None,
+            2,
+        ),
+    ] {
+        let mut yandex = artist(ProviderId::YandexMusic, "101");
+        let mut spotify = artist(ProviderId::Spotify, "AAAAAAAAAAAAAAAAAAAAAA");
+        for (page, id, title, version) in [
+            (&mut yandex, "album:303", left, left_version),
+            (
+                &mut spotify,
+                "spotify:album:BBBBBBBBBBBBBBBBBBBBBB",
+                right,
+                right_version,
+            ),
+        ] {
+            release(page, id, title, "", "2024", ReleaseKind::Album);
+            let metadata = details(page).release_metadata.get_mut(id).unwrap();
+            metadata.musicbrainz_release_id = Some(MBID.into());
+            metadata.version = version.map(str::to_owned);
+        }
+        let profile = ArtistProfile::new(vec![scope(yandex, "ya"), scope(spotify, "sp")]);
+        assert_eq!(
+            profile.releases.len(),
+            expected,
+            "{left} {left_version:?} / {right} {right_version:?}"
+        );
+        for (provider, id) in [(ProviderId::YandexMusic, "ya"), (ProviderId::Spotify, "sp")] {
+            assert!(
+                profile
+                    .releases
+                    .iter()
+                    .flat_map(|release| &release.variants)
+                    .any(|variant| variant.object.provider == provider
+                        && variant.profile.as_deref() == Some(id))
+            );
+        }
+    }
+}
+
+#[test]
+fn edition_suffix_peeling_strictly_shortens_titles() {
+    for mut title in [
+        " Название (Clean) — Live at Wembley Deluxe  ",
+        "Альбом (Live) [Bonus Tracks] делюкс",
+        "Title ( [ — Remastered",
+        "Title ] — ",
+        "  ",
+    ] {
+        for _ in 0..title.len() {
+            let Some((base, _)) = edition_tail(title) else {
+                break;
+            };
+            assert!(base.len() < title.len());
+            title = base;
+        }
+        assert!(edition_tail(title).is_none());
+    }
+}
+
+#[test]
 fn musicbrainz_artist_url_is_exact_and_date_fullness_is_preserved() {
     assert_eq!(
         musicbrainz_artist_from_url(&format!("https://musicbrainz.org/artist/{MBID}")),

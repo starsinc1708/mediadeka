@@ -506,6 +506,27 @@ pub(crate) fn normalize_identity_value(scheme: IdentityScheme, value: &str) -> O
 }
 
 pub(crate) fn version_markers(value: &str) -> BTreeSet<VersionMarker> {
+    collect_version_markers(value, false).unwrap_or_default()
+}
+
+pub(super) fn edition_suffix_markers(value: &str) -> Option<BTreeSet<VersionMarker>> {
+    let value = normalized(value);
+    if let Some(marker) = [
+        ("live at ", VersionMarker::Live),
+        ("live in ", VersionMarker::Live),
+        ("live from ", VersionMarker::Live),
+        ("remaster by ", VersionMarker::Remaster),
+        ("remastered by ", VersionMarker::Remaster),
+    ]
+    .into_iter()
+    .find_map(|(prefix, marker)| value.starts_with(prefix).then_some(marker))
+    {
+        return Some(BTreeSet::from([marker]));
+    }
+    collect_version_markers(&value, true).filter(|markers| !markers.is_empty())
+}
+
+fn collect_version_markers(value: &str, suffix: bool) -> Option<BTreeSet<VersionMarker>> {
     let words: Vec<_> = normalized(value)
         .split_whitespace()
         .map(str::to_owned)
@@ -522,12 +543,18 @@ pub(crate) fn version_markers(value: &str) -> BTreeSet<VersionMarker> {
             index += 2;
             continue;
         }
-        if let Some(marker) = marker_for_word(&words[index]) {
+        let word = words[index].as_str();
+        if let Some(marker) = marker_for_word(word) {
             markers.insert(marker);
+        } else if suffix
+            && !matches!(word, "edition" | "version" | "издание" | "версия")
+            && !(word.len() == 4 && word.bytes().all(|byte| byte.is_ascii_digit()))
+        {
+            return None;
         }
         index += 1;
     }
-    markers
+    Some(markers)
 }
 
 fn marker_for_phrase(value: &str) -> Option<VersionMarker> {
