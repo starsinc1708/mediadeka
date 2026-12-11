@@ -563,6 +563,7 @@ fn current_sound(
                 )
                 .child(
                     div()
+                        .id("track-panel-audio-source-label")
                         .truncate()
                         .tooltip(guise::tooltip(source_label.clone()))
                         .child(source_label),
