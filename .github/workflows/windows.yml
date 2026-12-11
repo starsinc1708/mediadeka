@@ -121,6 +121,7 @@ jobs:
       CARGO_TARGET_DIR: ${{ github.workspace }}/app2/target
     steps:
       - uses: actions/checkout@v6
+        id: paired-checkout
         with:
           fetch-depth: ${{ fromJSON(env.REUSE_RUN && '0' || '2') }}
           persist-credentials: false
@@ -163,6 +164,7 @@ jobs:
           cargo xtask quality --docs --comments
           if ($LASTEXITCODE -ne 0) { throw 'Documentation or source comment gate failed' }
       - name: Assemble paired Windows application with its verified static worker
+        id: build-paired
         if: ${{ !env.REUSE_RUN }}
         shell: pwsh
         run: |
@@ -236,6 +238,7 @@ jobs:
           if ($app.ExitCode -ne 0 -or !(Test-Path (Join-Path $smoke.FullName 'snapshot.json') -PathType Leaf)) {
             throw 'Packaged application could not open and export an isolated profile'
           }
+          "package_sha=$env:GITHUB_SHA" >> $env:GITHUB_OUTPUT
       - uses: actions/upload-artifact@v7
         if: ${{ !env.REUSE_RUN }}
         id: paired-artifact
@@ -283,7 +286,9 @@ jobs:
           $build = Get-Content -Raw -LiteralPath (Join-Path $installed 'build-info.json') | ConvertFrom-Json
           if ($build.git_commit -ne $source.headSha -or $build.working_tree_dirty) { throw 'Reused ZIP source mismatch' }
           Write-Host "Reused ZIP source: $($source.headSha); SHA-256: $hash"
+          "package_sha=$($source.headSha)" >> $env:GITHUB_OUTPUT
       - name: Compare Windows worker launch conditions on owned FLAC
+        id: launch-probe
         if: env.REUSE_RUN
         continue-on-error: true
         timeout-minutes: 3
@@ -355,6 +360,7 @@ jobs:
           path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
           key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
       - name: Probe live guest iTunes search and details
+        id: live-itunes
         if: ${{ !cancelled() && (steps.paired-artifact.outcome == 'success' || steps.reuse-artifact.outcome == 'success') }}
         continue-on-error: true
         shell: pwsh
@@ -367,6 +373,7 @@ jobs:
             throw 'The Windows runner could not complete the live iTunes probe'
           }
       - name: Capture the native guest and search regression scenario
+        id: capture-guest
         if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || env.REUSE_RUN || (github.event_name == 'push' && github.ref == 'refs/heads/implementation/linear-github-issues')) && (steps.paired-artifact.outcome == 'success' || steps.reuse-artifact.outcome == 'success') }}
         continue-on-error: true
         timeout-minutes: 12
@@ -380,6 +387,7 @@ jobs:
           cargo run --locked --release --config 'profile.release.package.mediadeka.opt-level=0' --target x86_64-pc-windows-msvc --example capture-window --features capture,windows-torrent-worker,embedded-dxbc -- --catalog-ux $output --compact
           if ($LASTEXITCODE -ne 0) { throw 'Native guest and search capture failed' }
       - name: Capture downloads after verified native import
+        id: capture-downloads
         if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || env.REUSE_RUN || (github.event_name == 'push' && github.ref == 'refs/heads/implementation/linear-github-issues')) && (steps.paired-artifact.outcome == 'success' || steps.reuse-artifact.outcome == 'success') }}
         continue-on-error: true
         timeout-minutes: 5
@@ -397,6 +405,7 @@ jobs:
           cargo run --locked --release --config 'profile.release.package.mediadeka.opt-level=0' --target x86_64-pc-windows-msvc --example capture-window --features capture,windows-torrent-worker,embedded-dxbc -- --downloads-preview $output
           if ($LASTEXITCODE -ne 0) { throw 'Native downloads panel capture failed' }
       - name: Capture populated native artist and album cards
+        id: capture-cards
         if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || env.REUSE_RUN || (github.event_name == 'push' && github.ref == 'refs/heads/implementation/linear-github-issues')) && (steps.paired-artifact.outcome == 'success' || steps.reuse-artifact.outcome == 'success') }}
         continue-on-error: true
         timeout-minutes: 8
@@ -418,8 +427,73 @@ jobs:
           if ($failed) { throw "Native card acceptance incomplete: $($failed -join ', ')" }
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || env.REUSE_RUN || (github.event_name == 'push' && github.ref == 'refs/heads/implementation/linear-github-issues')) && (steps.paired-artifact.outcome == 'success' || steps.reuse-artifact.outcome == 'success') }}
+        id: capture-artifact
         with:
           name: mediadeka-windows-catalog-ux
           path: ${{ runner.temp }}/mediadeka-windows-catalog-ux
           if-no-files-found: warn
           retention-days: 7
+      - name: Report Windows paired evidence
+        if: ${{ always() }}
+        continue-on-error: true
+        shell: pwsh
+        env:
+          CHECKOUT_SHA: ${{ steps.paired-checkout.outputs.commit }}
+          BUILT_PACKAGE_SHA: ${{ steps.build-paired.outputs.package_sha }}
+          REUSED_PACKAGE_SHA: ${{ steps.reuse-artifact.outputs.package_sha }}
+          CAPTURE_ARTIFACT_ID: ${{ steps.capture-artifact.outputs.artifact-id }}
+          BUILD_OUTCOME: ${{ steps.build-paired.outcome }}
+          UPLOAD_OUTCOME: ${{ steps.paired-artifact.outcome }}
+          REUSE_OUTCOME: ${{ steps.reuse-artifact.outcome }}
+          LAUNCH_OUTCOME: ${{ steps.launch-probe.outcome }}
+          PAIRED_OUTCOME: ${{ steps.paired-acceptance.outcome }}
+          ITUNES_OUTCOME: ${{ steps.live-itunes.outcome }}
+          GUEST_OUTCOME: ${{ steps.capture-guest.outcome }}
+          DOWNLOADS_OUTCOME: ${{ steps.capture-downloads.outcome }}
+          CARDS_OUTCOME: ${{ steps.capture-cards.outcome }}
+          CAPTURE_UPLOAD_OUTCOME: ${{ steps.capture-artifact.outcome }}
+        run: |
+          function EvidenceOutcome([string]$value) {
+            switch -CaseSensitive ($value) {
+              'success' { 'PASS' }
+              'failure' { 'FAILED' }
+              'cancelled' { 'CANCELLED' }
+              'skipped' { 'SKIPPED' }
+              default { 'NOT REPORTED' }
+            }
+          }
+          $checkout = 'not confirmed'
+          if ($env:CHECKOUT_SHA -cmatch '^[0-9a-f]{40}$') { $checkout = $env:CHECKOUT_SHA }
+          $package = 'not verified'
+          if ($env:BUILT_PACKAGE_SHA -cmatch '^[0-9a-f]{40}$') {
+            $package = "$env:BUILT_PACKAGE_SHA (new)"
+          } elseif ($env:REUSED_PACKAGE_SHA -cmatch '^[0-9a-f]{40}$') {
+            $package = "$env:REUSED_PACKAGE_SHA (reused)"
+          }
+          $captureArtifact = 'not published'
+          if ($env:CAPTURE_ARTIFACT_ID -cmatch '^[0-9]+$') {
+            $captureArtifact = $env:CAPTURE_ARTIFACT_ID
+          }
+          @(
+            '### Windows paired evidence (not release acceptance)'
+            ''
+            ('- Checkout commit: {0}' -f $checkout)
+            ('- Verified package source commit: {0}' -f $package)
+            ('- UI artifact ID: {0} (may contain partial evidence)' -f $captureArtifact)
+            ''
+            '| Check | Actual step outcome |'
+            '| --- | --- |'
+            ('| New ZIP provenance and packaged EXE smoke | {0} |' -f (EvidenceOutcome $env:BUILD_OUTCOME))
+            ('| New ZIP artifact upload | {0} |' -f (EvidenceOutcome $env:UPLOAD_OUTCOME))
+            ('| Reused ZIP provenance and eligibility | {0} |' -f (EvidenceOutcome $env:REUSE_OUTCOME))
+            ('| Reused worker launch comparison | {0} |' -f (EvidenceOutcome $env:LAUNCH_OUTCOME))
+            ('| Paired functional checks with bundled worker and libmpv | {0} |' -f (EvidenceOutcome $env:PAIRED_OUTCOME))
+            ('| Live guest iTunes search and details | {0} |' -f (EvidenceOutcome $env:ITUNES_OUTCOME))
+            ('| Guest and search UI (compact 100%) | {0} |' -f (EvidenceOutcome $env:GUEST_OUTCOME))
+            ('| Downloads UI after verified native import | {0} |' -f (EvidenceOutcome $env:DOWNLOADS_OUTCOME))
+            ('| Artist and album UI (compact 100%, 150%, contrast/reduced motion) | {0} |' -f (EvidenceOutcome $env:CARDS_OUTCOME))
+            ('| UI artifact upload step (not proof every capture succeeded) | {0} |' -f (EvidenceOutcome $env:CAPTURE_UPLOAD_OUTCOME))
+            ''
+            'UI or diagnostic failures can leave the job green so available artifacts can be uploaded.'
+            'Wide layouts, card restart, full native visual acceptance and physical audio output are not covered by this summary.'
+          ) >> $env:GITHUB_STEP_SUMMARY
