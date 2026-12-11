@@ -2,8 +2,9 @@ use crate::{tr, trf};
 
 use chrono::{Datelike, Local, NaiveDate};
 use gpui::{
-    AccessibleAction, Context, Div, FocusHandle, FontWeight, Hsla, IntoElement, KeyDownEvent, Role,
-    Task, Window, accesskit::ActionData, div, point, prelude::*, px, relative, rgb,
+    AccessibleAction, AnyElement, Context, Div, FocusHandle, FontWeight, Hsla, IntoElement,
+    KeyDownEvent, Role, Task, Window, accesskit::ActionData, div, point, prelude::*, px, relative,
+    rgb,
 };
 
 use crate::{
@@ -40,6 +41,12 @@ enum StatsFilters {
     Fixed,
     Scroll,
     Hidden,
+}
+
+impl StatsFilters {
+    fn back_focuses_summary_tab(self) -> bool {
+        self == Self::Scroll
+    }
 }
 
 fn stats_filter_placement(compact: bool, viewport_height: f32, detailed: bool) -> StatsFilters {
@@ -125,6 +132,7 @@ pub(super) struct StatisticsUi {
     source: SourceFilter,
     source_choices: Vec<SourceFilter>,
     source_picker: Option<Select>,
+    summary_tab_focus: Option<FocusHandle>,
     report: Report<ListeningStatsReport>,
     task: Option<Task<()>>,
     detail: Option<DetailView>,
@@ -144,6 +152,7 @@ impl StatisticsUi {
     pub(super) fn new(cx: &Context<MainView>) -> Self {
         Self {
             source_picker: Some(Select::new(75, cx).with_trigger_width(216.)),
+            summary_tab_focus: Some(cx.focus_handle().tab_index(44).tab_stop(true)),
             ..Self::default()
         }
     }
@@ -399,7 +408,19 @@ impl MainView {
             self.scroll
                 .set_offset(point(self.scroll.offset().x, -offset));
         }
-        self.focus_history_space_filter(window, cx);
+        let placement = self.stats_filter_placement(window, false);
+        if let Some(focus) = self
+            .history
+            .statistics
+            .summary_tab_focus
+            .as_ref()
+            .filter(|_| placement.back_focuses_summary_tab())
+        {
+            window.focus(focus, cx);
+            cx.notify();
+        } else {
+            self.focus_history_space_filter(window, cx);
+        }
     }
 
     pub(in crate::ui) fn invalidate_listening_stats(&mut self, cx: &mut Context<Self>) {
@@ -409,7 +430,8 @@ impl MainView {
     }
 
     pub(super) fn history_sections(&self, margin: f32, cx: &Context<Self>) -> impl IntoElement {
-        let stats_open = self.history.statistics.open;
+        let stats = &self.history.statistics;
+        let stats_open = stats.open;
         let glass = self.glass_controls(cx);
         div()
             .id("history-sections")
@@ -427,8 +449,12 @@ impl MainView {
                     ("history-stats-tab", tr!("history.statistics"), true),
                 ]
                 .map(|(id, label, open)| {
-                    section_tab(id, label, stats_open == open, 44, glass).on_activate(cx.listener(
-                        move |view, _, _, cx| {
+                    section_tab(id, label, stats_open == open, 44, glass)
+                        .when_some(
+                            stats.summary_tab_focus.as_ref().filter(|_| open),
+                            |tab, focus| tab.track_focus(focus),
+                        )
+                        .on_activate(cx.listener(move |view, _, _, cx| {
                             if view.history.statistics.open == open {
                                 return;
                             }
@@ -443,10 +469,17 @@ impl MainView {
                                 view.history.statistics.reset_source_picker();
                                 cx.notify();
                             }
-                        },
-                    ))
+                        }))
                 }),
             )
+    }
+
+    fn stats_filter_placement(&self, window: &Window, detailed: bool) -> StatsFilters {
+        stats_filter_placement(
+            self.adaptive_content(window).compact(),
+            f32::from(window.viewport_size().height),
+            detailed,
+        )
     }
 
     pub(super) fn listening_stats_view(
@@ -458,8 +491,7 @@ impl MainView {
         let stats = &self.history.statistics;
         let glass = self.glass_controls(cx);
         let shell = ShellGeometry::for_workspace(window, self.docked_panel_width(window));
-        let adaptive = self.adaptive_content(window);
-        let width = adaptive.width;
+        let width = self.adaptive_content(window).width;
         let surface = ScrollSurface::Area(self.scroll.clone());
         let chrome = ScrollChrome::new(window);
         let retry = || {
@@ -503,21 +535,18 @@ impl MainView {
             .detail
             .as_ref()
             .filter(|_| self.listening_stats_scope_matches());
-        let (fixed_filters, scrolling_filters) = match stats_filter_placement(
-            adaptive.compact(),
-            f32::from(window.viewport_size().height),
-            detail.is_some(),
-        ) {
-            StatsFilters::Fixed => (
-                Some(self.listening_stats_filters(margin, accounts, window, cx)),
-                None,
-            ),
-            StatsFilters::Scroll => (
-                None,
-                Some(self.listening_stats_filters(margin, accounts, window, cx)),
-            ),
-            StatsFilters::Hidden => (None, None),
-        };
+        let (fixed_filters, scrolling_filters) =
+            match self.stats_filter_placement(window, detail.is_some()) {
+                StatsFilters::Fixed => (
+                    Some(self.listening_stats_filters(margin, accounts, window, cx)),
+                    None,
+                ),
+                StatsFilters::Scroll => (
+                    None,
+                    Some(self.listening_stats_filters(margin, accounts, window, cx)),
+                ),
+                StatsFilters::Hidden => (None, None),
+            };
         let body = if let Some(detail) = detail {
             self.listening_stats_detail_view(detail, cx)
                 .into_any_element()
@@ -646,7 +675,7 @@ impl MainView {
         accounts: &[AccountSummary],
         window: &Window,
         cx: &Context<Self>,
-    ) -> [Option<Div>; 3] {
+    ) -> [Option<AnyElement>; 3] {
         let stats = &self.history.statistics;
         let glass = self.glass_controls(cx);
         [
@@ -680,7 +709,8 @@ impl MainView {
                                 view.refresh_listening_stats(cx);
                             }
                         }))
-                    })),
+                    }))
+                    .into_any_element(),
             ),
             Some(
                 div()
@@ -691,9 +721,11 @@ impl MainView {
                         tr!("history.stats.scope"),
                         tr!("history.stats.scope-unbound"),
                         cx,
-                    )),
+                    ))
+                    .into_any_element(),
             ),
-            self.listening_stats_source_picker(margin, accounts, window, cx),
+            self.listening_stats_source_picker(margin, accounts, window, cx)
+                .map(IntoElement::into_any_element),
         ]
     }
 
@@ -1526,6 +1558,17 @@ mod tests {
             stats_filter_placement(false, 560., true),
             StatsFilters::Fixed
         );
+    }
+
+    #[test]
+    fn stats_back_focus_stays_outside_compact_scroll_and_keeps_wide_filter_target() {
+        for height in [400., 400. / 1.5] {
+            let returned = stats_filter_placement(true, height, false);
+            assert!(returned.back_focuses_summary_tab());
+        }
+        let wide = stats_filter_placement(false, 720., false);
+        assert_eq!(wide, StatsFilters::Fixed);
+        assert!(!wide.back_focuses_summary_tab());
     }
 
     #[test]
