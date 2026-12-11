@@ -3,7 +3,7 @@ use crate::{tr, trf};
 use chrono::{Datelike, Local, NaiveDate};
 use gpui::{
     AccessibleAction, Context, Div, FocusHandle, FontWeight, Hsla, IntoElement, KeyDownEvent, Role,
-    Task, Window, accesskit::ActionData, div, prelude::*, px, relative, rgb,
+    Task, Window, accesskit::ActionData, div, point, prelude::*, px, relative, rgb,
 };
 
 use crate::{
@@ -34,6 +34,23 @@ use crate::{
 };
 
 use super::{Activate, MainView, Page, button, fluid::ink_secondary};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum StatsFilters {
+    Fixed,
+    Scroll,
+    Hidden,
+}
+
+fn stats_filter_placement(compact: bool, viewport_height: f32, detailed: bool) -> StatsFilters {
+    if !compact && viewport_height >= 560. {
+        StatsFilters::Fixed
+    } else if detailed {
+        StatsFilters::Hidden
+    } else {
+        StatsFilters::Scroll
+    }
+}
 
 const PERIODS: [(Period, &str, &str); 5] = [
     (
@@ -379,7 +396,8 @@ impl MainView {
             .map(|detail| detail.offset);
         self.history.statistics.clear_detail();
         if let Some(offset) = offset {
-            ScrollSurface::Area(self.scroll.clone()).set_offset(offset);
+            self.scroll
+                .set_offset(point(self.scroll.offset().x, -offset));
         }
         self.focus_history_space_filter(window, cx);
     }
@@ -440,7 +458,8 @@ impl MainView {
         let stats = &self.history.statistics;
         let glass = self.glass_controls(cx);
         let shell = ShellGeometry::for_workspace(window, self.docked_panel_width(window));
-        let width = self.adaptive_content(window).width;
+        let adaptive = self.adaptive_content(window);
+        let width = adaptive.width;
         let surface = ScrollSurface::Area(self.scroll.clone());
         let chrome = ScrollChrome::new(window);
         let retry = || {
@@ -480,11 +499,26 @@ impl MainView {
         };
         let refresh =
             || refresh_indicator("history-stats-refresh", tr!("history.stats.loading"), cx);
-        let body = if let Some(detail) = stats
+        let detail = stats
             .detail
             .as_ref()
-            .filter(|_| self.listening_stats_scope_matches())
-        {
+            .filter(|_| self.listening_stats_scope_matches());
+        let (fixed_filters, scrolling_filters) = match stats_filter_placement(
+            adaptive.compact(),
+            f32::from(window.viewport_size().height),
+            detail.is_some(),
+        ) {
+            StatsFilters::Fixed => (
+                Some(self.listening_stats_filters(margin, accounts, window, cx)),
+                None,
+            ),
+            StatsFilters::Scroll => (
+                None,
+                Some(self.listening_stats_filters(margin, accounts, window, cx)),
+            ),
+            StatsFilters::Hidden => (None, None),
+        };
+        let body = if let Some(detail) = detail {
             self.listening_stats_detail_view(detail, cx)
                 .into_any_element()
         } else {
@@ -543,50 +577,7 @@ impl MainView {
             .min_w_0()
             .flex()
             .flex_col()
-            .child(
-                div()
-                    .id("history-stats-period")
-                    .accessibility_id("history-stats-period")
-                    .role(Role::TabList)
-                    .aria_label(tr!("history.stats.period"))
-                    .flex()
-                    .flex_wrap()
-                    .flex_none()
-                    .gap(px(5.))
-                    .px(px(margin))
-                    .py(px(6.))
-                    .children(PERIODS.map(|(period, id, label)| {
-                        section_tab(
-                            id,
-                            localization::text(label),
-                            stats.period == period,
-                            45,
-                            glass,
-                        )
-                        .on_activate(cx.listener(move |view, _, _, cx| {
-                            let stats = &mut view.history.statistics;
-                            if stats.period != period {
-                                stats.period = period;
-                                stats.clear_detail();
-                                stats.report = Report::Loading;
-                                reset_scroll(view);
-                                view.refresh_listening_stats(cx);
-                            }
-                        }))
-                    })),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .px(px(margin))
-                    .py(px(4.))
-                    .child(self.history_space_filter(
-                        tr!("history.stats.scope"),
-                        tr!("history.stats.scope-unbound"),
-                        cx,
-                    )),
-            )
-            .children(self.listening_stats_source_picker(margin, accounts, window, cx))
+            .children(fixed_filters.into_iter().flatten().flatten())
             .child(
                 div()
                     .relative()
@@ -601,11 +592,16 @@ impl MainView {
                             .child(
                                 div()
                                     .w_full()
-                                    .max_w(px(1140.))
-                                    .px(px(margin))
-                                    .pt(px(8.))
-                                    .pb(px(shell.scroll_content_padding()))
-                                    .child(body),
+                                    .children(scrolling_filters.into_iter().flatten().flatten())
+                                    .child(
+                                        div()
+                                            .w_full()
+                                            .max_w(px(1140.))
+                                            .px(px(margin))
+                                            .pt(px(8.))
+                                            .pb(px(shell.scroll_content_padding()))
+                                            .child(body),
+                                    ),
                             ),
                         surface.clone(),
                         true,
@@ -642,6 +638,63 @@ impl MainView {
                     )
                     .child(self.scrollbar_guide(surface, chrome, cx)),
             )
+    }
+
+    fn listening_stats_filters(
+        &self,
+        margin: f32,
+        accounts: &[AccountSummary],
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> [Option<Div>; 3] {
+        let stats = &self.history.statistics;
+        let glass = self.glass_controls(cx);
+        [
+            Some(
+                div()
+                    .id("history-stats-period")
+                    .accessibility_id("history-stats-period")
+                    .role(Role::TabList)
+                    .aria_label(tr!("history.stats.period"))
+                    .flex()
+                    .flex_wrap()
+                    .flex_none()
+                    .gap(px(5.))
+                    .px(px(margin))
+                    .py(px(6.))
+                    .children(PERIODS.map(|(period, id, label)| {
+                        section_tab(
+                            id,
+                            localization::text(label),
+                            stats.period == period,
+                            45,
+                            glass,
+                        )
+                        .on_activate(cx.listener(move |view, _, _, cx| {
+                            let stats = &mut view.history.statistics;
+                            if stats.period != period {
+                                stats.period = period;
+                                stats.clear_detail();
+                                stats.report = Report::Loading;
+                                reset_scroll(view);
+                                view.refresh_listening_stats(cx);
+                            }
+                        }))
+                    })),
+            ),
+            Some(
+                div()
+                    .flex_none()
+                    .px(px(margin))
+                    .py(px(4.))
+                    .child(self.history_space_filter(
+                        tr!("history.stats.scope"),
+                        tr!("history.stats.scope-unbound"),
+                        cx,
+                    )),
+            ),
+            self.listening_stats_source_picker(margin, accounts, window, cx),
+        ]
     }
 
     fn listening_stats_source_picker(
@@ -1447,6 +1500,33 @@ fn format_duration(ms: u64) -> String {
 mod tests {
     use super::*;
     use chrono::Days;
+
+    #[test]
+    fn short_or_compact_stats_keep_filters_out_of_the_fixed_chrome() {
+        for (compact, height) in [
+            (true, 400.),
+            (true, 400. / 1.5),
+            (false, 400.),
+            (true, 900.),
+        ] {
+            assert_eq!(
+                stats_filter_placement(compact, height, false),
+                StatsFilters::Scroll
+            );
+            assert_eq!(
+                stats_filter_placement(compact, height, true),
+                StatsFilters::Hidden
+            );
+        }
+        assert_eq!(
+            stats_filter_placement(false, 560., false),
+            StatsFilters::Fixed
+        );
+        assert_eq!(
+            stats_filter_placement(false, 560., true),
+            StatsFilters::Fixed
+        );
+    }
 
     #[test]
     fn detail_refresh_retains_same_day_results_but_never_the_previous_day() {
