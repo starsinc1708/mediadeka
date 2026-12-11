@@ -16,7 +16,7 @@ use crate::{
         design_system::controls::{ControlDensity, ControlState, ControlVariant},
         fluid_glass::tokens::{size, space, text},
         theme::secondary,
-        workspace::{LibraryLocation, SpaceKey, SpaceView},
+        workspace::{LibraryLocation, LibraryTab, SpaceKey, SpaceView},
     },
 };
 
@@ -342,6 +342,7 @@ impl MainView {
     ) {
         let tab = self.music_page().library_tab();
         let was_ready = self.music.collections.space_ready;
+        let was_downloaded = self.music.collections.location.downloaded;
         let before = tab.map(|tab| {
             (
                 tab,
@@ -384,6 +385,13 @@ impl MainView {
             self.music.collections.space_ready = true;
         }
         self.rerank_active_library(cx);
+        if !was_downloaded
+            && self.music.collections.location.downloaded
+            && tab == Some(LibraryTab::Tracks)
+            && self.smart_playlist().is_none()
+        {
+            self.refresh_local_folder_library(cx);
+        }
         self.reset_list_prefetch(cx);
         if sources_changed {
             self.retarget_search_palette(cx);

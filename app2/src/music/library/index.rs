@@ -584,6 +584,7 @@ impl LibraryGeneration {
         if cancelled.load(Ordering::Acquire) {
             return Ok(None);
         }
+        let ordinary_library = matches!(&self.projection, RankedProjection::Standalone(_));
         let cached = self
             .smart_offline_store()
             .map(Store::cached_recordings)
@@ -598,7 +599,10 @@ impl LibraryGeneration {
                 let EntryAction::Track(playlist, track) = &entry.action else {
                     continue;
                 };
-                if !can_resolve(playlist, track) {
+                if !can_resolve(playlist, track)
+                    || (ordinary_library
+                        && matches!(&track.media, Some(Media::File(path)) if !path.is_file()))
+                {
                     continue;
                 }
                 if let Some(cached) = &cached {
