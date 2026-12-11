@@ -1255,6 +1255,7 @@ impl MainView {
             #[cfg(all(test, windows, feature = "capture"))]
             capture: None,
         }
+        .keyboard_only()
         .into_any_element()
     }
 

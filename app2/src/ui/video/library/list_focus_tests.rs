@@ -1,6 +1,10 @@
 use super::*;
+use crate::ui::{ShiftTab, Tab};
 use crate::{appearance::Appearance, video::VideoId};
-use gpui::{AnyWindowHandle, Entity, FocusHandle, Render, TestAppContext};
+use gpui::{
+    AnyWindowHandle, Entity, FocusHandle, InputEvent, KeyBinding, Keystroke, MouseButton,
+    MouseDownEvent, MouseUpEvent, Render, TestAppContext, point,
+};
 
 struct ListFixture {
     view: Entity<MainView>,
@@ -13,6 +17,9 @@ impl Render for ListFixture {
         self.view.update(cx, |view, cx| {
             div()
                 .size_full()
+                .id("list-test-root")
+                .on_action(|_: &Tab, window, cx| window.focus_next(cx))
+                .on_action(|_: &ShiftTab, window, cx| window.focus_prev(cx))
                 .flex()
                 .flex_col()
                 .child(div().id("outside").track_focus(&self.outside))
@@ -75,6 +82,10 @@ fn video_list_focus_follows_event_or_episode_through_refresh_and_scroll() {
         let outside = cx.update(|cx| cx.focus_handle().tab_index(1).tab_stop(true));
         let fixture = cx.open_window(gpui::size(px(800.), px(400.)), |window, cx| {
             crate::ui::theme::install(cx);
+            cx.bind_keys([
+                KeyBinding::new("tab", Tab, None),
+                KeyBinding::new("shift-tab", ShiftTab, None),
+            ]);
             let view = cx.new(|cx| {
                 let mut view = MainView::new(window, cx, false, Some(true), Appearance::default());
                 view.video_library.history = (1..=12).map(history_row).collect();
@@ -92,13 +103,18 @@ fn video_list_focus_follows_event_or_episode_through_refresh_and_scroll() {
             raw.update(cx, |_, window, cx| window.draw(cx).clear(cx))
                 .unwrap();
         };
+        let key = |cx: &mut TestAppContext, stroke: &str| {
+            raw.update(cx, |_, window, cx| {
+                window.dispatch_keystroke(Keystroke::parse(stroke).unwrap(), cx);
+            })
+            .unwrap();
+            draw(cx);
+        };
         draw(&mut cx);
         raw.update(&mut cx, |_, window, cx| window.focus(&outside, cx))
             .unwrap();
         for _ in 0..8 {
-            raw.update(&mut cx, |_, window, cx| window.focus_next(cx))
-                .unwrap();
-            draw(&mut cx);
+            key(&mut cx, "tab");
         }
         let original = fixture
             .update(&mut cx, |fixture, window, cx| {
@@ -126,17 +142,15 @@ fn video_list_focus_follows_event_or_episode_through_refresh_and_scroll() {
         .unwrap();
         draw(&mut cx);
         for n in 1..=9 {
-            raw.update(&mut cx, |_, window, cx| {
-                window.focus_next(cx);
+            key(&mut cx, "tab");
+            raw.update(&mut cx, |_, window, _| {
                 assert_eq!(original.is_focused(window), n == 9);
             })
             .unwrap();
             draw(&mut cx);
         }
         for _ in 0..8 {
-            raw.update(&mut cx, |_, window, cx| window.focus_prev(cx))
-                .unwrap();
-            draw(&mut cx);
+            key(&mut cx, "shift-tab");
         }
         fixture
             .update(&mut cx, |fixture, _, cx| {
@@ -145,5 +159,49 @@ fn video_list_focus_follows_event_or_episode_through_refresh_and_scroll() {
                 assert!(library.title.is_none());
             })
             .unwrap();
+        let scroll = fixture
+            .update(&mut cx, |fixture, window, cx| {
+                window.focus(&outside, cx);
+                let scroll = fixture.view.read(cx).video_library.scroll.clone();
+                scroll.set_offset(point(px(0.), -px(72.)));
+                window.refresh();
+                scroll
+            })
+            .unwrap();
+        draw(&mut cx);
+        let offset = scroll.offset();
+        let pointer = point(scroll.bounds().center().x, scroll.bounds().top() + px(2.));
+        raw.update(&mut cx, |_, window, cx| {
+            window.dispatch_event(
+                MouseDownEvent {
+                    button: MouseButton::Left,
+                    position: pointer,
+                    modifiers: Default::default(),
+                    click_count: 1,
+                    first_mouse: false,
+                }
+                .to_platform_input(),
+                cx,
+            );
+        })
+        .unwrap();
+        draw(&mut cx);
+        raw.update(&mut cx, |_, window, cx| {
+            assert_ne!(window.focused(cx), Some(outside.clone()));
+            assert_eq!(scroll.offset(), offset);
+            let away = point(px(700.), px(360.));
+            window.simulate_mouse_move(away, cx);
+            window.dispatch_event(
+                MouseUpEvent {
+                    button: MouseButton::Left,
+                    position: away,
+                    modifiers: Default::default(),
+                    click_count: 1,
+                }
+                .to_platform_input(),
+                cx,
+            );
+        })
+        .unwrap();
     }
 }
