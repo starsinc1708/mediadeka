@@ -752,12 +752,14 @@ impl Driver {
                 let output = mpv
                     .playback_output()
                     .ok_or(crate::tr!("playback.no-active-output"))?;
-                self.frame.output = Some(output);
-                self.frame.sound.quality = mpv
-                    .source_quality()
-                    .map(|quality| quality.with_provenance(file.quality_hint.as_ref()));
-                self.frame.sound.decoded_signal = mpv.decoded_signal();
-                self.frame.sound.output_signal = mpv.output_signal();
+                update_audio_observation(
+                    &mut self.frame,
+                    Some(output),
+                    mpv.source_quality(),
+                    mpv.decoded_signal(),
+                    mpv.output_signal(),
+                    file.quality_hint.as_ref(),
+                );
                 // A replacement can leave the observed properties unchanged.
                 // Read initial values explicitly after the new entry has started.
                 self.frame.duration = mpv.double(c"duration").filter(|value| *value > 0.);
@@ -799,13 +801,14 @@ impl Driver {
             }
             Event::AudioChanged if file.loaded && self.opening.is_none() => {
                 if let Some(mpv) = &self.mpv {
-                    self.frame.output = mpv.playback_output();
-                    if let Some(quality) = mpv.source_quality() {
-                        self.frame.sound.quality =
-                            Some(quality.with_provenance(file.quality_hint.as_ref()));
-                    }
-                    self.frame.sound.decoded_signal = mpv.decoded_signal();
-                    self.frame.sound.output_signal = mpv.output_signal();
+                    update_audio_observation(
+                        &mut self.frame,
+                        mpv.playback_output(),
+                        mpv.source_quality(),
+                        mpv.decoded_signal(),
+                        mpv.output_signal(),
+                        file.quality_hint.as_ref(),
+                    );
                 }
                 self.transition_audio_changed();
                 if std::mem::take(&mut self.skip_audio_change) {
@@ -1036,6 +1039,86 @@ impl Driver {
             Self::percent(self.frame.volume)
         }
     }
+}
+
+fn update_audio_observation(
+    frame: &mut Frame,
+    output: Option<String>,
+    quality: Option<AudioQuality>,
+    decoded_signal: Option<SignalFormat>,
+    output_signal: Option<SignalFormat>,
+    quality_hint: Option<&AudioQuality>,
+) {
+    frame.sound.quality = quality.map(|quality| quality.with_provenance(quality_hint));
+    frame.sound.decoded_signal = decoded_signal;
+    frame.sound.output_signal = if output.is_some() {
+        output_signal
+    } else {
+        None
+    };
+    frame.output = output;
+}
+
+#[cfg(test)]
+#[test]
+fn audio_observation_drops_unavailable_values_and_accepts_recovery() {
+    let mut frame = Frame::default();
+    let lossless = AudioQuality::new("flac".into(), Some(800_000), 96_000);
+    let lossy = AudioQuality::new("aac".into(), Some(256_000), 48_000);
+    let signal = SignalFormat {
+        sample_format: "s16".into(),
+        sample_rate_hz: 48_000,
+        channels: 2,
+        channel_layout: Some("stereo".into()),
+    };
+
+    update_audio_observation(
+        &mut frame,
+        Some("wasapi".into()),
+        Some(lossless.clone()),
+        Some(signal.clone()),
+        Some(signal.clone()),
+        None,
+    );
+    assert_eq!(frame.sound.quality.as_ref(), Some(&lossless));
+
+    update_audio_observation(
+        &mut frame,
+        None,
+        None,
+        None,
+        Some(signal.clone()),
+        Some(&lossless),
+    );
+    assert_eq!(frame.sound.quality, None);
+    assert_eq!(frame.sound.decoded_signal, None);
+    assert_eq!(frame.sound.output_signal, None);
+    assert_eq!(frame.output, None);
+
+    update_audio_observation(
+        &mut frame,
+        None,
+        Some(lossy.clone()),
+        None,
+        Some(signal.clone()),
+        None,
+    );
+    assert_eq!(frame.sound.quality.as_ref(), Some(&lossy));
+    assert_eq!(frame.sound.output_signal, None);
+    assert_eq!(frame.output, None);
+
+    update_audio_observation(
+        &mut frame,
+        Some("wasapi".into()),
+        Some(lossy.clone()),
+        Some(signal.clone()),
+        Some(signal.clone()),
+        None,
+    );
+    assert_eq!(frame.sound.quality, Some(lossy));
+    assert_eq!(frame.sound.decoded_signal.as_ref(), Some(&signal));
+    assert_eq!(frame.sound.output_signal, Some(signal));
+    assert_eq!(frame.output.as_deref(), Some("wasapi"));
 }
 
 #[cfg(test)]
