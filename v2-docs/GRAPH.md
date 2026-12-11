@@ -31,6 +31,7 @@ flowchart TD
     torrentWorkerDecision[decision.bundled-torrent-worker]
     localSearch[media.local-search]
     smartPlaylists[media.smart-playlists]
+    smartPlaylistBinding[decision.smart-playlist-account-binding]
     recommendations[media.recommendations]
     tasteProfile[media.taste-profile]
     musicScope[media.musicscope-providers]
@@ -152,6 +153,9 @@ flowchart TD
     library --> executors
     smartPlaylists --> database
     smartPlaylists --> listeningHistory
+    smartPlaylistBinding --> smartPlaylists
+    smartPlaylistBinding --> database
+    smartPlaylistBinding --> profileBackup
     listeningHistory --> sound
     listeningHistory --> database
     listeningHistory --> executors
@@ -377,6 +381,7 @@ flowchart TD
     userActions --> provider
     userActions --> lrcRed
     userActions --> soloist
+    userActions --> smartPlaylistBinding
     searchResearch --> library
     searchResearch --> provider
     searchResearch --> database
