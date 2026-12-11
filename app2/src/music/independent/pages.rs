@@ -59,7 +59,6 @@ pub(crate) fn read(
             return Ok((result, true));
         }
         if block.received == 0
-            || result.len() == before
             || block.more == Some(false)
             || block.total.is_some_and(|total| offset as u64 >= total)
         {
@@ -77,6 +76,48 @@ pub(crate) fn read(
 mod tests {
     use super::*;
     use crate::model::{ObjectKind, PublicLink};
+
+    #[test]
+    fn nonempty_pages_advance_even_when_every_row_is_duplicate_or_filtered() {
+        let stop = AtomicBool::new(false);
+        let hit = |id: &str| {
+            CatalogHit::new(
+                PublicLink {
+                    platform: "musicbrainz".into(),
+                    kind: ObjectKind::Album,
+                    url: format!("https://example.invalid/{id}"),
+                    id: id.into(),
+                },
+                "EP".into(),
+            )
+        };
+        let mut offsets = Vec::new();
+        let (rows, partial) = read(&stop, true, 10, |page, offset| {
+            offsets.push(offset);
+            let (hits, received) = match page {
+                1 => (vec![hit("first")], 1),
+                2 => (vec![hit("first")], 1),
+                3 => (vec![], 3),
+                4 => (vec![hit("last")], 1),
+                _ => unreachable!(),
+            };
+            Ok(Page {
+                hits,
+                received,
+                total: Some(6),
+                more: Some(page < 4),
+            })
+        })
+        .unwrap();
+        assert_eq!(offsets, [0, 1, 2, 5]);
+        assert_eq!(
+            rows.iter()
+                .map(|row| row.link.id.as_str())
+                .collect::<Vec<_>>(),
+            ["first", "last"]
+        );
+        assert!(partial);
+    }
 
     #[test]
     fn short_pages_use_actual_offsets_and_late_failure_keeps_rows() {
