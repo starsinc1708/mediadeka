@@ -9,6 +9,33 @@ use crate::{
 };
 
 #[test]
+fn discogs_relation_does_not_claim_metadata_attribution() {
+    let musicbrainz = PublicLink {
+        platform: "musicbrainz".into(),
+        kind: ObjectKind::Artist,
+        id: "12345678-1234-1234-1234-123456789abc".into(),
+        url: "https://musicbrainz.org/artist/12345678-1234-1234-1234-123456789abc".into(),
+    };
+    let discogs = PublicLink {
+        platform: "discogs".into(),
+        kind: ObjectKind::Artist,
+        id: "artist:42".into(),
+        url: "https://www.discogs.com/artist/42".into(),
+    };
+    let mut artist = CatalogHit::new(musicbrainz, "Fixture artist".into());
+    artist.sources.push(discogs.clone());
+    assert_eq!(
+        public_origin_label(&artist, &artist.sources[0]),
+        Some(crate::tr!("independent.discogs-link"))
+    );
+    let direct = CatalogHit::new(discogs, "Fixture artist".into());
+    assert_eq!(
+        public_origin_label(&direct, &direct.link),
+        Some("Data provided by Discogs.")
+    );
+}
+
+#[test]
 fn guest_track_search_uses_owned_originals_registry_and_preserves_consent() {
     let profile = tempfile::tempdir().unwrap();
     let fixture = tempfile::tempdir().unwrap();

@@ -77,6 +77,16 @@ fn caption(hit: &CatalogHit) -> String {
     fields.join(" · ")
 }
 
+fn public_origin_label(hit: &CatalogHit, link: &PublicLink) -> Option<&'static str> {
+    let source = CatalogSource::from_link(link)?;
+    Some(match source {
+        CatalogSource::Discogs if hit.link.same_address(link) => "Data provided by Discogs.",
+        CatalogSource::Discogs => crate::tr!("independent.discogs-link"),
+        CatalogSource::ITunes => crate::tr!("independent.apple-link"),
+        _ => source.name(),
+    })
+}
+
 fn usable_hint(hit: &CatalogHit) -> bool {
     CatalogSource::from_link(&hit.link).is_some() && !limited_hit(hit)
 }
@@ -267,17 +277,12 @@ impl MainView {
                 std::iter::once(&hit.link)
                     .chain(hit.sources.iter())
                     .filter_map(|link| {
-                        let source = CatalogSource::from_link(link)?;
+                        let label = public_origin_label(hit, link)?;
                         if seen.contains(&link.url) {
                             return None;
                         }
                         seen.push(link.url.clone());
                         let url = link.url.clone();
-                        let label = match source {
-                            CatalogSource::Discogs => "Data provided by Discogs.",
-                            CatalogSource::ITunes => crate::tr!("independent.apple-link"),
-                            _ => source.name(),
-                        };
                         Some(
                             ControlVariant::TextAction
                                 .text_button(
