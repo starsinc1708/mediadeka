@@ -476,3 +476,72 @@ fn track_group_window_and_playable_order_match_the_local_projection() {
             .is_empty()
     );
 }
+
+#[test]
+fn ordinary_downloaded_tracks_recheck_removed_original_without_redirecting_playback() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::open(directory.path()).unwrap();
+    let removed = directory.path().join("removed.flac");
+    let surviving = directory.path().join("surviving.flac");
+    let detached = directory.path().join("detached.flac");
+    let audio = include_bytes!("../../../../tests/torrent_acquisition_chain/one.flac");
+    for path in [&removed, &surviving] {
+        std::fs::write(path, audio).unwrap();
+    }
+    store
+        .create_local_playlist("Local originals", &[removed.clone(), surviving])
+        .unwrap();
+
+    let generation = || {
+        let local =
+            super::super::local::read(&store, crate::providers::collections::CollectionKind::Liked)
+                .unwrap();
+        let index = LibraryIndex::build([Arc::from(local)], &MatchLinks::default());
+        LibraryGeneration::new(index, &[], None, "", true, LibrarySort::Title).unwrap()
+    };
+    let stale = generation();
+    assert_eq!(stale.total, 2);
+    let key = stale
+        .window(0..2)
+        .unwrap()
+        .into_iter()
+        .find_map(|row| match &row.entry(&[]).action {
+            EntryAction::Track(_, track)
+                if matches!(
+                    &track.media,
+                    Some(Media::File(path)) if path.file_name() == removed.file_name()
+                ) =>
+            {
+                Some(row.entry(&[]).key.clone())
+            }
+            _ => None,
+        })
+        .unwrap();
+    let selected = stale.anchor_rank(&key).unwrap().unwrap();
+    let cancelled = AtomicBool::new(false);
+    assert!(
+        stale
+            .track_queue(Some(selected), &cancelled)
+            .unwrap()
+            .is_some()
+    );
+
+    std::fs::rename(&removed, &detached).unwrap();
+    assert!(
+        stale
+            .track_queue(Some(selected), &cancelled)
+            .unwrap()
+            .is_none()
+    );
+    let (entries, current) = stale.track_queue(None, &cancelled).unwrap().unwrap();
+    assert_eq!((entries.len(), current), (1, 0));
+    let refreshed = generation();
+    assert_eq!(refreshed.total, 1);
+    assert_eq!(refreshed.anchor_rank(&key).unwrap(), None);
+    assert_eq!(store.local_library_tracks().unwrap().len(), 2);
+
+    std::fs::rename(detached, removed).unwrap();
+    let restored = generation();
+    assert_eq!(restored.total, 2);
+    assert!(restored.anchor_rank(&key).unwrap().is_some());
+}
