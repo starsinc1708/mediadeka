@@ -9,7 +9,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    music::{library::Scope, normalized},
+    music::{library::Scope, likes::LikeIdentity, normalized},
     playback::QueueEntry,
     playlist::{Media, PlaylistKey, PlaylistTrack},
     storage::{FavoriteScope, SpaceKind, Store, StoreError},
@@ -135,6 +135,14 @@ pub(crate) struct DailyTrack {
     pub(crate) favorite_artist: Option<String>,
 }
 
+impl DailyTrack {
+    pub(crate) fn local_recommendation_id(&self) -> Option<String> {
+        self.entry.library_file()?;
+        let identity = LikeIdentity::from_track(&self.entry.playlist, &self.entry.track)?;
+        (identity.provider.is_none() && identity.profile.is_none()).then_some(identity.id)
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct DailyMix {
     version: u8,
@@ -225,6 +233,9 @@ pub(crate) fn available_tracks(
     tracks: Vec<DailyTrack>,
     cancelled: &AtomicBool,
 ) -> Result<Vec<DailyTrack>, StoreError> {
+    let hidden = (category == Category::Daily)
+        .then(|| store.locally_hidden_recording_ids())
+        .transpose()?;
     let dates = (category == Category::RecentlyAdded)
         .then(|| recent_dates(day))
         .transpose()?;
@@ -249,6 +260,13 @@ pub(crate) fn available_tracks(
     for track in tracks {
         if cancelled.load(Ordering::Acquire) {
             return Ok(Vec::new());
+        }
+        if let Some(hidden) = &hidden
+            && track
+                .local_recommendation_id()
+                .is_some_and(|id| hidden.contains(&id))
+        {
+            continue;
         }
         let Some(current) = available_library_track(store, &track.entry)? else {
             continue;

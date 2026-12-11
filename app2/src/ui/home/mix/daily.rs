@@ -223,6 +223,34 @@ impl MainView {
         self.request_home_daily_mix(category, true, cx);
     }
 
+    pub(super) fn daily_local_recommendation_hidden(
+        &mut self,
+        identity: &LikeIdentity,
+        cx: &mut Context<Self>,
+    ) {
+        if identity.provider.is_some() || identity.profile.is_some() {
+            return;
+        }
+        let key = self.daily_mix_key(Category::Daily);
+        let daily = &mut self.home.mix.daily;
+        let state = &mut daily.categories[Category::Daily.index()];
+        state.snapshots.remove_hidden_local_recording(&identity.id);
+        let was_loading = state.request.take().is_some();
+        let today = Category::Daily.today();
+        let needs_reload = key.is_some_and(|key| state.snapshots.visible(key, today).is_none());
+        if daily
+            .play
+            .as_ref()
+            .is_some_and(|(category, _)| *category == Category::Daily)
+        {
+            daily.play = None;
+        }
+        if was_loading || needs_reload {
+            state.attempted = None;
+            self.request_home_daily_mix(Category::Daily, false, cx);
+        }
+    }
+
     pub(in crate::ui) fn publish_deferred_home_daily_mix(&mut self, cx: &mut Context<Self>) {
         for category in Category::ALL {
             let Some(key) = self.daily_mix_key(category) else {
@@ -378,6 +406,9 @@ impl MainView {
         let Some(mix) = self.home_personal_mix(category, cx) else {
             return;
         };
+        if category == Category::Daily && self.home.mix.feedback.is_saving() {
+            return;
+        }
         let (day, generated_at) = (mix.day, mix.generated_at);
         let tracks = mix.tracks.clone();
         let route = self.workspace.routes.selection().0;
@@ -402,7 +433,8 @@ impl MainView {
                     return;
                 }
                 view.home.mix.daily.play = None;
-                if view.workspace.routes.selection().0 != route
+                if (category == Category::Daily && view.home.mix.feedback.is_saving())
+                    || view.workspace.routes.selection().0 != route
                     || view.daily_mix_key(category) != Some(key)
                     || view.player.read(cx).snapshot().queue_revision != queue
                     || view

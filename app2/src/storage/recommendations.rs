@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use rusqlite::params;
 
 use crate::music::{likes::LikeIdentity, recommendations::Reaction};
@@ -122,6 +124,20 @@ impl Store {
              )",
             [ordinal],
         )? != 0)
+    }
+
+    pub(crate) fn locally_hidden_recording_ids(&self) -> Result<HashSet<String>> {
+        let connection = self.connect()?;
+        let mut query = connection.prepare(
+            "SELECT json_extract(identity, '$.id') FROM recommendation_reaction
+             WHERE reaction = 'hide'
+               AND json_extract(identity, '$.provider') IS NULL
+               AND json_extract(identity, '$.profile') IS NULL
+               AND json_type(identity, '$.id') = 'text'",
+        )?;
+        Ok(query
+            .query_map([], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?)
     }
 
     pub(crate) fn recommendation_reactions(

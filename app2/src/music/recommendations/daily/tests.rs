@@ -291,3 +291,130 @@ fn offline_forgotten_favorites_from_measured_history_and_own_like() {
     fs::remove_file(&tracks[0].id).unwrap();
     assert!(load(&store, key, day, &cancelled).unwrap().is_none());
 }
+
+#[test]
+fn daily_hides_only_exact_local_reactions_on_reopen_and_before_play() {
+    use crate::providers::ProviderId;
+
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::open(directory.path()).unwrap();
+    let paths = ["z-first", "hidden", "a-last"].map(|name| {
+        let path = directory.path().join(format!("{name}.wav"));
+        fs::write(&path, b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x80\x3e\0\0\x02\0\x10\0data\x02\0\0\0\0\0").unwrap();
+        path
+    });
+    let playlist = store.create_local_playlist("Fixture", &paths).unwrap();
+    let tracks: Vec<_> = store
+        .local_playlist(playlist)
+        .unwrap()
+        .unwrap()
+        .tracks
+        .into_iter()
+        .enumerate()
+        .map(|(index, track)| DailyTrack {
+            entry: QueueEntry {
+                playlist: PlaylistKey::Local(playlist),
+                playlist_revision: None,
+                index,
+                track,
+                recommendations: Vec::new(),
+            },
+            reasons: vec![Basis::LocalLibrary],
+            repeat_plays: None,
+            last_played: None,
+            favorite_artist: None,
+        })
+        .collect();
+    assert_eq!(tracks.len(), 3);
+    let key = Key {
+        category: Category::Daily,
+        space: Space::Local,
+        mode: Mode::Familiar,
+    };
+    let other_key = Key {
+        space: Space::All,
+        ..key
+    };
+    let day = key.category.today();
+    let cancelled = AtomicBool::new(false);
+    let directory_path = directory.path().join("daily-mixes");
+    fs::create_dir(&directory_path).unwrap();
+    for key in [key, other_key] {
+        let mix = DailyMix {
+            version: VERSION,
+            slot: key.slot().into(),
+            day,
+            generated_at: 21,
+            tracks: tracks.clone(),
+        };
+        fs::write(
+            directory_path.join(key.slot()),
+            serde_json::to_vec(&mix).unwrap(),
+        )
+        .unwrap();
+    }
+
+    let hidden =
+        LikeIdentity::from_track(&tracks[1].entry.playlist, &tracks[1].entry.track).unwrap();
+    assert!(hidden.provider.is_none() && hidden.profile.is_none());
+    {
+        let db = rusqlite::Connection::open(directory.path().join("mediadeka.sqlite3")).unwrap();
+        db.execute_batch(
+            "INSERT INTO account (provider, profile_id, display_name, capabilities, credential_ref)
+             VALUES ('yandex-music', 'another-profile', 'Fixture', '{}', 'fixture-reference');
+             INSERT INTO account_source (provider, profile_id)
+             VALUES ('yandex-music', 'another-profile');",
+        )
+        .unwrap();
+    }
+    store
+        .write_recommendation_reaction(
+            &LikeIdentity {
+                provider: Some(ProviderId::YandexMusic),
+                profile: Some("another-profile".into()),
+                id: hidden.id.clone(),
+            },
+            Reaction::Hide,
+            None,
+            None,
+        )
+        .unwrap();
+    assert_eq!(
+        load(&store, key, day, &cancelled)
+            .unwrap()
+            .unwrap()
+            .tracks
+            .len(),
+        3
+    );
+
+    store
+        .write_recommendation_reaction(&hidden, Reaction::Hide, None, None)
+        .unwrap();
+    let expected = [
+        tracks[0].entry.track.id.as_str(),
+        tracks[2].entry.track.id.as_str(),
+    ];
+    let assert_remaining = |remaining: &[DailyTrack]| {
+        assert_eq!(
+            remaining
+                .iter()
+                .map(|track| track.entry.track.id.as_str())
+                .collect::<Vec<_>>(),
+            expected
+        );
+    };
+    let before_play =
+        available_tracks(&store, Category::Daily, day, tracks.clone(), &cancelled).unwrap();
+    assert_remaining(&before_play);
+    drop(store);
+
+    let reopened = Store::open(directory.path()).unwrap();
+    for key in [key, other_key] {
+        let visible = load(&reopened, key, day, &cancelled).unwrap().unwrap();
+        assert_eq!((visible.day, visible.generated_at), (day, 21));
+        assert_remaining(&visible.tracks);
+        let persisted = read(&directory_path.join(key.slot()), key).unwrap();
+        assert_eq!(persisted.tracks.len(), 3);
+    }
+}

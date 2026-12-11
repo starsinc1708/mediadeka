@@ -53,6 +53,20 @@ impl Snapshots {
         true
     }
 
+    pub(super) fn remove_hidden_local_recording(&mut self, id: &str) {
+        for slot in &mut self.0 {
+            for snapshot in [&mut slot.visible, &mut slot.deferred] {
+                if let Some(mix) = snapshot {
+                    mix.tracks
+                        .retain(|track| track.local_recommendation_id().as_deref() != Some(id));
+                    if mix.tracks.is_empty() {
+                        *snapshot = None;
+                    }
+                }
+            }
+        }
+    }
+
     pub(super) fn clear(&mut self, key: Key) {
         self.0[index(key)] = Slot::default();
     }
@@ -74,6 +88,85 @@ mod tests {
             "tracks": [],
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn hidden_recording_cannot_reappear_from_a_deferred_snapshot() {
+        let local = Key {
+            category: Category::Daily,
+            space: Space::Local,
+            mode: Mode::Familiar,
+        };
+        let all = Key {
+            space: Space::All,
+            ..local
+        };
+        let day = 42;
+        let track = |id: &str| {
+            use crate::{
+                music::recommendations::daily::DailyTrack,
+                playback::QueueEntry,
+                playlist::{Media, PlaylistKey, PlaylistTrack},
+            };
+
+            DailyTrack {
+                entry: QueueEntry {
+                    playlist: PlaylistKey::Local(1),
+                    playlist_revision: None,
+                    index: 0,
+                    track: PlaylistTrack {
+                        id: id.into(),
+                        title: id.into(),
+                        artist: "Fixture".into(),
+                        artists: Vec::new(),
+                        artist_credits: Vec::new(),
+                        album: None,
+                        album_ref: None,
+                        artwork: None,
+                        added: None,
+                        duration: None,
+                        media: Some(Media::File(id.into())),
+                    },
+                    recommendations: Vec::new(),
+                },
+                reasons: Vec::new(),
+                repeat_plays: None,
+                last_played: None,
+                favorite_artist: None,
+            }
+        };
+        let mix_with = |generation, ids: &[&str]| {
+            let mut snapshot = mix(day, generation);
+            snapshot.tracks = ids.iter().map(|id| track(id)).collect();
+            snapshot
+        };
+        let mut snapshots = Snapshots::default();
+        for key in [local, all] {
+            snapshots.accept(key, mix_with(1, &["first", "hidden", "last"]), false);
+            snapshots.accept(key, mix_with(2, &["hidden", "last", "first"]), true);
+        }
+        snapshots.remove_hidden_local_recording("hidden");
+        let summarize = |snapshots: &Snapshots, key| {
+            let mix = snapshots.visible(key, day).unwrap();
+            (
+                mix.generated_at,
+                mix.tracks
+                    .iter()
+                    .map(|row| row.entry.track.id.clone())
+                    .collect::<Vec<_>>(),
+            )
+        };
+        for key in [local, all] {
+            assert_eq!(
+                summarize(&snapshots, key),
+                (1, vec!["first".to_owned(), "last".to_owned()])
+            );
+            assert!(snapshots.publish(key, day));
+            assert_eq!(
+                summarize(&snapshots, key),
+                (2, vec!["last".to_owned(), "first".to_owned()])
+            );
+        }
     }
 
     #[test]

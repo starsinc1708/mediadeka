@@ -405,6 +405,9 @@ impl MainView {
                 .spawn(move || set_reaction(&Store::open_default()?, &target, reaction))
                 .await;
             let _ = view.update(cx, |view, cx| {
+                if stored.is_ok() && reaction == Reaction::Hide {
+                    view.daily_local_recommendation_hidden(&identity, cx);
+                }
                 let feedback = &mut view.home.mix.feedback;
                 feedback.task = None;
                 feedback.notice = Some((
