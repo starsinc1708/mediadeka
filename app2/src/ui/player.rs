@@ -347,6 +347,10 @@ impl PlayerBar {
         self.playback.queue_revision()
     }
 
+    pub(super) fn playback_generation(&self) -> u64 {
+        self.playback.generation()
+    }
+
     pub(super) fn move_upcoming(
         &mut self,
         revision: u64,
