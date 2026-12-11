@@ -13,6 +13,7 @@ use crate::{
         MusicPage,
         ObjectKind::{self, Album, Artist, Collection, Playlist, Station, Track},
         ObjectRef,
+        independent::{CatalogResult, CatalogSource},
     },
     playlist::PlaylistTrack,
     providers::HomeItem,
@@ -78,10 +79,11 @@ pub(crate) fn public_metadata(
 }
 
 pub(super) fn covers(platform: &str, kind: ObjectKind) -> bool {
-    matches!(
-        (platform, kind),
-        ("apple-music" | "deezer", Track | Album | Artist) | ("tidal", Track) | ("qobuz", Album)
-    )
+    match (platform, kind) {
+        ("deezer", Track | Album | Artist) => CatalogSource::Deezer.allowed().is_ok(),
+        ("apple-music", Track | Album | Artist) | ("tidal", Track) | ("qobuz", Album) => true,
+        _ => false,
+    }
 }
 
 pub(super) fn evidence_source(platform: &str) -> &str {
@@ -113,7 +115,11 @@ pub(super) fn read(
     cancelled: &AtomicBool,
 ) -> Result<PublicMetadata> {
     match (link.platform.as_str(), link.kind) {
-        ("deezer", Track | Album | Artist) => deezer(agent, link, region, cancelled),
+        ("deezer", Track | Album | Artist) => {
+            deezer(CatalogSource::Deezer.allowed(), link, region, |url| {
+                http::json(agent, url, cancelled)
+            })
+        }
         ("apple-music", Album | Artist) => apple_collection(agent, link, cancelled),
         ("qobuz", Album) => super::musicbrainz::release(agent, link, region, cancelled),
         ("apple-music", Track) | ("tidal", Track | Album | Artist) => {
@@ -130,11 +136,12 @@ pub(super) fn valid_region(region: &str) -> bool {
 }
 
 fn deezer(
-    agent: &Agent,
+    approval: CatalogResult<()>,
     link: &PublicLink,
     region: &str,
-    cancelled: &AtomicBool,
+    mut request: impl FnMut(&str) -> Result<Value>,
 ) -> Result<PublicMetadata> {
+    approval.map_err(|_| LookupError::Unsupported)?;
     let path = match link.kind {
         Track => "track",
         Album => "album",
@@ -142,7 +149,7 @@ fn deezer(
         Playlist | Collection | Station => return Err(LookupError::Unsupported),
     };
     let url = format!("https://api.deezer.com/{path}/{}", link.id);
-    let response = http::json(agent, &url, cancelled)?;
+    let response = request(&url)?;
     if number_string(&response["id"]).as_ref() != Some(&link.id)
         || response["readable"].as_bool() == Some(false)
         || (valid_region(region)
@@ -160,7 +167,7 @@ fn deezer(
     }
     let mut result = deezer_metadata(&response, link.kind).ok_or(LookupError::Missing)?;
     if link.kind == Artist {
-        let albums = http::json(agent, &format!("{url}/albums?limit=20"), cancelled)?;
+        let albums = request(&format!("{url}/albums?limit=20"))?;
         result.releases = items(&albums["data"])
             .filter_map(|row| {
                 let id = number_string(&row["id"])?;
@@ -364,6 +371,43 @@ pub(super) fn track_row(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deezer_metadata_transport_is_never_called_without_approval() {
+        use crate::music::independent::CatalogError;
+
+        for kind in ["artist", "album", "track"] {
+            let link = public_link(&format!("https://www.deezer.com/{kind}/42")).unwrap();
+            let denied = deezer(Err(CatalogError::CredentialRequired), &link, "US", |_| {
+                panic!("disabled Deezer metadata must not contact the API")
+            });
+            assert!(matches!(denied, Err(LookupError::Unsupported)));
+        }
+
+        let link = public_link("https://www.deezer.com/artist/42").unwrap();
+        let mut requested = Vec::new();
+        let artist = deezer(Ok(()), &link, "US", |url| {
+            requested.push(url.to_owned());
+            match url {
+                "https://api.deezer.com/artist/42" => {
+                    Ok(serde_json::json!({"id": 42, "name": "Fixture"}))
+                }
+                "https://api.deezer.com/artist/42/albums?limit=20" => {
+                    Ok(serde_json::json!({"data": []}))
+                }
+                _ => panic!("unexpected Deezer request"),
+            }
+        })
+        .unwrap();
+        assert_eq!(artist.title, "Fixture");
+        assert_eq!(
+            requested,
+            [
+                "https://api.deezer.com/artist/42",
+                "https://api.deezer.com/artist/42/albums?limit=20",
+            ]
+        );
+    }
 
     #[test]
     fn metadata_must_identify_the_requested_recording() {

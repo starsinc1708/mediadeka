@@ -9,7 +9,10 @@ sources:
   - app2/src/music/independent.rs
   - app2/src/music/independent/progressive.rs
   - app2/src/music/independent/cache.rs
+  - app2/src/music/independent/source.rs
   - app2/src/music/independent/pages.rs
+  - app2/src/music/links.rs
+  - app2/src/music/links/metadata.rs
   - app2/src/music/links/metadata/apple.rs
   - app2/src/music/search_identity.rs
   - app2/src/storage/catalog_identity/search.rs
@@ -182,6 +185,14 @@ lookup и не выдаёт нечёткие совпадения по ID.
 | [Discogs API](https://www.discogs.com/developers), [условия API](https://support.discogs.com/hc/en-us/articles/360009334593-API-Terms-of-Use) | Каталожные метаданные изданий и master; поиск принимает личный токен из настроек «Подключения → Открытые музыкальные каталоги». Нет токена — источник не участвует, гость продолжает поиск по другим источникам. |
 
 **Доступ к публичным каталогам.** Гостю не нужен аккаунт стриминга. В настройках Discogs кнопка «Проверить и сохранить» посылает минимальный авторизованный запрос поиска на `api.discogs.com`, не читая аккаунт или коллекции; отказ, тайм-аут либо лимит API не заменяют предыдущую настройку. После проверки токен хранится в Windows Credential Manager, macOS Keychain или Linux Secret Service. В каталоге профиля лежит лишь случайная ссылка, привязанная к пути профиля: копирование профиля не переносит доступ. SQLite, экспорт и диагностика не содержат токен. Установка без доступного системного хранилища не сохраняет его открытым текстом. «Забыть» удаляет локальное подключение; для отзыва на сервере используйте [настройки Discogs](https://www.discogs.com/settings/developers). Токен запуска `MEDIADEKA_DISCOGS_TOKEN` применим только к стандартному профилю до явной настройки или отключения; после отключения автоматического возврата к нему нет. Deezer показывает статус допуска приложения, а не переключатель подписки пользователя. Доступ по умолчанию выключен; оператор установки включает существующий флаг только после подтверждения области API. Ссылки: [Discogs API Terms](https://support.discogs.com/hc/en-us/articles/360009334593-API-Terms-of-Use), [Deezer for Developers: Access to the Services](https://developers.deezer.com/termsofuse).
+
+Для [TIM-192](https://linear.app/timofey-argus/issue/TIM-192) один и тот же
+допуск Deezer проверяется в независимом поиске и перед чтением с Deezer
+API при явном открытии ссылки или проверке связанных объектов. Без допуска
+не отправляются запросы каталога и связанных дискографий. Уже подтверждённые
+локальные привязки и другие каталоги не блокируются. Синтетическая проверка
+подменяет транспорт: для трека, альбома и артиста при запрете он не вызывается;
+при допуске ответ и дискография артиста обрабатываются. Живой Deezer не проверен.
 
 Атрибуция Discogs: *This application uses Discogs’ API but is not affiliated
 with, sponsored or endorsed by Discogs. ‘Discogs’ is a trademark of Zink
