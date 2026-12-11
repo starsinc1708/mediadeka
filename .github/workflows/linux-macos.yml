@@ -5,6 +5,10 @@ on:
     branches: [main, implementation/tim-186-torrent-network-v4, implementation/tim-186-artist-torrent-search]
   workflow_dispatch:
     inputs:
+      package_only:
+        description: Rebuild and smoke-test both desktop packages from verified main
+        type: boolean
+        default: false
       paired_debian_worker:
         description: Run only the paired Debian 13 worker check on an approved integration branch
         type: boolean
@@ -80,6 +84,7 @@ jobs:
           bash ../scripts/Build-Libmpv.sh "$RUNNER_TEMP/mediadeka-libmpv"
           bash ../scripts/Build-Desktop-Release.sh "$RUNNER_TEMP/mediadeka-libmpv" "$GITHUB_WORKSPACE/dist"
       - name: Library tests with capture
+        if: github.event_name != 'workflow_dispatch' || github.ref != 'refs/heads/main' || !inputs.package_only
         run: |
           fixture="$(mktemp -d)"
           mkdir -m 700 "$fixture/data" "$fixture/config" "$fixture/runtime"
@@ -145,6 +150,7 @@ jobs:
           bash ../scripts/Build-Libmpv.sh "$RUNNER_TEMP/mediadeka-libmpv"
           bash ../scripts/Build-Desktop-Release.sh "$RUNNER_TEMP/mediadeka-libmpv" "$GITHUB_WORKSPACE/dist"
       - name: Library tests with capture
+        if: github.event_name != 'workflow_dispatch' || github.ref != 'refs/heads/main' || !inputs.package_only
         run: MEDIADEKA_PROFILE_DIR="$(mktemp -d)" cargo test --locked --features capture --lib
       - name: Smoke test macOS video package without audio
         run: |

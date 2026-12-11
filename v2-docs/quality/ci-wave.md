@@ -37,7 +37,8 @@ related:
 | PR в `main` | Windows `check`; Linux x64 и macOS arm64 сборка, тесты и smoke | Обязательные проверки; срабатывает на любой PR в `main` |
 | `workflow_dispatch` без специального режима | Те же проверки; Windows `candidate` при `full=true` | Управляемый прогон, релиз-кандидат, повтор после инфраструктурного сбоя |
 | Linux/macOS `workflow_dispatch` с `paired_debian_worker=true` в `implementation/linear-github-issues` или `feature/torrent-acquisition` | Только `debian-torrent-worker` | Адресная сборка и проверка установленного Debian 13 amd64 с комплектным worker |
-| Windows `workflow_dispatch` с `paired=true` в `feature/torrent-acquisition` | Только Windows `torrent-worker-candidate` | Адресная упаковка и облачная приёмка одного SHA |
+| Windows `workflow_dispatch` с `paired=true` в `main` или `feature/torrent-acquisition` | Только Windows `torrent-worker-candidate` | Адресная упаковка и облачная приёмка одного SHA |
+| Linux/macOS `workflow_dispatch` с `package_only=true` в `main` | Сборка обоих пакетов и их smoke-проверки | Публикация из уже проверенного merge-коммита без повторного запуска библиотечных тестов |
 | Push в `feature/torrent-acquisition` с `[windows-package]` в сообщении HEAD | Только Windows `torrent-worker-candidate` | Комплектный предпросмотр каталога и загрузок на финальном SHA без общего CI |
 | Push в `feature/torrent-acquisition` с `[windows-diagnose-preview]` | Только Windows `torrent-worker-candidate` с `reuse_run=48650419626` | Повтор диагностики опубликованного ZIP без пересборки; проверка происхождения и совпадения продуктовых файлов сохраняется |
 | Прочие push в задачную ветку | Нет исполняемых jobs | Локальные проверки исполнителя |

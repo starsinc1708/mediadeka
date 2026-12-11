@@ -9,6 +9,21 @@ sources:
 
 # Состояние работы
 
+## Настольный Preview 0.3.0
+
+Кандидат продолжает консолидацию `a51a6a83` и включает
+`feature/torrent-acquisition` `f51fa967` по истории Git. Прототип
+постоянной привязки TIM-153 сохранён как
+`archive/autonomous-final-2026-12-11/origin/task/TIM-153-smart-filters`
+(`433abcaa`). Формат smart-плейлистов остаётся v1 по
+[ADR-023](decisions/ADR-023-smart-playlist-account-binding.md).
+
+Настольные манифесты используют версию 0.3.0. PR в `main` проходит
+обязательные `check`, `linux-x64` и `macos-arm64`. Пакеты для публикации
+собираются правомочными workflow из merge-коммита `main` с проверкой
+происхождения и SHA-256. Критерии внешней приёмки ведутся в
+[USER-ACTIONS](USER-ACTIONS.md). [Изменения выпуска](../CHANGELOG.md).
+
 ## Финальная автономная консолидация · 11 декабря 2026
 
 Ветка [`implementation/linear-github-issues`](https://github.com/starsinc1708/mediadeka/tree/implementation/linear-github-issues) продолжена от

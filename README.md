@@ -19,9 +19,10 @@ Mediadeka — музыкальный плеер для Windows x64, Linux x64 и
 ## Как запустить
 
 Выберите пакет и файл контрольных сумм на [странице выпусков](https://github.com/starsinc1708/mediadeka/releases).
+Изменения и ограничения настольной версии 0.3.0 описаны в [changelog](CHANGELOG.md).
 
 - **Windows 11 x64.** Для Windows Preview ориентир — 25H2 (сборка 26200); более ранние сборки не подтверждены. Сверьте SHA-256, распакуйте ZIP целиком и запустите `mediadeka.exe` из распакованной папки. Для встроенного входа в SoundCloud нужен Microsoft Edge WebView2 Runtime.
-- **Ubuntu 24.04 x64.** Установите скачанный DEB командой `sudo apt install ./Mediadeka-*-preview-linux-x64.deb` и откройте Mediadeka из меню программ. APT установит системные зависимости.
+- **Ubuntu 24.04 x64.** Установите скачанный DEB командой `sudo apt install ./Mediadeka-*-linux-x64.deb` и откройте Mediadeka из меню программ. APT установит системные зависимости.
 - **macOS 15 Apple Silicon.** Распакуйте ZIP, перенесите `Mediadeka.app` в «Программы» и откройте. Библиотеки для воспроизведения находятся внутри приложения.
 
 Для Windows существуют два вида ZIP:

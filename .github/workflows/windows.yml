@@ -12,7 +12,7 @@ on:
         type: boolean
         default: false
       paired:
-        description: Build and verify only the paired preview on feature/torrent-acquisition
+        description: Build and verify only the paired package on main or feature/torrent-acquisition
         type: boolean
         default: false
       reuse_run:
@@ -105,7 +105,8 @@ jobs:
       (github.event_name == 'push' && github.ref == 'refs/heads/feature/torrent-acquisition' && (contains(github.event.head_commit.message, '[windows-package]') ||
        contains(github.event.head_commit.message, '[windows-diagnose-preview]'))) ||
       (github.event_name == 'push' && github.ref == 'refs/heads/implementation/linear-github-issues' && contains(github.event.head_commit.message, '[windows-package]')) ||
-      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feature/torrent-acquisition' && inputs.paired) ||
+      (github.event_name == 'workflow_dispatch' && inputs.paired &&
+       (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/torrent-acquisition')) ||
       github.event.pull_request.head.ref == 'implementation/tim-186-torrent-transport-v5' ||
       github.event.pull_request.head.ref == 'implementation/tim-157-music-acquisition-experience'
     runs-on: windows-2025
@@ -166,6 +167,8 @@ jobs:
       - name: Assemble paired Windows application with its verified static worker
         id: build-paired
         if: ${{ !env.REUSE_RUN }}
+        env:
+          MEDIADEKA_LRC_RED_CONTACT_EMAIL: ${{ github.ref == 'refs/heads/main' && vars.MEDIADEKA_LRC_RED_CONTACT_EMAIL || '' }}
         shell: pwsh
         run: |
           $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
