@@ -223,10 +223,17 @@ mod tests {
         assert_eq!(jobs.get(id).unwrap().published, Some((file.clone(), hash)));
         jobs.fail_import(id).unwrap();
         fs::write(&file, b"else").unwrap();
-        assert_eq!(jobs.retry(id), Err(QUOTA_ERROR.to_owned()));
+        assert_eq!(
+            jobs.retry(id),
+            Err(super::super::RetryError::ChangedOriginal)
+        );
         assert_eq!(jobs.get(id).unwrap().state, JobState::Failed);
+        assert_eq!(fs::read(&file).unwrap(), b"else");
         fs::remove_file(&file).unwrap();
-        assert_eq!(jobs.retry(id), Err(QUOTA_ERROR.to_owned()));
+        assert_eq!(
+            jobs.retry(id),
+            Err(super::super::RetryError::Journal(QUOTA_ERROR.to_owned()))
+        );
         jobs.cancel(filler[0]).unwrap();
         jobs.retry(id).unwrap();
         assert_eq!(jobs.get(id).unwrap().state, JobState::Queued);

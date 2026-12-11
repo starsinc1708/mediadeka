@@ -21,6 +21,7 @@ use std::{
 
 use rusqlite::{Connection, OpenFlags, TransactionBehavior};
 
+pub(super) use lifecycle::RetryError;
 pub(crate) use quota::{StorageQuota, StorageQuotaError, load_storage_quota, save_storage_quota};
 
 const MAX_FILES: usize = 4096;

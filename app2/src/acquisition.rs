@@ -450,7 +450,10 @@ pub(crate) fn command(profile_dir: &Path, id: i64, action: Action) -> Result<(),
             let catalog = SourceCatalog::parse(&receipt.manifest)?;
             catalog.approve(catalog.digest(), &receipt.source_id, true, false)?;
             check_receipt_catalog(&directory, &catalog, &receipt)?;
-            store.retry(id)?;
+            store.retry(id).map_err(|error| match error {
+                jobs::RetryError::ChangedOriginal => crate::tr!("acq.retry-changed-file").to_owned(),
+                jobs::RetryError::Journal(message) => message,
+            })?;
         }
         Action::Cancel => store.cancel(id)?,
     }

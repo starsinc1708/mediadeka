@@ -4,6 +4,18 @@ use std::fs::File;
 #[cfg(not(windows))]
 use std::fs::TryLockError;
 
+#[derive(Debug, PartialEq, Eq)]
+pub(in crate::acquisition) enum RetryError {
+    ChangedOriginal,
+    Journal(String),
+}
+
+impl From<String> for RetryError {
+    fn from(error: String) -> Self {
+        Self::Journal(error)
+    }
+}
+
 impl JobStore {
     fn try_runner(&self) -> Result<Option<File>, String> {
         files::check_dirs(&self.root, &self.stage, &self.library)?;
@@ -147,7 +159,7 @@ impl JobStore {
         self.recover_interrupted()
     }
 
-    pub(crate) fn retry(&self, id: i64) -> Result<(), String> {
+    pub(in crate::acquisition) fn retry(&self, id: i64) -> Result<(), RetryError> {
         let mut db = self.connect()?;
         let (generation, publication) = db
             .query_row(
@@ -166,7 +178,7 @@ impl JobStore {
             )
             .optional()
             .map_err(error)?
-            .ok_or("Acquisition job changed or is not in the requested state")?;
+            .ok_or_else(|| "Acquisition job changed or is not in the requested state".to_owned())?;
         if let Some((digest, extension, size)) = publication {
             let path = files::destination(&self.library, &digest, &extension)?;
             if super::publish::matches_file(&path, &digest, u64::from(size))? {
@@ -179,7 +191,11 @@ impl JobStore {
                         params![id, generation, digest, extension, size],
                     )
                     .map_err(error)?,
-                );
+                )
+                .map_err(RetryError::Journal);
+            }
+            if files::regular_if_present(&path)? {
+                return Err(RetryError::ChangedOriginal);
             }
         }
         let tx = db
@@ -194,7 +210,8 @@ impl JobStore {
             .map_err(error)?,
         )?;
         Self::budget(&tx)?;
-        tx.commit().map_err(error)
+        tx.commit().map_err(error)?;
+        Ok(())
     }
 
     pub(crate) fn recover_interrupted(&self) -> Result<(), String> {
