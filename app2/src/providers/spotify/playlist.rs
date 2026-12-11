@@ -314,3 +314,89 @@ pub(super) fn service_error(error: Error) -> ProviderError {
         },
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use librespot_protocol::playlist4_external::{ItemAttributes, ListItems};
+    use protobuf::{CodedOutputStream, MessageField};
+
+    use super::*;
+
+    #[test]
+    fn playlist_rows_keep_non_catalog_positions_unplayable() {
+        const ID: &str = "0000000000000000000001";
+        const URI: &str = "spotify:track:0000000000000000000001";
+        const LOCAL: &str = "spotify:local:Fixture+artist:Fixture+album:Fixture+track:180";
+
+        let first = 1_767_225_600_000;
+        let last = first + 1_000;
+        let item = |uri: &str, timestamp| Item {
+            uri: Some(uri.into()),
+            attributes: MessageField::some(ItemAttributes {
+                timestamp: Some(timestamp),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let page = SelectedListContent {
+            length: Some(4),
+            contents: MessageField::some(ListItems {
+                pos: Some(0),
+                truncated: Some(false),
+                items: vec![
+                    item(URI, first),
+                    item(LOCAL, first),
+                    item("", first),
+                    item(URI, last),
+                ],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let mut page =
+            SelectedListContent::parse_from_bytes(&page.write_to_bytes().unwrap()).unwrap();
+
+        let mut track = Track::new();
+        track.set_name("Fixture recording".into());
+        track.file.push(Default::default());
+        let metadata = HashMap::from([(URI.to_owned(), metadata_track(URI, &track))]);
+        let rows: Vec<_> = page
+            .contents
+            .items
+            .iter()
+            .map(|entry| playlist_track(entry, &metadata))
+            .collect();
+
+        assert_eq!(
+            rows.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+            [ID, LOCAL, "", ID]
+        );
+        assert_eq!(
+            page.contents
+                .items
+                .iter()
+                .filter_map(|entry| track_id(entry.uri()))
+                .collect::<Vec<_>>(),
+            [ID, ID]
+        );
+        assert!(rows[1..3].iter().all(|row| row.media.is_none()));
+        for index in [0, 3] {
+            assert_eq!(rows[index].title, "Fixture recording");
+            assert!(matches!(
+                &rows[index].media,
+                Some(Media::Provider { provider: PROVIDER, id }) if id == ID
+            ));
+        }
+        assert_eq!(rows[0].added.as_deref(), Some("2026-01-01T00:00:00+00:00"));
+        assert_eq!(rows[3].added.as_deref(), Some("2026-01-01T00:00:01+00:00"));
+
+        page.contents.as_mut().unwrap().items[2].uri = None;
+        let mut malformed = Vec::new();
+        page.compute_size();
+        let mut output = CodedOutputStream::vec(&mut malformed);
+        page.write_to_with_cached_sizes(&mut output).unwrap();
+        output.flush().unwrap();
+        drop(output);
+        assert!(SelectedListContent::parse_from_bytes(&malformed).is_err());
+    }
+}
