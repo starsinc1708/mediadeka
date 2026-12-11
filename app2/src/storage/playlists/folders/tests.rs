@@ -41,7 +41,7 @@ fn queue_restore_does_not_confuse_ordinary_folder_names_with_managed_storage() {
 
     let managed = store.acquired_library_root().unwrap();
     fs::create_dir_all(&managed).unwrap();
-    let bytes = include_bytes!("../../../tests/torrent_acquisition_chain/one.flac");
+    let bytes = include_bytes!("../../../../tests/torrent_acquisition_chain/one.flac");
     let digest = Sha256::digest(bytes);
     let managed_file = managed.join(format!("{digest:x}.flac"));
     fs::write(&managed_file, bytes).unwrap();
