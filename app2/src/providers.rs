@@ -32,10 +32,12 @@ pub(crate) use spotify::connect as spotify_connect;
 mod streams;
 pub(crate) mod torrserver;
 mod transport;
-pub(crate) use transport::{header_retry_after as diagnostic_retry_after, http_cooldown_for};
+pub(crate) use transport::{
+    check_cancelled, header_retry_after as diagnostic_retry_after, http_cooldown_for,
+};
 
 #[cfg(target_os = "macos")]
-pub(crate) use transport::{LOGIN_TIMEOUT, check_cancelled};
+pub(crate) use transport::LOGIN_TIMEOUT;
 pub(crate) mod yandex;
 
 pub(crate) use soundcloud::system_playlist_id as soundcloud_station_id;
