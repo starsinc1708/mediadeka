@@ -297,7 +297,28 @@ fn directory_bytes(directory: &Path) -> u64 {
 mod tests {
     use std::fs;
 
+    use crate::{
+        providers::ProviderId,
+        storage::{LocalChange, LocalChangeState},
+    };
+
     use super::*;
+
+    fn track(id: &str, media: Option<Media>) -> PlaylistTrack {
+        PlaylistTrack {
+            id: id.into(),
+            title: "Track".into(),
+            artist: "Artist".into(),
+            artists: Vec::new(),
+            artist_credits: Vec::new(),
+            album_ref: None,
+            album: None,
+            duration: None,
+            added: None,
+            artwork: None,
+            media,
+        }
+    }
 
     #[test]
     fn usage_counts_metadata_audio_artwork_and_local_indexes_separately() {
@@ -341,19 +362,6 @@ mod tests {
         let original = directory.path().join("original.flac");
         fs::write(&original, b"audio").unwrap();
         let playlist = PlaylistKey::Local(1);
-        let track = |id: &str, media| PlaylistTrack {
-            id: id.into(),
-            title: "Track".into(),
-            artist: "Artist".into(),
-            artists: Vec::new(),
-            artist_credits: Vec::new(),
-            album_ref: None,
-            album: None,
-            duration: None,
-            added: None,
-            artwork: None,
-            media,
-        };
         assert_eq!(
             store
                 .track_availability(&playlist, &track("original", Some(Media::File(original))))
@@ -398,5 +406,107 @@ mod tests {
                 .unwrap(),
             TrackAvailability::Cache
         );
+    }
+
+    #[test]
+    fn catalog_clear_preserves_audio_and_download_preference_after_reopen() {
+        let directory = tempfile::tempdir().unwrap();
+        let profile = directory.path();
+        let store = Store::open(profile).unwrap();
+        let provider = ProviderId::YandexMusic;
+        let source = PlaylistKey::Source {
+            provider,
+            profile: None,
+            id: "guest".into(),
+        };
+        let local = PlaylistKey::Local(1);
+        let original = profile.join("original.flac");
+        fs::write(&original, b"original").unwrap();
+        let local_track = track("original", Some(Media::File(original.clone())));
+        let remote_track = |id: &str| {
+            track(
+                id,
+                Some(Media::Provider {
+                    provider,
+                    id: id.into(),
+                }),
+            )
+        };
+        let (retained, cached, metadata) = (
+            remote_track("101"),
+            remote_track("102"),
+            remote_track("103"),
+        );
+        let cache_dir = store.audio_directory();
+        fs::create_dir_all(&cache_dir).unwrap();
+        let retained_file = cache_dir.join("audio-retained");
+        let cached_file = cache_dir.join("audio-temporary");
+        for (track, path, keep, bytes) in [
+            (&retained, &retained_file, true, b"retained".as_slice()),
+            (&cached, &cached_file, false, b"temporary".as_slice()),
+        ] {
+            fs::write(path, bytes).unwrap();
+            let identity = LikeIdentity::from_track(&source, track).unwrap();
+            store
+                .connect()
+                .unwrap()
+                .execute(
+                    "INSERT INTO sound_cache (identity, file_name, byte_count, last_played, retained, quality)
+                     VALUES (?1, ?2, ?3, 0, ?4, 'flac')",
+                    rusqlite::params![
+                        serde_json::to_string(&identity).unwrap(),
+                        path.file_name().unwrap().to_str().unwrap(),
+                        bytes.len() as i64,
+                        keep,
+                    ],
+                )
+                .unwrap();
+        }
+        assert!(
+            store
+                .save_music_snapshot(
+                    provider,
+                    None,
+                    &crate::model::region(),
+                    "track:103",
+                    &"info"
+                )
+                .unwrap()
+        );
+        assert!(store.sound_download_enabled(provider).unwrap());
+        assert!(matches!(
+            store
+                .write_local_change(LocalChange::SoundDownload(provider, false))
+                .unwrap(),
+            LocalChangeState::Applied
+        ));
+
+        let availability = |store: &Store| {
+            [
+                store.track_availability(&local, &local_track).unwrap(),
+                store.track_availability(&source, &retained).unwrap(),
+                store.track_availability(&source, &cached).unwrap(),
+                store.track_availability(&source, &metadata).unwrap(),
+            ]
+        };
+        let mut expected = [
+            TrackAvailability::Original,
+            TrackAvailability::Download,
+            TrackAvailability::Cache,
+            TrackAvailability::Metadata,
+        ];
+        assert_eq!(availability(&store), expected);
+
+        assert_eq!(store.clear_catalog_snapshots().unwrap().0, 1);
+        expected[3] = TrackAvailability::Missing;
+        assert_eq!(availability(&store), expected);
+        drop(store);
+
+        let reopened = Store::open(profile).unwrap();
+        assert_eq!(availability(&reopened), expected);
+        assert!(!reopened.sound_download_enabled(provider).unwrap());
+        assert_eq!(fs::read(original).unwrap(), b"original");
+        assert_eq!(fs::read(retained_file).unwrap(), b"retained");
+        assert_eq!(fs::read(cached_file).unwrap(), b"temporary");
     }
 }
