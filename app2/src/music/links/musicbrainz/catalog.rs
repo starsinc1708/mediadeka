@@ -189,7 +189,7 @@ pub(crate) fn detail(
     let mut item = rows::hit(entity, &raw)
         .filter(|hit| &hit.link == link)
         .ok_or(CatalogError::Unavailable)?;
-    let (related, partial) = match entity {
+    let (mut related, mut partial) = match entity {
         Entity::Artist | Entity::Group | Entity::Recording => {
             let child = if entity == Entity::Artist {
                 Entity::Group
@@ -230,6 +230,9 @@ pub(crate) fn detail(
     }
     if entity == Entity::Release && !partial && related.len() <= pages::DETAIL_LIMIT {
         item.tracklist = related.iter().map(|track| track.title.clone()).collect();
+    }
+    if entity != Entity::Artist {
+        partial |= rows::append_credited_artists(&raw, &mut related, pages::DETAIL_LIMIT);
     }
     if entity == Entity::Group {
         item.artwork = Some(format!(
@@ -303,6 +306,80 @@ mod tests {
         let (remaining, partial) = rows::tracks(&broken);
         assert!(remaining.is_empty() && partial);
     }
+    #[test]
+    fn musicbrainz_credited_artists_add_exact_links_without_replacing_track_slots() {
+        use crate::music::independent::CatalogSource;
+
+        const FIRST: &str = "194bb82a-a94e-45bd-a688-6d666137b377";
+        const SECOND: &str = "99c9a5f4-4c50-4a47-a05c-071b1351416d";
+        let release = json!({
+            "title": "Set",
+            "id": ALBUM,
+            "artist-credit": [
+                {"name": "Same name", "artist": {"id": FIRST, "name": "First canonical"}},
+                {"name": "Duplicate", "artist": {"id": FIRST.to_ascii_uppercase(), "name": "Duplicate"}},
+                {"artist": {"id": SECOND, "name": "Same name"}},
+                {"name": "Invalid ID", "artist": {"id": "not-an-mbid"}},
+                {"id": "4d731fac-9527-486c-bce5-b53c7ef4c9e6", "name": "No nested artist ID"}
+            ],
+            "media": [
+                {"position": 2, "track-count": 1, "tracks": [
+                    {"position": 1, "recording": {"id": TRACK, "title": "Second disc"}}
+                ]},
+                {"position": 1, "track-count": 1, "tracks": [
+                    {"position": 1, "recording": {"id": TRACK, "title": "First disc"}}
+                ]}
+            ]
+        });
+        let (tracks, partial) = rows::tracks(&release);
+        assert!(!partial);
+        assert_eq!(
+            tracks.iter().map(|row| row.disc_track).collect::<Vec<_>>(),
+            [Some((1, 1)), Some((2, 1))]
+        );
+        let mut related = tracks.clone();
+        assert!(!rows::append_credited_artists(
+            &release,
+            &mut related,
+            pages::DETAIL_LIMIT
+        ));
+        assert_eq!(&related[..2], &tracks);
+        let artists = &related[2..];
+        assert_eq!(artists.len(), 2);
+        for (row, id) in artists.iter().zip([FIRST, SECOND]) {
+            assert_eq!(row.link, Entity::Artist.link(id).unwrap());
+            assert_eq!(
+                CatalogSource::from_link(&row.link),
+                Some(CatalogSource::MusicBrainz)
+            );
+            assert_eq!(row.title, "Same name");
+            assert_eq!(
+                row.identities,
+                [(IdentityScheme::ArtistMbid, id.to_owned())]
+            );
+            assert!(row.disc_track.is_none());
+        }
+
+        let mut full = vec![tracks[0].clone(); pages::DETAIL_LIMIT - 2];
+        full.extend(tracks.clone());
+        assert!(rows::append_credited_artists(
+            &release,
+            &mut full,
+            pages::DETAIL_LIMIT
+        ));
+        assert_eq!(full.len(), pages::DETAIL_LIMIT);
+        assert_eq!(&full[pages::DETAIL_LIMIT - 2..], &tracks);
+
+        let mut one_remaining = vec![tracks[0].clone(); pages::DETAIL_LIMIT - 1];
+        assert!(rows::append_credited_artists(
+            &release,
+            &mut one_remaining,
+            pages::DETAIL_LIMIT
+        ));
+        assert_eq!(one_remaining.len(), pages::DETAIL_LIMIT);
+        assert_eq!(one_remaining.last().unwrap().link.id, FIRST);
+    }
+
     #[test]
     fn search_tokens_are_literal_and_cancelled_detail_never_connects() {
         assert_eq!(

@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use serde_json::Value;
 
 use super::{CatalogError, CatalogHit, CatalogResult, Entity};
@@ -13,9 +15,42 @@ fn credits(row: &Value) -> Vec<String> {
         .as_array()
         .into_iter()
         .flatten()
-        .take(64)
+        .take(CREDIT_LIMIT)
         .filter_map(|credit| text(&credit["name"]).or_else(|| text(&credit["artist"]["name"])))
         .collect()
+}
+
+const CREDIT_LIMIT: usize = 64;
+
+pub(super) fn append_credited_artists(
+    raw: &Value,
+    related: &mut Vec<CatalogHit>,
+    limit: usize,
+) -> bool {
+    let Some(credits) = raw["artist-credit"].as_array() else {
+        return false;
+    };
+    let mut seen = HashSet::new();
+    for credit in credits.iter().take(CREDIT_LIMIT) {
+        let artist = &credit["artist"];
+        let Some(link) = artist["id"].as_str().and_then(|id| Entity::Artist.link(id)) else {
+            continue;
+        };
+        let Some(title) = text(&credit["name"]).or_else(|| text(&artist["name"])) else {
+            continue;
+        };
+        if !seen.insert(link.id.clone()) {
+            continue;
+        }
+        if related.len() >= limit {
+            return true;
+        }
+        let mbid = link.id.clone();
+        let mut hit = CatalogHit::new(link, title);
+        hit.identities.push((IdentityScheme::ArtistMbid, mbid));
+        related.push(hit);
+    }
+    credits.len() > CREDIT_LIMIT
 }
 
 fn year(row: &Value) -> Option<u32> {
