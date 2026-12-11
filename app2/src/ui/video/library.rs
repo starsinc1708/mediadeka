@@ -5,7 +5,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
-#[cfg(test)]
+#[cfg(all(test, feature = "capture"))]
 mod list_focus_tests;
 mod remote;
 mod torrents;
