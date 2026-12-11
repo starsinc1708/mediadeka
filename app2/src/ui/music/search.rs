@@ -426,7 +426,7 @@ impl MainView {
         self.connected_search_sources(&requested)
     }
 
-    pub(super) fn independent_search_scope(&self, cx: &App) -> bool {
+    pub(in crate::ui) fn independent_search_scope(&self, cx: &App) -> bool {
         let page = self.music_page();
         if page == Page::Search {
             match self.workspace.routes.state() {

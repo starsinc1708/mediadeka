@@ -69,6 +69,7 @@ pub(in crate::ui) struct SearchBar {
 struct HistoryScope {
     session: Option<(crate::providers::ProviderId, String)>,
     sources: SearchSources,
+    independent: bool,
 }
 
 struct HistoryItem {
@@ -534,6 +535,7 @@ impl MainView {
         HistoryScope {
             session: self.catalog_search_session(),
             sources: self.catalog_search_origin(cx),
+            independent: self.independent_search_scope(cx),
         }
     }
 
@@ -1172,6 +1174,79 @@ mod tests {
         palette.reset();
         assert!(!palette.is_current(current));
         assert!(palette.rows.is_empty() && palette.highlighted.is_none());
+    }
+
+    #[test]
+    fn guest_palette_recents_separate_all_music_and_local_with_equal_saved_sources() {
+        use crate::ui::workspace::{PageState, SearchLocation};
+
+        let mut context = TestAppContext::single();
+        let window = context.add_window(|window, cx| {
+            crate::ui::theme::install(cx);
+            MainView::new(window, cx, false, Some(true), Appearance::default())
+        });
+        window
+            .update(&mut context, |view, window, cx| {
+                let startup = view.state.begin(Intent::Startup);
+                assert!(view.state.finish(
+                    &startup,
+                    Screen::Home(HomeView {
+                        session: ActiveSession::Guest,
+                        content: HomeContent::Loading,
+                        accounts: Vec::new(),
+                        switch_issue: None,
+                    })
+                ));
+                view.workspace.routes.push(Route::Search {
+                    kind: ObjectKind::Track,
+                    query: "fixture".into(),
+                });
+                let saved = SearchSources::Only(vec![Scope::Local]);
+                let set_space = |view: &mut MainView, independent_scope| {
+                    view.workspace
+                        .routes
+                        .remember(PageState::Search(SearchLocation {
+                            independent_scope,
+                            sources: Some(saved.clone()),
+                            ..Default::default()
+                        }));
+                };
+
+                for (all_music, distinct) in [(false, "Локальный запрос"), (true, "Общий запрос")]
+                {
+                    set_space(view, all_music);
+                    assert!(view.catalog_search_session().is_none());
+                    assert!(view.catalog_search_origin(cx) == saved);
+                    assert_eq!(view.independent_search_scope(cx), all_music);
+                    for query in ["Одинаковый запрос", distinct] {
+                        view.workspace
+                            .search
+                            .field
+                            .update(cx, |field, cx| field.set_text(query, cx));
+                        view.record_palette_query(cx);
+                    }
+                }
+                view.workspace
+                    .search
+                    .field
+                    .update(cx, |field, cx| field.set_text("", cx));
+                view.workspace.search.focus(window, cx);
+
+                for (all_music, distinct) in [(false, "Локальный запрос"), (true, "Общий запрос")]
+                {
+                    set_space(view, all_music);
+                    let recent: Vec<_> = view
+                        .palette_rows(window, cx)
+                        .into_iter()
+                        .filter_map(|row| match row.key {
+                            Choice::Recent(query) => Some(query),
+                            _ => None,
+                        })
+                        .collect();
+                    assert_eq!(recent, [distinct, "Одинаковый запрос"]);
+                }
+            })
+            .unwrap();
     }
 
     #[test]

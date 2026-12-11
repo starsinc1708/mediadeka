@@ -404,8 +404,12 @@ Torznab-индексы продолжают работать через проф
 При новом запросе, закрытии палитры или явной смене MusicScope список
 сбрасывает прокрутку вместе с выбором. При подгрузке партий того же
 запроса позиция сохраняется, пока не нужно показать сместившийся выбор.
-Последние 12 запросов сеанса хранятся с активным профилем и
-набором видимых источников; только четыре совпадающих видны в списке.
+Последние 12 запросов сеанса хранятся с активным профилем, набором видимых
+источников и допуском независимого каталога; только четыре совпадения из
+текущей области видны в списке. У гостя «Вся музыка» и «На компьютере»
+могут иметь один локальный источник, но их недавние запросы не смешиваются
+и не вытесняют друг друга по совпадающему тексту. Выбор недавнего запроса
+по-прежнему явно отправляет его в текущей области.
 
 Префикс `>` выбирает только команды и закрепления, не обращаясь к каталогу.
 Клавиши ↑/↓ выбирают строку, Enter выполняет выбранное действие. Без выбора
@@ -491,7 +495,7 @@ ZIP и приёмка комплектного worker этого результ�
 | FTS и бюджет нечёткого поиска | `cargo test --locked --features capture --lib storage::local_search` |
 | Метаданные дублирующегося пути (TIM-181) | `storage::local_search::tests::duplicate_path_*`, `duplicate_paths_before_the_fts_migration_are_repaired`, `metadata_migration_repairs_duplicate_paths_from_version_67`, `storage::playlists::folders::tests::folder_title_change_refreshes_the_search_index` |
 | Локальный поиск | `cargo test --locked --features capture --lib storage::playlists::tests::local_library_matches` |
-| Палитра | `cargo test --locked --features capture --lib ui::workspace::search::tests::palette_caps` |
+| Палитра | `cargo test --locked --features capture --lib ui::workspace::search::tests::palette_caps`; `guest_palette_recents_separate_all_music_and_local_with_equal_saved_sources` |
 | Палитра, кадры | `capture-window --search-palette <каталог кадров>` |
 | Кэш и отмена поиска | `cargo test --locked --features capture --lib music::search_cache` |
 | Медиатека | `cargo test --locked --features capture --lib music::library` |
