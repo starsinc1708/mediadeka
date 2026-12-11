@@ -69,7 +69,9 @@ impl Editor {
                     .tab_order(39)
             }),
             rules: SmartPlaylistRules::default(),
-            source: Select::new(34, cx).with_trigger_width(220.),
+            source: Select::new(34, cx)
+                .with_trigger_width(220.)
+                .with_menu_width(320.),
             history: Select::new(36, cx)
                 .with_trigger_width(220.)
                 .with_menu_width(272.),
@@ -625,8 +627,12 @@ impl MainView {
                                 home.accounts.iter().find(|a| a.provider == provider)
                             && !account.profile.name.is_empty()
                         {
-                            choice.label =
-                                format!("{} · {}", choice.label, account.profile.name).into();
+                            choice.label = trf!(
+                                "smart-playlist.source-selected-profile",
+                                service = choice.label,
+                                profile = account.profile.name,
+                            )
+                            .into();
                         }
                     }
                 }
