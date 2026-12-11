@@ -107,6 +107,70 @@ fn list(provider: ProviderId, id: &str, title: &str, ids: &[(&str, &str)]) -> Lo
 mod hybrid_baseline;
 
 #[test]
+fn offline_local_pool_checks_a_bounded_fallback_when_sampled_files_are_missing() {
+    let profile = tempfile::tempdir().unwrap();
+    let store = Store::open(profile.path()).unwrap();
+    let mut database =
+        rusqlite::Connection::open(profile.path().join("mediadeka.sqlite3")).unwrap();
+    crate::storage::register_functions(&database).unwrap();
+    database
+        .execute(
+            "INSERT INTO local_playlist (id, name) VALUES (1, 'Local')",
+            [],
+        )
+        .unwrap();
+    let older = profile.path().join("older.wav");
+    let newer = profile.path().join("newer.wav");
+    let transaction = database.transaction().unwrap();
+    for index in 0..600 {
+        let path = match index {
+            0 => older.clone(),
+            599 => newer.clone(),
+            _ => profile.path().join(format!("unmounted/{index}.wav")),
+        };
+        transaction
+            .execute(
+                "INSERT INTO local_playlist_track
+                 (playlist_id, ordinal, path, title, artist, added)
+                 VALUES (1, ?1, ?2, 'Offline fixture', 'Local artist', '2026-01-01')",
+                rusqlite::params![index, path.to_str().unwrap()],
+            )
+            .unwrap();
+    }
+    transaction.commit().unwrap();
+    let wav = b"RIFF\x28\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x80\x3e\0\0\x02\0\x10\0data\x04\0\0\0\0\0\x01\0";
+    std::fs::write(&older, wav).unwrap();
+
+    let now = 0;
+    let cancelled = AtomicBool::new(false);
+    let load = |cancelled: &AtomicBool| local_candidates(&store, now, cancelled).unwrap();
+    let picks = load(&cancelled);
+    assert_eq!(picks.len(), 1);
+    assert_eq!(picks[0].library_file(), older.to_str());
+    assert!(picks[0].recommendations.is_empty());
+    let ranking = Ranking::load_scoped(
+        &store,
+        Mode::Discoveries,
+        Some(crate::music::library::Scope::Local),
+        now,
+    )
+    .unwrap();
+    let ranked = ranking.picks_for_day(&picks, &[], 1);
+    assert_eq!(ranked.len(), 1);
+    assert!(ranked[0].reasons.contains(&hybrid::Basis::LocalLibrary));
+
+    std::fs::write(&newer, wav).unwrap();
+    let picks = load(&cancelled);
+    assert_eq!(picks.len(), 1);
+    assert_eq!(picks[0].library_file(), newer.to_str());
+
+    std::fs::remove_file(newer).unwrap();
+    std::fs::remove_file(older).unwrap();
+    assert!(load(&cancelled).is_empty());
+    assert!(load(&AtomicBool::new(true)).is_empty());
+}
+
+#[test]
 fn confirmed_duplicates_keep_origins_and_different_recordings_stay_separate() {
     use ProviderId::{SoundCloud, Spotify, YandexMusic};
 

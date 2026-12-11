@@ -210,6 +210,7 @@ impl Store {
     pub(crate) fn recommendation_files(
         &self,
         seed: u64,
+        fallback: bool,
     ) -> Result<Vec<(i64, usize, PlaylistTrack)>> {
         let connection = self.connect()?;
         let snapshot = connection.unchecked_transaction()?;
@@ -221,8 +222,29 @@ impl Store {
             return Ok(Vec::new());
         }
         let offset = seed.wrapping_mul(6_364_136_223_846_793_005) % count;
-        let window = 384_u64.min(count);
-        let tail = window.min(count - offset);
+        let window_limit = 384_u64;
+        let window = window_limit.min(count);
+        let recent = 96_u64.min(count);
+
+        let windows = if fallback {
+            let start = (offset + window) % count;
+            let remaining = count - window;
+            let tail = remaining.min(count - start);
+            let head = remaining - tail;
+            let start_after_recent = start.max(recent);
+            let tail_limit = (start + tail)
+                .saturating_sub(start_after_recent)
+                .min(window_limit);
+            let head_limit = head.saturating_sub(recent).min(window_limit - tail_limit);
+            [
+                (start_after_recent, tail_limit),
+                (recent, head_limit),
+                (0, 0),
+            ]
+        } else {
+            let tail = window.min(count - offset);
+            [(0, recent), (offset, tail), (0, window - tail)]
+        };
         let tracks = {
             let mut query = snapshot.prepare(
                 "SELECT path, title, artist, album, duration, added, playlist_id, ordinal
@@ -230,7 +252,7 @@ impl Store {
             )?;
             let mut tracks = Vec::new();
             let mut seen = HashSet::new();
-            for (start, limit) in [(0, 96), (offset, tail), (0, window - tail)] {
+            for (start, limit) in windows {
                 if limit == 0 {
                     continue;
                 }
