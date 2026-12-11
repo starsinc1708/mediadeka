@@ -15,7 +15,7 @@ use crate::{
         MainView,
         assets::mark,
         components::{Activate, button, focus_reveal::RevealFocusedItem, paint_section_tab},
-        design_system::controls::{ControlState, ControlVariant, selection_fill},
+        design_system::controls::{ControlState, ControlVariant, selection_surface},
         fluid_glass::tokens::{self as fluid, radius, space, text},
     },
 };
@@ -432,16 +432,16 @@ impl MainView {
             })
             .unwrap_or(end);
         self.workspace.nav_visible.set(Some(position));
-        Some(
+        Some(selection_surface(
             div()
                 .absolute()
                 .left_0()
                 .right_0()
                 .top(px(position))
                 .h(px(layout.row()))
-                .rounded(px(radius::CONTROL))
-                .bg(selection_fill(high_contrast)),
-        )
+                .rounded(px(radius::CONTROL)),
+            high_contrast,
+        ))
     }
 
     fn music_nav_link(
@@ -487,7 +487,7 @@ impl MainView {
             })
             .when(!compact, |link| link.px(px(NAV_INSET)))
             .when(selected && page == Page::Settings, |link| {
-                link.bg(selection_fill(high_contrast))
+                selection_surface(link, high_contrast)
             })
             .text_color(if selected {
                 if high_contrast {

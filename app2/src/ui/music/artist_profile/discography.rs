@@ -26,10 +26,22 @@ use crate::{
 };
 
 use super::super::{
-    detail::{Detail, artist_sections::shelf_count},
+    detail::{
+        Detail,
+        artist_sections::{ARTIST_CONTENT_WIDTH, shelf_count},
+    },
     virtual_rows::{LARGE_SECTION, virtual_rows},
 };
 use super::{ReleaseFilters, ReleaseFocus, ReleaseType};
+
+pub(super) fn preview_layout(compact: bool, width: f32) -> (f32, usize) {
+    let gap = if compact { space::SM } else { space::MD };
+    let card_width = if compact { 124. } else { 156. };
+    (
+        gap,
+        shelf_count(width.min(ARTIST_CONTENT_WIDTH), card_width, gap),
+    )
+}
 
 #[derive(Clone, Copy)]
 enum Filter {
@@ -338,9 +350,7 @@ impl MainView {
         if profile.releases.is_empty() {
             return None;
         }
-        let gap = if compact { space::SM } else { space::MD };
-        let card_width = if compact { 124. } else { 156. };
-        let limit = shelf_count(width, card_width, gap);
+        let (gap, limit) = preview_layout(compact, width);
         Some(
             div()
                 .flex()

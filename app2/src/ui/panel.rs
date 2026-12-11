@@ -696,11 +696,7 @@ impl MainView {
                     .occlude()
                     .shadow_lg()
             })
-            .child(self.panel_header(
-                page_panel.then_some(body_label),
-                window.viewport_size().height < px(440.),
-                cx,
-            ))
+            .child(self.panel_header(window.viewport_size().height < px(440.), cx))
             .child(body)
             .when(inline && dock.strength >= 1., |panel| {
                 panel.relative().child(self.resize_handle(window, cx))
@@ -728,7 +724,7 @@ impl MainView {
         Some(panel)
     }
 
-    fn panel_header(&self, title: Option<&'static str>, compact: bool, cx: &Context<Self>) -> Div {
+    fn panel_header(&self, compact: bool, cx: &Context<Self>) -> Div {
         let glass = self.glass_controls(cx);
         let tabs = div()
             .id("right-panel-tabs")
@@ -794,21 +790,6 @@ impl MainView {
             }))
             .px(px(space::MD))
             .gap(px(space::XS))
-            .when_some(title, |header, title| {
-                header.child(
-                    div()
-                        .id("right-panel-title")
-                        .accessibility_id("right-panel-title")
-                        .role(Role::Heading)
-                        .aria_label(title)
-                        .min_w_0()
-                        .max_w(px(112.))
-                        .truncate()
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_size(px(tokens::text::CARD_TITLE))
-                        .child(title),
-                )
-            })
             .child(tabs)
             .child(self.panel_close(cx))
     }

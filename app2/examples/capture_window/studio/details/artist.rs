@@ -222,12 +222,12 @@ pub(super) async fn verify(
                 && node_label(&tree, HEADING) == Some(TITLE)
                 && node_label(&tree, PLAY) == Some("Слушать")
                 && node_label(&tree, PORTRAIT)
-                    == artwork.as_ref().map(|_| {
-                        if case.panorama {
-                            "Панорамная фотография исполнителя"
-                        } else {
-                            "Портрет исполнителя"
-                        }
+                    == Some(if artwork.is_none() {
+                        "Обложка исполнителя"
+                    } else if case.panorama {
+                        "Панорамная фотография исполнителя"
+                    } else {
+                        "Портрет исполнителя"
                     })
                 && (!automatic_palette || palette.is_some() == artwork.is_some()))
             .then_some(palette))
@@ -248,8 +248,7 @@ pub(super) async fn verify(
         require(
             node(&tree, HEADING).is_some_and(|element| element["aria"]["role"] == "Heading")
                 && node(&tree, PLAY).is_some_and(|element| element["aria"]["role"] == "Button")
-                && node(&tree, PORTRAIT).is_some_and(|element| element["aria"]["role"] == "Image")
-                    == artwork.is_some(),
+                && node(&tree, PORTRAIT).is_some_and(|element| element["aria"]["role"] == "Image"),
             &format!("Роли заголовка, действия и фото в состоянии {}.", case.name),
         )?;
         focus(raw, &focus_id, cx)?;

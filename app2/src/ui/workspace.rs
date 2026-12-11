@@ -166,7 +166,7 @@ impl MainView {
                 self.focus_panel(window, cx);
             }
         } else if let Some(focus) = self
-            .take_artist_release_focus()
+            .take_artist_release_focus(window)
             .or_else(|| self.take_release_link_focus())
             .or(pending)
             .or_else(|| {
@@ -835,7 +835,7 @@ impl MainView {
         let Some(offset) = self.workspace.pending_scroll else {
             return;
         };
-        if self.panel_replaces_page(window) || !self.route_content_ready() {
+        if self.panel_replaces_page(window) || !self.route_content_ready(window) {
             return;
         }
         self.scroll
@@ -858,7 +858,7 @@ impl MainView {
         });
     }
 
-    fn route_content_ready(&self) -> bool {
+    fn route_content_ready(&self, window: &Window) -> bool {
         match self.music_page() {
             Page::Home => self
                 .state
@@ -868,7 +868,7 @@ impl MainView {
             Page::Search => !self.music_request_pending(),
             Page::Object => {
                 self.music_object_ready()
-                    && self.artist_releases_restorable()
+                    && self.artist_releases_restorable(window)
                     && self.release_location_ready()
             }
             _ => true,

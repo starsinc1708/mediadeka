@@ -3,7 +3,9 @@ mod observations;
 
 use std::collections::BTreeSet;
 
-use gpui::{Context, Div, FocusHandle, Pixels, Role, SharedString, Stateful, div, prelude::*, px};
+use gpui::{
+    Context, Div, FocusHandle, Pixels, Role, SharedString, Stateful, Window, div, prelude::*, px,
+};
 use guise::IconName;
 
 use crate::{
@@ -109,10 +111,11 @@ impl FocusRestore {
         }
     }
 
-    fn available(&self, profile: &ArtistProfile, filters: &ReleaseFilters) -> bool {
+    fn available(&self, profile: &ArtistProfile, filters: &ReleaseFilters, limit: usize) -> bool {
         profile
             .releases
             .iter()
+            .take(limit)
             .filter(|release| filters.accepts(release))
             .any(|release| {
                 let mut choices = release
@@ -244,23 +247,36 @@ impl MainView {
         })
     }
 
-    pub(in crate::ui) fn artist_releases_restorable(&self) -> bool {
+    pub(in crate::ui) fn artist_releases_restorable(&self, window: &Window) -> bool {
         let Some(detail) = self.music.object.as_ref() else {
             return true;
         };
         detail.artist_restore.as_ref().is_none_or(|restore| {
-            detail
-                .artist
-                .as_ref()
-                .is_some_and(|profile| self.artist_focus_available(detail, profile, restore))
+            detail.artist.as_ref().is_some_and(|profile| {
+                self.artist_focus_available(window, detail, profile, restore)
+            })
         }) || !self.music_request_pending()
     }
 
-    pub(in crate::ui) fn take_artist_release_focus(&mut self) -> Option<FocusHandle> {
+    pub(in crate::ui) fn take_artist_release_focus(
+        &mut self,
+        window: &Window,
+    ) -> Option<FocusHandle> {
         let detail = self.music.object.as_ref()?;
         let restore = detail.artist_restore.as_ref()?;
-        if restore.applied || !self.artist_focus_available(detail, detail.artist.as_ref()?, restore)
-        {
+        if restore.applied {
+            return None;
+        }
+        let visible = detail
+            .artist
+            .as_ref()
+            .is_some_and(|profile| self.artist_focus_available(window, detail, profile, restore));
+        if !visible {
+            if !self.music_request_pending() && detail.data.is_some() {
+                let detail = self.music.object.as_mut()?;
+                detail.artist_restore = None;
+                detail.restoring_alias_focus = false;
+            }
             return None;
         }
         let detail = self.music.object.as_mut()?;
@@ -272,13 +288,21 @@ impl MainView {
 
     fn artist_focus_available(
         &self,
+        window: &Window,
         detail: &Detail,
         profile: &ArtistProfile,
         restore: &FocusRestore,
     ) -> bool {
         match detail.artist_tab {
-            ArtistTab::Overview => restore.available(profile, &ReleaseFilters::default()),
-            ArtistTab::Releases => restore.available(profile, &detail.release_filters),
+            ArtistTab::Overview => {
+                let content = self.adaptive_content(window);
+                let compact = content.compact() || window.viewport_size().height < px(560.);
+                let (_, limit) = discography::preview_layout(compact, content.width);
+                restore.available(profile, &ReleaseFilters::default(), limit)
+            }
+            ArtistTab::Releases => {
+                restore.available(profile, &detail.release_filters, profile.releases.len())
+            }
             _ => false,
         }
     }

@@ -92,7 +92,10 @@ pub(super) fn run(args: impl Iterator<Item = OsString>) -> gpui::Result<()> {
         )?,
     }
     // Set the isolated profile before constructing GPUI and its worker threads.
-    unsafe { std::env::set_var("MEDIADEKA_PROFILE_DIR", profile.path()) };
+    unsafe {
+        std::env::set_var("MEDIADEKA_PROFILE_DIR", profile.path());
+        std::env::set_var("MEDIADEKA_LOCALIZATION_CAPTURE", "1");
+    }
     mediadeka::application().run(move |cx| {
         let anchor = new_window(SCENES[0], cx).unwrap_or_else(|error| fail(error));
         cx.spawn(async move |cx| {
@@ -202,16 +205,13 @@ async fn verify_scene(scene: Scene, id: i64, output: &Path, cx: &mut AsyncApp) -
     )?;
     draw(raw, scene, Some(&output.join("queue.png")), cx)?;
     let queue = accessibility(raw, &output.join("queue-a11y.json"), cx)?;
-    let title = node(&queue, "right-panel-title");
     require(
-        if scene.width < 1440. {
-            title.is_some_and(|title| {
-                title["aria"]["role"] == "Heading" && title["aria"]["label"] == "Очередь"
-            })
-        } else {
-            title.is_none()
-        },
-        "Заголовок очереди должен появляться при замене рабочей области.",
+        node(&queue, "right-panel-title").is_none()
+            && node(&queue, "right-panel-queue")
+                .is_some_and(|body| body["aria"]["label"] == "Очередь")
+            && node(&queue, "right-panel-tab-queue")
+                .is_some_and(|tab| tab["aria"]["role"] == "Tab" && tab["aria"]["selected"] == true),
+        "Активная вкладка должна называть очередь без дублирующего заголовка.",
     )?;
     key(raw, "tab", cx)?;
     draw(raw, scene, Some(&output.join("queue-row-focus.png")), cx)?;

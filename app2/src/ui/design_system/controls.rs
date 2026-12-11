@@ -37,11 +37,20 @@ pub(in crate::ui) fn control_availability(
     })
 }
 
-pub(in crate::ui) fn selection_fill(high_contrast: bool) -> Hsla {
+fn selection_fill(high_contrast: bool) -> Hsla {
     if high_contrast {
         rgb(contrast::SELECTED).into()
     } else {
         Hsla::from(rgb(action::HOVER)).alpha(metrics::SELECT_WASH)
+    }
+}
+
+pub(in crate::ui) fn selection_surface<T: Styled>(control: T, high_contrast: bool) -> T {
+    let control = control.bg(selection_fill(high_contrast));
+    if high_contrast {
+        control.border_1().border_color(rgb(contrast::SECONDARY))
+    } else {
+        control
     }
 }
 
@@ -349,7 +358,11 @@ impl ControlVariant {
             (
                 fill,
                 if hc { material.active_ink() } else { focus },
-                transparent_black(),
+                if hc {
+                    rgb(contrast::SECONDARY).into()
+                } else {
+                    transparent_black()
+                },
             )
         } else if self == Self::SelectTrigger {
             let engaged = state.active || state.expanded;
@@ -547,6 +560,20 @@ mod tests {
     fn contrast(ink: Hsla, face: Hsla) -> f32 {
         let (ink, face) = (luminance(ink), luminance(face));
         (ink.max(face) + 0.05) / (ink.min(face) + 0.05)
+    }
+
+    #[test]
+    fn selected_tab_has_a_visible_outline_in_high_contrast() {
+        let material = Material::new(Kind::Ghost, rgb(ACCENTS[0]).into()).high_contrast(true);
+        let style = ControlVariant::Tab.resolve(
+            material,
+            ControlState {
+                active: true,
+                ..ControlState::default()
+            },
+        );
+        assert_eq!(style.border.a, 1.);
+        assert!(contrast(style.border, style.bg) >= 3.);
     }
 
     #[test]

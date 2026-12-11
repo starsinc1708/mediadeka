@@ -629,9 +629,10 @@ impl MainView {
                                 Default::default(),
                             )
                             .when(selected, |link| {
-                                link.bg(crate::ui::design_system::controls::selection_fill(
+                                crate::ui::design_system::controls::selection_surface(
+                                    link,
                                     high_contrast,
-                                ))
+                                )
                             })
                             .on_activate(cx.listener(move |view, _, window, cx| {
                                 if view.music_page() != crate::ui::workspace::Page::Video {

@@ -211,7 +211,7 @@ impl MainView {
                 .flex()
                 .items_center()
                 .gap(px(fluid::space::SM))
-                .child(entry.max_w(px(210.)).min_w_0().flex_none())
+                .child(entry.max_w(px(248.)).min_w_0().flex_none())
                 .child(toolbar.flex_1().min_w_0())
         } else {
             div()

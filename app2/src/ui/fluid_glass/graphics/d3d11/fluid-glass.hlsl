@@ -835,7 +835,7 @@ float2 fluted_glass(float2 pixel_6, float2 uv_4, float2 junction_3, VisualField 
     const float _e21 = light_field(uv_4, float2(0.76, 0.3), float2(0.05, 0.16));
     float curtain = (far_right * (1.0 - (0.65 * _e21)));
     const float _e30 = light_field(pixel_6, junction_3, float2(158.0, 114.0));
-    float near_junction = (_e30 * 0.29);
+    float near_junction = (_e30 * 0.52);
     float page_lens = lerp(1.0, (0.72 + (0.62 * field_1.intensity)), field_1.coverage);
     float strength = max((curtain * page_lens), near_junction);
     if ((strength < 0.002)) {
@@ -2028,7 +2028,7 @@ float4 shade(ShaderInput input_5)
     Atmosphere _e1030 = light_9;
     const float3 _e1031 = junction_caustic((_e1026 * _e1027), _e1029, _e1030);
     float3 _e1032 = color_2;
-    color_2 = (_e1032 + (0.52 * _e1031));
+    color_2 = (_e1032 + (0.68 * _e1031));
     float3 _e1036 = color_2;
     float3 _e1037 = color_2;
     float3 _e1039 = light_9.canvas;

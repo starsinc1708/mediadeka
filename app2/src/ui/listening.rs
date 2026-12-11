@@ -20,7 +20,7 @@ use super::{
     MainView,
     components::{Activate, button, glass_control::Tone},
     design_system::{
-        controls::{ControlVariant, selection_fill},
+        controls::{ControlVariant, selection_surface},
         materials::Material,
         motion::{MOTION, Slide},
     },
@@ -617,15 +617,17 @@ impl MainView {
             window.request_animation_frame();
         }
         let slot = slide.map_or_else(|| mode.tab_slot(), |slide| slide.position(now));
-        div()
-            .absolute()
-            .top_0()
-            .left_0()
-            .w(px(tab_width))
-            .h(px(size::SM))
-            .rounded(px(radius::CONTROL))
-            .bg(selection_fill(glass.contrast()))
-            .layer_translate(point(px(slot * (tab_width + space::XS)), px(0.)))
+        selection_surface(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .w(px(tab_width))
+                .h(px(size::SM))
+                .rounded(px(radius::CONTROL)),
+            glass.contrast(),
+        )
+        .layer_translate(point(px(slot * (tab_width + space::XS)), px(0.)))
     }
 
     fn listening_tab(

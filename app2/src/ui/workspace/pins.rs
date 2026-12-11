@@ -471,9 +471,10 @@ impl MainView {
         })
         .when(!compact, |item| item.px(px(space::SM)))
         .when(selected, |item| {
-            item.bg(crate::ui::design_system::controls::selection_fill(
+            crate::ui::design_system::controls::selection_surface(
+                item,
                 self.fluid_high_contrast(cx),
-            ))
+            )
         })
         .hover(|style| style.bg(rgb(NAV_LINK_HOVER)))
         .child(pin_art(pin))

@@ -325,7 +325,7 @@ fn shade(input: ShaderInput) -> vec4<f32> {
         * influence * (1.0 - dock_grade) * (0.92 + 0.14 * light.energy);
     color += spill;
     let caustic = junction_caustic(caustic_ray * dimensions, junction, light);
-    color += 0.52 * caustic;
+    color += 0.68 * caustic;
     let focused = color + (color - light.canvas) * (0.24 * flutes.y);
     let neutral_chrome = max(dock_grade * 0.78, rail_grade * 0.74);
     let ambient = mix(focused, vec3<f32>(dot(focused, vec3<f32>(0.2126, 0.7152, 0.0722))), 0.26);
