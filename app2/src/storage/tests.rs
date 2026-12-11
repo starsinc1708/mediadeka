@@ -1492,7 +1492,7 @@ fn disconnecting_last_provider_preserves_local_data_and_live_catalog_redirects()
     let directory = tempfile::tempdir().unwrap();
     let store = Store::open(directory.path()).unwrap();
     let provider = ProviderId::Jellyfin;
-    let profile = "fixture";
+    let profile = "https://jellyfin.example:8443/media/#11111111111111111111111111111111";
     let connection = store.connect().unwrap();
     let capabilities =
         serde_json::json!({"home":true,"profile_selection":false,"device_code":false});
