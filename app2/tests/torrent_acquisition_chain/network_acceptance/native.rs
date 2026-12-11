@@ -11,17 +11,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::{
-    acquisition::{
-        Action, JobState, TorrentSearchHit, accept_search_hit, command, digest, list_catalogs,
-        load_catalog, playable, release_picker, search_authorized_torrents, snapshot,
-        sources::{TestNetworkClient, save_network_catalog},
-    },
-    playback::{Playback, SoundSource, Status},
+use crate::acquisition::{
+    Action, JobState, TorrentSearchHit, accept_search_hit, command, digest, list_catalogs,
+    load_catalog, playable, release_picker, search_authorized_torrents, snapshot,
+    sources::{TestNetworkClient, save_network_catalog},
 };
 
 use super::{
-    super::{FIRST, HASH, PIECE, SECOND, connection, wait, wait_idle},
+    super::{FIRST, HASH, PIECE, SECOND, connection, verify_native_playback, wait, wait_idle},
     CatalogServer, ReleaseFixture, URL,
 };
 
@@ -142,25 +139,7 @@ fn enrolled_https_reaches_libtorrent_import_and_native_playback_after_seed_shutd
     assert_eq!(quality.sample_rate_hz, 44_100);
     assert_eq!(quality.bit_depth, Some(16));
 
-    let mut playback = Playback::new();
-    playback.set_volume(0.0);
-    playback.play(vec![item], 0);
-    let deadline = Instant::now() + Duration::from_secs(8);
-    loop {
-        playback.poll();
-        if playback.status() == &Status::Playing
-            && playback.position() > 0.2
-            && playback.sound_source() == Some(&SoundSource::LocalFile)
-        {
-            break;
-        }
-        assert!(
-            !matches!(playback.status(), Status::Failed(_)) && Instant::now() < deadline,
-            "offline Playback did not advance after the peer closed: {:?}",
-            playback.status()
-        );
-        thread::sleep(Duration::from_millis(10));
-    }
+    verify_native_playback(path, *id);
     #[cfg(windows)]
     if preview {
         let marker = profile.path().join("preview-imported-job.json");
