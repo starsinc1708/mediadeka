@@ -1,14 +1,17 @@
 use std::{
-    fs,
+    env, fs,
     io::{Read, Write},
     net::{TcpListener, TcpStream},
     path::Path,
+    process::Command,
     thread,
     time::{Duration, Instant},
 };
 
 use serde_json::json;
 use sha2::{Digest, Sha256};
+
+use crate::playback::{Playback, SoundSource, Status};
 
 use super::{JobState, accept, command, playable, preview, snapshot};
 
@@ -17,6 +20,7 @@ const SECOND: &[u8] = include_bytes!("two.flac");
 const TORRENT: &[u8] = include_bytes!("tones.torrent");
 const HASH: &str = "d72db533f818e9c6a6e689f69430d453344342d0";
 const PIECE: usize = 16384;
+const PLAYBACK_JOB: &str = "MEDIADEKA_TEST_NATIVE_PLAYBACK_JOB";
 
 pub(crate) fn catalog(dir: &Path, peer: &TcpListener) -> (std::path::PathBuf, String) {
     catalog_for(dir, peer, TORRENT, HASH, &[FIRST, SECOND])
@@ -204,6 +208,53 @@ fn authorized_torrent_native_playback_advances_with_seed_offline() {
     complete_transfer(true);
 }
 
+fn verify_native_playback(profile: &Path, id: i64) {
+    const TEST: &str = "acquisition::acceptance::native_playback_from_imported_fixture";
+    let output = Command::new(env::current_exe().unwrap())
+        .args(["--ignored", "--exact", TEST, "--test-threads=1"])
+        .env(crate::profile::OVERRIDE, profile)
+        .env(PLAYBACK_JOB, id.to_string())
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains("1 passed; 0 failed"),
+        "{stdout}{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+#[ignore = "subprocess of the isolated native playback acceptance"]
+fn native_playback_from_imported_fixture() {
+    assert_eq!(
+        env::var("MEDIADEKA_ACCEPT_NATIVE_AUDIO").as_deref(),
+        Ok("1")
+    );
+    let profile = env::var_os(crate::profile::OVERRIDE).unwrap();
+    let id = env::var(PLAYBACK_JOB).unwrap().parse().unwrap();
+    let item = playable(Path::new(&profile), id).unwrap();
+    let mut playback = Playback::new();
+    playback.set_volume(0.0);
+    playback.play(vec![item], 0);
+    let deadline = Instant::now() + Duration::from_secs(8);
+    loop {
+        playback.poll();
+        if playback.status() == &Status::Playing
+            && playback.position() > 0.2
+            && playback.sound_source() == Some(&SoundSource::LocalFile)
+        {
+            break;
+        }
+        assert!(
+            !matches!(playback.status(), Status::Failed(_)) && Instant::now() < deadline,
+            "offline Playback did not advance after the peer closed: {:?}",
+            playback.status()
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
 fn complete_transfer(native_playback: bool) {
     let profile = tempfile::tempdir().unwrap();
     let sources = tempfile::tempdir().unwrap();
@@ -241,26 +292,7 @@ fn complete_transfer(native_playback: bool) {
     .unwrap();
     assert_eq!(audio.codec, "flac");
     if native_playback {
-        use crate::playback::{Playback, SoundSource, Status};
-        let mut transport = Playback::new();
-        transport.set_volume(0.0);
-        transport.play(vec![item], 0);
-        let deadline = Instant::now() + Duration::from_secs(8);
-        loop {
-            transport.poll();
-            if transport.status() == &Status::Playing
-                && transport.position() > 0.2
-                && transport.sound_source() == Some(&SoundSource::LocalFile)
-            {
-                break;
-            }
-            assert!(
-                !matches!(transport.status(), Status::Failed(_)) && Instant::now() < deadline,
-                "Local transport did not start: {:?}",
-                transport.status()
-            );
-            thread::sleep(Duration::from_millis(10));
-        }
+        verify_native_playback(profile.path(), id);
     }
 }
 #[test]
