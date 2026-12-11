@@ -553,6 +553,15 @@ impl MainView {
                         "smart-playlist-year-help",
                         tr!("smart-playlist.year-help"),
                     ))
+                    .when(
+                        matches!(editor.rules.source, SmartSource::Provider(_)),
+                        |form| {
+                            form.child(super::status(
+                                "smart-playlist-source-help",
+                                tr!("smart-playlist.source-account-help"),
+                            ))
+                        },
+                    )
                 })
                 .child(
                     div()
@@ -608,7 +617,19 @@ impl MainView {
         let editor = &self.smart_playlists.editor;
         let (value, choices, select, state): (_, _, _, fn(&mut Self) -> &mut Select) = match rule {
             Rule::Source => {
-                let (value, choices) = rule.choice(editor.rules.source, &SOURCE);
+                let (value, mut choices) = rule.choice(editor.rules.source, &SOURCE);
+                if let Some((home, _)) = self.state.home_view() {
+                    for (choice, &(source, _)) in choices.iter_mut().zip(&SOURCE) {
+                        if let SmartSource::Provider(provider) = source
+                            && let Some(account) =
+                                home.accounts.iter().find(|a| a.provider == provider)
+                            && !account.profile.name.is_empty()
+                        {
+                            choice.label =
+                                format!("{} · {}", choice.label, account.profile.name).into();
+                        }
+                    }
+                }
                 (value, choices, &editor.source, |view| {
                     &mut view.smart_playlists.editor.source
                 })

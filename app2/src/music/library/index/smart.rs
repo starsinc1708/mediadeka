@@ -30,6 +30,7 @@ pub(crate) struct SmartProjection {
     projection: Mutex<LibraryProjection>,
     expires: Option<i64>,
     offline: Option<Store>,
+    source_unavailable: bool,
 }
 
 pub(super) struct SmartRanks {
@@ -72,6 +73,10 @@ impl SmartProjection {
         rules: &SmartPlaylistRules,
     ) -> Result<Arc<Self>, StoreError> {
         let facts = SmartPlaylistFacts::read(store, rules)?;
+        let source_unavailable = matches!(
+            rules.source,
+            SmartSource::Provider(provider) if !facts.active_profiles.contains_key(&provider)
+        );
         let mut index = smart_index(batches, matches, changes, &facts);
         if rules.offline_only {
             let cached = store.cached_recording_retention()?;
@@ -90,6 +95,7 @@ impl SmartProjection {
             projection,
             expires,
             offline: rules.offline_only.then(|| store.clone()),
+            source_unavailable,
         }))
     }
 
@@ -160,6 +166,11 @@ impl LibraryGeneration {
             RankedProjection::Standalone(_) => None,
             RankedProjection::Smart(ranks) => Some(&ranks.compiled),
         }
+    }
+
+    pub(crate) fn smart_source_unavailable(&self) -> bool {
+        self.compiled_smart()
+            .is_some_and(|compiled| compiled.source_unavailable)
     }
 
     pub(crate) fn next_smart_refresh_at(&self) -> Option<i64> {

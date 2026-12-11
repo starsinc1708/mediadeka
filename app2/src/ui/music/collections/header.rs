@@ -348,6 +348,7 @@ impl MainView {
             .is_some_and(|playlist| playlist.rules.release_year.is_some());
         let loading = self.music_request_pending() || library.projection_loading();
         let presentation = self.collection_presentation(count, loading);
+        let source_unavailable = !loading && library.smart_source_unavailable();
         let selection = (library.selection_len() > 0).then(|| {
             div()
                 .relative()
@@ -374,12 +375,21 @@ impl MainView {
             .children(self.library_jump_control(29, cx))
             .children(self.collection_status(LibraryTab::Tracks, presentation, loading, cx))
             .when(
-                self.smart_playlist().is_some() && presentation == ContentPresentation::Empty,
+                self.smart_playlist().is_some()
+                    && (source_unavailable || presentation == ContentPresentation::Empty),
                 |header| {
                     header.child(empty_state(
                         "smart-playlist-empty",
-                        crate::tr!("library.smart-empty"),
-                        has_year_rule.then(|| crate::tr!("smart-playlist.year-help")),
+                        if source_unavailable {
+                            crate::tr!("smart-playlist.source-account-inactive")
+                        } else {
+                            crate::tr!("library.smart-empty")
+                        },
+                        if source_unavailable {
+                            Some(crate::tr!("smart-playlist.source-account-unavailable"))
+                        } else {
+                            has_year_rule.then(|| crate::tr!("smart-playlist.year-help"))
+                        },
                         IconName::Music,
                         cx,
                     ))
