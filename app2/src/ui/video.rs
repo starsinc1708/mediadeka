@@ -237,6 +237,24 @@ impl VideoAudioHandoff {
     }
 }
 
+fn video_session_start(
+    backend: std::io::Result<Session>,
+    audio_handoff: &mut Option<VideoAudioHandoff>,
+    cx: &mut App,
+) -> (Option<Session>, Snapshot) {
+    let mut status = Snapshot::default();
+    match backend {
+        Ok(playback) => (Some(playback), status),
+        Err(error) => {
+            status.status = Status::Error(PlaybackError::Start(error.to_string()));
+            if let Some(handoff) = audio_handoff.take() {
+                handoff.release(None, cx);
+            }
+            (None, status)
+        }
+    }
+}
+
 struct VideoWindow {
     picture: Entity<VideoView>,
     audio_handoff: Option<VideoAudioHandoff>,
@@ -333,14 +351,11 @@ impl VideoWindow {
                 Session::open_source(source, settings, publish)
             }
         };
-        let mut status = Snapshot::default();
-        let playback = match backend {
-            Ok(playback) => Some(playback),
-            Err(error) => {
-                status.status = Status::Error(PlaybackError::Start(error.to_string()));
-                None
-            }
-        };
+        let mut audio_handoff = Some(VideoAudioHandoff {
+            player,
+            token: handoff,
+        });
+        let (playback, status) = video_session_start(backend, &mut audio_handoff, cx);
         let view = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {
             view.update(cx, |view, cx| view.begin_close(window, cx))
@@ -376,10 +391,7 @@ impl VideoWindow {
         }
         Self {
             picture,
-            audio_handoff: Some(VideoAudioHandoff {
-                player,
-                token: handoff,
-            }),
+            audio_handoff,
             playback,
             status,
             focus,
@@ -1129,6 +1141,37 @@ mod guard_tests {
             .update(&mut context, |view, _, cx| {
                 view.player
                     .update(cx, |bar, cx| bar.release_video(next, cx));
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn synchronous_video_start_failure_reports_error_and_returns_audio_immediately() {
+        let mut context = TestAppContext::single();
+        let window = context.add_window(|window, cx| {
+            crate::ui::theme::install(cx);
+            MainView::new(window, cx, false, Some(true), Appearance::default())
+        });
+        window
+            .update(&mut context, |view, _, cx| {
+                let (token, _) = view.player.update(cx, PlayerBar::suspend_for_video);
+                assert!(view.player.read(cx).video_holds_audio());
+                let mut handoff = Some(VideoAudioHandoff {
+                    player: view.player.downgrade(),
+                    token,
+                });
+                let (playback, status) = video_session_start(
+                    Err(std::io::Error::other("fixture worker cannot start")),
+                    &mut handoff,
+                    cx,
+                );
+                assert!(playback.is_none());
+                assert!(handoff.is_none());
+                assert_eq!(
+                    status.status,
+                    Status::Error(PlaybackError::Start("fixture worker cannot start".into()))
+                );
+                assert!(!view.player.read(cx).video_holds_audio());
             })
             .unwrap();
     }
