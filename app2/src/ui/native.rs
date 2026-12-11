@@ -117,6 +117,51 @@ mod win32 {
 }
 
 #[cfg(windows)]
+pub(super) fn hide_window_border(window: &Window) -> i32 {
+    use windows_sys::Win32::Graphics::Dwm::{
+        DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE, DwmSetWindowAttribute,
+    };
+
+    let Some(handle) = win32::hwnd(window) else {
+        return windows_sys::Win32::Foundation::E_HANDLE;
+    };
+    let color = DWMWA_COLOR_NONE;
+    unsafe {
+        DwmSetWindowAttribute(
+            handle,
+            DWMWA_BORDER_COLOR as u32,
+            (&raw const color).cast(),
+            std::mem::size_of_val(&color) as u32,
+        )
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn hide_window_buttons(window: &Window) {
+    use objc2_app_kit::{NSView, NSWindowButton};
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    let Ok(handle) = HasWindowHandle::window_handle(window) else {
+        return;
+    };
+    let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
+        return;
+    };
+    let view = unsafe { handle.ns_view.cast::<NSView>().as_ref() };
+    if let Some(window) = view.window() {
+        for kind in [
+            NSWindowButton::CloseButton,
+            NSWindowButton::MiniaturizeButton,
+            NSWindowButton::ZoomButton,
+        ] {
+            if let Some(button) = window.standardWindowButton(kind) {
+                button.setHidden(true);
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
 pub(super) fn login_owner(window: &Window) -> isize {
     win32::hwnd(window).map_or(0, |handle| handle as isize)
 }

@@ -242,6 +242,14 @@ impl MainView {
         self.mini_player_window().map(gpui::AnyWindowHandle::from)
     }
 
+    #[cfg(windows)]
+    pub fn mini_player_border_for_capture(&self, cx: &gpui::App) -> Option<i32> {
+        self.mini_player_window()?
+            .read(cx)
+            .ok()
+            .map(|mini| mini.border_status)
+    }
+
     pub fn mini_player_state_for_capture(
         &self,
         cx: &mut gpui::App,

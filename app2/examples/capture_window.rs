@@ -186,8 +186,8 @@ fn main() -> gpui::Result<()> {
         return silent_player::run(arguments);
     }
     #[cfg(windows)]
-    if output.as_os_str() == "--player" {
-        return player::run(arguments);
+    if output.as_os_str() == "--player" || output.as_os_str() == "--mini-player" {
+        return player::run(arguments, output.as_os_str() == "--mini-player");
     }
     #[cfg(windows)]
     if output.as_os_str() == "--player-reopen" {

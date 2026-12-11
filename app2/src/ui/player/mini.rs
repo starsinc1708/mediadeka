@@ -2,8 +2,8 @@ use std::time::Duration;
 
 use gpui::{
     App, AppContext, Bounds, Context, CursorStyle, Decorations, Div, Entity, FocusHandle,
-    FontWeight, MouseButton, Pixels, ResizeEdge, Role, Subscription, Task, TitlebarOptions,
-    WeakEntity, Window, WindowBounds, WindowDecorations, WindowHandle, WindowOptions, div, point,
+    FontWeight, MouseButton, Pixels, ResizeEdge, Role, Subscription, Task, WeakEntity, Window,
+    WindowBounds, WindowControlArea, WindowDecorations, WindowHandle, WindowOptions, div, point,
     prelude::*, px, rgb, size,
 };
 use guise::{ActionIcon, IconName};
@@ -220,6 +220,8 @@ pub(in crate::ui) struct MiniPlayer {
     owner: Option<WeakEntity<MainView>>,
     mode: MiniPlayerMode,
     pinned: bool,
+    #[cfg(all(windows, feature = "capture"))]
+    pub(super) border_status: i32,
     mode_focus: FocusHandle,
     pin_focus: FocusHandle,
     _subscriptions: [Subscription; 4],
@@ -234,6 +236,10 @@ impl MiniPlayer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        #[cfg(windows)]
+        let _border_status = native::hide_window_border(window);
+        #[cfg(target_os = "macos")]
+        native::hide_window_buttons(window);
         let mini = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {
             let _ = mini.update(cx, |view, cx| view.checkpoint(window, true, cx));
@@ -255,6 +261,8 @@ impl MiniPlayer {
             owner,
             mode,
             pinned,
+            #[cfg(all(windows, feature = "capture"))]
+            border_status: _border_status,
             mode_focus: cx.focus_handle().tab_index(4).tab_stop(true),
             pin_focus: cx.focus_handle().tab_index(6).tab_stop(true),
             _subscriptions: subscriptions,
@@ -412,46 +420,32 @@ impl MiniPlayer {
             .child(div().w(width).flex_none().child(duration_label))
     }
 
-    fn client_titlebar(&self, caption: &str, cx: &Context<Self>) -> Div {
-        div()
-            .h(px(30.))
-            .flex_none()
-            .flex()
-            .items_center()
-            .child(
-                div()
-                    .id("mini-player-drag")
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .flex()
-                    .items_center()
-                    .pl(px(tokens::space::MD))
-                    .text_size(px(tokens::text::CAPTION))
-                    .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move())
-                    .child(div().truncate().child(caption.to_owned())),
+    fn close_control(&self, cx: &Context<Self>) -> ActionIcon {
+        ControlKind::Tool
+            .editorial_style(
+                compact_control(
+                    "mini-player-close",
+                    crate::tr!("player.close-mini-player"),
+                    IconName::X,
+                    7,
+                    true,
+                    false,
+                ),
+                true,
+                false,
+                cx,
             )
-            .child(
-                ControlKind::Tool
-                    .editorial_style(
-                        compact_control(
-                            "mini-player-close",
-                            crate::tr!("player.close-mini-player"),
-                            IconName::X,
-                            5,
-                            true,
-                            false,
-                        ),
-                        true,
-                        false,
-                        cx,
-                    )
-                    .on_click(cx.listener(|view, _, window, cx| {
-                        view.checkpoint(window, true, cx);
-                        window.remove_window();
-                    })),
-            )
+            .on_click(cx.listener(|view, _, window, cx| {
+                view.checkpoint(window, true, cx);
+                window.remove_window();
+            }))
     }
+}
+
+fn drag_area() -> Div {
+    div()
+        .window_control_area(WindowControlArea::Drag)
+        .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move())
 }
 
 impl Render for MiniPlayer {
@@ -480,24 +474,18 @@ impl Render for MiniPlayer {
             (tokens::CANVAS, tokens::PRIMARY, tokens::SECONDARY)
         };
         let decorations = window.window_decorations();
-        let client_titlebar = matches!(decorations, Decorations::Client { .. });
         let client_resize = matches!(decorations, Decorations::Client { tiling } if !tiling.bottom && !tiling.right)
             && !window.is_fullscreen()
             && !window.is_maximized();
         let viewport = window.viewport_size();
         let mode = self.mode;
-        let room = (f32::from(viewport.height) - if client_titlebar { 30. } else { 0. }).max(0.);
+        let room = f32::from(viewport.height);
         let dense = room < 112.;
         let pad = if dense { 3. } else { tokens::space::MD };
         let margin = if dense { 3. } else { tokens::space::SM };
         let edge = (f32::from(viewport.width) * if dense { 0.18 } else { 0.27 })
             .min((room - 2. * (pad + margin) - 2.).max(0.))
             .min(if dense { 52. } else { 148. });
-        let caption = if dense && mode == MiniPlayerMode::Wide {
-            title.as_str()
-        } else {
-            crate::tr!("window.mini-title")
-        };
         let cover = fluid_cover(
             track.and_then(|track| track.artwork.as_deref()),
             track.and_then(Seed::track),
@@ -505,7 +493,7 @@ impl Render for MiniPlayer {
             tokens::radius::INPUT,
         );
         let metadata = || {
-            div()
+            drag_area()
                 .flex_1()
                 .min_w_0()
                 .child(
@@ -576,18 +564,21 @@ impl Render for MiniPlayer {
                 .flex_col()
                 .min_w_0()
                 .gap(px(2.))
-                .when(
-                    mode == MiniPlayerMode::Wide && !client_titlebar,
-                    |controls| controls.child(metadata()),
-                )
+                .when(mode == MiniPlayerMode::Wide, |controls| {
+                    controls.child(metadata())
+                })
                 .child(
                     div()
                         .flex()
                         .min_w_0()
                         .items_center()
+                        .when(mode == MiniPlayerMode::Minimal, |row| {
+                            row.child(drag_area().size(px(28.)).flex_none())
+                        })
                         .child(transport.flex_1().min_w_0())
                         .child(self.mode_control(cx))
-                        .child(self.pin_control(cx)),
+                        .child(self.pin_control(cx))
+                        .child(self.close_control(cx)),
                 )
         } else {
             let header = div()
@@ -598,10 +589,11 @@ impl Render for MiniPlayer {
                 .child(if mode == MiniPlayerMode::Wide {
                     metadata()
                 } else {
-                    div().flex_1()
+                    drag_area().flex_1().h(px(tokens::size::SM))
                 })
                 .child(self.mode_control(cx))
-                .child(self.pin_control(cx));
+                .child(self.pin_control(cx))
+                .child(self.close_control(cx));
             div()
                 .flex()
                 .flex_col()
@@ -624,28 +616,21 @@ impl Render for MiniPlayer {
             .bg(rgb(canvas))
             .text_color(rgb(primary))
             .font_family(tokens::FONT)
-            .when(client_titlebar, |root| {
-                root.child(self.client_titlebar(caption, cx))
-            })
             .child(
                 div()
                     .flex_1()
                     .flex()
                     .min_h_0()
                     .items_center()
-                    .m(px(margin))
                     .gap(px(if dense {
                         tokens::space::XS
                     } else {
                         tokens::space::MD
                     }))
-                    .p(px(pad))
-                    .rounded(px(tokens::radius::POPOVER))
-                    .border_1()
-                    .border_color(panel.edge.unwrap_or_else(gpui::transparent_black))
+                    .p(px(pad + margin))
                     .bg(panel.face)
                     .when(mode != MiniPlayerMode::Minimal && edge >= 24., |card| {
-                        card.child(cover)
+                        card.child(drag_area().flex_none().size(px(edge)).child(cover))
                     })
                     .child(controls.flex_1()),
             )
@@ -792,11 +777,12 @@ fn mini_player_options(
         restore_position: origin.is_some(),
         focus: !saved.is_some_and(|saved| saved.pinned),
         window_min_size: Some(size(px(MIN_SIZE.0), px(MIN_SIZE.1))),
-        titlebar: Some(TitlebarOptions {
+        titlebar: Some(gpui::TitlebarOptions {
             title: Some(crate::tr!("window.mini-title").into()),
+            appears_transparent: true,
             ..Default::default()
         }),
-        window_decorations: Some(WindowDecorations::Server),
+        window_decorations: Some(WindowDecorations::Client),
         display_id: display.map(|display| display.id()),
         app_id: Some("mediadeka".into()),
         ..Default::default()
