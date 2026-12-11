@@ -251,7 +251,7 @@ class MainActivity : FragmentActivity() {
         if (!canReadAudio()) {
             catalog = LocalCatalog(emptyList())
             libraryState = LoadState.Permission
-            renderRows()
+            renderCatalogAfterScan()
             return
         }
         libraryState = LoadState.Loading
@@ -268,11 +268,15 @@ class MainActivity : FragmentActivity() {
                     result.isFailure -> LoadState.Error
                     else -> LoadState.Ready
                 }
-                rememberOffset()
-                if (route is Route.AlbumPage || route is Route.ArtistPage) renderRoute()
-                else renderRows()
+                renderCatalogAfterScan()
             }
         }
+    }
+
+    private fun renderCatalogAfterScan() {
+        rememberOffset()
+        if (route is Route.AlbumPage || route is Route.ArtistPage) renderRoute()
+        else renderRows()
     }
 
     private fun canReadAudio() =
@@ -791,6 +795,7 @@ class MainActivity : FragmentActivity() {
         ?.currentMediaItem?.mediaId
 
     private fun play(tracks: List<LocalTrack>, index: Int) {
+        if (!canReadAudio()) return
         val player = controller ?: return
         if (index !in tracks.indices || !player.isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS)) return
         player.setMediaItems(tracks.map(LocalTrack::asMediaItem), index, 0L)
@@ -1085,6 +1090,7 @@ class MainActivity : FragmentActivity() {
         PopupMenu(this, anchor).apply {
             menu.add(R.string.add_to_queue)
             setOnMenuItemClickListener {
+                if (!canReadAudio()) return@setOnMenuItemClickListener true
                 val player = controller?.takeIf { it.isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS) }
                 if (player != null) {
                     player.addMediaItem(track.asMediaItem())
