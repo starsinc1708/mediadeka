@@ -207,12 +207,48 @@ pub(crate) fn personal_mix(home: &Home, provider: ProviderId, index: usize) -> b
                 && (section.start..section.start.saturating_add(section.len)).contains(&index)
         }),
         P::SoundCloud => soundcloud::personal_playlist_id(&item.id),
-        P::YandexMusic => matches!(
-            item.title.to_lowercase().as_str(),
-            "плейлист дня" | "дежавю" | "премьера" | "тайник"
-        ),
+        P::YandexMusic => {
+            matches!(
+                item.title.to_lowercase().as_str(),
+                "плейлист дня" | "дежавю" | "премьера" | "тайник"
+            ) && crate::model::playlist_id(provider, item).is_some()
+        }
         P::Jellyfin | P::OpenSubsonic => false,
     })
+}
+
+#[cfg(test)]
+mod personal_mix_tests {
+    use super::*;
+
+    #[test]
+    fn yandex_mix_names_do_not_hide_non_playlist_home_items() {
+        let home = Home {
+            title: "Яндекс Музыка".into(),
+            items: [
+                ("playlist:11:1003", "Плейлист дня"),
+                ("album:42", "Премьера"),
+                ("artist:7", "Дежавю"),
+                ("wave:mood:calm", "Тайник"),
+                ("playlist:invalid", "Премьера"),
+                ("playlist:11:1004", "Избранное"),
+            ]
+            .into_iter()
+            .map(|(id, title)| HomeItem {
+                id: id.into(),
+                title: title.into(),
+                subtitle: String::new(),
+                url: None,
+                artwork: None,
+            })
+            .collect(),
+            sections: Vec::new(),
+        };
+        let mixes: Vec<_> = (0..home.items.len())
+            .filter(|&index| personal_mix(&home, ProviderId::YandexMusic, index))
+            .collect();
+        assert_eq!(mixes, [0]);
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
