@@ -1039,7 +1039,7 @@ fn video_button(
     )
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "capture"))]
 mod guard_tests {
     use std::time::{Duration, Instant};
 
@@ -1240,7 +1240,7 @@ mod guard_tests {
             .update(&mut context, |_, window, _| window.remove_window())
             .unwrap();
         context.run_until_parked();
-        assert!(player.read(&context).video_holds_audio());
+        assert!(context.read(|cx| player.read(cx).video_holds_audio()));
         player.update(&mut context, |bar, cx| bar.release_video(next, cx));
     }
 }
