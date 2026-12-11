@@ -215,9 +215,9 @@ fn compatible(a: &ArtistReleaseSource, b: &ArtistReleaseSource) -> bool {
         && release_ids.is_none_or(|(a, b)| a.eq_ignore_ascii_case(b))
         && years.is_none_or(|(a, b)| a[..4] == b[..4])
         && compatible_edition_labels(
-            &edition_title(a),
+            &a.item.title,
             a.metadata.version.as_deref(),
-            &edition_title(b),
+            &b.item.title,
             b.metadata.version.as_deref(),
         )
 }
@@ -228,18 +228,98 @@ pub(super) fn compatible_edition_labels(
     right: &str,
     right_version: Option<&str>,
 ) -> bool {
-    if left == right {
-        return true;
-    }
+    use identity::VersionMarker::{Clean, Explicit};
+
     let declared =
         |version: Option<&str>| version.map(normalized).filter(|value| !value.is_empty());
-    let labels_match = match (declared(left_version), declared(right_version)) {
-        (Some(a), Some(b)) => a == b,
-        (Some(version), None) => right.ends_with(&format!(" {version}")),
-        (None, Some(version)) => left.ends_with(&format!(" {version}")),
-        (None, None) => true,
-    };
-    labels_match && identity::version_markers(left) == identity::version_markers(right)
+    let left_version = declared(left_version);
+    let right_version = declared(right_version);
+    let mut left_markers = edition_title_markers(left);
+    let mut right_markers = edition_title_markers(right);
+    match (left_version.as_deref(), right_version.as_deref()) {
+        (Some(a), Some(b)) if a != b => return false,
+        (Some(a), Some(b)) => {
+            left_markers.extend(identity::version_markers(a));
+            right_markers.extend(identity::version_markers(b));
+        }
+        (Some(version), None) | (None, Some(version)) => {
+            let unmarked_title = if left_version.is_none() { left } else { right };
+            if !title_has_edition(unmarked_title, version) {
+                return false;
+            }
+            let markers = identity::version_markers(version);
+            left_markers.extend(markers.iter().copied());
+            right_markers.extend(markers);
+        }
+        (None, None) => {}
+    }
+    left_markers == right_markers
+        && !(left_markers.contains(&Clean) && left_markers.contains(&Explicit))
+}
+
+fn title_has_edition(mut title: &str, version: &str) -> bool {
+    while let Some((base, tail)) = edition_tail(title) {
+        if normalized(tail) == version {
+            return true;
+        }
+        title = base;
+    }
+    legacy_edition_tail(title).is_some_and(|tail| normalized(tail) == version)
+}
+
+fn edition_title_markers(mut title: &str) -> BTreeSet<identity::VersionMarker> {
+    let mut markers = BTreeSet::new();
+    while let Some((base, tail)) = edition_tail(title) {
+        if let Some(suffix) = identity::edition_suffix_markers(tail) {
+            markers.extend(suffix);
+        }
+        title = base;
+    }
+    if let Some(tail) = legacy_edition_tail(title) {
+        markers.extend(identity::version_markers(tail));
+    }
+    markers
+}
+
+fn edition_tail(title: &str) -> Option<(&str, &str)> {
+    let title = title.trim_end();
+    let bracket = [('(', ')'), ('[', ']')]
+        .into_iter()
+        .find_map(|(open, close)| {
+            let (base, tail) = title.strip_suffix(close)?.rsplit_once(open)?;
+            (!base.trim().is_empty()).then_some((base, tail))
+        });
+    bracket.or_else(|| {
+        [" - ", " – ", " — "]
+            .into_iter()
+            .filter_map(|separator| title.rsplit_once(separator))
+            .filter(|(base, _)| !base.trim().is_empty())
+            .max_by_key(|(base, _)| base.len())
+    })
+}
+
+fn legacy_edition_tail(title: &str) -> Option<&str> {
+    use identity::VersionMarker::{Deluxe, Live, Remaster};
+
+    let mut tail = title.trim_end();
+    let mut best = None;
+    for _ in 0..4 {
+        let Some((base, _)) = tail.rsplit_once(char::is_whitespace) else {
+            break;
+        };
+        let suffix = &title[base.len()..];
+        if !base.trim().is_empty()
+            && identity::edition_suffix_markers(suffix).is_some_and(|markers| {
+                markers
+                    .iter()
+                    .all(|m| matches!(m, Deluxe | Live | Remaster))
+            })
+        {
+            best = Some(suffix);
+        }
+        tail = base.trim_end();
+    }
+    best
 }
 
 fn edition_match(

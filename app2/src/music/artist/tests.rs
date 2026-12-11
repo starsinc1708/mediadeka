@@ -197,26 +197,90 @@ fn a_release_mbid_groups_localized_titles_but_deluxe_stays_separate() {
 
 #[test]
 fn shared_release_id_does_not_group_conflicting_version_markers() {
-    for (left, right, expected) in [
-        ("Релиз (Clean)", "Release (Explicit)", 2),
-        ("Релиз", "Release (Remix)", 2),
-        ("Релиз (ремикс)", "Release (Remix)", 1),
+    for (left, left_version, right, right_version, expected) in [
+        ("Релиз (Clean)", None, "Release (Explicit)", None, 2),
+        ("Релиз", None, "Release — Remix", None, 2),
+        ("Релиз [ремикс]", None, "Release (Remix)", None, 1),
+        ("Clean Slate", None, "С чистого листа", None, 1),
+        ("Edition (Cover Me)", None, "Накрой меня", None, 1),
+        (
+            "Cover Me",
+            Some("Remaster"),
+            "Накрой меня",
+            Some("Remaster"),
+            1,
+        ),
+        (
+            "Release (Radio Edit)",
+            Some("Radio Edit"),
+            "Release (Radio Edit)",
+            Some("Edit"),
+            2,
+        ),
+        ("Title", None, "Title Deluxe Edition", None, 2),
+        ("Title", None, "Title Live", None, 2),
+        ("Title", None, "Title 2011 Remastered", None, 2),
+        ("Title Remaster", None, "Title Deluxe Remastered", None, 2),
+        ("Title", Some("Radio Edit"), "Title [Radio Edit]", None, 1),
+        ("Title", Some("Explicit"), "Title (Clean)", None, 2),
+        (
+            "Title (Clean) [Remaster]",
+            Some("Clean"),
+            "Title (Clean) (Remaster)",
+            None,
+            1,
+        ),
+        (
+            "Title (Clean)",
+            Some("Explicit"),
+            "Title (Clean)",
+            Some("Explicit"),
+            2,
+        ),
+        (
+            "Title (Clean) [Remaster]",
+            None,
+            "Title (Explicit) [Remaster]",
+            None,
+            2,
+        ),
+        ("Title (Live at Wembley)", None, "Title", None, 2),
+        ("Title (Live Forever)", None, "Жить вечно", None, 1),
+        ("Title (Live in Berlin)", None, "Title", None, 2),
+        ("Title (Live from Paris)", None, "Title", None, 2),
+        ("Title (Live from)", None, "Title", None, 1),
+        ("Title (Remastered by Bob Ludwig)", None, "Title", None, 2),
+        ("Title (Remastered Life)", None, "Title", None, 1),
+        (
+            "Title (Clean) [Bonus Tracks]",
+            None,
+            "Title (Explicit) [Bonus Tracks]",
+            None,
+            2,
+        ),
     ] {
         let mut yandex = artist(ProviderId::YandexMusic, "101");
         let mut spotify = artist(ProviderId::Spotify, "AAAAAAAAAAAAAAAAAAAAAA");
-        for (page, id, title) in [
-            (&mut yandex, "album:303", left),
-            (&mut spotify, "spotify:album:BBBBBBBBBBBBBBBBBBBBBB", right),
+        for (page, id, title, version) in [
+            (&mut yandex, "album:303", left, left_version),
+            (
+                &mut spotify,
+                "spotify:album:BBBBBBBBBBBBBBBBBBBBBB",
+                right,
+                right_version,
+            ),
         ] {
             release(page, id, title, "", "2024", ReleaseKind::Album);
-            details(page)
-                .release_metadata
-                .get_mut(id)
-                .unwrap()
-                .musicbrainz_release_id = Some(MBID.into());
+            let metadata = details(page).release_metadata.get_mut(id).unwrap();
+            metadata.musicbrainz_release_id = Some(MBID.into());
+            metadata.version = version.map(str::to_owned);
         }
         let profile = ArtistProfile::new(vec![scope(yandex, "ya"), scope(spotify, "sp")]);
-        assert_eq!(profile.releases.len(), expected, "{left} / {right}");
+        assert_eq!(
+            profile.releases.len(),
+            expected,
+            "{left} {left_version:?} / {right} {right_version:?}"
+        );
         for (provider, id) in [(ProviderId::YandexMusic, "ya"), (ProviderId::Spotify, "sp")] {
             assert!(
                 profile
