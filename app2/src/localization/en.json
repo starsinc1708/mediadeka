@@ -1681,6 +1681,7 @@
   "search.loading": "Searching",
   "search.local": "Searching your library…",
   "search.music": "Search music",
+  "search.check-link": "Check link",
   "search.opening-link": "Opening link…",
   "search.mbid-action": "Look up MusicBrainz ID",
   "search.mbid-invalid": "Invalid MusicBrainz ID. Use mbid:artist:, mbid:recording:, mbid:release:, or mbid:release-group: followed by the full UUID.",

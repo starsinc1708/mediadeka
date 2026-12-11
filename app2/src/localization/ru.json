@@ -1681,6 +1681,7 @@
   "search.loading": "Идёт поиск",
   "search.local": "Ищем в медиатеке…",
   "search.music": "Поиск музыки",
+  "search.check-link": "Проверить ссылку",
   "search.opening-link": "Открываем ссылку…",
   "search.mbid-action": "Найти по MusicBrainz ID",
   "search.mbid-invalid": "Неверный MusicBrainz ID. Используйте mbid:artist:, mbid:recording:, mbid:release: или mbid:release-group: и полный UUID.",

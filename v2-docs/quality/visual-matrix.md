@@ -13,6 +13,8 @@ sources:
   - app2/examples/capture_window/playlist.rs
   - app2/examples/capture_window/settings.rs
   - app2/examples/capture_window/shell.rs
+  - app2/src/ui/music/collections/native_refresh.rs
+  - app2/src/ui/music/search/native_soundcloud.rs
   - app2/examples/capture_window/studio.rs
   - app2/examples/capture_window/studio/control_feedback.rs
   - app2/examples/capture_window/studio/details.rs
@@ -87,6 +89,13 @@ used_by: []
 и статуса каталога. Ошибка чтения проверяется отдельно в `--search-error-only`.
 В обоих сценариях до запуска GPUI процесс проверки направляет HTTP и HTTPS
 на недоступный loopback-прокси и оставляет Deezer без настроенного доступа.
+
+Нативные тесты обновления альбомов и восстановления ссылки SoundCloud
+включают `MEDIADEKA_NATIVE_E2E=1` в отдельном процессе. Так медленный
+ответ локального сервера не блокирует отрисовку. При Escape проверяются
+закрытие диалога и возврат фокуса к входу в SoundCloud. Обход с клавиатуры
+учитывает число остановок Tab в кадре. «Назад» восстанавливает ссылку,
+повторное обращение к адаптеру требует явного действия.
 
 `--fluid-glass <каталог> --listening-tabs` измеряет ширину и центр
 подложки под вкладкой до и после разворота анимации, зазор, наведение

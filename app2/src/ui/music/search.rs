@@ -1189,6 +1189,38 @@ impl MainView {
                     ))
                 },
             )
+            .when(
+                link && !pending
+                    && !search.submitted
+                    && self.workspace.search.text(cx).trim() == query,
+                |page| {
+                    let address = query.clone();
+                    page.child(
+                        div().flex().child(
+                            ControlVariant::SecondaryButton
+                                .text_button(
+                                    Button::new(
+                                        "music-search-check-link",
+                                        crate::tr!("search.check-link"),
+                                    )
+                                    .variant(Variant::Light)
+                                    .tab_order(42),
+                                    controls,
+                                )
+                                .on_click(cx.listener(move |view, _, window, cx| {
+                                    if view.music_page() == Page::Search
+                                        && view.workspace.search.text(cx).trim() == address
+                                        && !view.music.search.submitted
+                                        && !view.global_search_pending()
+                                    {
+                                        view.focus_workspace_page();
+                                        view.submit_global_search(window, cx);
+                                    }
+                                })),
+                        ),
+                    )
+                },
+            )
             .when_some(search.direct.clone(), |page, (object, url)| {
                 page.child(
                     div().flex().child(

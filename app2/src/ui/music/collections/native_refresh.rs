@@ -86,6 +86,7 @@ fn collection_refresh_keeps_native_rows_and_scroll_stable() {
             Command::new(env::current_exe().unwrap())
                 .args(["--exact", TEST, "--ignored", "--nocapture"])
                 .env(CHILD, "1")
+                .env("MEDIADEKA_NATIVE_E2E", "1")
                 .env("MEDIADEKA_PROFILE_DIR", profile.path())
                 .status()
                 .unwrap()
