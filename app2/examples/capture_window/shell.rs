@@ -297,7 +297,15 @@ pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> gpui::Result<()> 
         )?)
     };
     // The capture process owns the isolated profile before GPUI starts its workers.
-    unsafe { std::env::set_var("MEDIADEKA_PROFILE_DIR", profile.path()) };
+    unsafe {
+        std::env::set_var("MEDIADEKA_PROFILE_DIR", profile.path());
+        if matches!(scope, Scope::SearchEmpty | Scope::SearchError) {
+            std::env::set_var("HTTPS_PROXY", "http://127.0.0.1:9");
+            std::env::set_var("HTTP_PROXY", "http://127.0.0.1:9");
+            std::env::remove_var("NO_PROXY");
+            std::env::remove_var("MEDIADEKA_DEEZER_CATALOG_APPROVED");
+        }
+    }
     mediadeka::application().run(move |cx| {
         let anchor = scope
             .open_window(
