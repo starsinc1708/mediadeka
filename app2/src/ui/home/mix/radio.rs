@@ -12,10 +12,55 @@ use crate::{
     },
     playback::QueueEntry,
     storage::{PanelTab, Store},
-    ui::MainView,
+    ui::{MainView, player::PlayerBar},
 };
 
 use super::{Job, Start, ranked_entries, unavailable_notice};
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+struct RadioQueue {
+    replacement: u64,
+    revision: u64,
+    generation: u64,
+}
+
+impl RadioQueue {
+    fn capture(player: &PlayerBar) -> Self {
+        Self {
+            replacement: player.queue_replacement_revision(),
+            revision: player.queue_revision(),
+            generation: player.playback_generation(),
+        }
+    }
+}
+
+enum PreparedRadio {
+    Stale,
+    Empty,
+    Ready(Vec<QueueEntry>),
+}
+
+fn first_radio_queue(
+    previous: RadioQueue,
+    current: RadioQueue,
+    seed: Option<QueueEntry>,
+    mut entries: Vec<QueueEntry>,
+) -> PreparedRadio {
+    if previous != current {
+        return PreparedRadio::Stale;
+    }
+    if let Some(seed) = seed {
+        entries.retain(|entry| !entry.same_recording(&seed));
+        if !entries.is_empty() {
+            entries.insert(0, seed);
+        }
+    }
+    if entries.is_empty() {
+        PreparedRadio::Empty
+    } else {
+        PreparedRadio::Ready(entries)
+    }
+}
 
 impl MainView {
     pub(in crate::ui) fn recommendation_options(
@@ -93,7 +138,9 @@ impl MainView {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        let revision = self.player.read(cx).queue_playback_revision();
+        let player = self.player.read(cx);
+        let previous = RadioQueue::capture(player);
+        let queue = player.queue_replacement_revision();
         let cancelled = Arc::new(AtomicBool::new(false));
         let active = cancelled.clone();
         let task = cx.spawn_in(window, async move |view, cx| {
@@ -109,7 +156,11 @@ impl MainView {
                     return;
                 }
                 view.home.mix.starting = None;
-                if view.player.read(cx).queue_playback_revision() != revision {
+                view.home.mix.pending_radio_queue = None;
+                if RadioQueue::capture(view.player.read(cx)) != previous {
+                    view.home.mix.radio_notice = None;
+                    view.recommendation_player_changed(cx);
+                    view.autoplay_player_changed(cx);
                     cx.notify();
                     return;
                 }
@@ -121,6 +172,7 @@ impl MainView {
                         cx,
                     );
                 } else {
+                    view.home.mix.radio_notice = None;
                     view.player.update(cx, |bar, cx| {
                         bar.show_notice(
                             crate::trf!(
@@ -130,11 +182,14 @@ impl MainView {
                             cx,
                         );
                     });
+                    view.recommendation_player_changed(cx);
+                    view.autoplay_player_changed(cx);
+                    cx.notify();
                 }
             });
         });
-        self.home.mix.pending_radio_queue = None;
-        self.home.mix.radio_notice = None;
+        self.home.mix.pending_radio_queue = Some(queue);
+        self.home.mix.radio_notice = Some(crate::tr!("home.radio-loading").into());
         self.home.mix.starting = Some((
             Start::Radio,
             Job {
@@ -153,25 +208,11 @@ impl MainView {
         cx: &mut Context<Self>,
     ) {
         self.home.mix.starting = None;
-        self.home.mix.wave.cancel_refill();
-        if let Seed::Track(entry) = &seed {
-            self.ensure_playlist_favorites(&entry.playlist, cx);
-            self.player.update(cx, |bar, cx| {
-                bar.command(cx, |playback| playback.play(vec![(**entry).clone()], 0));
-            });
-            self.home.mix.wave.begin(None, 0);
-            self.home
-                .mix
-                .wave
-                .mark_queue(self.player.read(cx).queue_replacement_revision());
-        }
         let focus_queue = !crate::ui::panel::inline(window);
         self.open_panel(PanelTab::Queue, focus_queue, window, cx);
         let player = self.player.read(cx);
         let queue = player.queue_replacement_revision();
-        let revision = player.queue_revision();
-        let queued = player.entries().cloned().collect::<Vec<_>>();
-        let track = matches!(seed, Seed::Track(_));
+        let previous = RadioQueue::capture(player);
         let access = self.home.mix.access();
         let mode = self.home.mix.mode;
         let cancelled = Arc::new(AtomicBool::new(false));
@@ -181,7 +222,11 @@ impl MainView {
             let result = crate::runtime::network()
                 .spawn(move || {
                     let store = Store::open_default()?;
-                    let queued = if track { queued.as_slice() } else { &[] };
+                    let track = match &seed {
+                        Seed::Track(entry) => Some((**entry).clone()),
+                        _ => None,
+                    };
+                    let queued = track.as_slice();
                     let mut batch = match provider {
                         Some(provider) => {
                             radio::start_on(&store, &seed, provider, mode, access, queued, &work)?
@@ -189,7 +234,7 @@ impl MainView {
                         None => radio::start(&store, &seed, mode, access, queued, &work)?,
                     };
                     let picks = batch.take_initial_picks();
-                    Ok::<_, crate::storage::StoreError>((batch, picks))
+                    Ok::<_, crate::storage::StoreError>((batch, track, picks))
                 })
                 .await;
             let _ = view.update(cx, |view, cx| {
@@ -198,36 +243,18 @@ impl MainView {
                 }
                 view.home.mix.starting = None;
                 view.home.mix.pending_radio_queue = None;
-                let player = view.player.read(cx);
-                let current_revision = player.queue_revision();
-                if player.queue_replacement_revision() != queue
-                    || (!track && current_revision != revision)
-                {
-                    view.home.mix.radio_notice = None;
-                } else {
-                    match result {
-                        Ok((batch, draft)) => {
-                            let picks = if track && current_revision != revision {
-                                batch.picks(&player.entries().cloned().collect::<Vec<_>>())
-                            } else {
-                                draft
-                            };
-                            let (entries, reasons) = ranked_entries(picks);
-                            if entries.is_empty() {
-                                view.home.mix.radio_notice =
-                                    Some(crate::tr!("home.radio-empty").into());
-                            } else {
+                let current = RadioQueue::capture(view.player.read(cx));
+                match result {
+                    Ok((batch, track, picks)) => {
+                        let (entries, reasons) = ranked_entries(picks);
+                        match first_radio_queue(previous, current, track, entries) {
+                            PreparedRadio::Ready(entries) => {
+                                view.ensure_playlist_favorites(&entries[0].playlist, cx);
                                 view.player.update(cx, |bar, cx| {
-                                    bar.command(cx, |playback| {
-                                        if track {
-                                            playback.append_continuation(entries);
-                                        } else {
-                                            playback.play(entries, 0);
-                                        }
-                                    });
+                                    bar.command(cx, |playback| playback.play(entries, 0));
                                 });
                                 let player = view.player.read(cx);
-                                if player.queue_revision() != current_revision {
+                                if player.queue_replacement_revision() != queue {
                                     let queue = player.queue_replacement_revision();
                                     view.home.mix.radio_notice =
                                         unavailable_notice(&batch.unavailable);
@@ -241,13 +268,18 @@ impl MainView {
                                     view.home.mix.radio_notice = None;
                                 }
                             }
-                        }
-                        Err(error) => {
-                            eprintln!("Не удалось открыть радио Mediadeka: {error}");
-                            view.home.mix.radio_notice =
-                                Some(crate::tr!("home.radio-failed").into());
+                            PreparedRadio::Empty => {
+                                view.home.mix.radio_notice =
+                                    Some(crate::tr!("home.radio-empty").into());
+                            }
+                            PreparedRadio::Stale => view.home.mix.radio_notice = None,
                         }
                     }
+                    Err(error) if current == previous => {
+                        eprintln!("Не удалось открыть радио Mediadeka: {error}");
+                        view.home.mix.radio_notice = Some(crate::tr!("home.radio-failed").into());
+                    }
+                    Err(_) => view.home.mix.radio_notice = None,
                 }
                 view.recommendation_player_changed(cx);
                 view.autoplay_player_changed(cx);
@@ -264,5 +296,103 @@ impl MainView {
             },
         ));
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::playlist::{Media, PlaylistKey, PlaylistTrack};
+
+    fn file(id: &str, index: usize) -> QueueEntry {
+        QueueEntry {
+            playlist: PlaylistKey::Local(1),
+            playlist_revision: None,
+            index,
+            track: PlaylistTrack {
+                id: id.into(),
+                title: id.into(),
+                artist: "Fixture".into(),
+                artists: Vec::new(),
+                artist_credits: Vec::new(),
+                album: None,
+                album_ref: None,
+                artwork: None,
+                added: None,
+                duration: None,
+                media: Some(Media::File(id.into())),
+            },
+            recommendations: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn track_radio_empty_or_stale_preserves_current_queue_before_one_successful_replacement() {
+        let before = RadioQueue {
+            replacement: 4,
+            revision: 6,
+            generation: 12,
+        };
+        let mut queue = vec![file("old-current", 0), file("old-next", 1)];
+        let mut replacements = 0;
+        let seed = file("new-seed", 0);
+        let suggestion = file("suggestion", 1);
+        let apply = |queue: &mut Vec<QueueEntry>, replacements: &mut usize, current, tracks| {
+            if let PreparedRadio::Ready(next) =
+                first_radio_queue(before, current, Some(seed.clone()), tracks)
+            {
+                *queue = next;
+                *replacements += 1;
+            }
+        };
+        apply(&mut queue, &mut replacements, before, Vec::new());
+        apply(
+            &mut queue,
+            &mut replacements,
+            before,
+            vec![file("new-seed", 9)],
+        );
+        for stale in [
+            RadioQueue {
+                replacement: 5,
+                ..before
+            },
+            RadioQueue {
+                revision: 7,
+                ..before
+            },
+            RadioQueue {
+                generation: 13,
+                ..before
+            },
+        ] {
+            apply(
+                &mut queue,
+                &mut replacements,
+                stale,
+                vec![suggestion.clone()],
+            );
+        }
+        assert_eq!(replacements, 0);
+        assert_eq!(queue[0].track.id, "old-current");
+        assert_eq!(queue[1].track.id, "old-next");
+        assert!(matches!(
+            first_radio_queue(before, before, None, Vec::new()),
+            PreparedRadio::Empty
+        ));
+        apply(
+            &mut queue,
+            &mut replacements,
+            before,
+            vec![file("new-seed", 9), suggestion],
+        );
+        assert_eq!(replacements, 1);
+        assert_eq!(
+            queue
+                .into_iter()
+                .map(|entry| entry.track.id)
+                .collect::<Vec<_>>(),
+            ["new-seed", "suggestion"]
+        );
     }
 }
