@@ -135,12 +135,20 @@ impl MainView {
             return;
         }
         let panel_replaces_page = self.panel_replaces_page(window);
-        if panel_replaces_page
-            || (window.focused(cx).is_some()
-                && !self.workspace.page_focus.is_focused(window)
-                && !self.workspace.history_back_focus.is_focused(window))
-        {
+        if panel_replaces_page {
             self.cancel_public_relation_focus();
+        } else if let Some(guard) = self.public_relation_focus_guard() {
+            let current = window.focused(cx);
+            if current.as_ref() != guard.as_ref() {
+                self.cancel_public_relation_focus();
+            } else if let Some(focus) = self.take_public_relation_focus(cx) {
+                window.focus(&focus, cx);
+            } else if current.is_none() {
+                let page = self.workspace.page_focus.clone();
+                window.focus(&page, cx);
+                self.follow_public_relation_focus(page);
+            }
+            return;
         }
         let alias_focus_discarded = self.music.discard_alias_focus_restore(|| {
             panel_replaces_page
@@ -158,7 +166,6 @@ impl MainView {
             .take_artist_release_focus()
             .or_else(|| self.take_release_link_focus())
             .or(pending)
-            .or_else(|| self.take_public_relation_focus(cx))
             .or_else(|| {
                 let allow =
                     window.focused(cx).is_none() || self.workspace.page_focus.is_focused(window);
@@ -464,17 +471,11 @@ impl MainView {
             Page::History => PageState::History(self.history_position()),
             Page::Playlist => PageState::Playlist(self.playlist.location(cx)),
             Page::Object => {
-                let scroll = self.remembered_scroll_offset();
-                if let PageState::Public(location) = self.workspace.routes.state() {
-                    let mut location = location.clone();
-                    location.scroll = scroll;
-                    PageState::Public(location)
-                } else {
-                    self.artist_location(scroll)
-                        .map(PageState::Artist)
-                        .or_else(|| self.release_location(scroll).map(PageState::Release))
-                        .unwrap_or(PageState::Scroll(scroll))
-                }
+                let offset = self.remembered_scroll_offset();
+                self.artist_location(offset)
+                    .map(PageState::Artist)
+                    .or_else(|| self.release_location(offset).map(PageState::Release))
+                    .unwrap_or(PageState::Scroll(offset))
             }
             Page::Search => {
                 PageState::Search(self.catalog_search_location(self.remembered_scroll_offset()))
@@ -546,6 +547,16 @@ impl MainView {
     }
 
     pub(super) fn navigate(&mut self, route: Route, window: &Window, cx: &mut Context<Self>) {
+        self.navigate_with_public_relation(route, None, window, cx);
+    }
+
+    pub(in crate::ui) fn navigate_with_public_relation(
+        &mut self,
+        route: Route,
+        origin: Option<PublicRelation>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.workspace.startup.loading {
             return;
         }
@@ -554,7 +565,9 @@ impl MainView {
         }
         self.note_first_workspace_action();
         self.remember_page_state(cx);
-        self.workspace.routes.push(route);
+        self.workspace
+            .routes
+            .push_with_public_relation(route, origin);
         self.show_route(window, cx);
     }
 
@@ -586,19 +599,33 @@ impl MainView {
             return;
         }
         let source = self.workspace.routes.artwork_origin_for_step(forward);
-        let leaving = (!forward
-            && (window.focused(cx).is_none()
-                || self.workspace.page_focus.contains_focused(window, cx)
-                || self.workspace.history_back_focus.is_focused(window)))
-        .then(|| self.workspace.routes.current().clone());
+        let relation_back = if forward {
+            None
+        } else {
+            self.workspace
+                .routes
+                .public_relation_for_back()
+                .map(|origin| {
+                    let guard = window.focused(cx);
+                    let restore = !self.panel_replaces_page(window)
+                        && !self.is_settings_login()
+                        && !self.soloist.is_open()
+                        && (guard.is_none()
+                            || self.workspace.page_focus.contains_focused(window, cx)
+                            || self.workspace.history_back_focus.is_focused(window));
+                    (origin, restore.then_some(guard))
+                })
+        };
         self.note_first_workspace_action();
         self.remember_page_state(cx);
         self.workspace.routes.step(forward);
-        self.show_route(window, cx);
-        if let Some(leaving) = leaving {
-            self.restore_public_relation_focus(&leaving);
-        }
-        if window.last_input_was_keyboard() && !self.workspace.routes.can_step(forward) {
+        self.show_route_with_focus(window, cx, relation_back.is_none());
+        if let Some((origin, guard)) = relation_back {
+            self.workspace.pending_focus = None;
+            if let Some(guard) = guard {
+                self.restore_public_relation_focus(origin, guard);
+            }
+        } else if window.last_input_was_keyboard() && !self.workspace.routes.can_step(forward) {
             self.focus_workspace_page();
         }
         if let Some(source) = source {
@@ -652,13 +679,18 @@ impl MainView {
     }
 
     pub(super) fn show_route(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.show_route_with_focus(window, cx, true);
+    }
+
+    fn show_route_with_focus(&mut self, window: &Window, cx: &mut Context<Self>, focus_page: bool) {
         self.remember_inspector_subject();
         self.panel
             .discard_return_focus(&self.music.track_lyrics_focus);
         let leaving_panel = self.panel_replaces_page(window);
-        if leaving_panel
-            || self.workspace.page_focus.contains_focused(window, cx)
-            || window.focused(cx).is_none()
+        if focus_page
+            && (leaving_panel
+                || self.workspace.page_focus.contains_focused(window, cx)
+                || window.focused(cx).is_none())
         {
             self.focus_workspace_page();
         }
@@ -756,7 +788,6 @@ impl MainView {
         let offset = match self.workspace.routes.state() {
             PageState::Scroll(offset) => *offset,
             PageState::Search(location) => location.scroll,
-            PageState::Public(location) => location.scroll,
             PageState::Artist(location) => location.scroll,
             PageState::Release(location) => location.scroll,
             _ => Pixels::ZERO,

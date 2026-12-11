@@ -378,19 +378,12 @@ pub(in crate::ui) struct PublicRelation {
     pub(in crate::ui) disc_track: Option<(u32, u32)>,
 }
 
-#[derive(Clone, Default)]
-pub(in crate::ui) struct PublicLocation {
-    pub(in crate::ui) scroll: Pixels,
-    pub(in crate::ui) origin: Option<(PublicRelation, Route)>,
-}
-
 /// The single page state kept by a history entry. The variant follows the
 /// route kind, so one entry never carries state for two different pages.
 #[derive(Clone)]
 pub(in crate::ui) enum PageState {
     Scroll(Pixels),
     Search(SearchLocation),
-    Public(PublicLocation),
     Artist(crate::ui::music::artist_profile::ArtistLocation),
     Release(crate::ui::music::release_profile::ReleaseLocation),
     History(ListOffset),
@@ -403,7 +396,6 @@ impl PageState {
         match route {
             Route::History => Self::History(ListOffset::default()),
             Route::Search { .. } => Self::Search(SearchLocation::default()),
-            Route::PublicMusic { .. } => Self::Public(PublicLocation::default()),
             Route::Library(_) | Route::SmartPlaylist(_) => {
                 Self::Library(LibraryLocation::default())
             }
@@ -417,6 +409,7 @@ struct Entry {
     route: Route,
     state: PageState,
     artwork_origin: Option<gpui::SpanId>,
+    public_relation: Option<(PublicLink, PublicRelation)>,
     service_space: Option<ProviderId>,
 }
 
@@ -427,6 +420,7 @@ impl Entry {
             route,
             state,
             artwork_origin: None,
+            public_relation: None,
             service_space: None,
         }
     }
@@ -566,7 +560,19 @@ impl Routes {
     }
 
     pub(in crate::ui) fn push(&mut self, route: Route) {
+        self.push_with_public_relation(route, None);
+    }
+
+    pub(super) fn push_with_public_relation(
+        &mut self,
+        route: Route,
+        origin: Option<PublicRelation>,
+    ) {
         if !self.current().same_destination(&route) {
+            let public_relation = origin.and_then(|origin| match self.current() {
+                Route::PublicMusic { link } => Some((link.clone(), origin)),
+                _ => None,
+            });
             let inherited_sources = matches!(route, Route::Library(_))
                 .then(|| {
                     self.history[..=self.position]
@@ -590,6 +596,7 @@ impl Routes {
                     | Route::LocalTrack(_)
             );
             let mut entry = Entry::new(route);
+            entry.public_relation = public_relation;
             if inherit {
                 entry.service_space = self.service_space();
             }
@@ -604,6 +611,18 @@ impl Routes {
             }
             self.select(self.history.len() - 1);
         }
+    }
+
+    pub(super) fn public_relation_for_back(&self) -> Option<PublicRelation> {
+        let Entry {
+            route: Route::PublicMusic { link },
+            ..
+        } = self.history.get(self.position.checked_sub(1)?)?
+        else {
+            return None;
+        };
+        let (source, origin) = self.history[self.position].public_relation.as_ref()?;
+        source.same_address(link).then(|| origin.clone())
     }
 
     pub(in crate::ui) fn can_step(&self, forward: bool) -> bool {

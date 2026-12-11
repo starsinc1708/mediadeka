@@ -20,7 +20,7 @@ use crate::{
         design_system::controls::ControlVariant,
         fluid_glass::{PageAtmosphere, artwork::Seed, tokens},
         settings::OriginalRequest,
-        workspace::{MusicTarget, PageState, PublicRelation, Route, SearchResultKey},
+        workspace::{MusicTarget, PublicRelation, Route, SearchResultKey},
     },
 };
 
@@ -138,6 +138,7 @@ pub(in crate::ui::music) enum PublicRowKind<'a> {
 
 pub(super) struct RelationFocus {
     origin: PublicRelation,
+    guard: Option<FocusHandle>,
     applied: Option<(usize, FocusHandle)>,
 }
 
@@ -166,16 +167,30 @@ impl PublicRelation {
 }
 
 impl MainView {
-    pub(in crate::ui) fn restore_public_relation_focus(&mut self, leaving: &Route) {
-        self.music.public_relation_focus = match self.workspace.routes.state() {
-            PageState::Public(location) => location.origin.as_ref().and_then(|(origin, target)| {
-                target.same_destination(leaving).then(|| RelationFocus {
-                    origin: origin.clone(),
-                    applied: None,
-                })
-            }),
-            _ => None,
-        };
+    pub(in crate::ui) fn restore_public_relation_focus(
+        &mut self,
+        origin: PublicRelation,
+        guard: Option<FocusHandle>,
+    ) {
+        self.music.public_relation_focus = Some(RelationFocus {
+            origin,
+            guard,
+            applied: None,
+        });
+    }
+
+    pub(in crate::ui) fn public_relation_focus_guard(&self) -> Option<Option<FocusHandle>> {
+        self.music
+            .public_relation_focus
+            .as_ref()
+            .filter(|focus| focus.applied.is_none())
+            .map(|focus| focus.guard.clone())
+    }
+
+    pub(in crate::ui) fn follow_public_relation_focus(&mut self, guard: FocusHandle) {
+        if let Some(focus) = &mut self.music.public_relation_focus {
+            focus.guard = Some(guard);
+        }
     }
 
     pub(in crate::ui) fn cancel_public_relation_focus(&mut self) {
@@ -313,14 +328,7 @@ impl MainView {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.workspace.routes.current().same_destination(&route)
-            && let PageState::Public(location) = self.workspace.routes.state()
-        {
-            let mut location = location.clone();
-            location.origin = origin.map(|origin| (origin, route.clone()));
-            self.workspace.routes.remember(PageState::Public(location));
-        }
-        self.navigate(route.clone(), window, cx);
+        self.navigate_with_public_relation(route.clone(), origin, window, cx);
         if matches!(route, Route::PublicMusic { .. })
             && self.workspace.routes.current().same_destination(&route)
         {
@@ -358,6 +366,11 @@ impl MainView {
     }
 
     pub(super) fn load_public_detail(&mut self, link: PublicLink, cx: &mut Context<Self>) {
+        #[cfg(test)]
+        if tests::defer_public_detail(cx) {
+            self.music.public_detail = None;
+            return;
+        }
         if CatalogSource::from_link(&link).is_none() {
             self.music.public_detail = Some(Err(CatalogError::Missing));
             return;

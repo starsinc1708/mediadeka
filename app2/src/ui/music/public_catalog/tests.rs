@@ -61,8 +61,16 @@ fn public_relation_identity_uses_address_and_disc_slot_not_title_or_order() {
     assert!(key.find(&detail).is_none());
 }
 
+struct DeferredPublicDetail;
+
+impl gpui::Global for DeferredPublicDetail {}
+
+pub(super) fn defer_public_detail(cx: &gpui::App) -> bool {
+    cx.has_global::<DeferredPublicDetail>()
+}
+
 #[test]
-fn public_back_waits_for_exact_related_row_and_does_not_take_external_focus() {
+fn public_back_focus_follows_only_the_navigated_relation_edge() {
     use crate::{appearance::Appearance, ui::workspace::PageState};
     use gpui::TestAppContext;
 
@@ -81,10 +89,10 @@ fn public_back_waits_for_exact_related_row_and_does_not_take_external_focus() {
         "30000000-1111-2222-3333-666666666666",
         "Same title",
     );
-    let source = Route::PublicMusic {
+    let from = Route::PublicMusic {
         link: artist.link.clone(),
     };
-    let destination = Route::PublicMusic {
+    let to = Route::PublicMusic {
         link: selected.link.clone(),
     };
     let detail = CatalogDetail {
@@ -93,63 +101,118 @@ fn public_back_waits_for_exact_related_row_and_does_not_take_external_focus() {
         partial: true,
     };
     let mut context = TestAppContext::single();
+    context.update(|cx| cx.set_global(DeferredPublicDetail));
     let window = context.add_window(|window, cx| {
         crate::ui::theme::install(cx);
         MainView::new(window, cx, false, Some(true), Appearance::default())
     });
+    let assert_restored = |view: &MainView, window: &Window, cx: &Context<MainView>| {
+        let focused = window.focused(cx).unwrap();
+        assert_eq!(focused.tab_index, FIRST_RESULT_TAB_INDEX + 1);
+        assert!(focused.tab_stop);
+        assert!(view.public_relation_focus_guard().is_none());
+    };
+
     window
         .update(&mut context, |view, window, cx| {
-            let origin = PublicRelation::from_hit(&selected);
-            let scroll = px(72.);
-            view.workspace.routes.restore(source);
-            let PageState::Public(location) = view.workspace.routes.state() else {
-                panic!("expected a public-card location");
-            };
-            let mut location = location.clone();
-            location.origin = Some((origin, destination.clone()));
-            location.scroll = scroll;
-            view.workspace.routes.remember(PageState::Public(location));
-            view.workspace.routes.push(destination.clone());
-            view.workspace.routes.step(false);
+            view.workspace.routes.restore(from.clone());
+            let saved = px(72.);
+            view.workspace.routes.remember(PageState::Scroll(saved));
             view.restore_scroll_state();
-            view.remember_page_state(cx);
-            let PageState::Public(location) = view.workspace.routes.state() else {
-                panic!("expected the previous public-card location");
-            };
-            assert_eq!(location.scroll, scroll);
-            view.restore_workspace_focus(true, window, cx);
+            view.music.public_detail = Some(Ok(detail.clone()));
+            view.open_public_result(
+                selected.clone(),
+                Some(PublicRelation::from_hit(&selected)),
+                window,
+                cx,
+            );
+            assert!(view.workspace.routes.current().same_destination(&to));
             window.blur(cx);
-            view.restore_public_relation_focus(&Route::Settings);
+            view.step_workspace_route(false, window, cx);
+            assert!(view.workspace.routes.current().same_destination(&from));
+            assert!(matches!(view.workspace.routes.state(), PageState::Scroll(scroll) if *scroll == saved));
+            view.restore_workspace_focus(true, window, cx);
+            assert!(view.public_relation_focus_guard().is_some());
             assert!(view.take_public_relation_focus(cx).is_none());
-            view.restore_public_relation_focus(&destination);
-            assert!(view.take_public_relation_focus(cx).is_none());
-
             view.music.public_detail = Some(Ok(detail.clone()));
             view.restore_workspace_focus(true, window, cx);
-            let restored = window.focused(cx).unwrap();
-            assert_eq!(restored.tab_index, FIRST_RESULT_TAB_INDEX + 1);
-            assert!(restored.tab_stop);
-            assert!(view.take_public_relation_focus(cx).is_none());
+            assert_restored(view, window, cx);
+        })
+        .unwrap();
 
-            view.restore_public_relation_focus(&destination);
-            let outside = cx.focus_handle();
-            window.focus(&outside, cx);
+    window
+        .update(&mut context, |view, window, cx| {
+            window.blur(cx);
+            view.step_workspace_route(true, window, cx);
+            assert!(view.workspace.routes.current().same_destination(&to));
+            assert!(view.public_relation_focus_guard().is_none());
+
+            window.blur(cx);
+            view.step_workspace_route(false, window, cx);
+            let external = cx.focus_handle().tab_index(7).tab_stop(true);
+            window.focus(&external, cx);
+            view.focus_workspace_page();
             view.restore_workspace_focus(true, window, cx);
-            assert_eq!(window.focused(cx), Some(outside));
-            assert!(view.take_public_relation_focus(cx).is_none());
+            assert_eq!(window.focused(cx), Some(external.clone()));
+            assert!(view.public_relation_focus_guard().is_none());
+            view.music.public_detail = Some(Ok(detail.clone()));
+            view.restore_workspace_focus(true, window, cx);
+            assert_eq!(window.focused(cx), Some(external.clone()));
 
-            view.restore_public_relation_focus(&destination);
-            view.music
-                .public_detail
-                .as_mut()
-                .unwrap()
-                .as_mut()
-                .unwrap()
-                .related
-                .pop();
-            assert!(view.take_public_relation_focus(cx).is_none());
+            window.blur(cx);
+            view.step_workspace_route(true, window, cx);
+            window.blur(cx);
+            view.step_workspace_route(false, window, cx);
+            view.music.public_detail = Some(Ok(detail.clone()));
+            view.restore_workspace_focus(true, window, cx);
+            assert_restored(view, window, cx);
+
+            view.navigate(to.clone(), window, cx);
+            assert!(!view.workspace.routes.can_step(true));
+            window.blur(cx);
+            view.step_workspace_route(false, window, cx);
+            view.music.public_detail = Some(Ok(detail.clone()));
+            assert!(view.public_relation_focus_guard().is_none());
+            view.restore_workspace_focus(true, window, cx);
+            assert_ne!(
+                window.focused(cx).unwrap().tab_index,
+                FIRST_RESULT_TAB_INDEX + 1
+            );
+
+            view.navigate_public_result(
+                to.clone(),
+                None,
+                Some(PublicRelation::from_hit(&selected)),
+                window,
+                cx,
+            );
+            window.focus(&external, cx);
+            view.focus_workspace_page();
+            view.step_workspace_route(false, window, cx);
+            view.music.public_detail = Some(Ok(detail.clone()));
+            view.restore_workspace_focus(true, window, cx);
+            assert_eq!(window.focused(cx), Some(external));
+
+            view.navigate_public_result(
+                to,
+                None,
+                Some(PublicRelation::from_hit(&selected)),
+                window,
+                cx,
+            );
+            window.blur(cx);
+            view.step_workspace_route(false, window, cx);
+            let mut missing = detail.clone();
+            missing.related.pop();
+            view.music.public_detail = Some(Ok(missing));
+            view.restore_workspace_focus(true, window, cx);
+            assert!(view.public_relation_focus_guard().is_none());
             view.music.public_detail = Some(Ok(detail));
-            assert!(view.take_public_relation_focus(cx).is_none());
+            view.restore_workspace_focus(true, window, cx);
+            assert_ne!(
+                window.focused(cx).unwrap().tab_index,
+                FIRST_RESULT_TAB_INDEX + 1
+            );
         })
         .unwrap();
 }
