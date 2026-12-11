@@ -330,6 +330,26 @@ fn public_text_query(kind: ObjectKind, text: &str) -> bool {
         && crate::music::independent::public_query(text.trim())
 }
 
+fn same_catalog_search(route: &Route, kind: ObjectKind, query: &str) -> bool {
+    matches!(route, Route::Search { kind: current, query: text } if *current == kind && text == query)
+}
+
+fn public_request_intent(
+    route: &Route,
+    state: &PageState,
+    session: &SearchSession,
+    kind: ObjectKind,
+    query: &str,
+    independent_scope: bool,
+    explicitly_submitted: bool,
+) -> bool {
+    public_text_query(kind, query)
+        && ((independent_scope && explicitly_submitted)
+            || (same_catalog_search(route, kind, query)
+                && matches!(state, PageState::Search(location)
+                    if location.independent_requested && &location.session == session)))
+}
+
 fn requests_public_catalog(
     location: &SearchLocation,
     session: &SearchSession,
@@ -644,20 +664,23 @@ impl MainView {
         let explicit_url = explicitly_submitted
             && matches!(SearchInput::new(kind, &query), Some(SearchInput::Url(_)));
         let independent_scope = self.independent_search_scope(cx);
-        let already_requested = matches!(self.workspace.routes.current(), Route::Search {query:text,..} if text==&query)
-            && matches!(self.workspace.routes.state(), PageState::Search(location) if location.independent_requested && location.session==session);
+        let independent_requested = public_request_intent(
+            self.workspace.routes.current(),
+            self.workspace.routes.state(),
+            &session,
+            kind,
+            &query,
+            independent_scope,
+            explicitly_submitted,
+        );
         let direct_location = SearchLocation {
             independent_scope,
-            independent_requested: independent_scope
-                && (explicitly_submitted || already_requested)
-                && public_text_query(ObjectKind::Track, &query),
+            independent_requested,
             session,
             sources: Some(sources),
             ..SearchLocation::default()
         };
-        if matches!(self.workspace.routes.current(),
-            Route::Search { kind: current, query: text } if *current == kind && *text == query)
-        {
+        if same_catalog_search(self.workspace.routes.current(), kind, &query) {
             let changed = !matches!(self.workspace.routes.state(), PageState::Search(location)
                 if location.sources == direct_location.sources && location.session == direct_location.session && location.independent_requested==direct_location.independent_requested && location.independent_scope==direct_location.independent_scope);
             if changed {
@@ -681,10 +704,7 @@ impl MainView {
                 cx,
             );
             self.music.search.arriving = None;
-            if explicit_url
-                && matches!(self.workspace.routes.current(),
-                Route::Search { kind: current, query: text } if *current == kind && *text == query)
-            {
+            if explicit_url && same_catalog_search(self.workspace.routes.current(), kind, &query) {
                 self.search_music_request(kind, query, true, cx);
             }
         }
@@ -1609,8 +1629,8 @@ mod tests {
 #[cfg(test)]
 mod independent_query_tests {
     use super::{
-        ObjectKind, SearchLocation, public_text_query, requests_public_catalog,
-        retains_public_request,
+        ObjectKind, PageState, Route, SearchLocation, public_request_intent, public_text_query,
+        requests_public_catalog, retains_public_request,
     };
 
     #[test]
@@ -1698,8 +1718,35 @@ mod independent_query_tests {
     }
 
     #[test]
+    fn changing_artist_to_album_needs_a_new_public_submission() {
+        let session = None;
+        let query = "Овсянкин";
+        let artist = Route::Search {
+            kind: ObjectKind::Artist,
+            query: query.into(),
+        };
+        let approved = PageState::Search(SearchLocation {
+            independent_scope: true,
+            independent_requested: true,
+            ..Default::default()
+        });
+        let requested = |kind, text, all, submit| {
+            public_request_intent(&artist, &approved, &session, kind, text, all, submit)
+        };
+        assert!(public_text_query(ObjectKind::Artist, query));
+        assert!(public_text_query(ObjectKind::Album, query));
+        assert!(requested(ObjectKind::Artist, query, true, false));
+        assert!(requested(ObjectKind::Artist, query, false, false));
+        assert!(!requested(ObjectKind::Album, query, true, false));
+        assert!(!requested(ObjectKind::Album, query, false, true));
+        assert!(requested(ObjectKind::Album, query, true, true));
+        assert!(!requested(ObjectKind::Artist, "другой артист", true, false));
+        assert!(!requested(ObjectKind::Playlist, query, true, true));
+    }
+
+    #[test]
     fn guest_all_music_routes_public_text_but_local_only_does_not() {
-        use super::{MainView, PageState, Route, Scope, SearchSources};
+        use super::{MainView, Scope, SearchSources};
         use crate::{
             appearance::Appearance,
             state::{ActiveSession, HomeContent, HomeView, Intent, Screen},
