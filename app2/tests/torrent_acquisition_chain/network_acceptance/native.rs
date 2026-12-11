@@ -185,7 +185,9 @@ fn diagnose_owned_failure(path: &Path, id: i64) -> Result<(), String> {
     if store.get(id)?.state != JobState::Failed {
         return Err("Job has not reached Failed; synchronous replay skipped".into());
     }
-    store.retry(id)?;
+    store
+        .retry(id)
+        .map_err(|error| format!("Could not retry the native job: {error:?}"))?;
     let mut lease = store.claim(id)?;
     let job = store.get(id)?;
     let result = transfer(path, &store, &job, &mut lease, &AtomicBool::new(false));

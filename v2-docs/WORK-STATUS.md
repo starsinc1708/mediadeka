@@ -29,8 +29,13 @@ sources:
 выявил устаревшие фикстуры. Первый
 [Linux-прогон](https://github.com/starsinc1708/mediadeka/actions/runs/48780891025/job/149968709037)
 выявил чтение SQLite `COUNT(*)` как `usize` в тесте TIM-168.
-Исправлены фикстуры и тип тестового столбца. Обязательные проверки
-выполняются на обновлённом кандидате.
+Исправлены фикстуры и тип тестового столбца. [Windows](https://github.com/starsinc1708/mediadeka/actions/runs/48789453529)
+и [Linux/macOS](https://github.com/starsinc1708/mediadeka/actions/runs/48789453566)
+прошли на `f423e980`. Первый [Windows paired-прогон](https://github.com/starsinc1708/mediadeka/actions/runs/48792989962/job/150010677231)
+на `8d192e66` собрал ZIP, но выявил `E0277` в диагностике теста,
+которая компилируется с `windows-torrent-worker`. Исправлено преобразование
+`RetryError` в диагностическую строку. Публикация ждёт нативную приёмку
+из обновлённого `main`.
 
 ## Финальная автономная консолидация · 11 декабря 2026
 
