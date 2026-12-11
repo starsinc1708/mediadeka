@@ -727,9 +727,13 @@ impl Store {
         let changed = transaction.execute("DELETE FROM local_playlist WHERE id = ?1", [id])?;
         if let Some(root) = root {
             transaction.execute(
-                "DELETE FROM local_tag_cache
-                 WHERE path = ?1 COLLATE NOCASE
-                    OR substr(path, 1, length(?1) + 1) = ?1 || ?2 COLLATE NOCASE",
+                folders::folder_path_sql!(
+                    "DELETE FROM local_tag_cache
+                 WHERE path = ?1"
+                        + "
+                    OR substr(path, 1, length(?1) + 1) = ?1 || ?2"
+                        + ""
+                ),
                 params![root, std::path::MAIN_SEPARATOR_STR],
             )?;
         }

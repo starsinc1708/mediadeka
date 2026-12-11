@@ -184,11 +184,16 @@ pub(super) fn stage_acquired_track(
 
 pub(super) fn stage_changes(
     connection: &mut Connection,
+    _playlist: i64,
     dirs: &[PathBuf],
     files: &[PathBuf],
     cancelled: &AtomicBool,
 ) -> Result<bool> {
     let staged = stage(connection, cancelled, &mut |_| {}, |scan| {
+        #[cfg(target_os = "linux")]
+        {
+            scan.playlist = Some(_playlist);
+        }
         for dir in dirs {
             check_cancelled(cancelled)?;
             scan.read_folder(dir, true)?;
@@ -209,11 +214,16 @@ pub(super) fn stage_changes(
 
 pub(super) fn stage_folder(
     connection: &mut Connection,
+    _playlist: Option<i64>,
     folder: &Path,
     cancelled: &AtomicBool,
     progress: &mut impl FnMut(ImportProgress),
 ) -> Result<bool> {
     let staged = stage(connection, cancelled, progress, |scan| {
+        #[cfg(target_os = "linux")]
+        {
+            scan.playlist = _playlist;
+        }
         scan.read_folder(folder, true)
     })?;
     Ok(!staged.incomplete)
@@ -226,17 +236,20 @@ fn stage(
     read: impl FnOnce(&mut Scan<'_>) -> Result<()>,
 ) -> Result<Staged> {
     // This connection owns the staged occurrences until publication or cancellation.
-    connection.execute_batch(
+    connection.execute_batch(super::folders::folder_path_sql!(
         "CREATE TEMP TABLE import_track AS
          SELECT ordinal, path, title, artist, album, duration FROM local_playlist_track WHERE 0;
-         CREATE INDEX temp.import_track_path ON import_track(path COLLATE NOCASE);",
-    )?;
+         CREATE INDEX temp.import_track_path ON import_track(path"
+            + ");",
+    ))?;
     let protected = connection
         .path()
         .and_then(|path| Path::new(path).parent())
         .and_then(|profile| profile.canonicalize().ok())
         .map(|profile| profile.join("torrent-acquisition"));
     let mut scan = Scan {
+        #[cfg(target_os = "linux")]
+        playlist: None,
         protected,
         connection,
         cancelled,
@@ -259,6 +272,8 @@ fn stage(
 }
 
 struct Scan<'a> {
+    #[cfg(target_os = "linux")]
+    playlist: Option<i64>,
     protected: Option<PathBuf>,
     connection: &'a mut Connection,
     cancelled: &'a AtomicBool,
@@ -422,6 +437,17 @@ impl Scan<'_> {
         let normalized = display
             .to_str()
             .ok_or_else(|| input_error(path, tr!("playlist-backend.import.path-encoding")))?;
+        #[cfg(target_os = "linux")]
+        let previous;
+        #[cfg(target_os = "linux")]
+        let normalized = if let Some(playlist) = self.playlist {
+            previous =
+                super::folders::linux_paths::stored_track(self.connection, playlist, normalized)
+                    .inspect_err(|_| self.incomplete = true)?;
+            previous.as_str()
+        } else {
+            normalized
+        };
         let metadata = match &file {
             Some(file) => self.tags(&absolute, normalized, file)?,
             None => Metadata::default(),
