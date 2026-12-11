@@ -145,6 +145,16 @@ pub fn run_desktop() {
         }
         match open_window(cx, INITIAL_SIZE, WindowOpening::Visible, None, preferences) {
             Ok(handle) => {
+                cx.spawn(async move |_| {
+                    crate::runtime::disk()
+                        .spawn(|| {
+                            if let Ok(dir) = crate::storage::Store::profile_directory() {
+                                let _ = crate::acquisition::kick(&dir);
+                            }
+                        })
+                        .await;
+                })
+                .detach();
                 let _ = handle.update(cx, |_, window, cx| {
                     cx.on_next_frame(window, |_, window, cx| {
                         cx.on_next_frame(window, |view, window, cx| {
@@ -421,7 +431,6 @@ pub struct MainView {
     appearance: Appearance,
     track_density: TrackDensity,
     track_column_visibility: TrackColumnVisibility,
-    appearance_error: Option<String>,
     appearance_writes: appearance::Writes,
     settings_saved: bool,
     language_settings: settings::LanguageSettings,
@@ -440,8 +449,10 @@ pub struct MainView {
     editorial_menu_samples: settings::EditorialMenuSamples,
     #[cfg(feature = "capture")]
     editorial_gallery_tab: usize,
+    acquisition: settings::AcquisitionUi,
     sound_download_settings: settings::SoundDownloadSettings,
     genius_settings: settings::GeniusSettings,
+    pub_catalog_settings: settings::PublicCatalogSettings,
     integrations: gpui::Entity<Integrations>,
     integration_controls: settings::IntegrationControls,
     settings_sections: [FocusHandle; settings::SETTINGS_SECTIONS.len()],
@@ -700,7 +711,6 @@ impl MainView {
             appearance,
             track_density: Default::default(),
             track_column_visibility: Default::default(),
-            appearance_error: None,
             appearance_writes: appearance::Writes::default(),
             settings_saved: false,
             language_settings: settings::LanguageSettings::default(),
@@ -726,9 +736,11 @@ impl MainView {
             editorial_menu_samples: settings::EditorialMenuSamples::new(cx),
             #[cfg(feature = "capture")]
             editorial_gallery_tab: 0,
+            acquisition: settings::AcquisitionUi::new(cx),
             sound_download_settings: settings::SoundDownloadSettings::default(),
             sound_settings: settings::SoundSettings::new(cx),
             genius_settings: settings::GeniusSettings::new(cx),
+            pub_catalog_settings: settings::PublicCatalogSettings::new(cx),
             integrations,
             integration_controls: settings::IntegrationControls::new(cx),
             settings_sections: std::array::from_fn(|_| cx.focus_handle()),

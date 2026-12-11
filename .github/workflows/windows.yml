@@ -1,17 +1,26 @@
 name: Windows x64
 
 on:
+  push:
+    branches: [feature/torrent-acquisition, implementation/linear-github-issues]
   pull_request:
-    branches: [main]
+    branches: [main, implementation/tim-186-torrent-network-v4, implementation/tim-186-artist-torrent-search]
   workflow_dispatch:
     inputs:
       full:
         description: Build the Windows preview package in addition to checks
         type: boolean
         default: false
+      paired:
+        description: Build and verify only the paired package on main or feature/torrent-acquisition
+        type: boolean
+        default: false
+      reuse_run:
+        description: Run paired acceptance against the ZIP from this Windows run ID
+        type: string
 
 concurrency:
-  group: windows-${{ github.event.pull_request.number || github.ref }}
+  group: windows-${{ (github.event_name == 'push' || inputs.reuse_run) && github.run_id || github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -23,6 +32,7 @@ env:
 
 jobs:
   check:
+    if: github.event_name != 'push' && !inputs.paired
     runs-on: windows-2025
     timeout-minutes: 45
     defaults:
@@ -62,7 +72,7 @@ jobs:
         run: cargo build --locked --features embedded-dxbc
 
   candidate:
-    if: github.event_name == 'workflow_dispatch' && inputs.full == true
+    if: github.event_name == 'workflow_dispatch' && inputs.full == true && !inputs.paired
     needs: check
     runs-on: windows-2025
     timeout-minutes: 55
@@ -89,3 +99,404 @@ jobs:
             dist/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 14
+
+  torrent-worker-candidate:
+    if: >-
+      (github.event_name == 'push' && github.ref == 'refs/heads/feature/torrent-acquisition' && (contains(github.event.head_commit.message, '[windows-package]') ||
+       contains(github.event.head_commit.message, '[windows-diagnose-preview]'))) ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/implementation/linear-github-issues' && contains(github.event.head_commit.message, '[windows-package]')) ||
+      (github.event_name == 'workflow_dispatch' && inputs.paired &&
+       (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/torrent-acquisition')) ||
+      github.event.pull_request.head.ref == 'implementation/tim-186-torrent-transport-v5' ||
+      github.event.pull_request.head.ref == 'implementation/tim-157-music-acquisition-experience'
+    runs-on: windows-2025
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      actions: read
+    env:
+      REUSE_RUN: ${{ inputs.reuse_run || (github.event_name == 'push' && contains(github.event.head_commit.message, '[windows-diagnose-preview]') && '48650419626') || '' }}
+      VCPKG_REVISION: 9eec002df1cd109f8f104cd966a763daf9751489
+      VCPKG_DISABLE_METRICS: '1'
+      VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/app2/target/vcpkg-archives
+      CARGO_TARGET_DIR: ${{ github.workspace }}/app2/target
+    steps:
+      - uses: actions/checkout@v6
+        id: paired-checkout
+        with:
+          fetch-depth: ${{ fromJSON(env.REUSE_RUN && '0' || '2') }}
+          persist-credentials: false
+      - name: Fetch pinned vcpkg tooling
+        if: ${{ !env.REUSE_RUN }}
+        shell: pwsh
+        run: |
+          $vcpkg = Join-Path $env:RUNNER_TEMP 'mediadeka-vcpkg'
+          git init $vcpkg
+          if ($LASTEXITCODE -ne 0) { throw 'git init failed' }
+          git -C $vcpkg fetch https://github.com/microsoft/vcpkg.git $env:VCPKG_REVISION
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned dependency bootstrap fetch failed' }
+          git -C $vcpkg checkout --detach FETCH_HEAD
+          if ($LASTEXITCODE -ne 0 -or (git -C $vcpkg rev-parse HEAD) -ne $env:VCPKG_REVISION) {
+            throw 'Unexpected tooling revision'
+          }
+          & (Join-Path $vcpkg 'bootstrap-vcpkg.bat') -disableMetrics
+          if ($LASTEXITCODE -ne 0) { throw 'vcpkg bootstrap failed' }
+          New-Item -ItemType Directory -Force -Path $env:VCPKG_DEFAULT_BINARY_CACHE | Out-Null
+      - uses: actions/cache/restore@v4
+        if: ${{ !env.REUSE_RUN }}
+        id: vcpkg-cache
+        with:
+          path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
+          key: paired-vcpkg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/torrent-worker/vcpkg.json') }}-runtime
+          restore-keys: paired-vcpkg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/torrent-worker/vcpkg.json') }}
+      - name: Install Rust
+        shell: pwsh
+        run: |
+          rustup toolchain install $env:RUST_VERSION --profile minimal --component rustfmt --component clippy
+          if ($LASTEXITCODE -ne 0) { throw 'Rust installation failed' }
+          rustup override set $env:RUST_VERSION
+          if ($LASTEXITCODE -ne 0) { throw 'Rust toolchain selection failed' }
+      - name: Check formatting and documentation
+        shell: pwsh
+        working-directory: app2
+        run: |
+          cargo fmt --all -- --check
+          if ($LASTEXITCODE -ne 0) { throw 'Formatting check failed' }
+          cargo xtask quality --docs --comments
+          if ($LASTEXITCODE -ne 0) { throw 'Documentation or source comment gate failed' }
+      - name: Assemble paired Windows application with its verified static worker
+        id: build-paired
+        if: ${{ !env.REUSE_RUN }}
+        env:
+          MEDIADEKA_LRC_RED_CONTACT_EMAIL: ${{ github.ref == 'refs/heads/main' && vars.MEDIADEKA_LRC_RED_CONTACT_EMAIL || '' }}
+        shell: pwsh
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $install = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$install) { throw 'Missing Visual Studio x64 tools' }
+          Import-Module (Join-Path $install 'Common7/Tools/Microsoft.VisualStudio.DevShell.dll')
+          Enter-VsDevShell -VsInstallPath $install -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
+          $toolchain = Join-Path $env:RUNNER_TEMP 'mediadeka-vcpkg/scripts/buildsystems/vcpkg.cmake'
+          $output = Join-Path $env:RUNNER_TEMP 'mediadeka-torrent-windows-paired'
+          ./scripts/Build-Release.ps1 -RequireClean -WithTorrentWorker -TorrentWorkerDependencyToolchain $toolchain -OutputDirectory $output
+          $archive = @(Get-ChildItem -LiteralPath $output -Filter '*-paired-validation.zip')
+          if ($archive.Count -ne 1) { throw 'Expected one paired validation archive' }
+          $checksums = Get-Content -LiteralPath (Join-Path $output 'SHA256SUMS-windows-x64-paired-validation.txt')
+          $archiveHash = (Get-FileHash -LiteralPath $archive[0].FullName).Hash.ToLowerInvariant()
+          if ("$archiveHash *$($archive[0].Name)" -cnotin $checksums) { throw 'ZIP checksum mismatch' }
+          Write-Host "ZIP SHA-256: $archiveHash"
+          $installed = Join-Path $env:RUNNER_TEMP 'mediadeka-extracted-package'
+          Expand-Archive -LiteralPath $archive[0].FullName -DestinationPath $installed
+          $build = Get-Content -Raw -LiteralPath (Join-Path $installed 'build-info.json') | ConvertFrom-Json
+          $workerBuild = Get-Content -Raw -LiteralPath (Join-Path $installed 'torrent-worker-build-info.json') | ConvertFrom-Json
+          if ($build.git_commit -ne $env:GITHUB_SHA -or $workerBuild.git_commit -ne $env:GITHUB_SHA -or
+              $build.working_tree_dirty -or $workerBuild.working_tree_dirty -or 'windows-torrent-worker' -notin $build.features -or
+              $workerBuild.worker_sha256 -ne $build.torrent_worker_sha256) { throw 'Package provenance mismatch' }
+          $binaries = @{
+            'mediadeka.exe' = $build.executable_sha256
+            'mediadeka-torrent-worker.exe' = $build.torrent_worker_sha256
+            'libmpv-2.dll' = $build.libmpv_sha256
+          }
+          foreach ($dll in @('vcruntime140.dll', 'vcruntime140_1.dll', 'vulkan-1.dll')) {
+            $binaries.Add($dll, $build.bundled_runtime_sha256.$dll)
+          }
+          foreach ($entry in $binaries.GetEnumerator()) {
+            if ((Get-FileHash -LiteralPath (Join-Path $installed $entry.Key) -Algorithm SHA256).Hash -ne $entry.Value) {
+              throw "Archive member digest mismatch: $($entry.Key)"
+            }
+            $binary = Join-Path $installed $entry.Key
+            $headers = & dumpbin.exe /nologo /headers $binary
+            if ($LASTEXITCODE -ne 0 -or !($headers -match '^\s*8664 machine \(x64\)\s*$')) {
+              throw "Archive member is not an x64 PE: $($entry.Key)"
+            }
+            $imports = & dumpbin.exe /nologo /imports $binary
+            if ($LASTEXITCODE -ne 0) { throw "Could not inspect imports: $($entry.Key)" }
+            $dlls = @($imports | ForEach-Object {
+              if ($_ -match '^\s*([A-Za-z0-9._-]+\.dll)\s*$') { $Matches[1] }
+            } | Sort-Object -Unique)
+            if (!$dlls) { throw "No import table found: $($entry.Key)" }
+            foreach ($dll in $dlls) {
+              if ($dll -notmatch '^(api|ext)-ms-' -and
+                  !(Test-Path -LiteralPath (Join-Path $installed $dll) -PathType Leaf) -and
+                  !(Test-Path -LiteralPath (Join-Path $env:SystemRoot "System32/$dll") -PathType Leaf)) {
+                throw "Missing import $dll for $($entry.Key)"
+              }
+            }
+            Write-Host "$($entry.Key) imports: $($dlls -join ', ')"
+          }
+          foreach ($member in @('README.md', 'licenses/GPUI-LICENSE.txt', 'licenses/GPUI-NOTICE.txt',
+                                'licenses/GPUI-Apache-2.0.txt', 'licenses/Librespot-MIT.txt', 'licenses/GolosText-OFL.txt',
+                                'licenses/Vulkan-Loader.txt',
+                                'licenses/torrent-worker-libtorrent.txt', 'licenses/torrent-worker-openssl.txt')) {
+            if (!(Test-Path -LiteralPath (Join-Path $installed $member) -PathType Leaf)) {
+              throw "Missing package resource: $member"
+            }
+          }
+          $worker = Join-Path $installed 'mediadeka-torrent-worker.exe'
+          $smoke = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'mediadeka-package-smoke')
+          $env:MEDIADEKA_PROFILE_DIR = Join-Path $smoke.FullName 'guest'
+          $app = Start-Process -FilePath (Join-Path $installed 'mediadeka.exe') -WorkingDirectory $smoke.FullName -PassThru -ArgumentList '--profile-backup export snapshot.json --profile guest'
+          if (!$app.WaitForExit(30000)) { $app.Kill(); throw 'Packaged application did not exit' }
+          Remove-Item Env:MEDIADEKA_PROFILE_DIR
+          if ($app.ExitCode -ne 0 -or !(Test-Path (Join-Path $smoke.FullName 'snapshot.json') -PathType Leaf)) {
+            throw 'Packaged application could not open and export an isolated profile'
+          }
+          "package_sha=$env:GITHUB_SHA" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@v7
+        if: ${{ !env.REUSE_RUN }}
+        id: paired-artifact
+        with:
+          name: mediadeka-windows-x64-paired-validation
+          path: |
+            ${{ runner.temp }}/mediadeka-torrent-windows-paired/*-paired-validation.zip
+            ${{ runner.temp }}/mediadeka-torrent-windows-paired/SHA256SUMS-windows-x64-paired-validation.txt
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/download-artifact@v8
+        if: env.REUSE_RUN
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.REUSE_RUN }}
+          name: mediadeka-windows-x64-paired-validation
+          path: ${{ runner.temp }}/mediadeka-torrent-windows-paired
+      - name: Verify the reused Windows package
+        id: reuse-artifact
+        if: env.REUSE_RUN
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          if ($env:REUSE_RUN -notmatch '^\d+$') { throw 'Expected a numeric Windows run ID' }
+          $source = gh run view $env:REUSE_RUN --repo $env:GITHUB_REPOSITORY --json headBranch,headSha,workflowName | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $source.headBranch -ne 'feature/torrent-acquisition' -or
+              $source.workflowName -ne 'Windows x64' -or $source.headSha -notmatch '^[a-f0-9]{40}$') {
+            throw 'Unexpected source Windows run'
+          }
+          git merge-base --is-ancestor $source.headSha HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'Expected an ancestor checkout for the reused package' }
+          $changes = @(git diff --name-only $source.headSha HEAD)
+          if ($LASTEXITCODE -ne 0 -or @($changes | Where-Object {
+            $_ -notmatch '^(\.github/workflows/windows\.yml$|v2-docs/|app2/(tests|examples)/)'
+          }).Count -gt 0) { throw 'Product sources changed since the reused build' }
+          $output = Join-Path $env:RUNNER_TEMP 'mediadeka-torrent-windows-paired'
+          $archive = @(Get-ChildItem -LiteralPath $output -Filter '*-paired-validation.zip')
+          if ($archive.Count -ne 1) { throw 'Expected one paired validation archive' }
+          $hash = (Get-FileHash -LiteralPath $archive[0].FullName).Hash.ToLowerInvariant()
+          $checksums = Get-Content -LiteralPath (Join-Path $output 'SHA256SUMS-windows-x64-paired-validation.txt')
+          if ("$hash *$($archive[0].Name)" -cnotin $checksums) { throw 'Reused ZIP checksum mismatch' }
+          $installed = Join-Path $env:RUNNER_TEMP 'mediadeka-extracted-package'
+          Expand-Archive -LiteralPath $archive[0].FullName -DestinationPath $installed
+          $build = Get-Content -Raw -LiteralPath (Join-Path $installed 'build-info.json') | ConvertFrom-Json
+          if ($build.git_commit -ne $source.headSha -or $build.working_tree_dirty) { throw 'Reused ZIP source mismatch' }
+          Write-Host "Reused ZIP source: $($source.headSha); SHA-256: $hash"
+          "package_sha=$($source.headSha)" >> $env:GITHUB_OUTPUT
+      - name: Compare Windows worker launch conditions on owned FLAC
+        id: launch-probe
+        if: env.REUSE_RUN
+        continue-on-error: true
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          $installed = Join-Path $env:RUNNER_TEMP 'mediadeka-extracted-package'
+          $build = Get-Content -Raw -LiteralPath (Join-Path $installed 'build-info.json') | ConvertFrom-Json
+          $worker = Join-Path $installed 'mediadeka-torrent-worker.exe'
+          python app2/tests/torrent_acquisition_chain/windows_worker_launch_probe.py $worker $build.torrent_worker_sha256
+          if ($LASTEXITCODE -ne 0) { throw 'Worker launch baseline failed' }
+      - name: Run paired Windows acceptance
+        id: paired-acceptance
+        shell: pwsh
+        run: |
+          $installed = Join-Path $env:RUNNER_TEMP 'mediadeka-extracted-package'
+          $build = Get-Content -Raw -LiteralPath (Join-Path $installed 'build-info.json') | ConvertFrom-Json
+          $worker = Join-Path $installed 'mediadeka-torrent-worker.exe'
+          $env:MEDIADEKA_BUNDLED_TORRENT_WORKER_SHA256 = $build.torrent_worker_sha256
+          Push-Location app2
+          try {
+            cargo clippy --locked --release --target x86_64-pc-windows-msvc --features capture,windows-torrent-worker,embedded-dxbc --all-targets -- -D warnings
+            if ($LASTEXITCODE -ne 0) { throw 'Windows Clippy failed' }
+            $lines = @(cargo test --locked --release --config 'profile.release.package.mediadeka.opt-level=0' --target x86_64-pc-windows-msvc --lib --features capture,windows-torrent-worker,embedded-dxbc --no-run --message-format=json)
+            if ($LASTEXITCODE -ne 0) { throw 'Paired acceptance build failed' }
+          } finally {
+            Pop-Location
+          }
+          $tests = @($lines | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object {
+            $_.reason -eq 'compiler-artifact' -and $_.executable -and $_.profile.test -and $_.target.name -eq 'mediadeka'
+          })
+          if ($tests.Count -ne 1) { throw 'Expected one paired acceptance binary' }
+          $fixture = Join-Path $env:RUNNER_TEMP 'mediadeka-windows-app-fixture'
+          New-Item -ItemType Directory -Path $fixture -ErrorAction Stop | Out-Null
+          Copy-Item -LiteralPath $worker -Destination $fixture
+          Get-ChildItem -LiteralPath $installed -Filter '*.dll' -File | Copy-Item -Destination $fixture
+          Copy-Item -LiteralPath $tests[0].executable -Destination (Join-Path $fixture 'acceptance.exe')
+          $acceptance = Join-Path $fixture 'acceptance.exe'
+          Write-Host "Acceptance EXE SHA-256: $((Get-FileHash -LiteralPath $acceptance).Hash)"
+          foreach ($suite in @('acquisition::windows_worker_files::tests',
+                               'music::independent::', 'music::links::metadata::apple::tests',
+                               'ui::music::public_catalog::tests', '::quality_view::tests::',
+                               '::local_original::tests::')) {
+            $result = & $acceptance $suite --test-threads=1
+            $result | Write-Output
+            if ($LASTEXITCODE -ne 0 -or -not ($result -match '[1-9][0-9]* passed; 0 failed')) {
+              throw "Paired acceptance failed: $suite"
+            }
+          }
+          $env:MEDIADEKA_ACCEPT_NATIVE_AUDIO = '1'
+          $env:MEDIADEKA_LOCALIZATION_CAPTURE = '1'
+          $env:MEDIADEKA_KEEP_PREVIEW_FIXTURE = '1'
+          $native = 'acquisition::acceptance::network_acceptance::native'
+          $failed = @()
+          foreach ($case in @("${native}::windows_worker_exits_with_owner_and_releases_the_exclusive_runner",
+                              "${native}::cancelling_a_native_transfer_disconnects_and_does_not_import",
+                              "${native}::enrolled_https_reaches_libtorrent_import_and_native_playback_after_seed_shutdown",
+                              "${native}::native_resume::verified_native_pieces_survive_restart_and_are_not_requested_again")) {
+            $result = & $acceptance --ignored --exact $case --test-threads=1
+            $result | Write-Output
+            if ($LASTEXITCODE -ne 0 -or -not ($result -match '1 passed; 0 failed')) {
+              $failed += $case
+            }
+          }
+          if ($failed) { throw "Paired acceptance failed: $($failed -join ', ')" }
+      - uses: actions/cache/save@v4
+        if: ${{ !cancelled() && !env.REUSE_RUN && steps.vcpkg-cache.outputs.cache-hit != 'true' }}
+        continue-on-error: true
+        with:
+          path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
+          key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
+      - name: Probe live guest iTunes search and details
+        id: live-itunes
+        if: ${{ !cancelled() && (steps.paired-artifact.outcome == 'success' || steps.reuse-artifact.outcome == 'success') }}
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $acceptance = Join-Path $env:RUNNER_TEMP 'mediadeka-windows-app-fixture/acceptance.exe'
+          $test = 'music::independent::tests::guest_live_itunes_adapter_finds_artists_and_opens_details_without_accounts'
+          $result = & $acceptance --ignored --exact $test --test-threads=1
+          $result | Write-Output
+          if ($LASTEXITCODE -ne 0 -or -not ($result -match '1 passed; 0 failed')) {
+            throw 'The Windows runner could not complete the live iTunes probe'
+          }
+      - name: Capture the native guest and search regression scenario
+        id: capture-guest
+        if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || env.REUSE_RUN || (github.event_name == 'push' && github.ref == 'refs/heads/implementation/linear-github-issues')) && (steps.paired-artifact.outcome == 'success' || steps.reuse-artifact.outcome == 'success') }}
+        continue-on-error: true
+        timeout-minutes: 12
+        shell: pwsh
+        working-directory: app2
+        run: |
+          $installed = Join-Path $env:RUNNER_TEMP 'mediadeka-extracted-package'
+          $build = Get-Content -Raw -LiteralPath (Join-Path $installed 'build-info.json') | ConvertFrom-Json
+          $env:MEDIADEKA_BUNDLED_TORRENT_WORKER_SHA256 = $build.torrent_worker_sha256
+          $output = Join-Path $env:RUNNER_TEMP 'mediadeka-windows-catalog-ux'
+          cargo run --locked --release --config 'profile.release.package.mediadeka.opt-level=0' --target x86_64-pc-windows-msvc --example capture-window --features capture,windows-torrent-worker,embedded-dxbc -- --catalog-ux $output --compact
+          if ($LASTEXITCODE -ne 0) { throw 'Native guest and search capture failed' }
+      - name: Capture downloads after verified native import
+        id: capture-downloads
+        if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || env.REUSE_RUN || (github.event_name == 'push' && github.ref == 'refs/heads/implementation/linear-github-issues')) && (steps.paired-artifact.outcome == 'success' || steps.reuse-artifact.outcome == 'success') }}
+        continue-on-error: true
+        timeout-minutes: 5
+        shell: pwsh
+        working-directory: app2
+        run: |
+          $fixture = Join-Path $env:RUNNER_TEMP 'mediadeka-downloads-preview.txt'
+          if (!(Test-Path -LiteralPath $fixture -PathType Leaf)) {
+            throw 'No imported test FLAC: cannot capture a populated downloads panel'
+          }
+          $installed = Join-Path $env:RUNNER_TEMP 'mediadeka-extracted-package'
+          $build = Get-Content -Raw -LiteralPath (Join-Path $installed 'build-info.json') | ConvertFrom-Json
+          $env:MEDIADEKA_BUNDLED_TORRENT_WORKER_SHA256 = $build.torrent_worker_sha256
+          $output = Join-Path $env:RUNNER_TEMP 'mediadeka-windows-catalog-ux/downloads'
+          cargo run --locked --release --config 'profile.release.package.mediadeka.opt-level=0' --target x86_64-pc-windows-msvc --example capture-window --features capture,windows-torrent-worker,embedded-dxbc -- --downloads-preview $output
+          if ($LASTEXITCODE -ne 0) { throw 'Native downloads panel capture failed' }
+      - name: Capture populated native artist and album cards
+        id: capture-cards
+        if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || env.REUSE_RUN || (github.event_name == 'push' && github.ref == 'refs/heads/implementation/linear-github-issues')) && (steps.paired-artifact.outcome == 'success' || steps.reuse-artifact.outcome == 'success') }}
+        continue-on-error: true
+        timeout-minutes: 8
+        shell: pwsh
+        run: |
+          $acceptance = Join-Path $env:RUNNER_TEMP 'mediadeka-windows-app-fixture/acceptance.exe'
+          $env:MEDIADEKA_NATIVE_CARD_MATRIX = 'compact'
+          'Native cards: compact 100%, 150% and contrast/reduced-motion only. Wide, restart and hardware checks are outside this run.' >> $env:GITHUB_STEP_SUMMARY
+          $output = Join-Path $env:RUNNER_TEMP 'mediadeka-windows-catalog-ux'
+          $env:MEDIADEKA_UNIFIED_ARTIST_EVIDENCE = Join-Path $output 'artist'
+          $env:MEDIADEKA_UNIFIED_RELEASE_EVIDENCE = Join-Path $output 'album'
+          $prefix = 'ui::music::detail::related_acceptance'
+          $failed = @()
+          foreach ($case in @("${prefix}::unified_artist::native_unified_artist_profile", "${prefix}::unified_release::native_unified_release_profile")) {
+            $result = & $acceptance --ignored --exact $case --test-threads=1
+            $result | Write-Output
+            if ($LASTEXITCODE -ne 0 -or -not ($result -match '1 passed; 0 failed')) { $failed += $case }
+          }
+          if ($failed) { throw "Native card acceptance incomplete: $($failed -join ', ')" }
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || env.REUSE_RUN || (github.event_name == 'push' && github.ref == 'refs/heads/implementation/linear-github-issues')) && (steps.paired-artifact.outcome == 'success' || steps.reuse-artifact.outcome == 'success') }}
+        id: capture-artifact
+        with:
+          name: mediadeka-windows-catalog-ux
+          path: ${{ runner.temp }}/mediadeka-windows-catalog-ux
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Report Windows paired evidence
+        if: ${{ always() }}
+        continue-on-error: true
+        shell: pwsh
+        env:
+          CHECKOUT_SHA: ${{ steps.paired-checkout.outputs.commit }}
+          BUILT_PACKAGE_SHA: ${{ steps.build-paired.outputs.package_sha }}
+          REUSED_PACKAGE_SHA: ${{ steps.reuse-artifact.outputs.package_sha }}
+          CAPTURE_ARTIFACT_ID: ${{ steps.capture-artifact.outputs.artifact-id }}
+          BUILD_OUTCOME: ${{ steps.build-paired.outcome }}
+          UPLOAD_OUTCOME: ${{ steps.paired-artifact.outcome }}
+          REUSE_OUTCOME: ${{ steps.reuse-artifact.outcome }}
+          LAUNCH_OUTCOME: ${{ steps.launch-probe.outcome }}
+          PAIRED_OUTCOME: ${{ steps.paired-acceptance.outcome }}
+          ITUNES_OUTCOME: ${{ steps.live-itunes.outcome }}
+          GUEST_OUTCOME: ${{ steps.capture-guest.outcome }}
+          DOWNLOADS_OUTCOME: ${{ steps.capture-downloads.outcome }}
+          CARDS_OUTCOME: ${{ steps.capture-cards.outcome }}
+          CAPTURE_UPLOAD_OUTCOME: ${{ steps.capture-artifact.outcome }}
+        run: |
+          function EvidenceOutcome([string]$value) {
+            switch -CaseSensitive ($value) {
+              'success' { 'PASS' }
+              'failure' { 'FAILED' }
+              'cancelled' { 'CANCELLED' }
+              'skipped' { 'SKIPPED' }
+              default { 'NOT REPORTED' }
+            }
+          }
+          $checkout = 'not confirmed'
+          if ($env:CHECKOUT_SHA -cmatch '^[0-9a-f]{40}$') { $checkout = $env:CHECKOUT_SHA }
+          $package = 'not verified'
+          if ($env:BUILT_PACKAGE_SHA -cmatch '^[0-9a-f]{40}$') {
+            $package = "$env:BUILT_PACKAGE_SHA (new)"
+          } elseif ($env:REUSED_PACKAGE_SHA -cmatch '^[0-9a-f]{40}$') {
+            $package = "$env:REUSED_PACKAGE_SHA (reused)"
+          }
+          $captureArtifact = 'not published'
+          if ($env:CAPTURE_ARTIFACT_ID -cmatch '^[0-9]+$') {
+            $captureArtifact = $env:CAPTURE_ARTIFACT_ID
+          }
+          @(
+            '### Windows paired evidence (not release acceptance)'
+            ''
+            ('- Checkout commit: {0}' -f $checkout)
+            ('- Verified package source commit: {0}' -f $package)
+            ('- UI artifact ID: {0} (may contain partial evidence)' -f $captureArtifact)
+            ''
+            '| Check | Actual step outcome |'
+            '| --- | --- |'
+            ('| New ZIP provenance and packaged EXE smoke | {0} |' -f (EvidenceOutcome $env:BUILD_OUTCOME))
+            ('| New ZIP artifact upload | {0} |' -f (EvidenceOutcome $env:UPLOAD_OUTCOME))
+            ('| Reused ZIP provenance and eligibility | {0} |' -f (EvidenceOutcome $env:REUSE_OUTCOME))
+            ('| Reused worker launch comparison | {0} |' -f (EvidenceOutcome $env:LAUNCH_OUTCOME))
+            ('| Paired functional checks with bundled worker and libmpv | {0} |' -f (EvidenceOutcome $env:PAIRED_OUTCOME))
+            ('| Live guest iTunes search and details | {0} |' -f (EvidenceOutcome $env:ITUNES_OUTCOME))
+            ('| Guest and search UI (compact 100%) | {0} |' -f (EvidenceOutcome $env:GUEST_OUTCOME))
+            ('| Downloads UI after verified native import | {0} |' -f (EvidenceOutcome $env:DOWNLOADS_OUTCOME))
+            ('| Artist and album UI (compact 100%, 150%, contrast/reduced motion) | {0} |' -f (EvidenceOutcome $env:CARDS_OUTCOME))
+            ('| UI artifact upload step (not proof every capture succeeded) | {0} |' -f (EvidenceOutcome $env:CAPTURE_UPLOAD_OUTCOME))
+            ''
+            'UI or diagnostic failures can leave the job green so available artifacts can be uploaded.'
+            'Wide layouts, card restart, full native visual acceptance and physical audio output are not covered by this summary.'
+          ) >> $env:GITHUB_STEP_SUMMARY

@@ -46,7 +46,7 @@ impl Store {
             params![content, version, generation, bytes],
         )?;
         tx.execute(
-            "DELETE FROM artwork_palette WHERE rowid IN (SELECT rowid FROM artwork_palette ORDER BY rowid DESC LIMIT -1 OFFSET ?1)",
+            "DELETE FROM artwork_palette WHERE rowid IN (SELECT rowid FROM artwork_palette ORDER BY rowid LIMIT max(0, (SELECT count(*) FROM artwork_palette) - ?1))",
             [limit],
         )?;
         tx.commit()?;

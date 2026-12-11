@@ -2,8 +2,9 @@ use crate::{tr, trf};
 
 use chrono::{Datelike, Local, NaiveDate};
 use gpui::{
-    AccessibleAction, Context, Div, FocusHandle, FontWeight, Hsla, IntoElement, KeyDownEvent, Role,
-    Task, Window, accesskit::ActionData, div, prelude::*, px, relative, rgb,
+    AccessibleAction, AnyElement, Context, Div, FocusHandle, FontWeight, Hsla, IntoElement,
+    KeyDownEvent, Role, Task, Window, accesskit::ActionData, div, point, prelude::*, px, relative,
+    rgb,
 };
 
 use crate::{
@@ -35,6 +36,29 @@ use crate::{
 
 use super::{Activate, MainView, Page, button, fluid::ink_secondary};
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum StatsFilters {
+    Fixed,
+    Scroll,
+    Hidden,
+}
+
+impl StatsFilters {
+    fn back_focuses_summary_tab(self) -> bool {
+        self == Self::Scroll
+    }
+}
+
+fn stats_filter_placement(compact: bool, viewport_height: f32, detailed: bool) -> StatsFilters {
+    if !compact && viewport_height >= 560. {
+        StatsFilters::Fixed
+    } else if detailed {
+        StatsFilters::Hidden
+    } else {
+        StatsFilters::Scroll
+    }
+}
+
 const PERIODS: [(Period, &str, &str); 5] = [
     (
         Period::Four,
@@ -64,12 +88,38 @@ const PERIODS: [(Period, &str, &str); 5] = [
 ];
 
 #[derive(Default)]
-enum Report {
+enum Report<T> {
     #[default]
     Loading,
-    Ready(ListeningStatsReport),
+    Ready(T),
     Failed,
-    Retained(ListeningStatsReport),
+    Retained(T),
+}
+
+impl<T> Report<T> {
+    fn receive(&mut self, result: Result<T, ()>) {
+        *self = match result {
+            Ok(report) => Self::Ready(report),
+            Err(()) => match std::mem::take(self) {
+                Self::Ready(report) | Self::Retained(report) => Self::Retained(report),
+                _ => Self::Failed,
+            },
+        };
+    }
+}
+
+struct DetailData {
+    today: NaiveDate,
+    report: Report<ListeningStatsDetail>,
+}
+
+impl DetailData {
+    fn align_to_report_date(&mut self, today: NaiveDate) {
+        if self.today != today {
+            self.today = today;
+            self.report = Report::Loading;
+        }
+    }
 }
 
 #[derive(Default)]
@@ -82,7 +132,8 @@ pub(super) struct StatisticsUi {
     source: SourceFilter,
     source_choices: Vec<SourceFilter>,
     source_picker: Option<Select>,
-    report: Report,
+    summary_tab_focus: Option<FocusHandle>,
+    report: Report<ListeningStatsReport>,
     task: Option<Task<()>>,
     detail: Option<DetailView>,
     detail_task: Option<Task<()>>,
@@ -92,16 +143,16 @@ pub(super) struct StatisticsUi {
 struct DetailView {
     entity: ListeningStatsEntity,
     label: String,
-    today: NaiveDate,
+    data: DetailData,
     offset: gpui::Pixels,
     back_focus: FocusHandle,
-    result: Option<Result<ListeningStatsDetail, ()>>,
 }
 
 impl StatisticsUi {
     pub(super) fn new(cx: &Context<MainView>) -> Self {
         Self {
             source_picker: Some(Select::new(75, cx).with_trigger_width(216.)),
+            summary_tab_focus: Some(cx.focus_handle().tab_index(44).tab_stop(true)),
             ..Self::default()
         }
     }
@@ -116,10 +167,23 @@ impl StatisticsUi {
         self.generation
     }
 
-    pub(super) fn clear_detail(&mut self) {
+    fn cancel_detail_load(&mut self) {
         self.detail_generation = self.detail_generation.wrapping_add(1);
         self.detail_task.take();
+    }
+
+    pub(super) fn clear_detail(&mut self) {
+        self.cancel_detail_load();
         self.detail.take();
+    }
+
+    fn refresh_detail_for(&mut self, today: NaiveDate) -> bool {
+        let Some(detail) = &mut self.detail else {
+            return false;
+        };
+        detail.data.align_to_report_date(today);
+        self.cancel_detail_load();
+        true
     }
 
     pub(super) fn reset_source_picker(&mut self) {
@@ -197,7 +261,7 @@ impl MainView {
                     cx.notify();
                     return;
                 }
-                match result {
+                let refresh_detail = match result {
                     Ok(report) => {
                         if stats.source != SourceFilter::All
                             && !report.source_choices.contains(&stats.source)
@@ -211,19 +275,21 @@ impl MainView {
                             return;
                         }
                         stats.source_choices.clone_from(&report.source_choices);
-                        stats.report = Report::Ready(report);
+                        let today = report.today;
+                        stats.report.receive(Ok(report));
+                        stats.refresh_detail_for(today)
                     }
                     Err(error) => {
                         eprintln!("Не удалось прочитать статистику прослушивания: {error}");
-                        stats.report = match std::mem::take(&mut stats.report) {
-                            Report::Ready(report) | Report::Retained(report) => {
-                                Report::Retained(report)
-                            }
-                            _ => Report::Failed,
-                        };
+                        stats.report.receive(Err(()));
+                        false
                     }
+                };
+                if refresh_detail {
+                    view.load_listening_stats_detail(cx);
+                } else {
+                    cx.notify();
                 }
-                cx.notify();
             });
         }));
         cx.notify();
@@ -265,16 +331,21 @@ impl MainView {
         stats.detail = Some(DetailView {
             entity,
             label,
-            today: report.today,
+            data: DetailData {
+                today: report.today,
+                report: Report::Loading,
+            },
             offset,
             back_focus,
-            result: None,
         });
         reset_scroll(self);
         self.load_listening_stats_detail(cx);
     }
 
     fn load_listening_stats_detail(&mut self, cx: &mut Context<Self>) {
+        if self.music_page() != Page::History || !self.listening_stats_scope_matches() {
+            return;
+        }
         let scope = self.history.space_key();
         let stats = &mut self.history.statistics;
         let Some(detail) = stats.detail.as_mut() else {
@@ -283,8 +354,10 @@ impl MainView {
         if stats.detail_task.is_some() {
             return;
         }
-        detail.result = None;
-        let today = detail.today;
+        if matches!(detail.data.report, Report::Failed) {
+            detail.data.report = Report::Loading;
+        }
+        let today = detail.data.today;
         let entity = detail.entity.clone();
         let generation = stats.detail_generation;
         let period = stats.period;
@@ -313,8 +386,9 @@ impl MainView {
                     && stats.open
                     && stats.period == period
                     && let Some(detail) = &mut stats.detail
+                    && detail.data.today == today
                 {
-                    detail.result = Some(result.map_err(|_| ()));
+                    detail.data.report.receive(result.map_err(|_| ()));
                 }
                 cx.notify();
             });
@@ -331,9 +405,22 @@ impl MainView {
             .map(|detail| detail.offset);
         self.history.statistics.clear_detail();
         if let Some(offset) = offset {
-            ScrollSurface::Area(self.scroll.clone()).set_offset(offset);
+            self.scroll
+                .set_offset(point(self.scroll.offset().x, -offset));
         }
-        self.focus_history_space_filter(window, cx);
+        let placement = self.stats_filter_placement(window, false);
+        if let Some(focus) = self
+            .history
+            .statistics
+            .summary_tab_focus
+            .as_ref()
+            .filter(|_| placement.back_focuses_summary_tab())
+        {
+            window.focus(focus, cx);
+            cx.notify();
+        } else {
+            self.focus_history_space_filter(window, cx);
+        }
     }
 
     pub(in crate::ui) fn invalidate_listening_stats(&mut self, cx: &mut Context<Self>) {
@@ -343,7 +430,8 @@ impl MainView {
     }
 
     pub(super) fn history_sections(&self, margin: f32, cx: &Context<Self>) -> impl IntoElement {
-        let stats_open = self.history.statistics.open;
+        let stats = &self.history.statistics;
+        let stats_open = stats.open;
         let glass = self.glass_controls(cx);
         div()
             .id("history-sections")
@@ -361,8 +449,12 @@ impl MainView {
                     ("history-stats-tab", tr!("history.statistics"), true),
                 ]
                 .map(|(id, label, open)| {
-                    section_tab(id, label, stats_open == open, 44, glass).on_activate(cx.listener(
-                        move |view, _, _, cx| {
+                    section_tab(id, label, stats_open == open, 44, glass)
+                        .when_some(
+                            stats.summary_tab_focus.as_ref().filter(|_| open),
+                            |tab, focus| tab.track_focus(focus),
+                        )
+                        .on_activate(cx.listener(move |view, _, _, cx| {
                             if view.history.statistics.open == open {
                                 return;
                             }
@@ -377,10 +469,17 @@ impl MainView {
                                 view.history.statistics.reset_source_picker();
                                 cx.notify();
                             }
-                        },
-                    ))
+                        }))
                 }),
             )
+    }
+
+    fn stats_filter_placement(&self, window: &Window, detailed: bool) -> StatsFilters {
+        stats_filter_placement(
+            self.adaptive_content(window).compact(),
+            f32::from(window.viewport_size().height),
+            detailed,
+        )
     }
 
     pub(super) fn listening_stats_view(
@@ -432,11 +531,23 @@ impl MainView {
         };
         let refresh =
             || refresh_indicator("history-stats-refresh", tr!("history.stats.loading"), cx);
-        let body = if let Some(detail) = stats
+        let detail = stats
             .detail
             .as_ref()
-            .filter(|_| self.listening_stats_scope_matches())
-        {
+            .filter(|_| self.listening_stats_scope_matches());
+        let (fixed_filters, scrolling_filters) =
+            match self.stats_filter_placement(window, detail.is_some()) {
+                StatsFilters::Fixed => (
+                    Some(self.listening_stats_filters(margin, accounts, window, cx)),
+                    None,
+                ),
+                StatsFilters::Scroll => (
+                    None,
+                    Some(self.listening_stats_filters(margin, accounts, window, cx)),
+                ),
+                StatsFilters::Hidden => (None, None),
+            };
+        let body = if let Some(detail) = detail {
             self.listening_stats_detail_view(detail, cx)
                 .into_any_element()
         } else {
@@ -495,50 +606,7 @@ impl MainView {
             .min_w_0()
             .flex()
             .flex_col()
-            .child(
-                div()
-                    .id("history-stats-period")
-                    .accessibility_id("history-stats-period")
-                    .role(Role::TabList)
-                    .aria_label(tr!("history.stats.period"))
-                    .flex()
-                    .flex_wrap()
-                    .flex_none()
-                    .gap(px(5.))
-                    .px(px(margin))
-                    .py(px(6.))
-                    .children(PERIODS.map(|(period, id, label)| {
-                        section_tab(
-                            id,
-                            localization::text(label),
-                            stats.period == period,
-                            45,
-                            glass,
-                        )
-                        .on_activate(cx.listener(move |view, _, _, cx| {
-                            let stats = &mut view.history.statistics;
-                            if stats.period != period {
-                                stats.period = period;
-                                stats.clear_detail();
-                                stats.report = Report::Loading;
-                                reset_scroll(view);
-                                view.refresh_listening_stats(cx);
-                            }
-                        }))
-                    })),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .px(px(margin))
-                    .py(px(4.))
-                    .child(self.history_space_filter(
-                        tr!("history.stats.scope"),
-                        tr!("history.stats.scope-unbound"),
-                        cx,
-                    )),
-            )
-            .children(self.listening_stats_source_picker(margin, accounts, window, cx))
+            .children(fixed_filters.into_iter().flatten().flatten())
             .child(
                 div()
                     .relative()
@@ -553,11 +621,16 @@ impl MainView {
                             .child(
                                 div()
                                     .w_full()
-                                    .max_w(px(1140.))
-                                    .px(px(margin))
-                                    .pt(px(8.))
-                                    .pb(px(shell.scroll_content_padding()))
-                                    .child(body),
+                                    .children(scrolling_filters.into_iter().flatten().flatten())
+                                    .child(
+                                        div()
+                                            .w_full()
+                                            .max_w(px(1140.))
+                                            .px(px(margin))
+                                            .pt(px(8.))
+                                            .pb(px(shell.scroll_content_padding()))
+                                            .child(body),
+                                    ),
                             ),
                         surface.clone(),
                         true,
@@ -594,6 +667,66 @@ impl MainView {
                     )
                     .child(self.scrollbar_guide(surface, chrome, cx)),
             )
+    }
+
+    fn listening_stats_filters(
+        &self,
+        margin: f32,
+        accounts: &[AccountSummary],
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> [Option<AnyElement>; 3] {
+        let stats = &self.history.statistics;
+        let glass = self.glass_controls(cx);
+        [
+            Some(
+                div()
+                    .id("history-stats-period")
+                    .accessibility_id("history-stats-period")
+                    .role(Role::TabList)
+                    .aria_label(tr!("history.stats.period"))
+                    .flex()
+                    .flex_wrap()
+                    .flex_none()
+                    .gap(px(5.))
+                    .px(px(margin))
+                    .py(px(6.))
+                    .children(PERIODS.map(|(period, id, label)| {
+                        section_tab(
+                            id,
+                            localization::text(label),
+                            stats.period == period,
+                            45,
+                            glass,
+                        )
+                        .on_activate(cx.listener(move |view, _, _, cx| {
+                            let stats = &mut view.history.statistics;
+                            if stats.period != period {
+                                stats.period = period;
+                                stats.clear_detail();
+                                stats.report = Report::Loading;
+                                reset_scroll(view);
+                                view.refresh_listening_stats(cx);
+                            }
+                        }))
+                    }))
+                    .into_any_element(),
+            ),
+            Some(
+                div()
+                    .flex_none()
+                    .px(px(margin))
+                    .py(px(4.))
+                    .child(self.history_space_filter(
+                        tr!("history.stats.scope"),
+                        tr!("history.stats.scope-unbound"),
+                        cx,
+                    ))
+                    .into_any_element(),
+            ),
+            self.listening_stats_source_picker(margin, accounts, window, cx)
+                .map(IntoElement::into_any_element),
+        ]
     }
 
     fn listening_stats_source_picker(
@@ -729,61 +862,92 @@ impl MainView {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(detail.label.clone()),
             );
-        match &detail.result {
-            None => block.child(loading_state(
-                "history-stats-detail-loading",
-                tr!("history.stats.loading"),
-                cx,
-            )),
-            Some(Err(())) => block.child(
-                error_state(
-                    "history-stats-detail-error",
-                    tr!("history.stats.loading-error"),
-                    None,
+        let retry = || {
+            control("history-stats-detail-retry", tr!("history.stats.retry"))
+                .on_activate(cx.listener(|view, _, _, cx| view.load_listening_stats_detail(cx)))
+        };
+        let details = match &detail.data.report {
+            Report::Loading => {
+                return block.child(loading_state(
+                    "history-stats-detail-loading",
+                    tr!("history.stats.loading"),
                     cx,
+                ));
+            }
+            Report::Failed => {
+                return block.child(
+                    error_state(
+                        "history-stats-detail-error",
+                        tr!("history.stats.loading-error"),
+                        None,
+                        cx,
+                    )
+                    .child(retry()),
+                );
+            }
+            Report::Ready(details) | Report::Retained(details) => details,
+        };
+        let block = block.when(matches!(detail.data.report, Report::Retained(_)), |block| {
+            if self.history.statistics.detail_task.is_some() {
+                block.child(refresh_indicator(
+                    "history-stats-detail-refresh",
+                    tr!("history.stats.loading"),
+                    cx,
+                ))
+            } else {
+                block.child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(tokens::space::SM))
+                        .child(inline_notice(
+                            "history-stats-detail-refresh-error",
+                            tr!("history.stats.retained"),
+                            NoticeTone::Warning,
+                            cx,
+                        ))
+                        .child(retry()),
                 )
-                .child(
-                    control("history-stats-detail-retry", tr!("history.stats.retry")).on_activate(
-                        cx.listener(|view, _, _, cx| view.load_listening_stats_detail(cx)),
-                    ),
-                ),
-            ),
-            Some(Ok(details)) if details.days.is_empty() => block.child(
+            }
+        });
+        if details.days.is_empty() {
+            return block.child(
                 div()
                     .text_color(ink.secondary)
                     .child(tr!("history.stats.no-period-data")),
-            ),
-            Some(Ok(details)) => block
-                .child(
-                    div()
-                        .id("history-stats-detail-totals")
-                        .role(Role::Status)
-                        .child(stats_totals(details.listened_ms, details.plays)),
-                )
-                .child(
-                    div()
-                        .text_size(px(tokens::text::CAPTION))
-                        .text_color(ink.secondary)
-                        .child(tr!("history.stats.detail-days-note")),
-                )
-                .children(details.days.iter().map(|day| {
-                    let date = readable_date(&day.date.to_string());
-                    let value = stats_totals(day.listened_ms, day.plays);
-                    div()
-                        .id(format!("history-stats-detail-{}", day.date))
-                        .role(Role::Group)
-                        .aria_label(format!("{date}. {value}"))
-                        .flex()
-                        .flex_wrap()
-                        .justify_between()
-                        .gap(px(tokens::space::SM))
-                        .py(px(tokens::space::XS))
-                        .border_b_1()
-                        .border_color(ink.rule)
-                        .child(date)
-                        .child(div().text_color(ink.secondary).child(value))
-                })),
+            );
         }
+        block
+            .child(
+                div()
+                    .id("history-stats-detail-totals")
+                    .role(Role::Status)
+                    .child(stats_totals(details.listened_ms, details.plays)),
+            )
+            .child(
+                div()
+                    .text_size(px(tokens::text::CAPTION))
+                    .text_color(ink.secondary)
+                    .child(tr!("history.stats.detail-days-note")),
+            )
+            .children(details.days.iter().map(|day| {
+                let date = readable_date(&day.date.to_string());
+                let value = stats_totals(day.listened_ms, day.plays);
+                div()
+                    .id(format!("history-stats-detail-{}", day.date))
+                    .role(Role::Group)
+                    .aria_label(format!("{date}. {value}"))
+                    .flex()
+                    .flex_wrap()
+                    .justify_between()
+                    .gap(px(tokens::space::SM))
+                    .py(px(tokens::space::XS))
+                    .border_b_1()
+                    .border_color(ink.rule)
+                    .child(date)
+                    .child(div().text_color(ink.secondary).child(value))
+            }))
     }
 }
 
@@ -933,6 +1097,12 @@ impl StatisticsInk {
             plays: span.plays,
             listened_ms: span.listened_ms,
         });
+        let change = current
+            .as_ref()
+            .zip(previous.as_ref())
+            .and_then(|(current, previous)| {
+                measurement_change(current, previous, report.coverage_start)
+            });
         let summary = |id, label: &'static str, span: MeasurementSpan| {
             let start = readable_date(&span.start.to_string());
             let end = readable_date(&span.end.to_string());
@@ -941,19 +1111,11 @@ impl StatisticsInk {
             } else {
                 trf!("history.stats.week-range", first = start, last = end)
             };
-            let measured = report.coverage_start.is_some_and(|first| first <= span.end);
-            let value = if measured {
-                trf!(
-                    "history.stats.totals",
-                    time = format_duration(span.listened_ms),
-                    count = play_count(span.plays)
-                )
-            } else {
-                tr!("history.stats.unmeasured").to_owned()
+            let coverage = span.coverage(report.coverage_start);
+            let value = match coverage {
+                MeasurementCoverage::Unmeasured => tr!("history.stats.unmeasured").to_owned(),
+                _ => stats_totals(span.listened_ms, span.plays),
             };
-            let partial = report
-                .coverage_start
-                .is_some_and(|first| first > span.start && first <= span.end);
             div()
                 .id(id)
                 .role(Role::Group)
@@ -975,7 +1137,7 @@ impl StatisticsInk {
                         .child(dates),
                 )
                 .child(div().text_size(px(tokens::text::BODY)).child(value))
-                .when(partial, |row| {
+                .when(matches!(coverage, MeasurementCoverage::Partial(_)), |row| {
                     row.child(
                         div()
                             .text_size(px(tokens::text::CAPTION))
@@ -1015,6 +1177,16 @@ impl StatisticsInk {
                         )
                     })),
             )
+            .children(change.map(|label| {
+                div()
+                    .id("history-stats-period-change")
+                    .accessibility_id("history-stats-period-change")
+                    .role(Role::Label)
+                    .aria_label(label.clone())
+                    .text_size(px(tokens::text::CAPTION))
+                    .text_color(self.secondary)
+                    .child(label)
+            }))
     }
 
     fn weeks(&self, report: &ListeningStatsReport) -> Div {
@@ -1043,7 +1215,7 @@ impl StatisticsInk {
                         last = day_month(end.day(), end.month())
                     )
                 };
-                let time = week_time(week.listened_ms, end, report.coverage_start);
+                let time = week_time(week.listened_ms, week.start, end, report.coverage_start);
                 let id = format!("history-stats-week-{}", week.start);
                 let fraction = if max == 0 {
                     0.
@@ -1227,6 +1399,12 @@ struct MeasurementSpan {
     listened_ms: u64,
 }
 
+impl MeasurementSpan {
+    fn coverage(&self, first: Option<NaiveDate>) -> MeasurementCoverage {
+        MeasurementCoverage::in_span(self.start, self.end, first)
+    }
+}
+
 fn source_filter_label(filter: &SourceFilter, accounts: &[AccountSummary]) -> String {
     match filter {
         SourceFilter::All => tr!("history.stats.all-audio-sources").to_owned(),
@@ -1273,11 +1451,56 @@ fn heading(id: &'static str, text: &'static str) -> impl IntoElement {
         .child(text)
 }
 
-fn week_time(ms: u64, end: NaiveDate, coverage_start: Option<NaiveDate>) -> String {
-    if coverage_start.is_none_or(|start| end < start) {
-        tr!("history.stats.unmeasured").to_owned()
-    } else {
-        format_duration(ms)
+enum MeasurementCoverage {
+    Unmeasured,
+    Partial(NaiveDate),
+    Covered,
+}
+
+impl MeasurementCoverage {
+    fn in_span(start: NaiveDate, end: NaiveDate, first: Option<NaiveDate>) -> Self {
+        match first {
+            Some(first) if first <= start => Self::Covered,
+            Some(first) if first <= end => Self::Partial(first),
+            _ => Self::Unmeasured,
+        }
+    }
+}
+
+fn measurement_change(
+    current: &MeasurementSpan,
+    previous: &MeasurementSpan,
+    first: Option<NaiveDate>,
+) -> Option<String> {
+    if !matches!(current.coverage(first), MeasurementCoverage::Covered)
+        || !matches!(previous.coverage(first), MeasurementCoverage::Covered)
+    {
+        return None;
+    }
+    let time = signed_change(current.listened_ms, previous.listened_ms, format_duration);
+    let count = signed_change(current.plays, previous.plays, play_count);
+    Some(trf!("history.stats.period-change", time, count))
+}
+
+fn signed_change(current: u64, previous: u64, format: impl FnOnce(u64) -> String) -> String {
+    let sign = match current.cmp(&previous) {
+        std::cmp::Ordering::Less => "−",
+        std::cmp::Ordering::Equal => "",
+        std::cmp::Ordering::Greater => "+",
+    };
+    let magnitude = format(current.abs_diff(previous));
+    format!("{sign}{magnitude}")
+}
+
+fn week_time(ms: u64, start: NaiveDate, end: NaiveDate, first: Option<NaiveDate>) -> String {
+    match MeasurementCoverage::in_span(start, end, first) {
+        MeasurementCoverage::Unmeasured => tr!("history.stats.unmeasured").to_owned(),
+        MeasurementCoverage::Partial(first) => trf!(
+            "history.stats.week-partial",
+            time = format_duration(ms),
+            date = readable_date(&first.to_string())
+        ),
+        MeasurementCoverage::Covered => format_duration(ms),
     }
 }
 
@@ -1311,16 +1534,129 @@ mod tests {
     use chrono::Days;
 
     #[test]
-    fn recorded_zero_and_unmeasured_weeks_have_distinct_labels() {
+    fn short_or_compact_stats_keep_filters_out_of_the_fixed_chrome() {
+        for (compact, height) in [
+            (true, 400.),
+            (true, 400. / 1.5),
+            (false, 400.),
+            (true, 900.),
+        ] {
+            assert_eq!(
+                stats_filter_placement(compact, height, false),
+                StatsFilters::Scroll
+            );
+            assert_eq!(
+                stats_filter_placement(compact, height, true),
+                StatsFilters::Hidden
+            );
+        }
+        assert_eq!(
+            stats_filter_placement(false, 560., false),
+            StatsFilters::Fixed
+        );
+        assert_eq!(
+            stats_filter_placement(false, 560., true),
+            StatsFilters::Fixed
+        );
+    }
+
+    #[test]
+    fn stats_back_focus_stays_outside_compact_scroll_and_keeps_wide_filter_target() {
+        for height in [400., 400. / 1.5] {
+            let returned = stats_filter_placement(true, height, false);
+            assert!(returned.back_focuses_summary_tab());
+        }
+        let wide = stats_filter_placement(false, 720., false);
+        assert_eq!(wide, StatsFilters::Fixed);
+        assert!(!wide.back_focuses_summary_tab());
+    }
+
+    #[test]
+    fn detail_refresh_retains_same_day_results_but_never_the_previous_day() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 31).unwrap();
+        let measured = |listened_ms| ListeningStatsDetail {
+            plays: 1,
+            listened_ms,
+            days: Vec::new(),
+        };
+        let mut detail = DetailData {
+            today,
+            report: Report::Ready(measured(60_000)),
+        };
+        detail.align_to_report_date(today);
+        assert!(matches!(&detail.report, Report::Ready(value) if value.listened_ms == 60_000));
+        detail.report.receive(Err(()));
+        assert!(matches!(&detail.report, Report::Retained(value) if value.listened_ms == 60_000));
+        detail.report.receive(Ok(measured(120_000)));
+        assert!(matches!(&detail.report, Report::Ready(value) if value.listened_ms == 120_000));
+
+        let tomorrow = today.succ_opt().unwrap();
+        detail.align_to_report_date(tomorrow);
+        assert_eq!(detail.today, tomorrow);
+        assert!(matches!(detail.report, Report::Loading));
+        detail.report.receive(Err(()));
+        assert!(matches!(detail.report, Report::Failed));
+    }
+
+    #[test]
+    fn period_change_compares_covered_measured_time_and_plays_independently() {
+        let first = NaiveDate::from_ymd_opt(2026, 11, 23).unwrap();
+        let span = |offset, listened_ms, plays| MeasurementSpan {
+            start: first + Days::new(offset),
+            end: first + Days::new(offset + 6),
+            listened_ms,
+            plays,
+        };
+        let previous = span(0, 60_000, 5);
+        let selected = span(7, 180_000, 3);
+        for start in [None, Some(first + Days::new(1)), Some(selected.start)] {
+            assert_eq!(measurement_change(&selected, &previous, start), None);
+        }
+        assert_eq!(
+            measurement_change(&selected, &previous, Some(first)).as_deref(),
+            Some("К предыдущему периоду: +2 мин · −2 прослушивания")
+        );
+        localization::activate(localization::Locale::English);
+        let zero = span(0, 0, 0);
+        assert_eq!(
+            measurement_change(&selected, &zero, Some(first)).as_deref(),
+            Some("Change from previous period: +3 min · +3 plays")
+        );
+        assert_eq!(
+            measurement_change(&span(7, 0, 0), &previous, Some(first)).as_deref(),
+            Some("Change from previous period: −1 min · −5 plays")
+        );
+        assert_eq!(
+            measurement_change(&span(7, 0, 0), &zero, Some(first)).as_deref(),
+            Some("Change from previous period: 0 s · 0 plays")
+        );
+    }
+
+    #[test]
+    fn weekly_labels_distinguish_covered_zero_partial_measurement_and_missing_data() {
         let monday = NaiveDate::from_ymd_opt(2026, 11, 23).unwrap();
         let sunday = monday + Days::new(6);
-        assert_eq!(week_time(0, sunday, None), "Нет замеров");
+        assert_eq!(week_time(0, monday, sunday, None), "Нет замеров");
         assert_eq!(
-            week_time(0, sunday, Some(sunday + Days::new(1))),
+            week_time(0, monday, sunday, Some(sunday + Days::new(1))),
             "Нет замеров"
         );
-        assert_eq!(week_time(0, sunday, Some(monday)), "0 с");
-        assert_eq!(week_time(375, sunday, Some(sunday)), "< 1 с");
-        assert_eq!(week_time(7_500_000, sunday, Some(sunday)), "2 ч 5 мин");
+        assert_eq!(week_time(0, monday, sunday, Some(monday)), "0 с");
+        assert_eq!(
+            week_time(375, monday, sunday, Some(sunday)),
+            format!("< 1 с · замеры с {}", readable_date(&sunday.to_string()))
+        );
+        assert_eq!(
+            week_time(7_500_000, sunday, sunday, Some(sunday)),
+            "2 ч 5 мин"
+        );
+        localization::activate(localization::Locale::English);
+        assert_eq!(
+            week_time(375, monday, sunday, Some(sunday)),
+            format!(
+                "< 1 s · measured since {}",
+                readable_date(&sunday.to_string())
+            )
+        );
     }
 }

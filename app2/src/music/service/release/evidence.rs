@@ -162,9 +162,9 @@ pub(super) fn compatible(left: &MusicPage, right: &MusicPage) -> bool {
             .zip(release_id(right))
             .is_none_or(|(a, b)| a.eq_ignore_ascii_case(b))
         && compatible_edition_labels(
-            &recording_title(left),
+            &left.title,
             left.version.as_deref(),
-            &recording_title(right),
+            &right.title,
             right.version.as_deref(),
         )
         && same_credits(&left.artists, &right.artists)

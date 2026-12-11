@@ -1,3 +1,4 @@
+mod acquisition;
 mod appearance;
 mod integrations;
 mod localization;

@@ -207,9 +207,8 @@ fn error_message(error: CheckError) -> &'static str {
         CheckError::Network => {
             crate::tr!("settings.updates.network-error")
         }
-        CheckError::HttpStatus(403 | 429) => {
-            crate::tr!("settings.updates.rate-limited")
-        }
+        CheckError::RateLimited => crate::tr!("settings.updates.rate-limited"),
+        CheckError::HttpStatus(403) => crate::tr!("settings.updates.access-denied"),
         CheckError::HttpStatus(_) => {
             crate::tr!("settings.updates.no-response")
         }

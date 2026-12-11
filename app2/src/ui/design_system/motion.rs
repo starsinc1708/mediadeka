@@ -182,6 +182,12 @@ impl Slide {
         }
     }
 
+    pub(in crate::ui) fn retarget(&mut self, target: f32, now: Duration, duration: Duration) {
+        if self.target != target || (duration.is_zero() && self.active(now)) {
+            *self = Self::new(self.position(now), target, now, duration);
+        }
+    }
+
     pub(in crate::ui) fn position(self, now: Duration) -> f32 {
         if !self.active(now) {
             return self.target;
@@ -219,6 +225,30 @@ mod tests {
                 previous = value;
             }
         }
+    }
+
+    #[test]
+    fn menu_hover_reverses_then_settles_without_restarting_when_motion_returns() {
+        let ms = Duration::from_millis;
+        let mut slide = Slide::new(0., 0., ms(0), ms(0));
+        slide.retarget(1., ms(0), MOTION.instant());
+        let mid = slide.position(ms(20));
+        assert!(mid > 0. && mid < 1.);
+        slide.retarget(1., ms(20), MOTION.instant());
+        assert_eq!(slide.position(ms(20)), mid);
+        slide.retarget(0., ms(20), MOTION.instant());
+        assert_eq!(slide.position(ms(20)), mid);
+        assert!(slide.active(ms(30)));
+        slide.retarget(0., ms(30), Duration::ZERO);
+        assert_eq!(slide.position(ms(30)), 0.);
+        assert!(!slide.active(ms(30)));
+        slide.retarget(0., ms(31), MOTION.instant());
+        assert!(!slide.active(ms(31)));
+        slide.retarget(1., ms(32), MOTION.instant());
+        assert!(slide.active(ms(33)));
+        slide.retarget(1., ms(33), Duration::ZERO);
+        assert_eq!(slide.position(ms(33)), 1.);
+        assert!(!slide.active(ms(33)));
     }
 
     #[test]

@@ -1,6 +1,7 @@
 use std::time::Instant;
 
 use crate::{
+    model::PublicLink,
     music::{
         CatalogId, ObjectKind, ObjectRef,
         library::{EntryKey, LibraryGroup, LibrarySort, Scope},
@@ -136,6 +137,9 @@ pub(in crate::ui) enum Route {
     Library(LibraryTab),
     Playlist(Target),
     SmartPlaylist(i64),
+    PublicMusic {
+        link: crate::model::PublicLink,
+    },
     Object(MusicTarget),
     Catalog {
         id: crate::music::CatalogId,
@@ -170,7 +174,10 @@ impl Route {
             Self::Library(tab) => tab.page(),
             Self::Playlist(_) => Page::Playlist,
             Self::SmartPlaylist(_) => Page::SmartPlaylist,
-            Self::Object(_) | Self::Catalog { .. } | Self::LocalTrack(_) => Page::Object,
+            Self::PublicMusic { .. }
+            | Self::Object(_)
+            | Self::Catalog { .. }
+            | Self::LocalTrack(_) => Page::Object,
             Self::Station(_) => Page::Station,
             Self::Video => Page::Video,
             Self::Settings => Page::Settings,
@@ -179,6 +186,9 @@ impl Route {
 
     pub(in crate::ui) fn same_destination(&self, other: &Self) -> bool {
         match (self, other) {
+            (Self::PublicMusic { link: a, .. }, Self::PublicMusic { link: b, .. }) => {
+                a.same_address(b)
+            }
             (Self::Catalog { id: a, .. }, Self::Catalog { id: b, .. }) => a == b,
             (Self::Object(a), Self::Object(b)) | (Self::Station(a), Self::Station(b)) => {
                 a.object == b.object && a.profile == b.profile
@@ -347,6 +357,7 @@ pub(in crate::ui) struct PlaylistLocation {
 
 #[derive(Clone, Eq, PartialEq)]
 pub(in crate::ui) enum SearchResultKey {
+    Public(crate::model::PublicLink),
     Saved(EntryKey),
     Catalog(ObjectRef, Option<String>),
 }
@@ -357,6 +368,14 @@ pub(in crate::ui) struct SearchLocation {
     pub(in crate::ui) session: Option<(ProviderId, String)>,
     pub(in crate::ui) sources: Option<crate::music::library::SearchSources>,
     pub(in crate::ui) focus: Option<SearchResultKey>,
+    pub(in crate::ui) independent_scope: bool,
+    pub(in crate::ui) independent_requested: bool,
+}
+
+#[derive(Clone)]
+pub(in crate::ui) struct PublicRelation {
+    pub(in crate::ui) link: PublicLink,
+    pub(in crate::ui) disc_track: Option<(u32, u32)>,
 }
 
 /// The single page state kept by a history entry. The variant follows the
@@ -390,6 +409,7 @@ struct Entry {
     route: Route,
     state: PageState,
     artwork_origin: Option<gpui::SpanId>,
+    public_relation: Option<(PublicLink, PublicRelation)>,
     service_space: Option<ProviderId>,
 }
 
@@ -400,6 +420,7 @@ impl Entry {
             route,
             state,
             artwork_origin: None,
+            public_relation: None,
             service_space: None,
         }
     }
@@ -539,7 +560,19 @@ impl Routes {
     }
 
     pub(in crate::ui) fn push(&mut self, route: Route) {
+        self.push_with_public_relation(route, None);
+    }
+
+    pub(super) fn push_with_public_relation(
+        &mut self,
+        route: Route,
+        origin: Option<PublicRelation>,
+    ) {
         if !self.current().same_destination(&route) {
+            let public_relation = origin.and_then(|origin| match self.current() {
+                Route::PublicMusic { link } => Some((link.clone(), origin)),
+                _ => None,
+            });
             let inherited_sources = matches!(route, Route::Library(_))
                 .then(|| {
                     self.history[..=self.position]
@@ -563,6 +596,7 @@ impl Routes {
                     | Route::LocalTrack(_)
             );
             let mut entry = Entry::new(route);
+            entry.public_relation = public_relation;
             if inherit {
                 entry.service_space = self.service_space();
             }
@@ -577,6 +611,18 @@ impl Routes {
             }
             self.select(self.history.len() - 1);
         }
+    }
+
+    pub(super) fn public_relation_for_back(&self) -> Option<PublicRelation> {
+        let Entry {
+            route: Route::PublicMusic { link },
+            ..
+        } = self.history.get(self.position.checked_sub(1)?)?
+        else {
+            return None;
+        };
+        let (source, origin) = self.history[self.position].public_relation.as_ref()?;
+        source.same_address(link).then(|| origin.clone())
     }
 
     pub(in crate::ui) fn can_step(&self, forward: bool) -> bool {

@@ -1,3 +1,5 @@
+mod snapshots;
+
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -18,6 +20,7 @@ use crate::{
 
 use super::super::{HomeMode, Page};
 use super::{Job, MainView, Started};
+use snapshots::Snapshots;
 
 #[derive(Default)]
 pub(super) struct DailyUi {
@@ -28,11 +31,36 @@ pub(super) struct DailyUi {
 
 #[derive(Default)]
 struct CategoryUi {
-    visible: Option<(Key, DailyMix)>,
-    deferred: Option<(Key, DailyMix)>,
-    request: Option<(Key, i64, Job)>,
+    snapshots: Snapshots,
+    request: Option<(MixRequest, Job)>,
     attempted: Option<(Key, i64)>,
     notice: Option<(Key, i64, &'static str)>,
+}
+
+#[derive(Clone, Copy)]
+struct MixRequest {
+    key: Key,
+    day: i64,
+    force: bool,
+}
+
+impl MixRequest {
+    fn matches(self, key: Key, day: i64) -> bool {
+        self.key == key && self.day == day
+    }
+}
+
+fn preserve_refresh(request: Option<MixRequest>, key: Option<Key>, day: i64) -> bool {
+    request.is_some_and(|request| request.force && key.is_some_and(|key| request.matches(key, day)))
+}
+
+fn play_validation_is_current(
+    checked_day: i64,
+    current_day: i64,
+    snapshot: (i64, u64),
+    visible_snapshot: Option<(i64, u64)>,
+) -> bool {
+    checked_day == current_day && visible_snapshot == Some(snapshot)
 }
 
 impl DailyUi {
@@ -138,10 +166,8 @@ impl MainView {
     ) -> Option<&DailyMix> {
         let key = self.daily_mix_key(category)?;
         self.home.mix.daily.categories[category.index()]
-            .visible
-            .as_ref()
-            .filter(|(visible, _)| *visible == key)
-            .map(|(_, mix)| mix)
+            .snapshots
+            .visible(key, category.today())
     }
 
     pub(in crate::ui::home) fn home_personal_mix_stale(
@@ -163,7 +189,7 @@ impl MainView {
             daily.categories[category.index()]
                 .request
                 .as_ref()
-                .is_some_and(|(pending, _, _)| *pending == key)
+                .is_some_and(|(pending, _)| pending.matches(key, category.today()))
                 || daily
                     .play
                     .as_ref()
@@ -223,18 +249,45 @@ impl MainView {
         self.request_home_daily_mix(category, true, cx);
     }
 
+    pub(super) fn daily_local_recommendation_hidden(
+        &mut self,
+        identity: &LikeIdentity,
+        cx: &mut Context<Self>,
+    ) {
+        if identity.provider.is_some() || identity.profile.is_some() {
+            return;
+        }
+        let key = self.daily_mix_key(Category::Daily);
+        let daily = &mut self.home.mix.daily;
+        let state = &mut daily.categories[Category::Daily.index()];
+        state.snapshots.remove_hidden_local_recording(&identity.id);
+        let interrupted = state.request.take().map(|(request, _)| request);
+        let today = Category::Daily.today();
+        let needs_reload = key.is_some_and(|key| state.snapshots.visible(key, today).is_none());
+        if daily
+            .play
+            .as_ref()
+            .is_some_and(|(category, _)| *category == Category::Daily)
+        {
+            daily.play = None;
+        }
+        if interrupted.is_some() || needs_reload {
+            state.attempted = None;
+            self.request_home_daily_mix(
+                Category::Daily,
+                preserve_refresh(interrupted, key, today),
+                cx,
+            );
+        }
+    }
+
     pub(in crate::ui) fn publish_deferred_home_daily_mix(&mut self, cx: &mut Context<Self>) {
         for category in Category::ALL {
             let Some(key) = self.daily_mix_key(category) else {
                 continue;
             };
             let state = &mut self.home.mix.daily.categories[category.index()];
-            if state
-                .deferred
-                .as_ref()
-                .is_some_and(|(pending, _)| *pending == key)
-            {
-                state.visible = state.deferred.take();
+            if state.snapshots.publish(key, category.today()) {
                 cx.notify();
             }
         }
@@ -252,20 +305,13 @@ impl MainView {
                 || state
                     .request
                     .as_ref()
-                    .is_some_and(|(pending, at, _)| *pending == key && *at == day))
+                    .is_some_and(|(request, _)| request.matches(key, day)))
         {
             return;
         }
         state.attempted = None;
         state.request = None;
         state.notice = None;
-        if state
-            .deferred
-            .as_ref()
-            .is_some_and(|(pending, _)| *pending != key)
-        {
-            state.deferred = None;
-        }
         let requested_at = chrono::Utc::now()
             .timestamp_nanos_opt()
             .unwrap_or_default()
@@ -284,6 +330,11 @@ impl MainView {
                         if !running.load(Ordering::Acquire)
                             && view.daily_mix_key(category) == Some(key)
                         {
+                            if category.today() != day {
+                                view.home.mix.daily.categories[category.index()].request = None;
+                                view.sync_home_daily_mix(cx);
+                                return;
+                            }
                             view.accept_daily_mix(key, mix, cx);
                             if ready {
                                 view.finish_daily_mix(key, day, None, cx);
@@ -301,7 +352,14 @@ impl MainView {
             let work = running.clone();
             let generated = crate::runtime::disk()
                 .spawn(move || {
-                    daily::generate(&Store::open_default()?, key, day, requested_at, &work)
+                    daily::generate(
+                        &Store::open_default()?,
+                        key,
+                        day,
+                        requested_at,
+                        force,
+                        &work,
+                    )
                 })
                 .await;
             let _ = view.update(cx, |view, cx| {
@@ -321,8 +379,7 @@ impl MainView {
                     Ok(None) => {
                         if category != Category::Daily {
                             let state = &mut view.home.mix.daily.categories[category.index()];
-                            state.visible = None;
-                            state.deferred = None;
+                            state.snapshots.clear(key);
                         }
                         Some(category_label(category, DailyLabel::Empty))
                     }
@@ -335,8 +392,7 @@ impl MainView {
             });
         });
         self.home.mix.daily.categories[category.index()].request = Some((
-            key,
-            day,
+            MixRequest { key, day, force },
             Job {
                 cancelled,
                 _task: task,
@@ -347,16 +403,9 @@ impl MainView {
 
     fn accept_daily_mix(&mut self, key: Key, mix: DailyMix, cx: &mut Context<Self>) {
         let state = &mut self.home.mix.daily.categories[key.category.index()];
-        let has_visible_mix = state
-            .visible
-            .as_ref()
-            .is_some_and(|(visible, _)| *visible == key);
-        if has_visible_mix && self.scroll.offset().y < Pixels::ZERO {
-            state.deferred = Some((key, mix));
-        } else {
-            state.visible = Some((key, mix));
-            state.deferred = None;
-        }
+        state
+            .snapshots
+            .accept(key, mix, self.scroll.offset().y < Pixels::ZERO);
         cx.notify();
     }
 
@@ -386,6 +435,9 @@ impl MainView {
         let Some(mix) = self.home_personal_mix(category, cx) else {
             return;
         };
+        if category == Category::Daily && self.home.mix.feedback.local_hide_pending() {
+            return;
+        }
         let (day, generated_at) = (mix.day, mix.generated_at);
         let tracks = mix.tracks.clone();
         let route = self.workspace.routes.selection().0;
@@ -394,15 +446,13 @@ impl MainView {
         let running = cancelled.clone();
         let task = cx.spawn_in(window, async move |view, cx| {
             let check = running.clone();
-            let result = crate::runtime::disk()
+            let (checked_day, result) = crate::runtime::disk()
                 .spawn(move || {
-                    daily::available_tracks(
-                        &Store::open_default()?,
-                        category,
-                        category.today(),
-                        tracks,
-                        &check,
-                    )
+                    let checked_day = category.today();
+                    let result = Store::open_default().and_then(|store| {
+                        daily::available_tracks(&store, category, checked_day, tracks, &check)
+                    });
+                    (checked_day, result)
                 })
                 .await;
             let _ = view.update_in(cx, |view, window, cx| {
@@ -410,31 +460,39 @@ impl MainView {
                     return;
                 }
                 view.home.mix.daily.play = None;
-                if view.workspace.routes.selection().0 != route
+                let current_day = category.today();
+                if (category == Category::Daily && view.home.mix.feedback.local_hide_pending())
+                    || view.workspace.routes.selection().0 != route
                     || view.daily_mix_key(category) != Some(key)
                     || view.player.read(cx).snapshot().queue_revision != queue
-                    || view
-                        .home_personal_mix(category, cx)
-                        .is_none_or(|mix| (mix.day, mix.generated_at) != (day, generated_at))
+                    || !play_validation_is_current(
+                        checked_day,
+                        current_day,
+                        (day, generated_at),
+                        view.home_personal_mix(category, cx)
+                            .map(|mix| (mix.day, mix.generated_at)),
+                    )
                 {
                     cx.notify();
                     return;
                 }
                 let tracks = match result {
                     Ok(tracks) if !tracks.is_empty() => tracks,
-                    other => {
-                        let unavailable = other.is_ok();
+                    Ok(_) => {
                         let state = &mut view.home.mix.daily.categories[category.index()];
-                        if unavailable {
-                            state.visible = None;
-                        }
-                        let kind = if unavailable {
-                            DailyLabel::Empty
-                        } else {
-                            DailyLabel::Error
-                        };
-                        state.notice =
-                            Some((key, category.today(), category_label(category, kind)));
+                        state.snapshots.clear(key);
+                        state.request = None;
+                        state.attempted = None;
+                        view.request_home_daily_mix(category, false, cx);
+                        return;
+                    }
+                    Err(_) => {
+                        let state = &mut view.home.mix.daily.categories[category.index()];
+                        state.notice = Some((
+                            key,
+                            current_day,
+                            category_label(category, DailyLabel::Error),
+                        ));
                         cx.notify();
                         return;
                     }
@@ -481,5 +539,79 @@ impl MainView {
             },
         ));
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn playback_rejects_an_expired_validation_even_if_the_snapshot_is_still_visible() {
+        let saved_week = (20_000, 42);
+        let visible = Some(saved_week);
+        assert!(play_validation_is_current(
+            20_000, 20_000, saved_week, visible
+        ));
+        assert!(!play_validation_is_current(
+            20_000, 20_007, saved_week, visible
+        ));
+        assert!(!play_validation_is_current(
+            20_007, 20_000, saved_week, visible
+        ));
+        assert!(play_validation_is_current(
+            20_007, 20_007, saved_week, visible
+        ));
+        assert!(!play_validation_is_current(
+            20_007,
+            20_007,
+            saved_week,
+            Some((20_007, 43))
+        ));
+        assert!(!play_validation_is_current(
+            20_007, 20_007, saved_week, None
+        ));
+    }
+
+    #[test]
+    fn hide_restart_retains_only_an_explicit_refresh_for_the_same_mix_and_day() {
+        let local = Key {
+            category: Category::Daily,
+            space: Space::Local,
+            mode: Mode::Familiar,
+        };
+        let request = MixRequest {
+            key: local,
+            day: 10,
+            force: true,
+        };
+        assert!(preserve_refresh(Some(request), Some(local), 10));
+        assert!(!preserve_refresh(Some(request), None, 10));
+        assert!(!preserve_refresh(Some(request), Some(local), 11));
+        for other in [
+            Key {
+                space: Space::All,
+                ..local
+            },
+            Key {
+                mode: Mode::Discoveries,
+                ..local
+            },
+            Key {
+                category: Category::WeeklyDiscoveries,
+                ..local
+            },
+        ] {
+            assert!(!preserve_refresh(Some(request), Some(other), 10));
+        }
+        assert!(!preserve_refresh(
+            Some(MixRequest {
+                force: false,
+                ..request
+            }),
+            Some(local),
+            10,
+        ));
+        assert!(!preserve_refresh(None, Some(local), 10));
     }
 }

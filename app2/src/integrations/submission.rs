@@ -320,12 +320,14 @@ impl Row {
         let (Some(permit), Some(account)) = (&self.permit, &self.account) else {
             return false;
         };
+        let durable = matches!(account, Account::ListenBrainz(lb) if lb.durable);
         if matches!(kind, Kind::Scrobble)
-            && matches!(account, Account::ListenBrainz(lb) if lb.durable)
+            && (self.service == Service::LastFm || durable)
+            && self.scrobble_since.is_some_and(|since| play.at < since)
         {
-            if self.scrobble_since.is_some_and(|since| play.at < since) {
-                return false;
-            }
+            return false;
+        }
+        if matches!(kind, Kind::Scrobble) && durable {
             return self
                 .outbox
                 .as_mut()
@@ -452,6 +454,69 @@ mod tests {
         });
         assert!(row.allows(Kind::NowPlaying));
         assert!(!row.allows(Kind::Scrobble));
+    }
+
+    #[test]
+    fn lastfm_rejects_scrobbles_started_before_opt_in_or_rebinding() {
+        let (deliveries, delivered) = async_channel::unbounded();
+        let (lastfm_worker, lastfm_queue) = async_channel::bounded(4);
+        let (listenbrainz_worker, listenbrainz_queue) = async_channel::bounded(4);
+        let consent = Consent {
+            scrobble: true,
+            now_playing: true,
+            ..Consent::default()
+        };
+        let mut lastfm = Row::new(Service::LastFm);
+        lastfm.worker = Some(lastfm_worker);
+        let account = Account::LastFm(LastFmAccount::test_at(String::new()));
+        lastfm.set_account(Some(account.clone()));
+        lastfm.set_enabled(true);
+        let play = Play {
+            artist: "Fixture artist".into(),
+            title: "Fixture track".into(),
+            album: None,
+            duration: std::time::Duration::from_secs(90),
+            at: SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1),
+        };
+        assert!(!lastfm.dispatch(Kind::Scrobble, &play, &deliveries));
+
+        let mut listenbrainz = Row::new(Service::ListenBrainz);
+        listenbrainz.worker = Some(listenbrainz_worker);
+        listenbrainz.set_account(Some(Account::ListenBrainz(ListenBrainzAccount::test_at(
+            String::new(),
+        ))));
+        listenbrainz.set_consent(consent);
+        listenbrainz.set_enabled(true);
+        let mut current = play.clone();
+        listenbrainz.scrobble_since = Some(play.at);
+
+        lastfm.set_consent(consent);
+        assert!(!lastfm.dispatch(Kind::Scrobble, &play, &deliveries));
+        assert!(lastfm_queue.is_empty());
+        assert!(lastfm.dispatch(Kind::NowPlaying, &play, &deliveries));
+        assert!(matches!(
+            lastfm_queue.try_recv().unwrap().kind,
+            Kind::NowPlaying
+        ));
+
+        current.at = lastfm.scrobble_since.unwrap().max(current.at);
+        assert!(lastfm.dispatch(Kind::Scrobble, &current, &deliveries));
+        let queued = lastfm_queue.try_recv().unwrap();
+        assert_eq!(queued.play.at, current.at);
+
+        lastfm.set_account(Some(account));
+        let rebound = lastfm.scrobble_since.unwrap();
+        current.at = rebound - std::time::Duration::from_millis(1);
+        lastfm.set_enabled(true);
+        assert!(!lastfm.dispatch(Kind::Scrobble, &current, &deliveries));
+        assert!(!queued.permit.load(Ordering::Acquire));
+        assert!(lastfm_queue.is_empty());
+        assert!(listenbrainz.dispatch(Kind::Scrobble, &current, &deliveries));
+        assert!(matches!(
+            listenbrainz_queue.try_recv().unwrap().kind,
+            Kind::Scrobble
+        ));
+        assert!(delivered.is_empty());
     }
 
     #[test]

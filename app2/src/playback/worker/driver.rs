@@ -24,7 +24,8 @@ use std::{
 use async_channel::Sender;
 
 use super::super::{
-    AudioQuality, AudioSupport, DEFAULT_AUDIO_DEVICE, Normalization, OutputMode, dlna,
+    AudioQuality, AudioSupport, DEFAULT_AUDIO_DEVICE, Normalization, OutputMode, SignalFormat,
+    dlna,
     mpv::{Event, Mpv},
     output::exclusive_backend,
     relay::Relay,
@@ -379,7 +380,7 @@ impl Driver {
                 self.listening = ListeningClock::default();
                 self.frame.listened = Duration::ZERO;
                 self.frame.seek_revision = 0;
-                self.frame.sound.strict_source = source_start.preference.strict_provider();
+                self.frame.sound.strict_source = source_start.strict_retry();
                 self.reset_transition();
                 self.measured_play = None;
                 self.prefer_uncensored = prefer_uncensored;
@@ -751,12 +752,14 @@ impl Driver {
                 let output = mpv
                     .playback_output()
                     .ok_or(crate::tr!("playback.no-active-output"))?;
-                self.frame.output = Some(output);
-                self.frame.sound.quality = mpv
-                    .source_quality()
-                    .map(|quality| quality.with_provenance(file.quality_hint.as_ref()));
-                self.frame.sound.decoded_signal = mpv.decoded_signal();
-                self.frame.sound.output_signal = mpv.output_signal();
+                update_audio_observation(
+                    &mut self.frame,
+                    Some(output),
+                    mpv.source_quality(),
+                    mpv.decoded_signal(),
+                    mpv.output_signal(),
+                    file.quality_hint.as_ref(),
+                );
                 // A replacement can leave the observed properties unchanged.
                 // Read initial values explicitly after the new entry has started.
                 self.frame.duration = mpv.double(c"duration").filter(|value| *value > 0.);
@@ -780,8 +783,8 @@ impl Driver {
                     self.frame.room_ready = true;
                 }
             }
-            Event::Seek if file.loaded && self.opening.is_none() => {
-                self.listening.mpv_seeking();
+            Event::Seek if file.started && file.loaded && self.opening.is_none() => {
+                self.begin_local_seek();
             }
             Event::Restarted
                 if file.loaded
@@ -798,15 +801,14 @@ impl Driver {
             }
             Event::AudioChanged if file.loaded && self.opening.is_none() => {
                 if let Some(mpv) = &self.mpv {
-                    if let Some(output) = mpv.playback_output() {
-                        self.frame.output = Some(output);
-                    }
-                    if let Some(quality) = mpv.source_quality() {
-                        self.frame.sound.quality =
-                            Some(quality.with_provenance(file.quality_hint.as_ref()));
-                    }
-                    self.frame.sound.decoded_signal = mpv.decoded_signal();
-                    self.frame.sound.output_signal = mpv.output_signal();
+                    update_audio_observation(
+                        &mut self.frame,
+                        mpv.playback_output(),
+                        mpv.source_quality(),
+                        mpv.decoded_signal(),
+                        mpv.output_signal(),
+                        file.quality_hint.as_ref(),
+                    );
                 }
                 self.transition_audio_changed();
                 if std::mem::take(&mut self.skip_audio_change) {
@@ -880,6 +882,11 @@ impl Driver {
         }
     }
 
+    fn begin_local_seek(&mut self) {
+        self.listening.mpv_seeking();
+        self.cancel_transition();
+    }
+
     fn seek(&mut self, seconds: f64) -> Result<(), String> {
         if self.dlna.active.is_some() {
             self.cast_action(cast::Action::Seek(seconds))?;
@@ -891,7 +898,7 @@ impl Driver {
         } else if self.file.is_some() {
             self.mpv()?
                 .command(&["seek", &seconds.to_string(), "absolute+exact"])?;
-            self.listening.mpv_seeking();
+            self.begin_local_seek();
         }
         Ok(())
     }
@@ -979,19 +986,19 @@ impl Driver {
         } else {
             AudioSupport::Unavailable
         };
-        let bit_perfect = self.output_mode.bypasses_dsp()
-            && self.frame.exclusive == AudioSupport::Available
+        let bypassed = self.output_mode.bypasses_dsp()
             && mpv.flag(c"mute") == Some(false)
             && mpv.double(c"volume") == Some(100.)
             && mpv
                 .string(c"af")
                 .is_some_and(|filters| filters.trim().is_empty())
-            && mpv.string(c"replaygain").as_deref() == Some("no")
-            && mpv.decoded_signal().is_some()
-            && mpv.decoded_signal() == mpv.output_signal();
+            && mpv.string(c"replaygain").as_deref() == Some("no");
         self.frame.bit_perfect = match self.frame.exclusive {
-            AudioSupport::Available => AudioSupport::known(bit_perfect),
-            AudioSupport::Unavailable => AudioSupport::Unavailable,
+            AudioSupport::Available if bypassed => SignalFormat::software_match(
+                self.frame.sound.decoded_signal.as_ref(),
+                self.frame.sound.output_signal.as_ref(),
+            ),
+            AudioSupport::Available | AudioSupport::Unavailable => AudioSupport::Unavailable,
             AudioSupport::Unknown => AudioSupport::Unknown,
         };
     }
@@ -1032,6 +1039,86 @@ impl Driver {
             Self::percent(self.frame.volume)
         }
     }
+}
+
+fn update_audio_observation(
+    frame: &mut Frame,
+    output: Option<String>,
+    quality: Option<AudioQuality>,
+    decoded_signal: Option<SignalFormat>,
+    output_signal: Option<SignalFormat>,
+    quality_hint: Option<&AudioQuality>,
+) {
+    frame.sound.quality = quality.map(|quality| quality.with_provenance(quality_hint));
+    frame.sound.decoded_signal = decoded_signal;
+    frame.sound.output_signal = if output.is_some() {
+        output_signal
+    } else {
+        None
+    };
+    frame.output = output;
+}
+
+#[cfg(test)]
+#[test]
+fn audio_observation_drops_unavailable_values_and_accepts_recovery() {
+    let mut frame = Frame::default();
+    let lossless = AudioQuality::new("flac".into(), Some(800_000), 96_000);
+    let lossy = AudioQuality::new("aac".into(), Some(256_000), 48_000);
+    let signal = SignalFormat {
+        sample_format: "s16".into(),
+        sample_rate_hz: 48_000,
+        channels: 2,
+        channel_layout: Some("stereo".into()),
+    };
+
+    update_audio_observation(
+        &mut frame,
+        Some("wasapi".into()),
+        Some(lossless.clone()),
+        Some(signal.clone()),
+        Some(signal.clone()),
+        None,
+    );
+    assert_eq!(frame.sound.quality.as_ref(), Some(&lossless));
+
+    update_audio_observation(
+        &mut frame,
+        None,
+        None,
+        None,
+        Some(signal.clone()),
+        Some(&lossless),
+    );
+    assert_eq!(frame.sound.quality, None);
+    assert_eq!(frame.sound.decoded_signal, None);
+    assert_eq!(frame.sound.output_signal, None);
+    assert_eq!(frame.output, None);
+
+    update_audio_observation(
+        &mut frame,
+        None,
+        Some(lossy.clone()),
+        None,
+        Some(signal.clone()),
+        None,
+    );
+    assert_eq!(frame.sound.quality.as_ref(), Some(&lossy));
+    assert_eq!(frame.sound.output_signal, None);
+    assert_eq!(frame.output, None);
+
+    update_audio_observation(
+        &mut frame,
+        Some("wasapi".into()),
+        Some(lossy.clone()),
+        Some(signal.clone()),
+        Some(signal.clone()),
+        None,
+    );
+    assert_eq!(frame.sound.quality, Some(lossy));
+    assert_eq!(frame.sound.decoded_signal.as_ref(), Some(&signal));
+    assert_eq!(frame.sound.output_signal, Some(signal));
+    assert_eq!(frame.output.as_deref(), Some("wasapi"));
 }
 
 #[cfg(test)]

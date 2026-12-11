@@ -27,7 +27,7 @@ use crate::{
 use super::{
     draw, enable_accessibility, key,
     unified_artist::{
-        SCENES, Scene, assert_persisted_alias, canonical_id, capture,
+        SCENES, Scene, assert_persisted_alias, canonical_id, capture, card_scenes,
         fixture::{age_snapshot, profile_id, reference},
         focus_control, focused_control, named, node, nodes, press, sample_audio_output,
         scroll_position, snapshot, wait_control,
@@ -63,7 +63,7 @@ fn native_unified_release_profile() {
                 PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/acceptance/unified-release")
             });
         let mut failed = Vec::new();
-        for scene in SCENES {
+        for scene in card_scenes() {
             let profile = tempfile::tempdir().unwrap();
             fixture::seed(profile.path()).unwrap();
             let status = run_child(scene, profile.path(), &evidence, "").unwrap();

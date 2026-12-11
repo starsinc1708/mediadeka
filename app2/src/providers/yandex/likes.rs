@@ -96,11 +96,40 @@ pub(in crate::providers) fn set(
             .header("Authorization", format!("OAuth {access_token}"))
             .send_form([("track-ids", id)])
     })?;
-    if response["result"]
-        .get("revision")
-        .is_none_or(Value::is_null)
-    {
-        return Err(invalid_response(PROVIDER));
+    confirm_revision(&response)
+}
+
+fn confirm_revision(response: &Value) -> Result<(), ProviderError> {
+    numeric_id(&response["result"]["revision"])
+        .map(|_| ())
+        .ok_or_else(|| invalid_response(PROVIDER))
+}
+
+#[cfg(test)]
+mod acknowledgment {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn accepts_only_a_numeric_success_revision() {
+        for revision in [json!(0), json!(12), json!("12")] {
+            assert!(confirm_revision(&json!({"result": {"revision": revision}})).is_ok());
+        }
+        for response in [
+            json!({"result": {"revision": false}}),
+            json!({"result": {"revision": []}}),
+            json!({"result": {"revision": {}}}),
+            json!({"result": {"revision": ""}}),
+            json!({"result": {"revision": "pending"}}),
+            json!({"result": {"revision": -1}}),
+            json!({"result": {"revision": 2.5}}),
+            json!({"result": {"revision": null}}),
+            json!({"result": {}}),
+        ] {
+            assert_eq!(
+                confirm_revision(&response).unwrap_err().kind,
+                ErrorKind::InvalidResponse
+            );
+        }
     }
-    Ok(())
 }

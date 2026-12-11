@@ -1,3 +1,4 @@
+mod pcm;
 mod spectrum;
 #[cfg(test)]
 mod tests;
@@ -34,33 +35,74 @@ pub(crate) fn validate(
     let expected = expected_duration
         .filter(|seconds| *seconds > 0)
         .ok_or("Нельзя проверить длительность файла без длительности записи.")?;
+    let temp = tempfile::tempdir().map_err(|error| format!("Папка проверки звука: {error}"))?;
+    validate_with_policy(
+        path,
+        &temp.path().join("decoded.pcm"),
+        expected,
+        cancelled,
+        None,
+    )
+}
+
+pub(crate) fn validate_acquired_audio(
+    path: &Path,
+    pcm_path: &Path,
+    expected: Duration,
+    cancelled: &AtomicBool,
+) -> Result<AudioQuality, String> {
+    check_cancelled(cancelled)?;
+    if expected.is_zero() || expected > Duration::from_secs(30 * 60) {
+        return Err("Длительность записи вне лимита проверки загрузки.".into());
+    }
+    let seconds = (expected.as_millis() + 500) / 1000;
+    File::create_new(pcm_path).map_err(pcm_error)?;
+    let pcm = tempfile::TempPath::try_from_path(pcm_path).map_err(pcm_error)?;
+    validate_with_policy(path, &pcm, seconds.max(1) as u32, cancelled, Some(expected))
+}
+
+fn validate_with_policy(
+    path: &Path,
+    pcm: &Path,
+    expected: u32,
+    cancelled: &AtomicBool,
+    acquired_duration: Option<Duration>,
+) -> Result<AudioQuality, String> {
     let input = path
         .to_str()
         .filter(|_| path.is_absolute() && path.is_file())
         .ok_or("Файл для проверки звука недоступен.")?;
     check_container_length(path)?;
-    let temp = tempfile::tempdir().map_err(|error| format!("Папка проверки звука: {error}"))?;
-    let pcm = temp.path().join("decoded.pcm");
     let (mut quality, duration) = decode(
         input,
         pcm.to_str()
             .ok_or("Неподдерживаемый путь проверки звука.")?,
         expected,
         cancelled,
+        acquired_duration.is_none(),
     )?;
     check_cancelled(cancelled)?;
     let mut pcm = File::open(pcm).map_err(pcm_error)?;
-    let bytes = pcm.metadata().map_err(pcm_error)?.len();
-    let frames = bytes / FRAME_BYTES as u64;
-    let decoded_duration = frames as f64 / f64::from(SAMPLE_RATE);
-    if bytes % FRAME_BYTES as u64 != 0
-        || frames == 0
-        || (decoded_duration - duration).abs() > DECODED_DURATION_TOLERANCE
+    let observed = pcm::Observation::read(&pcm, cancelled)?;
+    let frames = observed.frames;
+    let decoded_duration = observed.duration_seconds();
+    if (decoded_duration - duration).abs() > DECODED_DURATION_TOLERANCE
         || !matches_duration(decoded_duration, expected)
     {
         return Err("Декодированные отсчёты не подтверждают длительность записи.".into());
     }
-    check_sound_at_edges(&mut pcm, frames)?;
+    if let Some(duration) = acquired_duration {
+        let tolerance = if quality.is_lossless() {
+            0.01
+        } else {
+            DECODED_DURATION_TOLERANCE
+        };
+        if (decoded_duration - duration.as_secs_f64()).abs() > tolerance {
+            return Err("Декодированная длительность расходится с контейнером записи.".into());
+        }
+    } else {
+        check_sound_at_edges(&mut pcm, frames)?;
+    }
     if let Some(estimate) = spectrum::estimate(&mut pcm, frames, quality.sample_rate_hz, cancelled)?
         && (quality.is_lossless()
             || quality
@@ -78,6 +120,7 @@ fn decode(
     output: &str,
     expected: u32,
     cancelled: &AtomicBool,
+    require_bitrate: bool,
 ) -> Result<(AudioQuality, f64), String> {
     // The extra second puts the decode limit beyond the accepted duration range.
     let limit = expected.saturating_add(DURATION_TOLERANCE_SECONDS + 1);
@@ -85,6 +128,7 @@ fn decode(
     let id = mpv.enqueue(input, 0.)?;
     let mut duration = None;
     let mut quality = None;
+    let mut container_audio = None;
     let deadline = Instant::now() + DECODE_TIMEOUT;
     while Instant::now() < deadline {
         check_cancelled(cancelled)?;
@@ -97,12 +141,39 @@ fn decode(
                     return Err("Длительность файла отличается от длительности записи.".into());
                 }
                 duration = Some(seconds);
+                if !require_bitrate {
+                    container_audio = mpv
+                        .source_quality()
+                        .filter(|q| q.sample_rate_hz > 0)
+                        .or_else(|| {
+                            let codec = mpv.string(c"current-tracks/audio/codec")?;
+                            let rate = mpv
+                                .string(c"current-tracks/audio/demux-samplerate")?
+                                .parse()
+                                .ok()?;
+                            Some(AudioQuality::new(codec, None, rate))
+                        });
+                }
             }
             Some(Event::Restarted) if quality.is_none() => {
                 if mpv.string(c"current-ao").as_deref() != Some("pcm") {
                     return Err("libmpv не подтвердил декодирование PCM.".into());
                 }
-                quality = mpv.audio_quality();
+                quality = mpv
+                    .audio_quality()
+                    .or_else(|| {
+                        if require_bitrate {
+                            return None;
+                        }
+                        let codec = mpv.string(c"current-tracks/audio/codec")?;
+                        let sample_rate = mpv.string(c"audio-params/samplerate")?.parse().ok()?;
+                        let bitrate = mpv
+                            .string(c"audio-bitrate")
+                            .and_then(|b| b.parse().ok())
+                            .filter(|b| *b > 0);
+                        Some(AudioQuality::new(codec, bitrate, sample_rate))
+                    })
+                    .or_else(|| container_audio.take());
                 mpv.set(c"pause", "no")?;
             }
             Some(Event::End {
@@ -111,7 +182,7 @@ fn decode(
             }) if finished == id => {
                 result?;
                 let quality = quality.ok_or("libmpv не подтвердил аудиодорожку файла.")?;
-                if quality.bitrate_bps.is_none() {
+                if require_bitrate && quality.bitrate_bps.is_none() {
                     return Err("libmpv не определил битрейт аудиодорожки.".into());
                 }
                 let duration = duration.ok_or("libmpv не определил длительность.")?;

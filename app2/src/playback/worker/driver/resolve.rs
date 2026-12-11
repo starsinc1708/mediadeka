@@ -1,10 +1,13 @@
 mod album;
 mod download;
+mod local_original;
 mod prefetch;
 #[cfg(all(test, windows))]
 mod tests;
 #[cfg(all(test, windows, feature = "capture"))]
 mod uncensored_native;
+#[cfg(test)]
+mod version_fallback_tests;
 
 use std::{
     path::PathBuf,
@@ -26,6 +29,7 @@ use crate::{
         AudioQuality, ExternalPlayback, PlaybackMode, QueueEntry, SoundSource, SourceFallback,
         SourceKey, SourceOption, SourcePreference, SourcePriority, is_opensubsonic_track,
         soloist::{Preparation, SoloistAudio},
+        source_choice::SourceReadiness,
     },
     playlist::Media,
     providers::{self, OpenSubsonicStream, ProviderId, StreamOffer},
@@ -203,6 +207,9 @@ pub(super) fn local_file(entry: &QueueEntry) -> Result<Option<Resolved>, String>
     let Some(Media::File(path)) = &entry.track.media else {
         return Ok(None);
     };
+    if local_original::requires_current_profile_proof(None, path) {
+        return Ok(None);
+    }
     local_selection(entry, path, Candidate::File, None).map(Some)
 }
 
@@ -252,17 +259,16 @@ fn source_options(entry: &QueueEntry, store: Option<&Store>) -> Vec<SourceOption
     let mut decision = Decision::new(&cancelled, &[], false, Preparation::Prefetch);
     let mut options = Vec::new();
     if let Some(Media::File(path)) = &entry.track.media
-        && file_input(path).is_ok()
+        && let Some(option) = local_option(path.clone(), store)
     {
-        options.push(local_option(path.clone()));
+        options.push(option);
     }
     if let Some(store) = store {
         options.extend(
             decision
                 .matching_files(store, entry)
                 .into_iter()
-                .filter(|path| file_input(path).is_ok())
-                .map(local_option),
+                .filter_map(|path| local_option(path, Some(store))),
         );
         if !is_opensubsonic_track(&entry.playlist, &entry.track)
             && let Some(cache) = cached_selection(store, entry, &mut decision)
@@ -273,6 +279,7 @@ fn source_options(entry: &QueueEntry, store: Option<&Store>) -> Vec<SourceOption
                 source: SoundSource::Cached,
                 quality: cache.quality,
                 label_detail: None,
+                readiness: SourceReadiness::Standard,
             });
         }
         options.extend(
@@ -301,6 +308,7 @@ fn source_options(entry: &QueueEntry, store: Option<&Store>) -> Vec<SourceOption
                         source: provider_source(provider),
                         quality: None,
                         label_detail: Some(account.profile.name),
+                        readiness: SourceReadiness::Standard,
                     })
                 }),
         );
@@ -311,21 +319,30 @@ fn source_options(entry: &QueueEntry, store: Option<&Store>) -> Vec<SourceOption
             source: SoundSource::Link,
             quality: None,
             label_detail: None,
+            readiness: SourceReadiness::Standard,
         });
     }
     options
 }
 
-fn local_option(path: PathBuf) -> SourceOption {
+fn local_option(path: PathBuf, store: Option<&Store>) -> Option<SourceOption> {
+    file_input(&path).ok()?;
+    let readiness = if local_original::requires_current_profile_proof(store, &path) {
+        crate::acquisition::import::original_evidence(store?, &path)?;
+        SourceReadiness::NeedsVerification
+    } else {
+        SourceReadiness::Standard
+    };
     let label_detail = path
         .file_name()
         .map(|name| name.to_string_lossy().into_owned());
-    SourceOption {
+    Some(SourceOption {
         key: SourceKey::Local(path),
         source: SoundSource::LocalFile,
         quality: None,
         label_detail,
-    }
+        readiness,
+    })
 }
 
 fn resolve(
@@ -413,11 +430,24 @@ fn resolve(
             download_started,
         );
     }
+    decision.check_cancelled()?;
+    let store = open_store();
+    if let Some(Media::File(path)) = &request.entry.track.media
+        && local_original::requires_current_profile_proof(store.as_ref().ok(), path)
+    {
+        let store = store.map_err(|error| crate::trf!("playback.source-profile-error", error))?;
+        let file = local_original::select(
+            &store,
+            &request.entry,
+            path,
+            Candidate::File,
+            &request.cancelled,
+        )?;
+        return Ok(Route::Ready(Box::new(file)));
+    }
     if let Ok(Some(file)) = local_file(&request.entry) {
         return Ok(Route::Ready(Box::new(file)));
     }
-    decision.check_cancelled()?;
-    let store = open_store();
     let preferred_account = match &request.preference {
         SourcePreference::ProfilePriority(provider, profile) => {
             let account = if SourcePriority::supports_provider(*provider) {
@@ -588,6 +618,11 @@ fn explicit_selection(
         SourceKey::Local(path) if matches!(&entry.track.media, Some(Media::File(file)) if file == path) => {
             if decision.rejected(&Candidate::File) {
                 None
+            } else if local_original::requires_current_profile_proof(store, path) {
+                let store = store.ok_or(crate::tr!("playback.local-original-unavailable"))?;
+                Some(local_original::select(
+                    store, entry, path, Candidate::File, decision.cancelled,
+                )?)
             } else {
                 local_file(entry)?
             }
@@ -598,7 +633,11 @@ fn explicit_selection(
                 && !decision.rejected(&candidate)
                 && decision.matching_files(store, entry).contains(path)
             {
-                Some(local_selection(entry, path, candidate, Some(store))?)
+                Some(if local_original::requires_current_profile_proof(Some(store), path) {
+                    local_original::select(store, entry, path, candidate, decision.cancelled)?
+                } else {
+                    local_selection(entry, path, candidate, Some(store))?
+                })
             } else {
                 None
             }
@@ -801,9 +840,17 @@ impl<'a> Decision<'a> {
     }
 
     fn preferred_profile_unavailable(&mut self, provider: ProviderId) {
-        let fallback = SourceFallback::PreferredProfile(provider);
-        self.note(fallback.label());
-        self.fallback = Some(fallback);
+        let fallback = self.fallback.get_or_insert_with(SourceFallback::default);
+        fallback.preferred_profile = Some(provider);
+        if let Some(label) = fallback.profile_label() {
+            self.note(label);
+        }
+    }
+
+    fn uncensored_unavailable(&mut self) {
+        let fallback = self.fallback.get_or_insert_with(SourceFallback::default);
+        fallback.uncensored_version = true;
+        self.note(crate::tr!("playback.uncensored-version-unavailable").into());
     }
 
     fn matching_files(&mut self, store: &Store, entry: &QueueEntry) -> Vec<PathBuf> {
@@ -834,7 +881,9 @@ impl<'a> Decision<'a> {
             .take(limit)
             .filter_map(move |path| {
                 let candidate = Candidate::MatchedFile(path.clone());
-                if self.rejected(&candidate) {
+                if self.rejected(&candidate)
+                    || local_original::requires_current_profile_proof(Some(store), &path)
+                {
                     return None;
                 }
                 local_selection(entry, &path, candidate, Some(store)).ok()
@@ -901,22 +950,26 @@ impl<'a> Decision<'a> {
         else {
             return Ok(None);
         };
-        let Some(id) = providers::yandex::uncensored_track_id(&recording.id) else {
-            return Ok(None);
-        };
-        let Ok(Some(account)) = origin_account(store, entry, recording.provider) else {
-            return Ok(None);
-        };
-        self.direct(
-            store,
-            entry,
-            Candidate::UncensoredYandex {
-                profile: account.profile.id,
-                id: id.into(),
+        let version = match providers::yandex::uncensored_track_id(&recording.id) {
+            Some(id) => match origin_account(store, entry, recording.provider) {
+                Ok(Some(account)) => self.direct(
+                    store,
+                    entry,
+                    Candidate::UncensoredYandex {
+                        profile: account.profile.id,
+                        id: id.into(),
+                    },
+                    crate::tr!("playback.source-original-stream"),
+                    &mut None,
+                )?,
+                _ => None,
             },
-            crate::tr!("playback.source-original-stream"),
-            &mut None,
-        )
+            None => None,
+        };
+        if version.is_none() {
+            self.uncensored_unavailable();
+        }
+        Ok(version)
     }
 
     fn streams(

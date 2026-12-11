@@ -658,32 +658,141 @@ fn resume_prefers_state_over_legacy() {
 }
 
 #[test]
-fn stale_end_events_do_not_advance_the_new_file() {
+fn next_episode_prepares_its_own_saved_position_and_tracks() {
+    let profile = tempfile::tempdir().unwrap();
+    let folder = profile.path().join("Fixture series");
+    std::fs::create_dir_all(&folder).unwrap();
+    for (name, data) in [
+        ("Fixture series S01E01.mkv", b"first".as_slice()),
+        ("Fixture series S01E02.mkv", b"second".as_slice()),
+    ] {
+        std::fs::write(folder.join(name), data).unwrap();
+    }
+    let folder_key = folder.to_string_lossy();
+    let source = crate::video::Source::local_folder(
+        crate::video::SourceId::stable(&[&folder_key]),
+        &folder,
+        "Fixture series",
+    )
+    .unwrap();
+    let path = profile.path().join("profile");
+    let store = Store::open(&path).unwrap();
+    let source = store.upsert_video_source(&source).unwrap();
+    let scan = crate::video::scan_folder(&source, &folder).unwrap();
+    store.apply_video_scan(&source, &scan).unwrap();
+    let first = scan
+        .files
+        .iter()
+        .find(|file| file.locator.ends_with("S01E01.mkv"))
+        .unwrap();
+    let second = scan
+        .files
+        .iter()
+        .find(|file| file.locator.ends_with("S01E02.mkv"))
+        .unwrap();
+    let first_item = store
+        .video_playback_item(first.resume_key.as_bytes())
+        .unwrap()
+        .unwrap();
+    let next = store
+        .next_video_episode(&first_item.video)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (
+            next.item.video.clone(),
+            next.resume_key,
+            next.season,
+            next.number
+        ),
+        (second.id.clone(), *second.resume_key.as_bytes(), 1, 2)
+    );
+
+    let saved = PlaybackTracks {
+        audio: Some("2".into()),
+        subtitle: Some("3".into()),
+    };
+    for (item, scope, position_ms, tracks) in [
+        (&first_item, "current", 31_000, PlaybackTracks::default()),
+        (&next.item, "other", 47_000, PlaybackTracks::default()),
+        (&next.item, "current", 22_000, saved.clone()),
+    ] {
+        store
+            .save_video_playback(
+                item,
+                "jellyfin",
+                scope,
+                &PlaybackProgress {
+                    position_ms,
+                    duration_ms: 60_000,
+                    completed: false,
+                    tracks,
+                },
+            )
+            .unwrap();
+    }
+    store.save_video_position(&next.resume_key, 13_000).unwrap();
+    drop(store);
+
+    let reopened = Store::open(&path).unwrap();
+    let mut playback = Playback {
+        settings: PlaybackSettings {
+            scope: PlaybackScope::new("jellyfin", "current"),
+            ..Default::default()
+        },
+        item: Some(next.item),
+        key: next.resume_key,
+        ..Default::default()
+    };
+    playback.prepare_resume(&reopened).unwrap();
+    assert_eq!(
+        (playback.snapshot.position_ms, playback.pending_tracks),
+        (22_000, saved)
+    );
+}
+
+#[test]
+fn stale_end_events_do_not_stop_or_advance_the_new_file() {
     let mut playback = ready();
-    playback.loaded = true;
-    playback.entry_id = Some(2);
-    playback
-        .event(Event::End {
-            id: 1,
-            result: Ok(()),
-        })
-        .unwrap();
-    assert!(!playback.advance_pending);
-    playback.entry_id = None;
-    playback
-        .event(Event::End {
-            id: 1,
-            result: Ok(()),
-        })
-        .unwrap();
-    assert!(!playback.advance_pending);
-    playback.entry_id = Some(2);
+    playback.loaded = false;
+    for start in [None, Some(Event::Start(2))] {
+        if let Some(start) = start {
+            playback.event(start).unwrap();
+        }
+        for result in [Ok(()), Err("old episode".into())] {
+            playback.event(Event::End { id: 1, result }).unwrap();
+            assert!(!playback.snapshot.ended);
+            assert!(!playback.advance_pending);
+        }
+    }
     playback
         .event(Event::End {
             id: 2,
             result: Ok(()),
         })
         .unwrap();
+    assert!(!playback.advance_pending);
+    assert_eq!(
+        playback.event(Event::End {
+            id: 2,
+            result: Err("new episode".into()),
+        }),
+        Err(PlaybackError::Backend("new episode".into())),
+    );
+
+    playback.event(Event::Loaded).unwrap();
+    for result in [Ok(()), Err("old episode".into())] {
+        playback.event(Event::End { id: 1, result }).unwrap();
+        assert!(!playback.snapshot.ended);
+        assert!(!playback.advance_pending);
+    }
+    playback
+        .event(Event::End {
+            id: 2,
+            result: Ok(()),
+        })
+        .unwrap();
+    assert!(playback.snapshot.ended);
     assert!(playback.advance_pending);
 
     playback.advance_pending = false;
@@ -1067,7 +1176,7 @@ fn bundled_mpv_advances_to_the_next_episode_and_records_completion() {
         thread::sleep(VIDEO_TICK);
     }
     assert!(finished.is_closed());
-    println!("first episode completed and next episode started from its saved position");
+    println!("first episode completed and next episode started; watch history contains both");
 }
 
 #[test]

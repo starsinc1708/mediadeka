@@ -9,6 +9,493 @@ sources:
 
 # Состояние работы
 
+## Настольный Preview 0.3.0
+
+Кандидат продолжает консолидацию `a51a6a83` и включает
+`feature/torrent-acquisition` `f51fa967` по истории Git. Прототип
+постоянной привязки TIM-153 сохранён как
+`archive/autonomous-final-2026-12-11/origin/task/TIM-153-smart-filters`
+(`433abcaa`). Формат smart-плейлистов остаётся v1 по
+[ADR-023](decisions/ADR-023-smart-playlist-account-binding.md).
+
+Настольные манифесты используют версию 0.3.0. PR в `main` проходит
+обязательные `check`, `linux-x64` и `macos-arm64`. Пакеты для публикации
+собирает GitHub Actions из merge-коммита `main` с проверкой
+происхождения и SHA-256. Критерии внешней приёмки ведутся в
+[USER-ACTIONS](USER-ACTIONS.md). [Изменения выпуска](../CHANGELOG.md).
+
+В [PR №123](https://github.com/starsinc1708/mediadeka/pull/123) первый
+[Windows-прогон](https://github.com/starsinc1708/mediadeka/actions/runs/48780890969/job/149968709119)
+выявил устаревшие фикстуры. Первый
+[Linux-прогон](https://github.com/starsinc1708/mediadeka/actions/runs/48780891025/job/149968709037)
+выявил чтение SQLite `COUNT(*)` как `usize` в тесте TIM-168.
+Исправлены фикстуры и тип тестового столбца. Обязательные проверки
+выполняются на обновлённом кандидате.
+
+## Финальная автономная консолидация · 11 декабря 2026
+
+Ветка [`implementation/linear-github-issues`](https://github.com/starsinc1708/mediadeka/tree/implementation/linear-github-issues) продолжена от
+`5449334de21b540d654759cfdfd27db89d8d40b7`. Проверенная ревизия кода
+`456d6801a9fb12b64520c34b6d88266aac7d4961`. Вершина ветки включает эту запись
+о приёмке. Защищённые удалённые refs на момент сверки — `main` `71d881f2`,
+`feature/torrent-acquisition` `f51fa967`.
+
+| Работа | Интеграция и остаток |
+| --- | --- |
+| Компиляция | `b0ecb39b` исправляет `JobView::failure` в тесте загрузки и передаёт `&session.profile` в нативном тесте Navidrome. На базе с `capture,embedded-dxbc` воспроизведены `E0609` и `E0061`. `456d6801` восстанавливает компиляцию обычных тестов через `gpui_platform/test-support` и импорт `CollectionView` под `cfg(test)`. |
+| TIM-95 | `796df765` включает все три коммита до `f3bcd46a`. Стабильные ключи строк истории и продолжения просмотра, прокрутка при фокусе с клавиатуры, [спецификация](media/video-library.md). Ревью `APPROVED`. Компактный headless GPUI-тест прошёл. Нативная приёмка с локальной медиатекой, Jellyfin и разными DPI остаётся открытой. Linear `In Review`. |
+| TIM-153 | `82fee039`, `20dff784` восстанавливают из `433abcaa` рабочую индикацию недоступной площадки, выбранный профиль в редакторе и регрессию перезапуска, отзыва и повторного входа. Ревью `APPROVED` для среза [v1](media/smart-playlists.md). Сохраняется динамический выбор активного аккаунта. Постоянная привязка требует решения по [ADR-023](decisions/ADR-023-smart-playlist-account-binding.md) и проверок старого клиента, копий и отката. Linear `In Progress`. |
+| TIM-168 | `0b7f3a56` включает исправленный `8bf7e0ea`. Побайтное различение путей на Linux и сохранение прежнего ключа при доказанном алиасе каждой компоненты. Проверены жёсткие ссылки, точный приоритет уже зарегистрированного корня, явные удаления и неполное сканирование. [Спецификация](media/local-library.md). Ревью `APPROVED` на исходном `a01240f5`; затронутые исходники совпадают с интеграцией. Открыта сквозная приёмка на пользовательском оборудовании. Алиасы ограничены ASCII, неоднозначное удаление в пустом корне ждёт подтверждения. Linear `In Review`. |
+
+### Проверки
+
+- Windows x64, Rust 1.100.0. Чистое дерево `456d6801`, отдельный target
+  `C:/Users/starsinc/.codex/worktrees/autonomous-final/mediadeka-open/app2/target`.
+  `cargo check --locked --bin mediadeka --tests` прошёл, предупреждения
+  без `capture` сохраняются. Строгий Clippy прошёл с `capture,embedded-dxbc`.
+- Девять целевых тестов с `capture,embedded-dxbc` прошли за 1,26 с:
+  `video_list_focus`, `smart_playlist_reports_unavailable_service_and_follows_active_account_after_reopen`
+  и `storage::playlists::folders::tests`. SHA-256 тестового EXE
+  `90FF0FAED7FEAA5BFD59EFB3ECC6D421479DDE8574127A53E6222CB1F0292E1E`.
+  Путь внутри target — `debug/build/mediadeka/91273610d1c9a759/out/mediadeka-91273610d1c9a759.exe`.
+- Linux, Rust 1.100.0, WSL2 `6.18.33.2-microsoft-standard-WSL2`. Изолированный
+  probe с модулями сканирования из `a01240f5` и отдельной SQLite прошёл на
+  ext4, VFAT, VFAT с недоступным подкаталогом и CIFS. Для CIFS использован
+  SMB3 loopback к Samba 4.19.5, монтирование с `serverino,nocase`.
+  `tim168-agent/probe/target/debug/tim168-probe`, SHA-256
+  `f4aae121166205a02218d6524093f8b4dc11dc972e6cf6fd2899e8c35c2e5bc3`.
+- `cargo fmt --all -- --check`, `cargo xtask quality --architecture --gui --docs --comments`
+  и `git diff --check` прошли. Проверки в этой волне локальные и целевые.
+
+### Сверка Linear и GitHub
+
+Сверены 35 карточек Mediadeka, связанных с аудитом веток. Результаты
+срезов сохранены в [LEAD Control Center](https://linear.app/timofey-argus/document/mediadeka-lead-control-center-i-podklyuchenie-agentov-963e6950dec8).
+Закрытый [GitHub #11](https://github.com/starsinc1708/mediadeka/issues/11)
+покрывает первоначальные smart-правила и M3U8. Постоянная привязка
+к аккаунту остаётся в TIM-153. Закрытый [GitHub #4](https://github.com/starsinc1708/mediadeka/issues/4)
+относится к исходному подключению и обновлению папок. Актуальная приёмка
+томов ведётся в TIM-168. [GitHub #27](https://github.com/starsinc1708/mediadeka/issues/27),
+[#28](https://github.com/starsinc1708/mediadeka/issues/28) и [#16](https://github.com/starsinc1708/mediadeka/issues/16)
+открыты, дополнительные сеансы нативной приёмки остаются в Linear.
+GitHub #74 закрыт, TIM-27 имеет статус `Done`. TIM-186 остаётся
+`In Progress`. Наблюдательная сводка Windows уже представлена `ab125f02`.
+Ветка `c82ff869` перенесла полный набор правок восстановления фокуса
+TIM-192, что подтверждено сравнением деревьев Git.
+
+### Реестр `task/*`
+
+Проверены 28 локальных и 64 удалённые вершины. Для каждой сохранён тег
+`archive/autonomous-final-2026-12-11/{local,origin}/task/<имя>`,
+для базы — `archive/autonomous-final-2026-12-11/base`. На GitHub опубликованы
+и сверены 65 тегов. Локальные теги сохраняют исходные точки локальных веток.
+Удалены 28 локальных и 63 удалённые обработанные ветки. Три чистых
+локальных worktree переведены в detached HEAD на своих SHA.
+На origin оставлена `task/TIM-153-smart-filters` с неперенесённым кодом
+постоянной привязки. Статусы веток отражают сохранность кода и историю Git.
+
+| Ref | Ветка | Исходный SHA | Результат аудита |
+| --- | --- | --- | --- |
+| local | `task/TIM-143-acceptance-fix` | `557c6e38` | Эквивалентные патчи в `5449334d`. |
+| local | `task/TIM-158-acceptance-fix` | `3c55d054` | Эквивалентные патчи в `5449334d`. |
+| local | `task/TIM-27-acceptance-fix` | `2abbc402` | Эквивалентные патчи в `5449334d`. |
+| local | `task/TIM-67-acceptance-fix` | `02061b1e` | Эквивалентные патчи в `5449334d`. |
+| local | `task/TIM-78-consolidation-search` | `d7a0e531` | Эквивалентные патчи в `5449334d`. |
+| local | `task/TIM-84-consolidation-recommendations` | `2226583e` | Эквивалентные патчи в `5449334d`. |
+| local | `task/full-consolidation-docker` | `654e9228` | Эквивалентные патчи в `5449334d`. |
+| local | `task/full-consolidation-jellyfin-cancel` | `1869746e` | Эквивалентные патчи в `5449334d`. |
+| local | `task/full-consolidation-poster-contrast` | `409d241a` | Эквивалентные патчи в `5449334d`. |
+| local | `task/full-consolidation-spotify-lifecycle` | `d5812e79` | Эквивалентные патчи в `5449334d`. |
+| local | `task/full-consolidation-storage` | `9d84bd1c` | Эквивалентные патчи в `5449334d`. |
+| local | `task/full-consolidation-transport` | `a7429e90` | Сборка, relay и тесты перенесены. `78b04443` содержит эквивалентное исправление lint. |
+| local | `task/full-consolidation-transport-lints` | `6dd59968` | Эквивалентные патчи в `5449334d`. |
+| local | `task/full-consolidation-visual-harness` | `61c53bad` | Эквивалентные патчи в `5449334d`. |
+| local | `task/polish-2-compact` | `d2d979e7` | Эквивалентные патчи в `5449334d`. |
+| local | `task/polish-2-home-publication` | `9bcc571d` | Эквивалентные патчи в `5449334d`. |
+| local | `task/polish-2-library-fixture` | `ebaabc71` | Целевой Stage4 сценарий покрыт `e03bf3f7` и `03c163d5`. |
+| local | `task/polish-2-research` | `474f2f4c` | Эквивалентные патчи в `5449334d`. |
+| local | `task/polish-2-settings-focus-visibility` | `cb3f3c97` | Эквивалентные патчи в `5449334d`. |
+| local | `task/polish-2-settings-native-tab` | `e5d317de` | Эквивалентные патчи в `5449334d`. |
+| local | `task/polish-2-stage4-search-probe` | `9a8bd650` | Stage4 закрыт `03c163d5`. Дерево слияния совпадает с базой. |
+| local | `task/polish-2-ux` | `bdf9b9e8` | Эквивалентные патчи в `5449334d`. |
+| local | `task/polish-3-gpui` | `9c1620d9` | Эквивалентные патчи в `5449334d`. |
+| local | `task/polish-3-performance` | `eb671c30` | Эквивалентные патчи в `5449334d`. |
+| local | `task/polish-3-qa` | `799d1234` | Эквивалентные патчи в `5449334d`. |
+| local | `task/polish-api` | `d5046163` | Эквивалентные патчи в `5449334d`. |
+| local | `task/polish-capture` | `01422028` | Эквивалентные патчи в `5449334d`. |
+| local | `task/polish-settings` | `e6e3d99d` | Эквивалентные патчи в `5449334d`. |
+| origin | `task/TIM-100-changed-original-retry` | `56619022` | В истории `5449334d`. |
+| origin | `task/TIM-114-local-fallback` | `0733b055` | В истории `5449334d`. |
+| origin | `task/TIM-138-compact-stats-focus-types` | `1374b5f3` | В истории `5449334d`. |
+| origin | `task/TIM-138-compact-stats-scroll` | `ee2f2e4a` | В истории `5449334d`. |
+| origin | `task/TIM-152-failed-video-audio-handoff` | `4606aa64` | В истории `5449334d`. |
+| origin | `task/TIM-153-smart-filters` | `433abcaa` | Оставлена. Прототип записи `source_profile` в v1 ждёт решения по [ADR-023](decisions/ADR-023-smart-playlist-account-binding.md). |
+| origin | `task/TIM-153-smart-playlist-version-fence-adr` | `165e7112` | В истории `5449334d`. |
+| origin | `task/TIM-156-honest-original-picker` | `1dc980b4` | В истории `5449334d`. |
+| origin | `task/TIM-156-local-file-availability` | `6fc8b991` | В истории `5449334d`. |
+| origin | `task/TIM-157-bulk-queue-receipts` | `00f67bc2` | Эквивалент `0b611912`. Дерево слияния совпадает с базой. |
+| origin | `task/TIM-157-bulk-rebased` | `0b611912` | В истории `5449334d`. |
+| origin | `task/TIM-168-folder-read-error` | `9053da2f` | В истории `5449334d`. |
+| origin | `task/TIM-168-linux-connected-path-case` | `8bf7e0ea` | Перенесена и исправлена в `0b7f3a56`, проверена на ext4, VFAT и CIFS. |
+| origin | `task/TIM-168-preserve-disconnected-folder-queue` | `e7456de6` | В истории `5449334d`. |
+| origin | `task/TIM-168-queue-flac-fixture-path` | `c8d52366` | В истории `5449334d`. |
+| origin | `task/TIM-168-queue-root-enumeration` | `64221834` | В истории `5449334d`. |
+| origin | `task/TIM-170-confirmed-audio-profile` | `7f81dbba` | В истории `5449334d`. |
+| origin | `task/TIM-170-stateful-source-tooltip` | `82b9b596` | В истории `5449334d`. |
+| origin | `task/TIM-171-deferred-empty-guard` | `220e951f` | В истории `5449334d`. |
+| origin | `task/TIM-183-artwork-source` | `ae7caba2` | Тот же патч в `21a2bbd4`. |
+| origin | `task/TIM-183-artwork-source-rebased` | `21a2bbd4` | В истории `5449334d`. |
+| origin | `task/TIM-184-artist-metadata-binding` | `524b3bc3` | В истории `5449334d`. |
+| origin | `task/TIM-186-debian-installed-provenance` | `3ebd25e5` | В истории `5449334d`. |
+| origin | `task/TIM-186-macos-app-worker-same-revision` | `386474c5` | В истории `5449334d`. |
+| origin | `task/TIM-186-macos-pair-preflight` | `ae4e2b89` | В истории `5449334d`. |
+| origin | `task/TIM-186-paired-debian-dispatch` | `2522544d` | В истории `5449334d`. |
+| origin | `task/TIM-186-paired-debian-dispatch-literal-ref` | `57a91aeb` | В истории `5449334d`. |
+| origin | `task/TIM-186-windows-evidence-rebased` | `ab125f02` | В истории `5449334d`. |
+| origin | `task/TIM-186-windows-paired-evidence` | `db91c580` | Заменена `ab125f02`. Сводка Windows наблюдательная. |
+| origin | `task/TIM-186-windows-paired-evidence-nonblocking` | `b038e560` | Заменена `ab125f02`. Дерево слияния совпадает с базой. |
+| origin | `task/TIM-188-spotify-playlist-wire` | `b0cd0a61` | В истории `5449334d`. |
+| origin | `task/TIM-189-uncensored-fallback` | `13046df6` | В истории `5449334d`. |
+| origin | `task/TIM-190-canonical-offline-review` | `ac3c2319` | В истории `5449334d`. |
+| origin | `task/TIM-190-dash-deluxe` | `1171776b` | В истории `5449334d`. |
+| origin | `task/TIM-192-apple-guest-address` | `058e9ecb` | Тот же патч в `08c8bf60`. |
+| origin | `task/TIM-192-apple-guest-rebased` | `08c8bf60` | В истории `5449334d`. |
+| origin | `task/TIM-192-apple-track-slot-conflicts` | `d2cfd327` | В истории `5449334d`. |
+| origin | `task/TIM-192-capture-route-audit` | `510092ce` | В истории `5449334d`. |
+| origin | `task/TIM-192-continue-catalog-pagination` | `b4506556` | Эквивалент `20a38659`. Дерево слияния совпадает с базой. |
+| origin | `task/TIM-192-deezer-access-gate` | `33dbca59` | В истории `5449334d`. |
+| origin | `task/TIM-192-discogs-detail-credential` | `48707f3c` | В истории `5449334d`. |
+| origin | `task/TIM-192-discogs-tracklist-attribution` | `c4e18447` | В истории `5449334d`. |
+| origin | `task/TIM-192-guest-back-discogs-rebased` | `c82ff869` | В истории `5449334d`. |
+| origin | `task/TIM-192-guest-oldest-back-focus` | `0a4a99b8` | В `c82ff869` полностью. Дерево слияния совпадает с базой. |
+| origin | `task/TIM-192-guest-related-card-back-focus` | `722c836c` | В `c82ff869` через цепочку до `0a4a99b8`. |
+| origin | `task/TIM-192-guest-relation-history-edge` | `fc0e62e1` | В `c82ff869` через цепочку до `0a4a99b8`. |
+| origin | `task/TIM-192-musicbrainz-credit-navigation` | `c224134a` | В истории `5449334d`. |
+| origin | `task/TIM-192-pagination-rebased` | `20a38659` | В истории `5449334d`. |
+| origin | `task/TIM-192-retain-public-search-on-space-switch` | `cd295d4f` | В истории `5449334d`. |
+| origin | `task/TIM-193-restore-safety` | `63148a38` | В истории `5449334d`. |
+| origin | `task/TIM-54-history-prune-watermark` | `b54266c2` | В истории `5449334d`. |
+| origin | `task/TIM-70-keep-pause-automatic-retry` | `24cc7062` | В истории `5449334d`. |
+| origin | `task/TIM-70-provider-cancel-export` | `e2a104c5` | В истории `5449334d`. |
+| origin | `task/TIM-70-wavpack-source-ranking` | `c81991fd` | В истории `5449334d`. |
+| origin | `task/TIM-79-palette-recents-scope` | `df45d9a6` | В истории `5449334d`. |
+| origin | `task/TIM-85-daily-local-hide` | `67e48e5f` | В истории `5449334d`. |
+| origin | `task/TIM-85-snapshot-save` | `339cf4ce` | В истории `5449334d`. |
+| origin | `task/TIM-85-weekly-evidence` | `cd85c4bf` | В истории `5449334d`. |
+| origin | `task/TIM-86-preserve-queue-on-radio-start` | `af948056` | В истории `5449334d`. |
+| origin | `task/TIM-88-statistics-acceptance` | `191a4396` | В истории `5449334d`. |
+| origin | `task/TIM-93-audio-observation-rebased` | `ce6fed5e` | В истории `5449334d`. |
+| origin | `task/TIM-93-current-audio-observation` | `4b90b845` | Эквивалент `ce6fed5e`. Дерево слияния совпадает с базой. |
+| origin | `task/TIM-95-189-headless-test-compilation` | `8961792f` | В истории `5449334d`. |
+| origin | `task/TIM-95-video-list-keyboard-focus` | `f3bcd46a` | Перенесена вместе с историей в `796df765`. |
+
+## Автономная интеграция · 10 декабря
+
+Рабочая ветка `implementation/linear-github-issues` от `f51fa967`
+(содержит `main` `71d881f2`). Код исходных веток не менялся.
+Актуальный [LEAD Control Center](https://linear.app/timofey-argus/document/mediadeka-lead-control-center-i-podklyuchenie-agentov-963e6950dec8).
+
+Срезы и результаты: TIM-78 `0ce8071a` (8 проверок), TIM-64 `a902b528`
+(PowerShell), TIM-190 `4cc46990` (3 проверки), TIM-84 `ebfd19ac` (25),
+TIM-70 `fd2feb10` (3), TIM-193 `16eb4f27` (27, защита неполных
+резервных копий), TIM-80 `e98bacf6` (6 файловых случаев), TIM-156
+`2c637b79` (2 сценария GPUI/SQLite), TIM-93 `d3f08122` (2 и libmpv).
+Следующие проверенные срезы: TIM-28 `39eb97a9` сохраняет выделение при
+выгрузке прокрученных страниц; TIM-160 `48b8caed` привязывает «Просмотрено»
+к файлу и профилю; TIM-91 `bed25cf6` сохраняет точные локальные пути в
+M3U8; TIM-71 `c8b3285d` блокирует экспорт при отозванном согласии;
+TIM-170 `76dfd5e9` не подменяет недоступное назначение лайка;
+TIM-168 `6688ceaa` сохраняет индекс при неполном сканировании.
+Задачи остаются открытыми до выполнения полных критериев приёмки.
+
+Это целевые проверки, не приёмка релиза; нативные, аппаратные и
+внешние сценарии ещё открыты. [Блокеры владельца](USER-ACTIONS.md).
+
+TIM-186: A/B на Windows с прежним ZIP показал падение до TCP с пустым
+окружением и подтверждённый FLAC при добавлении только `SystemRoot`.
+Введено ограниченное окружение процесса из Win32 API. Job Object,
+проверка SHA и тайм-ауты не изменены. [Новый Windows x64 ZIP](https://github.com/starsinc1708/mediadeka/actions/runs/48667118562/artifacts/16466399818)
+собран с `73c097e8`; [paired acceptance](https://github.com/starsinc1708/mediadeka/actions/runs/48667118562/job/149583101385)
+в CI завершился успешно. SHA-256 внешнего GitHub-архива:
+`03cf992350634a74bf5d8fe2247d25bc422160b637db51706ca8e6f3f5eefef8`.
+Внутренний ZIP: `b7ee552f80b87191696239fc2cef4d07bf67f3302fa562cc551d6b27a5be7f4e`.
+В логах зелёные HTTPS → комплектный libtorrent → проверка FLAC → импорт →
+libmpv после остановки сида; отмена без импорта, сохранение проверенных блоков
+после перезапуска и выход worker при закрытии владельца также прошли.
+[Снимки интерфейса](https://github.com/starsinc1708/mediadeka/actions/runs/48667118562/artifacts/16468931807):
+панель загрузок после импорта получена, но compact guest/search завершился с
+кодом 1, а широкие сценарии карточек не прошли. Итоговый релиз не принят.
+
+## Windows Preview · TIM-192 / TIM-186 / TIM-157
+
+- Целевая ветка `feature/torrent-acquisition`, база
+  [`2024920ad`](https://github.com/starsinc1708/mediadeka/commit/2024920adffa1561e6d84cc3f54ab10b9183dc23),
+  действующий [PR №122](https://github.com/starsinc1708/mediadeka/pull/122).
+  Компиляция с `-D warnings` на базе выявила три ошибки Clippy в кэше
+  каталога, сравнении ISRC и тесте локальных оригиналов. Исправления сохраняют
+  формат данных, критерии сопоставления и исходную проверку оригинала.
+  [Исходный лог Windows](https://github.com/starsinc1708/mediadeka/actions/runs/48629208111).
+- Исходная [комплектная сборка](https://github.com/starsinc1708/mediadeka/actions/runs/48629192225)
+  собрала и слинковала worker, затем остановилась на отсутствующем в списке
+  разрешённых системных импортов `MSWSOCK.dll`. Библиотека Winsock добавлена
+  в список после проверки таблицы импортов и документации Microsoft.
+- [Следующий прогон](https://github.com/starsinc1708/mediadeka/actions/runs/48633088802)
+  собрал ZIP и выявил зависимости от Visual C++ Runtime и Vulkan Loader,
+  установленных на раннере. Эти DLL включены в комплектную упаковку с хешами.
+  Loopback-проба упала до подключения к пиру. Теперь она отправляет
+  канонический UTF-8 путь staging, как приложение, и выполняется до сборки Rust.
+- [Прогон с полным набором DLL](https://github.com/starsinc1708/mediadeka/actions/runs/48638501326)
+  подтвердил байты разрешённого FLAC, отказ при неверном хеше, импортные
+  таблицы всех PE, запуск EXE на чистом профиле, строгий Clippy и первые
+  16 целевых тестов. Приёмку прервал неверный фильтр тестов качества
+  (`quality_view` вложен в `ui::settings::acquisition::view`). Фильтр теперь
+  использует суффикс имени модуля, упаковка и приёмка
+  показаны отдельными шагами, для тестовой цели выключена оптимизация самого
+  crate Mediadeka. Оптимизированный release EXE собирается как прежде.
+  После проверки архива и запуска EXE ZIP сохраняется до сценариев приёмки,
+  чтобы их можно было повторять на тех же файлах.
+- [Опубликованный Windows ZIP](https://github.com/starsinc1708/mediadeka/actions/runs/48650419626/artifacts/16458113875)
+  собран из `73c36fe21ca281e09b3b8f067606ac76cb316abf`, SHA-256 внутреннего ZIP
+  `882406eea32dd97bdf1d42d473e1a5294df54035e69bb6d30378e49863840c2a`.
+  Прошли 21 целевой тест, включая выбор качества и локальный fallback,
+  и отдельный живой iTunes поиск с переходом артист → альбом → треклист.
+  В Windows сценарий запуска воркера через приложение не дождался пира.
+  Оконная проверка `--catalog-ux` запросила 1920×1080 при доступных 1028×780.
+  [Повтор на 800×400](https://github.com/starsinc1708/mediadeka/actions/runs/48656646607/artifacts/16461388333)
+  сохранил кадры гостевой витрины и поиска с предупреждением о недоступности
+  части каталогов. Сценарий остановился на устаревшем ожидании текста для
+  поиска только в медиатеке. Ручной проход через живые карточки и панель
+  загрузок пока не подтверждён.
+- [Диагностический прогон](https://github.com/starsinc1708/mediadeka/actions/runs/48658619765)
+  на `feadd3d0` сверил прежний ZIP и прошёл 21 целевой тест и живой
+  гостевой iTunes. Три проверки штатного пути через libtorrent упали:
+  завершение владельца, отмена и возобновление. В первой задание уже `Failed`;
+  общий текст журнала не содержит исходной ошибки, а наблюдатель отмечает
+  первый запрос блока, не первый TCP-пакет. Поэтому не установлено, что
+  подключение не было открыто. Диагностический повтор использует тот же ZIP
+  (`reuse_run=48650419626`) и выводит причину синхронного повтора той же
+  операции только для собственного стенда. Тайм-ауты не изменены.
+  Добавлена проверка импортированного FLAC и хода воспроизведения через
+  штатный libmpv с виртуальным выводом на Windows, не через физические колонки.
+- [Кадры прерванного сценария](https://github.com/starsinc1708/mediadeka/actions/runs/48658619765/artifacts/16461769300)
+  показывают гостевую витрину и пустую выдачу. Карточек артиста, альбома
+  и панели загрузок там нет; визуальная приёмка этих экранов открыта.
+- [Повтор на том же ZIP](https://github.com/starsinc1708/mediadeka/actions/runs/48661895301)
+  запускает штатный путь и сохраняет исходную ошибку при сбое. Дополнительный
+  A/B-тест разделяет TCP и запрос блока и сравнивает рабочий каталог,
+  канонический путь, файловые блокировки и окружение (`SystemRoot`).
+  Снимки заполненных карточек берутся из нативных тестов; кадр «Загрузки»
+  строится только из профиля с действительно импортированным тестовым FLAC.
+  До результатов этих прогонов нативная загрузка и GUI не приняты.
+- Сборка и приёмка выполняются в GitHub Actions Windows 2025 из чистого
+  checkout, target `app2/target`, Win64 MSVC, Rust 1.100.0. В ZIP включены
+  `embedded-dxbc` и `windows-torrent-worker`. Отдельный тестовый бинарь
+  включает также `capture` и использует извлечённые из ZIP worker и libmpv.
+  См. [адресный прогон](quality/ci-wave.md#триггеры).
+- Открытые внешние условия Discogs, Deezer, MusicBrainz и CAA остаются
+  в [USER-ACTIONS](USER-ACTIONS.md#внешняя-приёмка-независимого-каталога).
+
+## Единая ветка торрент-подсистемы · 10 декабря
+
+Продолжать разработку в [`feature/torrent-acquisition`](https://github.com/starsinc1708/mediadeka/tree/feature/torrent-acquisition).
+Точка сборки кода консолидации: [`ce1cf0e9`](https://github.com/starsinc1708/mediadeka/commit/ce1cf0e929ad97b48ce7419d7ffd7d50954a3ff5).
+Актуальный SHA ветки, включая эту запись, виден в её
+[истории](https://github.com/starsinc1708/mediadeka/commits/feature/torrent-acquisition/).
+`main` не менялся: [`71d881f2`](https://github.com/starsinc1708/mediadeka/tree/71d881f21d77fd7062d615f442a64731d2f5bf6d);
+[резерв main](https://github.com/starsinc1708/mediadeka/tree/archive/torrent-acquisition-2026-12-10/main).
+
+| Исходный PR | SHA | Точка восстановления |
+| --- | --- | --- |
+| [#115](https://github.com/starsinc1708/mediadeka/pull/115) | `f21e3180d3303d90c40651f2d29c3608e9477b44` | [archive/pr-115](https://github.com/starsinc1708/mediadeka/tree/archive/torrent-acquisition-2026-12-10/pr-115) |
+| [#116](https://github.com/starsinc1708/mediadeka/pull/116) | `5d8704c50103146a519ded23abdce99a8e72d750` | [archive/pr-116](https://github.com/starsinc1708/mediadeka/tree/archive/torrent-acquisition-2026-12-10/pr-116) |
+| [#117](https://github.com/starsinc1708/mediadeka/pull/117) | `bbace9c4becc744fb4140d114f62d54e3d65c63f` | [archive/pr-117](https://github.com/starsinc1708/mediadeka/tree/archive/torrent-acquisition-2026-12-10/pr-117) |
+| [#118](https://github.com/starsinc1708/mediadeka/pull/118) | `34105a52662e15eb888fe3ade422fcae2afd62db` | [archive/pr-118](https://github.com/starsinc1708/mediadeka/tree/archive/torrent-acquisition-2026-12-10/pr-118) |
+| [#119](https://github.com/starsinc1708/mediadeka/pull/119) | `31c565aee56cae9007c03eff027d57ddcca8d09c` | [archive/pr-119](https://github.com/starsinc1708/mediadeka/tree/archive/torrent-acquisition-2026-12-10/pr-119) |
+| [#120](https://github.com/starsinc1708/mediadeka/pull/120) | `b07ef435d1877c30dc62586a4d167fbe7e093586` | [archive/pr-120](https://github.com/starsinc1708/mediadeka/tree/archive/torrent-acquisition-2026-12-10/pr-120) |
+| [#121](https://github.com/starsinc1708/mediadeka/pull/121) | `3c7787873d073703807ac5d056a4d0b78e0dbe4e` | [archive/pr-121](https://github.com/starsinc1708/mediadeka/tree/archive/torrent-acquisition-2026-12-10/pr-121) |
+
+PR №121 уже содержит актуальный `main` и все семь исходных вершин.
+Повторное слияние не требовалось; конфликтов нет. Из облачного рабочего
+дерева перенесён один неопубликованный регрессионный тест
+`4f93aa0100e1fabfd3c3f73788df3916c799b6b4`: ручной выбор локальной версии
+работает отдельно от автоматической замены. Продуктовый код не менялся.
+Четыре расходящиеся ветки со старыми версиями пилота librqbit, поискового
+моста и проверок V2/V3 сохранены; актуальные варианты уже в дереве.
+
+CI, сборки, тесты и нативная приёмка намеренно отложены. Следом:
+- [TIM-186](https://linear.app/timofey-argus/issue/TIM-186):
+  исправить выбор единственного `ninja.exe` для Windows, проверить комплектный
+  worker, архив и Job Object; подтвердить поставку worker на macOS и внешний magnet.
+- [TIM-156](https://linear.app/timofey-argus/issue/TIM-156) /
+  [TIM-157](https://linear.app/timofey-argus/issue/TIM-157):
+  исправить Clippy в планировщике, показать границу 256/257 треков,
+  завершить сценарий выбора нескольких релизов артиста и нативный GUI.
+- [TIM-100](https://linear.app/timofey-argus/issue/TIM-100):
+  сетевые ограничения, выбор папки и расширенное управление хранилищем.
+- [TIM-73](https://linear.app/timofey-argus/issue/TIM-73) /
+  [TIM-190](https://linear.app/timofey-argus/issue/TIM-190) /
+  [TIM-189](https://linear.app/timofey-argus/issue/TIM-189):
+  подтверждённая привязка записей и их версий, автоматический Local-first
+  без подмены Clean/Explicit, сохранение Manual и Strict Provider.
+- После исправлений выполнить единый CI и нативную приёмку.
+  Progressive Playback по-прежнему отложен.
+
+## Офлайн-коллекции и консолидация · 10 декабря
+
+Продолжение [PR №121](https://github.com/starsinc1708/mediadeka/pull/121)
+от `0548e537`, с исправлением Windows из [PR №119](https://github.com/starsinc1708/mediadeka/pull/119)
+`31c565ae` вторым родителем локального объединения.
+Срез: предварительная сводка для плейлиста, альбома и выделенных записей,
+безопасное повторное использование точных локальных файлов, настройка
+квоты в прежней очереди. Неподтверждённая замена версии исключена.
+Нативный GUI, локальная эквивалентность между неподтверждёнными
+провайдерами, пользовательские сетевые лимиты и выбор папки остаются.
+Ветки PR №115–121 сохранены; слияния в `main` нет.
+
+## Музыка и загрузки · 10 декабря
+
+Зависимая UX-волна от [PR №120 @ b07ef435](https://github.com/starsinc1708/mediadeka/commit/b07ef435d1877c30dc62586a4d167fbe7e093586).
+Владелец потока [TIM-157](https://linear.app/timofey-argus/issue/TIM-157);
+связанные проверки [TIM-186](https://linear.app/timofey-argus/issue/TIM-186)
+и [TIM-100](https://linear.app/timofey-argus/issue/TIM-100).
+[Контракт выбора качества](media/torrent-acquisition.md#музыка-и-загрузки-выбор-качества):
+предварительная проверка и рекомендации не разрешают скачивание;
+режим, выбор дорожек и явное подтверждение работают поверх текущей очереди.
+Сборка пакетов и слияние в `main` в этот срез не входят.
+
+## Публичные индексы Peerlude · 10 декабря
+
+Продолжение [PR #120](https://github.com/starsinc1708/mediadeka/pull/120)
+от `99c99209`, [TIM-186](https://linear.app/timofey-argus/issue/TIM-186).
+Knaben и TorrentsCSV дают отдельный просмотр названий и заявленного числа
+сидов; не влияют на очередь и прежний допуск к загрузке. Rutor и NNM Club
+не подтверждены как доступные из облака, Cardigann не новый источник сам
+по себе. Сопоставление поиска с живой выдачей и GUI не приняты. См.
+[спецификацию получения оригиналов](media/torrent-acquisition.md#публичные-индексы-отдельный-просмотр-метаданных).
+
+## Поиск раздач из карточки артиста · 10 декабря
+
+Зависимая ветка `implementation/tim-186-artist-torrent-search` основана на
+[PR #119 @ 42e963d3](https://github.com/starsinc1708/mediadeka/commit/42e963d3daa4df7467ff3437e0171f63d2d0f302).
+[TIM-186](https://linear.app/timofey-argus/issue/TIM-186) и
+[спецификация получения оригиналов](media/torrent-acquisition.md).
+Путь: карточка артиста → панель поиска → сохранённые и подключённые
+источники. Torznab проверяется только на заранее подтверждённых в профиле
+BTIH; Internet Archive даёт внешнее обнаружение записи, не запуск загрузки.
+На облачном стенде 1 Torznab TLS-проверка и 2 проверки Archive с
+контрольными JSON прошли. Тест Torznab подтвердил передачу кириллического
+имени, два разрешённых альбома, отсутствие выдачи постороннего BTIH и
+отказ после отзыва. Кроссплатформенные пакеты, нативная визуальная
+приёмка и загрузка из Internet Archive не относятся к этому срезу. PR #119 и `main`
+не меняются.
+
+## Torrent Production Finalization · 10 декабря
+
+Доработка идёт в той же ветке [PR #119](https://github.com/starsinc1708/mediadeka/pull/119)
+от `42069e7082f5a59aad1f0b864449dcadc15bad4b`. В исходном дереве
+проверены точные удалённые ссылки:
+
+| PR | HEAD, присутствующий в предках PR #119 |
+| --- | --- |
+| #115 | `f21e3180d3303d90c40651f2d29c3608e9477b44` |
+| #116 | `5d8704c50103146a519ded23abdce99a8e72d750` |
+| #117 | `bbace9c4becc744fb4140d114f62d54e3d65c63f` |
+| #118 | `34105a52662e15eb888fe3ade422fcae2afd62db` |
+
+`main` на момент проверки: `71d881f21d77fd7062d615f442a64731d2f5bf6d`,
+также предок кандидата. Сравнение дельт не показывает удалённых файлов
+предыдущих PR. Сохранение поведения дополнительно требует регрессионных
+проверок: одно Git-предковое отношение его не доказывает.
+
+Штатный Linux/macOS и Windows CI проверяет тот же PR и с текущей зависимой
+базой, и после будущего перенаправления на `main`. Имена и сами условия
+обязательных проверок `main` не упрощены. Зелёная сборка приложения с
+выключенным воркером не подтверждает нативную поставку libtorrent.
+PR #115–118 и их ветки сохраняются; слияние в `main` запрещено до
+нативной приёмки.
+
+## Torrent Production V5 · 10 декабря
+
+[PR #118](https://github.com/starsinc1708/mediadeka/pull/118) на `34105a52` —
+база зависимой ветки V5. В неё отдельно объединён актуальный `main`
+`71d881f2`; общий граф документации сохраняет обе группы связей. Стек
+PR #115–118 не переписывается и не сливается в `main`.
+
+[ADR-020](decisions/ADR-020-bundled-torrent-worker.md) выбирает отдельный
+комплектный libtorrent 2.0.11 worker вместо встраивания C++ в GPUI или
+расширения собственного BEP 3. Одна очередь, старая проверка FLAC, импорт
+и воспроизведение. Опциональная сборка Linux x64 закрепляет SHA-256
+поставляемого helper и выбирает движок для новых согласованных заданий.
+Без доверенного helper нет автоматического перехода на старый транспорт.
+Runbook облачного стенда: [V5 verification](../app2/tests/torrent_acquisition_chain/V5-CLOUD-VERIFICATION.md).
+
+Нативная активация Windows/macOS, внешний BitTorrent, production BEP 9 и
+Progressive Playback в эту поставку не входят. Нативная приёмка и
+кроссплатформенный CI относятся к последующей консолидации.
+
+## Torrent Network V4 · 10 декабря
+
+Зависимая ветка `implementation/tim-186-torrent-network-v4` создана ровно
+от [PR #117](https://github.com/starsinc1708/mediadeka/pull/117) на `bbace9c4`.
+Приоритет: поиск по обновляемому сетевому каталогу и передача проверенного
+результата прежней очереди; не разрабатывать вторую очередь или импорт.
+[Действующий контракт V4](media/torrent-acquisition.md#torrent-network-v4-каталог-по-https)
+и [Linear TIM-186](https://linear.app/timofey-argus/issue/TIM-186).
+Облачная приёмка Linux: 50 целевых тестов и отдельный проход
+HTTPS → подтверждение издания и пира → выбор одного файла → отдельное
+согласие → старая очередь → реальная проверка libmpv → импорт FLAC.
+Настольный GUI, сетевой BitTorrent вне loopback и производственное
+разрешение magnet не приняты. Транспортные пилоты не входят в сборку.
+Не сливать в `main` до общей нативной приёмки.
+
+## Torrent Engine V2 · 10 декабря
+
+[PR #115](https://github.com/starsinc1708/mediadeka/pull/115) оставлен на
+`f21e3180`: Windows, Linux и macOS CI зелёные; облачный headless подтвердил
+импорт, восстановление и воспроизведение. Нативный GUI, merge и Windows
+Snapshot отложены по решению владельца.
+
+[Зависимый draft PR #116](https://github.com/starsinc1708/mediadeka/pull/116)
+изолирует V2 от MVP. Срез включает профильный реестр каталогов, локальный
+поиск подтверждённого `.torrent`/magnet, выбор версии и входы из карточек
+трека/альбома. Кодек устанавливается только после декодирования; совпадение
+имени не доказывает идентичность. Каталог не даёт разрешение на раздачу.
+
+Изолированный librqbit-пилот: 7/7 тестов и Clippy. Сеанс не активирован:
+upstream-фильтр IP не ограничивает порт, инициализируется UDP-сокет. Для
+пилота требуется внешний проверяемый контракт точного исходящего адреса и
+остановки либо улучшение upstream. До этого сохранён закрытый loopback MVP.
+Отзыв сохранённого каталога проверяется у границ publish/import, но
+транзакции реестра, журнала и медиатеки независимы. Уже импортированный
+оригинал не удаляется. Замена квитанции на другую ревизию каталога для того
+же infohash не выполняется автоматически.
+
+Документация: [контракт V2](media/torrent-acquisition.md#torrent-engine-v2-зависимая-волна),
+[Linear TIM-186](https://linear.app/timofey-argus/issue/TIM-186).
+Осталось подтвердить точную сборку V2, сквозной сценарий сохранённого
+каталога и исправления отзыва. Не сливать ни одну ветку в `main`.
+
+## Torrent-first audio · 10 декабря
+
+Рабочая волна `implementation/torrent-acquisition-mvp`, база `091f8577`.
+Владелец перенёс получение разрешённых оригиналов и собственную аудиотеку
+перед объединением MusicScope и интеллектуальными функциями.
+[Решение и контрольные точки](https://linear.app/timofey-argus/document/mediadeka-research-lead-local-first-intelligent-music-library-067d285583df).
+
+| Точка | Контроль |
+| --- | --- |
+| Torrent MVP, TIM-185/186 | Собственная раздача, утверждённые права, TCP loopback и оригинальный FLAC. Внешний рой и magnet без metainfo не поддерживаются. |
+| Download Manager, TIM-100 | Единый job ID, SQLite, проверяемое возобновление, отмена и повтор. |
+| Automatic Import, TIM-100/186 | Проверенный локальный файл, существующий индексатор и недублируемый импорт; не требовать нового CatalogId. |
+| GUI, TIM-157/189 | Выбор трека или альбома, независимый pin и согласие, измеренное качество и метка версии, прогресс и действия. |
+| Playback, TIM-36/186 | Точный импортированный оригинал воспроизводится существующим плеером после отключения тестового пира. |
+| Progressive Playback | Отдельный этап позже; в этой волне не реализуется. |
+
+Целевые тесты изолированных модулей не означают завершения сквозной или
+нативной приёмки. Не сливать или закрывать Linear до проверки полного среза,
+независимого ревью итогового SHA и обязательного CI.
+
+
 ## Полная консолидация, 10 декабря
 
 Ветка `wave/full-consolidation-2026-12-10` создана от опубликованного

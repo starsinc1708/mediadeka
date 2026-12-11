@@ -190,7 +190,7 @@ impl MainView {
                             "settings-listenbrainz-export",
                             crate::tr!("settings.integration.listenbrainz-export"),
                             768,
-                            permitted && consent.publish_history,
+                            permitted && integrations.history_export_permitted(),
                             glass,
                             ControlVariant::SecondaryButton,
                         )

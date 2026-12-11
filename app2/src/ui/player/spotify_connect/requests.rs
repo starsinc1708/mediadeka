@@ -181,26 +181,23 @@ impl Access<'_> {
 
 impl Command {
     fn target<'a>(self, devices: &'a [Device], id: &str) -> Option<&'a Device> {
-        let mut matches = devices.iter().filter(|device| device.id() == Some(id));
-        let device = matches.next()?;
-        if matches.next().is_some() {
-            return None;
-        }
+        let device = spotify_connect::unique_target(devices, id)?;
         let available = match self {
             Self::Transfer => device.can_transfer(),
-            Self::Volume(_) => device.can_set_volume(),
+            Self::Volume(_) => spotify_connect::active_target(devices)
+                .is_some_and(|active| active.id() == Some(id) && active.can_set_volume()),
         };
         available.then_some(device)
     }
 
     fn confirmation(self, devices: &[Device], device_id: &str) -> &'static str {
-        let active = devices.iter().find(|device| device.is_active);
-        let target = active.filter(|device| device.id() == Some(device_id));
         match self {
-            Self::Transfer if target.is_some() => crate::tr!("spotify-connect.transferred"),
+            Self::Transfer if spotify_connect::confirms_transfer(devices, device_id) => {
+                crate::tr!("spotify-connect.transferred")
+            }
             Self::Transfer => crate::tr!("spotify-connect.transfer-pending"),
             Self::Volume(volume)
-                if target.and_then(|device| device.volume_percent) == Some(volume) =>
+                if spotify_connect::confirms_volume(devices, device_id, volume) =>
             {
                 crate::tr!("spotify-connect.volume-changed")
             }

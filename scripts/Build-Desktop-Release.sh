@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ $# != 2 ]]; then
-    echo "Usage: bash scripts/Build-Desktop-Release.sh <runtime-directory> <output-directory>" >&2
+if [[ $# -lt 2 || $# -gt 3 || ( $# == 3 && "$3" != --with-torrent-worker ) ]]; then
+    echo "Usage: bash scripts/Build-Desktop-Release.sh <runtime-directory> <output-directory> [--with-torrent-worker]" >&2
     exit 2
 fi
 
@@ -32,25 +32,56 @@ case "$(uname -s):$(uname -m)" in
 esac
 test "$(rustc --print host-tuple)" = "$target"
 
+work="$(mktemp -d)"
+trap 'rm -rf -- "$work"' EXIT
+torrent_worker=
+torrent_crypto_version=
+if [[ "${3:-}" == --with-torrent-worker ]]; then
+    if [[ "$platform" != linux-x64 ]]; then
+        echo "Bundled torrent transport release packaging is enabled only on Debian 13 amd64." >&2
+        exit 1
+    fi
+    source "$repository/scripts/Linux-Torrent-Worker-Release.sh"
+    torrent_crypto_version="$(torrent_require_debian_runtime)"
+    torrent_build_worker "$repository" "$work"
+    torrent_worker="$work/torrent-runtime/bin/mediadeka-torrent-worker"
+    torrent_check_elf "$torrent_worker"
+    mkdir "$work/worker-runtime"
+    torrent_check_runtime_loader "$torrent_worker" "$work/worker-runtime"
+    export MEDIADEKA_BUNDLED_TORRENT_WORKER_SHA256
+    MEDIADEKA_BUNDLED_TORRENT_WORKER_SHA256="$(sha256sum "$torrent_worker" | cut -d ' ' -f 1)"
+    platform=linux-x64-debian13
+else
+    unset MEDIADEKA_BUNDLED_TORRENT_WORKER_SHA256
+fi
 cd "$repository/app2"
 metadata="$(cargo metadata --locked --format-version 1 --no-deps)"
 version="$(python3 -c 'import json, sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "mediadeka"))' <<< "$metadata")"
 target_dir="$(python3 -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])' <<< "$metadata")"
-cargo build --locked --release --bin mediadeka
+if [[ -n "$torrent_worker" ]]; then
+    cargo build --locked --release --bin mediadeka --features bundled-torrent-worker
+else
+    cargo build --locked --release --bin mediadeka
+fi
 executable="$target_dir/release/mediadeka"
 compiler="$(rustc --version)"
-work="$(mktemp -d)"
-trap 'rm -rf -- "$work"' EXIT
+if [[ -n "$torrent_worker" ]]; then
+    torrent_check_pair "$executable" "$MEDIADEKA_BUNDLED_TORRENT_WORKER_SHA256"
+fi
 
 write_build_info() {
     python3 - "$1" "$2" "$3" "$revision" "$version" "$target" "$compiler" \
-        "$repository/app2/Cargo.lock" "$runtime/libmpv-source.json" <<'PY'
+        "$repository/app2/Cargo.lock" "$runtime/libmpv-source.json" "${4:-}" \
+        "${torrent_engine_version:-}" "${torrent_engine_package:-}" "${torrent_engine_debian_version:-}" \
+        "${torrent_crypto_package:-}" "$torrent_crypto_version" <<'PY'
 import hashlib
 import json
 from pathlib import Path
 import sys
 
-output, exe, mpv, revision, version, target, compiler, lock, mpv_info = sys.argv[1:]
+(output, exe, mpv, revision, version, target, compiler, lock, mpv_info,
+ worker, engine_version, engine_package, engine_package_version,
+ crypto_package, crypto_version) = sys.argv[1:]
 
 def digest(path):
     with open(path, "rb") as f:
@@ -64,12 +95,19 @@ build = dict(
     working_tree_dirty=False, rustc=compiler, cargo_lock_sha256=digest(lock),
     executable_sha256=digest(exe), libmpv=runtime,
 )
+if worker:
+    build["features"].append("bundled-torrent-worker")
+    build["torrent_worker"] = dict(
+        sha256=digest(worker), engine="libtorrent", version=engine_version,
+        target=target, platform="debian-13-amd64", loader="system",
+        system_packages={engine_package: engine_package_version, crypto_package: crypto_version},
+    )
 Path(output).write_text(json.dumps(build, indent=2) + "\n")
 PY
 }
 
 make_linux_package() {
-    local stage="$work/debian/mediadeka" binary library docs dependencies
+    local stage="$work/debian/mediadeka" binary library docs dependencies torrent_dependency='' package_version="$version~preview"
     local package="$output/Mediadeka-$version-preview-$platform.deb"
     binary="$stage/usr/lib/mediadeka/mediadeka"
     library="$stage/usr/lib/mediadeka/libmpv.so.2"
@@ -86,7 +124,13 @@ make_linux_package() {
     install -m 644 "$repository/licenses/GPUI-NOTICE.txt" "$docs/GPUI-NOTICE.txt"
     install -m 644 "$runtime/libmpv-LICENSE.LGPL" "$docs/libmpv-LICENSE.LGPL"
     install -m 644 "$runtime"/sources/mpv-*.tar.gz "$docs/libmpv-source.tar.gz"
-    write_build_info "$docs/build-info.json" "$binary" "$library"
+    local worker=
+    if [[ -n "$torrent_worker" ]]; then
+        worker="$(dirname "$binary")/mediadeka-torrent-worker"
+        install -m 755 "$torrent_worker" "$worker"
+        [[ "$(sha256sum "$worker" | cut -d ' ' -f 1)" == "$MEDIADEKA_BUNDLED_TORRENT_WORKER_SHA256" ]]
+    fi
+    write_build_info "$docs/build-info.json" "$binary" "$library" "$worker"
     cat > "$stage/usr/share/applications/mediadeka.desktop" <<'DESKTOP'
 [Desktop Entry]
 Type=Application
@@ -98,22 +142,29 @@ Terminal=false
 Categories=AudioVideo;Audio;Player;
 DESKTOP
     printf 'Source: mediadeka\n\nPackage: mediadeka\nArchitecture: amd64\n' > "$work/debian/control"
-    dependencies="$(cd "$work" && dpkg-shlibdeps -O -e"${binary#"$work"/}" -e"${library#"$work"/}")"
+    local elf=("-e${binary#"$work"/}" "-e${library#"$work"/}")
+    if [[ -n "$worker" ]]; then
+        elf+=("-e${worker#"$work"/}")
+        torrent_dependency=", $torrent_engine_package (= $torrent_engine_debian_version)"
+        package_version="$version~preview+debian13"
+    fi
+    dependencies="$(cd "$work" && dpkg-shlibdeps -O "${elf[@]}")"
     [[ "$dependencies" == shlibs:Depends=* ]]
     cat > "$stage/DEBIAN/control" <<CONTROL
 Package: mediadeka
-Version: $version~preview
+Version: $package_version
 Architecture: amd64
 Maintainer: Mediadeka contributors <starsinc1708@users.noreply.github.com>
 Section: sound
 Priority: optional
-Depends: ${dependencies#shlibs:Depends=}, libvulkan1, ca-certificates, libsecret-1-0, libgtk-3-0t64, libwebkit2gtk-4.1-0
+Depends: ${dependencies#shlibs:Depends=}${torrent_dependency}, libvulkan1, ca-certificates, libsecret-1-0, libgtk-3-0t64, libwebkit2gtk-4.1-0
 Recommends: mesa-vulkan-drivers | vulkan-icd, gnome-keyring
 Description: Mediadeka music player
  Native desktop player for local audio and connected music libraries.
 CONTROL
     [[ "$(file -b "$binary")" == *'ELF 64-bit'*'x86-64'* ]]
     dpkg-deb --root-owner-group --build "$stage" "$work/mediadeka.deb"
+    if [[ -n "$worker" ]]; then torrent_check_archive_paths "$work/mediadeka.deb"; fi
     mv -f "$work/mediadeka.deb" "$package"
     dpkg-deb --info "$package"
     (cd "$output" && sha256sum "$(basename "$package")" > "SHA256SUMS-$platform.txt")
@@ -181,6 +232,6 @@ PLIST
 }
 
 case "$platform" in
-    linux-x64) make_linux_package ;;
+    linux-x64|linux-x64-debian13) make_linux_package ;;
     macos-arm64) make_macos_package ;;
 esac

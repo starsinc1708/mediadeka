@@ -39,6 +39,8 @@ fn catalog_clear_command_clears_only_rebuildable_snapshots() {
     let playlist = store
         .create_local_playlist("Локальный плейлист", &[])
         .unwrap();
+    let original = store.directory().join("original.flac");
+    std::fs::write(&original, b"preserve-original").unwrap();
     for (slot, content) in [
         ("album:7", "cache"),
         ("playlist:owner:3", "cache"),
@@ -61,10 +63,26 @@ fn catalog_clear_command_clears_only_rebuildable_snapshots() {
             view.state.begin(crate::state::Intent::Startup);
             view.show_settings_for_capture(window, cx);
             assert!(view.is_settings_for_capture());
-            request(view, cx);
-            assert!(matches!(cx.global::<Operation>().phase, Phase::Clearing));
+            confirm_clear(window, cx);
         })
         .unwrap();
+    assert!(context.has_pending_prompt());
+    context.simulate_prompt_answer(crate::tr!("action.cancel"));
+    context.run_until_parked();
+    assert_eq!(
+        store
+            .music_snapshot::<String>(provider, None, region, "album:7")
+            .unwrap()
+            .as_deref(),
+        Some("cache")
+    );
+    window
+        .update(&mut context, |_, window, cx| {
+            assert!(cx.try_global::<Operation>().is_none());
+            confirm_clear(window, cx);
+        })
+        .unwrap();
+    context.simulate_prompt_answer(crate::tr!("settings.catalog.clear"));
     context.run_until_parked();
     window
         .update(&mut context, |view, _, cx| {
@@ -92,4 +110,5 @@ fn catalog_clear_command_clears_only_rebuildable_snapshots() {
         Some("keep")
     );
     assert!(store.local_playlist(playlist).unwrap().is_some());
+    assert_eq!(std::fs::read(original).unwrap(), b"preserve-original");
 }

@@ -1,3 +1,5 @@
+pub(crate) mod catalog;
+
 use std::{
     sync::{
         Mutex,
@@ -22,7 +24,56 @@ pub(in crate::music) use super::http::LookupError;
 
 const REQUEST_INTERVAL: Duration = Duration::from_millis(1_250);
 const MAX_SLOT_WAIT: Duration = Duration::from_secs(3);
-static NEXT_REQUEST: Mutex<Option<Instant>> = Mutex::new(None);
+const ACCESS_DENIED_PAUSE: Duration = Duration::from_secs(300);
+static GATE: Mutex<RequestGate> = Mutex::new(RequestGate {
+    next: None,
+    denied_until: None,
+});
+
+#[derive(Default)]
+struct RequestGate {
+    next: Option<Instant>,
+    denied_until: Option<Instant>,
+}
+
+impl RequestGate {
+    fn wait(&self, now: Instant) -> Result<Duration> {
+        if self.denied_until.is_some_and(|until| now < until) {
+            return Err(LookupError::Unsupported);
+        }
+        Ok(self
+            .next
+            .map_or(Duration::ZERO, |next| next.saturating_duration_since(now)))
+    }
+
+    fn slot(&mut self, now: Instant) -> Result<Duration> {
+        let delay = self.wait(now)?;
+        if delay.is_zero() {
+            self.next = Some(now + REQUEST_INTERVAL);
+        }
+        Ok(delay)
+    }
+
+    fn observe(
+        &mut self,
+        result: Result<http::MusicBrainzDocument>,
+        now: Instant,
+    ) -> Result<Value> {
+        match result {
+            Ok(http::MusicBrainzDocument::AccessDenied) => {
+                self.denied_until = Some(now + ACCESS_DENIED_PAUSE);
+                Err(LookupError::Unsupported)
+            }
+            Err(LookupError::Temporary(delay)) => {
+                let until = now + delay;
+                self.next = Some(self.next.map_or(until, |previous| until.max(previous)));
+                Err(LookupError::Temporary(delay))
+            }
+            Ok(http::MusicBrainzDocument::Json(value)) => Ok(value),
+            Err(error) => Err(error),
+        }
+    }
+}
 
 /// Check a Qobuz album against a curated link to a specific release and its edition metadata.
 pub(super) fn release(
@@ -207,44 +258,72 @@ fn configured_user_agent() -> Option<String> {
 
 fn request(agent: &Agent, url: &Url, cancelled: &AtomicBool) -> Result<Value> {
     let user_agent = configured_user_agent().ok_or(LookupError::Unsupported)?;
+    request_as(agent, url, &user_agent, cancelled)
+}
+
+fn request_as(agent: &Agent, url: &Url, user_agent: &str, cancelled: &AtomicBool) -> Result<Value> {
     let deadline = Instant::now() + MAX_SLOT_WAIT;
     loop {
         if cancelled.load(Ordering::Relaxed) {
             return Err(LookupError::Cancelled);
         }
         let now = Instant::now();
-        let delay = {
-            let mut next = NEXT_REQUEST
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            match next.and_then(|next| next.checked_duration_since(now)) {
-                Some(delay) if !delay.is_zero() => delay,
-                _ => {
-                    *next = Some(now + REQUEST_INTERVAL);
-                    break;
+        let mut delay = GATE
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .wait(now)?;
+        if delay.is_zero() {
+            let attempt = http::with_public_budget(cancelled, || {
+                let delay = GATE
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .slot(Instant::now())?;
+                if !delay.is_zero() {
+                    return Ok(Err(delay));
                 }
+                let result = http::musicbrainz_json(agent, url, user_agent, cancelled);
+                GATE.lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .observe(result, Instant::now())
+                    .map(Ok)
+            })?;
+            match attempt {
+                Ok(document) => return Ok(document),
+                Err(retry) => delay = retry,
             }
-        };
-        if now + delay > deadline {
+        }
+        if Instant::now() + delay > deadline {
             return Err(LookupError::Temporary(delay));
         }
         thread::sleep(delay.min(Duration::from_millis(100)));
     }
-    let result = http::musicbrainz_json(agent, url, &user_agent, cancelled);
-    if let Err(LookupError::Temporary(delay)) = result {
-        let mut next = NEXT_REQUEST
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let until = Instant::now() + delay;
-        *next = Some(next.map_or(until, |previous| until.max(previous)));
-    }
-    result
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn access_denial_suppresses_retries_without_claiming_absence_or_rate_limit() {
+        let now = Instant::now();
+        let mut gate = RequestGate::default();
+        assert_eq!(gate.wait(now), Ok(Duration::ZERO));
+        assert_eq!(gate.wait(now), Ok(Duration::ZERO));
+        let admitted = now + Duration::from_secs(2);
+        assert_eq!(gate.slot(admitted), Ok(Duration::ZERO));
+        assert_eq!(gate.slot(admitted), Ok(REQUEST_INTERVAL));
+        let now = admitted;
+        assert_eq!(
+            gate.observe(Ok(http::MusicBrainzDocument::AccessDenied), now),
+            Err(LookupError::Unsupported)
+        );
+        assert_eq!(
+            gate.slot(now + REQUEST_INTERVAL),
+            Err(LookupError::Unsupported)
+        );
+        assert_eq!(gate.slot(now + ACCESS_DENIED_PAUSE), Ok(Duration::ZERO));
+    }
 
     #[test]
     fn curated_release_needs_the_exact_active_link_and_complete_media() {

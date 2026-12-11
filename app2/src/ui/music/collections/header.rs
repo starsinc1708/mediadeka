@@ -348,6 +348,7 @@ impl MainView {
             .is_some_and(|playlist| playlist.rules.release_year.is_some());
         let loading = self.music_request_pending() || library.projection_loading();
         let presentation = self.collection_presentation(count, loading);
+        let source_unavailable = !loading && library.smart_source_unavailable();
         let selection = (library.selection_len() > 0).then(|| {
             div()
                 .relative()
@@ -374,12 +375,21 @@ impl MainView {
             .children(self.library_jump_control(29, cx))
             .children(self.collection_status(LibraryTab::Tracks, presentation, loading, cx))
             .when(
-                self.smart_playlist().is_some() && presentation == ContentPresentation::Empty,
+                self.smart_playlist().is_some()
+                    && (source_unavailable || presentation == ContentPresentation::Empty),
                 |header| {
                     header.child(empty_state(
                         "smart-playlist-empty",
-                        crate::tr!("library.smart-empty"),
-                        has_year_rule.then(|| crate::tr!("smart-playlist.year-help")),
+                        if source_unavailable {
+                            crate::tr!("smart-playlist.source-account-inactive")
+                        } else {
+                            crate::tr!("library.smart-empty")
+                        },
+                        if source_unavailable {
+                            Some(crate::tr!("smart-playlist.source-account-unavailable"))
+                        } else {
+                            has_year_rule.then(|| crate::tr!("smart-playlist.year-help"))
+                        },
                         IconName::Music,
                         cx,
                     ))
@@ -739,6 +749,31 @@ impl MainView {
                         builder.parent_node().set_live(Live::Polite);
                     }),
             )
+            .when((1..=256).contains(&count), |bar| {
+                bar.child(
+                    action(
+                        "library-selection-offline",
+                        crate::tr!("acq.bulk-title"),
+                        45,
+                        IconName::Download,
+                    )
+                    .on_activate(cx.listener(|view, _, window, cx| {
+                        let tracks = view
+                            .music
+                            .collections
+                            .selection_tracks()
+                            .into_iter()
+                            .map(|(_, track)| track)
+                            .collect();
+                        view.open_bulk_acquisition(
+                            crate::tr!("acq.bulk-selection").into(),
+                            tracks,
+                            window,
+                            cx,
+                        );
+                    })),
+                )
+            })
             .child(
                 action(
                     "library-selection-queue",
@@ -794,6 +829,60 @@ impl MainView {
     fn selection_playlist_panel(&self, cx: &Context<Self>) -> gpui::Stateful<Div> {
         let playlists = &self.playlist.local;
         let remote = &self.music.collections.selection_remote;
+        let epoch = remote.epoch();
+        if let Some(target) = remote.destination() {
+            let playlist = crate::trf!(
+                "library.selection-playlist-source",
+                title = target.title,
+                provider = target.destination()
+            );
+            return div()
+                .id("library-selection-playlists")
+                .accessibility_id("library-selection-playlists")
+                .role(Role::Group)
+                .aria_label(crate::tr!("library.selection-playlist-confirm"))
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(6.))
+                .px(px(4.))
+                .child(
+                    status(
+                        "library-selection-playlist-preview",
+                        crate::trf!(
+                            "library.selection-playlist-preview",
+                            playlist = playlist,
+                            count = target.total()
+                        ),
+                    )
+                    .w_full()
+                    .text_size(px(text::CAPTION)),
+                )
+                .child(
+                    Button::new(
+                        "library-selection-playlist-cancel",
+                        crate::tr!("action.cancel"),
+                    )
+                    .variant(Variant::Default)
+                    .size(Size::Xs)
+                    .tab_order(45)
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        view.selection_cancel_remote_playlist(epoch, cx);
+                    })),
+                )
+                .child(
+                    Button::new(
+                        "library-selection-playlist-confirm",
+                        crate::tr!("library.selection-playlist-confirm"),
+                    )
+                    .variant(Variant::Filled)
+                    .size(Size::Xs)
+                    .tab_order(46)
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        view.selection_confirm_remote_playlist(epoch, cx);
+                    })),
+                );
+        }
         let remote_choices = remote
             .choices
             .as_ref()
@@ -871,20 +960,19 @@ impl MainView {
                     .flat_map(|choices| choices.targets.iter())
                     .enumerate()
                     .map(|(index, target)| {
-                        let target = target.clone();
                         Button::new(
                             format!("library-selection-playlist-remote-{index}"),
                             crate::trf!(
                                 "library.selection-playlist-source",
                                 title = target.title,
-                                provider = target.platform()
+                                provider = target.destination()
                             ),
                         )
                         .variant(Variant::Default)
                         .size(Size::Xs)
                         .tab_order(46)
                         .on_click(cx.listener(move |view, _, _, cx| {
-                            view.selection_add_to_remote_playlist(target.clone(), cx);
+                            view.selection_choose_remote_playlist(epoch, index, cx);
                         }))
                     }),
             )

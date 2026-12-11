@@ -1,6 +1,6 @@
 pub(super) mod artist_sections;
 mod collapse;
-mod hero;
+pub(super) mod hero;
 pub(in crate::ui) mod hero_motion;
 mod identity_facts;
 mod local_track;
@@ -43,6 +43,7 @@ use crate::{
         design_system::icons,
         fluid_glass::{PageAtmosphere, tokens},
         playlist::{navigation, popup::MenuKind},
+        settings::OriginalRequest,
         theme::{ELEVATED, primary, secondary, surface_border},
         workspace::{MusicTarget, PageState, Route, pins::pin_of_object},
     },
@@ -238,6 +239,34 @@ impl MusicUi {
 }
 
 impl MainView {
+    pub(in crate::ui) fn catalog_header_original_request(&self) -> Option<OriginalRequest> {
+        let detail = self.displayed_music_object()?;
+        let target = detail.display_target();
+        let kind = target.object.kind;
+        if !matches!(kind, ObjectKind::Artist | ObjectKind::Album) {
+            return None;
+        }
+        let page = detail.data.as_ref().map(|data| data.page.as_ref());
+        let title = page
+            .map(|page| page.title.as_str())
+            .filter(|title| !title.trim().is_empty())
+            .or_else(|| {
+                detail
+                    .source_hints_visible()
+                    .then_some(target.title.as_str())
+            })?;
+        let request = OriginalRequest::new(kind, title)?;
+        Some(match page {
+            Some(page) if kind == ObjectKind::Album => request.with_metadata(
+                page.artists.first().map(String::as_str),
+                None,
+                page.version.as_deref(),
+                page.year,
+            ),
+            _ => request,
+        })
+    }
+
     pub(in crate::ui) fn object_atmosphere(&self) -> Option<PageAtmosphere<'_>> {
         let detail = self.displayed_music_object();
         let target = match self.workspace.routes.current() {
@@ -264,6 +293,19 @@ impl MainView {
                     .flatten()
             });
         Some(PageAtmosphere::object(&target.object, artwork))
+    }
+
+    pub(in crate::ui) fn album_offline_info(
+        &self,
+    ) -> Option<(&str, &[crate::playlist::PlaylistTrack])> {
+        let detail = self.displayed_music_object()?;
+        if detail.target.object.kind != ObjectKind::Album {
+            return None;
+        }
+        let page = &detail.data.as_ref()?.page;
+        (1..=256)
+            .contains(&page.tracks.len())
+            .then_some((&page.title, &page.tracks))
     }
 
     pub(in crate::ui) fn object_radio_entry(&self, index: usize) -> Option<QueueEntry> {
@@ -503,6 +545,14 @@ impl MainView {
             .flex()
             .flex_col()
             .gap(px(15.));
+        if let Route::PublicMusic { link } = self.workspace.routes.current() {
+            return content.child(self.public_music_card(
+                link,
+                compact || short,
+                content_width,
+                cx,
+            ));
+        }
         let in_release = self.has_selected_release();
         if let Route::LocalTrack(target) = self.workspace.routes.current()
             && !in_release
@@ -954,6 +1004,23 @@ impl MainView {
                     recording
                         .and_then(|_| self.object_radio_entry(0))
                         .map(|entry| div().flex().child(self.track_lyrics_action(entry, cx))),
+                )
+                .children(
+                    recording
+                        .and_then(|recording| {
+                            Some(OriginalRequest::new(kind, title)?.with_metadata(
+                                recording.artists.first().map(String::as_str),
+                                recording.album.as_deref(),
+                                recording.version.as_deref(),
+                                recording.year,
+                            ))
+                        })
+                        .or_else(|| {
+                            (kind == ObjectKind::Artist && !detail.hidden)
+                                .then(|| self.catalog_header_original_request())
+                                .flatten()
+                        })
+                        .map(|request| self.acquisition_entrypoint(request, cx)),
                 )
                 .when_some(
                     listeners.filter(|_| stage && kind == ObjectKind::Artist),

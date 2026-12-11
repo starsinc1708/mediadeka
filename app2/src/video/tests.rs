@@ -1094,9 +1094,11 @@ fn local_name_parsing_splits_movies_and_episodes() {
     assert_eq!(episode.episode, Some(7));
     assert_eq!(episode.episode_name, "Тихий океан");
 
-    let alternate = parse_name("Dark.1x04.mkv");
+    let alternate = parse_name("Dark.3840X2160.1x04.Pilot.1280x720");
     assert_eq!(alternate.kind, TitleKind::Series);
     assert_eq!(alternate.title, "Dark");
+    assert_eq!(alternate.episode_name, "Pilot");
+    assert_eq!(alternate.year, None);
     assert_eq!((alternate.season, alternate.episode), (Some(1), Some(4)));
 }
 
@@ -1108,7 +1110,7 @@ fn local_name_parsing_uses_folder_fallback_without_inventing_metadata() {
     assert_eq!(episode.year, Some(2020));
     assert_eq!((episode.season, episode.episode), (Some(1), Some(1)));
 
-    let movie = parse_name_with_folders("01", &["Дорога домой 2019"]);
+    let movie = parse_name_with_folders("01", &["Дорога домой 1920x1080 2019"]);
     assert_eq!(movie.kind, TitleKind::Movie);
     assert_eq!(movie.title, "Дорога домой");
     assert_eq!(movie.year, Some(2019));
@@ -1252,7 +1254,7 @@ fn poster_symlinks_are_not_followed() {
 fn local_folder_scan_upserts_incrementally_into_video_tables() {
     let profile = tempfile::tempdir().unwrap();
     let library = tempfile::tempdir().unwrap();
-    std::fs::write(library.path().join("Дюна (2021).mkv"), b"movie").unwrap();
+    std::fs::write(library.path().join("Дюна 1920x1080 (2021).mkv"), b"movie").unwrap();
     std::fs::write(library.path().join("Пространство S01E02.mkv"), b"episode").unwrap();
     std::fs::write(library.path().join("notes.txt"), b"ignored").unwrap();
     let store = crate::storage::Store::open(profile.path()).unwrap();
@@ -1287,7 +1289,7 @@ fn local_folder_scan_upserts_incrementally_into_video_tables() {
     assert_eq!(again.added, 0);
     assert_eq!(again.unchanged, 2);
 
-    std::fs::remove_file(library.path().join("Дюна (2021).mkv")).unwrap();
+    std::fs::remove_file(library.path().join("Дюна 1920x1080 (2021).mkv")).unwrap();
     let scan = scan_folder(&id, library.path()).unwrap();
     let outcome = store.apply_video_scan(&id, &scan).unwrap();
     assert_eq!(outcome.missing, 1);

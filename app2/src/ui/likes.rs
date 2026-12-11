@@ -40,6 +40,7 @@ pub(in crate::ui) enum LikeAction {
     Save,
     Remove,
     Check,
+    Choose,
     Pending { marked: bool },
 }
 
@@ -48,6 +49,10 @@ impl LikeAction {
         selected: impl IntoIterator<Item = Provider>,
         mut marked: impl FnMut(Provider) -> Option<bool>,
     ) -> Self {
+        let mut selected = selected.into_iter().peekable();
+        if selected.peek().is_none() {
+            return Self::Choose;
+        }
         let mut unmarked = false;
         let mut unknown = false;
         for provider in selected {
@@ -71,15 +76,11 @@ fn effective_defaults(
     defaults: &[Provider],
     available: impl Fn(Provider) -> bool,
 ) -> Vec<Provider> {
-    let mut selected: Vec<_> = defaults
+    defaults
         .iter()
         .copied()
         .filter(|id| available(*id))
-        .collect();
-    if selected.is_empty() {
-        selected.push(None);
-    }
-    selected
+        .collect()
 }
 
 #[cfg(test)]
@@ -130,6 +131,16 @@ enum Presentation {
     Hidden,
     Modal,
     TrackSubmenu,
+}
+
+impl Presentation {
+    fn for_like(quick: bool, defaults: &[Provider], settings_busy: bool) -> Self {
+        if quick && !settings_busy && !defaults.is_empty() {
+            Self::Hidden
+        } else {
+            Self::Modal
+        }
+    }
 }
 
 struct Dialog {
@@ -365,11 +376,11 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let presentation = if quick {
-            Presentation::Hidden
-        } else {
-            Presentation::Modal
-        };
+        let presentation = Presentation::for_like(
+            quick,
+            &self.likes.defaults,
+            self.likes.settings_task.is_some(),
+        );
         self.open_like_picker(subject, Vec::new(), presentation, window, cx);
     }
 
@@ -515,7 +526,12 @@ impl MainView {
             dialog.choices = Some(rows.clone());
             self.cache_like_status(cx);
         }
-        if quick {
+        if quick
+            && !self.likes.dialog.as_ref().is_some_and(|dialog| {
+                dialog.subject.identity == subject.identity
+                    && dialog.presentation != Presentation::Hidden
+            })
+        {
             self.apply_default_likes(subject, &rows, window, cx);
         }
         if self
@@ -549,6 +565,16 @@ impl MainView {
                 State::Unmatched | State::Error(_) => None,
             }
         });
+        if action == LikeAction::Choose {
+            if let Some(dialog) = self.likes.dialog.as_mut()
+                && dialog.subject.identity == subject.identity
+                && dialog.presentation == Presentation::Hidden
+            {
+                dialog.presentation = Presentation::Modal;
+                self.focus_likes(window, cx);
+            }
+            return;
+        }
         let new_value = action != LikeAction::Remove;
         let retrying = selected
             .iter()

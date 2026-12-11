@@ -506,6 +506,27 @@ pub(crate) fn normalize_identity_value(scheme: IdentityScheme, value: &str) -> O
 }
 
 pub(crate) fn version_markers(value: &str) -> BTreeSet<VersionMarker> {
+    collect_version_markers(value, false).unwrap_or_default()
+}
+
+pub(super) fn edition_suffix_markers(value: &str) -> Option<BTreeSet<VersionMarker>> {
+    let value = normalized(value);
+    if let Some(marker) = [
+        ("live at ", VersionMarker::Live),
+        ("live in ", VersionMarker::Live),
+        ("live from ", VersionMarker::Live),
+        ("remaster by ", VersionMarker::Remaster),
+        ("remastered by ", VersionMarker::Remaster),
+    ]
+    .into_iter()
+    .find_map(|(prefix, marker)| value.starts_with(prefix).then_some(marker))
+    {
+        return Some(BTreeSet::from([marker]));
+    }
+    collect_version_markers(&value, true).filter(|markers| !markers.is_empty())
+}
+
+fn collect_version_markers(value: &str, suffix: bool) -> Option<BTreeSet<VersionMarker>> {
     let words: Vec<_> = normalized(value)
         .split_whitespace()
         .map(str::to_owned)
@@ -522,12 +543,18 @@ pub(crate) fn version_markers(value: &str) -> BTreeSet<VersionMarker> {
             index += 2;
             continue;
         }
-        if let Some(marker) = marker_for_word(&words[index]) {
+        let word = words[index].as_str();
+        if let Some(marker) = marker_for_word(word) {
             markers.insert(marker);
+        } else if suffix
+            && !matches!(word, "edition" | "version" | "издание" | "версия")
+            && !(word.len() == 4 && word.bytes().all(|byte| byte.is_ascii_digit()))
+        {
+            return None;
         }
         index += 1;
     }
-    markers
+    Some(markers)
 }
 
 fn marker_for_phrase(value: &str) -> Option<VersionMarker> {
@@ -719,16 +746,15 @@ fn recording_match(left: &IdentitySubject, right: &IdentitySubject) -> (Identity
         right_claims.recording_mbids.iter().next(),
     ) {
         (Some(left_mbid), Some(right_mbid)) if left_mbid == right_mbid => {
-            if !left_claims.isrcs.is_empty()
+            let isrc_conflict = !left_claims.isrcs.is_empty()
                 && !right_claims.isrcs.is_empty()
-                && left_claims.isrcs.is_disjoint(&right_claims.isrcs)
-            {
-                return (IdentityMatch::Same, true);
-            }
+                && left_claims.isrcs.is_disjoint(&right_claims.isrcs);
             match relation {
-                VersionRelation::Equal | VersionRelation::Unknown => (IdentityMatch::Same, false),
-                VersionRelation::Partial => (IdentityMatch::NotChecked, false),
                 VersionRelation::Different => (IdentityMatch::Different, true),
+                VersionRelation::Partial => (IdentityMatch::NotChecked, isrc_conflict),
+                VersionRelation::Equal | VersionRelation::Unknown => {
+                    (IdentityMatch::Same, isrc_conflict)
+                }
             }
         }
         (Some(_), Some(_)) => {
@@ -741,8 +767,10 @@ fn recording_match(left: &IdentitySubject, right: &IdentitySubject) -> (Identity
         (Some(_), None) | (None, Some(_)) => {
             if ClaimSet::intersects(&left_claims.isrcs, &right_claims.isrcs) {
                 isrc_evidence(left, right, &left_claims, relation)
-            } else {
+            } else if left_claims.isrcs.is_empty() || right_claims.isrcs.is_empty() {
                 (IdentityMatch::NotChecked, false)
+            } else {
+                (IdentityMatch::Different, true)
             }
         }
         (None, None) => {

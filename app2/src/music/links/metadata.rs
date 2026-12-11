@@ -1,3 +1,7 @@
+mod apple;
+pub(super) use apple::apple_catalog_detail;
+use apple::apple_collection;
+
 use std::sync::atomic::AtomicBool;
 
 use serde_json::Value;
@@ -9,6 +13,7 @@ use crate::{
         MusicPage,
         ObjectKind::{self, Album, Artist, Collection, Playlist, Station, Track},
         ObjectRef,
+        independent::{CatalogResult, CatalogSource},
     },
     playlist::PlaylistTrack,
     providers::HomeItem,
@@ -74,10 +79,11 @@ pub(crate) fn public_metadata(
 }
 
 pub(super) fn covers(platform: &str, kind: ObjectKind) -> bool {
-    matches!(
-        (platform, kind),
-        ("apple-music" | "deezer", Track | Album | Artist) | ("tidal", Track) | ("qobuz", Album)
-    )
+    match (platform, kind) {
+        ("deezer", Track | Album | Artist) => CatalogSource::Deezer.allowed().is_ok(),
+        ("apple-music", Track | Album | Artist) | ("tidal", Track) | ("qobuz", Album) => true,
+        _ => false,
+    }
 }
 
 pub(super) fn evidence_source(platform: &str) -> &str {
@@ -109,7 +115,11 @@ pub(super) fn read(
     cancelled: &AtomicBool,
 ) -> Result<PublicMetadata> {
     match (link.platform.as_str(), link.kind) {
-        ("deezer", Track | Album | Artist) => deezer(agent, link, region, cancelled),
+        ("deezer", Track | Album | Artist) => {
+            deezer(CatalogSource::Deezer.allowed(), link, region, |url| {
+                http::json(agent, url, cancelled)
+            })
+        }
         ("apple-music", Album | Artist) => apple_collection(agent, link, cancelled),
         ("qobuz", Album) => super::musicbrainz::release(agent, link, region, cancelled),
         ("apple-music", Track) | ("tidal", Track | Album | Artist) => {
@@ -126,11 +136,12 @@ pub(super) fn valid_region(region: &str) -> bool {
 }
 
 fn deezer(
-    agent: &Agent,
+    approval: CatalogResult<()>,
     link: &PublicLink,
     region: &str,
-    cancelled: &AtomicBool,
+    mut request: impl FnMut(&str) -> Result<Value>,
 ) -> Result<PublicMetadata> {
+    approval.map_err(|_| LookupError::Unsupported)?;
     let path = match link.kind {
         Track => "track",
         Album => "album",
@@ -138,7 +149,7 @@ fn deezer(
         Playlist | Collection | Station => return Err(LookupError::Unsupported),
     };
     let url = format!("https://api.deezer.com/{path}/{}", link.id);
-    let response = http::json(agent, &url, cancelled)?;
+    let response = request(&url)?;
     if number_string(&response["id"]).as_ref() != Some(&link.id)
         || response["readable"].as_bool() == Some(false)
         || (valid_region(region)
@@ -156,7 +167,7 @@ fn deezer(
     }
     let mut result = deezer_metadata(&response, link.kind).ok_or(LookupError::Missing)?;
     if link.kind == Artist {
-        let albums = http::json(agent, &format!("{url}/albums?limit=20"), cancelled)?;
+        let albums = request(&format!("{url}/albums?limit=20"))?;
         result.releases = items(&albums["data"])
             .filter_map(|row| {
                 let id = number_string(&row["id"])?;
@@ -174,7 +185,7 @@ fn deezer(
     Ok(result)
 }
 
-fn deezer_metadata(response: &Value, kind: ObjectKind) -> Option<PublicMetadata> {
+pub(super) fn deezer_metadata(response: &Value, kind: ObjectKind) -> Option<PublicMetadata> {
     let title = text(&response[if kind == Artist { "name" } else { "title" }])?;
     let mut artists = names(&response["contributors"]);
     if artists.is_empty()
@@ -219,99 +230,6 @@ fn deezer_metadata(response: &Value, kind: ObjectKind) -> Option<PublicMetadata>
             .find_map(|field| text(&response[field]))
             .or_else(|| text(&response["album"]["cover_big"])),
         single: response["record_type"] == "single",
-        ..PublicMetadata::default()
-    })
-}
-
-fn apple_collection(
-    agent: &Agent,
-    link: &PublicLink,
-    cancelled: &AtomicBool,
-) -> Result<PublicMetadata> {
-    let url = Url::parse(&link.url).map_err(|_| LookupError::Unsupported)?;
-    let region = url
-        .path_segments()
-        .and_then(|mut path| path.next())
-        .ok_or(LookupError::Unsupported)?;
-    let entity = if link.kind == Album { "song" } else { "album" };
-    let lookup = Url::parse_with_params(
-        "https://itunes.apple.com/lookup",
-        [
-            ("id", link.id.as_str()),
-            ("country", region),
-            ("entity", entity),
-            ("limit", "200"),
-        ],
-    )
-    .map_err(|_| LookupError::Unsupported)?;
-    let data = http::json(agent, lookup.as_str(), cancelled)?;
-    apple_result(&data, link, region).ok_or(LookupError::Missing)
-}
-
-fn apple_result(response: &Value, link: &PublicLink, region: &str) -> Option<PublicMetadata> {
-    let results = &response["results"];
-    if link.kind == Artist {
-        let artist = items(results).find(|row| {
-            row["wrapperType"] == "artist"
-                && number_string(&row["artistId"]).as_ref() == Some(&link.id)
-        })?;
-        let releases = items(results)
-            .filter(|row| row["wrapperType"] == "collection" && row["collectionType"] == "Album")
-            .filter_map(|row| {
-                let id = number_string(&row["collectionId"])?;
-                let url = format!("https://music.apple.com/{region}/album/{id}");
-                Some(release(
-                    "apple-music",
-                    id,
-                    url,
-                    text(&row["collectionName"])?,
-                    text(&row["artworkUrl100"]),
-                ))
-            })
-            .collect();
-        return Some(PublicMetadata {
-            title: text(&artist["artistName"])?,
-            releases,
-            ..PublicMetadata::default()
-        });
-    }
-    let album = items(results).find(|row| {
-        row["wrapperType"] == "collection"
-            && row["collectionType"] == "Album"
-            && number_string(&row["collectionId"]).as_ref() == Some(&link.id)
-    })?;
-    let title = text(&album["collectionName"])?;
-    let mut tracks: Vec<_> = items(results)
-        .filter(|row| {
-            row["kind"] == "song" && number_string(&row["collectionId"]).as_ref() == Some(&link.id)
-        })
-        .filter_map(|row| {
-            let order = (number(&row["discNumber"])?, number(&row["trackNumber"])?);
-            let track = track_row(
-                number_string(&row["trackId"])?,
-                text(&row["trackName"])?,
-                text(&row["artistName"])?,
-                Vec::new(),
-                number(&row["trackTimeMillis"]).map(|value| value / 1_000),
-            );
-            Some((order, track))
-        })
-        .collect();
-    tracks.sort_by_key(|(order, _)| *order);
-    let tracks = if number(&album["trackCount"]).is_some_and(|count| count as usize == tracks.len())
-    {
-        tracks.into_iter().map(|(_, track)| track).collect()
-    } else {
-        Vec::new()
-    };
-    Some(PublicMetadata {
-        single: title.ends_with(" - Single"),
-        title,
-        artists: text(&album["artistName"]).into_iter().collect(),
-        year: year(&album["releaseDate"]),
-        barcode: text(&album["upc"]),
-        artwork: text(&album["artworkUrl100"]),
-        tracks,
         ..PublicMetadata::default()
     })
 }
@@ -453,7 +371,43 @@ pub(super) fn track_row(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+
+    #[test]
+    fn deezer_metadata_transport_is_never_called_without_approval() {
+        use crate::music::independent::CatalogError;
+
+        for kind in ["artist", "album", "track"] {
+            let link = public_link(&format!("https://www.deezer.com/{kind}/42")).unwrap();
+            let denied = deezer(Err(CatalogError::CredentialRequired), &link, "US", |_| {
+                panic!("disabled Deezer metadata must not contact the API")
+            });
+            assert!(matches!(denied, Err(LookupError::Unsupported)));
+        }
+
+        let link = public_link("https://www.deezer.com/artist/42").unwrap();
+        let mut requested = Vec::new();
+        let artist = deezer(Ok(()), &link, "US", |url| {
+            requested.push(url.to_owned());
+            match url {
+                "https://api.deezer.com/artist/42" => {
+                    Ok(serde_json::json!({"id": 42, "name": "Fixture"}))
+                }
+                "https://api.deezer.com/artist/42/albums?limit=20" => {
+                    Ok(serde_json::json!({"data": []}))
+                }
+                _ => panic!("unexpected Deezer request"),
+            }
+        })
+        .unwrap();
+        assert_eq!(artist.title, "Fixture");
+        assert_eq!(
+            requested,
+            [
+                "https://api.deezer.com/artist/42",
+                "https://api.deezer.com/artist/42/albums?limit=20",
+            ]
+        );
+    }
 
     #[test]
     fn metadata_must_identify_the_requested_recording() {
@@ -465,29 +419,6 @@ mod tests {
         assert_eq!(page.duration, Some(176_000));
         assert_eq!(page.isrc.as_deref(), Some("FRX452603197"));
         assert!(structured_music(&body.replace("548933173", "111"), &url).is_none());
-    }
-
-    #[test]
-    fn incomplete_disc_cannot_be_used_as_edition_evidence() {
-        let link = public_link("https://music.apple.com/fr/album/1234").unwrap();
-        let mut response = json!({"results": [
-            {"wrapperType":"collection", "collectionType":"Album", "collectionId":1234,
-                "collectionName":"Album", "artistName":"Artist", "trackCount":1},
-            {"wrapperType":"track", "kind":"song", "collectionId":1234, "trackId":3,
-                "discNumber":1, "trackNumber":1, "trackName":"Track", "artistName":"Artist",
-                "trackTimeMillis":207900}
-        ]});
-        assert_eq!(
-            apple_result(&response, &link, "fr").unwrap().tracks[0].duration,
-            Some(207)
-        );
-        response["results"][0]["trackCount"] = json!(2);
-        assert!(
-            apple_result(&response, &link, "fr")
-                .unwrap()
-                .tracks
-                .is_empty()
-        );
     }
 
     #[test]

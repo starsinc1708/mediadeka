@@ -151,7 +151,21 @@ pub(super) async fn capture_remote_partial(
     let targets = open_targets(view, cx, 1).await?;
     frame(view, scene, &directory, "panel", cx)?;
     view.update(cx, |view, _, cx| {
-        view.selection_add_to_remote_playlist_for_capture(0, cx)
+        view.selection_choose_remote_playlist_for_capture(0, cx);
+    })?;
+    frame(view, scene, &directory, "confirmation", cx)?;
+    view.update(cx, |view, _, cx| {
+        view.selection_cancel_remote_playlist_for_capture(cx);
+        view.selection_confirm_remote_playlist_for_capture(cx);
+    })?;
+    if !stand.appends().is_empty() {
+        return Err(
+            io::Error::other("Предпросмотр или отмена отправили запись в плейлист.").into(),
+        );
+    }
+    view.update(cx, |view, _, cx| {
+        view.selection_choose_remote_playlist_for_capture(0, cx);
+        view.selection_confirm_remote_playlist_for_capture(cx);
     })?;
     let notice = await_notice_prefix(view, cx, "Добавлено в плейлист: 1 из 2").await?;
     frame(view, scene, &directory, "partial", cx)?;
@@ -191,7 +205,8 @@ pub(super) async fn capture_remote_partial(
     select_tracks(view, scene, &STAND_TITLES, cx).await?;
     open_targets(view, cx, 1).await?;
     view.update(cx, |view, _, cx| {
-        view.selection_add_to_remote_playlist_for_capture(0, cx)
+        view.selection_choose_remote_playlist_for_capture(0, cx);
+        view.selection_confirm_remote_playlist_for_capture(cx);
     })?;
     let repeat = await_notice(view, cx, "Добавлено в плейлист: 2 из 2").await?;
     let repeat_appends = stand.appends();
@@ -216,7 +231,8 @@ pub(super) async fn capture_remote_partial(
     select_tracks(view, scene, &STAND_TITLES, cx).await?;
     open_targets(view, cx, 1).await?;
     view.update(cx, |view, _, cx| {
-        view.selection_add_to_remote_playlist_for_capture(0, cx)
+        view.selection_choose_remote_playlist_for_capture(0, cx);
+        view.selection_confirm_remote_playlist_for_capture(cx);
     })?;
     let idempotent = await_notice(view, cx, "Добавлено в плейлист: 2 из 2").await?;
     if stand.appends().len() != 3 || stand.playlist().len() != 2 {

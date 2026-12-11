@@ -148,7 +148,7 @@ impl MainView {
         if tracks {
             self.history.error = None;
         }
-        let latest = self.history.latest_id();
+        let after_id = self.history.after_id;
         let generation = self.history.generation;
         self.history.read = self.history.read.wrapping_add(1);
         let read = self.history.read;
@@ -160,11 +160,11 @@ impl MainView {
                     Ok::<_, crate::storage::StoreError>((
                         tracks
                             .then(|| {
-                                store.listening_history_in(
+                                store.listening_history_update(
                                     space.kind,
                                     &space.provider,
                                     &space.profile_id,
-                                    latest,
+                                    after_id,
                                 )
                             })
                             .transpose()?,
@@ -179,9 +179,10 @@ impl MainView {
                 view.history.loading = false;
                 view.history.task = None;
                 match result {
-                    Ok((rows, collections)) => {
-                        if let Some(rows) = rows {
-                            view.history.apply(rows, cx);
+                    Ok((update, collections)) => {
+                        if let Some(update) = update {
+                            view.history
+                                .apply(update.records, update.oldest_retained, cx);
                             view.history.settle();
                         }
                         match collections {

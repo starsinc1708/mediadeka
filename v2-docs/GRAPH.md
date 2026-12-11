@@ -27,13 +27,17 @@ flowchart TD
     soloist[integrations.soloist]
     credentials[security.credentials]
     library[media.local-library]
+    torrentAcquisition[media.torrent-acquisition]
+    torrentWorkerDecision[decision.bundled-torrent-worker]
     localSearch[media.local-search]
     smartPlaylists[media.smart-playlists]
+    smartPlaylistBinding[decision.smart-playlist-account-binding]
     recommendations[media.recommendations]
     tasteProfile[media.taste-profile]
     musicScope[media.musicscope-providers]
     musicScopeScope[media.musicscope-scope]
     musicScopeDecision[decision.musicscope-scope]
+    librarySourcePresets[decision.library-source-presets]
     madokWave[media.madok-wave]
     audioAnalysis[media.audio-analysis]
     audioAnalysisDecision[decision.audio-analysis]
@@ -86,6 +90,7 @@ flowchart TD
     platformsResearch[research.platforms]
     architectureAuditResearch[research.architecture-audit]
     recordingRecognition[research.recording-recognition]
+    fingerprintCandidates[decision.local-fingerprint-candidates]
     musicscopeComposition[research.musicscope-composition]
     providerExtensions[research.provider-extensions]
     deviceSync[research.device-sync]
@@ -148,6 +153,9 @@ flowchart TD
     library --> executors
     smartPlaylists --> database
     smartPlaylists --> listeningHistory
+    smartPlaylistBinding --> smartPlaylists
+    smartPlaylistBinding --> database
+    smartPlaylistBinding --> profileBackup
     listeningHistory --> sound
     listeningHistory --> database
     listeningHistory --> executors
@@ -299,6 +307,9 @@ flowchart TD
     musicScopeDecision --> model
     musicScopeDecision --> recommendations
     musicScopeDecision --> database
+    librarySourcePresets --> musicScopeDecision
+    librarySourcePresets --> musicScopeScope
+    librarySourcePresets --> database
     madokWave --> recommendations
     madokWave --> library
     madokWave --> database
@@ -370,6 +381,7 @@ flowchart TD
     userActions --> provider
     userActions --> lrcRed
     userActions --> soloist
+    userActions --> smartPlaylistBinding
     searchResearch --> library
     searchResearch --> provider
     searchResearch --> database
@@ -400,6 +412,7 @@ flowchart TD
     platformsResearch --> executors
     platformsResearch --> sound
     platformsResearch --> android
+    platformsResearch -.-> deviceSyncDecision
     architectureAuditResearch --> boundaries
     architectureAuditResearch --> overview
     architectureAuditResearch --> directive
@@ -410,11 +423,15 @@ flowchart TD
     recordingRecognition --> library
     recordingRecognition --> licenseAudit
     recordingRecognition --> database
+    fingerprintCandidates --> recordingRecognition
+    fingerprintCandidates --> identityDecision
+    fingerprintCandidates --> identity
     musicscopeComposition --> musicScope
     musicscopeComposition --> musicScopeScope
     musicscopeComposition --> model
     musicscopeComposition --> database
     musicscopeComposition --> identity
+    musicscopeComposition -.-> librarySourcePresets
     providerExtensions --> provider
     providerExtensions --> auth
     providerExtensions --> http
@@ -450,6 +467,9 @@ flowchart TD
     advancedTechnologyHandoff --> musicscopeComposition
     advancedTechnologyHandoff --> providerExtensions
     advancedTechnologyHandoff --> deviceSync
+    torrentAcquisition --> library
+    torrentAcquisition --> sound
+    torrentAcquisition --> database
     localFirstResearch --> identity
     localFirstResearch --> database
     localFirstResearch --> provider
@@ -473,6 +493,8 @@ flowchart TD
     localFirstResearch -. отчёт .-> localFirstProviders
     localFirstResearch -. отчёт .-> localFirstRecommendations
     localFirstResearch -. отчёт .-> localFirstUnified
+    torrentWorkerDecision --> torrentAcquisition
+    torrentWorkerDecision --> provenance
 ```
 
 Пунктирные обратные связи вычисляются из `depends_on` спецификаций; `used_by` в

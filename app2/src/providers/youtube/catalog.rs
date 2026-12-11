@@ -10,11 +10,11 @@ use crate::{
         ArtistDetails, ArtistReleaseMetadata, MusicPage, ObjectKind, ObjectRef, PlaylistTrack,
         ReleaseDetails, ReleaseKind, musicbrainz_artist_from_url,
     },
-    providers::{Credentials, ErrorKind, HomeItem, ProviderError, catalog, transport::*},
+    providers::{Credentials, ErrorKind, HomeItem, Profile, ProviderError, catalog, transport::*},
 };
 
 use super::{
-    ApiEndpoint, Auth, PROVIDER, album_ref, album_run, artist_credits, artist_endpoint,
+    ApiEndpoint, Auth, PROVIDER, account, album_ref, album_run, artist_credits, artist_endpoint,
     artist_names, browse_id, columns, complete_artist_names, feed, named, playlist,
     request_with_agent, runs, text,
 };
@@ -56,12 +56,33 @@ pub(in crate::providers) fn read(
 
 pub(in crate::providers) fn search(
     credentials: &Credentials,
+    profile: &Profile,
     kind: ObjectKind,
     query: &str,
     cancelled: &AtomicBool,
 ) -> Result<Vec<MusicPage>, ProviderError> {
-    let client = Client::new(Some(credentials));
-    search_with(&client, kind, query, cancelled)
+    search_bound(
+        credentials,
+        profile,
+        cancelled,
+        |stored, profile, cancelled| {
+            account::restore(stored, profile, cancelled).map(|session| session.credentials)
+        },
+        |verified| search_with(&Client::new(Some(verified)), kind, query, cancelled),
+    )
+}
+
+fn search_bound<T>(
+    credentials: &Credentials,
+    profile: &Profile,
+    cancelled: &AtomicBool,
+    verify: impl FnOnce(&mut Credentials, &Profile, &AtomicBool) -> Result<Credentials, ProviderError>,
+    read: impl FnOnce(&Credentials) -> Result<T, ProviderError>,
+) -> Result<T, ProviderError> {
+    check_cancelled(cancelled)?;
+    let verified = verify(&mut credentials.clone(), profile, cancelled)?;
+    check_cancelled(cancelled)?;
+    read(&verified)
 }
 
 fn search_with(
@@ -467,6 +488,74 @@ fn has_single_label(value: &Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn search_dispatches_only_with_the_requested_channels_verified_selector() {
+        use std::{cell::Cell, sync::atomic::Ordering};
+
+        let profile = Profile {
+            id: "channel-a".into(),
+            name: "Fixture".into(),
+        };
+        let saved = Credentials::YouTubeMusic {
+            cookies: "fixture".into(),
+            index: 0,
+            page_id: None,
+        };
+        let verified = Credentials::YouTubeMusic {
+            cookies: "fixture".into(),
+            index: 1,
+            page_id: Some("fixture-brand".into()),
+        };
+        let cancelled = AtomicBool::new(false);
+        let calls = Cell::new(0);
+        let dispatch = |credentials: &Credentials| {
+            calls.set(calls.get() + 1);
+            assert!(credentials == &verified);
+            Ok("results for channel-a")
+        };
+
+        assert_eq!(
+            search_bound(
+                &saved,
+                &profile,
+                &cancelled,
+                |stored, target, _| {
+                    assert!(stored == &saved);
+                    assert_eq!(target.id, "channel-a");
+                    Ok(verified.clone())
+                },
+                dispatch
+            )
+            .unwrap(),
+            "results for channel-a"
+        );
+        let missing = search_bound(
+            &saved,
+            &profile,
+            &cancelled,
+            |_, _, _| {
+                Err(ProviderError::new(
+                    ErrorKind::Expired,
+                    "fixture channel moved",
+                ))
+            },
+            dispatch,
+        );
+        assert!(matches!(missing, Err(error) if error.kind == ErrorKind::Expired));
+        let aborted = search_bound(
+            &saved,
+            &profile,
+            &cancelled,
+            |_, _, flag| {
+                flag.store(true, Ordering::Relaxed);
+                Ok(verified.clone())
+            },
+            dispatch,
+        );
+        assert!(matches!(aborted, Err(error) if error.kind == ErrorKind::Cancelled));
+        assert_eq!(calls.get(), 1);
+    }
 
     #[test]
     fn artist_release_type_and_year_follow_catalog_labels() {

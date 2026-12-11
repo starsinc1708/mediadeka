@@ -117,7 +117,7 @@ impl Seed {
         }
     }
 
-    pub(super) fn scene(kind: &str, parts: &[&str]) -> Self {
+    pub(in crate::ui) fn scene(kind: &str, parts: &[&str]) -> Self {
         Self::from_parts(kind.as_bytes(), parts.iter().map(|part| part.as_bytes()))
     }
 

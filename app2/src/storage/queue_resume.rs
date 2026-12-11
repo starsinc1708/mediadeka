@@ -1,13 +1,17 @@
-use std::collections::HashMap;
+use std::{collections::HashMap, fs};
 
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
 use crate::{
     playback::{QueueEntry, QueueResume, QueueResumePlan, QueueResumeUpdate},
+    playlist::{Media, PlaylistKey},
     providers::ProviderId,
 };
 
-use super::{Result, Store, StoreError, playlists::library_has_local_file};
+use super::{
+    Result, Store, StoreError,
+    playlists::{OfflineFolderQueue, library_has_local_file},
+};
 
 const MAX_PLAN_BYTES: usize = 32 * 1024 * 1024;
 
@@ -110,11 +114,27 @@ impl Store {
             progress: serde_json::from_str(&progress)?,
         };
         let mut library_files = HashMap::new();
+        let mut offline_folders = None;
         let valid = queue.retain_accessible(|entry, upcoming| -> Result<bool> {
-            if matches!(&entry.track.media, Some(crate::playlist::Media::File(path)) if !path.is_file())
-                || !source_available(entry, &active)
-            {
+            if !source_available(entry, &active) {
                 return Ok(false);
+            }
+            if let Some(Media::File(path)) = &entry.track.media {
+                match fs::metadata(path) {
+                    Ok(metadata) if !metadata.is_file() => return Ok(false),
+                    Ok(_) => {}
+                    Err(_) => {
+                        let PlaylistKey::Local(playlist) = entry.playlist else {
+                            return Ok(false);
+                        };
+                        if entry.library_file().is_none() {
+                            return Ok(false);
+                        }
+                        return offline_folders
+                            .get_or_insert_with(|| OfflineFolderQueue::new(self))
+                            .retains(&tx, playlist, path);
+                    }
+                }
             }
             let Some(path) = entry.library_file().filter(|_| upcoming) else {
                 return Ok(true);
@@ -285,6 +305,132 @@ mod tests {
             plan.entries[1].as_ref().unwrap().entry.track.title,
             "soundcloud"
         );
+    }
+
+    #[test]
+    fn queue_resume_keeps_exact_connected_folder_entries_until_the_mount_returns() {
+        let directory = tempfile::tempdir().unwrap();
+        let profile = directory.path().join("profile");
+        let mounted = directory.path().join("Mediadeka disk");
+        let detached = directory.path().join("Disconnected disk");
+        let folder = mounted.join("Music");
+        fs::create_dir_all(&folder).unwrap();
+        let selected = folder.join("Selected.flac");
+        fs::write(
+            &selected,
+            include_bytes!("../../tests/torrent_acquisition_chain/one.flac"),
+        )
+        .unwrap();
+        let still_online = directory.path().join("outside.wav");
+        fs::write(&still_online, b"fixture not played").unwrap();
+        let store = Store::open(&profile).unwrap();
+        let cancelled = std::sync::atomic::AtomicBool::new(false);
+        let (id, _) = store
+            .connect_local_folder(&folder, &cancelled, |_| {})
+            .unwrap();
+        let indexed = store.local_playlist(id).unwrap().unwrap().tracks.remove(0);
+        let Some(Media::File(indexed_path)) = &indexed.media else {
+            panic!("expected an exact indexed file");
+        };
+        assert_eq!(indexed_path.as_os_str(), indexed.id.as_str());
+        let target = QueueEntry {
+            playlist: PlaylistKey::Local(id),
+            playlist_revision: None,
+            index: 0,
+            track: indexed.clone(),
+            recommendations: Vec::new(),
+        };
+        let mut wrong_folder = target.clone();
+        wrong_folder.playlist = PlaylistKey::Local(id + 99);
+        let mut unindexed = target.clone();
+        unindexed.track.media = Some(Media::File(indexed_path.with_file_name("Absent.wav")));
+        unindexed.track.id = indexed_path
+            .with_file_name("Absent.wav")
+            .to_str()
+            .unwrap()
+            .into();
+        let online = track(
+            "other",
+            PlaylistKey::Local(42),
+            4,
+            Media::File(still_online),
+        );
+        let mut before = Playback::new();
+        before.append(vec![
+            online,
+            target.clone(),
+            wrong_folder,
+            target,
+            unindexed,
+        ]);
+        let mut snapshot = before.queue_resume_update(None).unwrap();
+        snapshot.progress.current = Some(3);
+        snapshot.progress.repeat = crate::playback::Repeat::One;
+        snapshot.progress.position_ms = 24;
+        store.save_queue_resume(&snapshot, true).unwrap();
+        drop(store);
+
+        fs::rename(&mounted, &detached).unwrap();
+        let store = Store::open(&profile).unwrap();
+        let queue = store.queue_resume().unwrap().unwrap();
+        assert_eq!(queue.progress.current, Some(2));
+        assert_eq!(queue.progress.position_ms, 24);
+        assert_eq!(queue.plan.order.len(), 3);
+        let rows = |queue: &QueueResume| {
+            queue
+                .plan
+                .order
+                .iter()
+                .map(|&index| {
+                    queue.plan.entries[index]
+                        .as_ref()
+                        .unwrap()
+                        .entry
+                        .track
+                        .id
+                        .clone()
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            rows(&queue),
+            ["other".to_owned(), indexed.id.clone(), indexed.id.clone()]
+        );
+        let mut restored = Playback::new();
+        restored.restore_queue(queue);
+        assert!(restored.dormant());
+        assert_eq!(restored.status(), &crate::playback::Status::Idle);
+        assert_eq!(restored.position(), 0.024);
+        assert!(restored.repeat() == crate::playback::Repeat::One);
+        assert_eq!(restored.current_index(), Some(2));
+        assert_eq!(restored.current().unwrap().track.id, indexed.id);
+        store
+            .save_queue_resume(&restored.queue_resume_update(None).unwrap(), true)
+            .unwrap();
+
+        fs::create_dir_all(&folder).unwrap();
+        let empty_mount = store.queue_resume().unwrap().unwrap();
+        assert_eq!(
+            rows(&empty_mount),
+            ["other".to_owned(), indexed.id.clone(), indexed.id.clone()]
+        );
+        assert_eq!(empty_mount.progress.current, Some(2));
+        assert_eq!(empty_mount.progress.position_ms, 24);
+        assert!(empty_mount.progress.repeat == crate::playback::Repeat::One);
+        fs::remove_dir_all(&mounted).unwrap();
+        fs::rename(&detached, &mounted).unwrap();
+        let remounted = store.queue_resume().unwrap().unwrap();
+        assert_eq!(rows(&remounted), rows(&empty_mount));
+        assert_eq!(remounted.progress.current, Some(2));
+        assert_eq!(remounted.progress.position_ms, 24);
+        assert!(indexed_path.is_file());
+
+        fs::remove_file(indexed_path).unwrap();
+        fs::write(folder.join("unrelated.txt"), b"still a readable folder").unwrap();
+        let removed = store.queue_resume().unwrap().unwrap();
+        assert_eq!(rows(&removed), ["other".to_owned()]);
+        assert_eq!(removed.progress.current, Some(0));
+        assert_eq!(removed.progress.position_ms, 0);
     }
 
     #[test]

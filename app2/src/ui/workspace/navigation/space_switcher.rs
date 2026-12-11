@@ -35,6 +35,13 @@ impl MainView {
                 _ => Choice::All,
             };
         }
+        if page == Page::History {
+            return self
+                .history
+                .space()
+                .cloned()
+                .map_or(Choice::All, Choice::Source);
+        }
         let (source, guest) = self.sidebar_home_source();
         match (source, guest) {
             (Some(source), _) => Choice::Source(source),
@@ -314,5 +321,82 @@ impl MainView {
         }
         self.music.library_source_select.focus_trigger(window, cx);
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        appearance::Appearance,
+        providers::Profile,
+        state::{ActiveSession, HomeContent, Intent, Screen},
+        storage::AccountSummary,
+        ui::workspace::{LibraryTab, Route},
+    };
+
+    #[test]
+    fn history_sidebar_hands_off_its_own_scope_instead_of_home_scope() {
+        let mut cx = gpui::TestAppContext::single();
+        let window = cx.add_window(|window, cx| {
+            crate::ui::theme::install(cx);
+            MainView::new(window, cx, false, Some(true), Appearance::default())
+        });
+        window
+            .update(&mut cx, |view, _, cx| {
+                let startup = view.state.begin(Intent::Startup);
+                let providers = [
+                    ProviderId::YouTubeMusic,
+                    ProviderId::SoundCloud,
+                    ProviderId::Jellyfin,
+                    ProviderId::OpenSubsonic,
+                ];
+                let accounts = providers
+                    .into_iter()
+                    .map(|provider| AccountSummary {
+                        provider,
+                        profile: Profile {
+                            id: "shared-id".into(),
+                            name: provider.display_name().into(),
+                        },
+                    })
+                    .collect();
+                assert!(view.state.finish(
+                    &startup,
+                    Screen::Home(HomeView {
+                        session: ActiveSession::Guest,
+                        accounts,
+                        content: HomeContent::Loading,
+                        switch_issue: None,
+                    })
+                ));
+                view.workspace.routes.push(Route::History);
+                let home = Scope::Provider {
+                    provider: ProviderId::Jellyfin,
+                    profile: "home-only".into(),
+                };
+                view.set_sidebar_home_source(Some(&home), None, cx);
+
+                for scope in
+                    [None, Some(Scope::Local)]
+                        .into_iter()
+                        .chain(providers.into_iter().map(|provider| {
+                            Some(Scope::Provider {
+                                provider,
+                                profile: "shared-id".into(),
+                            })
+                        }))
+                {
+                    view.history.change_space(scope.clone(), cx);
+                    assert_eq!(view.sidebar_navigation_source(cx), scope);
+                }
+                view.workspace
+                    .routes
+                    .push(Route::Library(LibraryTab::Tracks));
+                assert_ne!(view.sidebar_navigation_source(cx), Some(home.clone()));
+                view.workspace.routes.push(Route::Home);
+                assert_eq!(view.sidebar_navigation_source(cx), Some(home));
+            })
+            .unwrap();
     }
 }

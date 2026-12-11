@@ -10,6 +10,7 @@ mod collection;
 pub(crate) mod eq_response;
 mod output;
 mod quality;
+pub(crate) use quality::validate_acquired_audio;
 mod queue;
 mod queue_resume;
 mod relay;
@@ -182,7 +183,7 @@ pub(crate) struct SoundDetails {
     #[serde(skip)]
     pub source_fallback: Option<SourceFallback>,
     #[serde(skip)]
-    pub strict_source: Option<ProviderId>,
+    strict_source: Option<source_choice::StrictRetry>,
 }
 
 /// The first frame of a generation that actually produced sound.
@@ -303,6 +304,7 @@ pub(crate) struct Playback {
     explicit_source: Option<(u64, SourceOption, bool)>,
     transition_preferences: TransitionPreferences,
     output_mode: OutputMode,
+    output_mode_request_sequence: Option<u64>,
     bit_perfect_volume: Option<f64>,
     requested_volume: Option<f64>,
     resume_position: Option<f64>,
@@ -430,6 +432,8 @@ impl Playback {
         } else {
             None
         };
+        self.output_mode_request_sequence =
+            self.worker.as_ref().map(|_| self.sequence.wrapping_add(1));
         if self.worker.is_some() {
             self.send(Command::OutputMode(mode));
             if let Some(volume) = restore
@@ -485,27 +489,32 @@ impl Playback {
     }
 
     pub(crate) fn failed_strict_source(&self) -> Option<ProviderId> {
+        self.failed_strict_retry().map(|retry| retry.provider)
+    }
+
+    fn failed_strict_retry(&self) -> Option<&source_choice::StrictRetry> {
         if self.frame.generation == self.generation
             && matches!(self.frame.status, Status::Failed(_))
         {
-            self.frame.sound.strict_source
+            self.frame.sound.strict_source.as_ref()
         } else {
             None
         }
     }
 
     pub(crate) fn retry_audio_automatically_once(&mut self) {
-        if self.failed_strict_source().is_none() {
+        let Some(retry) = self.failed_strict_retry().cloned() else {
             return;
-        }
-        self.start_current_with(self.position(), None, SourceStart::default());
+        };
+        let mut start = retry.into_start();
+        start.preference = SourcePreference::Automatic;
+        self.start_current_with(self.position(), None, start);
     }
 
     pub(crate) fn retry_strict_source(&mut self) {
-        if self.failed_strict_source().is_none() {
-            return;
+        if let Some(retry) = self.failed_strict_retry().cloned() {
+            self.start_current_with(self.position(), None, retry.into_start());
         }
-        self.start_current(self.position());
     }
 
     fn start_explicit_audio(&mut self, source: &SourceKey, paused: bool) {
@@ -1451,7 +1460,7 @@ impl Playback {
         self.frame.paused_source = None;
         self.frame.uncensored = false;
         self.frame.sound = SoundDetails::default();
-        self.frame.sound.strict_source = source_start.preference.strict_provider();
+        self.frame.sound.strict_source = source_start.strict_retry();
         self.send(Command::Load {
             entry: Box::new(entry),
             position,
@@ -1564,6 +1573,7 @@ impl Playback {
     }
 
     fn engine_failed(&mut self, error: &str) {
+        self.output_mode_request_sequence = None;
         if let Some(worker) = self.worker.take() {
             self.listening_checkpoints
                 .extend(worker.take_listening_checkpoints());

@@ -231,6 +231,7 @@ pub(in crate::ui) fn like_button(
     let label = match liked {
         Some(LikeAction::Remove) => trf!("likes.remove-subject", subject = subject_label),
         Some(LikeAction::Save) => trf!("likes.save-subject", subject = subject_label),
+        Some(LikeAction::Choose) => tr!("likes.destinations").into(),
         Some(LikeAction::Check) => tr!("likes.edit-mark").into(),
         Some(LikeAction::Pending { .. }) => tr!("likes.pending").into(),
         None => tr!("likes.unavailable").into(),

@@ -8,6 +8,7 @@ mod collection_layout;
 mod collection_listening;
 mod connection_lock;
 mod credential_cleanup;
+pub(crate) mod discogs;
 mod genius;
 mod history;
 mod home_cache;
@@ -321,6 +322,7 @@ pub(crate) enum StoreError {
     NoProfileFolder,
     NewerVersion(i64),
     BackupInvalid,
+    BackupMergeOnly,
     BackupUnsupported,
     BackupNewer(i64),
     BackupTooLarge,
@@ -347,6 +349,7 @@ impl fmt::Display for StoreError {
                 formatter.write_str(&crate::trf!("storage.newer-version", version))
             }
             Self::BackupInvalid => formatter.write_str(crate::tr!("backup.invalid")),
+            Self::BackupMergeOnly => formatter.write_str(crate::tr!("backup.merge-only")),
             Self::BackupUnsupported => formatter.write_str(crate::tr!("backup.unsupported")),
             Self::BackupNewer(version) => {
                 formatter.write_str(&crate::trf!("backup.newer", version))
@@ -1107,7 +1110,10 @@ impl Store {
         )?;
         transaction.execute(
             "DELETE FROM catalog_entity
-             WHERE id NOT IN (SELECT entity_id FROM catalog_binding)",
+             WHERE NOT EXISTS (
+                 SELECT 1 FROM catalog_binding
+                 WHERE entity_id = COALESCE(catalog_entity.redirect_to, catalog_entity.id)
+             )",
             [],
         )?;
         Store::delete_queue_account(&transaction, provider, id)?;

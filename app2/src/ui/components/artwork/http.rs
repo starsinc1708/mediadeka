@@ -11,6 +11,8 @@ use crate::{
 
 use super::RESPONSE_LIMIT;
 
+mod cover_art_archive;
+
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(4);
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(8);
 const HEADER_LIMIT: usize = 256;
@@ -96,6 +98,9 @@ pub(super) enum Response {
 }
 
 pub(super) fn download(url: &str, validators: Option<&Validators>) -> Option<Response> {
+    if cover_art_archive::release(url).is_some() {
+        return cover_art_archive::download(url);
+    }
     let provider = artwork_provider(url)?;
     #[cfg(all(test, feature = "capture"))]
     if let Some((origin, endpoint)) = TEST_ORIGIN.get()
@@ -145,7 +150,13 @@ pub(super) fn request(
             },
         }
     }
-    let mut response = response.ok()?;
+    read_response(response.ok()?, conditional.is_some())
+}
+
+fn read_response(
+    mut response: ureq::http::Response<ureq::Body>,
+    conditional: bool,
+) -> Option<Response> {
     let headers = response.headers();
     let validators = Validators::from_headers(headers);
     let no_store = headers
@@ -155,7 +166,7 @@ pub(super) fn request(
         .flat_map(|value| value.split(','))
         .any(|directive| directive.trim().eq_ignore_ascii_case("no-store"));
     match response.status() {
-        StatusCode::NOT_MODIFIED if conditional.is_some() => Some(Response::NotModified {
+        StatusCode::NOT_MODIFIED if conditional => Some(Response::NotModified {
             validators,
             no_store,
         }),

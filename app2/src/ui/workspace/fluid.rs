@@ -151,6 +151,7 @@ impl MainView {
         let ambient = match self.workspace.routes.current() {
             Route::Home | Route::Station(_) => Ambient::Home,
             Route::Search { .. } => Ambient::Search,
+            Route::PublicMusic { link } => return Some(self.public_atmosphere(link)),
             Route::History => Ambient::History,
             Route::Playlist(target) => {
                 return Some(
@@ -207,14 +208,22 @@ fn exposure(route: &Route, local_group: Option<f32>) -> f32 {
         Route::Settings => atmosphere::SETTINGS,
         Route::Video => atmosphere::LIBRARY,
         Route::Playlist(_) | Route::SmartPlaylist(_) => atmosphere::PLAYLIST,
-        Route::Object(target) | Route::Catalog { hint: target, .. } => match target.object.kind {
-            ObjectKind::Artist => atmosphere::ARTIST,
-            ObjectKind::Album => atmosphere::ALBUM,
-            ObjectKind::Playlist | ObjectKind::Collection => atmosphere::PLAYLIST,
-            ObjectKind::Station => atmosphere::HOME,
-            ObjectKind::Track => atmosphere::LIBRARY,
-        },
+        Route::PublicMusic { link } => music_exposure(link.kind),
+        Route::Object(target) | Route::Catalog { hint: target, .. } => {
+            music_exposure(target.object.kind)
+        }
         Route::Library(super::LibraryTab::Tracks) => local_group.unwrap_or(atmosphere::LIBRARY),
         Route::Library(_) | Route::History | Route::LocalTrack(_) => atmosphere::LIBRARY,
+    }
+}
+
+fn music_exposure(kind: ObjectKind) -> f32 {
+    use tokens::atmosphere;
+    match kind {
+        ObjectKind::Artist => atmosphere::ARTIST,
+        ObjectKind::Album => atmosphere::ALBUM,
+        ObjectKind::Playlist | ObjectKind::Collection => atmosphere::PLAYLIST,
+        ObjectKind::Station => atmosphere::HOME,
+        ObjectKind::Track => atmosphere::LIBRARY,
     }
 }

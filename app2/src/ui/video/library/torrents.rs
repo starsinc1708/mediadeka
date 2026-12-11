@@ -138,7 +138,12 @@ impl MainView {
             );
         }
         if let Some(data) = &shelf.data {
-            if data.rows.is_empty() {
+            if remote_shelf_is_empty(
+                data.rows.len(),
+                shelf.pending.is_some(),
+                shelf.error.is_some(),
+                data.partial,
+            ) {
                 block = block.child(tr!("video.library.empty"));
             }
             for (index, row) in data

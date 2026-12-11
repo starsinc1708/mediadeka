@@ -5,8 +5,8 @@ use url::Url;
 use crate::model::{MusicPage, ObjectKind, ObjectRef};
 
 use super::{
-    Credentials, ErrorKind, ProviderError, ProviderId, jellyfin, opensubsonic, soundcloud, spotify,
-    transport::check_cancelled, yandex, youtube,
+    Credentials, ErrorKind, Profile, ProviderError, ProviderId, jellyfin, opensubsonic, soundcloud,
+    spotify, transport::check_cancelled, yandex, youtube,
 };
 
 pub(super) const SEARCH_LIMIT: usize = 20;
@@ -145,6 +145,7 @@ pub(crate) fn extend_artist_releases(
 pub(crate) fn search(
     provider: ProviderId,
     credentials: &Credentials,
+    profile: &Profile,
     kind: ObjectKind,
     query: &str,
     cancelled: &AtomicBool,
@@ -162,7 +163,9 @@ pub(crate) fn search(
     }
     let result = match provider {
         ProviderId::YandexMusic => yandex::catalog::search(credentials, kind, query, cancelled),
-        ProviderId::YouTubeMusic => youtube::catalog::search(credentials, kind, query, cancelled),
+        ProviderId::YouTubeMusic => {
+            youtube::catalog::search(credentials, profile, kind, query, cancelled)
+        }
         ProviderId::Spotify => spotify::catalog::search(credentials, kind, query, cancelled),
         ProviderId::SoundCloud => soundcloud::catalog::search(credentials, kind, query, cancelled),
         ProviderId::Jellyfin => jellyfin::catalog::search(credentials, kind, query, cancelled),

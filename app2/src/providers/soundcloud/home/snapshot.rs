@@ -1,7 +1,4 @@
-use crate::providers::{
-    ErrorKind, Home, HomeItem, HomeSection, HomeSectionStyle, ProviderError,
-    transport::invalid_response,
-};
+use crate::providers::{ErrorKind, Home, HomeItem, HomeSection, HomeSectionStyle, ProviderError};
 
 use super::PROVIDER;
 
@@ -25,11 +22,11 @@ pub(crate) struct SoundCloudUpdate {
 impl SoundCloudUpdate {
     pub(super) fn new(shelves: [(SoundCloudShelf, ShelfLoad); 7]) -> Result<Self, ProviderError> {
         let update = Self { shelves };
-        if update.shelves.iter().all(|(_, result)| result.is_err()) {
-            return Err(update
-                .issue()
-                .cloned()
-                .unwrap_or_else(|| invalid_response(PROVIDER)));
+        if let Some(error) = update.issue()
+            && (error.kind == ErrorKind::Revoked
+                || update.shelves.iter().all(|(_, result)| result.is_err()))
+        {
+            return Err(error.clone());
         }
         Ok(update)
     }
@@ -50,7 +47,10 @@ impl SoundCloudUpdate {
             items: Vec::new(),
             sections: Vec::new(),
         };
+        let issue = self.issue();
+        let needs_sign_in = issue.is_some_and(ProviderError::needs_sign_in);
         for (shelf, result) in &self.shelves {
+            let editorial = *shelf == SoundCloudShelf::Buzzing;
             match result {
                 Ok(sections) => {
                     for (title, items) in sections {
@@ -58,13 +58,16 @@ impl SoundCloudUpdate {
                     }
                 }
                 Err(error) => {
-                    if let Some(previous) = previous.filter(|_| can_reuse_cache(error)) {
+                    if (editorial || !needs_sign_in)
+                        && can_reuse_cache(error)
+                        && let Some(previous) = previous
+                    {
                         append_previous(&mut home, *shelf, previous);
                     }
                 }
             }
         }
-        (home, self.issue().cloned())
+        (home, issue.cloned())
     }
 
     fn issue(&self) -> Option<&ProviderError> {
@@ -73,7 +76,9 @@ impl SoundCloudUpdate {
             .filter_map(|(shelf, result)| Some((*shelf, result.as_ref().err()?)))
             .min_by_key(|(shelf, error)| {
                 (
-                    !matches!(error.kind, ErrorKind::Expired | ErrorKind::Rejected),
+                    error.kind != ErrorKind::Revoked,
+                    !error.needs_sign_in(),
+                    error.kind != ErrorKind::Rejected,
                     can_reuse_cache(error),
                     *shelf != SoundCloudShelf::Activity,
                 )
@@ -230,6 +235,67 @@ mod tests {
             assert_eq!(fresh.items[0].id, "fresh");
             assert_eq!(issue.unwrap().kind, kind);
         }
+    }
+
+    #[test]
+    fn denied_session_does_not_restore_other_stale_account_shelves() {
+        let mut previous = Home {
+            title: "SoundCloud".into(),
+            items: Vec::new(),
+            sections: Vec::new(),
+        };
+        append(
+            &mut previous,
+            Discover,
+            "Old recommendations",
+            &[track("old-discover")],
+        );
+        append(
+            &mut previous,
+            History,
+            History.title(),
+            &[track("old-history")],
+        );
+        append(&mut previous, Likes, Likes.title(), &[track("old-likes")]);
+        append(
+            &mut previous,
+            Buzzing,
+            Buzzing.title(),
+            &[track("old-editorial")],
+        );
+
+        let network = || Err(ProviderError::new(ErrorKind::Network, "offline"));
+        let update = |kind| {
+            SoundCloudUpdate::new([
+                Discover.with_items(network()),
+                Buzzing.with_items(network()),
+                Activity.with_items(Err(ProviderError::new(kind, "denied"))),
+                Recent.with_items(Ok(vec![track("fresh-recent")])),
+                History.with_items(network()),
+                Likes.with_items(network()),
+                Following.with_items(Err(ProviderError::new(
+                    ErrorKind::Rejected,
+                    "page rejected",
+                ))),
+            ])
+        };
+
+        let expired = update(ErrorKind::Expired).unwrap();
+        assert!(expired.is_partial());
+        assert!(!expired.may_update_cache());
+        let (visible, issue) = expired.apply(Some(&previous));
+        assert_eq!(issue.unwrap().kind, ErrorKind::Expired);
+        assert_eq!(
+            visible
+                .items
+                .iter()
+                .map(|item| item.id.as_str())
+                .collect::<Vec<_>>(),
+            ["old-editorial", "fresh-recent"]
+        );
+        assert!(
+            matches!(update(ErrorKind::Revoked), Err(error) if error.kind == ErrorKind::Revoked)
+        );
     }
 
     fn track(id: &str) -> HomeItem {

@@ -12,6 +12,7 @@ use crate::{
 
 use super::{Result, Store, StoreError, music::catalog_generation};
 
+mod search;
 #[cfg(test)]
 mod tests;
 
@@ -91,6 +92,39 @@ pub(super) const SCOPED_PROVIDER_MIGRATION: &str = "
     CREATE INDEX catalog_binding_entity ON catalog_binding (entity_id);";
 
 impl Store {
+    pub(crate) fn catalog_ids_for_public(
+        &self,
+        region: &str,
+        links: &[crate::model::PublicLink],
+    ) -> Result<Vec<Option<CatalogId>>> {
+        let mut connection = self.connect()?;
+        let tx = connection.transaction()?;
+        let mut statement = tx.prepare_cached(
+            "SELECT native_object FROM music_public_alias WHERE region=?1 AND platform=?2 AND kind=?3 AND object_id=?4"
+        )?;
+        let mut ids = Vec::with_capacity(links.len());
+        for link in links {
+            let payload: Option<String> = statement
+                .query_row(
+                    params![region, link.platform, link.kind.path(), link.id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            let binding = payload
+                .and_then(|data| serde_json::from_str::<ObjectRef>(&data).ok())
+                .filter(|object| object.kind == link.kind && !object.provider.is_profile_scoped())
+                .and_then(|object| CatalogBinding::new(object, None, None));
+            let id = match binding {
+                Some(binding) => {
+                    binding_owner(&tx, &binding)?.and_then(|(_, id)| CatalogId::parse(&id))
+                }
+                None => None,
+            };
+            ids.push(id);
+        }
+        Ok(ids)
+    }
+
     pub(crate) fn resolve_catalog_binding(&self, binding: &CatalogBinding) -> Result<CatalogId> {
         let binding = binding.checked().ok_or(StoreError::InvalidData)?;
         let mut connection = self.connect()?;

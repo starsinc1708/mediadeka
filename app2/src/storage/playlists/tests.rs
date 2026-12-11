@@ -108,6 +108,42 @@ pub(super) fn write_wave(path: &Path) {
 }
 
 #[test]
+fn m3u8_keeps_distinct_local_paths_with_leading_spaces() {
+    let directory = tempfile::tempdir().unwrap();
+    let names = [" Intro.wav", "Intro.wav"];
+    let paths = names.map(|name| directory.path().join(name));
+    for path in &paths {
+        write_wave(path);
+    }
+    let input = directory.path().join("input.m3u8");
+    fs::write(
+        &input,
+        "\u{feff}#EXTM3U\r\n \t#EXTINF:12,Intro\r\n Intro.wav\r\n   \r\nIntro.wav\r\n",
+    )
+    .unwrap();
+    let store = Store::open(directory.path().join("profile")).unwrap();
+    let id = store.create_local_playlist("Original", &[input]).unwrap();
+    let playlist = store.local_playlist(id).unwrap().unwrap();
+    let expected = paths.map(|path| {
+        Some(Media::File(
+            imports::display_path(&fs::canonicalize(path).unwrap()).into_owned(),
+        ))
+    });
+    let media = |playlist: &Playlist| {
+        playlist
+            .tracks
+            .iter()
+            .map(|t| t.media.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(media(&playlist), expected);
+    let output = directory.path().join("export.m3u8");
+    Store::write_m3u8(&playlist, &output).unwrap();
+    let id = store.create_local_playlist("Copy", &[output]).unwrap();
+    assert_eq!(media(&store.local_playlist(id).unwrap().unwrap()), expected);
+}
+
+#[test]
 fn m3u8_round_trip_preserves_order_duplicates_and_offline_metadata_after_move() {
     let temp = tempfile::tempdir().unwrap();
     let original = temp.path().join("source");

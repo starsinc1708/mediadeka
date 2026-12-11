@@ -11,7 +11,7 @@ use std::{
     borrow::Cow,
     collections::{HashMap, HashSet, hash_map::Entry},
     fs::{self, File},
-    io::{self, Read},
+    io::{self, BufReader, Read, Seek},
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
 };
@@ -78,6 +78,7 @@ pub(crate) enum ImportProgress {
 pub(super) struct Staged {
     pub(super) count: usize,
     pub(super) preview: Vec<String>,
+    pub(super) incomplete: bool,
 }
 
 pub(super) fn check_cancelled(cancelled: &AtomicBool) -> Result<()> {
@@ -104,7 +105,7 @@ pub(super) fn stage_tracks(
             } else if is_m3u_path(file) {
                 import_m3u(file, scan, inspect_exported_audio)?;
             } else {
-                let track = scan.read_track(file, false)?;
+                let track = scan.read_track(file, false, false)?;
                 scan.push(track, file, None)?;
             }
         }
@@ -126,7 +127,7 @@ pub(super) fn stage_original_tracks(
             if original(path).as_ref() != Some(file) {
                 return Err(input_error(path, tr!("smart-playlist.freeze-file-changed")));
             }
-            let track = scan.read_track(path, false)?;
+            let track = scan.read_track(path, false, false)?;
             if Path::new(&track.path) != path || original(path).as_ref() != Some(file) {
                 return Err(input_error(path, tr!("smart-playlist.freeze-file-changed")));
             }
@@ -136,41 +137,96 @@ pub(super) fn stage_original_tracks(
     })
 }
 
+pub(super) fn stage_acquired_track(
+    connection: &mut Connection,
+    path: &Path,
+    file: &File,
+    fallback_title: Option<&str>,
+    cancelled: &AtomicBool,
+) -> Result<()> {
+    let path = display_path(path);
+    let name = path.to_str().ok_or(StoreError::InvalidData)?;
+    let mut reader = BufReader::new(file);
+    reader.rewind()?;
+    let parsed = Probe::new(reader)
+        .guess_file_type()?
+        .options(ParseOptions::new().read_cover_art(false))
+        .read()
+        .map_err(|error| StoreError::Io(io::Error::new(io::ErrorKind::InvalidData, error)))?;
+    let metadata = metadata(&parsed);
+    stage(connection, cancelled, &mut |_| {}, |scan| {
+        scan.push(
+            Track {
+                path: name.to_owned(),
+                title: metadata
+                    .title
+                    .or_else(|| {
+                        fallback_title
+                            .map(str::trim)
+                            .filter(|title| {
+                                !title.is_empty()
+                                    && title.len() <= 512
+                                    && !title.chars().any(char::is_control)
+                            })
+                            .map(str::to_owned)
+                    })
+                    .unwrap_or_default(),
+                artist: metadata.artist.unwrap_or_default(),
+                album: metadata.album,
+                duration: metadata.duration,
+            },
+            &path,
+            None,
+        )
+    })?;
+    Ok(())
+}
+
 pub(super) fn stage_changes(
     connection: &mut Connection,
+    _playlist: i64,
     dirs: &[PathBuf],
     files: &[PathBuf],
     cancelled: &AtomicBool,
-) -> Result<()> {
-    stage(connection, cancelled, &mut |_| {}, |scan| {
+) -> Result<bool> {
+    let staged = stage(connection, cancelled, &mut |_| {}, |scan| {
+        #[cfg(target_os = "linux")]
+        {
+            scan.playlist = Some(_playlist);
+        }
         for dir in dirs {
             check_cancelled(cancelled)?;
-            let _ = scan.read_folder(dir, true);
+            scan.read_folder(dir, true)?;
         }
         for file in files {
             check_cancelled(cancelled)?;
             if !is_audio_path(file) {
                 continue;
             }
-            if let Ok(track) = scan.read_track(file, false) {
+            if let Ok(track) = scan.read_track(file, false, true) {
                 scan.push(track, file, None)?;
             }
         }
         Ok(())
     })?;
-    Ok(())
+    Ok(!staged.incomplete)
 }
 
 pub(super) fn stage_folder(
     connection: &mut Connection,
+    _playlist: Option<i64>,
     folder: &Path,
     cancelled: &AtomicBool,
     progress: &mut impl FnMut(ImportProgress),
-) -> Result<()> {
-    stage(connection, cancelled, progress, |scan| {
+) -> Result<bool> {
+    let staged = stage(connection, cancelled, progress, |scan| {
+        #[cfg(target_os = "linux")]
+        {
+            scan.playlist = _playlist;
+        }
         scan.read_folder(folder, true)
     })?;
-    Ok(())
+    Ok(!staged.incomplete)
 }
 
 fn stage(
@@ -180,12 +236,21 @@ fn stage(
     read: impl FnOnce(&mut Scan<'_>) -> Result<()>,
 ) -> Result<Staged> {
     // This connection owns the staged occurrences until publication or cancellation.
-    connection.execute_batch(
+    connection.execute_batch(super::folders::folder_path_sql!(
         "CREATE TEMP TABLE import_track AS
          SELECT ordinal, path, title, artist, album, duration FROM local_playlist_track WHERE 0;
-         CREATE INDEX temp.import_track_path ON import_track(path COLLATE NOCASE);",
-    )?;
+         CREATE INDEX temp.import_track_path ON import_track(path"
+            + ");",
+    ))?;
+    let protected = connection
+        .path()
+        .and_then(|path| Path::new(path).parent())
+        .and_then(|profile| profile.canonicalize().ok())
+        .map(|profile| profile.join("torrent-acquisition"));
     let mut scan = Scan {
+        #[cfg(target_os = "linux")]
+        playlist: None,
+        protected,
         connection,
         cancelled,
         progress,
@@ -194,17 +259,22 @@ fn stage(
         processed: 0,
         reused: 0,
         unreadable: 0,
+        incomplete: false,
         preview: Vec::with_capacity(PREVIEW_TITLES),
     };
     read(&mut scan)?;
     scan.flush()?;
     Ok(Staged {
         count: scan.processed,
+        incomplete: scan.incomplete,
         preview: scan.preview,
     })
 }
 
 struct Scan<'a> {
+    #[cfg(target_os = "linux")]
+    playlist: Option<i64>,
+    protected: Option<PathBuf>,
     connection: &'a mut Connection,
     cancelled: &'a AtomicBool,
     progress: &'a mut dyn FnMut(ImportProgress),
@@ -213,18 +283,32 @@ struct Scan<'a> {
     processed: usize,
     reused: usize,
     unreadable: usize,
+    incomplete: bool,
     preview: Vec<String>,
 }
 
 impl Scan<'_> {
-    fn read_folder(&mut self, root: &Path, allow_empty: bool) -> Result<()> {
+    fn is_protected(&self, path: &Path) -> bool {
+        self.protected
+            .as_ref()
+            .is_some_and(|root| path.starts_with(root))
+    }
+
+    fn read_folder(&mut self, root: &Path, connected: bool) -> Result<()> {
         let mut files = Vec::new();
+        let mut aliases = HashMap::<PathBuf, PathBuf>::new();
         let mut directories = vec![(root.to_path_buf(), 0usize)];
         let mut visited = HashSet::new();
         while let Some((directory, depth)) = directories.pop() {
             check_cancelled(self.cancelled)?;
+            if self.is_protected(&directory) {
+                continue;
+            }
             let directory = fs::canonicalize(&directory).unwrap_or(directory);
-            if !visited.insert(directory.clone()) || depth >= MAX_FOLDER_DEPTH {
+            if self.is_protected(&directory)
+                || !visited.insert(directory.clone())
+                || depth >= MAX_FOLDER_DEPTH
+            {
                 continue;
             }
             // A media root may contain protected system folders or a share
@@ -238,35 +322,73 @@ impl Scan<'_> {
                         tr!("playlist-backend.import.folder-unreadable"),
                     ));
                 }
-                Err(_) => continue,
+                Err(_) => {
+                    self.incomplete |= connected;
+                    continue;
+                }
             };
             for entry in entries {
                 check_cancelled(self.cancelled)?;
-                let Ok(entry) = entry else { continue };
+                let Ok(entry) = entry else {
+                    self.incomplete |= connected;
+                    continue;
+                };
                 let Ok(kind) = entry.file_type() else {
+                    self.incomplete |= connected;
                     continue;
                 };
                 let path = entry.path();
                 // Follow file and directory links; the canonical-path set
                 // above breaks directory cycles such as junctions.
-                let followed = kind
-                    .is_symlink()
-                    .then(|| fs::metadata(&path).ok())
-                    .flatten();
+                let followed = if kind.is_symlink() {
+                    match fs::metadata(&path) {
+                        Ok(metadata) => Some(metadata),
+                        Err(error) => {
+                            self.incomplete |= connected && error.kind() != io::ErrorKind::NotFound;
+                            continue;
+                        }
+                    }
+                } else {
+                    None
+                };
                 let is_dir = kind.is_dir() || followed.as_ref().is_some_and(fs::Metadata::is_dir);
                 let is_file =
                     kind.is_file() || followed.as_ref().is_some_and(fs::Metadata::is_file);
                 if is_dir {
                     directories.push((path, depth + 1));
                 } else if is_file && is_audio_path(&path) {
-                    files.push(path);
-                    if files.len().is_multiple_of(BATCH_SIZE) {
-                        (self.progress)(ImportProgress::Discovering { found: files.len() });
+                    if connected && kind.is_symlink() {
+                        let Ok(target) = fs::canonicalize(&path) else {
+                            continue;
+                        };
+                        match aliases.entry(target) {
+                            Entry::Occupied(mut entry) => {
+                                if &path < entry.get() {
+                                    entry.insert(path);
+                                }
+                                continue;
+                            }
+                            Entry::Vacant(entry) => {
+                                entry.insert(path);
+                            }
+                        }
+                    } else {
+                        files.push(path);
+                    }
+                    let found = files.len() + aliases.len();
+                    if found.is_multiple_of(BATCH_SIZE) {
+                        (self.progress)(ImportProgress::Discovering { found });
                     }
                 }
             }
         }
-        if files.is_empty() && !allow_empty {
+        if !aliases.is_empty() {
+            for path in &files {
+                aliases.remove(path);
+            }
+            files.extend(aliases.into_values());
+        }
+        if files.is_empty() && !connected {
             return Err(input_error(
                 root,
                 tr!("playlist-backend.import.folder-empty"),
@@ -277,19 +399,25 @@ impl Scan<'_> {
             check_cancelled(self.cancelled)?;
             // One file that vanished or cannot be opened must not discard the
             // rest of the folder.
-            if let Ok(track) = self.read_track(&path, false) {
+            if let Ok(track) = self.read_track(&path, false, true) {
                 self.push(track, &path, None)?;
             }
         }
         Ok(())
     }
 
-    fn read_track(&mut self, path: &Path, allow_missing: bool) -> Result<Track> {
+    fn read_track(&mut self, path: &Path, allow_missing: bool, folder_scan: bool) -> Result<Track> {
+        if folder_scan && self.is_protected(path) {
+            return Err(StoreError::LocalChangeRejected);
+        }
         if !is_audio_path(path) {
             return Err(input_error(path, tr!("playlist-backend.import.format")));
         }
         let (absolute, file) = match fs::canonicalize(path) {
             Ok(absolute) => {
+                if folder_scan && self.is_protected(&absolute) {
+                    return Err(StoreError::LocalChangeRejected);
+                }
                 let file = fs::metadata(&absolute)?;
                 if !file.is_file() {
                     return Err(input_error(
@@ -309,6 +437,17 @@ impl Scan<'_> {
         let normalized = display
             .to_str()
             .ok_or_else(|| input_error(path, tr!("playlist-backend.import.path-encoding")))?;
+        #[cfg(target_os = "linux")]
+        let previous;
+        #[cfg(target_os = "linux")]
+        let normalized = if let Some(playlist) = self.playlist {
+            previous =
+                super::folders::linux_paths::stored_track(self.connection, playlist, normalized)
+                    .inspect_err(|_| self.incomplete = true)?;
+            previous.as_str()
+        } else {
+            normalized
+        };
         let metadata = match &file {
             Some(file) => self.tags(&absolute, normalized, file)?,
             None => Metadata::default(),
@@ -453,9 +592,13 @@ fn import_m3u(
     let mut exported_metadata: Option<M3uTrackMetadata> = None;
     let mut loaded = HashMap::<PathBuf, Track>::new();
     let mut exported_paths = HashMap::<PathBuf, String>::new();
-    for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
+    for line in text.lines() {
         check_cancelled(scan.cancelled)?;
-        if let Some(extinf) = line.strip_prefix("#EXTINF:")
+        let token = line.trim();
+        if token.is_empty() {
+            continue;
+        }
+        if let Some(extinf) = token.strip_prefix("#EXTINF:")
             && let Some((duration, title)) = extinf.split_once(',')
         {
             metadata.duration = duration
@@ -465,20 +608,20 @@ fn import_m3u(
                 .filter(|duration| *duration > 0);
             metadata.title = (!title.trim().is_empty()).then(|| title.trim().to_owned());
         }
-        if let Some(value) = line.strip_prefix(M3U_TRACK_METADATA_PREFIX) {
+        if let Some(value) = token.strip_prefix(M3U_TRACK_METADATA_PREFIX) {
             exported_metadata = serde_json::from_str(value).ok();
         }
-        if line.starts_with('#') {
+        if token.starts_with('#') {
             continue;
         }
-        let path = if line.starts_with("file://") {
-            url::Url::parse(line)
+        let path = if token.starts_with("file://") {
+            url::Url::parse(token)
                 .ok()
                 .and_then(|url| url.to_file_path().ok())
                 .ok_or_else(|| {
                     input_error(&playlist, tr!("playlist-backend.import.invalid-file-url"))
                 })?
-        } else if line.contains("://") {
+        } else if token.contains("://") {
             return Err(input_error(
                 &playlist,
                 tr!("playlist-backend.import.local-files"),
@@ -505,7 +648,7 @@ fn import_m3u(
         } else {
             match loaded.entry(path.clone()) {
                 Entry::Occupied(track) => track.get().clone(),
-                Entry::Vacant(entry) => entry.insert(scan.read_track(&path, true)?).clone(),
+                Entry::Vacant(entry) => entry.insert(scan.read_track(&path, true, false)?).clone(),
             }
         };
         scan.push(track, &path, Some(std::mem::take(&mut metadata)))?;
@@ -573,16 +716,20 @@ fn probe(path: &Path) -> Option<Metadata> {
         .map(|probe| probe.options(ParseOptions::new().read_cover_art(false)))
         .and_then(Probe::read)
         .ok()?;
+    Some(metadata(&file))
+}
+
+fn metadata(file: &lofty::file::TaggedFile) -> Metadata {
     let tags = file.primary_tag().into_iter().chain(file.tags());
     let duration = u32::try_from(file.properties().duration().as_secs())
         .ok()
         .filter(|seconds| *seconds > 0);
-    Some(Metadata {
+    Metadata {
         title: tags.clone().find_map(|tag| nonempty(tag.title())),
         artist: tags.clone().find_map(|tag| nonempty(tag.artist())),
         album: tags.clone().find_map(|tag| nonempty(tag.album())),
         duration,
-    })
+    }
 }
 
 fn nonempty(value: Option<Cow<'_, str>>) -> Option<String> {

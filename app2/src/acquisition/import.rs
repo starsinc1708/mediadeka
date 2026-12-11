@@ -1,0 +1,439 @@
+use std::{
+    fs::{self, File, Metadata, OpenOptions},
+    io::Read,
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
+};
+
+use sha2::{Digest, Sha256};
+
+use crate::{
+    playlist::PlaylistTrack,
+    storage::{Store, StoreError},
+};
+
+#[cfg(test)]
+pub(crate) fn import_published(
+    store: &Store,
+    library_root: &Path,
+    path: &Path,
+    expected_sha256: &[u8; 32],
+    fallback_title: Option<&str>,
+    cancelled: &AtomicBool,
+) -> Result<(i64, PlaylistTrack), StoreError> {
+    import_published_checked(
+        store,
+        library_root,
+        path,
+        expected_sha256,
+        fallback_title,
+        cancelled,
+        || Ok(()),
+    )
+}
+
+pub(crate) fn import_published_checked(
+    store: &Store,
+    library_root: &Path,
+    path: &Path,
+    expected_sha256: &[u8; 32],
+    fallback_title: Option<&str>,
+    cancelled: &AtomicBool,
+    check_authorized: impl Fn() -> Result<(), StoreError>,
+) -> Result<(i64, PlaylistTrack), StoreError> {
+    let root = store.acquired_library_root()?;
+    if root != library_root {
+        return Err(StoreError::LocalChangeRejected);
+    }
+    let (file, before) = verified_file(&root, path, expected_sha256, cancelled)?;
+    store.index_acquired_file(path, &file, fallback_title, cancelled, || {
+        check_current(&root, path, &file, &before)?;
+        check_authorized()
+    })
+}
+
+pub(crate) fn find_playable(
+    store: &Store,
+    path: &Path,
+    expected_sha256: &[u8; 32],
+) -> Result<(i64, usize, PlaylistTrack), StoreError> {
+    find_playable_checked(store, path, expected_sha256, &AtomicBool::new(false))
+}
+
+pub(crate) struct OriginalEvidence {
+    root: PathBuf,
+    path: PathBuf,
+    hash: [u8; 32],
+}
+
+impl OriginalEvidence {
+    pub(crate) fn verify(self, cancelled: &AtomicBool) -> bool {
+        verified_file(&self.root, &self.path, &self.hash, cancelled).is_ok_and(|(file, before)| {
+            check_current(&self.root, &self.path, &file, &before).is_ok()
+                && !cancelled.load(Ordering::Acquire)
+        })
+    }
+}
+
+pub(crate) fn looks_like_managed_library_file(path: &Path) -> bool {
+    fn has_acquisition_library(path: &Path) -> bool {
+        path.ancestors().skip(1).any(|parent| {
+            parent
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| {
+                    name.eq_ignore_ascii_case("library")
+                        && parent
+                            .parent()
+                            .and_then(Path::file_name)
+                            .and_then(|name| name.to_str())
+                            .is_some_and(|name| name.eq_ignore_ascii_case("torrent-acquisition"))
+                })
+        })
+    }
+
+    fn has_digest_name(path: &Path) -> bool {
+        path.file_stem()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| {
+                name.len() == 64 && name.bytes().all(|byte| byte.is_ascii_hexdigit())
+            })
+    }
+
+    has_digest_name(path) && has_acquisition_library(path)
+}
+
+pub(crate) fn original_evidence(store: &Store, path: &Path) -> Option<OriginalEvidence> {
+    if !path.is_absolute() {
+        return None;
+    }
+    let stem = path.file_stem()?.to_str()?;
+    let hash = super::decode_hash::<32>(stem).ok()?;
+    let named = fs::symlink_metadata(path).ok()?;
+    if !named.is_file() || redirected(&named) {
+        return None;
+    }
+    let path = path.canonicalize().ok()?;
+    let root = store.acquired_library_root().ok()?;
+    verify_path(&root, &path).ok()?;
+    store.acquired_playlist_track(&path).ok()??;
+    Some(OriginalEvidence { root, path, hash })
+}
+
+#[cfg(test)]
+pub(crate) fn has_verified_original(store: &Store, path: &Path, cancelled: &AtomicBool) -> bool {
+    !cancelled.load(Ordering::Acquire)
+        && original_evidence(store, path).is_some_and(|evidence| evidence.verify(cancelled))
+}
+
+pub(crate) fn offline_collection_local(
+    profile_dir: &Path,
+    path: &Path,
+    stop: &AtomicBool,
+) -> Option<std::path::PathBuf> {
+    if stop.load(Ordering::Acquire) || !path.is_absolute() {
+        return None;
+    }
+    let named = fs::symlink_metadata(path).ok()?;
+    if !named.is_file() || redirected(&named) || named.len() == 0 {
+        return None;
+    }
+    let canonical = path.canonicalize().ok()?;
+    let profile = profile_dir.canonicalize().ok()?;
+    let acquisition = profile.join("torrent-acquisition");
+    let library = acquisition.join("library");
+    let managed = canonical.starts_with(&acquisition);
+    let names = |target: &str| {
+        canonical.ancestors().skip(1).any(|ancestor| {
+            ancestor
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.eq_ignore_ascii_case(target))
+        })
+    };
+    if names("sound-cache")
+        || (!managed && names("torrent-acquisition"))
+        || (managed && canonical.parent() != Some(library.as_path()))
+        || !Store::indexed_offline_path(
+            &profile,
+            &canonical,
+            path,
+            managed.then_some(library.as_path()),
+        )
+        .ok()?
+    {
+        return None;
+    }
+    if managed {
+        let hash = super::decode_hash::<32>(canonical.file_stem()?.to_str()?).ok()?;
+        let evidence = OriginalEvidence {
+            root: library,
+            path: canonical.clone(),
+            hash,
+        };
+        if !evidence.verify(stop) {
+            return None;
+        }
+    } else {
+        let file = File::open(&canonical).ok()?;
+        let held = file.metadata().ok()?;
+        if !held.is_file()
+            || held.len() != named.len()
+            || held.modified().ok()? != named.modified().ok()?
+        {
+            return None;
+        }
+    }
+    (!stop.load(Ordering::Acquire)).then_some(canonical)
+}
+
+fn find_playable_checked(
+    store: &Store,
+    path: &Path,
+    expected_sha256: &[u8; 32],
+    cancelled: &AtomicBool,
+) -> Result<(i64, usize, PlaylistTrack), StoreError> {
+    let root = store.acquired_library_root()?;
+    let track = store
+        .acquired_playlist_track(path)?
+        .ok_or(StoreError::LocalChangeRejected)?;
+    let (file, before) = verified_file(&root, path, expected_sha256, cancelled)?;
+    check_current(&root, path, &file, &before)?;
+    Ok(track)
+}
+
+fn verified_file(
+    root: &Path,
+    path: &Path,
+    expected_sha256: &[u8; 32],
+    cancelled: &AtomicBool,
+) -> Result<(File, Metadata), StoreError> {
+    if cancelled.load(Ordering::Acquire) {
+        return Err(StoreError::ImportCancelled);
+    }
+    let digest_stem = format!(
+        "{:x}",
+        sha2::digest::Output::<Sha256>::from(*expected_sha256)
+    );
+    if path.file_stem().and_then(|part| part.to_str()) != Some(digest_stem.as_str()) {
+        return Err(StoreError::LocalChangeRejected);
+    }
+    let file = open_published(root, path)?;
+    let before = file.metadata()?;
+    if before.len() > 512 * 1024 * 1024 {
+        return Err(StoreError::LocalChangeRejected);
+    }
+    let mut digest = Sha256::new();
+    let mut buffer = vec![0u8; 64 * 1024];
+    let mut size = 0u64;
+    let mut reader = &file;
+    loop {
+        if cancelled.load(Ordering::Acquire) {
+            return Err(StoreError::ImportCancelled);
+        }
+        let length = reader.read(&mut buffer)?;
+        if length == 0 {
+            break;
+        }
+        size += length as u64;
+        if size > before.len() {
+            return Err(StoreError::LocalChangeRejected);
+        }
+        digest.update(&buffer[..length]);
+    }
+    if size != before.len() || <[u8; 32]>::from(digest.finalize()) != *expected_sha256 {
+        return Err(StoreError::LocalChangeRejected);
+    }
+    Ok((file, before))
+}
+
+fn check_current(
+    root: &Path,
+    path: &Path,
+    file: &File,
+    before: &Metadata,
+) -> Result<(), StoreError> {
+    verify_path(root, path)?;
+    if !same_original(before, &fs::symlink_metadata(path)?)
+        || !same_original(before, &file.metadata()?)
+    {
+        return Err(StoreError::LocalChangeRejected);
+    }
+    #[cfg(windows)]
+    {
+        let pinned = native_file_id(file)?;
+        if pinned != native_file_id(&open_published(root, path)?)? {
+            return Err(StoreError::LocalChangeRejected);
+        }
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+pub(super) fn native_file_id(file: &File) -> Result<(u32, u64), StoreError> {
+    use std::{mem::MaybeUninit, os::windows::io::AsRawHandle};
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+    };
+    let mut info = MaybeUninit::<BY_HANDLE_FILE_INFORMATION>::uninit();
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), info.as_mut_ptr()) } == 0 {
+        return Err(std::io::Error::last_os_error().into());
+    }
+    let info = unsafe { info.assume_init() };
+    let index = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
+    if info.nNumberOfLinks != 1 || index == 0 {
+        return Err(StoreError::LocalChangeRejected);
+    }
+    Ok((info.dwVolumeSerialNumber, index))
+}
+
+fn open_published(root: &Path, path: &Path) -> Result<File, StoreError> {
+    verify_path(root, path)?;
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ,
+        };
+        options
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .share_mode(FILE_SHARE_READ);
+    }
+    let file = options.open(path)?;
+    let actual = file.metadata()?;
+    if !same_original(&actual, &fs::symlink_metadata(path)?) {
+        return Err(StoreError::LocalChangeRejected);
+    }
+    Ok(file)
+}
+
+fn verify_path(root: &Path, path: &Path) -> Result<(), StoreError> {
+    if path.parent() != Some(root)
+        || !root.is_absolute()
+        || !path.file_stem().and_then(|v| v.to_str()).is_some_and(|s| {
+            s.len() == 64
+                && s.bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        })
+    {
+        return Err(StoreError::LocalChangeRejected);
+    }
+    let owner = root.parent().ok_or(StoreError::LocalChangeRejected)?;
+    for directory in [owner, root] {
+        let metadata = fs::symlink_metadata(directory)?;
+        if !metadata.is_dir() || redirected(&metadata) || directory.canonicalize()? != directory {
+            return Err(StoreError::LocalChangeRejected);
+        }
+    }
+    let leaf = fs::symlink_metadata(path)?;
+    if !leaf.is_file() || redirected(&leaf) || leaf.len() == 0 || path.canonicalize()? != path {
+        return Err(StoreError::LocalChangeRejected);
+    }
+    Ok(())
+}
+
+fn redirected(metadata: &Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt as _;
+        if metadata.file_attributes() & 0x400 != 0 {
+            return true;
+        }
+    }
+    metadata.file_type().is_symlink()
+}
+
+fn same_original(original: &Metadata, current: &Metadata) -> bool {
+    if !current.is_file()
+        || redirected(current)
+        || !original.is_file()
+        || redirected(original)
+        || original.len() != current.len()
+        || original
+            .modified()
+            .ok()
+            .zip(current.modified().ok())
+            .is_none_or(|(a, b)| a != b)
+    {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        original.dev() == current.dev()
+            && original.ino() == current.ino()
+            && original.nlink() == 1
+            && current.nlink() == 1
+            && original.ctime() == current.ctime()
+            && original.ctime_nsec() == current.ctime_nsec()
+    }
+    #[cfg(not(unix))]
+    {
+        original
+            .created()
+            .ok()
+            .zip(current.created().ok())
+            .is_some_and(|(a, b)| a == b)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use super::*;
+
+    #[test]
+    fn withdrawn_authority_rolls_back_library_index_at_final_validation() {
+        let profile = tempfile::tempdir().unwrap();
+        let store = Store::open(profile.path()).unwrap();
+        let root = store.acquired_library_root().unwrap();
+        fs::create_dir_all(&root).unwrap();
+        let bytes = include_bytes!("../../tests/torrent_acquisition_chain/one.flac");
+        let digest = Sha256::digest(bytes);
+        let path = root.join(format!("{digest:x}.flac"));
+        fs::write(&path, bytes).unwrap();
+        let digest = digest.into();
+        let cancelled = AtomicBool::new(false);
+        let checks = Cell::new(0);
+        let run = import_published_checked(
+            &store,
+            &root,
+            &path,
+            &digest,
+            Some("Read-only verification fixture"),
+            &cancelled,
+            || {
+                let at = checks.get() + 1;
+                checks.set(at);
+                if at >= 3 {
+                    Err(StoreError::LocalChangeRejected)
+                } else {
+                    Ok(())
+                }
+            },
+        );
+        assert!(matches!(run, Err(StoreError::LocalChangeRejected)));
+        assert_eq!(checks.get(), 3);
+        assert!(store.local_playlists().unwrap().is_empty());
+        assert!(store.acquired_playlist_track(&path).unwrap().is_none());
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+
+        let (id, track) =
+            import_published(&store, &root, &path, &digest, None, &cancelled).unwrap();
+        assert!(matches!(
+            import_published_checked(&store, &root, &path, &digest, None, &cancelled, || Err(
+                StoreError::LocalChangeRejected
+            )),
+            Err(StoreError::LocalChangeRejected)
+        ));
+        assert_eq!(store.local_library_tracks().unwrap(), vec![(id, track)]);
+    }
+}

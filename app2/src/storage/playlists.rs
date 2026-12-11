@@ -1,3 +1,4 @@
+mod acquired;
 mod exports;
 mod folders;
 mod imports;
@@ -26,8 +27,8 @@ use crate::{
 };
 
 use super::{Result, Store, StoreError, unsigned_column};
-pub(super) use folders::LOCAL_FOLDERS_MIGRATION;
 pub(crate) use folders::{FolderChange, FolderScan};
+pub(super) use folders::{LOCAL_FOLDERS_MIGRATION, OfflineFolderQueue};
 pub(crate) use imports::{ImportProgress, is_m3u_path};
 pub(super) use imports::{
     TAG_CACHE_BUDGET_MIGRATION, TAG_CACHE_MAX_BYTES, install_tag_cache_budget,
@@ -121,6 +122,12 @@ pub(crate) struct PlaylistOriginal {
     size: u64,
 }
 
+impl PlaylistOriginal {
+    pub(crate) fn matches_path(&self, path: &Path) -> bool {
+        self.path == path
+    }
+}
+
 enum PlaylistImport<'a> {
     General(&'a [PathBuf]),
     Originals(&'a [PlaylistOriginal]),
@@ -203,6 +210,7 @@ impl Store {
     pub(crate) fn recommendation_files(
         &self,
         seed: u64,
+        fallback: bool,
     ) -> Result<Vec<(i64, usize, PlaylistTrack)>> {
         let connection = self.connect()?;
         let snapshot = connection.unchecked_transaction()?;
@@ -214,8 +222,29 @@ impl Store {
             return Ok(Vec::new());
         }
         let offset = seed.wrapping_mul(6_364_136_223_846_793_005) % count;
-        let window = 384_u64.min(count);
-        let tail = window.min(count - offset);
+        let window_limit = 384_u64;
+        let window = window_limit.min(count);
+        let recent = 96_u64.min(count);
+
+        let windows = if fallback {
+            let start = (offset + window) % count;
+            let remaining = count - window;
+            let tail = remaining.min(count - start);
+            let head = remaining - tail;
+            let start_after_recent = start.max(recent);
+            let tail_limit = (start + tail)
+                .saturating_sub(start_after_recent)
+                .min(window_limit);
+            let head_limit = head.saturating_sub(recent).min(window_limit - tail_limit);
+            [
+                (start_after_recent, tail_limit),
+                (recent, head_limit),
+                (0, 0),
+            ]
+        } else {
+            let tail = window.min(count - offset);
+            [(0, recent), (offset, tail), (0, window - tail)]
+        };
         let tracks = {
             let mut query = snapshot.prepare(
                 "SELECT path, title, artist, album, duration, added, playlist_id, ordinal
@@ -223,7 +252,7 @@ impl Store {
             )?;
             let mut tracks = Vec::new();
             let mut seen = HashSet::new();
-            for (start, limit) in [(0, 96), (offset, tail), (0, window - tail)] {
+            for (start, limit) in windows {
                 if limit == 0 {
                     continue;
                 }
@@ -376,7 +405,7 @@ impl Store {
                     sql.push_str(" OR ");
                 }
                 sql.push_str(
-                    "instr(mediadeka_search_normalize(title || ' ' || artist || ' ' || COALESCE(album, '')), ?) > 0",
+                    "instr(' ' || mediadeka_search_normalize(title || ' ' || artist || ' ' || COALESCE(album, '')), ' ' || ?) > 0",
                 );
                 parameters.push(variant.to_owned());
             }
@@ -393,6 +422,51 @@ impl Store {
             tracks.push((row.get(6)?, file_track_with_path(row, path)?));
         }
         Ok(tracks)
+    }
+
+    pub(crate) fn indexed_offline_path(
+        profile: &Path,
+        path: &Path,
+        original_path: &Path,
+        managed: Option<&Path>,
+    ) -> Result<bool> {
+        crate::runtime::assert_not_foreground("SQLite");
+        let canonical = imports::display_path(path);
+        let original = imports::display_path(original_path);
+        if canonical != original {
+            return Ok(false);
+        }
+        let canonical = canonical.to_str().ok_or(StoreError::InvalidData)?;
+        if canonical.starts_with(r"\") || canonical.starts_with("//") {
+            return Ok(false);
+        }
+        let db_path = profile.join(super::DATABASE);
+        match std::fs::symlink_metadata(&db_path) {
+            Ok(m) if m.is_file() => (),
+            Ok(_) => return Ok(false),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(e) => return Err(e.into()),
+        }
+        let db = Connection::open_with_flags(
+            db_path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NOFOLLOW,
+        )?;
+        db.busy_timeout(super::BUSY_TIMEOUT)?;
+        if let Some(root) = managed {
+            let root = root.to_str().ok_or(StoreError::InvalidData)?;
+            return Ok(db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM local_playlist_folder AS folder
+                    JOIN local_playlist_track AS track USING (playlist_id)
+                    WHERE folder.path=?1 AND track.path=?2)",
+                params![root, canonical],
+                |row| row.get(0),
+            )?);
+        }
+        Ok(db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM local_playlist_track WHERE path=?1)",
+            [canonical],
+            |row| row.get(0),
+        )?)
     }
 
     pub(crate) fn local_library_track(&self, path: &str) -> Result<Option<(i64, PlaylistTrack)>> {
@@ -653,9 +727,13 @@ impl Store {
         let changed = transaction.execute("DELETE FROM local_playlist WHERE id = ?1", [id])?;
         if let Some(root) = root {
             transaction.execute(
-                "DELETE FROM local_tag_cache
-                 WHERE path = ?1 COLLATE NOCASE
-                    OR substr(path, 1, length(?1) + 1) = ?1 || ?2 COLLATE NOCASE",
+                folders::folder_path_sql!(
+                    "DELETE FROM local_tag_cache
+                 WHERE path = ?1"
+                        + "
+                    OR substr(path, 1, length(?1) + 1) = ?1 || ?2"
+                        + ""
+                ),
                 params![root, std::path::MAIN_SEPARATOR_STR],
             )?;
         }

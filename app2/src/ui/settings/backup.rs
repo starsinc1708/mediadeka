@@ -134,13 +134,12 @@ impl Operation {
         source: impl Future<Output = Result<Option<PathBuf>, String>> + 'static,
         cx: &mut Context<Self>,
     ) {
-        let replace = self.replace;
         self.reset();
         self.confirm = false;
         self.progress = Progress::Reading;
         self.task = Some(cx.spawn(async move |operation, cx| {
             let result = match source.await {
-                Ok(Some(path)) => read(path, replace).await,
+                Ok(Some(path)) => read(path).await,
                 Ok(None) => Ok(None),
                 Err(error) => Err(error),
             };
@@ -148,8 +147,7 @@ impl Operation {
                 operation.finish();
                 match result {
                     Ok(Some((archive, preview))) => {
-                        operation.archive = Some(archive);
-                        operation.preview = Some(preview);
+                        operation.select_archive(archive, preview);
                     }
                     Ok(None) => {}
                     Err(error) => {
@@ -162,6 +160,13 @@ impl Operation {
             });
         }));
         cx.notify();
+    }
+
+    fn select_archive(&mut self, archive: Arc<Vec<u8>>, preview: BackupPreview) {
+        self.replace = false;
+        self.confirm = false;
+        self.archive = Some(archive);
+        self.preview = Some(preview);
     }
 
     fn set_replace(&mut self, replace: bool, cx: &mut Context<Self>) {
@@ -194,7 +199,7 @@ impl Operation {
     }
 
     fn import(&mut self, cx: &mut Context<Self>) {
-        if self.busy() {
+        if self.busy() || self.preview.is_none() {
             return;
         }
         let Some(bytes) = self.archive.clone() else {
@@ -435,7 +440,13 @@ impl Section {
                         .child(crate::tr!("settings.backup.policy")),
                 )
                 .child(merge)
-                .child(replace_chip)
+                .when(
+                    !preview
+                        .warnings
+                        .iter()
+                        .any(|warning| matches!(warning, BackupWarning::OmittedSections { .. })),
+                    |row| row.child(replace_chip),
+                )
                 .child(
                     div()
                         .text_size(px(text::CAPTION))
@@ -580,16 +591,8 @@ impl MainView {
         });
     }
 
-    pub fn open_backup_for_capture(
-        &mut self,
-        path: PathBuf,
-        replace: bool,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn open_backup_for_capture(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         Self::backup_operation_for_capture(cx, |operation, cx| {
-            if operation.replace != replace {
-                operation.replace = replace;
-            }
             operation.load(async move { Ok(Some(path)) }, cx);
         });
     }
@@ -692,10 +695,7 @@ async fn save(path: &Path) -> Result<Option<String>, String> {
         .map(|_| Some(crate::trf!("settings.backup.exported", name)))
 }
 
-async fn read(
-    path: PathBuf,
-    replace: bool,
-) -> Result<Option<(Arc<Vec<u8>>, BackupPreview)>, String> {
+async fn read(path: PathBuf) -> Result<Option<(Arc<Vec<u8>>, BackupPreview)>, String> {
     let (bytes, preview) = runtime::database()
         .spawn(move || -> Result<(Vec<u8>, BackupPreview), String> {
             let metadata = fs::metadata(&path).map_err(|error| error.to_string())?;
@@ -705,7 +705,7 @@ async fn read(
             let bytes = fs::read(&path).map_err(|error| error.to_string())?;
             let store = Store::open_default().map_err(|error| error.to_string())?;
             let preview = store
-                .preview_profile_backup_with(&bytes, policy(replace))
+                .preview_profile_backup(&bytes)
                 .map_err(|error| error.to_string())?;
             Ok((bytes, preview))
         })
@@ -812,6 +812,27 @@ fn section_label(name: &str) -> SharedString {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn opening_a_new_complete_copy_does_not_reuse_replace_or_its_confirmation() {
+        let mut operation = Operation {
+            replace: true,
+            confirm: true,
+            ..Default::default()
+        };
+        let preview = BackupPreview {
+            format_version: 2,
+            schema_version: 1,
+            created_at_ms: 0,
+            app_version: "test".into(),
+            sections: Vec::new(),
+            warnings: Vec::new(),
+        };
+        operation.select_archive(Arc::new(vec![1]), preview);
+        assert!(operation.preview.is_some());
+        assert!(!operation.replace);
+        assert!(!operation.confirm);
+    }
 
     #[test]
     fn section_names_translate_and_fall_through() {

@@ -19,10 +19,16 @@ Mediadeka — музыкальный плеер для Windows x64, Linux x64 и
 ## Как запустить
 
 Выберите пакет и файл контрольных сумм на [странице выпусков](https://github.com/starsinc1708/mediadeka/releases).
+Изменения и ограничения настольной версии 0.3.0 описаны в [changelog](CHANGELOG.md).
 
-- **Windows x64.** Распакуйте ZIP целиком и запустите `mediadeka.exe`. Для встроенного входа в SoundCloud нужен Microsoft Edge WebView2 Runtime.
-- **Ubuntu 24.04 x64.** Установите скачанный DEB командой `sudo apt install ./Mediadeka-*-preview-linux-x64.deb` и откройте Mediadeka из меню программ. APT установит системные зависимости.
+- **Windows 11 x64.** Для Windows Preview ориентир — 25H2 (сборка 26200); более ранние сборки не подтверждены. Сверьте SHA-256, распакуйте ZIP целиком и запустите `mediadeka.exe` из распакованной папки. Для встроенного входа в SoundCloud нужен Microsoft Edge WebView2 Runtime.
+- **Ubuntu 24.04 x64.** Установите скачанный DEB командой `sudo apt install ./Mediadeka-*-linux-x64.deb` и откройте Mediadeka из меню программ. APT установит системные зависимости.
 - **macOS 15 Apple Silicon.** Распакуйте ZIP, перенесите `Mediadeka.app` в «Программы» и откройте. Библиотеки для воспроизведения находятся внутри приложения.
+
+Для Windows существуют два вида ZIP:
+
+- **ZIP с комплектным торрент-воркером** (`*-paired-validation.zip`): обе DLL Visual C++ (`vcruntime140.dll` и `vcruntime140_1.dll`) уже находятся рядом с EXE. Не переносите EXE отдельно. Отдельная установка Visual C++ Runtime для этого пакета не предусмотрена; запуск на чистой Windows 11 без установленного пакета ещё не подтверждён.
+- **Обычный ZIP**, в том числе `v0.2.1-preview`: обе DLL в архив не входят. Перед первым запуском установите [Microsoft Visual C++ Redistributable v14 x64](https://aka.ms/vc14/vc_redist.x64.exe) с сайта Microsoft или обновите уже установленный пакет. Не скачивайте DLL по отдельности.
 
 Для локальной музыки выберите «Гостевой вход». Для Spotify установите и сопрягите Soloist из настроек Mediadeka. [Настройка Spotify Soloist](docs/DESKTOP-AUDIO.md#установка-spotify-soloist)
 
@@ -122,6 +128,8 @@ pwsh -File scripts/Build-Release.ps1
 ```
 
 Скрипт компилирует оптимизированную сборку с `--locked`, скачивает закреплённую сборку libmpv и проверяет её SHA-256. В `dist/` появляются ZIP с `mediadeka.exe` и `libmpv-2.dll` и файл `SHA256SUMS.txt`. Файл `build-info.json` внутри ZIP указывает исходный коммит, версию Rust, хеши EXE и DLL и источник libmpv.
+
+Команда выше создаёт обычный ZIP без комплектного воркера и DLL Visual C++. Парный Windows Preview собирается отдельно с `-WithTorrentWorker`; хеши его DLL записываются в `build-info.json` в поле `bundled_runtime_sha256`. [Режимы сборки и проверка состава архива](v2-docs/quality/ci-wave.md).
 
 Для Linux и macOS готовые пакеты, команды и системные зависимости перечислены в разделе сборки выше. На каждой платформе CI проверяет её нативный пакет. [Нативный CI](.github/workflows/linux-macos.yml)
 

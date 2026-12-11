@@ -447,6 +447,9 @@ mod tests {
         assert_eq!(rejected.load(Ordering::Relaxed), 0);
     }
 
+    #[path = "audio_analysis_jobs.rs"]
+    mod audio_analysis_jobs;
+
     fn block_on<T>(future: impl Future<Output = T>) -> T {
         let mut future = std::pin::pin!(future);
         let waker = std::task::Waker::noop();

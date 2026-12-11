@@ -70,6 +70,18 @@ impl Preferences {
         }
     }
 
+    pub(crate) fn restrict_listenbrainz_draft_to(&mut self, bound: &Self) {
+        let requested = self.consent(Service::ListenBrainz);
+        let allowed = bound
+            .consent(Service::ListenBrainz)
+            .restricted_to(requested);
+        self.listenbrainz = Consent {
+            disclosure: allowed.disclosure.max(1),
+            ..allowed
+        };
+        self.listenbrainz_enabled = bound.listenbrainz_enabled;
+    }
+
     pub(crate) fn consent_slot(&mut self, service: Service) -> &mut Consent {
         let consent = self.consent(service);
         let slot = match service {

@@ -5,6 +5,8 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
+#[cfg(all(test, feature = "capture"))]
+mod list_focus_tests;
 mod remote;
 mod torrents;
 
@@ -72,6 +74,10 @@ fn source_reachable(source: &VideoSourceRow) -> bool {
         SourceKind::LocalFile => Path::new(&source.location).is_file(),
         _ => true,
     }
+}
+
+fn remote_shelf_is_empty(rows: usize, loading: bool, failed: bool, incomplete: bool) -> bool {
+    rows == 0 && !loading && !failed && !incomplete
 }
 
 struct VideoLibraryData {
@@ -1040,8 +1046,9 @@ impl MainView {
                 position = position_label(entry.position_ms)
             )
         };
-        button(
-            ("video-history", index),
+        let id = format!("video-history-{}", entry.id);
+        let row = button(
+            id.clone(),
             playback_row_label(&entry.title_name, &detail, &trailing),
             65 + index as isize,
         )
@@ -1092,8 +1099,8 @@ impl MainView {
         )
         .on_activate(cx.listener(move |view, _, _, cx| {
             view.open_video_title(title.clone(), kind, cx);
-        }))
-        .into_any_element()
+        }));
+        self.reveal_video_list_row(id, row)
     }
 
     fn video_continue_block(&self, cx: &Context<Self>) -> Div {
@@ -1163,7 +1170,15 @@ impl MainView {
         } else {
             playback_row_label(&entry.title_name, &detail, &trailing)
         };
-        button(("video-continue", index), label, 60 + index as isize)
+        let id = format!(
+            "video-continue-{}-{}",
+            entry.title,
+            entry
+                .episode
+                .as_ref()
+                .map_or("", |episode| episode.as_str())
+        );
+        let row = button(id.clone(), label, 60 + index as isize)
             .w_full()
             .flex()
             .items_center()
@@ -1227,8 +1242,21 @@ impl MainView {
             )
             .on_activate(cx.listener(move |view, _, _, cx| {
                 view.open_video_title(title.clone(), kind, cx);
-            }))
-            .into_any_element()
+            }));
+        self.reveal_video_list_row(id, row)
+    }
+
+    fn reveal_video_list_row(&self, id: String, row: Stateful<Div>) -> AnyElement {
+        RevealFocusedItem {
+            id: (gpui::ElementId::from("video-list-focus"), id).into(),
+            item: row.into_any_element(),
+            scroll: self.video_library.scroll.clone(),
+            top_clearance: gpui::Pixels::ZERO,
+            #[cfg(all(test, windows, feature = "capture"))]
+            capture: None,
+        }
+        .keyboard_only()
+        .into_any_element()
     }
 
     fn video_detail_body(&self, detail: &VideoDetail, cx: &Context<Self>) -> Div {
@@ -1348,7 +1376,11 @@ impl MainView {
                                     None,
                                     target,
                                     source_path,
-                                    progress_label(video.position_ms, video.duration_ms),
+                                    progress_label(
+                                        video.position_ms,
+                                        video.duration_ms,
+                                        video.completed,
+                                    ),
                                 )
                             },
                         ),
@@ -1392,11 +1424,8 @@ impl MainView {
                 );
             for episode in &season.episodes {
                 let target = detail_target(episode.locator.as_deref(), &provider, &profile);
-                let progress = if episode.completed {
-                    tr!("video.library.watched").to_owned()
-                } else {
-                    progress_label(episode.position_ms, episode.duration_ms)
-                };
+                let progress =
+                    progress_label(episode.position_ms, episode.duration_ms, episode.completed);
                 let number = trf!(
                     "video.library.episode-label",
                     season = season.number,
@@ -1899,7 +1928,10 @@ fn playback_row_label(title: &str, episode: &str, progress: &str) -> String {
     }
 }
 
-fn progress_label(position_ms: u64, duration_ms: u64) -> String {
+fn progress_label(position_ms: u64, duration_ms: u64, completed: bool) -> String {
+    if completed {
+        return tr!("video.library.watched").to_owned();
+    }
     if duration_ms == 0 {
         return if position_ms == 0 {
             String::new()
@@ -1941,6 +1973,15 @@ mod tests {
 
     fn id(value: &str) -> TitleId {
         TitleId::stable(&[value])
+    }
+
+    #[test]
+    fn only_a_complete_idle_remote_shelf_can_report_empty() {
+        assert!(remote_shelf_is_empty(0, false, false, false));
+        assert!(!remote_shelf_is_empty(0, true, false, false));
+        assert!(!remote_shelf_is_empty(0, false, true, false));
+        assert!(!remote_shelf_is_empty(0, false, false, true));
+        assert!(!remote_shelf_is_empty(1, false, true, false));
     }
 
     #[test]
@@ -1988,8 +2029,10 @@ mod tests {
 
     #[test]
     fn labels_clamp_and_format_positions() {
-        assert_eq!(progress_label(0, 0), "");
-        assert_eq!(progress_label(65_000, 3_725_000), "1:05 / 62:05");
+        assert_eq!(progress_label(0, 0, false), "");
+        assert_eq!(progress_label(65_000, 3_725_000, false), "1:05 / 62:05");
+        assert_eq!(progress_label(0, 0, true), tr!("video.library.watched"));
+        assert_eq!(progress_label(30_000, 30_000, false), "0:30 / 0:30");
         assert!(remaining_label(60_000, 3_600_000).contains("59"));
     }
 

@@ -25,7 +25,6 @@ use crate::{
 
 use super::MatchLinks;
 
-mod recordings;
 mod smart;
 pub(crate) use smart::SmartProjection;
 #[cfg(test)]
@@ -585,6 +584,7 @@ impl LibraryGeneration {
         if cancelled.load(Ordering::Acquire) {
             return Ok(None);
         }
+        let ordinary_library = matches!(&self.projection, RankedProjection::Standalone(_));
         let cached = self
             .smart_offline_store()
             .map(Store::cached_recordings)
@@ -599,7 +599,10 @@ impl LibraryGeneration {
                 let EntryAction::Track(playlist, track) = &entry.action else {
                     continue;
                 };
-                if !can_resolve(playlist, track) {
+                if !can_resolve(playlist, track)
+                    || (ordinary_library
+                        && matches!(&track.media, Some(Media::File(path)) if !path.is_file()))
+                {
                     continue;
                 }
                 if let Some(cached) = &cached {
@@ -744,11 +747,10 @@ impl LibraryIndex {
                 });
             }
         }
-        let mut matching = matches.groups(members.iter().map(|member| {
+        let matching = matches.groups(members.iter().map(|member| {
             let entry = member.entry();
             (entry.object(), entry.identity())
         }));
-        recordings::merge_saved_recordings(&members, &mut matching);
         let mut groups: BTreeMap<_, Vec<_>> = BTreeMap::new();
         for (group, member) in matching.into_iter().zip(members) {
             groups.entry(group).or_default().push(member);

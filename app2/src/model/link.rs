@@ -6,7 +6,7 @@ use super::reference::{
     yandex_tag_url,
 };
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct PublicLink {
     pub(crate) platform: String,
     pub(crate) kind: ObjectKind,
@@ -16,7 +16,10 @@ pub(crate) struct PublicLink {
 
 impl PublicLink {
     pub(crate) fn same_address(&self, other: &Self) -> bool {
-        self.platform == other.platform && self.kind == other.kind && self.id == other.id
+        self.platform == other.platform
+            && self.kind == other.kind
+            && self.id == other.id
+            && (self.platform != "musicbrainz" || self.url == other.url)
     }
 }
 

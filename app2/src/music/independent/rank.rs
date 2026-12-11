@@ -1,0 +1,133 @@
+use super::{CatalogHit, CatalogSource};
+use crate::{
+    model::{ObjectKind, PublicLink, SearchQuery, normalized_search},
+    music::identity::{IdentityScheme, normalize_identity_value},
+};
+
+pub(super) fn clean(mut item: CatalogHit, source: CatalogSource) -> Option<CatalogHit> {
+    if CatalogSource::from_link(&item.link) != Some(source)
+        || item.title.trim().is_empty()
+        || item.title.len() > 1024
+    {
+        return None;
+    }
+    item.canonical = None;
+    item.artists.truncate(32);
+    item.artists.retain(|v| !v.is_empty() && v.len() <= 1024);
+    item.identities.truncate(24);
+    item.identities = item
+        .identities
+        .into_iter()
+        .filter_map(|(scheme, v)| normalize_identity_value(scheme, &v).map(|id| (scheme, id)))
+        .collect();
+    item.identities.sort();
+    item.identities.dedup();
+    item.sources.truncate(12);
+    item.sources
+        .retain(|link| link.kind == item.link.kind && CatalogSource::from_link(link).is_some());
+    item.tracklist.truncate(super::pages::DETAIL_LIMIT);
+    item.tracklist.retain(|v| !v.is_empty() && v.len() <= 1024);
+    item.album = item.album.filter(|v| v.len() <= 1024);
+    item.edition = item.edition.filter(|v| v.len() <= 1024);
+    item.artwork = item.artwork.filter(|v| {
+        source == CatalogSource::MusicBrainz
+            && v.len() <= 2048
+            && crate::model::parse_https(v, None).is_some_and(|url| {
+                url.host_str() == Some("coverartarchive.org") && url.query().is_none()
+            })
+    });
+    Some(item)
+}
+
+pub(super) fn grouped(link: &PublicLink) -> bool {
+    (link.platform == "musicbrainz"
+        && link
+            .url
+            .starts_with("https://musicbrainz.org/release-group/"))
+        || (link.platform == "discogs" && link.id.starts_with("master:"))
+}
+
+fn same(a: &CatalogHit, b: &CatalogHit) -> bool {
+    if a.link.kind != b.link.kind || grouped(&a.link) != grouped(&b.link) {
+        return false;
+    }
+    if a.canonical
+        .as_ref()
+        .zip(b.canonical.as_ref())
+        .is_some_and(|(x, y)| x != y)
+    {
+        return false;
+    }
+    let scheme = match a.link.kind {
+        ObjectKind::Artist => IdentityScheme::ArtistMbid,
+        ObjectKind::Track => IdentityScheme::RecordingMbid,
+        ObjectKind::Album if grouped(&a.link) => IdentityScheme::ReleaseGroupMbid,
+        ObjectKind::Album => IdentityScheme::ReleaseMbid,
+        _ => return false,
+    };
+    let ids = |h: &CatalogHit| {
+        h.identities
+            .iter()
+            .filter(|(k, _)| *k == scheme)
+            .map(|(_, v)| v.clone())
+            .collect::<Vec<_>>()
+    };
+    let (aids, bids) = (ids(a), ids(b));
+    let same_mbid = !aids.is_empty() && aids == bids && aids.len() == 1;
+    if !aids.is_empty() && !bids.is_empty() && !same_mbid {
+        return false;
+    }
+    same_mbid
+        || (a.canonical.is_some() && a.canonical == b.canonical)
+        || std::iter::once(&a.link).chain(a.sources.iter()).any(|x| {
+            std::iter::once(&b.link)
+                .chain(b.sources.iter())
+                .any(|y| x.same_address(y) && grouped(x) == grouped(y))
+        })
+}
+
+fn merge(winner: &mut CatalogHit, other: CatalogHit) {
+    for link in std::iter::once(other.link).chain(other.sources) {
+        if !winner.link.same_address(&link) && !winner.sources.iter().any(|x| x.same_address(&link))
+        {
+            winner.sources.push(link);
+        }
+    }
+    winner.canonical = winner.canonical.take().or(other.canonical);
+    for id in other.identities {
+        if !winner.identities.contains(&id) {
+            winner.identities.push(id);
+        }
+    }
+}
+
+pub(super) fn aggregate(rows: Vec<(usize, CatalogHit)>, terms: &SearchQuery) -> Vec<CatalogHit> {
+    let mut ranked: Vec<_> = rows
+        .into_iter()
+        .map(|(index, item)| {
+            let title = SearchQuery::parse(&item.title);
+            let exact = title.as_ref().is_some_and(|t| t.key() == terms.key());
+            let index_text =
+                normalized_search(&format!("{} {}", item.title, item.artists.join(" ")));
+            let relevance = if exact {
+                0
+            } else if terms.matches_index(&index_text) {
+                1
+            } else {
+                2
+            };
+            ((relevance, index), item)
+        })
+        .collect();
+    ranked.sort_by_key(|(score, _)| *score);
+    let mut result = Vec::new();
+    for (_, item) in ranked {
+        if let Some(i) = result.iter().position(|row| same(row, &item)) {
+            merge(&mut result[i], item);
+        } else {
+            result.push(item);
+        }
+    }
+    result.truncate(80);
+    result
+}

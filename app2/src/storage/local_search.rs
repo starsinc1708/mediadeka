@@ -517,6 +517,38 @@ mod tests {
     }
 
     #[test]
+    fn exact_search_preserves_token_prefixes_without_fts() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        fixture(&store);
+        let connection = store.connect().unwrap();
+        connection
+            .execute(
+                "INSERT INTO local_playlist_track
+             (playlist_id, ordinal, path, title, artist, album, added)
+             VALUES (1, 1, 'other.flac', 'Стрелка', 'Северный ветер', 'Зима', '2026-12-01')",
+                [],
+            )
+            .unwrap();
+
+        let check = || {
+            for input in ["елк сев", "elk sev"] {
+                let query = SearchQuery::parse(input).unwrap();
+                assert_eq!(
+                    titles(Some(store.local_library_matches(&query, 10).unwrap())),
+                    vec!["Ёлка".to_owned()],
+                    "{input}"
+                );
+            }
+        };
+        check();
+        connection
+            .execute_batch("DROP TABLE local_track_search")
+            .unwrap();
+        check();
+    }
+
+    #[test]
     fn short_terms_do_not_build_a_trigram_expression() {
         assert!(fuzzy_expression(&SearchQuery::parse("abc").unwrap()).is_empty());
     }

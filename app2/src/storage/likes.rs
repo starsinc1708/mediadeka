@@ -244,20 +244,51 @@ impl Store {
     }
 
     pub(crate) fn confirmed_track_pairs(&self) -> Result<Vec<(LikeIdentity, LikeIdentity)>> {
-        let connection = self.connect()?;
-        let mut query = connection.prepare("SELECT source,target FROM confirmed_track_link")?;
-        query
-            .query_map([], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-            })?
-            .map(|row| {
-                let (source, target) = row?;
-                Ok((
-                    serde_json::from_str(&source)?,
-                    serde_json::from_str(&target)?,
-                ))
-            })
-            .collect()
+        let mut connection = self.connect()?;
+        let transaction = connection.transaction()?;
+        let mut active = std::collections::HashMap::new();
+        {
+            let mut query = transaction.prepare(
+                "SELECT account.provider,account.profile_id
+                 FROM account_source JOIN account USING(provider,profile_id)
+                 WHERE NOT EXISTS (SELECT 1 FROM music_revoked AS revoked
+                   WHERE revoked.provider=account.provider AND revoked.profile_id=account.profile_id
+                   AND revoked.credential_ref=account.credential_ref)",
+            )?;
+            let mut rows = query.query([])?;
+            while let Some(row) = rows.next()? {
+                let provider: String = row.get(0)?;
+                active.insert(provider_id(&provider)?, row.get::<_, String>(1)?);
+            }
+        }
+        let mut query = transaction.prepare(
+            "SELECT source,target,provider,profile_id FROM confirmed_track_link
+             ORDER BY source,provider,profile_id",
+        )?;
+        let mut pairs = Vec::new();
+        let mut rows = query.query([])?;
+        while let Some(row) = rows.next()? {
+            let owner: String = row.get(2)?;
+            let provider = provider_id(&owner)?;
+            let profile: String = row.get(3)?;
+            if active.get(&provider) != Some(&profile) {
+                continue;
+            }
+            let source: LikeIdentity = serde_json::from_str(&row.get::<_, String>(0)?)?;
+            let target: LikeIdentity = serde_json::from_str(&row.get::<_, String>(1)?)?;
+            let source_current = match (source.provider, &source.profile) {
+                (Some(provider), Some(profile)) => active.get(&provider) == Some(profile),
+                (provider, None) => !provider.is_some_and(ProviderId::is_profile_scoped),
+                (None, Some(_)) => false,
+            };
+            if source_current
+                && target.provider == Some(provider)
+                && target.profile.as_ref() == Some(&profile)
+            {
+                pairs.push((source, target));
+            }
+        }
+        Ok(pairs)
     }
 
     pub(crate) fn confirmed_track_pairs_for(

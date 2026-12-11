@@ -26,6 +26,17 @@ pub(crate) struct Consent {
 }
 
 impl Consent {
+    pub(crate) fn restricted_to(self, requested: Self) -> Self {
+        Self {
+            disclosure: self.disclosure.max(requested.disclosure),
+            scrobble: self.scrobble && requested.scrobble,
+            now_playing: self.now_playing && requested.now_playing,
+            remote_reads: self.remote_reads && requested.remote_reads,
+            publish_history: self.publish_history && requested.publish_history,
+            experimental: self.experimental && requested.experimental,
+        }
+    }
+
     pub(crate) fn sends_any(self) -> bool {
         self.scrobble || self.now_playing
     }

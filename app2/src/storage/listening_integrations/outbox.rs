@@ -280,6 +280,36 @@ impl Store {
         Ok(claim)
     }
 
+    pub(crate) fn may_send_listenbrainz_claim(
+        &self,
+        revision: &str,
+        claim: &Claim,
+        now: i64,
+    ) -> Result<bool> {
+        let mut db = self.connect()?;
+        let tx = db.transaction()?;
+        if !transfer_allowed(&tx, revision)? {
+            return Ok(false);
+        }
+        let consent = Store::listening_preferences_in(&tx)?.consent(Service::ListenBrainz);
+        if !(if claim.historical {
+            consent.publish_history
+        } else {
+            consent.scrobble
+        }) {
+            return Ok(false);
+        }
+        Ok(tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM listening_outbox q
+             JOIN listenbrainz_dispatch d ON d.singleton=1
+             WHERE q.id=?1 AND q.lease=?2 AND q.lease>?3 AND q.historical=?4
+               AND q.service='listenbrainz' AND q.kind='scrobble' AND q.state='pending'
+               AND q.next_at<=?3 AND NOT d.blocked AND d.next_at<=?3)",
+            params![claim.id, claim.lease, now, claim.historical],
+            |r| r.get(0),
+        )?)
+    }
+
     pub(crate) fn finish_listenbrainz(
         &self,
         revision: &str,
@@ -294,7 +324,8 @@ impl Store {
         }
         let key: Option<String> = tx
             .query_row(
-                "SELECT dedupe_key FROM listening_outbox WHERE id=?1 AND lease=?2",
+                "SELECT dedupe_key FROM listening_outbox
+                 WHERE id=?1 AND lease=?2 AND service='listenbrainz' AND kind='scrobble'",
                 params![claim.id, claim.lease],
                 |r| r.get(0),
             )
@@ -346,5 +377,100 @@ impl Store {
         }
         tx.commit()?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{integrations::personalization::OUTBOX_MIGRATION, storage::LocalChange};
+
+    #[test]
+    fn pre_send_rechecks_authority_and_exact_lease_without_transferring_data() {
+        const NOW: i64 = 1_800_000_000;
+        const FIRST: &str = "fixture-first";
+        const SECOND: &str = "fixture-second";
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        let db = store.connect().unwrap();
+        db.execute_batch(OUTBOX_MIGRATION).unwrap();
+        db.execute(
+            "INSERT INTO listening_connection VALUES('listenbrainz',?1)",
+            [FIRST],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO listenbrainz_dispatch(singleton,owner,credential_ref)
+             VALUES(1,'fixture-owner',?1)",
+            [FIRST],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO listening_outbox(service,kind,dedupe_key,payload,historical,state,created_at)
+             VALUES('listenbrainz','scrobble','fixture-key','{}',1,'pending',1)",
+            [],
+        )
+        .unwrap();
+        let mut preferences = Preferences::default();
+        preferences
+            .consent_slot(Service::ListenBrainz)
+            .publish_history = true;
+        Store::set_listening_preferences_in(&db, &preferences).unwrap();
+
+        let first = store.claim_listenbrainz(FIRST, NOW).unwrap().unwrap();
+        let allowed = |binding, claim, at| {
+            store
+                .may_send_listenbrainz_claim(binding, claim, at)
+                .unwrap()
+        };
+        assert!(allowed(FIRST, &first, NOW));
+        assert!(!allowed(FIRST, &first, first.lease));
+        assert!(store.claim_listenbrainz(FIRST, NOW + 1).unwrap().is_none());
+
+        let mut withdrawal = preferences.clone();
+        withdrawal
+            .consent_slot(Service::ListenBrainz)
+            .publish_history = false;
+        db.execute(
+            "INSERT INTO local_change(payload) VALUES(?1)",
+            [
+                serde_json::to_string(&LocalChange::ListeningPreferences(withdrawal.clone()))
+                    .unwrap(),
+            ],
+        )
+        .unwrap();
+        assert!(!allowed(FIRST, &first, NOW + 1));
+        store
+            .finish_listenbrainz(FIRST, &first, NOW + 1, &Err(Error::Cancelled))
+            .unwrap();
+        assert!(store.claim_listenbrainz(FIRST, NOW + 2).unwrap().is_none());
+        db.execute("DELETE FROM local_change", []).unwrap();
+
+        let retry = store.claim_listenbrainz(FIRST, NOW + 3).unwrap().unwrap();
+        assert!(!allowed(FIRST, &first, NOW + 3));
+        assert!(allowed(FIRST, &retry, NOW + 3));
+        store
+            .listenbrainz_transient_failure(
+                FIRST,
+                &Error::RateLimited {
+                    retry_at: Some(NOW + 60),
+                },
+            )
+            .unwrap();
+        assert!(!allowed(FIRST, &retry, NOW + 4));
+
+        db.execute(
+            "UPDATE listening_connection SET credential_ref=?1 WHERE service='listenbrainz'",
+            [SECOND],
+        )
+        .unwrap();
+        assert!(!allowed(FIRST, &retry, NOW + 60));
+        Store::set_listening_preferences_in(&db, &withdrawal).unwrap();
+        let count = db
+            .query_row("SELECT COUNT(*) FROM listening_outbox", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .unwrap();
+        assert_eq!(count, 0);
     }
 }

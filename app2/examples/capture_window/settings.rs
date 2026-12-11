@@ -1025,6 +1025,51 @@ fn capture_effect_dependency(
     Ok(())
 }
 
+async fn answer_artwork_prompt(
+    raw: AnyWindowHandle,
+    clear: bool,
+    cx: &mut AsyncApp,
+) -> gpui::Result<()> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        BM_CLICK, GW_OWNER, GetDlgItem, GetLastActivePopup, GetWindow, GetWindowTextW, IDCANCEL,
+        IDOK, IsWindow, PostMessageW,
+    };
+
+    let owner = raw.update(cx, |_, window, _| super::live_motion::hwnd(window))??;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let dialog = loop {
+        let popup = unsafe { GetLastActivePopup(owner) };
+        if !popup.is_null() && popup != owner && unsafe { GetWindow(popup, GW_OWNER) } == owner {
+            let yes = unsafe { GetDlgItem(popup, IDOK) };
+            let mut title = [0; 128];
+            let length = unsafe { GetWindowTextW(yes, title.as_mut_ptr(), title.len() as i32) };
+            if String::from_utf16_lossy(&title[..length as usize]) == "Очистить кэш обложек"
+            {
+                let button = if clear {
+                    yes
+                } else {
+                    unsafe { GetDlgItem(popup, IDCANCEL) }
+                };
+                if button.is_null() || unsafe { PostMessageW(button, BM_CLICK, 0, 0) } == 0 {
+                    return Err(io::Error::other("Не удалось ответить на подтверждение.").into());
+                }
+                break popup;
+            }
+        }
+        if Instant::now() >= deadline {
+            return Err(io::Error::other("Подтверждение очистки обложек не появилось.").into());
+        }
+        cx.background_executor().timer(POLL).await;
+    };
+    while unsafe { IsWindow(dialog) } != 0 {
+        if Instant::now() >= deadline {
+            return Err(io::Error::other("Подтверждение очистки обложек не закрылось.").into());
+        }
+        cx.background_executor().timer(POLL).await;
+    }
+    Ok(())
+}
+
 async fn capture_artwork_clear(
     window: WindowHandle<MainView>,
     raw: AnyWindowHandle,
@@ -1068,6 +1113,12 @@ async fn capture_artwork_clear(
         cx,
     )?;
     activate_control(raw, ACTION, cx)?;
+    answer_artwork_prompt(raw, false, cx).await?;
+    if !entry.is_file() {
+        return Err(io::Error::other("Отмена очистки удалила обложку.").into());
+    }
+    activate_control(raw, ACTION, cx)?;
+    answer_artwork_prompt(raw, true, cx).await?;
     let tree_path = output.join(format!("artwork-cache-{}-a11y.json", scene.name));
     let deadline = Instant::now() + Duration::from_secs(5);
     let tree = loop {

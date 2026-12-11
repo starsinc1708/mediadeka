@@ -8,6 +8,103 @@ use crate::{
 };
 
 #[test]
+fn folder_emptiness_distinguishes_an_unreadable_first_entry_from_a_real_entry() {
+    assert!(folder_is_empty::<()>(None).unwrap());
+    assert!(!folder_is_empty(Some(Ok(()))).unwrap());
+    let error = io::ErrorKind::PermissionDenied;
+    assert_eq!(
+        folder_is_empty::<()>(Some(Err(error.into())))
+            .unwrap_err()
+            .kind(),
+        error
+    );
+}
+
+#[test]
+fn queue_restore_does_not_confuse_ordinary_folder_names_with_managed_storage() {
+    use sha2::{Digest, Sha256};
+
+    let directory = tempfile::tempdir().unwrap();
+    let profile = directory.path().join("profile");
+    let store = Store::open(&profile).unwrap();
+    let cancelled = AtomicBool::new(false);
+    let ordinary = directory.path().join("torrent-acquisition/sound-cache");
+    fs::create_dir_all(&ordinary).unwrap();
+    let ordinary_file = ordinary.join("Track.wav");
+    write_album_track(&ordinary_file);
+    let (ordinary_id, _) = store
+        .connect_local_folder(&ordinary, &cancelled, |_| {})
+        .unwrap();
+    let ordinary_track = store
+        .local_playlist(ordinary_id)
+        .unwrap()
+        .unwrap()
+        .tracks
+        .remove(0);
+    fs::rename(&ordinary, ordinary.with_file_name("detached")).unwrap();
+
+    let managed = store.acquired_library_root().unwrap();
+    fs::create_dir_all(&managed).unwrap();
+    let bytes = include_bytes!("../../../../tests/torrent_acquisition_chain/one.flac");
+    let digest = Sha256::digest(bytes);
+    let managed_file = managed.join(format!("{digest:x}.flac"));
+    fs::write(&managed_file, bytes).unwrap();
+    let (managed_id, managed_track) = crate::acquisition::import::import_published(
+        &store,
+        &managed,
+        &managed_file,
+        &digest.into(),
+        None,
+        &cancelled,
+    )
+    .unwrap();
+    fs::remove_file(&managed_file).unwrap();
+
+    let foreign = directory.path().join("foreign/torrent-acquisition/library");
+    fs::create_dir_all(&foreign).unwrap();
+    let foreign_file = foreign.join(format!("{:064x}.wav", 0));
+    write_album_track(&foreign_file);
+    let (foreign_id, _) = store
+        .connect_local_folder(&foreign, &cancelled, |_| {})
+        .unwrap();
+    let foreign_track = store
+        .local_playlist(foreign_id)
+        .unwrap()
+        .unwrap()
+        .tracks
+        .remove(0);
+    fs::remove_file(&foreign_file).unwrap();
+
+    let cache = store.audio_directory();
+    fs::create_dir_all(&cache).unwrap();
+    let cache_file = cache.join("Cached.wav");
+    write_album_track(&cache_file);
+    let (cache_id, _) = store
+        .connect_local_folder(&cache, &cancelled, |_| {})
+        .unwrap();
+    let cache_track = store
+        .local_playlist(cache_id)
+        .unwrap()
+        .unwrap()
+        .tracks
+        .remove(0);
+    fs::remove_file(&cache_file).unwrap();
+
+    let db = store.connect().unwrap();
+    let mut helper = OfflineFolderQueue::new(&store);
+    let mut check = |id, track: crate::playlist::PlaylistTrack| {
+        let Some(Media::File(path)) = track.media else {
+            panic!("expected an exact indexed file");
+        };
+        helper.retains(&db, id, &path).unwrap()
+    };
+    assert!(check(ordinary_id, ordinary_track));
+    assert!(!check(managed_id, managed_track));
+    assert!(!check(foreign_id, foreign_track));
+    assert!(!check(cache_id, cache_track));
+}
+
+#[test]
 fn connected_folder_survives_restart_and_a_missing_disk() {
     let directory = tempfile::tempdir().unwrap();
     let profile = directory.path().join("profile");
@@ -137,6 +234,64 @@ fn an_empty_mount_point_keeps_the_last_folder_scan() {
 
 #[cfg(unix)]
 #[test]
+fn partial_directory_walk_preserves_index_until_a_complete_scan() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap().join("share");
+    let child = root.join("Album");
+    fs::create_dir_all(&child).unwrap();
+    let hidden = child.join("Hidden.wav");
+    fs::write(&hidden, b"RIFF").unwrap();
+    let store = Store::open(temp.path().join("profile")).unwrap();
+    let stop = AtomicBool::new(false);
+    let (id, _) = store.connect_local_folder(&root, &stop, |_| {}).unwrap();
+    let count = || {
+        store
+            .connect()
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM local_playlist_track WHERE playlist_id = ?1",
+                [id],
+                |row| row.get::<_, i64>(0),
+            )
+            .unwrap()
+    };
+    let original = fs::metadata(&child).unwrap().permissions();
+    fs::set_permissions(&child, fs::Permissions::from_mode(0)).unwrap();
+    if fs::read_dir(&child).is_ok() {
+        fs::set_permissions(&child, original).unwrap();
+        return;
+    }
+    fs::write(root.join("Visible.wav"), b"RIFF").unwrap();
+    let changed = store.rescan_local_folder(id, &root, &stop).unwrap();
+    let after_full = count();
+    let again = store.rescan_local_folder(id, &root, &stop).unwrap();
+    fs::write(root.join("Another.wav"), b"RIFF").unwrap();
+    let after_event = store
+        .apply_local_folder_changes(
+            id,
+            &root,
+            &HashMap::from([(root.clone(), FolderChange::Updated)]),
+            &stop,
+        )
+        .unwrap();
+    fs::set_permissions(&child, original).unwrap();
+    assert!(matches!(changed, FolderScan::Changed));
+    assert_eq!(after_full, 2);
+    assert!(matches!(again, FolderScan::Unchanged));
+    assert!(matches!(after_event, FolderScan::Changed));
+    assert_eq!(count(), 3);
+    fs::remove_file(hidden).unwrap();
+    assert!(matches!(
+        store.rescan_local_folder(id, &root, &stop).unwrap(),
+        FolderScan::Changed
+    ));
+    assert_eq!(count(), 2);
+}
+
+#[cfg(unix)]
+#[test]
 fn a_directory_symlink_cycle_is_scanned_once() {
     use std::os::unix::fs::symlink;
 
@@ -152,6 +307,54 @@ fn a_directory_symlink_cycle_is_scanned_once() {
         .connect_local_folder(&folder, &cancelled, |_| {})
         .unwrap();
     assert_eq!(store.local_playlist(id).unwrap().unwrap().tracks.len(), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn connected_folder_reconciles_file_aliases_without_changing_manual_playlists() {
+    use std::os::unix::fs::symlink;
+
+    let temp = tempfile::tempdir().unwrap();
+    let profile = temp.path().join("profile");
+    let folder = temp.path().join("music");
+    fs::create_dir(&folder).unwrap();
+    let folder = fs::canonicalize(folder).unwrap();
+    let file = folder.join("Original.wav");
+    let alias = folder.join("Alias.wav");
+    write_album_track(&file);
+    symlink(&file, &alias).unwrap();
+    let cancelled = AtomicBool::new(false);
+    let store = Store::open(&profile).unwrap();
+    let (id, _) = store
+        .connect_local_folder(&folder, &cancelled, |_| {})
+        .unwrap();
+    let snapshot = store.local_playlist(id).unwrap().unwrap().tracks;
+    assert_eq!(snapshot.len(), 1);
+    let manual = store
+        .create_local_playlist("Manual", &[file, alias.clone()])
+        .unwrap();
+    store.connect().unwrap().execute(
+        "INSERT INTO local_playlist_track (playlist_id, ordinal, path, title, artist, album, duration, added)
+         SELECT playlist_id, ordinal + 1, path, title, artist, album, duration, added
+         FROM local_playlist_track WHERE playlist_id = ?1", [id],
+    ).unwrap();
+    drop(store);
+
+    let store = Store::open(&profile).unwrap();
+    assert!(matches!(
+        store.rescan_local_folder(id, &folder, &cancelled).unwrap(),
+        FolderScan::Changed
+    ));
+    fs::remove_file(alias).unwrap();
+    assert!(matches!(
+        store.rescan_local_folder(id, &folder, &cancelled).unwrap(),
+        FolderScan::Unchanged
+    ));
+    assert_eq!(store.local_playlist(id).unwrap().unwrap().tracks, snapshot);
+    assert_eq!(
+        store.local_playlist(manual).unwrap().unwrap().tracks.len(),
+        2
+    );
 }
 
 #[cfg(unix)]
@@ -204,6 +407,227 @@ fn incremental_removals_resolve_a_symlinked_ancestor() {
         .unwrap();
     let kept = folder.join("Kept.wav").canonicalize().unwrap();
     assert_eq!(cached, [kept.to_str().unwrap()]);
+}
+
+#[test]
+fn reconnect_prefers_the_exact_registered_root_before_an_older_alias() {
+    let candidates = vec![
+        ("/unmounted/Music".to_owned(), 3, "Older".to_owned()),
+        ("/unmounted/music".to_owned(), 7, "Exact".to_owned()),
+    ];
+    assert_eq!(
+        connected_playlist(&candidates, "/unmounted/music").unwrap(),
+        Some((7, "Exact".to_owned()))
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn connected_folder_proves_each_case_alias_before_reusing_track_identity() {
+    let directory = tempfile::tempdir().unwrap();
+    let folder = directory.path().join("Music");
+    let disc = folder.join("Disc");
+    fs::create_dir_all(&disc).unwrap();
+    let old = disc.join("Track.wav");
+    write_titled_track(&old, "Song");
+    let case_insensitive = disc.join("track.wav").exists();
+    let store = Store::open(directory.path().join("profile")).unwrap();
+    let cancelled = AtomicBool::new(false);
+    let (id, _) = store
+        .connect_local_folder(&folder, &cancelled, |_| {})
+        .unwrap();
+    store
+        .connect()
+        .unwrap()
+        .execute(
+            "UPDATE local_playlist_track SET added='2001-02-03' WHERE playlist_id=?1",
+            [id],
+        )
+        .unwrap();
+    let new_dir = folder.join("disc");
+    let new = new_dir.join("track.wav");
+    fs::rename(&disc, &new_dir).unwrap();
+    fs::rename(new_dir.join("Track.wav"), &new).unwrap();
+    store.rescan_local_folder(id, &folder, &cancelled).unwrap();
+    let tracks = store.local_playlist(id).unwrap().unwrap().tracks;
+    assert_eq!(tracks.len(), 1);
+    let expected = if case_insensitive { &old } else { &new };
+    assert_eq!(Path::new(&tracks[0].id), expected);
+    assert_eq!(
+        tracks[0].added.as_deref() == Some("2001-02-03"),
+        case_insensitive
+    );
+    let cache: String = store
+        .connect()
+        .unwrap()
+        .query_row("SELECT path FROM local_tag_cache", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(Path::new(&cache), expected);
+    if !case_insensitive {
+        let linked = new_dir.join("Track.wav");
+        fs::hard_link(&new, &linked).unwrap();
+        assert!(!linux_paths::same_entry(&linked, &new).unwrap());
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn explicit_case_distinct_removals_reach_an_empty_connected_root() {
+    let directory = tempfile::tempdir().unwrap();
+    let folder = directory.path().join("Music");
+    fs::create_dir(&folder).unwrap();
+    let upper = folder.join("Track.wav");
+    let lower = folder.join("track.wav");
+    write_titled_track(&upper, "Upper");
+    if lower.exists() {
+        return;
+    }
+    write_titled_track(&lower, "Lower");
+    let store = Store::open(directory.path().join("profile")).unwrap();
+    let stop = AtomicBool::new(false);
+    let (id, _) = store.connect_local_folder(&folder, &stop, |_| {}).unwrap();
+    fs::remove_file(&upper).unwrap();
+    fs::remove_file(&lower).unwrap();
+    assert!(matches!(
+        store.rescan_local_folder(id, &folder, &stop).unwrap(),
+        FolderScan::Unchanged
+    ));
+    let removed = HashMap::from([
+        (upper, FolderChange::Removed),
+        (lower, FolderChange::Removed),
+    ]);
+    assert!(matches!(
+        store
+            .apply_local_folder_changes(id, &folder, &removed, &stop)
+            .unwrap(),
+        FolderScan::Changed
+    ));
+    assert!(store.local_playlist(id).unwrap().unwrap().tracks.is_empty());
+    assert_eq!(
+        store
+            .connect()
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM local_tag_cache", [], |row| row
+                .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn connected_folder_keeps_case_distinct_tracks_through_reconciliation() {
+    let directory = tempfile::tempdir().unwrap();
+    let folder = directory.path().join("Music");
+    fs::create_dir(&folder).unwrap();
+    let folder = folder.canonicalize().unwrap();
+    let upper = folder.join("Track.wav");
+    let lower = folder.join("track.wav");
+    write_titled_track(&upper, "Upper original");
+    if lower.exists() {
+        return;
+    }
+    let store = Store::open(directory.path().join("profile")).unwrap();
+    let cancelled = AtomicBool::new(false);
+    let (id, _) = store
+        .connect_local_folder(&folder, &cancelled, |_| {})
+        .unwrap();
+    let snapshot = || {
+        store
+            .local_playlist(id)
+            .unwrap()
+            .unwrap()
+            .tracks
+            .into_iter()
+            .map(|track| (track.id, (track.title, track.added.unwrap())))
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    let upper_key = upper.to_str().unwrap();
+    let lower_key = lower.to_str().unwrap();
+    store
+        .connect()
+        .unwrap()
+        .execute(
+            "UPDATE local_playlist_track SET added = '2020-01-01' WHERE playlist_id = ?1",
+            [id],
+        )
+        .unwrap();
+    write_titled_track(&lower, "Lower new");
+
+    let mut staged = store.connect().unwrap();
+    assert!(
+        imports::stage_changes(
+            &mut staged,
+            id,
+            &[],
+            std::slice::from_ref(&lower),
+            &cancelled
+        )
+        .unwrap()
+    );
+    let transaction = staged.transaction().unwrap();
+    let changed = upsert_staged(&transaction, id).unwrap();
+    assert_eq!(changed, 1);
+    assert!(matches!(
+        finish_changes(transaction, id, changed, &cancelled).unwrap(),
+        FolderScan::Changed
+    ));
+    let files = snapshot();
+    assert_eq!(files.len(), 2);
+    assert_eq!(
+        files[upper_key],
+        ("Upper original".into(), "2020-01-01".into())
+    );
+    assert_eq!(files[lower_key].0, "Lower new");
+    let lower_added = files[lower_key].1.clone();
+    assert_ne!(lower_added, "2020-01-01");
+
+    fs::remove_file(&upper).unwrap();
+    assert!(matches!(
+        store
+            .apply_local_folder_changes(
+                id,
+                &folder,
+                &HashMap::from([(upper, FolderChange::Removed)]),
+                &cancelled,
+            )
+            .unwrap(),
+        FolderScan::Changed
+    ));
+    assert_eq!(
+        snapshot().into_values().collect::<Vec<_>>(),
+        [("Lower new".to_owned(), lower_added)]
+    );
+
+    store
+        .connect()
+        .unwrap()
+        .execute(
+            "UPDATE local_playlist_track SET added = '2021-01-01' WHERE playlist_id = ?1",
+            [id],
+        )
+        .unwrap();
+    let replacement = folder.join("TRACK.wav");
+    fs::rename(&lower, &replacement).unwrap();
+    assert!(matches!(
+        store.rescan_local_folder(id, &folder, &cancelled).unwrap(),
+        FolderScan::Changed
+    ));
+    let cached: Vec<String> = store
+        .connect()
+        .unwrap()
+        .prepare("SELECT path FROM local_tag_cache ORDER BY path")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    let replacement = replacement.to_str().unwrap();
+    assert_eq!(cached, [replacement]);
+    let files = snapshot();
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[replacement].0, "Lower new");
+    assert_ne!(files[replacement].1, "2021-01-01");
 }
 
 #[test]

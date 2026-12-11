@@ -13,6 +13,8 @@ sources:
   - scripts/Build-Libmpv.sh
   - scripts/Build-MacOS-FFmpeg.sh
   - scripts/Build-Desktop-Release.sh
+  - scripts/Check-Desktop-Release.sh
+  - scripts/Check-Desktop-Runtime-Sources.py
   - scripts/Build-Release.ps1
   - scripts/Relocate-MacOS-Libraries.py
   - .github/workflows/linux-macos.yml
@@ -117,6 +119,41 @@ used_by: []
 - macOS ZIP: `ffmpeg-LICENSE.LGPLv2.1`, `ffmpeg-source.json`, исходники
   FFmpeg/mpv.
 - `THIRD-PARTY-NOTICES` для всех bundled-компонентов пока не собран.
+
+### Воспроизводимая проверка комплекта (TIM-176)
+
+После распаковки Linux DEB или macOS ZIP штатный
+`Check-Desktop-Release.sh` проверяет документированное содержимое комплекта
+перед запуском приложения или установленного worker. Отдельная проверка не
+запускает бинарники из пакета и не требует сборки:
+
+```bash
+python3 scripts/Check-Desktop-Runtime-Sources.py linux <распакованный-DEB>
+python3 scripts/Check-Desktop-Runtime-Sources.py macos <распакованный-ZIP>
+```
+
+- Linux: проверка требует непустой `libmpv-LICENSE.LGPL` и сверяет SHA-256
+  исходного архива libmpv с `build-info.json`. Она не делает выводов о версии
+  или флагах установленного FFmpeg. Системные зависимости Ubuntu 24.04
+  и Debian 13 проверяются отдельно по `Depends` и пакетам соответствующей
+  системы; зафиксированные выше флаги Ubuntu не переносятся на Debian 13.
+- macOS: проверка требует оба лицензионных файла и сверяет оба архива с
+  `build-info.json` и `ffmpeg-source.json`. В сохранённой команде сборки
+  проверяются `--disable-gpl --disable-nonfree --disable-version3` без
+  противоречащих флагов включения. Это проверка сохранённых параметров, не
+  новая аттестация бинарников.
+- Windows: этот скрипт не устанавливает версии/флаги FFmpeg внутри
+  `libmpv-2.dll` и не закрывает пробел с исходниками и уведомлениями.
+  Нужны данные, привязанные к закреплённому upstream-бинарнику.
+
+На синтетических распакованных деревьях проверены оба формата, изменённый
+SHA-256, отсутствующие и нулевые файлы, символьная ссылка вместо уведомления,
+невалидные манифесты и конфликтующие флаги. Реальные пакеты в этом срезе не
+пересобирались и не проверялись.
+
+Эти проверки подтверждают наличие файлов и совпадение архивов с записанными
+хешами, но не полноту уведомлений, соответствие исходников установленным
+системным библиотекам или юридическую достаточность комплекта.
 
 ## Вопросы владельцу
 

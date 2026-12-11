@@ -64,6 +64,13 @@ pub(super) fn hero(view: &MainView, playable: bool) -> Vec<Item> {
             Command::ObjectAppend,
         )
     });
+    let original = view.catalog_header_original_request().map(|request| {
+        Item::new(
+            request.label(),
+            IconName::Download,
+            Command::FindOriginal(request),
+        )
+    });
     let pin = view
         .object_action_target()
         .and_then(|target| crate::ui::workspace::pins::pin_of_object(&target))
@@ -105,6 +112,19 @@ pub(super) fn hero(view: &MainView, playable: bool) -> Vec<Item> {
     let mut items = Vec::new();
     append_group(&mut items, radio.into_iter());
     append_group(&mut items, queue.into_iter());
+    append_group(&mut items, original.into_iter());
+    append_group(
+        &mut items,
+        view.album_offline_info()
+            .map(|_| {
+                Item::new(
+                    tr!("acq.bulk-title"),
+                    IconName::Download,
+                    Command::AlbumAvailableOffline,
+                )
+            })
+            .into_iter(),
+    );
     append_group(&mut items, pin.into_iter());
     append_group(&mut items, links);
     items

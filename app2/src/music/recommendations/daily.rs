@@ -9,9 +9,9 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    music::{library::Scope, normalized},
+    music::{library::Scope, likes::LikeIdentity, normalized},
     playback::QueueEntry,
-    playlist::{Media, PlaylistKey},
+    playlist::{Media, PlaylistKey, PlaylistTrack},
     storage::{FavoriteScope, SpaceKind, Store, StoreError},
 };
 
@@ -135,6 +135,14 @@ pub(crate) struct DailyTrack {
     pub(crate) favorite_artist: Option<String>,
 }
 
+impl DailyTrack {
+    pub(crate) fn local_recommendation_id(&self) -> Option<String> {
+        self.entry.library_file()?;
+        let identity = LikeIdentity::from_track(&self.entry.playlist, &self.entry.track)?;
+        (identity.provider.is_none() && identity.profile.is_none()).then_some(identity.id)
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct DailyMix {
     version: u8,
@@ -155,11 +163,67 @@ pub(crate) fn load(
     cancelled: &AtomicBool,
 ) -> Result<Option<DailyMix>, StoreError> {
     let path = store.directory().join("daily-mixes").join(key.slot());
-    let Some(mut mix) = read(&path, key).filter(|mix| mix.day <= day) else {
+    let Some(mix) = read(&path, key).filter(|mix| mix.day <= day) else {
         return Ok(None);
     };
+    available_mix(store, key, day, mix, cancelled)
+}
+
+fn available_mix(
+    store: &Store,
+    key: Key,
+    day: i64,
+    mut mix: DailyMix,
+    cancelled: &AtomicBool,
+) -> Result<Option<DailyMix>, StoreError> {
     mix.tracks = available_tracks(store, key.category, day, mix.tracks, cancelled)?;
     Ok((!mix.tracks.is_empty()).then_some(mix))
+}
+
+fn available_library_track(
+    store: &Store,
+    entry: &QueueEntry,
+) -> Result<Option<PlaylistTrack>, StoreError> {
+    let Some(path) = entry.library_file() else {
+        return Ok(None);
+    };
+    if !Path::new(path).is_file() {
+        return Ok(None);
+    }
+    let Some((_, current)) = store.local_library_track(path)? else {
+        return Ok(None);
+    };
+    let cached = &entry.track;
+    Ok((current.title == cached.title
+        && current.artist == cached.artist
+        && current.album == cached.album
+        && current.duration == cached.duration)
+        .then_some(current))
+}
+
+pub(crate) fn save_local_mix(
+    store: &Store,
+    name: &str,
+    entries: &[QueueEntry],
+) -> Result<(i64, usize), StoreError> {
+    let check_original = store.playlist_original_checker();
+    let mut originals = Vec::with_capacity(entries.len());
+    for entry in entries {
+        let Some(path) = entry.library_file().map(Path::new) else {
+            continue;
+        };
+        if let Some(original) = check_original(path)
+            && original.matches_path(path)
+            && available_library_track(store, entry)?.is_some()
+        {
+            originals.push(original);
+        }
+    }
+    if originals.is_empty() {
+        return Err(StoreError::InvalidData);
+    }
+    let id = store.freeze_local_playlist(name, &originals, &AtomicBool::new(false))?;
+    Ok((id, originals.len()))
 }
 
 pub(crate) fn available_tracks(
@@ -169,9 +233,14 @@ pub(crate) fn available_tracks(
     tracks: Vec<DailyTrack>,
     cancelled: &AtomicBool,
 ) -> Result<Vec<DailyTrack>, StoreError> {
-    let dates = (category == Category::RecentlyAdded)
-        .then(|| recent_dates(day))
+    let hidden = (category == Category::Daily)
+        .then(|| store.locally_hidden_recording_ids())
         .transpose()?;
+    let dates = match category {
+        Category::RecentlyAdded => Some(recent_dates(day, RECENT_WINDOW_DAYS)?),
+        Category::WeeklyDiscoveries => Some(recent_dates(day, WEEKLY_CANDIDATE_DAYS)?),
+        _ => None,
+    };
     let repeat_candidates = (category == Category::OnRepeat)
         .then(|| repeat_candidates(store, day))
         .transpose()?;
@@ -194,13 +263,14 @@ pub(crate) fn available_tracks(
         if cancelled.load(Ordering::Acquire) {
             return Ok(Vec::new());
         }
-        let Some(path) = track.entry.library_file() else {
-            continue;
-        };
-        if !Path::new(path).is_file() {
+        if let Some(hidden) = &hidden
+            && track
+                .local_recommendation_id()
+                .is_some_and(|id| hidden.contains(&id))
+        {
             continue;
         }
-        let Some((_, current)) = store.local_library_track(path)? else {
+        let Some(current) = available_library_track(store, &track.entry)? else {
             continue;
         };
         if let Some(candidates) = &repeat_candidates
@@ -242,7 +312,8 @@ pub(crate) fn available_tracks(
         }
         if let Some((oldest, newest)) = dates
             && (!recent_date(current.added.as_deref(), oldest, newest)
-                || current.added != track.entry.track.added)
+                || (category == Category::RecentlyAdded
+                    && current.added != track.entry.track.added))
         {
             continue;
         }
@@ -256,6 +327,7 @@ pub(crate) fn generate(
     key: Key,
     day: i64,
     requested_at: u64,
+    refresh: bool,
     cancelled: &AtomicBool,
 ) -> Result<Option<DailyMix>, StoreError> {
     let tracks = match key.category {
@@ -308,10 +380,14 @@ pub(crate) fn generate(
     if cancelled.load(Ordering::Acquire) || key.category.today() != day {
         return Ok(None);
     }
-    if read(&path, key)
-        .is_some_and(|previous| (previous.day, previous.generated_at) >= (day, requested_at))
-    {
-        return load(store, key, day, cancelled);
+    if let Some(previous) = read(&path, key).filter(|previous| previous.day == day) {
+        let superseded = previous.generated_at >= requested_at;
+        if !refresh || superseded {
+            let available = available_mix(store, key, day, previous, cancelled)?;
+            if available.is_some() || superseded {
+                return Ok(available);
+            }
+        }
     }
     let bytes = serde_json::to_vec(&mix)?;
     if bytes.len() > SLOT_BYTES {
@@ -326,13 +402,16 @@ pub(crate) fn generate(
     Ok(Some(mix))
 }
 
-fn recent_dates(day: i64) -> Result<(chrono::NaiveDate, chrono::NaiveDate), StoreError> {
+fn recent_dates(
+    day: i64,
+    window: i64,
+) -> Result<(chrono::NaiveDate, chrono::NaiveDate), StoreError> {
     let date = |day: i64| {
         chrono::DateTime::from_timestamp(day * DAY, 0)
             .map(|date| date.date_naive())
             .ok_or(StoreError::InvalidData)
     };
-    Ok((date(day - RECENT_WINDOW_DAYS + 1)?, date(day)?))
+    Ok((date(day - window + 1)?, date(day)?))
 }
 
 fn recent_date(date: Option<&str>, oldest: chrono::NaiveDate, newest: chrono::NaiveDate) -> bool {
@@ -345,7 +424,7 @@ fn recently_added(
     day: i64,
     cancelled: &AtomicBool,
 ) -> Result<Vec<DailyTrack>, StoreError> {
-    let (oldest, newest) = recent_dates(day)?;
+    let (oldest, newest) = recent_dates(day, RECENT_WINDOW_DAYS)?;
     let mut tracks = Vec::new();
     for (playlist, index, track) in store.recently_added_library_files(
         &oldest.to_string(),
@@ -517,13 +596,10 @@ struct WeeklyEvidence {
 
 impl WeeklyEvidence {
     fn load(store: &Store, cancelled: &AtomicBool) -> Result<Option<Self>, StoreError> {
-        let cutoff = chrono::Utc::now()
-            .timestamp()
-            .saturating_sub(WEEKLY_OBSERVED_DAYS * DAY);
+        let now = chrono::Utc::now().timestamp();
+        let cutoff = now.saturating_sub(WEEKLY_OBSERVED_DAYS * DAY);
         let history = store.listening_history_in(SpaceKind::Local, "", "", 0)?;
-        if !history.iter().any(|row| row.started <= cutoff) {
-            return Ok(None);
-        }
+        let mut spans_window = false;
         let mut known_artists = HashSet::new();
         let mut observed_paths = HashSet::new();
         let mut recent_artists = HashSet::new();
@@ -534,6 +610,10 @@ impl WeeklyEvidence {
             let Some(Media::File(path)) = &row.track.media else {
                 continue;
             };
+            if row.source != crate::playback::SoundSource::LocalFile || row.started > now {
+                continue;
+            }
+            spans_window |= row.started <= cutoff;
             if let Some(path) = path.to_str() {
                 observed_paths.insert(path.to_owned());
             }
@@ -545,7 +625,7 @@ impl WeeklyEvidence {
                 known_artists.insert(artist);
             }
         }
-        if recent_artists.len() < WEEKLY_MIN_ARTISTS {
+        if !spans_window || recent_artists.len() < WEEKLY_MIN_ARTISTS {
             return Ok(None);
         }
         let mut blocked = store.local_like_ids(FavoriteScope::Local)?;
@@ -579,22 +659,19 @@ fn weekly_discoveries(
     let Some(evidence) = WeeklyEvidence::load(store, cancelled)? else {
         return Ok(Vec::new());
     };
-    let date = |day: i64| {
-        chrono::DateTime::from_timestamp(day * DAY, 0)
-            .map(|date| date.date_naive().to_string())
-            .ok_or(StoreError::InvalidData)
-    };
-    let oldest = date(week - WEEKLY_CANDIDATE_DAYS + 1)?;
-    let newest = date(week)?;
+    let (oldest, newest) = recent_dates(week, WEEKLY_CANDIDATE_DAYS)?;
     let mut artists = HashSet::new();
     let mut tracks = Vec::new();
-    for (playlist, index, track) in
-        store.recently_added_library_files(&oldest, &newest, WEEKLY_CANDIDATES)?
-    {
+    for (playlist, index, track) in store.recently_added_library_files(
+        &oldest.to_string(),
+        &newest.to_string(),
+        WEEKLY_CANDIDATES,
+    )? {
         if cancelled.load(Ordering::Acquire) {
             return Ok(Vec::new());
         }
-        if !evidence.accepts(&track)
+        if !recent_date(track.added.as_deref(), oldest, newest)
+            || !evidence.accepts(&track)
             || !Path::new(&track.id).is_file()
             || !artists.insert(normalized(track.artist.trim()))
         {
@@ -639,3 +716,6 @@ fn read(path: &Path, key: Key) -> Option<DailyMix> {
             .all(|track| track.entry.library_file().is_some()))
     .then_some(mix)
 }
+
+#[cfg(test)]
+mod tests;

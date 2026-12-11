@@ -50,7 +50,14 @@ internal data class TvCatalogState(
     val loading: Boolean = false,
     val error: String? = null,
     val hasMore: Boolean = false,
-)
+) {
+    fun retryAction(search: Boolean, submittedQuery: String): TvAction = when {
+        hasMore && search -> TvAction.LoadNextSearch
+        hasMore -> TvAction.LoadNextLibrary
+        search -> TvAction.Search(submittedQuery)
+        else -> TvAction.ReloadLibrary
+    }
+}
 
 internal data class TvPlaybackState(
     val queue: List<JellyfinTrack> = emptyList(),
@@ -395,7 +402,7 @@ internal class TvUi(
         if (failure != null) {
             addView(status(failure), spacing(10))
             addView(button(if (search) "search.retry" else "library.retry", R.string.tv_retry, TvSurface.Secondary) {
-                if (search) dispatch(TvAction.Search(submittedQuery)) else dispatch(TvAction.ReloadLibrary)
+                dispatch(snapshot.retryAction(search, submittedQuery))
             }, spacing(8, WRAP))
         }
         val idleMessage = when {
@@ -412,7 +419,7 @@ internal class TvUi(
         val rows = snapshot.tracks.mapIndexed { index, track ->
             catalogRow(this, snapshot.tracks, track, index, search)
         }
-        val more = if (snapshot.hasMore) {
+        val more = if (snapshot.hasMore && failure == null) {
             val action = button(
                 if (search) "search.more" else "library.more", R.string.tv_load_more, TvSurface.Secondary,
             ) {

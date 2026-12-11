@@ -77,6 +77,22 @@ pub(super) const SCENES: [Scene; 4] = [
     },
 ];
 
+pub(super) fn card_scenes() -> impl Iterator<Item = Scene> {
+    let compact = match env::var_os("MEDIADEKA_NATIVE_CARD_MATRIX") {
+        None => false,
+        Some(value) if value == "full" => false,
+        Some(value) if value == "compact" => true,
+        Some(_) => panic!("MEDIADEKA_NATIVE_CARD_MATRIX must be full or compact"),
+    };
+    SCENES.into_iter().filter(move |scene| {
+        !compact
+            || matches!(
+                scene.name,
+                "compact" | "compact-150" | "compact-contrast-reduced"
+            )
+    })
+}
+
 #[test]
 #[ignore = "runs isolated-catalogue fixture through native GPUI/D3D11 at four window settings"]
 fn native_unified_artist_profile() {
@@ -88,7 +104,7 @@ fn native_unified_artist_profile() {
                 PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/acceptance/unified-artist")
             });
         let mut failed = Vec::new();
-        for scene in SCENES {
+        for scene in card_scenes() {
             let profile = tempfile::tempdir().unwrap();
             fixture::seed(profile.path()).unwrap();
             let status = run_child(scene, profile.path(), &evidence, false).unwrap();
@@ -283,7 +299,7 @@ async fn verify_window(
         "Яндекс Музыка · 7\u{202f}100 слушателей за месяц".to_owned(),
         format!("Spotify · {MAIN_BIO}"),
         format!("Яндекс Музыка · {LINK_BIO}"),
-        format!("Жанры · Spotify · {MAIN_GENRE}"),
+        format!("Жанры · Spotify, Яндекс Музыка · {MAIN_GENRE}"),
         format!("Жанры · Яндекс Музыка · {LINK_GENRE}"),
     ] {
         assert!(

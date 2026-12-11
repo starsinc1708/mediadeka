@@ -142,6 +142,7 @@ impl RenderOnce for SearchInput {
                 11,
                 self.style,
             )
+            .debug_selector(|| "home-catalog-search".into())
             .child(search)
             .on_activate(submit)
             .into_any_element(),

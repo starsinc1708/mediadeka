@@ -96,7 +96,7 @@ impl Driver {
         self.frame.sound = Default::default();
         self.frame.soloist_setup_required = false;
         let direct_local = source_start.preference.uses_direct_local_file();
-        self.frame.sound.strict_source = source_start.preference.strict_provider();
+        self.frame.sound.strict_source = source_start.strict_retry();
         if self.dlna.active.as_ref().is_some_and(|active| {
             active.returning
                 || !direct_local

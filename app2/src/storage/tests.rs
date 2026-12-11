@@ -1482,6 +1482,134 @@ fn disconnecting_an_account_removes_only_its_scoped_rows() {
 }
 
 #[test]
+fn disconnecting_last_provider_preserves_local_data_and_live_catalog_redirects() {
+    use crate::{
+        music::{CatalogBinding, ObjectKind, ObjectRef},
+        playback::SoundSource,
+        playlist::PlaylistKey,
+    };
+
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::open(directory.path()).unwrap();
+    let provider = ProviderId::Jellyfin;
+    let profile = "https://jellyfin.example:8443/media/#11111111111111111111111111111111";
+    let connection = store.connect().unwrap();
+    let capabilities =
+        serde_json::json!({"home":true,"profile_selection":false,"device_code":false});
+    let reference: String = connection
+        .query_row("SELECT hex(randomblob(16))", [], |row| row.get(0))
+        .unwrap();
+    connection
+        .execute(
+            "INSERT INTO account (provider, profile_id, display_name, capabilities, credential_ref)
+         VALUES (?1, ?2, 'Fixture', ?3, ?4)",
+            rusqlite::params![
+                provider.as_str(),
+                profile,
+                capabilities.to_string(),
+                reference
+            ],
+        )
+        .unwrap();
+    connection
+        .execute(
+            "INSERT INTO account_source (provider, profile_id) VALUES (?1, ?2)",
+            rusqlite::params![provider.as_str(), profile],
+        )
+        .unwrap();
+    activate_account(&connection, provider, profile).unwrap();
+    drop(connection);
+    let account = store.account(provider, profile).unwrap().unwrap();
+
+    let local_file = directory.path().join("Recording.wav");
+    let mut file_contents = b"RIFF\x28\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0".to_vec();
+    file_contents.extend(8_000_u32.to_le_bytes());
+    file_contents.extend(16_000_u32.to_le_bytes());
+    file_contents.extend([2, 0, 16, 0]);
+    file_contents.extend(b"data\x04\0\0\0\x00\x10\x00\xf0");
+    std::fs::write(&local_file, &file_contents).unwrap();
+    let playlist_id = store
+        .create_local_playlist("Local recordings", std::slice::from_ref(&local_file))
+        .unwrap();
+    let playlist = store.local_playlist(playlist_id).unwrap().unwrap();
+    let key = PlaylistKey::Local(playlist_id);
+    store
+        .record_history(&key, &playlist.tracks[0], SoundSource::LocalFile)
+        .unwrap();
+    let history = store.listening_history().unwrap();
+
+    let public = CatalogBinding::new(
+        ObjectRef::native(ProviderId::YandexMusic, ObjectKind::Album, "3696".into()).unwrap(),
+        None,
+        None,
+    )
+    .unwrap();
+    let scoped = |id: &str| {
+        CatalogBinding::new(
+            ObjectRef::native(provider, ObjectKind::Album, id.into()).unwrap(),
+            Some(profile.into()),
+            None,
+        )
+        .unwrap()
+    };
+    let bound = scoped("00000000000000000000000000000710");
+    let orphan = scoped("00000000000000000000000000000711");
+    let orphan_binding = scoped("00000000000000000000000000000712");
+    let canonical = store.resolve_catalog_binding(&public).unwrap();
+    let previous = store.resolve_catalog_binding(&bound).unwrap();
+    let orphan_id = store.resolve_catalog_binding(&orphan).unwrap();
+    let orphan_alias = store.resolve_catalog_binding(&orphan_binding).unwrap();
+    let generation = store.catalog_generation().unwrap();
+    assert_eq!(
+        store
+            .confirm_catalog_bindings(&[public.clone(), bound.clone()], generation)
+            .unwrap(),
+        Some(canonical.clone())
+    );
+    assert_eq!(
+        store
+            .confirm_catalog_bindings(&[orphan, orphan_binding], generation)
+            .unwrap(),
+        Some(orphan_id.clone())
+    );
+    assert!(store.set_catalog_preference(&canonical, &bound).unwrap());
+    assert!(
+        store
+            .save_music_snapshot(provider, Some(&account), "RU", "liked", &["fixture"])
+            .unwrap()
+    );
+
+    assert!(matches!(
+        store
+            .disconnect_account(provider, profile, || Some(()))
+            .unwrap(),
+        Some(Startup::Guest)
+    ));
+    let store = Store::open(directory.path()).unwrap();
+    assert_eq!(std::fs::read(&local_file).unwrap(), file_contents);
+    assert_eq!(store.local_playlist(playlist_id).unwrap(), Some(playlist));
+    assert_eq!(store.listening_history().unwrap(), history);
+    assert!(store.account(provider, profile).unwrap().is_none());
+    assert!(
+        store
+            .music_snapshot::<Vec<String>>(provider, Some(&account), "RU", "liked")
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        !store
+            .save_music_snapshot(provider, Some(&account), "RU", "liked", &["late"])
+            .unwrap()
+    );
+    let resolved = store.catalog_entity(&previous).unwrap().unwrap();
+    assert_eq!(resolved.id, canonical);
+    assert_eq!(resolved.bindings, [public]);
+    assert!(resolved.preferred.is_none());
+    assert!(store.catalog_entity(&orphan_id).unwrap().is_none());
+    assert!(store.catalog_entity(&orphan_alias).unwrap().is_none());
+}
+
+#[test]
 fn pending_remote_like_survives_restart_and_overlays_only_after_confirmation() {
     use crate::playlist::PlaylistTrack;
 

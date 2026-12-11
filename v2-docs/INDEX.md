@@ -30,7 +30,7 @@
 - [Аудиодвижок и DSP](research/audio-dsp.md) — границы реального времени, libmpv-фильтры и визуализация (TIM-46).
 - [Видеокаталоги](research/video-catalogs.md) — локальная видеотека, метаданные и внешние каталоги (TIM-47).
 - [Провайдеры](research/provider-matrix.md) — матрица возможностей, авторизации и рисков площадок (TIM-48).
-- [Платформы и устройства](research/platforms.md) — desktop, Android, TV, DLNA, Cast и capability-флаги (TIM-49).
+- [Платформы и устройства](research/platforms.md) — desktop, Android, TV, DLNA и Cast (TIM-49); границы и условия приёмки Android/TV (TIM-105).
 - [Архитектурный аудит](research/architecture-audit.md) — границы модулей, долги и приоритеты (TIM-63).
 - [Распознавание записей](research/recording-recognition.md) — Chromaprint/AcoustID, альтернативы, заявленные лицензии, приватность и локальный прототип (TIM-147).
 - [Пользовательские MusicScope](research/musicscope-composition.md) — именованные наборы источников, дубликаты и UX без второй медиатеки (TIM-146).
@@ -55,6 +55,7 @@
 
 ## Медиа и интерфейс
 
+- [Torrent Acquisition](media/torrent-acquisition.md) — разрешённый закрытый транспорт, валидация и импорт (TIM-185/186).
 - [Локальная медиатека](media/local-library.md) — наблюдатель, инкрементальная индексация.
 - [Умные плейлисты](media/smart-playlists.md) — правила и обновляемая выборка медиатеки.
 - [Рекомендации и автопродолжение](media/recommendations.md) — подборки, очереди и фильтр «Антислоп».
@@ -119,3 +120,7 @@
 - [ADR-018](decisions/ADR-018-video-library.md) — модель видеомедиатеки, один медиадвижок libmpv и схема каталога (миграция 67).
 - [ADR-019](decisions/ADR-019-device-sync.md) — user-owned target, E2EE, идентичность устройства, change log и конфликты Mediadeka Sync.
 - [ADR-019: пакет ревью](decisions/ADR-019-review-package.md) — MVP-1, транспорт, свойства и вопросы Security/Architect.
+- [ADR-020](decisions/ADR-020-bundled-torrent-worker.md) — комплектный libtorrent worker, точный loopback-допуск и критерии включения.
+- [ADR-021](decisions/ADR-021-library-source-presets.md) — proposed: локальные именованные фильтры медиатеки, строгий состав источников и жизненный цикл (TIM-146).
+- [ADR-022](decisions/ADR-022-local-fingerprint-candidates.md) — proposed: локальный аудиоотпечаток только как подсказка, без автосвязи и сетевой отправки (TIM-147).
+- [ADR-023](decisions/ADR-023-smart-playlist-account-binding.md) — proposed: привязка умного плейлиста к аккаунту, барьер версии и откат (TIM-153).

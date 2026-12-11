@@ -13,7 +13,9 @@ sources:
   - app2/examples/capture_window/studio/details/album/atmosphere.rs
   - app2/scripts/check-native-e2e.ps1
   - app2/scripts/check-window.ps1
+  - app2/scripts/check-player.ps1
   - app2/scripts/check-playlist-window.ps1
+  - app2/scripts/check-soloist-window.ps1
   - app2/scripts/check-sonora-controls.ps1
   - app2/scripts/measure-build.ps1
   - v2-docs/WORK-STATUS.md
@@ -64,7 +66,7 @@ used_by: []
 | N07 | Мини-плеер: три режима, загрузка, пустой трек, фокус | `.\target\debug\examples\capture-window.exe --player target\acceptance\matrix-player` | `mini-{wide,compact,minimal}.png`, `mini-modes.json`, A11y | OPEN (C12/S1,S2,S3,S6,S7): кадры до 929680c3 |
 | N08 | Win32 Fullscreen на 801×401 и 1279×719 (TIM-143) | `.\target\debug\examples\capture-window.exe --fluid-glass target\acceptance\matrix-fullscreen --native-fullscreen` | Парные PNG + A11y, `native-fullscreen.json`: прокрутка GPUI до строки, физический размер клиента HWND и DPI, геометрия окна и списка, позиция libmpv (`ao=null`). Отдельный цикл начинает и заканчивает с фокусом виртуализированной строки. | На `f6a04a32` компактная фикстура остановилась до входа. На `8222de7e` доказан сброс 48→0 DIP при выходе. Повторный прогон дельты с отложенным восстановлением прошёл оба размера. |
 | N09 | Перенос окна между мониторами с разным DPI | Ручной сценарий: перетащить окно 800×400 между мониторами 100 % и 150 %, затем открыть настройки и плеер | Кадры до/после, отчёт DPI и геометрии | NOT VERIFIED: автоматического сценария нет |
-| N10 | Полный PowerShell UI Automation | `pwsh -File scripts/check-playlist-window.ps1`; `pwsh -File scripts/check-sonora-controls.ps1` | `target/acceptance/playlist-page/`, `target/acceptance/sonora-controls/uia/` | NOT VERIFIED: сценарии не перезапускались на текущей ревизии |
+| N10 | Полный PowerShell UI Automation | [Матрица четырёх сценариев TIM-144](#tim-144-проверка-стенда-powershell-uia) | Отдельный каталог на запуск: UIA, доступные кадры, команды, коды выхода и хеши двух EXE | NOT VERIFIED: после аудита стенда нативного прогона нет |
 | N11 | Smoke окна и закрытие процесса | `pwsh -File scripts/check-window.ps1` | `window-uia.json`, код выхода процесса | NOT VERIFIED в этой ветке |
 | N12 | Нативный E2E восстановления подключения и исполнителей | `pwsh -File scripts/check-native-e2e.ps1 -Scenario Executors` | Логи `target/acceptance/native-e2e/` | NOT VERIFIED в этой ветке |
 | N13 | Видео: локальный файл без звука | `cargo test --locked --features capture --lib ui::video::tests::visual::native_silent_local_video_visual -- --exact --ignored --nocapture` | Кадры и отчёт нативного видеоплеера | NOT VERIFIED: требует рабочий стол Windows, libmpv и ffprobe |
@@ -72,6 +74,38 @@ used_by: []
 | N15 | 10 000 локальных треков в UI | `cargo test --locked --features capture --lib local_library_ten_thousand_tracks -- --ignored --nocapture` | Отчёт времени и памяти, кадры прокрутки | NOT VERIFIED в этой ветке |
 | N16 | Монитор локальных папок и импорт | `.\target\debug\examples\capture-window.exe --library-stage4 target\acceptance\matrix-library wide` | Кадры, A11y, журнал наблюдателя | NOT VERIFIED в этой ветке |
 | N17 | Шапка и множественный выбор умного плейлиста на 801×401 и 1279×719 (TIM-143) | `.\target\debug\examples\capture-window.exe --fluid-glass target\acceptance\matrix-smart-selection --smart-selection` | PNG + A11y `smart-selection-*` и `smart-selection.json`: две строки по Tab/Space, одно меню по Enter, прежняя геометрия столбцов и первой строки после открытия, закрытия и Escape. | PASS на `47b93c18` в обоих размерах; дельта ожидает интеграции. |
+
+## TIM-144: проверка стенда PowerShell UIA
+
+Аудит исходников на `534ac2ec314e96cd76be088608f081507b5a501b`. На этой
+ревизии ни один из нижеперечисленных сценариев не запускался в Windows.
+Исторический результат `check-sonora-controls.ps1` в
+[журнале работ](../PROGRESS.md) и нативные GPUI capture-тесты Windows Preview
+не подтверждают текущую матрицу PowerShell UIA.
+
+| Сценарий из `app2/` | Фикстура и доказательство | Статус |
+| --- | --- | --- |
+| `pwsh -File scripts/check-player.ps1 -Executable <app.exe> -CaptureExecutable <capture.exe> -Evidence <new-dir>` | Одноразовый локальный профиль и штатная тишина; при `-Media` используется свой разрешённый WAV с именем `Awake*`, соответствующим ожиданию UIA. Проверить транспорт, очередь, историю, закреплённое и клавиатурный ввод. Сохранить `player-uia.json`. | NOT VERIFIED: нужен разрешённый Windows-сеанс с Win32 UIA, libmpv и изолированным звуковым выходом |
+| `pwsh -File scripts/check-playlist-window.ps1 -Executable <app.exe> -Capture <capture.exe> -Evidence <new-dir>` | Локальный плейлист с 1000 строк, виртуализация, прокрутка, очередь, меню, переименование. Сохранить `uia-report.json` и деревья. `-SpotifyDatabase` не передавать для локальной части. | NOT VERIFIED: тот же Windows-стенд. Для необязательного Spotify-этапа — отдельный разрешённый снимок и доступ к контрольному плейлисту |
+| `pwsh -File scripts/check-sonora-controls.ps1 -Executable <app.exe> -Capture <capture.exe> -Evidence <new-dir>` | Синтетический плейлист и тестовая галерея GPUI: меню сортировки, роли, возврат фокуса, недоступное действие без UIA Invoke. Сохранить `uia-report.json`, `uia-sort-open.json` и `uia-gallery.json`. | NOT VERIFIED: нужен Windows-сеанс; аккаунт не требуется |
+| `pwsh -File scripts/check-soloist-window.ps1 -Executable <app.exe> -Capture <capture.exe> -SpotifyDatabase <approved-snapshot.sqlite3> -Evidence <new-dir>` | Явный SQLite-снимок изолированного тестового аккаунта Spotify с наполненным `SET::0.1`, разрешённый доступ к Soloist и отдельный Windows-профиль. Сохранить UIA, `uia-report.json` и `frames/`. Сценарий проверяет установку, локальную попытку связывания, отмену и повторный запуск; Spotify-устройство не выбирает. | WAITING_FOR_ACCESS: одобренный стенд, тестовый аккаунт/плейлист и доступ к Soloist не подтверждены; скрипт не запускался |
+
+Soloist-скрипт больше не использует БД обычного профиля автоматически. Он
+отклоняет отсутствие параметра, отсутствующий файл, стандартный файл профиля
+и прямую ссылку до загрузки UIA и до копирования. Использовать только
+подготовленный согласованный снимок отдельного аккаунта, не живую базу,
+не копировать токены и не подменять согласие проверкой имени файла.
+Перед запуском сверить ожидаемые SHA-256 обоих EXE по сборке того же дерева
+через [проверку происхождения](artifact-provenance.md), записать source SHA,
+features, команду, код выхода и ссылки на артефакты каждого сценария отдельно.
+
+Проверка предзапуска выполнена на PowerShell 7.6.10 под Linux: 7/7 случаев
+на синтетических файлах (не задано, пробелы, отсутствует, каталог,
+стандартный путь, симлинк, явный обычный файл). В исходной версии вызов без
+параметра доходил до загрузки UIA даже при наличии стандартного файла;
+после правки только явный обычный файл достиг подставленного вызова UIA.
+Приложение и Windows UIA не запускались. Отсутствие свежих UIA и PNG
+оставляет TIM-144 открытой; одного вывода `success` недостаточно.
 
 ## Границы
 

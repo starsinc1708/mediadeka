@@ -200,6 +200,68 @@ fn uncensored_indicator_only_matches_the_active_confirmed_yandex_generation() {
 }
 
 #[test]
+fn one_time_automatic_retry_changes_only_the_failed_strict_source_preference() {
+    use super::super::{SourcePreference, SourcePriority, SourceStart, tests::entry};
+    use crate::{playlist::Media, providers::ProviderId};
+
+    for paused in [true, false] {
+        let (mut playback, requests) = playback_with_open_worker(0.5);
+        let first = entry(0, Some(Media::File("first.flac".into())));
+        let chosen = entry(1, Some(Media::File("chosen.flac".into())));
+        playback
+            .queue
+            .replace(vec![first.clone(), chosen.clone()], 1);
+        playback.source_priority = SourcePriority::StrictProvider(ProviderId::Jellyfin);
+        playback.source_profile = Some("configured-profile".into());
+        playback.start_current_with(
+            19.5,
+            None,
+            SourceStart {
+                preference: SourcePreference::StrictProfile(
+                    ProviderId::Jellyfin,
+                    Some("failed-profile".into()),
+                ),
+                paused,
+            },
+        );
+        assert!(matches!(
+            next_command(&requests),
+            Command::Load { source_start, .. }
+                if source_start.paused == paused
+                    && source_start.preference == SourcePreference::StrictProfile(
+                        ProviderId::Jellyfin,
+                        Some("failed-profile".into()),
+                    )
+        ));
+        while requests.try_recv().is_ok() {}
+        playback.frame.generation = playback.generation();
+        playback.frame.status = Status::Failed("offline".into());
+
+        let revision = playback.queue_revision();
+        playback.retry_audio_automatically_once();
+
+        assert!(matches!(
+            next_command(&requests),
+            Command::Load { entry, position: 19.5, source_start, .. }
+                if *entry == chosen
+                    && source_start.preference == SourcePreference::Automatic
+                    && source_start.paused == paused
+        ));
+        assert_eq!(playback.current_index(), Some(1));
+        assert_eq!(playback.queue_revision(), revision);
+        assert!(playback.entries().eq([&first, &chosen]));
+        assert_eq!(playback.position(), 19.5);
+        assert_eq!(
+            playback.profile_source_preference(),
+            SourcePreference::StrictProfile(
+                ProviderId::Jellyfin,
+                Some("configured-profile".into()),
+            )
+        );
+    }
+}
+
+#[test]
 fn setup_retry_loads_the_same_queue_occurrence_at_its_last_position() {
     use super::{Command, Message, QueueEntry};
     use crate::playlist::{Media, PlaylistKey, PlaylistTrack};

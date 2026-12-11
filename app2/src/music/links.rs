@@ -1,4 +1,7 @@
+pub(in crate::music) mod deezer_catalog;
+pub(crate) mod discogs_catalog;
 mod http;
+pub(in crate::music) mod itunes_catalog;
 pub(super) mod jellyfin;
 mod metadata;
 pub(in crate::music) mod musicbrainz;
@@ -264,7 +267,7 @@ impl Resolver {
         };
         verifiable
             .iter()
-            .any(|platform| !covered.contains(*platform))
+            .any(|platform| !covered.contains(*platform) && metadata::covers(platform, kind))
     }
 
     fn request(
@@ -425,6 +428,12 @@ mod tests {
     #[test]
     #[ignore = "public network and regional catalog availability"]
     fn lab86_candidates_are_checked_against_live_deezer_and_tidal() {
+        assert!(
+            crate::music::independent::CatalogSource::Deezer
+                .allowed()
+                .is_ok(),
+            "this test requires approval to access the Deezer API"
+        );
         let reference = ObjectRef {
             provider: ProviderId::Spotify,
             kind: Track,

@@ -3,6 +3,7 @@ pub(crate) mod catalog_identity;
 pub(crate) mod entity_relations;
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) mod identity;
+pub(crate) mod independent;
 pub(crate) mod library;
 pub(crate) mod likes;
 pub(crate) mod links;
@@ -14,6 +15,7 @@ pub(crate) mod recommendations;
 pub(crate) mod recording;
 pub(crate) mod search;
 pub(crate) mod search_cache;
+pub(crate) mod search_identity;
 mod service;
 pub(crate) mod shared_reads;
 pub(crate) mod sound;

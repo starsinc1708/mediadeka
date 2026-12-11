@@ -3940,7 +3940,7 @@ dependencies = [
 
 [[package]]
 name = "mediadeka"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "async-channel",
  "base64 0.22.1",
@@ -3960,6 +3960,7 @@ dependencies = [
  "image",
  "javascriptcore-rs",
  "ksni",
+ "libc",
  "libloading",
  "librespot-core",
  "librespot-protocol",
@@ -3975,6 +3976,7 @@ dependencies = [
  "resvg",
  "roxmltree 0.21.2",
  "rusqlite",
+ "rustls-native-certs",
  "security-framework",
  "serde",
  "serde-saphyr",

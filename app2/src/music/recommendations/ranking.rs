@@ -85,7 +85,8 @@ pub(crate) fn set_reaction(
     }
     let identity =
         LikeIdentity::from_track(&entry.playlist, &entry.track).ok_or(StoreError::InvalidData)?;
-    let artist = (reaction == Reaction::MoreLikeThis).then(|| normalized(&entry.track.artist));
+    let artist = (reaction == Reaction::MoreLikeThis && entry.library_file().is_some())
+        .then(|| normalized(&entry.track.artist));
     let hidden_track =
         (reaction == Reaction::Hide).then(|| (entry.track.title.trim(), entry.track.artist.trim()));
     store.write_recommendation_reaction(
@@ -141,7 +142,7 @@ impl Ranking {
         let region = region();
         Ok(Self {
             links: MatchLinks::load(store, &region, ObjectKind::Track)?,
-            snapshot: Snapshot::load(store, scope.as_ref(), &region, now)?,
+            snapshot: Snapshot::load(store, scope.as_ref(), now)?,
             scope,
             policy,
             now,
@@ -279,16 +280,12 @@ impl Ranking {
                 {
                     return None;
                 }
-                let mut facts = evidence.get(id).cloned().unwrap_or_default();
-                facts
-                    .genres
-                    .extend(self.snapshot.known_genres(id, &entry.track));
                 Some(context.rate(
                     i,
                     g,
                     entry,
                     signals::key(id),
-                    Some(&facts),
+                    evidence.get(id),
                     &hybrid::Observed {
                         likes: s.liked,
                         starts: s.starts,

@@ -373,7 +373,11 @@ fn tracks(data: &Value, key: &str) -> Result<Vec<PlaylistTrack>, ProviderError> 
 }
 
 fn track(row: &Value, added: Option<String>) -> Option<PlaylistTrack> {
-    if row["isDir"] == true || row["isVideo"] == true || row["type"] == "video" {
+    if row["isDir"] == true
+        || row["isVideo"] == true
+        || (!row["type"].is_null() && row["type"] != "music")
+        || (!row["mediaType"].is_null() && row["mediaType"] != "song")
+    {
         return None;
     }
     let id = row["id"]

@@ -188,7 +188,18 @@ impl<K: Clone + Eq, T: Clone> SharedReads<K, T> {
                         }
                         return result;
                     }
-                    None => ready.await,
+                    None => {
+                        let handle =
+                            crate::runtime::async_handle().ok_or_else(|| ProviderError {
+                                kind: ErrorKind::Unavailable,
+                                message: "Недоступен планировщик ожидания каталога.".into(),
+                            })?;
+                        let wait = {
+                            let _entered = handle.enter();
+                            tokio::time::timeout(CANCELLATION_POLL, ready)
+                        };
+                        let _ = wait.await;
+                    }
                 }
             }
         }
@@ -326,6 +337,41 @@ mod tests {
             ));
             assert_eq!(*isolated, "Other");
         });
+    }
+
+    #[test]
+    fn cancelled_async_follower_leaves_the_other_readers_running() {
+        let run = async {
+            let reads = SharedReads::new();
+            let key = "genius-details";
+            let live = AtomicBool::new(false);
+            let cancelled = AtomicBool::new(false);
+            let (release, hold) = tokio::sync::oneshot::channel::<()>();
+            let leader = reads.read_async(&key, &live, || async {
+                hold.await.unwrap();
+                Ok(17)
+            });
+            let leaving = reads.read_async(&key, &cancelled, || async { panic!("duplicate load") });
+            let staying = reads.read_async(&key, &live, || async { panic!("duplicate load") });
+            tokio::pin!(leader, leaving, staying);
+            {
+                let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+                assert!(leader.as_mut().poll(&mut cx).is_pending());
+                assert!(leaving.as_mut().poll(&mut cx).is_pending());
+                assert!(staying.as_mut().poll(&mut cx).is_pending());
+            }
+            cancelled.store(true, Ordering::Relaxed);
+            let error = leaving.await.unwrap_err();
+            assert_eq!(error.kind, ErrorKind::Cancelled);
+            release.send(()).unwrap();
+            assert_eq!(leader.await.unwrap(), 17);
+            assert_eq!(staying.await.unwrap(), 17);
+        };
+        let bounded = {
+            let _entered = crate::runtime::async_handle().unwrap().enter();
+            tokio::time::timeout(Duration::from_secs(2), run)
+        };
+        crate::runtime::wait(bounded).expect("cancelled follower waited for upstream");
     }
 
     #[test]

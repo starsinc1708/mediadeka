@@ -2,7 +2,7 @@ use std::sync::Mutex;
 
 use crate::{
     music::ObjectRef,
-    playlist::{Media, PlaylistTrack},
+    playlist::{Media, PlaylistKey, PlaylistTrack},
     providers::{LoginInput, sign_in},
 };
 
@@ -34,53 +34,128 @@ fn global_search_matches_saved_likes_outside_the_local_index() {
 }
 
 #[test]
-fn saved_recordings_share_a_row_when_the_release_and_recording_agree() {
+fn saved_recordings_need_a_confirmed_link_not_matching_release_text() {
+    let source_track = saved_recording("12AbCdEfgHiJkL0mNOpQRs", "Same", "Same", 142);
+    let target_track = saved_recording("100:200", "Same", "Same", 142);
+    let other = saved_recording("101:200", "Same (Live)", "Same", 142);
+    let mut local = saved_recording("own.flac", "Same", "Same", 142);
+    local.media = Some(Media::File("own.flac".into()));
     let spotify = ProviderId::Spotify;
     let yandex = ProviderId::YandexMusic;
-    let first = saved_recording("12AbCdEfgHiJkL0mNOpQRs", "It Is What It Is", "Y’all", 142);
-    let second = saved_recording("100:200", "It Is What It Is", "Y'all", 143);
-    let variants = [
-        saved_recording("101:200", "It Is What It Is (Live)", "Y’all", 142),
-        saved_recording("102:210", "It Is What It Is", "Another Release", 142),
-        saved_recording("103:200", "It Is What It Is", "Y’all", 154),
+    let rows: [Arc<[Entry]>; 3] = [
+        vec![Entry::track(
+            Scope::Local,
+            PlaylistKey::Local(7),
+            local,
+            true,
+        )]
+        .into(),
+        source_entries(
+            spotify,
+            "first",
+            Collection::Liked(vec![source_track.clone(), source_track]),
+        )
+        .into(),
+        source_entries(
+            yandex,
+            "second",
+            Collection::Liked(vec![target_track, other]),
+        )
+        .into(),
     ];
-    let index = LibraryIndex::build(
-        [
-            source_entries(spotify, "sample", Collection::Liked(vec![first])).into(),
-            source_entries(
-                yandex,
-                "sample",
-                Collection::Liked([second].into_iter().chain(variants).collect()),
-            )
-            .into(),
-        ],
-        &MatchLinks::default(),
+    let identity = |batch: usize| {
+        let EntryAction::Track(key, track) = &rows[batch][0].action else {
+            panic!("expected track")
+        };
+        LikeIdentity::from_track(key, track).unwrap()
+    };
+    assert_eq!(
+        LibraryIndex::build(rows.clone(), &MatchLinks::default())
+            .rows
+            .len(),
+        4
     );
-    assert_eq!(index.rows.len(), 4);
-    let merged = index
+    let links = MatchLinks {
+        choices: vec![(identity(0), identity(1)), (identity(0), identity(2))],
+        ..Default::default()
+    };
+    let index = LibraryIndex::build(rows, &links);
+    assert_eq!(index.rows.len(), 2);
+    let joined = index
         .rows
         .iter()
-        .find(|row| row.entries().count() == 2)
+        .find(|row| row.entries().count() == 3)
         .unwrap();
+    for (provider, profile, expected) in [
+        (spotify, "first", "12AbCdEfgHiJkL0mNOpQRs"),
+        (yandex, "second", "100:200"),
+    ] {
+        let entry = joined.entry(&[Scope::Provider {
+            provider,
+            profile: profile.into(),
+        }]);
+        let EntryAction::Track(key, track) = &entry.action else {
+            panic!("expected track")
+        };
+        assert_eq!(key.connected_source(), Some((provider, Some(profile))));
+        assert_eq!(track.id, expected);
+    }
+    assert!(matches!(
+        joined.entry(&[Scope::Local]).action,
+        EntryAction::Track(PlaylistKey::Local(7), _)
+    ));
+}
+
+#[test]
+fn revoked_or_switched_endpoints_cannot_bridge_two_current_likes() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let db = rusqlite::Connection::open(dir.path().join("mediadeka.sqlite3")).unwrap();
+    db.execute_batch(
+        "INSERT INTO account (provider,profile_id,display_name,capabilities,credential_ref) VALUES
+         ('youtube-music','me','Me','{}','youtube-key'),
+         ('spotify','me','Me','{}','spotify-key'), ('spotify','other','Other','{}','other-key');
+         INSERT INTO account_source VALUES ('youtube-music','me'),('spotify','me');",
+    )
+    .unwrap();
+    let id = |provider, track: &str| LikeIdentity {
+        provider,
+        profile: provider.map(|_| "me".to_owned()),
+        id: track.to_owned(),
+    };
+    let local = id(None, "own.flac");
+    let youtube = id(Some(ProviderId::YouTubeMusic), "xyzabc01_00");
+    let spotify = id(Some(ProviderId::Spotify), "12AbCdEfgHiJkL0mNOpQRs");
+    let save_pair = |source: &LikeIdentity, target: &LikeIdentity| {
+        db.execute(
+            "INSERT INTO confirmed_track_link(source,provider,profile_id,target) VALUES (?1,?2,'me',?3)",
+            rusqlite::params![serde_json::to_string(source).unwrap(), target.provider.unwrap().as_str(), serde_json::to_string(target).unwrap()],
+        ).unwrap();
+    };
+    save_pair(&local, &spotify);
+    save_pair(&spotify, &youtube);
+    assert_eq!(store.confirmed_track_pairs().unwrap().len(), 2);
+    db.execute(
+        "INSERT INTO music_revoked VALUES ('spotify','me','spotify-key')",
+        [],
+    )
+    .unwrap();
+    assert!(store.confirmed_track_pairs().unwrap().is_empty());
+    db.execute("DELETE FROM music_revoked", []).unwrap();
+    db.execute(
+        "UPDATE account_source SET profile_id='other' WHERE provider='spotify'",
+        [],
+    )
+    .unwrap();
+    assert!(store.confirmed_track_pairs().unwrap().is_empty());
     assert_eq!(
-        merged
-            .scopes()
-            .filter_map(Scope::provider)
-            .collect::<Vec<_>>(),
-        [spotify, yandex]
+        db.query_row("SELECT count(*) FROM confirmed_track_link", [], |row| row
+            .get::<_, i64>(
+            0
+        ))
+        .unwrap(),
+        2
     );
-    let result = index.project(
-        &[Scope::Provider {
-            provider: spotify,
-            profile: "sample".into(),
-        }],
-        None,
-        "It Is What It Is",
-        false,
-        LibrarySort::Recent,
-    );
-    assert_eq!(result.visible.len(), 1);
-    assert_eq!(index.rows[result.visible[0]].scopes().count(), 2);
 }
 
 #[test]

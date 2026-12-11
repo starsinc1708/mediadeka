@@ -1,6 +1,6 @@
 [package]
 name = "mediadeka"
-version = "0.2.1"
+version = "0.3.0"
 edition = "2024"
 publish = false
 
@@ -27,6 +27,7 @@ protobuf = "3"
 rcgen = { version = "0.14", default-features = false, features = ["ring"] }
 roxmltree = "0.21"
 rusqlite = { version = "0.43", features = ["bundled", "functions"] }
+rustls-native-certs = "0.8"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde-saphyr = { version = "2.1", default-features = false, features = ["deserialize"] }
@@ -37,10 +38,11 @@ time = "0.3"
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
 tungstenite = { version = "0.28", default-features = false, features = ["handshake"] }
-ureq = { version = "3.5.2", features = ["json"] }
+ureq = { version = "3.5.2", features = ["json", "socks-proxy"] }
 url = "2"
 
 [target.'cfg(unix)'.dependencies]
+libc = "0.2"
 libloading = "0.8.9"
 
 [target.'cfg(target_os = "linux")'.dependencies]
@@ -69,10 +71,13 @@ wry = { version = "0.57.3", default-features = false }
 wasapi = "0.27.0"
 windows = { version = "0.62.2", features = ["Foundation", "Foundation_Collections", "Media", "Media_Control", "Storage_Streams", "Win32_Foundation", "Win32_System_WinRT", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
 windows-core = "0.62.2"
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Gdi", "Win32_Security_Credentials", "Win32_Security_Cryptography", "Win32_Security_Cryptography_Catalog", "Win32_Security_Cryptography_Sip", "Win32_Security_WinTrust", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_LibraryLoader", "Win32_System_Performance", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_UI_Accessibility", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Gdi", "Win32_Security_Authorization", "Win32_Security_Credentials", "Win32_Security_Cryptography", "Win32_Security_Cryptography_Catalog", "Win32_Security_Cryptography_Sip", "Win32_Security_WinTrust", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_LibraryLoader", "Win32_System_Performance", "Win32_System_Pipes", "Win32_System_ProcessStatus", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_Accessibility", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 webview2-com = "0.39.1"
 wry = { version = "0.57.3", default-features = false }
 zip = { version = "9.8.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[dev-dependencies]
+gpui_platform = { workspace = true, features = ["test-support"] }
 
 [build-dependencies]
 embed-resource = "3"
@@ -81,6 +86,8 @@ resvg = { version = "0.46", default-features = false }
 [features]
 capture = ["gpui_platform/test-support"]
 embedded-dxbc = []
+bundled-torrent-worker = []
+windows-torrent-worker = []
 
 [[example]]
 name = "capture-window"

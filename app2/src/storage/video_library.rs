@@ -63,6 +63,7 @@ pub(crate) struct VideoPlaybackRow {
     pub locator: String,
     pub position_ms: u64,
     pub duration_ms: u64,
+    pub completed: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -547,7 +548,8 @@ fn movie_videos(
     profile_id: &str,
 ) -> Result<Vec<VideoPlaybackRow>> {
     let mut statement = connection.prepare(
-        "SELECT i.id, i.locator, COALESCE(p.position_ms, 0), COALESCE(p.duration_ms, 0)
+        "SELECT i.id, i.locator, COALESCE(p.position_ms, 0), COALESCE(p.duration_ms, 0),
+                COALESCE(p.completed, 0)
          FROM video_item i
          LEFT JOIN video_playback_state p
             ON p.video_id = i.id AND p.provider = ?2 AND p.profile_id = ?3
@@ -561,16 +563,18 @@ fn movie_videos(
                 row.get::<_, String>(1)?,
                 row.get::<_, i64>(2)?,
                 row.get::<_, i64>(3)?,
+                row.get::<_, bool>(4)?,
             ))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     rows.into_iter()
-        .map(|(video, locator, position_ms, duration_ms)| {
+        .map(|(video, locator, position_ms, duration_ms, completed)| {
             Ok(VideoPlaybackRow {
                 video: VideoId::parse(video).map_err(|_| StoreError::InvalidData)?,
                 locator,
                 position_ms: u64::try_from(position_ms).map_err(|_| StoreError::InvalidData)?,
                 duration_ms: u64::try_from(duration_ms).map_err(|_| StoreError::InvalidData)?,
+                completed,
             })
         })
         .collect()
@@ -1062,6 +1066,42 @@ mod tests {
     }
 
     #[test]
+    fn movie_detail_keeps_watched_state_scoped_to_the_file_and_viewer() {
+        let profile = tempfile::tempdir().unwrap();
+        let library = tempfile::tempdir().unwrap();
+        fs::write(library.path().join("Дюна (2021).mkv"), b"copy1").unwrap();
+        fs::write(library.path().join("Дюна (2021).mp4"), b"copy2").unwrap();
+        let (store, _) = index_folder(profile.path(), library.path());
+        let title = &store.video_titles(TitleKind::Movie).unwrap()[0].id;
+        let variants = |provider, viewer| {
+            store
+                .video_detail(title, provider, viewer)
+                .unwrap()
+                .unwrap()
+                .videos
+        };
+        let files = variants("", "");
+        assert_eq!(files.len(), 2);
+        let conn = store.connect().unwrap();
+        for (index, position, completed) in [(0, 60_000, true), (1, 25_000, false)] {
+            conn.execute(
+                "INSERT INTO video_playback_state
+                 (video_id, provider, profile_id, title_id, position_ms, duration_ms, completed, updated_at_ms)
+                 VALUES (?1, 'jellyfin', 'viewer', ?2, ?3, 60000, ?4, 10)",
+                params![files[index].video.as_str(), title.as_str(), position, completed],
+            ).unwrap();
+        }
+        let viewer = variants("jellyfin", "viewer");
+        assert_eq!((viewer[0].position_ms, viewer[0].completed), (60_000, true));
+        assert_eq!(
+            (viewer[1].position_ms, viewer[1].completed),
+            (25_000, false)
+        );
+        assert_eq!(variants("", ""), files);
+        assert_eq!(variants("jellyfin", "other"), files);
+    }
+
+    #[test]
     fn watch_history_is_profile_scoped_and_ordered() {
         let profile = tempfile::tempdir().unwrap();
         let library = tempfile::tempdir().unwrap();
@@ -1216,6 +1256,59 @@ mod tests {
         ];
         expected.sort();
         assert_eq!(rows, expected);
+    }
+
+    #[test]
+    fn untitled_files_keep_separate_posters_and_stable_links_after_reopen() {
+        let profile = tempfile::tempdir().unwrap();
+        let library = tempfile::tempdir().unwrap();
+        let root = library.path().join("Media");
+        let movies = root.join("Movies");
+        let series = root.join("Shows");
+        fs::create_dir_all(&movies).unwrap();
+        fs::create_dir_all(&series).unwrap();
+        fs::write(movies.join("01.mkv"), b"first").unwrap();
+        fs::write(movies.join("02.mkv"), b"second").unwrap();
+        fs::write(series.join("S01E01.mkv"), b"third").unwrap();
+        fs::write(series.join("S02E01.mkv"), b"fourth").unwrap();
+        write_png(&movies.join("01.png"), [40, 110, 180, 255]);
+        write_png(&movies.join("02.png"), [180, 40, 110, 255]);
+
+        crate::localization::activate(crate::localization::Locale::Russian);
+        let (store, source) = index_folder(profile.path(), &root);
+        let mut scan = scan_folder(&source, &root).unwrap();
+        crate::video::cache_posters(&mut scan, &store.poster_directory()).unwrap();
+        store.apply_video_scan(&source, &scan).unwrap();
+        assert_eq!(store.video_titles(TitleKind::Movie).unwrap().len(), 2);
+        assert_eq!(store.video_titles(TitleKind::Series).unwrap().len(), 2);
+        let full = Store::open(profile.path()).unwrap();
+        for file in &scan.files {
+            let detail = full.video_detail(&file.title_id, "", "").unwrap().unwrap();
+            if file.kind == TitleKind::Movie {
+                assert_eq!(detail.videos.len(), 1);
+                assert_eq!(detail.videos[0].locator, file.locator);
+                assert_eq!(
+                    detail.poster_uri,
+                    full.resolved_poster(file.poster_uri.clone())
+                );
+                assert!(detail.poster_uri.is_some());
+            } else {
+                assert_eq!(detail.seasons.len(), 1);
+                assert_eq!(detail.seasons[0].episodes.len(), 1);
+                assert_eq!(
+                    detail.seasons[0].episodes[0].locator.as_deref(),
+                    Some(file.locator.as_str())
+                );
+            }
+        }
+        crate::localization::activate(crate::localization::Locale::English);
+        let rescanned = scan_folder(&source, &root).unwrap();
+        assert_eq!(rescanned.files.len(), scan.files.len());
+        for (next, previous) in rescanned.files.iter().zip(&scan.files) {
+            assert_ne!(next.title, previous.title);
+            assert_eq!(next.title_id, previous.title_id);
+            assert_eq!(next.episode_id, previous.episode_id);
+        }
     }
 
     #[test]

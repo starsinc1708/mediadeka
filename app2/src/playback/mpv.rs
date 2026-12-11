@@ -578,6 +578,7 @@ impl Mpv {
             c"audio-params/format",
             c"audio-params/samplerate",
             c"audio-params/channel-count",
+            c"audio-params/channels",
         )
     }
 
@@ -586,6 +587,7 @@ impl Mpv {
             c"audio-out-params/format",
             c"audio-out-params/samplerate",
             c"audio-out-params/channel-count",
+            c"audio-out-params/channels",
         )
     }
 
@@ -594,11 +596,13 @@ impl Mpv {
         format: &CStr,
         sample_rate: &CStr,
         channels: &CStr,
+        channel_layout: &CStr,
     ) -> Option<SignalFormat> {
         Some(SignalFormat {
             sample_format: self.string(format)?,
             sample_rate_hz: self.double(sample_rate).and_then(positive_u32)?,
             channels: self.double(channels).and_then(positive_u32)?,
+            channel_layout: self.string(channel_layout),
         })
     }
 

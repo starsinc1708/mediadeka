@@ -159,6 +159,10 @@ impl MainView {
                             _ => true,
                         })
                         .map(|route| match route {
+                            Route::PublicMusic { link, .. } => Route::Search {
+                                kind: link.kind,
+                                query: String::new(),
+                            },
                             Route::SmartPlaylist(id)
                                 if matches!(store.smart_playlist(id), Ok(None)) =>
                             {
@@ -394,7 +398,17 @@ impl MainView {
         {
             return;
         }
-        let route = self.workspace.routes.current();
+        let safe;
+        let route = match self.workspace.routes.current() {
+            Route::PublicMusic { link } => {
+                safe = Route::Search {
+                    kind: link.kind,
+                    query: String::new(),
+                };
+                &safe
+            }
+            route => route,
+        };
         let route_changed = startup.last_route.as_ref() != Some(route);
         if route_changed {
             let Ok(payload) = serde_json::to_string(route) else {
@@ -576,6 +590,7 @@ impl MainView {
             || self.sound_settings.is_saving()
             || self.integrations.read(cx).is_saving()
             || self.genius_settings.is_saving()
+            || self.pub_catalog_settings.is_saving()
             || self.suppression.writing()
             || self.antislop.writing()
             || self.playlist_visibility.writing()

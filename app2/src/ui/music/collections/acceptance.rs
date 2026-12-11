@@ -808,22 +808,23 @@ impl MainView {
             .map(|choices| choices.targets.len())
     }
 
-    pub fn selection_add_to_remote_playlist_for_capture(
+    pub fn selection_choose_remote_playlist_for_capture(
         &mut self,
         index: usize,
         cx: &mut Context<Self>,
     ) {
-        let target = self
-            .music
-            .collections
-            .selection_remote
-            .choices
-            .as_ref()
-            .and_then(|choices| choices.as_ref().ok())
-            .and_then(|choices| choices.targets.get(index))
-            .cloned();
-        if let Some(target) = target {
-            self.selection_add_to_remote_playlist(target, cx);
-        }
+        self.selection_choose_remote_playlist(
+            self.music.collections.selection_remote.epoch(),
+            index,
+            cx,
+        );
+    }
+
+    pub fn selection_cancel_remote_playlist_for_capture(&mut self, cx: &mut Context<Self>) {
+        self.selection_cancel_remote_playlist(self.music.collections.selection_remote.epoch(), cx);
+    }
+
+    pub fn selection_confirm_remote_playlist_for_capture(&mut self, cx: &mut Context<Self>) {
+        self.selection_confirm_remote_playlist(self.music.collections.selection_remote.epoch(), cx);
     }
 }

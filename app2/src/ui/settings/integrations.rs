@@ -846,7 +846,7 @@ fn integration_capture_marker(id: &'static str) -> Option<impl IntoElement> {
     )
 }
 
-fn action(
+pub(super) fn action(
     id: impl Into<gpui::ElementId>,
     name: &'static str,
     order: isize,

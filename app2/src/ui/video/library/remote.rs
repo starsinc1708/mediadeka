@@ -210,7 +210,12 @@ impl MainView {
             );
         }
         if let Some((account, page)) = &shelf.data {
-            if page.entries.is_empty() {
+            if remote_shelf_is_empty(
+                page.entries.len(),
+                shelf.pending.is_some(),
+                shelf.error.is_some(),
+                page.skipped > 0 || page.next.is_some(),
+            ) {
                 block = block.child(tr!("video.library.empty"));
             }
             for (index, row) in page.entries.iter().enumerate() {

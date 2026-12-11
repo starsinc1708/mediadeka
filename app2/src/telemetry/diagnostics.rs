@@ -772,7 +772,28 @@ pub(crate) fn observed(
         Err(error) => trace.failed(match error {
             ureq::Error::Timeout(_) => "timeout",
             ureq::Error::HostNotFound => "dns",
+            ureq::Error::InvalidProxyUrl | ureq::Error::ConnectProxyFailed(_) => "proxy",
+            ureq::Error::Tls(_) | ureq::Error::TlsRequired | ureq::Error::Rustls(_) => "tls",
+            ureq::Error::Io(error)
+                if error
+                    .get_ref()
+                    .is_some_and(|source| source.is::<tokio_rustls::rustls::Error>()) =>
+            {
+                "tls"
+            }
+            ureq::Error::Io(error) if error.kind() == std::io::ErrorKind::TimedOut => "timeout",
             ureq::Error::ConnectionFailed => "connection",
+            ureq::Error::Io(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::ConnectionRefused
+                        | std::io::ErrorKind::ConnectionReset
+                        | std::io::ErrorKind::ConnectionAborted
+                        | std::io::ErrorKind::NotConnected
+                ) =>
+            {
+                "connection"
+            }
             _ => "network",
         }),
     }

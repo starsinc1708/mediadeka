@@ -10,12 +10,17 @@ use gpui::{
 use guise::{Button, IconName, Variant};
 
 use crate::{
-    model::reference::{yandex_track_id, yandex_valid_track_id},
+    model::{
+        PublicLink,
+        reference::{yandex_track_id, yandex_valid_track_id},
+    },
     music::{
         ObjectKind, ObjectRef, PublicInput, ScopedPage, SearchInput,
+        independent::{CatalogHit, CatalogSearch},
         library::{Entry, EntryAction, EntryKey, Scope, SearchSources, search_saved_in},
         resolve_public_input,
         search_cache::{Dispatch, SearchBatch, search_catalogs_in},
+        search_identity::PublicEvidence,
     },
     playback::can_resolve,
     providers::{HomeItem, ProviderError, ProviderId},
@@ -49,6 +54,9 @@ pub(super) struct Search {
     return_focus: Option<SearchResultKey>,
     active_sources: SearchSources,
     kind: ObjectKind,
+    independent: Vec<PublicRow>,
+    source_status: Vec<String>,
+    independent_scope: bool,
     candidates: Vec<ResultRow>,
     saved: Vec<SavedRow>,
     direct: Option<(ObjectRef, String)>,
@@ -56,6 +64,27 @@ pub(super) struct Search {
     errors: Vec<String>,
     submitted: bool,
     next_tab: isize,
+}
+
+struct PublicRow {
+    hit: CatalogHit,
+    evidence: PublicEvidence,
+    focus: FocusHandle,
+    native: Option<SearchResultKey>,
+}
+
+fn has_link(hit: &CatalogHit, link: &PublicLink) -> bool {
+    std::iter::once(&hit.link)
+        .chain(&hit.sources)
+        .any(|l| l.same_address(link))
+}
+
+impl PublicRow {
+    fn overlaps(&self, hit: &CatalogHit) -> bool {
+        std::iter::once(&hit.link)
+            .chain(&hit.sources)
+            .any(|l| has_link(&self.hit, l))
+    }
 }
 
 struct UnresolvedLink {
@@ -82,6 +111,9 @@ impl Default for Search {
             return_focus: None,
             active_sources: SearchSources::Only(vec![Scope::Local]),
             kind: ObjectKind::Track,
+            independent: Vec::new(),
+            independent_scope: false,
+            source_status: Vec::new(),
             candidates: Vec::new(),
             saved: Vec::new(),
             direct: None,
@@ -94,6 +126,16 @@ impl Default for Search {
 }
 
 impl Search {
+    pub(super) fn expire_public_hits(&mut self) {
+        let before = self.independent.len();
+        self.independent
+            .retain(|row| !super::public_catalog::limited_hit(&row.hit));
+        if self.independent.len() != before {
+            self.source_status
+                .push(crate::tr!("independent.expired").into());
+        }
+    }
+
     pub(super) fn clear_results(&mut self) {
         let arriving = self.arriving.take();
         *self = Self {
@@ -169,6 +211,79 @@ impl Search {
         }
     }
 
+    fn public_focus(&self, link: &PublicLink) -> Option<FocusHandle> {
+        let row = self.independent.iter().find(|r| has_link(&r.hit, link))?;
+        match &row.native {
+            Some(SearchResultKey::Saved(key)) => self
+                .saved
+                .iter()
+                .find(|s| &s.entry.key == key)
+                .map(|s| s.focus.clone()),
+            Some(SearchResultKey::Catalog(object, profile)) => self
+                .candidates
+                .iter()
+                .find(|s| &s.candidate.page.reference == object && &s.candidate.profile == profile)
+                .map(|s| s.focus.clone()),
+            _ => Some(row.focus.clone()),
+        }
+    }
+
+    fn project_public(&mut self, focused: Option<&FocusHandle>) {
+        let assignments: Vec<_> = self
+            .independent
+            .iter()
+            .map(|public| {
+                self.saved
+                    .iter()
+                    .find(|s| public.evidence.matches_entry(&s.entry))
+                    .map(|s| SearchResultKey::Saved(s.entry.key.clone()))
+                    .or_else(|| {
+                        self.candidates
+                            .iter()
+                            .find(|s| public.evidence.matches_page(&s.candidate))
+                            .map(|s| {
+                                SearchResultKey::Catalog(
+                                    s.candidate.page.reference.clone(),
+                                    s.candidate.profile.clone(),
+                                )
+                            })
+                    })
+            })
+            .collect();
+        for (index, row) in self.independent.iter_mut().enumerate() {
+            row.native = assignments[index]
+                .as_ref()
+                .filter(|key| {
+                    !assignments
+                        .iter()
+                        .enumerate()
+                        .any(|(i, other)| i != index && other.as_ref() == Some(*key))
+                })
+                .cloned();
+            let native_focus = match &row.native {
+                Some(SearchResultKey::Saved(key)) => self
+                    .saved
+                    .iter_mut()
+                    .find(|r| &r.entry.key == key)
+                    .map(|r| &mut r.focus),
+                Some(SearchResultKey::Catalog(object, profile)) => self
+                    .candidates
+                    .iter_mut()
+                    .find(|r| {
+                        &r.candidate.page.reference == object && &r.candidate.profile == profile
+                    })
+                    .map(|r| &mut r.focus),
+                _ => None,
+            };
+            if let Some(native) = native_focus
+                && (focused == Some(&row.focus)
+                    || (focused != Some(native) && row.focus.tab_index < native.tab_index))
+            {
+                std::mem::swap(&mut row.focus, native);
+            }
+        }
+    }
+
     fn row_focus(&mut self, cx: &App) -> FocusHandle {
         let focus = cx.focus_handle().tab_index(self.next_tab).tab_stop(true);
         self.next_tab = self.next_tab.saturating_add(1);
@@ -199,9 +314,71 @@ impl SavedRow {
     }
 }
 
+fn musicbrainz_search_explanation(problem: crate::model::MbidProblem) -> &'static str {
+    match problem {
+        crate::model::MbidProblem::NeedsType => crate::tr!("search.mbid-type"),
+        crate::model::MbidProblem::Invalid => crate::tr!("search.mbid-invalid"),
+    }
+}
+
+fn public_text_query(kind: ObjectKind, text: &str) -> bool {
+    matches!(
+        kind,
+        ObjectKind::Track | ObjectKind::Album | ObjectKind::Artist
+    ) && crate::model::musicbrainz_query(kind, text).is_none()
+        && matches!(SearchInput::new(kind, text), Some(SearchInput::Text { .. }))
+        && crate::music::independent::public_query(text.trim())
+}
+
+fn same_catalog_search(route: &Route, kind: ObjectKind, query: &str) -> bool {
+    matches!(route, Route::Search { kind: current, query: text } if *current == kind && text == query)
+}
+
+fn public_request_intent(
+    route: &Route,
+    state: &PageState,
+    session: &SearchSession,
+    kind: ObjectKind,
+    query: &str,
+    independent_scope: bool,
+    explicitly_submitted: bool,
+) -> bool {
+    public_text_query(kind, query)
+        && ((independent_scope && explicitly_submitted)
+            || (same_catalog_search(route, kind, query)
+                && matches!(state, PageState::Search(location)
+                    if location.independent_requested && &location.session == session)))
+}
+
+fn requests_public_catalog(
+    location: &SearchLocation,
+    session: &SearchSession,
+    kind: ObjectKind,
+    query: &str,
+) -> bool {
+    location.independent_scope
+        && location.independent_requested
+        && &location.session == session
+        && public_text_query(kind, query)
+}
+
+fn retains_public_request(
+    location: &SearchLocation,
+    session: &SearchSession,
+    kind: ObjectKind,
+    query: &str,
+    input: &str,
+) -> bool {
+    location.independent_requested
+        && &location.session == session
+        && input.trim() == query
+        && public_text_query(kind, query)
+}
+
 enum ResultUpdate {
     Saved(Vec<Arc<Entry>>),
     SavedComplete(Vec<EntryKey>),
+    Independent(CatalogSearch, Vec<PublicEvidence>),
     Catalog(SearchBatch),
     Candidates(Vec<ScopedPage>),
     Error(String),
@@ -249,6 +426,28 @@ impl MainView {
         self.connected_search_sources(&requested)
     }
 
+    pub(in crate::ui) fn independent_search_scope(&self, cx: &App) -> bool {
+        let page = self.music_page();
+        if page == Page::Search {
+            match self.workspace.routes.state() {
+                PageState::Search(location) if location.sources.is_some() => {
+                    location.independent_scope
+                        && (location.session == self.catalog_search_session()
+                            || (self.workspace.routes.service_space().is_none()
+                                && self.home.catalog_search_sources().is_none()))
+                }
+                _ => self.home.catalog_search_sources().is_none(),
+            }
+        } else if page == Page::History {
+            self.history.space().is_none()
+        } else if page.library_tab().is_some() {
+            self.library_location(cx).sources.is_empty()
+        } else {
+            self.workspace.routes.service_space().is_none()
+                && self.home.catalog_search_sources().is_none()
+        }
+    }
+
     fn connected_search_sources(&self, requested: &SearchSources) -> SearchSources {
         let mut sources: Vec<_> = requested
             .includes_local()
@@ -282,7 +481,7 @@ impl MainView {
         location
     }
 
-    fn remember_catalog_result_focus(&mut self, focus: SearchResultKey) {
+    pub(super) fn remember_catalog_result_focus(&mut self, focus: SearchResultKey) {
         if let PageState::Search(location) = self.workspace.routes.state() {
             let location = SearchLocation {
                 focus: Some(focus),
@@ -293,28 +492,34 @@ impl MainView {
     }
 
     pub(in crate::ui) fn take_catalog_search_focus(&mut self, allow: bool) -> Option<FocusHandle> {
-        if self.music_page() != Page::Search || self.music.request.is_some() {
+        if self.music_page() != Page::Search {
             return None;
         }
         let search = &mut self.music.search;
-        let wanted = search.return_focus.take()?;
+        let wanted = search.return_focus.as_ref()?;
         if !allow {
+            search.return_focus = None;
             return None;
         }
-        match wanted {
+        let handle = match wanted {
+            SearchResultKey::Public(link) => search.public_focus(link),
             SearchResultKey::Saved(key) => search
                 .saved
                 .iter()
-                .find(|row| row.entry.key == key)
+                .find(|row| &row.entry.key == key)
                 .map(|row| row.focus.clone()),
             SearchResultKey::Catalog(object, profile) => search
                 .candidates
                 .iter()
                 .find(|row| {
-                    row.candidate.page.reference == object && row.candidate.profile == profile
+                    &row.candidate.page.reference == object && &row.candidate.profile == profile
                 })
                 .map(|row| row.focus.clone()),
+        };
+        if handle.is_some() || self.music.request.is_none() {
+            search.return_focus = None;
         }
+        handle
     }
 
     pub(in crate::ui) fn retarget_catalog_search(
@@ -331,14 +536,21 @@ impl MainView {
             .map_or(SearchSources::All, |scope| SearchSources::Only(vec![scope]));
         let sources = self.connected_search_sources(&requested);
         let session = self.catalog_search_session();
+        let independent_scope = scope.is_none() && self.home.catalog_search_sources().is_none();
         let same_scope = matches!(self.workspace.routes.state(),
-            PageState::Search(location) if location.sources.as_ref() == Some(&sources) && location.session == session);
+            PageState::Search(location) if location.sources.as_ref() == Some(&sources) && location.session == session && location.independent_scope==independent_scope);
         let was_url = matches!(SearchInput::new(kind, &query), Some(SearchInput::Url(_)));
         if !same_scope || was_url {
+            let input = self.workspace.search.text(cx);
+            let independent_requested = matches!(self.workspace.routes.state(),
+                PageState::Search(location)
+                    if retains_public_request(location, &session, kind, &query, &input));
             self.workspace
                 .routes
                 .remember(PageState::Search(SearchLocation {
                     session,
+                    independent_scope,
+                    independent_requested,
                     sources: Some(sources),
                     ..SearchLocation::default()
                 }));
@@ -380,6 +592,32 @@ impl MainView {
         cx: &mut Context<Self>,
     ) {
         self.music.catalog_address = None;
+        if let Some(result) = crate::model::musicbrainz_query(kind, &query) {
+            let explanation = match result {
+                Ok(link) if self.independent_search_scope(cx) => {
+                    let route = Route::PublicMusic { link: link.clone() };
+                    if self.workspace.routes.current().same_destination(&route) {
+                        if self.music.request.is_none()
+                            && self
+                                .music
+                                .public_detail
+                                .as_ref()
+                                .is_some_and(Result::is_err)
+                        {
+                            self.load_public_detail(link, cx);
+                        }
+                    } else {
+                        self.navigate(route, window, cx);
+                    }
+                    return;
+                }
+                Ok(_) => crate::tr!("search.mbid-scope"),
+                Err(problem) => musicbrainz_search_explanation(problem),
+            };
+            self.player
+                .update(cx, |bar, cx| bar.show_notice(explanation.into(), cx));
+            return;
+        }
         if let Some(SearchInput::Url(url)) = SearchInput::new(kind, &query)
             && let Some(object) = ObjectRef::from_url(&url)
             && !crate::music::is_soundcloud_set(&object)
@@ -425,16 +663,26 @@ impl MainView {
         let sources = self.catalog_search_origin(cx);
         let explicit_url = explicitly_submitted
             && matches!(SearchInput::new(kind, &query), Some(SearchInput::Url(_)));
+        let independent_scope = self.independent_search_scope(cx);
+        let independent_requested = public_request_intent(
+            self.workspace.routes.current(),
+            self.workspace.routes.state(),
+            &session,
+            kind,
+            &query,
+            independent_scope,
+            explicitly_submitted,
+        );
         let direct_location = SearchLocation {
+            independent_scope,
+            independent_requested,
             session,
             sources: Some(sources),
             ..SearchLocation::default()
         };
-        if matches!(self.workspace.routes.current(),
-            Route::Search { kind: current, query: text } if *current == kind && *text == query)
-        {
+        if same_catalog_search(self.workspace.routes.current(), kind, &query) {
             let changed = !matches!(self.workspace.routes.state(), PageState::Search(location)
-                if location.sources == direct_location.sources && location.session == direct_location.session);
+                if location.sources == direct_location.sources && location.session == direct_location.session && location.independent_requested==direct_location.independent_requested && location.independent_scope==direct_location.independent_scope);
             if changed {
                 self.workspace
                     .routes
@@ -456,10 +704,7 @@ impl MainView {
                 cx,
             );
             self.music.search.arriving = None;
-            if explicit_url
-                && matches!(self.workspace.routes.current(),
-                Route::Search { kind: current, query: text } if *current == kind && *text == query)
-            {
+            if explicit_url && same_catalog_search(self.workspace.routes.current(), kind, &query) {
                 self.search_music_request(kind, query, true, cx);
             }
         }
@@ -496,6 +741,9 @@ impl MainView {
             _ => SearchLocation::default(),
         };
         let matching_session = location.session == session;
+        self.music.search.independent_scope = location.independent_scope && matching_session;
+        let independent = requests_public_catalog(&location, &session, kind, &query);
+
         let requested = match location.sources {
             Some(sources) if matching_session => sources,
             Some(sources) => SearchSources::Only(
@@ -515,6 +763,10 @@ impl MainView {
             cx.notify();
             return;
         };
+        if crate::model::musicbrainz_query(kind, &query).is_some() {
+            cx.notify();
+            return;
+        }
         if !explicit_url && matches!(&input, SearchInput::Url(_)) {
             cx.notify();
             return;
@@ -524,6 +776,7 @@ impl MainView {
         self.music.search.direct = None;
         self.music.search.unresolved = None;
         if matches!(&input, SearchInput::Text { .. })
+            && !independent
             && !sources.includes_local()
             && !sources.includes_remote()
         {
@@ -536,9 +789,18 @@ impl MainView {
             cx,
             move |cancelled, tx| match input {
                 SearchInput::Text { kind, query } => {
+                    let local_saved = RefCell::new(Vec::new());
                     let keys = RefCell::new(Vec::new());
                     match search_saved_in(kind, &query, &sources, cancelled, |entries| {
                         if !entries.is_empty() {
+                            if independent {
+                                local_saved.borrow_mut().extend(
+                                    entries
+                                        .iter()
+                                        .filter(|entry| entry.key.0 == Scope::Local)
+                                        .cloned(),
+                                );
+                            }
                             keys.borrow_mut()
                                 .extend(entries.iter().map(|entry| entry.key.clone()));
                             let _ = tx.try_send(ResultUpdate::Saved(entries));
@@ -551,22 +813,48 @@ impl MainView {
                             let _ = tx.try_send(ResultUpdate::Error(error.to_string()));
                         }
                     }
-                    if !has_accounts || cancelled.load(Ordering::Relaxed) {
-                        return Ok(());
-                    }
-                    search_catalogs_in(
-                        kind,
-                        &query,
-                        &sources,
-                        Dispatch::Submitted(submitted_at),
-                        cancelled,
-                        |result| {
-                            let _ = tx.try_send(match result {
-                                Ok(batch) => ResultUpdate::Catalog(batch),
-                                Err(error) => ResultUpdate::Error(error),
+                    let local_saved = local_saved.into_inner();
+                    std::thread::scope(|scope| {
+                        if independent && !cancelled.load(Ordering::Relaxed) {
+                            scope.spawn(|| {
+                                let region = crate::model::region();
+                                crate::music::independent::search_progressive(
+                                    kind,
+                                    &query,
+                                    &region,
+                                    cancelled,
+                                    |found| {
+                                        if !cancelled.load(Ordering::Relaxed) {
+                                            let evidence = PublicEvidence::for_hits(
+                                                &found.hits,
+                                                &region,
+                                                &local_saved,
+                                            );
+                                            let _ = tx.try_send(ResultUpdate::Independent(
+                                                found, evidence,
+                                            ));
+                                        }
+                                    },
+                                );
                             });
-                        },
-                    )
+                        }
+                        if !has_accounts || cancelled.load(Ordering::Relaxed) {
+                            return Ok(());
+                        }
+                        search_catalogs_in(
+                            kind,
+                            &query,
+                            &sources,
+                            Dispatch::Submitted(submitted_at),
+                            cancelled,
+                            |result| {
+                                let _ = tx.try_send(match result {
+                                    Ok(batch) => ResultUpdate::Catalog(batch),
+                                    Err(error) => ResultUpdate::Error(error),
+                                });
+                            },
+                        )
+                    })
                 }
                 SearchInput::Url(url) => resolve_public_input(&url, cancelled, |result| {
                     let update = match result {
@@ -586,8 +874,53 @@ impl MainView {
                 }),
             },
             |view, update, cx| {
+                let limited = if let ResultUpdate::Independent(found, _) = &update {
+                    Some(found.hits.iter().any(super::public_catalog::limited_hit))
+                } else {
+                    None
+                };
+                let entity = cx.entity_id();
+                let focused = cx
+                    .with_window(entity, |window, cx| window.focused(cx))
+                    .flatten();
                 let search = &mut view.music.search;
                 match update {
+                    ResultUpdate::Independent(result, evidence) => {
+                        search.source_status = result
+                            .failures
+                            .into_iter()
+                            .map(|(source, error)| {
+                                format!(
+                                    "{}: {}",
+                                    source.name(),
+                                    super::public_catalog::error_label(&error)
+                                )
+                            })
+                            .collect();
+                        let mut old = std::mem::take(&mut search.independent);
+                        for (hit, evidence) in result.hits.into_iter().zip(evidence) {
+                            let existing = focused
+                                .as_ref()
+                                .and_then(|focused| {
+                                    old.iter()
+                                        .position(|row| &row.focus == focused && row.overlaps(&hit))
+                                })
+                                .or_else(|| {
+                                    old.iter()
+                                        .position(|row| row.hit.link.same_address(&hit.link))
+                                })
+                                .or_else(|| old.iter().position(|row| row.overlaps(&hit)));
+                            let focus = existing
+                                .map(|i| old.swap_remove(i).focus)
+                                .unwrap_or_else(|| search.row_focus(cx));
+                            search.independent.push(PublicRow {
+                                hit,
+                                evidence,
+                                focus,
+                                native: None,
+                            });
+                        }
+                    }
                     ResultUpdate::Saved(entries) => search.append_saved(entries, cx),
                     ResultUpdate::SavedComplete(keys) => {
                         search.saved.retain(|row| keys.contains(&row.entry.key))
@@ -597,6 +930,10 @@ impl MainView {
                     ResultUpdate::Error(error) => search.errors.push(error),
                     ResultUpdate::Direct(object, url) => search.direct = Some((object, url)),
                     ResultUpdate::Unresolved(link) => search.unresolved = Some(link),
+                }
+                search.project_public(focused.as_ref());
+                if let Some(limited) = limited {
+                    view.arm_public_expiry(limited, cx);
                 }
                 cx.notify();
             },
@@ -674,7 +1011,35 @@ impl MainView {
             .state
             .home_view()
             .is_none_or(|(home, _)| home.accounts.is_empty());
-        let has_results = !search.saved.is_empty() || !search.candidates.is_empty();
+        let fresh = self.fresh_public_display();
+        let visible_public = |r: &&PublicRow| fresh || !super::public_catalog::limited_hit(&r.hit);
+        let public_only: Vec<_> = search
+            .independent
+            .iter()
+            .filter(visible_public)
+            .filter(|r| r.native.is_none())
+            .collect();
+        let with_origins = |row: gpui::AnyElement, key: SearchResultKey, order| {
+            if let Some(public) = search
+                .independent
+                .iter()
+                .filter(visible_public)
+                .find(|p| p.native.as_ref() == Some(&key))
+            {
+                div()
+                    .flex()
+                    .flex_col()
+                    .min_w_0()
+                    .child(row)
+                    .child(self.public_origins(&public.hit, order, cx))
+                    .into_any_element()
+            } else {
+                row
+            }
+        };
+        let has_results = !search.saved.is_empty()
+            || !search.candidates.is_empty()
+            || !search.independent.is_empty();
         let link = matches!(
             SearchInput::new(search.kind, &query),
             Some(SearchInput::Url(_))
@@ -710,6 +1075,7 @@ impl MainView {
             )
             .when(
                 !catalogs
+                    && !search.independent_scope
                     && no_connected_accounts
                     && search.unresolved.is_none()
                     && (query.trim().is_empty() || search.saved.is_empty()),
@@ -740,6 +1106,15 @@ impl MainView {
                                     })),
                             ),
                     )
+                },
+            )
+            .when(
+                search.independent_scope && query.trim().is_empty(),
+                |page| {
+                    page.child(status(
+                        "public-catalog-scope",
+                        crate::tr!("independent.scope"),
+                    ))
                 },
             )
             .child(
@@ -792,18 +1167,21 @@ impl MainView {
                     && search.submitted
                     && search.candidates.is_empty()
                     && search.saved.is_empty()
+                    && search.independent.is_empty()
                     && search.direct.is_none()
                     && search.unresolved.is_none()
                     && search.errors.is_empty(),
                 |page| {
                     page.child(crate::ui::components::content_state::empty_state(
                         "music-search-empty",
-                        if !search.active_sources.includes_local()
+                        if !search.source_status.is_empty() {
+                            crate::tr!("independent.empty-partial")
+                        } else if !search.active_sources.includes_local()
                             && !search.active_sources.includes_remote()
                             && !link
                         {
                             crate::tr!("search.scope-unavailable")
-                        } else if no_connected_accounts && !link {
+                        } else if no_connected_accounts && !search.independent_scope && !link {
                             crate::tr!("search.empty-disconnected")
                         } else {
                             crate::tr!("search.empty")
@@ -920,7 +1298,7 @@ impl MainView {
                     &entry.action,
                     cx,
                 );
-                if current || action.is_some() {
+                let surface = if current || action.is_some() {
                     let result = div()
                         .flex()
                         .items_center()
@@ -929,7 +1307,8 @@ impl MainView {
                     row_style.surface(result, current).into_any_element()
                 } else {
                     result.into_any_element()
-                }
+                };
+                with_origins(surface, SearchResultKey::Saved(entry.key.clone()), index)
             }))
             .children(search.candidates.iter().enumerate().map(|(index, entry)| {
                 let candidate = &entry.candidate;
@@ -1022,17 +1401,49 @@ impl MainView {
                             }
                         }
                     }));
-                row_style.surface(result, current.is_some())
+                with_origins(
+                    row_style
+                        .surface(result, current.is_some())
+                        .into_any_element(),
+                    SearchResultKey::Catalog(
+                        candidate.page.reference.clone(),
+                        candidate.profile.clone(),
+                    ),
+                    order,
+                )
             }))
+            .when(!public_only.is_empty(), |page| {
+                page.child(status(
+                    "public-catalog-label",
+                    crate::tr!("independent.title"),
+                ))
+            })
+            .children(public_only.iter().enumerate().map(|(index, row)| {
+                self.public_catalog_row(
+                    &row.hit,
+                    super::public_catalog::PublicRowKind::Search(&row.focus),
+                    search.saved.len() + search.candidates.len() + index,
+                    cx,
+                )
+            }))
+            .when(!search.source_status.is_empty(), |page| {
+                page.child(status(
+                    "public-catalog-status",
+                    search.source_status.join(" · "),
+                ))
+            })
             .when(
                 pending
                     && search.saved.is_empty()
                     && search.candidates.is_empty()
+                    && search.independent.is_empty()
                     && search.direct.is_none()
                     && search.unresolved.is_none(),
                 |page| {
                     let label = if link {
                         crate::tr!("search.opening-link")
+                    } else if search.independent_scope {
+                        crate::tr!("independent.searching")
                     } else if catalogs {
                         crate::tr!("search.connected")
                     } else {
@@ -1212,5 +1623,193 @@ mod tests {
         assert_ne!(candidate_id(&primary), candidate_id(&other_provider));
         assert_ne!(candidate_id(&primary), candidate_id(&other_kind));
         assert_eq!(candidate_id(&primary), candidate_id(&primary.clone()));
+    }
+}
+
+#[cfg(test)]
+mod independent_query_tests {
+    use super::{
+        ObjectKind, PageState, Route, SearchLocation, public_request_intent, public_text_query,
+        requests_public_catalog, retains_public_request,
+    };
+
+    #[test]
+    fn changing_spaces_keeps_only_the_same_submitted_public_query() {
+        let session = None;
+        let query = "Овсянкин";
+        let kind = ObjectKind::Artist;
+        let all_music = SearchLocation {
+            independent_scope: true,
+            independent_requested: true,
+            ..Default::default()
+        };
+        let local = SearchLocation {
+            independent_scope: false,
+            independent_requested: retains_public_request(&all_music, &session, kind, query, query),
+            ..Default::default()
+        };
+        assert!(requests_public_catalog(&all_music, &session, kind, query));
+        assert!(!requests_public_catalog(&local, &session, kind, query));
+        let back_to_all = SearchLocation {
+            independent_scope: true,
+            independent_requested: retains_public_request(&local, &session, kind, query, query),
+            ..Default::default()
+        };
+        assert!(requests_public_catalog(&back_to_all, &session, kind, query));
+
+        for input in ["другой артист", ""] {
+            assert!(!retains_public_request(
+                &local, &session, kind, query, input
+            ));
+        }
+        let other_session = Some((super::ProviderId::YandexMusic, "other".into()));
+        assert!(!retains_public_request(
+            &local,
+            &other_session,
+            kind,
+            query,
+            query
+        ));
+        assert!(!requests_public_catalog(
+            &back_to_all,
+            &other_session,
+            kind,
+            query
+        ));
+        assert!(!retains_public_request(
+            &local,
+            &session,
+            ObjectKind::Playlist,
+            query,
+            query
+        ));
+        let all_from_local_only = SearchLocation {
+            independent_scope: true,
+            independent_requested: retains_public_request(
+                &SearchLocation::default(),
+                &session,
+                kind,
+                query,
+                query,
+            ),
+            ..Default::default()
+        };
+        assert!(!requests_public_catalog(
+            &all_from_local_only,
+            &session,
+            kind,
+            query
+        ));
+        for address in [
+            "https://music.apple.com/us/artist/42",
+            "mbid:artist:89ad4ac3-39f7-470e-963a-56509c546377",
+            "89ad4ac3-39f7-470e-963a-56509c546377",
+        ] {
+            assert!(!retains_public_request(
+                &local, &session, kind, address, address
+            ));
+            assert!(!requests_public_catalog(
+                &back_to_all,
+                &session,
+                kind,
+                address
+            ));
+        }
+    }
+
+    #[test]
+    fn changing_artist_to_album_needs_a_new_public_submission() {
+        let session = None;
+        let query = "Овсянкин";
+        let artist = Route::Search {
+            kind: ObjectKind::Artist,
+            query: query.into(),
+        };
+        let approved = PageState::Search(SearchLocation {
+            independent_scope: true,
+            independent_requested: true,
+            ..Default::default()
+        });
+        let requested = |kind, text, all, submit| {
+            public_request_intent(&artist, &approved, &session, kind, text, all, submit)
+        };
+        assert!(public_text_query(ObjectKind::Artist, query));
+        assert!(public_text_query(ObjectKind::Album, query));
+        assert!(requested(ObjectKind::Artist, query, true, false));
+        assert!(requested(ObjectKind::Artist, query, false, false));
+        assert!(!requested(ObjectKind::Album, query, true, false));
+        assert!(!requested(ObjectKind::Album, query, false, true));
+        assert!(requested(ObjectKind::Album, query, true, true));
+        assert!(!requested(ObjectKind::Artist, "другой артист", true, false));
+        assert!(!requested(ObjectKind::Playlist, query, true, true));
+    }
+
+    #[test]
+    fn guest_all_music_routes_public_text_but_local_only_does_not() {
+        use super::{MainView, Scope, SearchSources};
+        use crate::{
+            appearance::Appearance,
+            state::{ActiveSession, HomeContent, HomeView, Intent, Screen},
+        };
+        use gpui::TestAppContext;
+
+        let mut cx = TestAppContext::single();
+        let window = cx.add_window(|window, cx| {
+            crate::ui::theme::install(cx);
+            MainView::new(window, cx, false, Some(true), Appearance::default())
+        });
+        window
+            .update(&mut cx, |view, _, cx| {
+                let startup = view.state.begin(Intent::Startup);
+                assert!(view.state.finish(
+                    &startup,
+                    Screen::Home(HomeView {
+                        session: ActiveSession::Guest,
+                        content: HomeContent::Loading,
+                        accounts: Vec::new(),
+                        switch_issue: None,
+                    })
+                ));
+                assert!(view.catalog_search_session().is_none());
+                assert!(view.independent_search_scope(cx));
+                assert!(!view.has_search_sources(&view.catalog_search_origin(cx)));
+
+                view.workspace.routes.push(Route::Search {
+                    kind: ObjectKind::Artist,
+                    query: "Овсянкин".into(),
+                });
+                let scopes = SearchSources::Only(vec![Scope::Local]);
+                for all_music in [true, false] {
+                    view.workspace
+                        .routes
+                        .remember(PageState::Search(SearchLocation {
+                            independent_scope: all_music,
+                            sources: Some(scopes.clone()),
+                            ..Default::default()
+                        }));
+                    assert_eq!(view.independent_search_scope(cx), all_music);
+                }
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn only_music_text_is_forwarded_to_public_catalogs() {
+        for value in ["Овсянкин", "AC/DC 1979", "Artist: Album"] {
+            assert!(public_text_query(ObjectKind::Album, value));
+        }
+        for value in [
+            "",
+            "MAGNET:?xt=urn:btih:example",
+            "file:///tmp/private.flac",
+            "https://example.test/secret?token=x",
+            r"C:\Music\artist.flac",
+            "/home/user/private",
+            "mailto:private@example.test",
+            "mediadeka://album/test",
+            "spotify:track:secret",
+        ] {
+            assert!(!public_text_query(ObjectKind::Album, value));
+        }
     }
 }

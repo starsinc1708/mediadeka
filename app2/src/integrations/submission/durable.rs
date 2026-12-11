@@ -44,14 +44,25 @@ impl Session {
         });
     }
 
-    fn send(&self, claim: &Claim) -> Result<(), Error> {
-        if self.stop.load(Ordering::Acquire) {
-            return Err(Error::Cancelled);
+    fn send(&self, store: &Store, claim: &Claim) -> Result<Result<(), Error>, String> {
+        if self.stop.load(Ordering::Acquire) || !self.permit.load(Ordering::Acquire) {
+            return Ok(Err(Error::Cancelled));
         }
-        let item = serde_json::from_str(&claim.payload).map_err(|_| Error::Rejected)?;
-        self.account
+        let Ok(item) = serde_json::from_str(&claim.payload) else {
+            return Ok(Err(Error::Rejected));
+        };
+        if !store
+            .may_send_listenbrainz_claim(&self.account.revision, claim, now())
+            .map_err(|error| error.to_string())?
+            || self.stop.load(Ordering::Acquire)
+            || !self.permit.load(Ordering::Acquire)
+        {
+            return Ok(Err(Error::Cancelled));
+        }
+        Ok(self
+            .account
             .client()
-            .submit_frozen(item, claim.historical, &self.stop)
+            .submit_frozen(item, claim.historical, &self.stop))
     }
 
     fn drain_one(&self, store: &Store) -> Result<bool, String> {
@@ -62,12 +73,20 @@ impl Session {
         else {
             return Ok(false);
         };
-        let result = self.send(&claim);
+        let result = match self.send(store, &claim) {
+            Ok(result) => result,
+            Err(error) => {
+                let _ = store.finish_listenbrainz(revision, &claim, now(), &Err(Error::Cancelled));
+                return Err(error);
+            }
+        };
         store
             .finish_listenbrainz(revision, &claim, now(), &result)
             .map_err(|e| e.to_string())?;
         let again = result.is_ok() || matches!(result, Err(Error::Rejected));
-        self.notify(result.map_err(error_message));
+        if !matches!(result, Err(Error::Cancelled)) {
+            self.notify(result.map_err(error_message));
+        }
         Ok(again)
     }
 }

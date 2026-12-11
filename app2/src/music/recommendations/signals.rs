@@ -11,19 +11,12 @@ use super::{
     taste::{TasteEvent, TasteEventKind, TasteProfile},
 };
 use crate::{
-    music::{
-        ObjectKind, ObjectRef,
-        library::Scope,
-        likes::{LikeIdentity, remote_liked_tracks},
-        normalized,
-        page_cache::PageQuery,
-    },
+    music::{library::Scope, likes::LikeIdentity, normalized},
     playback::QueueEntry,
-    playlist::{PlaylistKey, PlaylistTrack},
+    playlist::{Media, PlaylistKey, PlaylistTrack},
     storage::{HistoryRecord, SpaceKind, Store, StoreError},
 };
 
-const GENRE_PAGE_BUDGET: usize = 48;
 const SKIP_CAPACITY: usize = 128;
 const SKIP_WINDOW: i64 = 7 * 86_400;
 static SKIPS: LazyLock<Mutex<VecDeque<Skip>>> = LazyLock::new(Default::default);
@@ -41,6 +34,7 @@ struct LocalListen {
     directory: PathBuf,
     key: LocalListenKey,
     measurements: (u64, u64),
+    observed_at: i64,
 }
 
 impl LocalListenKey {
@@ -84,19 +78,21 @@ pub(crate) fn record_local_listen(
         directory,
         key,
         measurements: (listened_ms, duration_ms),
+        observed_at: chrono::Utc::now().timestamp(),
     });
 }
 
 fn local_listen_measurements(
     store: &Store,
     history: &[HistoryRecord],
+    now: i64,
 ) -> HashMap<LocalListenKey, (u64, u64)> {
     let mut measurements: HashMap<_, Option<(u64, u64)>> = HashMap::new();
     {
         let buffer = LOCAL_LISTENS.lock().unwrap_or_else(|e| e.into_inner());
         for listen in buffer
             .iter()
-            .filter(|listen| listen.directory == store.directory())
+            .filter(|listen| listen.directory == store.directory() && listen.observed_at <= now)
         {
             measurements
                 .entry(listen.key.clone())
@@ -138,12 +134,15 @@ pub(crate) fn record_skip(entry: &QueueEntry) {
     ) else {
         return;
     };
+    let local_tags = local_file_metadata(&identity, &entry.track);
     let skip = Skip {
         directory,
         identity,
         at: chrono::Utc::now().timestamp(),
-        artist: entry.track.artist.clone(),
-        artists: track_credits(&entry.track),
+        artist: local_tags
+            .map(|track| track.artist.clone())
+            .unwrap_or_default(),
+        artists: local_tags.map(track_credits).unwrap_or_default(),
     };
     let mut buffer = SKIPS.lock().unwrap_or_else(|e| e.into_inner());
     if buffer.len() >= SKIP_CAPACITY {
@@ -190,16 +189,10 @@ pub(super) struct Snapshot {
     pub profile: TasteProfile,
     pub signals: Vec<(LikeIdentity, Signal)>,
     pub recent_artists: HashMap<String, u32>,
-    genre_pages: HashMap<(String, ObjectRef), Vec<String>>,
 }
 
 impl Snapshot {
-    pub(super) fn load(
-        store: &Store,
-        scope: Option<&Scope>,
-        region: &str,
-        now: i64,
-    ) -> Result<Self, StoreError> {
+    pub(super) fn load(store: &Store, scope: Option<&Scope>, now: i64) -> Result<Self, StoreError> {
         let mut snapshot = Self::default();
         let mut events = Vec::new();
         let mut accounts = Vec::new();
@@ -214,20 +207,14 @@ impl Snapshot {
                 let Some(account) = store.account(summary.provider, &summary.profile.id)? else {
                     continue;
                 };
-                if !store.account_binding_is_current(&account)? {
-                    continue;
-                }
-                let tracks = remote_liked_tracks(store, &account, region)
-                    .map(|(tracks, _)| tracks)
-                    .unwrap_or_default();
                 if store.account_binding_is_current(&account)? {
-                    accounts.push((account, tracks));
+                    accounts.push(account);
                 }
             }
         }
         let current: HashSet<_> = accounts
             .iter()
-            .map(|(account, _)| (account.provider, account.profile.id.as_str()))
+            .map(|account| (account.provider, account.profile.id.as_str()))
             .collect();
         let allows_signal = |id: &LikeIdentity| {
             allowed(scope, id)
@@ -238,7 +225,7 @@ impl Snapshot {
                     (None, Some(_)) => false,
                 }
         };
-        let mut likes: HashSet<_> = store
+        let likes: HashSet<_> = store
             .local_like_identities()?
             .into_iter()
             .filter(&allows_signal)
@@ -250,7 +237,12 @@ impl Snapshot {
                 && likes.contains(&id)
                 && liked_events.insert(id.clone())
             {
-                events.push(event(&id, &track, TasteEventKind::Like, now, vec![]));
+                events.push(event(
+                    &id,
+                    local_file_metadata(&id, &track),
+                    TasteEventKind::Like,
+                    now,
+                ));
             }
         }
         let (kind, provider, profile) = match scope {
@@ -261,26 +253,25 @@ impl Snapshot {
             }
         };
         let mut history = store.listening_history_in(kind, provider, profile, 0)?;
-        history.retain(|row| !row.track.id.is_empty());
+        history.retain(|row| row.started <= now && !row.track.id.is_empty());
         let local_measurements = if matches!(scope, Some(Scope::Provider { .. })) {
             HashMap::new()
         } else {
-            local_listen_measurements(store, &history)
+            local_listen_measurements(store, &history, now)
         };
         for row in history {
             let Some(id) = LikeIdentity::from_track(&row.key, &row.track).filter(&allows_signal)
             else {
                 continue;
             };
-            let genres = snapshot.genres(store, region, &id, &row.track);
-            let mut event = event(
-                &id,
-                &row.track,
-                TasteEventKind::Started,
-                row.started,
-                genres,
-            );
-            if row.source == crate::playback::SoundSource::LocalFile
+            let local_sound = row.source == crate::playback::SoundSource::LocalFile;
+            let metadata = if local_sound {
+                local_file_metadata(&id, &row.track)
+            } else {
+                None
+            };
+            let mut event = event(&id, metadata, TasteEventKind::Started, row.started);
+            if local_sound
                 && let Some((listened_ms, duration_ms)) =
                     LocalListenKey::new(&row.key, &row.track, row.started)
                         .and_then(|key| local_measurements.get(&key).copied())
@@ -302,27 +293,6 @@ impl Snapshot {
             events.push(event);
             snapshot.signals.push((id, Signal::Started(row.started)));
         }
-        for (account, tracks) in &accounts {
-            let provider = account.provider;
-            let profile = &account.profile.id;
-            let playlist = PlaylistKey::Source {
-                provider,
-                profile: Some(profile.clone()),
-                id: String::new(),
-            };
-            for track in tracks {
-                if let Some(id) = LikeIdentity::from_track(&playlist, track).filter(|id| {
-                    id.provider == Some(provider)
-                        && id.profile.as_deref() == Some(profile.as_str())
-                        && allows_signal(id)
-                }) {
-                    if liked_events.insert(id.clone()) {
-                        events.push(event(&id, track, TasteEventKind::Like, now, vec![]));
-                    }
-                    likes.insert(id);
-                }
-            }
-        }
         snapshot
             .signals
             .extend(likes.into_iter().map(|id| (id, Signal::Liked)));
@@ -331,13 +301,16 @@ impl Snapshot {
                 .recommendation_reactions()?
                 .into_iter()
                 .filter(|(id, _, _)| allows_signal(id))
-                .map(|(id, reaction, artist)| (id, Signal::Reaction(reaction, artist))),
+                .map(|(id, reaction, artist)| {
+                    let artist = if id.provider.is_none() { artist } else { None };
+                    (id, Signal::Reaction(reaction, artist))
+                }),
         );
         {
             let buffer = SKIPS.lock().unwrap_or_else(|e| e.into_inner());
             for skip in buffer.iter().filter(|s| {
                 s.directory == store.directory()
-                    && now.saturating_sub(s.at) <= SKIP_WINDOW
+                    && (0..=SKIP_WINDOW).contains(&now.saturating_sub(s.at))
                     && allows_signal(&s.identity)
             }) {
                 events.push(TasteEvent {
@@ -359,95 +332,40 @@ impl Snapshot {
         snapshot.profile = TasteProfile::build(&events, now);
         Ok(snapshot)
     }
-
-    pub(super) fn known_genres(&self, id: &LikeIdentity, track: &PlaylistTrack) -> Vec<String> {
-        let Some(profile) = &id.profile else {
-            return vec![];
-        };
-        let mut out: Vec<_> = refs(id, track)
-            .filter_map(|r| self.genre_pages.get(&(profile.clone(), r.clone())))
-            .flatten()
-            .cloned()
-            .collect();
-        out.sort();
-        out.dedup();
-        out
-    }
-
-    fn genres(
-        &mut self,
-        store: &Store,
-        region: &str,
-        id: &LikeIdentity,
-        track: &PlaylistTrack,
-    ) -> Vec<String> {
-        let Some(profile) = &id.profile else {
-            return vec![];
-        };
-        for r in refs(id, track) {
-            let cache_key = (profile.clone(), r.clone());
-            if self.genre_pages.len() >= GENRE_PAGE_BUDGET
-                || self.genre_pages.contains_key(&cache_key)
-            {
-                continue;
-            }
-            let genres = PageQuery::resolve(store, r, Some(profile), region)
-                .ok()
-                .and_then(|query| query.cached().ok().flatten())
-                .map(|page| match r.kind {
-                    ObjectKind::Album => page
-                        .data
-                        .release_details
-                        .as_ref()
-                        .map(|d| d.genres.clone())
-                        .unwrap_or_default(),
-                    ObjectKind::Artist => page
-                        .data
-                        .artist_details
-                        .as_ref()
-                        .map(|d| d.genres.clone())
-                        .unwrap_or_default(),
-                    _ => vec![],
-                })
-                .unwrap_or_default();
-            self.genre_pages.insert(cache_key, genres);
-        }
-        self.known_genres(id, track)
-    }
 }
 
-fn refs<'a>(id: &'a LikeIdentity, track: &'a PlaylistTrack) -> impl Iterator<Item = &'a ObjectRef> {
-    track
-        .album_ref
-        .iter()
-        .chain(
-            track
-                .artist_credits
-                .iter()
-                .filter_map(|c| c.reference.as_ref()),
-        )
-        .filter(move |r| {
-            Some(r.provider) == id.provider
-                && matches!(r.kind, ObjectKind::Artist | ObjectKind::Album)
-        })
+fn local_file_metadata<'a>(
+    id: &LikeIdentity,
+    track: &'a PlaylistTrack,
+) -> Option<&'a PlaylistTrack> {
+    (id.provider.is_none()
+        && id.profile.is_none()
+        && matches!(&track.media, Some(Media::File(path)) if path.as_os_str() == id.id.as_str()))
+    .then_some(track)
 }
 
 fn event(
     id: &LikeIdentity,
-    track: &PlaylistTrack,
+    metadata: Option<&PlaylistTrack>,
     kind: TasteEventKind,
     at: i64,
-    genres: Vec<String>,
 ) -> TasteEvent {
     TasteEvent {
         kind,
         recording: key(id),
-        title: track.title.clone(),
-        artist: track.artist.clone(),
-        artists: track_credits(track),
-        genres,
+        title: metadata
+            .map(|track| track.title.clone())
+            .unwrap_or_default(),
+        artist: metadata
+            .map(|track| track.artist.clone())
+            .unwrap_or_default(),
+        artists: metadata.map(track_credits).unwrap_or_default(),
+        genres: vec![],
         at,
         listened_ms: None,
         duration_ms: None,
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,696 @@
+use std::{
+    sync::atomic::Ordering,
+    time::{Duration, Instant, SystemTime},
+};
+
+use gpui::{Context, Div, FocusHandle, Role, Window, div, prelude::*, px};
+use guise::{Button, Size, Variant};
+
+use crate::{
+    model::PublicLink,
+    music::{
+        ObjectKind,
+        independent::{
+            self, CatalogDetail, CatalogError, CatalogHit, CatalogResult, CatalogSource,
+        },
+    },
+    ui::{
+        MainView,
+        components::{Activate, track_row},
+        design_system::controls::ControlVariant,
+        fluid_glass::{PageAtmosphere, artwork::Seed, tokens},
+        settings::OriginalRequest,
+        workspace::{MusicTarget, PublicRelation, Route, SearchResultKey},
+    },
+};
+
+use super::{
+    FIRST_RESULT_TAB_INDEX, SearchArtwork, SearchRowStyle,
+    detail::hero::{Hero, HeroArtwork},
+    detail_style, heading, row, run_job, status,
+};
+
+const DISPLAY_TTL: Duration = Duration::from_secs(5 * 60 * 60);
+const DISCOGS_DATA_CREDIT: &str = "Data provided by Discogs.";
+
+#[derive(Clone, Copy)]
+pub(super) struct DisplayWindow(Instant, SystemTime);
+
+impl DisplayWindow {
+    fn new() -> Self {
+        Self(Instant::now(), SystemTime::now())
+    }
+    fn current(self) -> bool {
+        self.0.elapsed() < DISPLAY_TTL && self.1.elapsed().is_ok_and(|age| age < DISPLAY_TTL)
+    }
+}
+
+pub(super) fn limited_hit(hit: &CatalogHit) -> bool {
+    std::iter::once(&hit.link)
+        .chain(hit.sources.iter())
+        .any(|link| CatalogSource::from_link(link) == Some(CatalogSource::Discogs))
+}
+
+pub(super) fn error_label(error: &CatalogError) -> &'static str {
+    match error {
+        CatalogError::CredentialRequired => crate::tr!("independent.credential"),
+        CatalogError::Missing => crate::tr!("independent.missing"),
+        CatalogError::Temporary(_) => crate::tr!("independent.limited"),
+        CatalogError::Cancelled => crate::tr!("independent.cancelled"),
+        CatalogError::Unavailable => crate::tr!("independent.unavailable"),
+    }
+}
+
+fn caption(hit: &CatalogHit) -> String {
+    let mut fields = Vec::new();
+    if !hit.artists.is_empty() {
+        fields.push(hit.artists.join(", "));
+    }
+    if let Some(album) = &hit.album
+        && album != &hit.title
+    {
+        fields.push(album.clone());
+    }
+    if let Some(year) = hit.year {
+        fields.push(year.to_string());
+    }
+    if let Some(edition) = &hit.edition {
+        fields.push(edition.clone());
+    }
+    fields.join(" · ")
+}
+
+fn public_origin_label(hit: &CatalogHit, link: &PublicLink) -> Option<&'static str> {
+    let source = CatalogSource::from_link(link)?;
+    Some(match source {
+        CatalogSource::Discogs if hit.link.same_address(link) => DISCOGS_DATA_CREDIT,
+        CatalogSource::Discogs => crate::tr!("independent.discogs-link"),
+        CatalogSource::ITunes => crate::tr!("independent.apple-link"),
+        _ => source.name(),
+    })
+}
+
+fn usable_hint(hit: &CatalogHit) -> bool {
+    CatalogSource::from_link(&hit.link).is_some() && !limited_hit(hit)
+}
+
+fn original(hit: &CatalogHit) -> Option<OriginalRequest> {
+    OriginalRequest::new(hit.link.kind, &hit.title).map(|request| {
+        request.with_metadata(
+            hit.artists.first().map(String::as_str),
+            hit.album.as_deref(),
+            hit.edition.as_deref(),
+            hit.year,
+        )
+    })
+}
+
+struct PublicDisplay<'a> {
+    detail: Option<&'a CatalogResult<CatalogDetail>>,
+    hit: Option<&'a CatalogHit>,
+}
+
+impl<'a> PublicDisplay<'a> {
+    fn discogs_tracklist_origin(&self) -> Option<(&'static str, &'a str)> {
+        let detail = self.detail?.as_ref().ok()?;
+        let hit = &detail.item;
+        let link = &hit.link;
+        (link.kind == ObjectKind::Album
+            && CatalogSource::from_link(link) == Some(CatalogSource::Discogs)
+            && show_raw_tracklist(detail))
+        .then_some((DISCOGS_DATA_CREDIT, link.url.as_str()))
+    }
+}
+
+fn show_raw_tracklist(detail: &CatalogDetail) -> bool {
+    !detail.item.tracklist.is_empty()
+        && !detail
+            .related
+            .iter()
+            .any(|row| row.link.kind == ObjectKind::Track)
+}
+
+fn select_public_display<'a>(
+    link: &PublicLink,
+    detail: Option<&'a CatalogResult<CatalogDetail>>,
+    hint: Option<&'a CatalogHit>,
+    fresh: bool,
+) -> PublicDisplay<'a> {
+    static EXPIRED: CatalogResult<CatalogDetail> = Err(CatalogError::Temporary(Duration::ZERO));
+    static WRONG_ADDRESS: CatalogResult<CatalogDetail> = Err(CatalogError::Missing);
+    let detail = match detail {
+        Some(Err(CatalogError::Missing | CatalogError::CredentialRequired)) => detail,
+        Some(Ok(page)) if !page.item.link.same_address(link) => Some(&WRONG_ADDRESS),
+        _ if !fresh => Some(&EXPIRED),
+        detail => detail,
+    };
+    let hit = match detail {
+        Some(Ok(page)) => Some(&page.item),
+        Some(Err(CatalogError::Missing | CatalogError::CredentialRequired)) => None,
+        _ => hint.filter(|hit| hit.link.same_address(link)),
+    };
+    PublicDisplay { detail, hit }
+}
+
+pub(in crate::ui::music) enum PublicRowKind<'a> {
+    Search(&'a FocusHandle),
+    Related,
+}
+
+pub(super) struct RelationFocus {
+    origin: PublicRelation,
+    guard: Option<FocusHandle>,
+    applied: Option<(usize, FocusHandle)>,
+}
+
+impl PublicRelation {
+    fn from_hit(hit: &CatalogHit) -> Self {
+        Self {
+            link: hit.link.clone(),
+            disc_track: hit.disc_track,
+        }
+    }
+
+    fn matches_hit(&self, hit: &CatalogHit) -> bool {
+        self.link.same_address(&hit.link) && self.disc_track == hit.disc_track
+    }
+
+    fn find(&self, detail: &CatalogDetail) -> Option<usize> {
+        let mut rows = detail
+            .related
+            .iter()
+            .enumerate()
+            .filter(|(_, hit)| self.matches_hit(hit))
+            .filter(|(_, hit)| CatalogSource::from_link(&hit.link).is_some());
+        let (index, _) = rows.next()?;
+        rows.next().is_none().then_some(index)
+    }
+}
+
+impl MainView {
+    pub(in crate::ui) fn restore_public_relation_focus(
+        &mut self,
+        origin: PublicRelation,
+        guard: Option<FocusHandle>,
+    ) {
+        self.music.public_relation_focus = Some(RelationFocus {
+            origin,
+            guard,
+            applied: None,
+        });
+    }
+
+    pub(in crate::ui) fn public_relation_focus_guard(&self) -> Option<Option<FocusHandle>> {
+        self.music
+            .public_relation_focus
+            .as_ref()
+            .filter(|focus| focus.applied.is_none())
+            .map(|focus| focus.guard.clone())
+    }
+
+    pub(in crate::ui) fn follow_public_relation_focus(&mut self, guard: FocusHandle) {
+        if let Some(focus) = &mut self.music.public_relation_focus {
+            focus.guard = Some(guard);
+        }
+    }
+
+    pub(in crate::ui) fn cancel_public_relation_focus(&mut self) {
+        if self
+            .music
+            .public_relation_focus
+            .as_ref()
+            .is_some_and(|focus| focus.applied.is_none())
+        {
+            self.music.public_relation_focus = None;
+        }
+    }
+
+    pub(in crate::ui) fn take_public_relation_focus(
+        &mut self,
+        cx: &Context<Self>,
+    ) -> Option<FocusHandle> {
+        let focus = self.music.public_relation_focus.as_ref()?;
+        if focus.applied.is_some() {
+            return None;
+        }
+        let Route::PublicMusic { link } = self.workspace.routes.current() else {
+            return None;
+        };
+        let detail = self.public_display(link).detail?;
+        let index = detail
+            .as_ref()
+            .ok()
+            .and_then(|page| focus.origin.find(page));
+        let Some(index) = index else {
+            self.music.public_relation_focus = None;
+            return None;
+        };
+        let handle = cx
+            .focus_handle()
+            .tab_index(FIRST_RESULT_TAB_INDEX + index as isize)
+            .tab_stop(true);
+        self.music.public_relation_focus.as_mut()?.applied = Some((index, handle.clone()));
+        Some(handle)
+    }
+
+    fn public_display(&self, link: &PublicLink) -> PublicDisplay<'_> {
+        select_public_display(
+            link,
+            self.music.public_detail.as_ref(),
+            self.music.public_hint.as_ref(),
+            self.fresh_public_display(),
+        )
+    }
+
+    pub(in crate::ui) fn public_atmosphere<'a>(&'a self, link: &PublicLink) -> PageAtmosphere<'a> {
+        let artwork = self
+            .public_display(link)
+            .hit
+            .and_then(|hit| hit.artwork.as_deref());
+        PageAtmosphere::local(link.kind, &[&link.platform, &link.url], artwork)
+    }
+
+    fn open_public_result(
+        &mut self,
+        hit: CatalogHit,
+        origin: Option<PublicRelation>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let link = hit.link.clone();
+        let fallback = Route::PublicMusic { link: link.clone() };
+        let canonical = hit.canonical.clone();
+        let hint = usable_hint(&hit).then_some(hit);
+        let Some(id) = canonical.filter(|_| super::catalog_route::is_catalogue_kind(link.kind))
+        else {
+            self.navigate_public_result(fallback, hint, origin, window, cx);
+            return;
+        };
+        let kind = link.kind;
+        let selection = self.workspace.routes.selection().0;
+        self.music.catalog_address = Some(cx.spawn_in(window, async move |view, cx| {
+            let entity = crate::runtime::database()
+                .spawn(move || {
+                    let entity = crate::storage::Store::open_default()
+                        .ok()?
+                        .catalog_entity(&id)
+                        .ok()??;
+                    (entity.kind == kind).then_some(entity)
+                })
+                .await;
+            let _ = view.update_in(cx, |view, window, cx| {
+                if view.workspace.routes.selection().0 != selection {
+                    return;
+                }
+                view.music.catalog_address = None;
+                let route =
+                    entity.and_then(|entity| {
+                        let home = view.state.home_view()?.0;
+                        let binding = entity.preferred.iter().chain(&entity.bindings).find_map(
+                            |binding| {
+                                let mut accounts = home.accounts.iter().filter(|a| {
+                                    a.provider == binding.object.provider
+                                        && binding
+                                            .profile
+                                            .as_deref()
+                                            .is_none_or(|id| id == a.profile.id.as_str())
+                                });
+                                let account = accounts.next()?;
+                                if accounts.next().is_some() {
+                                    return None;
+                                }
+                                Some(MusicTarget {
+                                    object: binding.object.clone(),
+                                    profile: Some(account.profile.id.clone()),
+                                    title: String::new(),
+                                    artwork: None,
+                                })
+                            },
+                        )?;
+                        Some(Route::Catalog {
+                            id: entity.id,
+                            hint: binding,
+                        })
+                    });
+                if let Some(route) = route {
+                    view.navigate_public_result(route, None, origin, window, cx);
+                } else {
+                    view.navigate_public_result(fallback, hint, origin, window, cx);
+                }
+            });
+        }));
+    }
+
+    fn navigate_public_result(
+        &mut self,
+        route: Route,
+        hint: Option<CatalogHit>,
+        origin: Option<PublicRelation>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.navigate_with_public_relation(route.clone(), origin, window, cx);
+        if matches!(route, Route::PublicMusic { .. })
+            && self.workspace.routes.current().same_destination(&route)
+        {
+            self.music.public_hint = hint;
+            cx.notify();
+        }
+    }
+
+    pub(super) fn arm_public_expiry(&mut self, limited: bool, cx: &mut Context<Self>) {
+        if limited && self.music.public_display_window.is_some() {
+            return;
+        }
+        self.music.public_display_window = limited.then(DisplayWindow::new);
+        self.music.public_display_timer = limited.then(|| {
+            cx.spawn(async move |view, cx| {
+                cx.background_executor().timer(DISPLAY_TTL).await;
+                let _ = view.update(cx, |view, cx| {
+                    view.music.search.expire_public_hits();
+                    if let Some(Ok(detail)) = &view.music.public_detail
+                        && (limited_hit(&detail.item) || detail.related.iter().any(limited_hit))
+                    {
+                        view.music.public_detail =
+                            Some(Err(CatalogError::Temporary(Duration::ZERO)));
+                    }
+                    cx.notify();
+                });
+            })
+        });
+    }
+
+    pub(super) fn fresh_public_display(&self) -> bool {
+        self.music
+            .public_display_window
+            .is_none_or(DisplayWindow::current)
+    }
+
+    pub(super) fn load_public_detail(&mut self, link: PublicLink, cx: &mut Context<Self>) {
+        #[cfg(test)]
+        if tests::defer_public_detail(cx) {
+            self.music.public_detail = None;
+            return;
+        }
+        if CatalogSource::from_link(&link).is_none() {
+            self.music.public_detail = Some(Err(CatalogError::Missing));
+            return;
+        }
+        if self
+            .music
+            .public_display_window
+            .is_some_and(|window| !window.current())
+        {
+            self.arm_public_expiry(false, cx);
+        }
+        self.music.public_detail = None;
+        self.music.request = Some(run_job(
+            cx,
+            move |stop, tx| {
+                let detail = independent::detail(&link, &crate::model::region(), stop);
+                if !stop.load(Ordering::Relaxed) {
+                    let _ = tx.try_send(detail);
+                }
+                Ok(())
+            },
+            |view, result, cx| {
+                let limited = result.as_ref().is_ok_and(|page| {
+                    limited_hit(&page.item) || page.related.iter().any(limited_hit)
+                });
+                view.arm_public_expiry(limited, cx);
+                view.music.public_detail = Some(result);
+                cx.notify();
+            },
+            |view, result, _| {
+                if result.is_err() {
+                    view.music.public_detail = Some(Err(CatalogError::Unavailable));
+                }
+            },
+        ));
+    }
+
+    pub(super) fn public_origins(&self, hit: &CatalogHit, index: usize, cx: &Context<Self>) -> Div {
+        let mut seen = Vec::new();
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(4.))
+            .children(
+                std::iter::once(&hit.link)
+                    .chain(hit.sources.iter())
+                    .filter_map(|link| {
+                        let label = public_origin_label(hit, link)?;
+                        if seen.contains(&link.url) {
+                            return None;
+                        }
+                        seen.push(link.url.clone());
+                        let url = link.url.clone();
+                        Some(
+                            ControlVariant::TextAction
+                                .text_button(
+                                    Button::new(
+                                        format!("public-origin-{index}-{}", seen.len()),
+                                        label,
+                                    )
+                                    .variant(Variant::Light)
+                                    .size(Size::Xs),
+                                    self.glass_controls(cx),
+                                )
+                                .on_click(move |_, _, cx| cx.open_url(&url)),
+                        )
+                    }),
+            )
+    }
+
+    pub(in crate::ui::music) fn public_catalog_row(
+        &self,
+        hit: &CatalogHit,
+        kind: PublicRowKind<'_>,
+        index: usize,
+        cx: &Context<Self>,
+    ) -> Div {
+        let target = hit.clone();
+        let expires = limited_hit(hit);
+        let link = hit.link.clone();
+        let related = matches!(kind, PublicRowKind::Related);
+        let focus = match kind {
+            PublicRowKind::Search(focus) => Some(focus),
+            PublicRowKind::Related => self
+                .music
+                .public_relation_focus
+                .as_ref()
+                .filter(|focus| focus.origin.matches_hit(hit))
+                .and_then(|focus| focus.applied.as_ref())
+                .filter(|(row, _)| *row == index)
+                .map(|(_, focus)| focus),
+        };
+        let title = hit.disc_track.map_or_else(
+            || hit.title.clone(),
+            |(disc, track)| format!("{disc}.{track:02}  {}", hit.title),
+        );
+        let id = if related {
+            format!("public-music-related-{index}-{}", link.url)
+        } else {
+            format!("public-music-result-{}", link.url)
+        };
+        let valid = CatalogSource::from_link(&link).is_some();
+        let row = row(
+            id,
+            index,
+            title,
+            caption(hit),
+            SearchArtwork {
+                url: hit.artwork.as_deref(),
+                seed: None,
+                play: None,
+            },
+            None,
+            SearchRowStyle::Fluid {
+                current: None,
+                row_style: track_row::Style::new(cx, self.fluid_high_contrast(cx)),
+            },
+        )
+        .when_some(focus, |row, focus| row.track_focus(focus))
+        .on_activate(cx.listener(move |view, _, window, cx| {
+            if !valid || (expires && !view.fresh_public_display()) {
+                return;
+            }
+            if !related {
+                view.remember_catalog_result_focus(SearchResultKey::Public(link.clone()));
+            }
+            let origin = related.then(|| PublicRelation::from_hit(&target));
+            view.open_public_result(target.clone(), origin, window, cx);
+        }));
+        let request = (related && hit.link.kind == ObjectKind::Track && !expires)
+            .then(|| original(hit))
+            .flatten();
+        div()
+            .flex()
+            .flex_col()
+            .min_w_0()
+            .child(
+                div()
+                    .flex()
+                    .min_w_0()
+                    .items_center()
+                    .child(row.min_w_0().flex_1())
+                    .children(request.map(|request| {
+                        self.acquisition_entrypoint_at(
+                            request,
+                            format!("public-track-original-{index}"),
+                            4_000 + index as isize,
+                            cx,
+                        )
+                    })),
+            )
+            .child(self.public_origins(hit, index, cx))
+    }
+
+    pub(super) fn public_music_card(
+        &self,
+        link: &PublicLink,
+        compact: bool,
+        width: f32,
+        cx: &Context<Self>,
+    ) -> Div {
+        let display = self.public_display(link);
+        let discogs_tracklist_credit = display.discogs_tracklist_origin();
+        let PublicDisplay { detail, hit } = display;
+        let mut page = div().flex().flex_col().gap(px(12.)).max_w(px(1040.));
+        if let Some(hit) = hit {
+            page = page
+                .child(self.public_music_header(hit, compact, width, cx))
+                .child(status(
+                    "public-music-rights",
+                    crate::tr!("independent.metadata-only"),
+                ));
+        } else {
+            page = page.child(heading("public-music-title", link.kind.label()));
+        }
+        let Some(Ok(detail)) = detail else {
+            if let Some(Err(error)) = detail {
+                let target = link.clone();
+                return page
+                    .child(status("public-music-error", error_label(error)))
+                    .when(CatalogSource::from_link(link).is_some(), |page| {
+                        page.child(
+                            Button::new("public-music-retry", crate::tr!("action.retry"))
+                                .variant(Variant::Light)
+                                .disabled(self.music_request_pending())
+                                .on_click(cx.listener(move |view, _, _, cx| {
+                                    view.load_public_detail(target.clone(), cx);
+                                })),
+                        )
+                    });
+            }
+            return page.child(status(
+                "public-music-loading",
+                crate::tr!("independent.loading"),
+            ));
+        };
+        if detail.partial {
+            page = page.child(status(
+                "public-music-partial",
+                crate::tr!("independent.detail-partial"),
+            ));
+        }
+        let hit = &detail.item;
+        for kind in [ObjectKind::Artist, ObjectKind::Album, ObjectKind::Track] {
+            let related: Vec<_> = detail
+                .related
+                .iter()
+                .enumerate()
+                .filter(|(_, r)| r.link.kind == kind)
+                .collect();
+            if related.is_empty() {
+                continue;
+            }
+            let (id, label) = match kind {
+                ObjectKind::Artist => ("public-music-artists", crate::tr!("library.artists")),
+                ObjectKind::Album if hit.link.kind == ObjectKind::Artist => (
+                    "public-music-discography",
+                    crate::tr!("catalog.discography"),
+                ),
+                ObjectKind::Album => ("public-music-releases", crate::tr!("catalog.releases")),
+                _ => ("public-music-related", crate::tr!("independent.tracklist")),
+            };
+            page =
+                page.child(heading(id, label).text_size(px(tokens::text::SECTION_TITLE)))
+                    .children(related.into_iter().map(|(i, hit)| {
+                        self.public_catalog_row(hit, PublicRowKind::Related, i, cx)
+                    }));
+        }
+        page.when(show_raw_tracklist(detail), |page| {
+            page.child(
+                heading(
+                    "public-music-tracklist",
+                    crate::tr!("independent.tracklist"),
+                )
+                .text_size(px(tokens::text::SECTION_TITLE)),
+            )
+            .children(discogs_tracklist_credit.map(|(label, url)| {
+                let url = url.to_owned();
+                ControlVariant::TextAction
+                    .text_button(
+                        Button::new("public-music-tracklist-discogs-credit", label)
+                            .variant(Variant::Light)
+                            .size(Size::Xs),
+                        self.glass_controls(cx),
+                    )
+                    .on_click(move |_, _, cx| cx.open_url(&url))
+            }))
+            .children(hit.tracklist.iter().enumerate().map(|(i, title)| {
+                div()
+                    .id(("public-music-track-name", i))
+                    .role(Role::ListItem)
+                    .px(px(8.))
+                    .py(px(4.))
+                    .child(format!("{}. {}", i + 1, title))
+            }))
+        })
+    }
+    fn public_music_header(
+        &self,
+        hit: &CatalogHit,
+        compact: bool,
+        width: f32,
+        cx: &Context<Self>,
+    ) -> Div {
+        let hero = Hero::new(hit.link.kind, width, compact);
+        let ink = detail_style::Ink::new(true, self.fluid_high_contrast(cx));
+        let metadata = caption(hit);
+        let body = hero
+            .body()
+            .child(detail_style::eyebrow(hit.link.kind.label(), ink, compact))
+            .child(hero.title(heading("public-music-title", hit.title.clone()), &hit.title))
+            .when(!metadata.is_empty(), |body| {
+                body.child(detail_style::catalog_fact(
+                    "public-music-credits",
+                    metadata,
+                    ink,
+                    compact,
+                ))
+            })
+            .child(self.public_origins(hit, usize::MAX, cx));
+        let mut actions = div().flex().flex_wrap().items_center().gap(px(6.));
+        if let Some(request) = original(hit) {
+            actions = actions.child(self.acquisition_entrypoint(request, cx));
+        }
+        hero.frame(
+            HeroArtwork {
+                image: hit.artwork.as_deref(),
+                banner: None,
+                fallback: Seed::scene(hit.link.kind.path(), &[&hit.link.platform, &hit.link.url]),
+                scale: 1.,
+            },
+            body.child(actions),
+            None,
+            self.fluid_high_contrast(cx),
+            self.music_hero_motion(),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests;

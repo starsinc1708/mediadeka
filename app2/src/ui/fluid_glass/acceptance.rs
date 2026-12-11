@@ -103,7 +103,7 @@ impl MainView {
     }
 
     pub fn appearance_error_for_capture(&self) -> Option<&str> {
-        self.appearance_error.as_deref()
+        self.appearance_writes.save_error(false)
     }
 
     pub fn fluid_frame_interval_for_capture(&self, cx: &gpui::App) -> f32 {

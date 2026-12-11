@@ -227,6 +227,44 @@ mod tests {
     }
 
     #[test]
+    fn recording_review_blocks_manual_confirmation_for_a_conflicting_isrc() {
+        let query = Query::new(IdentityScheme::RecordingMbid, MBID).unwrap();
+        let mut fixture = response();
+        fixture["artist-credit"] = json!([{"name": "Sample Artist"}]);
+        let candidates = entity::parse(&query, &fixture).unwrap();
+        let mut source = candidates.rows[0].subject.clone();
+        source.recording_mbid = None;
+        source.claims.clear();
+        source.isrc = Some("GBABC2400123".into());
+        let origin = ObjectRef::native(
+            ProviderId::Spotify,
+            ObjectKind::Track,
+            "1234567890123456789012".into(),
+        )
+        .unwrap();
+        let catalog = CatalogId::parse("00112233445566778899aabbccddeeff").unwrap();
+        let review = decision::review(&catalog, &origin, None, &source, &candidates).unwrap();
+        assert_eq!(review.state, IdentityState::Conflict);
+        assert!(review.automatic(42).is_none());
+        assert!(review.choose(&origin, None, &catalog, MBID, 42).is_none());
+
+        source.isrc = None;
+        let review = decision::review(&catalog, &origin, None, &source, &candidates).unwrap();
+        assert_eq!(review.state, IdentityState::Candidate);
+        assert!(review.automatic(42).is_none());
+        assert!(review.choose(&origin, None, &catalog, MBID, 42).is_some());
+
+        source.isrc = Some("us-abc-24-00123".into());
+        let review = decision::review(&catalog, &origin, None, &source, &candidates).unwrap();
+        assert_eq!(review.state, IdentityState::Confirmed);
+        assert_eq!(
+            review.choices[0].evidence,
+            decision::Evidence::IsrcWithMetadata
+        );
+        assert!(review.automatic(42).is_some());
+    }
+
+    #[test]
     fn review_issues_confirmation_only_with_matching_profile_and_evidence() {
         let query = Query::new(IdentityScheme::RecordingMbid, MBID).unwrap();
         let mut candidates = entity::parse(&query, &response()).unwrap();

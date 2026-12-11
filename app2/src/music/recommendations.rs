@@ -292,18 +292,26 @@ fn local_candidates(
 ) -> Result<Vec<QueueEntry>, StoreError> {
     let seed = now.div_euclid(86_400) as u64;
     let mut entries = Vec::new();
-    for (playlist, index, track) in store.recommendation_files(seed)? {
+    for fallback in [false, true] {
         if cancelled.load(Ordering::Acquire) {
             return Ok(Vec::new());
         }
-        if matches!(&track.media, Some(Media::File(path)) if path.is_file()) {
-            entries.push(QueueEntry {
-                playlist: PlaylistKey::Local(playlist),
-                playlist_revision: None,
-                index,
-                track,
-                recommendations: vec![],
-            });
+        for (playlist, index, track) in store.recommendation_files(seed, fallback)? {
+            if cancelled.load(Ordering::Acquire) {
+                return Ok(Vec::new());
+            }
+            if matches!(&track.media, Some(Media::File(path)) if path.is_file()) {
+                entries.push(QueueEntry {
+                    playlist: PlaylistKey::Local(playlist),
+                    playlist_revision: None,
+                    index,
+                    track,
+                    recommendations: vec![],
+                });
+            }
+        }
+        if !entries.is_empty() {
+            break;
         }
     }
     Ok(entries)

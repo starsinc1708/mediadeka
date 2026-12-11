@@ -188,7 +188,9 @@ impl MainView {
     }
 
     fn home_mode_switch_visible(&self, home: &HomeView) -> bool {
-        (!matches!(home.session, crate::state::ActiveSession::Guest) && !self.home.space.is_local())
+        (!self.home.space.is_local()
+            && (!matches!(home.session, crate::state::ActiveSession::Guest)
+                || self.service_home_supported(home)))
             || self.for_you_supported()
     }
 
@@ -312,6 +314,7 @@ impl MainView {
         self.home.resume = None;
         self.home.mix.clear();
         self.stop_workspace_scrolling();
+        self.cancel_workspace_scroll_restore();
         self.reset_scroll();
         self.publish_deferred_home_sources();
         self.publish_deferred_home_daily_mix(cx);
@@ -352,6 +355,7 @@ impl MainView {
         self.home.resume = None;
         self.home.mix.clear();
         self.stop_workspace_scrolling();
+        self.cancel_workspace_scroll_restore();
         self.reset_scroll();
         self.publish_deferred_home_sources();
         self.publish_deferred_home_daily_mix(cx);

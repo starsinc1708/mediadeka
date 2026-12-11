@@ -185,6 +185,7 @@ impl Library {
     }
 
     pub(super) fn init(&mut self, location: LibraryLocation, cx: &Context<MainView>) {
+        self.selection_clear();
         self.clear_projection_motion();
         self.list.jump = None;
         self.list.jump_flash = None;

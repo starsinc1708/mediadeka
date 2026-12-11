@@ -45,6 +45,25 @@ class JellyfinClientTest {
         assertFalse(hasNextJellyfinPage(100, 0, 100, 150))
     }
 
+    @Test
+    fun retriesTheFailedCatalogPageWithoutRestartingFromZero() {
+        val retained = JellyfinTrack(audioId, "First page", "Fixture", "", null)
+        val failedAppend = TvCatalogState(
+            tracks = listOf(retained),
+            error = "Offline fixture",
+            hasMore = true,
+        )
+        val failedFirstPage = TvCatalogState(error = "Offline fixture")
+        val failedAppendWithoutVisibleRows = failedAppend.copy(tracks = emptyList())
+        val query = "same submitted query"
+
+        assertEquals(TvAction.LoadNextLibrary, failedAppend.retryAction(false, query))
+        assertEquals(TvAction.LoadNextSearch, failedAppend.retryAction(true, query))
+        assertEquals(TvAction.LoadNextSearch, failedAppendWithoutVisibleRows.retryAction(true, query))
+        assertEquals(TvAction.ReloadLibrary, failedFirstPage.retryAction(false, query))
+        assertEquals(TvAction.Search(query), failedFirstPage.retryAction(true, query))
+    }
+
     private companion object {
         const val audioId = "aa123456789012345678901234567890"
     }

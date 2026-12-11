@@ -347,6 +347,10 @@ impl PlayerBar {
         self.playback.queue_revision()
     }
 
+    pub(super) fn playback_generation(&self) -> u64 {
+        self.playback.generation()
+    }
+
     pub(super) fn move_upcoming(
         &mut self,
         revision: u64,
@@ -460,6 +464,10 @@ impl PlayerBar {
         (self.playback.audio_device(), self.playback.devices())
     }
 
+    pub(super) fn playback_status(&self) -> &Status {
+        self.playback.status()
+    }
+
     pub(super) fn is_playing(&self) -> bool {
         matches!(self.playback.status(), Status::Playing)
     }
@@ -551,6 +559,7 @@ impl PlayerBar {
         }
         self.cancel_queue_restore();
         action(&mut self.playback);
+        self.refresh_original_availability(cx);
         self.publish_queue_resume(true, cx);
         self.publish_listening(cx);
         if let Some(ended) = self.playback.take_station_ended() {
@@ -891,6 +900,9 @@ impl PlayerBar {
                         let change = bar.playback.poll();
                         if change != PollChange::None {
                             bar.sync_progress(cx);
+                        }
+                        if change == PollChange::Transport {
+                            bar.refresh_original_availability(cx);
                         }
                         if change == PollChange::Transport
                             || could_go_back != bar.playback.can_previous()

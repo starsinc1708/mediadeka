@@ -53,6 +53,91 @@ fn remote(provider: ProviderId, profile: &str, id: &str, artist: &str) -> Entry 
 }
 
 #[test]
+fn smart_playlist_reports_unavailable_service_and_follows_active_account_after_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let provider = ProviderId::Spotify;
+    let rules = SmartPlaylistRules {
+        source: SmartSource::Provider(provider),
+        ..Default::default()
+    };
+    let id = store
+        .create_smart_playlist("By service", &rules)
+        .unwrap()
+        .id;
+    drop(store);
+    let store = Store::open(dir.path()).unwrap();
+    let saved = store.smart_playlist(id).unwrap().unwrap();
+    assert_eq!(saved.rules, rules);
+    let entries: Arc<[Entry]> = Arc::from([
+        remote(provider, "first", "same-id", "First artist"),
+        remote(provider, "second", "same-id", "Second artist"),
+    ]);
+    let projection = || {
+        LibraryGeneration::new_smart(
+            &store,
+            [entries.clone()],
+            &MatchLinks::default(),
+            &BTreeMap::new(),
+            &saved.rules,
+            "",
+            LibrarySort::Title,
+        )
+        .unwrap()
+    };
+    let disconnected = projection();
+    assert!(disconnected.smart_source_unavailable());
+    assert_eq!(disconnected.total, 0);
+
+    let connection = rusqlite::Connection::open(dir.path().join("mediadeka.sqlite3")).unwrap();
+    connection
+        .execute_batch(
+            "PRAGMA foreign_keys = ON;
+             INSERT INTO account (provider, profile_id, display_name, capabilities, credential_ref)
+             VALUES ('spotify', 'first', 'First', '{}', 'stub-1'),
+                    ('spotify', 'second', 'Second', '{}', 'stub-2');
+             INSERT INTO account_source VALUES ('spotify', 'first');",
+        )
+        .unwrap();
+    let assert_profile = |expected: &str| {
+        let current = projection();
+        assert!(!current.smart_source_unavailable());
+        assert_eq!(current.total, 1);
+        assert_eq!(
+            current.window(0..1).unwrap()[0].entry(&[]).key.0,
+            Scope::Provider {
+                provider,
+                profile: expected.into(),
+            }
+        );
+    };
+    assert_profile("first");
+    connection
+        .execute(
+            "UPDATE account_source SET profile_id = 'second' WHERE provider = 'spotify'",
+            [],
+        )
+        .unwrap();
+    assert_profile("second");
+    connection
+        .execute(
+            "INSERT INTO music_revoked VALUES ('spotify', 'second', 'stub-2')",
+            [],
+        )
+        .unwrap();
+    let revoked = projection();
+    assert!(revoked.smart_source_unavailable());
+    assert_eq!(revoked.total, 0);
+    connection
+        .execute(
+            "UPDATE account_source SET profile_id = 'first' WHERE provider = 'spotify'",
+            [],
+        )
+        .unwrap();
+    assert_profile("first");
+}
+
+#[test]
 fn smart_playlist_combines_alias_facts_and_keeps_source_artist_on_one_member() {
     let spotify = ProviderId::Spotify;
     let jellyfin = ProviderId::Jellyfin;
@@ -119,6 +204,70 @@ fn smart_playlist_combines_alias_facts_and_keeps_source_artist_on_one_member() {
     let mut index = smart_index([entries], &links, &BTreeMap::new(), &expired);
     apply_rules(&mut index, &rules, &expired, &links);
     assert!(index.rows.is_empty());
+}
+
+#[test]
+fn smart_playlist_local_server_tracks_require_the_current_profile() {
+    let saved = |provider: ProviderId, profile: Option<&str>, id: &str| {
+        Entry::track(
+            Scope::Local,
+            PlaylistKey::Source {
+                provider,
+                profile: profile.map(str::to_owned),
+                id: format!("track:{id}"),
+            },
+            track(
+                id,
+                "Saved",
+                "Artist",
+                Some(Media::Provider {
+                    provider,
+                    id: id.into(),
+                }),
+            ),
+            true,
+        )
+    };
+    let entries: Arc<[Entry]> = Arc::from([
+        saved(ProviderId::Jellyfin, None, "unbound-jellyfin"),
+        saved(ProviderId::OpenSubsonic, None, "unbound-opensubsonic"),
+        saved(ProviderId::Jellyfin, Some("home"), "home-track"),
+        saved(ProviderId::Jellyfin, Some("away"), "away-track"),
+        saved(ProviderId::YouTubeMusic, None, "public-track"),
+        local("original.flac", "Original", "Artist"),
+    ]);
+    let visible = |profile: Option<&str>| {
+        let facts = SmartPlaylistFacts {
+            active_profiles: profile
+                .map(|profile| (ProviderId::Jellyfin, profile.to_owned()))
+                .into_iter()
+                .collect(),
+            ..SmartPlaylistFacts::default()
+        };
+        let index = smart_index(
+            [Arc::clone(&entries)],
+            &MatchLinks::default(),
+            &BTreeMap::new(),
+            &facts,
+        );
+        let mut ids: Vec<_> = index
+            .rows
+            .iter()
+            .flat_map(LibraryRow::entries)
+            .map(|entry| entry.identity().unwrap().id)
+            .collect();
+        ids.sort();
+        ids
+    };
+    assert_eq!(
+        visible(Some("home")),
+        ["home-track", "original.flac", "public-track"]
+    );
+    assert_eq!(
+        visible(Some("away")),
+        ["away-track", "original.flac", "public-track"]
+    );
+    assert_eq!(visible(None), ["original.flac", "public-track"]);
 }
 
 #[test]

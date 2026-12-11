@@ -21,7 +21,7 @@ sources:
   - app2/src/storage/listening_stats.rs
   - app2/src/storage/listening_integrations.rs
   - app2/src/integrations.rs
-  - app2/src/music/library/index/recordings.rs
+  - app2/src/music/library/index.rs
   - app2/src/storage/lyrics.rs
   - app2/src/storage/music.rs
   - app2/src/storage/mini_player_geometry.rs
@@ -228,6 +228,13 @@ journal_mode = WAL;
 - Запись и повторное применение профильного вида, а также запись выбора
   требуют точной пары `(provider, profile_id)` в `account`. Транзакция
   отключения удаляет для этой пары применённые виды и намерения `space-view`.
+- При отключении последнего профиля стартовый режим становится гостевым.
+  Локальные файлы, ручные плейлисты и локальные записи истории остаются.
+  Снимки отключённого аккаунта удаляются, его прежняя привязка больше не
+  может опубликовать новый снимок. Удаление внешних привязок не сбрасывает
+  старые `CatalogId` объединённых сущностей, если их каноническая цель всё
+  ещё имеет независимый источник. При потере всех привязок удаляются и
+  цель, и её перенаправления в той же транзакции ([TIM-182](https://linear.app/timofey-argus/issue/TIM-182)).
 - [Резервная копия профиля](profile-backup.md) не читает credentials, vault и
   аккаунтные секреты; `account`/`account_source` используются только в
   `EXISTS` для проверки действующей привязки. `startup`, `credential_*`,

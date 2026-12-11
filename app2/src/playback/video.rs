@@ -950,15 +950,14 @@ impl Playback {
                 self.needs_refresh = true;
                 self.restore_tracks = true;
             }
-            Event::End {
-                result: Err(error), ..
+            Event::End { id, result } if self.entry_id == Some(id) => {
+                result?;
+                if self.loaded {
+                    self.snapshot.ended = true;
+                    self.advance_pending = true;
+                }
             }
-            | Event::CommandError(error) => return Err(error.into()),
-            Event::End { id, result: Ok(()) } if self.loaded && self.entry_id == Some(id) => {
-                self.snapshot.ended = true;
-                self.advance_pending = true;
-            }
-            Event::End { result: Ok(()), .. } => {}
+            Event::CommandError(error) => return Err(error.into()),
             Event::UnexpectedStop | Event::Overflow => {
                 return Err(PlaybackError::EngineStopped);
             }

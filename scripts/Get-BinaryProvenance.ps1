@@ -6,25 +6,53 @@ param(
     [string]$Features = '',
     [string]$CargoProfile = '',
     [string]$ExpectedSha256 = '',
-    [string]$OutputFile = ''
+    [string]$OutputFile = '',
+    [switch]$VerifyArtifact
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 $repositoryRoot = Split-Path -Parent $PSScriptRoot
-$binaryPath = [System.IO.Path]::GetFullPath($Binary)
+function Get-ProvenancePath([string]$Path) {
+    $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
+}
+
+function Test-ProvenanceChild([string]$Child, [string]$Parent) {
+    $comparison = if ([IO.Path]::DirectorySeparatorChar -eq '\') {
+        [StringComparison]::OrdinalIgnoreCase
+    } else {
+        [StringComparison]::Ordinal
+    }
+    $prefix = $Parent.TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
+    $Child.StartsWith($prefix, $comparison)
+}
+
+$binaryPath = Get-ProvenancePath $Binary
 if ([string]::IsNullOrWhiteSpace($TargetDir)) {
     $TargetDir = $env:CARGO_TARGET_DIR
 }
 if ([string]::IsNullOrWhiteSpace($TargetDir)) {
     throw 'Specify -TargetDir or CARGO_TARGET_DIR for this worktree.'
 }
-$targetPath = [System.IO.Path]::GetFullPath($TargetDir)
+$targetPath = Get-ProvenancePath $TargetDir
+$binaryInsideTarget = Test-ProvenanceChild $binaryPath $targetPath
+$targetInsideWorktree = Test-ProvenanceChild $targetPath $repositoryRoot
 $targetExists = Test-Path -LiteralPath $targetPath -PathType Container
 $binaryExists = Test-Path -LiteralPath $binaryPath -PathType Leaf
-$binaryInsideTarget = $binaryPath.StartsWith($targetPath.TrimEnd('\') + '\', [System.StringComparison]::OrdinalIgnoreCase)
-$targetInsideWorktree = $targetPath.StartsWith($repositoryRoot.TrimEnd('\') + '\', [System.StringComparison]::OrdinalIgnoreCase)
+if ($VerifyArtifact) {
+    if ($ExpectedSha256 -notmatch '^[a-fA-F0-9]{64}$') {
+        throw 'Verification requires a recorded 64-digit -ExpectedSha256.'
+    }
+    if (!$targetInsideWorktree -or !$binaryInsideTarget -or !$targetExists -or !$binaryExists) {
+        throw 'Verification requires an existing binary under the target directory of this worktree.'
+    }
+    for ($path = $binaryPath; (Test-ProvenanceChild $path $repositoryRoot); $path = [IO.Path]::GetDirectoryName($path)) {
+        if (([IO.File]::GetAttributes($path) -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+            throw 'Verification does not accept a symbolic link or junction in the artifact path.'
+        }
+    }
+}
 $gitRevision = (& git -C $repositoryRoot rev-parse HEAD).Trim()
 $gitBranch = (& git -C $repositoryRoot rev-parse --abbrev-ref HEAD).Trim()
 $gitStatus = @(& git -C $repositoryRoot status --porcelain=v1)
@@ -78,11 +106,14 @@ $record = [ordered]@{
         cleanTree = $gitStatus.Count -eq 0
     }
 }
+if ($VerifyArtifact -and !$sha256Matches) {
+    throw 'Binary SHA-256 does not match the recorded artifact.'
+}
 $json = $record | ConvertTo-Json -Depth 8
 if ([string]::IsNullOrWhiteSpace($OutputFile)) {
     $json
 } else {
-    $outputPath = [System.IO.Path]::GetFullPath($OutputFile)
+    $outputPath = Get-ProvenancePath $OutputFile
     $parent = Split-Path -Parent $outputPath
     if (-not (Test-Path -LiteralPath $parent)) {
         New-Item -ItemType Directory -Force -Path $parent | Out-Null

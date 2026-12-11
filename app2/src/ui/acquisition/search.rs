@@ -1,0 +1,334 @@
+use std::{
+    collections::BTreeSet,
+    path::PathBuf,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use gpui::Context;
+
+use crate::{
+    acquisition::{
+        self, Preview, ReleaseAvailability, ReleasePicker, ReleaseSelection, TorrentSearchHit,
+        TorrentSearchQuery,
+        preferences::QualityPreference,
+        quality::{ContentVersion, selection::VersionPolicy},
+    },
+    runtime,
+    ui::MainView,
+};
+
+use super::{PAGE, SelectionScope, Tone, profile};
+
+pub(super) struct PickerSummary {
+    pub(super) title: String,
+    pub(super) artist: String,
+    pub(super) album: Option<String>,
+    pub(super) edition: Option<String>,
+    pub(super) year: Option<u16>,
+    pub(super) availability: ReleaseAvailability,
+    pub(super) complete: bool,
+}
+
+#[derive(Clone)]
+pub(super) struct SearchMemo {
+    profile: PathBuf,
+    query: TorrentSearchQuery,
+    selection: ReleaseSelection,
+    checked_at: Instant,
+    hits: Vec<Arc<TorrentSearchHit>>,
+}
+
+const CHECKED_OPTIONS: usize = 8;
+const QUERY_TTL: Duration = Duration::from_secs(30);
+
+fn check_options(
+    profile: PathBuf,
+    query: TorrentSearchQuery,
+    selection: ReleaseSelection,
+) -> Result<SearchMemo, String> {
+    let hits = acquisition::search_authorized_torrents(&profile, &query)?;
+    let checked = hits
+        .into_iter()
+        .enumerate()
+        .filter_map(|(index, hit)| {
+            (index >= CHECKED_OPTIONS
+                || acquisition::preflight_search_hit(
+                    &profile,
+                    &hit,
+                    selection,
+                    VersionPolicy::Any,
+                    QualityPreference::Ask,
+                )
+                .is_ok())
+            .then(|| Arc::new(hit))
+        })
+        .collect();
+    Ok(SearchMemo {
+        profile,
+        query,
+        selection,
+        checked_at: Instant::now(),
+        hits: checked,
+    })
+}
+
+pub(super) enum SearchState {
+    Pending,
+    Results(Vec<Arc<TorrentSearchHit>>),
+    Failed(String),
+}
+
+fn selected_files(preview: &Preview, hit: &TorrentSearchHit) -> Option<(usize, BTreeSet<u32>)> {
+    if preview.catalog_digest != hit.catalog_pin || hit.file_indices.is_empty() {
+        return None;
+    }
+    let (source, entry) = preview
+        .sources
+        .iter()
+        .enumerate()
+        .find(|(_, source)| source.id == hit.source_id && source.allows_participation)?;
+    let selection: BTreeSet<_> = hit.file_indices.iter().copied().collect();
+    (selection.len() == hit.file_indices.len()
+        && selection.len() == entry.files.len()
+        && entry
+            .files
+            .iter()
+            .all(|file| selection.contains(&file.index)))
+    .then_some((source, selection))
+}
+
+fn allows_default_version(policy: VersionPolicy, version: ContentVersion) -> bool {
+    match policy {
+        VersionPolicy::Any => true,
+        VersionPolicy::Prefer(wanted) | VersionPolicy::Require(wanted) => version == wanted.into(),
+    }
+}
+
+impl super::AcquisitionUi {
+    pub(super) fn show_search_picker(
+        &mut self,
+        picker: ReleasePicker,
+        hit: Arc<TorrentSearchHit>,
+    ) -> bool {
+        let Some((source, file_indices)) = selected_files(&picker.preview, &hit) else {
+            return false;
+        };
+        let ReleasePicker {
+            preview,
+            title,
+            artist,
+            album,
+            edition,
+            year,
+            availability,
+            complete,
+        } = picker;
+        let versions_match = preview.sources[source].files.iter().all(|file| {
+            allows_default_version(
+                self.version_policy,
+                ContentVersion::from_manifest(file.version.as_deref()),
+            )
+        });
+        self.reset_selection(source);
+        self.preview_pin = Some(hit.catalog_pin.clone());
+        self.preview = Some(Arc::new(preview));
+        if versions_match {
+            self.selected =
+                SelectionScope::for_request(self.request.as_ref()).default_selection(file_indices);
+        }
+        self.selected_hit = Some(hit);
+        self.picker_summary = Some(PickerSummary {
+            title,
+            artist,
+            album,
+            edition,
+            year,
+            availability,
+            complete,
+        });
+        self.selection_jump = true;
+        true
+    }
+}
+
+impl MainView {
+    pub(super) fn start_original_search(&mut self, cx: &mut Context<Self>) {
+        self.search_music_options(true, cx);
+    }
+
+    pub(super) fn search_music_options(&mut self, refresh: bool, cx: &mut Context<Self>) {
+        let pane = &mut self.acquisition;
+        let Some(request) = pane.request.as_ref() else {
+            return;
+        };
+        let query = request.query();
+        let selection = match SelectionScope::for_request(Some(request)) {
+            SelectionScope::SingleTrack => ReleaseSelection::Track,
+            SelectionScope::ReleaseFiles => ReleaseSelection::WholeRelease,
+        };
+        let memo = (!refresh).then(|| pane.search_memo.clone()).flatten();
+        let epoch = pane.search_epoch.wrapping_add(1);
+        pane.search_epoch = epoch;
+        pane.search_page = 0;
+        pane.search = Some(SearchState::Pending);
+        pane.clear_preview();
+        pane.notice = None;
+        pane.pending_hit = false;
+        pane.selection_jump = false;
+        pane.search_task = Some(cx.spawn(async move |view, cx| {
+            let result = runtime::disk()
+                .spawn(move || {
+                    let profile = profile()?;
+                    if let Some(memo) = memo
+                        && memo.profile == profile
+                        && memo.query == query
+                        && memo.selection == selection
+                        && memo.checked_at.elapsed() < QUERY_TTL
+                    {
+                        return Ok(memo);
+                    }
+                    check_options(profile, query, selection)
+                })
+                .await;
+            let _ = view.update(cx, |view, cx| {
+                let pane = &mut view.acquisition;
+                if pane.search_epoch == epoch {
+                    pane.search_task = None;
+                    pane.search = Some(match result {
+                        Ok(memo) => {
+                            let hits = memo.hits.clone();
+                            pane.search_memo = Some(memo);
+                            SearchState::Results(hits)
+                        }
+                        Err(error) => SearchState::Failed(error),
+                    });
+                    cx.notify();
+                }
+            });
+        }));
+        cx.notify();
+    }
+
+    pub(super) fn choose_search_result(
+        &mut self,
+        hit: Arc<TorrentSearchHit>,
+        cx: &mut Context<Self>,
+    ) {
+        let pane = &mut self.acquisition;
+        if pane.task.is_some() {
+            return;
+        }
+        let Some(SearchState::Results(hits)) = pane.search.as_ref() else {
+            return;
+        };
+        if !hits.iter().any(|current| Arc::ptr_eq(current, &hit)) {
+            return;
+        }
+        self.open_authorized_search_hit(hit, cx);
+    }
+
+    pub(super) fn open_authorized_search_hit(
+        &mut self,
+        hit: Arc<TorrentSearchHit>,
+        cx: &mut Context<Self>,
+    ) {
+        let pane = &mut self.acquisition;
+        if pane.task.is_some() {
+            return;
+        }
+        let epoch = pane.search_epoch;
+        let version = pane.version_policy;
+        let quality = pane.quality_preference.quality();
+        let selection = match SelectionScope::for_request(pane.request.as_ref()) {
+            SelectionScope::SingleTrack => ReleaseSelection::Track,
+            SelectionScope::ReleaseFiles => ReleaseSelection::WholeRelease,
+        };
+        pane.clear_preview();
+        pane.notice = None;
+        pane.pending_hit = true;
+        pane.task = Some(cx.spawn(async move |view, cx| {
+            let candidate = hit.clone();
+            let result = runtime::disk()
+                .spawn(move || {
+                    let profile = profile()?;
+                    acquisition::preflight_search_hit(
+                        &profile, &candidate, selection, version, quality,
+                    )
+                })
+                .await;
+            let _ = view.update(cx, |view, cx| {
+                let pane = &mut view.acquisition;
+                pane.task = None;
+                if pane.search_epoch == epoch {
+                    pane.pending_hit = false;
+                    match result {
+                        Ok(preflight) => {
+                            if pane.show_search_picker(preflight.picker, hit) {
+                                if pane.version_policy == version
+                                    && pane.quality_preference.quality() == quality
+                                    && let Some(recommendation) = preflight.recommendation
+                                    && !recommendation.version_fallback
+                                {
+                                    pane.selected =
+                                        recommendation.file_indices.into_iter().collect();
+                                } else {
+                                    pane.selected.clear();
+                                }
+                            } else {
+                                pane.notice = Some((
+                                    crate::tr!("acq.search-expired-result").into(),
+                                    Tone::Error,
+                                ));
+                            }
+                        }
+                        Err(error) => pane.notice = Some((error, Tone::Error)),
+                    }
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    pub(super) fn original_search_page(&mut self, next: bool, cx: &mut Context<Self>) {
+        let pane = &mut self.acquisition;
+        if let Some(SearchState::Results(hits)) = &pane.search {
+            let last = hits.len().saturating_sub(1) / PAGE;
+            pane.search_page = if next {
+                (pane.search_page + 1).min(last)
+            } else {
+                pane.search_page.saturating_sub(1)
+            };
+            cx.notify();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn version_preference_never_preselects_an_unknown_or_conflicting_rating() {
+        use super::{ContentVersion, VersionPolicy, allows_default_version};
+        use crate::acquisition::quality::selection::KnownVersion;
+        for policy in [
+            VersionPolicy::Prefer(KnownVersion::Explicit),
+            VersionPolicy::Require(KnownVersion::Explicit),
+        ] {
+            assert!(allows_default_version(policy, ContentVersion::Explicit));
+            assert!(!allows_default_version(policy, ContentVersion::Clean));
+            assert!(!allows_default_version(policy, ContentVersion::Unknown));
+            assert!(!allows_default_version(
+                policy,
+                ContentVersion::from_manifest(Some("Explicit (Remaster)"))
+            ));
+        }
+        let clean = VersionPolicy::Prefer(KnownVersion::Clean);
+        assert!(allows_default_version(clean, ContentVersion::Clean));
+        assert!(!allows_default_version(clean, ContentVersion::Explicit));
+        assert!(allows_default_version(
+            VersionPolicy::Any,
+            ContentVersion::Unknown
+        ));
+    }
+}

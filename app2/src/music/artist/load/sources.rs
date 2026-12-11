@@ -158,6 +158,7 @@ impl Request<'_> {
         let candidates = catalog::search(
             account.provider,
             &credentials,
+            &account.profile,
             ObjectKind::Artist,
             &origin.page.title,
             self.cancelled,

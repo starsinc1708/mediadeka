@@ -30,21 +30,25 @@ pub(crate) enum SourcePreference {
     Only(SourceKey),
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum SourceFallback {
-    PreferredProfile(ProviderId),
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct SourceFallback {
+    pub(crate) preferred_profile: Option<ProviderId>,
+    pub(crate) uncensored_version: bool,
 }
 
 impl SourceFallback {
-    pub(crate) fn label(self) -> String {
-        match self {
-            Self::PreferredProfile(provider) => {
-                crate::trf!(
-                    "playback.preferred-profile-unavailable",
-                    provider = provider.display_name()
-                )
-            }
-        }
+    pub(crate) fn profile_label(self) -> Option<String> {
+        self.preferred_profile.map(|provider| {
+            crate::trf!(
+                "playback.preferred-profile-unavailable",
+                provider = provider.display_name()
+            )
+        })
+    }
+
+    pub(crate) fn version_label(self) -> Option<&'static str> {
+        self.uncensored_version
+            .then(|| crate::tr!("playback.uncensored-version-unavailable"))
     }
 }
 
@@ -108,15 +112,27 @@ impl SourcePriority {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum SourceReadiness {
+    Standard,
+    NeedsVerification,
+}
+
 #[derive(Clone)]
 pub(crate) struct SourceOption {
     pub key: SourceKey,
     pub source: SoundSource,
     pub quality: Option<AudioQuality>,
     pub label_detail: Option<String>,
+    pub readiness: SourceReadiness,
 }
 
 impl SourceOption {
+    pub(crate) fn readiness_label(&self) -> Option<&'static str> {
+        (self.readiness == SourceReadiness::NeedsVerification)
+            .then_some(crate::tr!("player.verify-managed-original-on-play"))
+    }
+
     pub(crate) fn label(&self) -> String {
         let mut label = self.source.label().to_owned();
         if let Some(detail) = &self.label_detail {
@@ -129,8 +145,35 @@ impl SourceOption {
     }
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct StrictRetry {
+    pub provider: ProviderId,
+    profile: Option<String>,
+    paused: bool,
+}
+
+impl StrictRetry {
+    pub(super) fn into_start(self) -> SourceStart {
+        SourceStart {
+            preference: SourcePreference::StrictProfile(self.provider, self.profile),
+            paused: self.paused,
+        }
+    }
+}
+
 #[derive(Clone, Default)]
 pub(super) struct SourceStart {
     pub preference: SourcePreference,
     pub paused: bool,
+}
+
+impl SourceStart {
+    pub(super) fn strict_retry(&self) -> Option<StrictRetry> {
+        let (provider, profile) = self.preference.strict_target()?;
+        Some(StrictRetry {
+            provider,
+            profile: profile.map(str::to_owned),
+            paused: self.paused,
+        })
+    }
 }

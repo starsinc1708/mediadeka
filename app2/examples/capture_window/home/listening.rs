@@ -10,10 +10,16 @@ use gpui::{
 };
 use mediadeka::MainView;
 
-use super::{Scene, activate_control, click, draw, mix::accessibility_tree};
-use crate::sound::{activate_accessibility, node};
+use super::{
+    Scene, activate_control, click, draw,
+    mix::{accessibility_tree, wait_until},
+    move_menu_cursor,
+};
+use crate::sound::{accessibility, activate_accessibility, node, node_label};
 
 const QUEUE_TRIGGER: &str = "home-for-you-queue";
+const MODE: &str = "home-mode-select";
+const SPACE: &str = "home-space-select";
 
 pub(super) async fn capture(
     id: i64,
@@ -135,6 +141,7 @@ pub(super) async fn capture(
         }))?,
     )?;
     if compact {
+        capture_local_for_you(view, raw, scene, output, cx).await?;
         let origin = view.update(cx, |view, _, _| view.home_for_you_origin_for_capture())?;
         view.update(cx, |view, _, cx| {
             view.set_home_scroll_offset_for_capture((origin - 6.).max(0.), cx)
@@ -145,10 +152,16 @@ pub(super) async fn capture(
             Some(&output.join(format!("home-{}-for-you.png", scene.name))),
             cx,
         )?;
-        let tree = accessibility_tree(raw, cx)?;
-        if node(&tree, QUEUE_TRIGGER).is_none_or(|button| {
-            button["aria"]["label"] != "Очередь · 2" || button["aria"]["expanded"] != false
-        }) {
+        let tree = accessibility(
+            raw,
+            &output.join(format!("home-{}-for-you.json", scene.name)),
+            cx,
+        )?;
+        if node(&tree, "home-for-you").is_none_or(|group| group["aria"]["role"] != "Group")
+            || node(&tree, QUEUE_TRIGGER).is_none_or(|button| {
+                button["aria"]["label"] != "Очередь · 2" || button["aria"]["expanded"] != false
+            })
+        {
             return Err(
                 io::Error::other("Состояние кнопки «Очередь» на главной недоступно.").into(),
             );
@@ -163,6 +176,11 @@ pub(super) async fn capture(
             raw,
             scene,
             Some(&output.join(format!("home-{}-for-you-queue.png", scene.name))),
+            cx,
+        )?;
+        accessibility(
+            raw,
+            &output.join(format!("home-{}-for-you-queue.json", scene.name)),
             cx,
         )?;
         for (action, tab, marker) in [
@@ -204,4 +222,138 @@ pub(super) async fn capture(
         }
     }
     Ok(())
+}
+
+async fn capture_local_for_you(
+    view: WindowHandle<MainView>,
+    raw: AnyWindowHandle,
+    scene: Scene,
+    output: &Path,
+    cx: &mut AsyncApp,
+) -> gpui::Result<()> {
+    let player = |cx: &mut AsyncApp| {
+        view.update(cx, |view, _, cx| {
+            view.home_listening_playback_for_capture(cx)
+        })
+    };
+    let before = player(cx)?;
+    draw(raw, scene, None, cx)?;
+    activate_control(raw, SPACE, cx)?;
+    draw(raw, scene, None, cx)?;
+    move_menu_cursor(raw, "down", 1, cx)?;
+    wait_until(
+        raw,
+        cx,
+        "Локальный обзор с тестовой музыкой",
+        |tree, _| {
+            (node_label(tree, SPACE) == Some("Пространство · На компьютере")
+                && node_label(tree, MODE) == Some("Режим главной · Обзор"))
+            .then_some(())
+        },
+    )
+    .await?;
+    let overview = scope_frame(raw, scene, output, "local-overview", cx)?;
+    if node(&overview, "home-for-you").is_some() || node(&overview, "refresh").is_some() {
+        return Err(io::Error::other("Локальный обзор смешан с персональной лентой.").into());
+    }
+    activate_control(raw, MODE, cx)?;
+    let menu = scope_frame(raw, scene, output, "local-modes", cx)?;
+    if !local_for_you_offered(&menu) {
+        return Err(io::Error::other(
+            "Локальная музыка должна разрешать «Для вас», но не «Главную площадки».",
+        )
+        .into());
+    }
+    move_menu_cursor(raw, "down", 1, cx)?;
+    let selected = scope_frame(raw, scene, output, "local-for-you", cx)?;
+    let after = player(cx)?;
+    if before["playing"] != true
+        || before["length"] != 2
+        || before["current_index"] != 0
+        || before != after
+    {
+        return Err(io::Error::other("Смена режима прервала тестовое воспроизведение.").into());
+    }
+    let feeds = view.update(cx, |view, _, _| view.combined_home_semantics_for_capture())?;
+    if node_label(&selected, SPACE) != Some("Пространство · На компьютере")
+        || node_label(&selected, MODE) != Some("Режим главной · Для вас")
+        || selected["gpui_focus"]
+            .as_str()
+            .is_none_or(|id| selected["nodes"][id]["element_id"] != "Name(\"home-mode-select\")")
+        || node(&selected, "home-personalization-toggle")
+            .is_none_or(|control| control["aria"]["role"] != "Switch")
+        || node(&selected, "home-mode-menu").is_some()
+    {
+        return Err(io::Error::other("Не открыт локальный «Для вас» с фокусом на режиме.").into());
+    }
+    if node(&selected, "home-yandex-wave").is_some()
+        || node(&selected, "home-for-you-collections-title").is_some()
+        || node(&selected, "refresh").is_some()
+        || feeds["visible"]
+            .as_array()
+            .is_none_or(|sources| !sources.is_empty())
+    {
+        return Err(
+            io::Error::other("В локальном режиме «Для вас» появилась чужая витрина.").into(),
+        );
+    }
+    fs::write(
+        output.join(format!("home-{}-local-mode-playback.json", scene.name)),
+        serde_json::to_vec_pretty(&serde_json::json!({
+            "before": before, "after": after, "feeds": feeds,
+        }))?,
+    )?;
+    Ok(())
+}
+
+fn local_for_you_offered(tree: &serde_json::Value) -> bool {
+    let menu_item_has_click = |id| {
+        node(tree, id).is_some_and(|item| {
+            item["aria"]["role"] == "MenuItem"
+                && item["aria"]["on_action"]
+                    .as_array()
+                    .is_some_and(|actions| actions.iter().any(|action| action == "Click"))
+        })
+    };
+    node(tree, "home-mode-menu").is_some_and(|menu| menu["aria"]["role"] == "Menu")
+        && node(tree, "home-mode-overview").is_some_and(|item| item["aria"]["selected"] == true)
+        && menu_item_has_click("home-mode-for-you")
+        && node(tree, "home-mode-service").is_some_and(|item| {
+            item["aria"]["role"] == "MenuItem"
+                && item["aria"]["description"] == "Главная площадки недоступна"
+                && !menu_item_has_click("home-mode-service")
+        })
+}
+
+#[cfg(test)]
+#[test]
+fn local_mode_menu_exposes_for_you_but_not_service_activation() {
+    let mut tree = serde_json::json!({"nodes": {
+        "a": {"element_id": "Name(\"home-mode-menu\")", "aria": {"role": "Menu"}},
+        "b": {"element_id": "Name(\"home-mode-overview\")", "aria": {"selected": true}},
+        "c": {"element_id": "Name(\"home-mode-service\")", "aria": {
+            "role": "MenuItem", "description": "Главная площадки недоступна"
+        }},
+        "d": {"element_id": "Name(\"home-mode-for-you\")", "aria": {
+            "role": "MenuItem", "on_action": ["Click"]
+        }}
+    }});
+    assert!(local_for_you_offered(&tree));
+    tree["nodes"]["c"]["aria"]["on_action"] = serde_json::json!(["Click"]);
+    assert!(!local_for_you_offered(&tree));
+    tree["nodes"]["c"]["aria"]["on_action"] = serde_json::Value::Null;
+    tree["nodes"]["d"]["aria"]["on_action"] = serde_json::Value::Null;
+    assert!(!local_for_you_offered(&tree));
+}
+
+fn scope_frame(
+    raw: AnyWindowHandle,
+    scene: Scene,
+    output: &Path,
+    name: &str,
+    cx: &mut AsyncApp,
+) -> gpui::Result<serde_json::Value> {
+    let path = output.join(format!("home-{}-{name}", scene.name));
+    draw(raw, scene, Some(&path.with_extension("png")), cx)?;
+    accessibility(raw, &path.with_extension("json"), cx)
 }

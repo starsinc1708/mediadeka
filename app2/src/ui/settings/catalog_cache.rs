@@ -1,4 +1,4 @@
-use gpui::{Context, Div, Global, Task, div, prelude::*, px};
+use gpui::{Context, Div, Global, Task, Window, div, prelude::*, px};
 use guise::{Button, Variant};
 
 use crate::{
@@ -63,12 +63,22 @@ pub(super) fn section(interactive: bool, glass: Material, cx: &Context<MainView>
                         )
                         .tab_order(709)
                         .disabled(!interactive || matches!(phase, Phase::Clearing))
-                        .on_click(cx.listener(|view, _, _, cx| request(view, cx))),
+                        .on_click(cx.listener(|_, _, window, cx| confirm_clear(window, cx))),
                 )
                 .when_some(hint, |row, hint| {
                     row.child(status("settings-clear-catalog-status", hint).text_size(px(13.)))
                 }),
         )
+}
+
+fn confirm_clear(window: &mut Window, cx: &mut Context<MainView>) {
+    super::offline_storage::confirm_clear(
+        crate::tr!("settings.catalog.clear"),
+        crate::tr!("settings.catalog.clear-scope"),
+        window,
+        cx,
+        request,
+    );
 }
 
 fn request(view: &mut MainView, cx: &mut Context<MainView>) {

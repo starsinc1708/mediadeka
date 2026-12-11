@@ -22,6 +22,7 @@ fn live_odyssee_prefers_the_spotify_ep() {
     let hits = provider_catalog::search(
         ProviderId::Spotify,
         &credentials,
+        &account.profile,
         ObjectKind::Track,
         "Odyssee FIBEL",
         &cancelled,
