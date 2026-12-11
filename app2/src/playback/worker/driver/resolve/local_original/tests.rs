@@ -8,13 +8,16 @@ use sha2::{Digest, Sha256};
 use crate::{
     acquisition::import::import_published,
     music::likes::LikeIdentity,
-    playback::{QueueEntry, SoundSource, SourceKey, SourcePreference, soloist::Preparation},
+    playback::{
+        QueueEntry, SoundSource, SourceKey, SourcePreference, soloist::Preparation,
+        source_choice::SourceReadiness,
+    },
     playlist::{Media, PlaylistKey},
     providers::ProviderId,
     storage::Store,
 };
 
-use super::super::{Candidate, Decision, Resolve, Route, resolve};
+use super::super::{Candidate, Decision, Resolve, Route, local_file, resolve, source_options};
 use super::is_managed_candidate;
 
 #[test]
@@ -57,6 +60,72 @@ fn managed_original_uses_the_same_verified_file_for_automatic_and_manual_load() 
         preference: SourcePreference::Automatic,
     };
     assert!(is_managed_candidate(&store, &path));
+    let check = |entry| source_options(entry, Some(&store));
+    let pending = |options: &[crate::playback::SourceOption]| {
+        options.iter().any(|option| {
+            option.key == SourceKey::Local(path.clone())
+                && option.readiness == SourceReadiness::NeedsVerification
+        })
+    };
+    assert!(pending(&check(&request.entry)));
+
+    let foreign = tempfile::tempdir().unwrap();
+    let foreign_store = Store::open(foreign.path()).unwrap();
+    assert!(source_options(&request.entry, Some(&foreign_store)).is_empty());
+    assert!(source_options(&request.entry, None).is_empty());
+    assert!(local_file(&request.entry).unwrap().is_none());
+    for preference in [
+        SourcePreference::Automatic,
+        SourcePreference::Only(SourceKey::Local(path.clone())),
+    ] {
+        request.preference = preference;
+        assert!(
+            resolve(
+                &request,
+                || Ok(foreign_store.clone()),
+                || panic!("network not expected")
+            )
+            .is_err()
+        );
+    }
+    request.preference = SourcePreference::Automatic;
+
+    let ordinary_path = profile.path().join("ordinary.flac");
+    fs::write(&ordinary_path, bytes).unwrap();
+    let mut ordinary = request.entry.clone();
+    ordinary.track.media = Some(Media::File(ordinary_path.clone()));
+    assert!(local_file(&ordinary).unwrap().is_some());
+    assert!(check(&ordinary).iter().any(|option| {
+        option.key == SourceKey::Local(ordinary_path.clone())
+            && option.readiness == SourceReadiness::Standard
+    }));
+
+    let unindexed_path = root.join(format!("{}.flac", "1".repeat(64)));
+    fs::write(&unindexed_path, bytes).unwrap();
+    let mut unindexed = request.entry.clone();
+    unindexed.track.media = Some(Media::File(unindexed_path.clone()));
+    assert!(check(&unindexed).is_empty());
+    assert!(local_file(&unindexed).unwrap().is_none());
+    let original = std::mem::replace(&mut request.entry, unindexed);
+    assert!(
+        resolve(
+            &request,
+            || Ok(store.clone()),
+            || panic!("network not expected")
+        )
+        .is_err()
+    );
+    request.preference = SourcePreference::Only(SourceKey::Local(unindexed_path));
+    assert!(
+        resolve(
+            &request,
+            || Ok(store.clone()),
+            || panic!("network not expected")
+        )
+        .is_err()
+    );
+    request.entry = original;
+    request.preference = SourcePreference::Automatic;
 
     let load = |request: &Resolve| {
         resolve(
@@ -76,8 +145,10 @@ fn managed_original_uses_the_same_verified_file_for_automatic_and_manual_load() 
     let mut different = saved.clone();
     *different.last_mut().unwrap() ^= 1;
     fs::write(&path, different).unwrap();
+    assert!(pending(&check(&request.entry)));
     assert!(load(&request).is_err());
-    fs::remove_file(path).unwrap();
+    fs::remove_file(&path).unwrap();
+    assert!(check(&request.entry).is_empty());
     assert!(load(&request).is_err());
     request.preference = SourcePreference::Automatic;
     assert!(load(&request).is_err());
@@ -171,10 +242,27 @@ fn legacy_track_confirmation_requires_manual_selection_for_acquired_audio() {
         prefer_uncensored: true,
         preference: SourcePreference::Only(SourceKey::Local(local_path)),
     };
+    let options = source_options(&request.entry, Some(&store));
+    assert!(options.iter().any(|option| {
+        option.key == SourceKey::Local(path.clone())
+            && option.readiness == SourceReadiness::NeedsVerification
+    }));
     assert!(matches!(
         resolve(&request, || Ok(store.clone()), || panic!("network not expected")),
         Ok(Route::Ready(source)) if source.source == SoundSource::LocalFile
     ));
+
+    let mut changed = fs::read(&path).unwrap();
+    *changed.last_mut().unwrap() ^= 1;
+    fs::write(&path, changed).unwrap();
+    assert!(
+        resolve(
+            &request,
+            || Ok(store.clone()),
+            || panic!("network not expected")
+        )
+        .is_err()
+    );
 }
 
 #[test]

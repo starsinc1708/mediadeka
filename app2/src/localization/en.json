@@ -1251,6 +1251,7 @@
   "player.turn-off": "Turn off",
   "player.uncensored": "Uncensored",
   "player.unmute": "Unmute",
+  "player.verify-managed-original-on-play": "Check on playback",
   "player.volume": "Volume",
   "playlist-backend.account-busy": "The connection is busy. Try again.",
   "playlist-backend.account-changed": "The connection changed.",

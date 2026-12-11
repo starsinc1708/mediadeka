@@ -193,12 +193,15 @@ impl PlayerBar {
                 } else {
                     crate::tr!("player.playback-internal")
                 };
+                let readiness = source.readiness_label();
+                let detail = readiness.unwrap_or(mode);
+                let accessible = format!("{label} · {detail}");
                 let option = source.clone();
                 ControlVariant::GhostIcon
                     .paint(
                         button(
                             format!("player-audio-source-{index}"),
-                            format!("{label} · {mode}"),
+                            accessible,
                             QUALITY_ORDER + 2 + index as isize,
                         ),
                         material,
@@ -211,7 +214,7 @@ impl PlayerBar {
                     .justify_between()
                     .gap(px(space::SM))
                     .child(div().min_w_0().truncate().child(label))
-                    .child(div().flex_none().text_color(secondary()).child(mode))
+                    .child(div().flex_none().text_color(secondary()).child(detail))
                     .on_activate(cx.listener(move |bar, _, window, cx| {
                         if bar.playback.generation() == generation {
                             let option = option.clone();

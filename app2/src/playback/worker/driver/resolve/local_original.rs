@@ -4,9 +4,41 @@ use crate::{acquisition::import::original_evidence, playback::QueueEntry, storag
 
 use super::{Candidate, Resolved, local_selection};
 
-pub(super) fn managed_location(path: &Path) -> bool {
+fn managed_location(path: &Path) -> bool {
     crate::profile::directory()
         .is_some_and(|profile| is_managed_under(&profile.join("torrent-acquisition/library"), path))
+}
+
+fn acquisition_library_location(path: &Path) -> bool {
+    fn has_acquisition_library(path: &Path) -> bool {
+        path.ancestors().skip(1).any(|parent| {
+            parent
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| {
+                    name.eq_ignore_ascii_case("library")
+                        && parent
+                            .parent()
+                            .and_then(Path::file_name)
+                            .and_then(|name| name.to_str())
+                            .is_some_and(|name| name.eq_ignore_ascii_case("torrent-acquisition"))
+                })
+        })
+    }
+
+    fn has_digest_name(path: &Path) -> bool {
+        path.file_stem()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| {
+                name.len() == 64 && name.bytes().all(|byte| byte.is_ascii_hexdigit())
+            })
+    }
+
+    (has_digest_name(path) && has_acquisition_library(path))
+        || path
+            .canonicalize()
+            .ok()
+            .is_some_and(|target| has_digest_name(&target) && has_acquisition_library(&target))
 }
 
 fn is_managed_under(root: &Path, path: &Path) -> bool {
@@ -40,11 +72,18 @@ fn is_managed_under(root: &Path, path: &Path) -> bool {
             .is_some_and(|(path, root)| path.parent() == Some(root.as_path()))
 }
 
-pub(super) fn is_managed_candidate(store: &Store, path: &Path) -> bool {
+fn is_managed_candidate(store: &Store, path: &Path) -> bool {
     store
         .acquired_library_root()
         .is_ok_and(|root| is_managed_under(&root, path))
         || managed_location(path)
+}
+
+pub(super) fn requires_current_profile_proof(store: Option<&Store>, path: &Path) -> bool {
+    store.map_or_else(
+        || managed_location(path),
+        |store| is_managed_candidate(store, path),
+    ) || acquisition_library_location(path)
 }
 
 pub(super) fn select(

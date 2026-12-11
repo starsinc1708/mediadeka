@@ -29,6 +29,7 @@ use crate::{
         AudioQuality, ExternalPlayback, PlaybackMode, QueueEntry, SoundSource, SourceFallback,
         SourceKey, SourceOption, SourcePreference, SourcePriority, is_opensubsonic_track,
         soloist::{Preparation, SoloistAudio},
+        source_choice::SourceReadiness,
     },
     playlist::Media,
     providers::{self, OpenSubsonicStream, ProviderId, StreamOffer},
@@ -206,7 +207,7 @@ pub(super) fn local_file(entry: &QueueEntry) -> Result<Option<Resolved>, String>
     let Some(Media::File(path)) = &entry.track.media else {
         return Ok(None);
     };
-    if local_original::managed_location(path) {
+    if local_original::requires_current_profile_proof(None, path) {
         return Ok(None);
     }
     local_selection(entry, path, Candidate::File, None).map(Some)
@@ -258,17 +259,16 @@ fn source_options(entry: &QueueEntry, store: Option<&Store>) -> Vec<SourceOption
     let mut decision = Decision::new(&cancelled, &[], false, Preparation::Prefetch);
     let mut options = Vec::new();
     if let Some(Media::File(path)) = &entry.track.media
-        && file_input(path).is_ok()
+        && let Some(option) = local_option(path.clone(), store)
     {
-        options.push(local_option(path.clone()));
+        options.push(option);
     }
     if let Some(store) = store {
         options.extend(
             decision
                 .matching_files(store, entry)
                 .into_iter()
-                .filter(|path| file_input(path).is_ok())
-                .map(local_option),
+                .filter_map(|path| local_option(path, Some(store))),
         );
         if !is_opensubsonic_track(&entry.playlist, &entry.track)
             && let Some(cache) = cached_selection(store, entry, &mut decision)
@@ -279,6 +279,7 @@ fn source_options(entry: &QueueEntry, store: Option<&Store>) -> Vec<SourceOption
                 source: SoundSource::Cached,
                 quality: cache.quality,
                 label_detail: None,
+                readiness: SourceReadiness::Standard,
             });
         }
         options.extend(
@@ -307,6 +308,7 @@ fn source_options(entry: &QueueEntry, store: Option<&Store>) -> Vec<SourceOption
                         source: provider_source(provider),
                         quality: None,
                         label_detail: Some(account.profile.name),
+                        readiness: SourceReadiness::Standard,
                     })
                 }),
         );
@@ -317,21 +319,30 @@ fn source_options(entry: &QueueEntry, store: Option<&Store>) -> Vec<SourceOption
             source: SoundSource::Link,
             quality: None,
             label_detail: None,
+            readiness: SourceReadiness::Standard,
         });
     }
     options
 }
 
-fn local_option(path: PathBuf) -> SourceOption {
+fn local_option(path: PathBuf, store: Option<&Store>) -> Option<SourceOption> {
+    file_input(&path).ok()?;
+    let readiness = if local_original::requires_current_profile_proof(store, &path) {
+        crate::acquisition::import::original_evidence(store?, &path)?;
+        SourceReadiness::NeedsVerification
+    } else {
+        SourceReadiness::Standard
+    };
     let label_detail = path
         .file_name()
         .map(|name| name.to_string_lossy().into_owned());
-    SourceOption {
+    Some(SourceOption {
         key: SourceKey::Local(path),
         source: SoundSource::LocalFile,
         quality: None,
         label_detail,
-    }
+        readiness,
+    })
 }
 
 fn resolve(
@@ -422,10 +433,7 @@ fn resolve(
     decision.check_cancelled()?;
     let store = open_store();
     if let Some(Media::File(path)) = &request.entry.track.media
-        && (local_original::managed_location(path)
-            || store
-                .as_ref()
-                .is_ok_and(|store| local_original::is_managed_candidate(store, path)))
+        && local_original::requires_current_profile_proof(store.as_ref().ok(), path)
     {
         let store = store.map_err(|error| crate::trf!("playback.source-profile-error", error))?;
         let file = local_original::select(
@@ -610,9 +618,7 @@ fn explicit_selection(
         SourceKey::Local(path) if matches!(&entry.track.media, Some(Media::File(file)) if file == path) => {
             if decision.rejected(&Candidate::File) {
                 None
-            } else if local_original::managed_location(path)
-                || store.is_some_and(|store| local_original::is_managed_candidate(store, path))
-            {
+            } else if local_original::requires_current_profile_proof(store, path) {
                 let store = store.ok_or(crate::tr!("playback.local-original-unavailable"))?;
                 Some(local_original::select(
                     store, entry, path, Candidate::File, decision.cancelled,
@@ -627,7 +633,7 @@ fn explicit_selection(
                 && !decision.rejected(&candidate)
                 && decision.matching_files(store, entry).contains(path)
             {
-                Some(if local_original::is_managed_candidate(store, path) {
+                Some(if local_original::requires_current_profile_proof(Some(store), path) {
                     local_original::select(store, entry, path, candidate, decision.cancelled)?
                 } else {
                     local_selection(entry, path, candidate, Some(store))?
@@ -875,7 +881,9 @@ impl<'a> Decision<'a> {
             .take(limit)
             .filter_map(move |path| {
                 let candidate = Candidate::MatchedFile(path.clone());
-                if self.rejected(&candidate) || local_original::is_managed_candidate(store, &path) {
+                if self.rejected(&candidate)
+                    || local_original::requires_current_profile_proof(Some(store), &path)
+                {
                     return None;
                 }
                 local_selection(entry, &path, candidate, Some(store)).ok()
