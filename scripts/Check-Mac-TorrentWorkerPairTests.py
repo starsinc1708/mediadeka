@@ -13,6 +13,7 @@ SCRIPT = Path(__file__).with_name("Check-Mac-TorrentWorkerPair.py")
 REVIEWED_SHA = "1" * 40
 WORKER = "mediadeka-torrent-worker"
 MANIFEST = "macos-torrent-worker-candidate.json"
+APP_BUILD_INFO = "build-info.json"
 
 
 def image(cpu=0x0100000C):
@@ -27,15 +28,18 @@ class PairPreflight(unittest.TestCase):
         self.root = Path(temp.name)
         self.candidate = self.root / "candidate"
         self.candidate.mkdir()
-        self.app = self.root / "Mediadeka.app"
+        self.delivery = self.root / "release"
+        self.app = self.delivery / "Mediadeka.app"
         self.contents = self.app / "Contents" / "MacOS"
         self.contents.mkdir(parents=True)
         self.manifest = self.candidate / MANIFEST
         self.original = self.candidate / WORKER
         self.embedded = self.contents / WORKER
+        self.binary = self.contents / "mediadeka"
+        self.build_info = self.delivery / APP_BUILD_INFO
         self.write_image(self.original)
         self.write_image(self.embedded)
-        self.write_image(self.contents / "mediadeka")
+        self.write_image(self.binary, image()[:-8] + b"app-only")
         self.metadata = {
             "candidate": True,
             "application_bundled": False,
@@ -48,6 +52,19 @@ class PairPreflight(unittest.TestCase):
             "worker_liveness_pipe_smoke": "pass",
         }
         self.write_manifest()
+        self.application_metadata = {
+            "version": "0.2.1",
+            "target": "aarch64-apple-darwin",
+            "profile": "release",
+            "features": [],
+            "git_commit": REVIEWED_SHA,
+            "working_tree_dirty": False,
+            "rustc": "fixture",
+            "cargo_lock_sha256": "0" * 64,
+            "executable_sha256": hashlib.sha256(self.binary.read_bytes()).hexdigest(),
+            "libmpv": {"sha256": "0" * 64},
+        }
+        self.write_build_info()
 
     def write_image(self, path, data=None):
         path.write_bytes(image() if data is None else data)
@@ -55,6 +72,9 @@ class PairPreflight(unittest.TestCase):
 
     def write_manifest(self):
         self.manifest.write_text(json.dumps(self.metadata), encoding="utf-8")
+
+    def write_build_info(self):
+        self.build_info.write_text(json.dumps(self.application_metadata), encoding="utf-8")
 
     def command(self):
         return subprocess.run(
@@ -74,7 +94,7 @@ class PairPreflight(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stderr, b"")
         self.assertEqual(
-            result.stdout, b"macOS worker metadata and bytes match; signing, ABI and execution not verified.\n",
+            result.stdout, b"macOS application and worker bytes match their same-revision metadata; signing, ABI and execution not verified.\n",
         )
 
     def test_wrong_candidate_metadata_fails(self):
@@ -133,6 +153,51 @@ class PairPreflight(unittest.TestCase):
         self.write_image(self.original)
         (self.contents / "mediadeka").unlink()
         self.assert_rejected(b"unreadable")
+
+    def test_application_payload_mismatch_rejects_matching_worker_pair(self):
+        source = self.binary.read_bytes()
+        self.write_image(self.binary, source[:-4] + b"fail")
+        self.assert_rejected(b"mediadeka digest")
+
+    def test_application_build_metadata_requires_matching_revision_and_clean_release(self):
+        for key, value, reason in [
+            ("git_commit", "2" * 40, b"application revision"),
+            ("target", "x86_64-apple-darwin", b"macOS arm64 release"),
+            ("profile", "debug", b"macOS arm64 release"),
+            ("working_tree_dirty", True, b"macOS arm64 release"),
+            ("working_tree_dirty", 0, b"macOS arm64 release"),
+            ("executable_sha256", "F" * 64, b"application digest"),
+        ]:
+            with self.subTest(key=key, value=value):
+                original = self.application_metadata[key]
+                self.application_metadata[key] = value
+                self.write_build_info()
+                self.assert_rejected(reason)
+                self.application_metadata[key] = original
+        del self.application_metadata["profile"]
+        self.write_build_info()
+        self.assert_rejected(b"missing application build metadata")
+
+    def test_application_sidecar_is_exact_bounded_and_regular(self):
+        copy = self.root / APP_BUILD_INFO
+        copy.write_bytes(self.build_info.read_bytes())
+        self.build_info.unlink()
+        self.assert_rejected(b"unreadable")
+        self.build_info.symlink_to(copy)
+        self.assert_rejected(b"unreadable")
+        self.build_info.unlink()
+        os.mkfifo(self.build_info)
+        self.assert_rejected(b"bounded regular artifact")
+        self.build_info.unlink()
+        self.build_info.write_bytes(b" " * (16 * 1024 + 1))
+        self.assert_rejected(b"bounded regular artifact")
+        self.build_info.write_text(copy.read_text()[:-1] + ', "profile": "release"}', encoding="utf-8")
+        self.assert_rejected(b"duplicate")
+
+    def test_application_image_size_is_bounded_before_hashing(self):
+        with self.binary.open("ab") as stream:
+            stream.truncate(256 * 1024 * 1024 + 1)
+        self.assert_rejected(b"bounded regular artifact")
 
     def test_nonliteral_revision_rejected_before_path_access(self):
         result = subprocess.run(
