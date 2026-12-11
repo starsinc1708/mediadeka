@@ -10,7 +10,9 @@ use crate::{
     model::PublicLink,
     music::{
         ObjectKind,
-        independent::{self, CatalogError, CatalogHit, CatalogSource},
+        independent::{
+            self, CatalogDetail, CatalogError, CatalogHit, CatalogResult, CatalogSource,
+        },
     },
     ui::{
         MainView,
@@ -102,22 +104,48 @@ fn original(hit: &CatalogHit) -> Option<OriginalRequest> {
     })
 }
 
+struct PublicDisplay<'a> {
+    detail: Option<&'a CatalogResult<CatalogDetail>>,
+    hit: Option<&'a CatalogHit>,
+}
+
+fn select_public_display<'a>(
+    link: &PublicLink,
+    detail: Option<&'a CatalogResult<CatalogDetail>>,
+    hint: Option<&'a CatalogHit>,
+    fresh: bool,
+) -> PublicDisplay<'a> {
+    static EXPIRED: CatalogResult<CatalogDetail> = Err(CatalogError::Temporary(Duration::ZERO));
+    static WRONG_ADDRESS: CatalogResult<CatalogDetail> = Err(CatalogError::Missing);
+    let detail = match detail {
+        Some(Err(CatalogError::Missing | CatalogError::CredentialRequired)) => detail,
+        Some(Ok(page)) if !page.item.link.same_address(link) => Some(&WRONG_ADDRESS),
+        _ if !fresh => Some(&EXPIRED),
+        detail => detail,
+    };
+    let hit = match detail {
+        Some(Ok(page)) => Some(&page.item),
+        Some(Err(CatalogError::Missing | CatalogError::CredentialRequired)) => None,
+        _ => hint.filter(|hit| hit.link.same_address(link)),
+    };
+    PublicDisplay { detail, hit }
+}
+
 impl MainView {
+    fn public_display(&self, link: &PublicLink) -> PublicDisplay<'_> {
+        select_public_display(
+            link,
+            self.music.public_detail.as_ref(),
+            self.music.public_hint.as_ref(),
+            self.fresh_public_display(),
+        )
+    }
+
     pub(in crate::ui) fn public_atmosphere<'a>(&'a self, link: &PublicLink) -> PageAtmosphere<'a> {
         let artwork = self
-            .music
-            .public_detail
-            .as_ref()
-            .and_then(|result| result.as_ref().ok())
-            .filter(|_| self.fresh_public_display())
-            .and_then(|page| page.item.artwork.as_deref())
-            .or_else(|| {
-                self.music
-                    .public_hint
-                    .as_ref()
-                    .filter(|hit| hit.link.same_address(link))
-                    .and_then(|hit| hit.artwork.as_deref())
-            });
+            .public_display(link)
+            .hit
+            .and_then(|hit| hit.artwork.as_deref());
         PageAtmosphere::local(link.kind, &[&link.platform, &link.url], artwork)
     }
 
@@ -379,28 +407,8 @@ impl MainView {
         width: f32,
         cx: &Context<Self>,
     ) -> Div {
-        let expired = Err(CatalogError::Temporary(Duration::ZERO));
-        let detail = if self.fresh_public_display() {
-            self.music.public_detail.as_ref()
-        } else {
-            Some(&expired)
-        };
+        let PublicDisplay { detail, hit } = self.public_display(link);
         let mut page = div().flex().flex_col().gap(px(12.)).max_w(px(1040.));
-        let hit = detail
-            .and_then(|result| result.as_ref().ok())
-            .map(|page| &page.item)
-            .or_else(|| {
-                if matches!(
-                    detail,
-                    Some(Err(CatalogError::Missing | CatalogError::CredentialRequired))
-                ) {
-                    return None;
-                }
-                self.music
-                    .public_hint
-                    .as_ref()
-                    .filter(|hit| hit.link.same_address(link))
-            });
         if let Some(hit) = hit {
             page = page
                 .child(self.public_music_header(hit, compact, width, cx))
