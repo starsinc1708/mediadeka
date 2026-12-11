@@ -143,3 +143,54 @@ fn stored_starts_use_original_track_identity_and_ignore_unknown_legacy_rows() {
         )])
     );
 }
+
+#[test]
+fn v1_rules_without_source_profile_stay_unbound_until_explicitly_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let rules = SmartPlaylistRules {
+        source: SmartSource::Provider(ProviderId::YandexMusic),
+        ..Default::default()
+    };
+    let mut legacy_json = serde_json::to_value(&rules).unwrap();
+    legacy_json.as_object_mut().unwrap().remove("offline_only");
+    let old = store.create_smart_playlist("Old", &rules).unwrap();
+    let connection = store.connect().unwrap();
+    connection
+        .execute(
+            "UPDATE smart_playlist SET rules = ?1 WHERE id = ?2",
+            params![legacy_json.to_string(), old.id],
+        )
+        .unwrap();
+    let legacy = store.smart_playlist(old.id).unwrap().unwrap();
+    assert!(legacy.rules.has_legacy_source());
+    assert_eq!(legacy.rules, rules);
+    let renamed = store
+        .update_smart_playlist(old.id, "Rename", &legacy.rules)
+        .unwrap()
+        .unwrap();
+    assert!(renamed.rules.has_legacy_source());
+
+    let invalid = SmartPlaylistRules {
+        source: SmartSource::Any,
+        source_profile: Some("nonempty".into()),
+        ..Default::default()
+    };
+    assert!(matches!(
+        store.update_smart_playlist(old.id, "Invalid", &invalid),
+        Err(StoreError::InvalidData)
+    ));
+    let bound = SmartPlaylistRules {
+        source_profile: Some("saved-profile".into()),
+        ..rules
+    };
+    let edited = store
+        .update_smart_playlist(old.id, "Rebound", &bound)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        edited.rules.bound_source(),
+        Some((ProviderId::YandexMusic, "saved-profile"))
+    );
+    assert!(!edited.rules.has_legacy_source());
+}

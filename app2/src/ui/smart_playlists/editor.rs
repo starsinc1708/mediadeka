@@ -249,6 +249,18 @@ fn choice_label<T: PartialEq>(
 }
 
 impl MainView {
+    fn smart_source_account(&self, source: SmartSource) -> Option<(&str, &str)> {
+        let SmartSource::Provider(provider) = source else {
+            return None;
+        };
+        let (home, _) = self.state.home_view()?;
+        let account = home
+            .accounts
+            .iter()
+            .find(|account| account.provider == provider)?;
+        Some((&account.profile.id, &account.profile.name))
+    }
+
     pub(super) fn start_smart_editor(
         &mut self,
         edit: Edit,
@@ -550,6 +562,14 @@ impl MainView {
                             )),
                     )
                     .child(super::status(
+                        "smart-playlist-source-help",
+                        if editor.rules.has_legacy_source() {
+                            tr!("smart-playlist.source-legacy-help")
+                        } else {
+                            tr!("smart-playlist.source-account-help")
+                        },
+                    ))
+                    .child(super::status(
                         "smart-playlist-year-help",
                         tr!("smart-playlist.year-help"),
                     ))
@@ -606,9 +626,40 @@ impl MainView {
         cx: &Context<Self>,
     ) -> gpui::Stateful<Div> {
         let editor = &self.smart_playlists.editor;
+        let mut source_profiles = None;
         let (value, choices, select, state): (_, _, _, fn(&mut Self) -> &mut Select) = match rule {
             Rule::Source => {
-                let (value, choices) = rule.choice(editor.rules.source, &SOURCE);
+                let (mut value, mut choices) = rule.choice(editor.rules.source, &SOURCE);
+                if let Some((_, profile)) = editor.rules.bound_source() {
+                    let current = self
+                        .smart_source_account(editor.rules.source)
+                        .map(|(id, _)| id);
+                    if current != Some(profile) {
+                        value = tr!("smart-playlist.source-account-inactive");
+                    }
+                }
+                source_profiles = Some(SOURCE.map(|(source, _)| {
+                    self.smart_source_account(source)
+                        .map(|(id, _)| id.to_owned())
+                }));
+                for (choice, &(source, _)) in choices.iter_mut().zip(&SOURCE) {
+                    if !matches!(source, SmartSource::Provider(_)) {
+                        continue;
+                    }
+                    if let Some((id, name)) = self.smart_source_account(source) {
+                        if !name.is_empty() {
+                            choice.label = format!("{} · {name}", choice.label).into();
+                        }
+                        choice.checked &= editor
+                            .rules
+                            .source_profile
+                            .as_deref()
+                            .is_none_or(|bound| bound == id);
+                    } else {
+                        choice.checked = false;
+                        choice.enabled = false;
+                    }
+                }
                 (value, choices, &editor.source, |view| {
                     &mut view.smart_playlists.editor.source
                 })
@@ -648,12 +699,33 @@ impl MainView {
                 choices,
                 state,
                 move |view, index, _, cx| {
-                    let rules = &mut view.smart_playlists.editor.rules;
                     match rule {
-                        Rule::Source => rules.source = SOURCE[index].0,
-                        Rule::History => rules.history = HISTORY[index].0,
-                        Rule::Like => rules.liked = LIKED[index].0,
-                        Rule::Availability => rules.offline_only = AVAILABILITY[index].0,
+                        Rule::Source => {
+                            let source = SOURCE[index].0;
+                            let selected = source_profiles
+                                .as_ref()
+                                .and_then(|profiles| profiles[index].as_ref());
+                            let current = view.smart_source_account(source).map(|(id, _)| id);
+                            if matches!(source, SmartSource::Provider(_))
+                                && (selected.is_none() || selected.map(String::as_str) != current)
+                            {
+                                view.smart_playlists.issue =
+                                    Some(tr!("smart-playlist.source-account-required").into());
+                                cx.notify();
+                                return;
+                            }
+                            let rules = &mut view.smart_playlists.editor.rules;
+                            rules.source = source;
+                            rules.source_profile = selected.cloned();
+                            view.smart_playlists.issue = None;
+                        }
+                        Rule::History => {
+                            view.smart_playlists.editor.rules.history = HISTORY[index].0
+                        }
+                        Rule::Like => view.smart_playlists.editor.rules.liked = LIKED[index].0,
+                        Rule::Availability => {
+                            view.smart_playlists.editor.rules.offline_only = AVAILABILITY[index].0;
+                        }
                     }
                     cx.notify();
                 },

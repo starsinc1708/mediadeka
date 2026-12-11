@@ -30,6 +30,7 @@ pub(crate) struct SmartProjection {
     projection: Mutex<LibraryProjection>,
     expires: Option<i64>,
     offline: Option<Store>,
+    source_unavailable: bool,
 }
 
 pub(super) struct SmartRanks {
@@ -72,24 +73,34 @@ impl SmartProjection {
         rules: &SmartPlaylistRules,
     ) -> Result<Arc<Self>, StoreError> {
         let facts = SmartPlaylistFacts::read(store, rules)?;
-        let mut index = smart_index(batches, matches, changes, &facts);
-        if rules.offline_only {
+        let source_unavailable = !rules.source_available(&facts.active_profiles);
+        let mut index = if source_unavailable {
+            LibraryIndex::default()
+        } else {
+            smart_index(batches, matches, changes, &facts, rules.bound_source())
+        };
+        if !source_unavailable && rules.offline_only {
             let cached = store.cached_recording_retention()?;
             for row in &mut index.rows {
                 for member in &mut row.members {
                     member.offline = Some(offline_availability(member.entry(), &cached));
                 }
             }
-        } else {
+        } else if !source_unavailable {
             index.apply_downloads(&store.cached_recordings()?);
         }
-        let expires = apply_rules(&mut index, rules, &facts, matches);
+        let expires = if source_unavailable {
+            None
+        } else {
+            apply_rules(&mut index, rules, &facts, matches)
+        };
         let projection = Mutex::new(index.library_projection(None)?);
         Ok(Arc::new(Self {
             index: Arc::new(index),
             projection,
             expires,
             offline: rules.offline_only.then(|| store.clone()),
+            source_unavailable,
         }))
     }
 
@@ -162,6 +173,11 @@ impl LibraryGeneration {
         }
     }
 
+    pub(crate) fn smart_source_unavailable(&self) -> bool {
+        self.compiled_smart()
+            .is_some_and(|compiled| compiled.source_unavailable)
+    }
+
     pub(crate) fn next_smart_refresh_at(&self) -> Option<i64> {
         self.compiled_smart()?.expires
     }
@@ -225,9 +241,14 @@ fn smart_index(
     matches: &MatchLinks,
     changes: &BTreeMap<EntryKey, Option<Arc<[Entry]>>>,
     facts: &SmartPlaylistFacts,
+    bound: Option<(ProviderId, &str)>,
 ) -> LibraryIndex {
     LibraryIndex::build_filtered(batches, &active_links(matches, facts), changes, |entry| {
         matches!(&entry.action, EntryAction::Track(_, _))
+            && bound.is_none_or(|(provider, profile)| {
+                matches!(&entry.key.0, Scope::Provider { provider: id, profile: name }
+                    if provider == *id && profile == name)
+            })
             && match &entry.key.0 {
                 Scope::Local => entry
                     .identity()
@@ -344,15 +365,22 @@ fn history_aliases(
     index: &LibraryIndex,
     facts: &SmartPlaylistFacts,
     matches: &MatchLinks,
+    bound: Option<(ProviderId, &str)>,
 ) -> (std::vec::IntoIter<usize>, HashMap<usize, Starts>) {
+    let history_identity = |identity: &LikeIdentity| {
+        active_identity(identity, facts)
+            && bound.is_none_or(|(provider, profile)| {
+                identity.provider == Some(provider) && identity.profile.as_deref() == Some(profile)
+            })
+    };
     let mut identities = HashMap::<_, Starts>::new();
     for (identity, &started) in &facts.latest_starts {
-        if active_identity(identity, facts) {
+        if history_identity(identity) {
             identities.entry(identity).or_default().latest = Some(started);
         }
     }
     for (identity, &started) in &facts.next_start {
-        if active_identity(identity, facts) {
+        if history_identity(identity) {
             identities.entry(identity).or_default().future = Some(started);
         }
     }
@@ -408,8 +436,9 @@ fn apply_rules(
     facts: &SmartPlaylistFacts,
     matches: &MatchLinks,
 ) -> Option<i64> {
+    let bound = rules.bound_source();
     let mut history =
-        (rules.history != SmartHistory::Any).then(|| history_aliases(index, facts, matches));
+        (rules.history != SmartHistory::Any).then(|| history_aliases(index, facts, matches, bound));
     let artist = rules.artist.as_deref().map(normalized);
     let mut next = None;
     index.rows.retain_mut(|row| {

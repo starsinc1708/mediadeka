@@ -343,11 +343,20 @@ impl MainView {
     fn smart_library_header(&self, width: f32, window: &Window, cx: &Context<Self>) -> Div {
         let library = &self.music.collections;
         let count = library.row_len();
-        let has_year_rule = self
-            .smart_playlist()
-            .is_some_and(|playlist| playlist.rules.release_year.is_some());
+        let source_unavailable = library.smart_source_unavailable();
+        let empty_help = if source_unavailable {
+            Some(crate::tr!("smart-playlist.source-account-unavailable"))
+        } else {
+            self.smart_playlist()
+                .is_some_and(|playlist| playlist.rules.release_year.is_some())
+                .then(|| crate::tr!("smart-playlist.year-help"))
+        };
         let loading = self.music_request_pending() || library.projection_loading();
-        let presentation = self.collection_presentation(count, loading);
+        let presentation = if source_unavailable {
+            ContentPresentation::Empty
+        } else {
+            self.collection_presentation(count, loading)
+        };
         let selection = (library.selection_len() > 0).then(|| {
             div()
                 .relative()
@@ -372,14 +381,25 @@ impl MainView {
             .gap(px(8.))
             .child(self.smart_playlist_detail(track_count(count), selection, window, cx))
             .children(self.library_jump_control(29, cx))
-            .children(self.collection_status(LibraryTab::Tracks, presentation, loading, cx))
+            .when(!source_unavailable, |header| {
+                header.children(self.collection_status(
+                    LibraryTab::Tracks,
+                    presentation,
+                    loading,
+                    cx,
+                ))
+            })
             .when(
                 self.smart_playlist().is_some() && presentation == ContentPresentation::Empty,
                 |header| {
                     header.child(empty_state(
                         "smart-playlist-empty",
-                        crate::tr!("library.smart-empty"),
-                        has_year_rule.then(|| crate::tr!("smart-playlist.year-help")),
+                        if source_unavailable {
+                            crate::tr!("smart-playlist.source-account-inactive")
+                        } else {
+                            crate::tr!("library.smart-empty")
+                        },
+                        empty_help,
                         IconName::Music,
                         cx,
                     ))

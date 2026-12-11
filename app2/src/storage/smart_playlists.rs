@@ -38,6 +38,8 @@ const ACTIVE_ACCOUNT: &str = "
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub(crate) struct SmartPlaylistRules {
     pub source: SmartSource,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_profile: Option<String>,
     pub artist: Option<String>,
     pub history: SmartHistory,
     pub liked: SmartLike,
@@ -45,6 +47,28 @@ pub(crate) struct SmartPlaylistRules {
     pub offline_only: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub release_year: Option<u32>,
+}
+
+impl SmartPlaylistRules {
+    pub(crate) fn source_available(&self, active_profiles: &HashMap<ProviderId, String>) -> bool {
+        self.source_profile.as_ref().is_none_or(|profile| {
+            matches!(self.source, SmartSource::Provider(provider)
+                if valid_source_profile(profile) && active_profiles.get(&provider) == Some(profile))
+        })
+    }
+
+    pub(crate) fn bound_source(&self) -> Option<(ProviderId, &str)> {
+        let SmartSource::Provider(provider) = self.source else {
+            return None;
+        };
+        self.source_profile
+            .as_deref()
+            .map(|profile| (provider, profile))
+    }
+
+    pub(crate) fn has_legacy_source(&self) -> bool {
+        matches!(self.source, SmartSource::Provider(_)) && self.source_profile.is_none()
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
@@ -119,8 +143,17 @@ fn decode((id, name, version, rules): (i64, String, i64, String)) -> Result<Smar
     })
 }
 
+fn valid_source_profile(profile: &str) -> bool {
+    !profile.trim().is_empty() && !profile.contains('\0')
+}
+
 fn validate(rules: &SmartPlaylistRules) -> Result<SmartPlaylistRules> {
     let mut rules = rules.clone();
+    if rules.source_profile.as_ref().is_some_and(|profile| {
+        !matches!(rules.source, SmartSource::Provider(_)) || !valid_source_profile(profile)
+    }) {
+        return Err(StoreError::InvalidData);
+    }
     rules.artist = rules
         .artist
         .as_deref()
@@ -294,6 +327,14 @@ impl SmartPlaylistFacts {
                 .active_profiles
                 .insert(provider_id(&provider)?, row.get(1)?);
         }
+        if !rules.source_available(&facts.active_profiles) {
+            return Ok(facts);
+        }
+        if let Some((provider, _)) = rules.bound_source() {
+            facts
+                .active_profiles
+                .retain(|active, _| *active == provider);
+        }
         if rules.release_year.is_some() && rules.source != SmartSource::Local {
             facts.release_years = Self::read_release_years(&transaction, rules.source)?;
         }
@@ -319,10 +360,13 @@ impl SmartPlaylistFacts {
             ))?;
             let mut rows = remote.query([])?;
             while let Some(row) = rows.next()? {
-                let provider: String = row.get(0)?;
+                let provider = provider_id(&row.get::<_, String>(0)?)?;
+                if !facts.active_profiles.contains_key(&provider) {
+                    continue;
+                }
                 facts.remote_likes.insert(
                     LikeIdentity {
-                        provider: Some(provider_id(&provider)?),
+                        provider: Some(provider),
                         profile: Some(row.get(1)?),
                         id: row.get(2)?,
                     },

@@ -295,6 +295,13 @@ impl Library {
             })
     }
 
+    pub(super) fn smart_source_unavailable(&self) -> bool {
+        self.library_pages
+            .as_ref()
+            .and_then(|pages| pages.current.as_ref())
+            .is_some_and(|generation| generation.smart_source_unavailable())
+    }
+
     pub(super) fn row_smart_offline(&self) -> bool {
         self.library_pages
             .as_ref()

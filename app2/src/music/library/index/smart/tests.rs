@@ -88,7 +88,13 @@ fn smart_playlist_combines_alias_facts_and_keeps_source_artist_on_one_member() {
         liked: SmartLike::Liked,
         ..SmartPlaylistRules::default()
     };
-    let mut index = smart_index([Arc::clone(&entries)], &links, &BTreeMap::new(), &facts);
+    let mut index = smart_index(
+        [Arc::clone(&entries)],
+        &links,
+        &BTreeMap::new(),
+        &facts,
+        None,
+    );
     assert_eq!(
         apply_rules(&mut index, &rules, &facts, &links),
         Some(seconds + 11)
@@ -107,7 +113,13 @@ fn smart_playlist_combines_alias_facts_and_keeps_source_artist_on_one_member() {
     assert_eq!(page[0].entries().count(), 2);
 
     rules.source = SmartSource::Provider(spotify);
-    let mut index = smart_index([Arc::clone(&entries)], &links, &BTreeMap::new(), &facts);
+    let mut index = smart_index(
+        [Arc::clone(&entries)],
+        &links,
+        &BTreeMap::new(),
+        &facts,
+        None,
+    );
     apply_rules(&mut index, &rules, &facts, &links);
     assert!(index.rows.is_empty());
 
@@ -116,7 +128,7 @@ fn smart_playlist_combines_alias_facts_and_keeps_source_artist_on_one_member() {
         now: seconds + 11,
         ..facts
     };
-    let mut index = smart_index([entries], &links, &BTreeMap::new(), &expired);
+    let mut index = smart_index([entries], &links, &BTreeMap::new(), &expired, None);
     apply_rules(&mut index, &rules, &expired, &links);
     assert!(index.rows.is_empty());
 }
@@ -164,6 +176,7 @@ fn smart_playlist_local_server_tracks_require_the_current_profile() {
             &MatchLinks::default(),
             &BTreeMap::new(),
             &facts,
+            None,
         );
         let mut ids: Vec<_> = index
             .rows
@@ -288,4 +301,119 @@ fn smart_playlist_pages_known_no_record_and_excludes_unknown_identity() {
         generation.anchor_rank(&second[0].entry(&[]).key).unwrap(),
         Some(128)
     );
+}
+
+#[test]
+fn pinned_smart_playlist_uses_only_saved_profile_after_switch_and_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let connection = rusqlite::Connection::open(dir.path().join("mediadeka.sqlite3")).unwrap();
+    connection
+        .execute_batch(
+            "PRAGMA foreign_keys = ON;
+             INSERT INTO account (provider, profile_id, display_name, capabilities, credential_ref)
+             VALUES ('spotify', 'saved', 'Saved', '{}', 'stub-1'),
+                    ('spotify', 'other', 'Other', '{}', 'stub-2'),
+                    ('jellyfin', 'unrelated', 'Unrelated', '{}', 'stub-3');
+             INSERT INTO account_source VALUES ('spotify', 'saved'), ('jellyfin', 'unrelated');",
+        )
+        .unwrap();
+    let spotify = ProviderId::Spotify;
+    let jellyfin = ProviderId::Jellyfin;
+    let original = remote(spotify, "saved", "same-id", "Original");
+    let other = remote(spotify, "other", "same-id", "Different account");
+    let outside = remote(jellyfin, "unrelated", "outside", "Unrelated");
+    let local = local("local.flac", "Local", "Local");
+    let links = MatchLinks {
+        choices: vec![
+            (original.identity().unwrap(), outside.identity().unwrap()),
+            (original.identity().unwrap(), local.identity().unwrap()),
+        ],
+        ..Default::default()
+    };
+    let (key, playable) = match &outside.action {
+        EntryAction::Track(key, track) => (key, track),
+        _ => panic!("test recording must be playable"),
+    };
+    store
+        .record_history(
+            key,
+            playable,
+            crate::playback::SoundSource::Stream(jellyfin),
+        )
+        .unwrap();
+    let batches = Arc::from([original, other, outside, local]);
+    let pinned = SmartPlaylistRules {
+        source: SmartSource::Provider(spotify),
+        source_profile: Some("saved".into()),
+        ..Default::default()
+    };
+    let rules = SmartPlaylistRules {
+        history: SmartHistory::PlayedWithin(SmartHistoryPeriod::Days7),
+        ..pinned.clone()
+    };
+    let id = store.create_smart_playlist("Bound", &rules).unwrap().id;
+    let projection = |store: &Store, rules| {
+        LibraryGeneration::new_smart(
+            store,
+            [Arc::clone(&batches)],
+            &links,
+            &BTreeMap::new(),
+            rules,
+            "",
+            LibrarySort::Title,
+        )
+        .unwrap()
+    };
+    let facts = SmartPlaylistFacts::read(&store, &pinned).unwrap();
+    assert_eq!(
+        facts.active_profiles,
+        HashMap::from([(spotify, "saved".to_owned())])
+    );
+    let no_matches = projection(&store, &rules);
+    assert_eq!(no_matches.total, 0);
+    assert!(!no_matches.smart_source_unavailable());
+
+    let legacy = SmartPlaylistRules {
+        source_profile: None,
+        ..rules.clone()
+    };
+    assert_eq!(projection(&store, &legacy).total, 1);
+    let known = projection(&store, &pinned);
+    assert_eq!(known.total, 1);
+    assert_eq!(known.window(0..1).unwrap()[0].entries().count(), 1);
+    let stored = store
+        .update_smart_playlist(id, "Bound", &pinned)
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored.rules, pinned);
+
+    connection
+        .execute(
+            "UPDATE account_source SET profile_id = 'other' WHERE provider = 'spotify'",
+            [],
+        )
+        .unwrap();
+    drop(store);
+    let store = Store::open(dir.path()).unwrap();
+    let saved = store.smart_playlist(id).unwrap().unwrap();
+    assert_eq!(saved.rules, pinned);
+    let unavailable = projection(&store, &saved.rules);
+    assert_eq!(unavailable.total, 0);
+    assert!(unavailable.smart_source_unavailable());
+
+    connection
+        .execute(
+            "UPDATE account_source SET profile_id = 'saved' WHERE provider = 'spotify'",
+            [],
+        )
+        .unwrap();
+    assert_eq!(projection(&store, &saved.rules).total, 1);
+    connection
+        .execute(
+            "INSERT INTO music_revoked VALUES ('spotify', 'saved', 'stub-1')",
+            [],
+        )
+        .unwrap();
+    assert!(projection(&store, &saved.rules).smart_source_unavailable());
 }
