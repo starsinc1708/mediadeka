@@ -66,11 +66,14 @@ fn append_made(result: &mut Home, shelves: &Value) {
         .filter_map(|shelf| section(shelf, false))
         .take(SHELF_LIMIT)
     {
-        if let Some(section) = result
-            .sections
-            .iter_mut()
-            .find(|section| section.title == title)
-        {
+        if let Some(section) = result.sections.iter_mut().find(|section| {
+            !section.quick
+                && section.title == title
+                && section.len == items.len()
+                && result.items[section.start..section.start + section.len]
+                    .iter()
+                    .all(|existing| items.iter().any(|item| item.id == existing.id))
+        }) {
             section.personal = true;
             continue;
         }
@@ -293,6 +296,62 @@ mod tests {
         assert_eq!(
             home.items[1].artwork.as_deref(),
             Some("https://dailymix-images.scdn.co/v2/img/mix")
+        );
+    }
+
+    #[test]
+    fn made_for_you_preserves_native_shelves_when_titles_collide() {
+        let playlist = |id: u32| {
+            json!({
+                "uri": format!("spotify:playlist:{id:022}"),
+                "content": { "data": { "name": format!("Playlist {id}") } }
+            })
+        };
+        let shelf = |kind, title, items: Vec<Value>| {
+            json!({
+                "data": { "__typename": kind, "title": { "transformedLabel": title } },
+                "sectionItems": { "items": items }
+            })
+        };
+        let quick = crate::localization::base_text("home.quick-select");
+        let primary = json!({ "home": { "sectionContainer": { "sections": { "items": [
+            shelf(SHORTS, quick, vec![playlist(1)]),
+            shelf(GENERIC, "Playlists", vec![playlist(2), playlist(3)]),
+            shelf(GENERIC, "Matching", vec![playlist(4), playlist(5)])
+        ] } } } });
+        let made = json!({ "browse": { "sections": { "items": [
+            shelf(GENERIC, "Playlists", vec![playlist(2), playlist(6)]),
+            shelf(GENERIC, quick, vec![playlist(7)]),
+            shelf(GENERIC, "Matching", vec![playlist(5), playlist(4)])
+        ] } } });
+        let home = compose(Some(&primary), Some(&made)).unwrap();
+        let roles: Vec<_> = home
+            .sections
+            .iter()
+            .map(|section| (section.title.as_str(), section.quick, section.personal))
+            .collect();
+        assert_eq!(
+            roles,
+            [
+                (quick, true, false),
+                ("Playlists", false, false),
+                ("Matching", false, true),
+                ("Playlists", false, true),
+                (quick, false, true)
+            ]
+        );
+        let titles: Vec<_> = home.items.iter().map(|item| item.title.as_str()).collect();
+        assert_eq!(
+            titles,
+            [
+                "Playlist 1",
+                "Playlist 2",
+                "Playlist 3",
+                "Playlist 4",
+                "Playlist 5",
+                "Playlist 6",
+                "Playlist 7"
+            ]
         );
     }
 
