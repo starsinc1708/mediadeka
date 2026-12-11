@@ -54,6 +54,15 @@ fn preserve_refresh(request: Option<MixRequest>, key: Option<Key>, day: i64) -> 
     request.is_some_and(|request| request.force && key.is_some_and(|key| request.matches(key, day)))
 }
 
+fn play_validation_is_current(
+    checked_day: i64,
+    current_day: i64,
+    snapshot: (i64, u64),
+    visible_snapshot: Option<(i64, u64)>,
+) -> bool {
+    checked_day == current_day && visible_snapshot == Some(snapshot)
+}
+
 impl DailyUi {
     pub(super) fn suspend(&mut self) {
         for state in &mut self.categories {
@@ -437,15 +446,13 @@ impl MainView {
         let running = cancelled.clone();
         let task = cx.spawn_in(window, async move |view, cx| {
             let check = running.clone();
-            let result = crate::runtime::disk()
+            let (checked_day, result) = crate::runtime::disk()
                 .spawn(move || {
-                    daily::available_tracks(
-                        &Store::open_default()?,
-                        category,
-                        category.today(),
-                        tracks,
-                        &check,
-                    )
+                    let checked_day = category.today();
+                    let result = Store::open_default().and_then(|store| {
+                        daily::available_tracks(&store, category, checked_day, tracks, &check)
+                    });
+                    (checked_day, result)
                 })
                 .await;
             let _ = view.update_in(cx, |view, window, cx| {
@@ -453,13 +460,18 @@ impl MainView {
                     return;
                 }
                 view.home.mix.daily.play = None;
+                let current_day = category.today();
                 if (category == Category::Daily && view.home.mix.feedback.local_hide_pending())
                     || view.workspace.routes.selection().0 != route
                     || view.daily_mix_key(category) != Some(key)
                     || view.player.read(cx).snapshot().queue_revision != queue
-                    || view
-                        .home_personal_mix(category, cx)
-                        .is_none_or(|mix| (mix.day, mix.generated_at) != (day, generated_at))
+                    || !play_validation_is_current(
+                        checked_day,
+                        current_day,
+                        (day, generated_at),
+                        view.home_personal_mix(category, cx)
+                            .map(|mix| (mix.day, mix.generated_at)),
+                    )
                 {
                     cx.notify();
                     return;
@@ -478,7 +490,7 @@ impl MainView {
                         let state = &mut view.home.mix.daily.categories[category.index()];
                         state.notice = Some((
                             key,
-                            category.today(),
+                            current_day,
                             category_label(category, DailyLabel::Error),
                         ));
                         cx.notify();
@@ -533,6 +545,33 @@ impl MainView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn playback_rejects_an_expired_validation_even_if_the_snapshot_is_still_visible() {
+        let saved_week = (20_000, 42);
+        let visible = Some(saved_week);
+        assert!(play_validation_is_current(
+            20_000, 20_000, saved_week, visible
+        ));
+        assert!(!play_validation_is_current(
+            20_000, 20_007, saved_week, visible
+        ));
+        assert!(!play_validation_is_current(
+            20_007, 20_000, saved_week, visible
+        ));
+        assert!(play_validation_is_current(
+            20_007, 20_007, saved_week, visible
+        ));
+        assert!(!play_validation_is_current(
+            20_007,
+            20_007,
+            saved_week,
+            Some((20_007, 43))
+        ));
+        assert!(!play_validation_is_current(
+            20_007, 20_007, saved_week, None
+        ));
+    }
 
     #[test]
     fn hide_restart_retains_only_an_explicit_refresh_for_the_same_mix_and_day() {
