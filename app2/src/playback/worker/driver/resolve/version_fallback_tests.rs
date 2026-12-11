@@ -37,7 +37,7 @@ fn unavailable_uncensored_version_preserves_the_ordinary_offline_source() {
     let store = Store::open(dir.path()).unwrap();
     let file = dir.path().join("fixture.wav");
     std::fs::write(&file, b"offline audio fixture").unwrap();
-    let seed_cache = |entry| {
+    let seed_cache = |entry: &QueueEntry| {
         assert!(
             store
                 .publish_cached_audio(

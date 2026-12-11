@@ -60,7 +60,7 @@ fn managed_original_uses_the_same_verified_file_for_automatic_and_manual_load() 
         preference: SourcePreference::Automatic,
     };
     assert!(is_managed_candidate(&store, &path));
-    let check = |entry| source_options(entry, Some(&store));
+    let check = |entry: &QueueEntry| source_options(entry, Some(&store));
     let pending = |options: &[crate::playback::SourceOption]| {
         options.iter().any(|option| {
             option.key == SourceKey::Local(path.clone())
