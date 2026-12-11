@@ -1,5 +1,6 @@
 use super::{
-    Job, JobPresentation, JobState, JobStore, MAX_FILE_BYTES, MAX_SELECTION, error, files,
+    AdmissionDisposition, Job, JobAdmission, JobPresentation, JobState, JobStore, MAX_FILE_BYTES,
+    MAX_SELECTION, error, files,
 };
 use rusqlite::{OptionalExtension, Row, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
@@ -13,6 +14,7 @@ const FIELDS: &str = "SELECT j.id,j.torrent,g.approval,j.file_index,j.expected,j
     AND j.state IN ('published','imported','failed')";
 
 impl JobStore {
+    #[cfg(test)]
     pub(crate) fn enqueue_approved(
         &self,
         info_hash: [u8; 20],
@@ -29,9 +31,10 @@ impl JobStore {
             presentation,
             Ok(()),
         )
+        .map(|jobs| jobs.into_iter().map(|job| job.id).collect())
     }
 
-    pub(crate) fn enqueue_with_native_policy(
+    pub(in crate::acquisition) fn enqueue_with_native_policy(
         &self,
         info_hash: [u8; 20],
         approval_sha256: [u8; 32],
@@ -39,7 +42,7 @@ impl JobStore {
         packet: &[u8],
         presentation: &[JobPresentation],
         native_policy: Result<(), String>,
-    ) -> Result<Vec<i64>, String> {
+    ) -> Result<Vec<JobAdmission>, String> {
         if packet.is_empty()
             || packet.len() > MAX_PACKET
             || <[u8; 32]>::from(Sha256::digest(packet)) != approval_sha256
@@ -120,12 +123,12 @@ impl JobStore {
         if !within_budget {
             return Err("Acquisition approval quota reached".into());
         }
-        let mut ids = Vec::with_capacity(selection.len());
+        let mut admissions = Vec::with_capacity(selection.len());
         for &(index, bytes) in selection {
             let (label, version) = captions
                 .get(&index)
                 .map_or((None, None), |(label, version)| (Some(*label), *version));
-            tx.execute(
+            let inserted = tx.execute(
                 "INSERT OR IGNORE INTO jobs(torrent,file_index,expected,label,version) VALUES (?1,?2,?3,?4,?5)",
                 params![info_hash, index, bytes as i64, label, version],
             )
@@ -143,12 +146,19 @@ impl JobStore {
             if bytes as i64 != old_bytes {
                 return Err("Conflicting acquisition file length".into());
             }
-            tx.execute("UPDATE jobs SET state='queued',generation=generation+1 WHERE id=?1 AND state='cancelled'",[id]).map_err(error)?;
-            ids.push(id);
+            let resumed = tx.execute("UPDATE jobs SET state='queued',generation=generation+1 WHERE id=?1 AND state='cancelled'",[id]).map_err(error)?;
+            let disposition = if inserted != 0 {
+                AdmissionDisposition::Queued
+            } else if resumed != 0 {
+                AdmissionDisposition::Requeued
+            } else {
+                AdmissionDisposition::Existing
+            };
+            admissions.push(JobAdmission { id, disposition });
         }
         Self::budget(&tx)?;
         tx.commit().map_err(error)?;
-        Ok(ids)
+        Ok(admissions)
     }
 
     pub(crate) fn approval_packet(&self, job: &Job) -> Result<Vec<u8>, String> {

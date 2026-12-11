@@ -11,9 +11,9 @@ use crate::{
 };
 
 use super::{
-    PreviewOrigin, accept, catalog_preview, decode_hash,
+    AcceptedJobs, PreviewOrigin, accept_with_receipt, catalog_preview, decode_hash,
     import::offline_collection_local,
-    jobs::offline::OfflineJournal,
+    jobs::{AdmissionDisposition, offline::OfflineJournal},
     preferences::QualityPreference,
     quality::ContentVersion,
     sources::{DeclaredAudioFormat, list_catalogs, load_catalog, read_registered_metainfo},
@@ -33,7 +33,9 @@ pub(crate) struct OfflineCollectionPlan {
 
 pub(crate) struct OfflineCollectionResult {
     pub(crate) queued: Vec<i64>,
+    pub(crate) existing: usize,
     pub(crate) skipped: usize,
+    pub(crate) needs_attention: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -337,15 +339,32 @@ pub(crate) fn confirm_collection_offline(
             .push(item);
     }
     let mut queued = Vec::new();
+    let mut existing = 0;
+    let mut needs_attention = false;
     for ((pin, source_id), items) in batches {
         match admit_batch(&profile, pin, source_id, &items) {
-            Ok(ids) => queued.extend(ids),
+            Ok(accepted) => {
+                needs_attention |= accepted.followup.is_err();
+                for job in accepted.jobs {
+                    match job.disposition {
+                        AdmissionDisposition::Queued | AdmissionDisposition::Requeued => {
+                            queued.push(job.id);
+                        }
+                        AdmissionDisposition::Existing => existing += 1,
+                    }
+                }
+            }
             Err(_) => skipped += items.len(),
         }
     }
     queued.sort_unstable();
     queued.dedup();
-    Ok(OfflineCollectionResult { queued, skipped })
+    Ok(OfflineCollectionResult {
+        queued,
+        existing,
+        skipped,
+        needs_attention,
+    })
 }
 
 fn admit_batch(
@@ -353,7 +372,7 @@ fn admit_batch(
     pin: &str,
     source_id: &str,
     items: &[&ReviewedTrack],
-) -> Result<Vec<i64>, String> {
+) -> Result<AcceptedJobs, String> {
     let (catalog, _) = load_catalog(profile, pin)?;
     let approved = catalog.approve(pin, source_id, true, false)?;
     let hash = decode_hash::<20>(approved.info_hash())?;
@@ -370,7 +389,7 @@ fn admit_batch(
     let preview = catalog_preview(&catalog, PreviewOrigin::Registered);
     drop(catalog);
     let indices = items.iter().map(|item| item.index).collect::<Vec<_>>();
-    accept(profile, &preview, source_id, pin, &indices, true)
+    accept_with_receipt(profile, &preview, source_id, pin, &indices, true)
 }
 
 fn check_stop(stop: &AtomicBool) -> Result<(), String> {

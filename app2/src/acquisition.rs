@@ -33,7 +33,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::{playback::QueueEntry, playlist::PlaylistKey, storage::Store};
-use jobs::{Job, JobStore};
+use jobs::{Job, JobAdmission, JobStore};
 use quality::ContentVersion;
 use sources::{ApprovedSource, DeclaredAudioFormat, SourceCatalog};
 use torrent::TorrentManifest;
@@ -263,6 +263,31 @@ pub(crate) fn accept(
     files: &[u32],
     consent: bool,
 ) -> Result<Vec<i64>, String> {
+    let accepted = accept_with_receipt(
+        profile_dir,
+        preview,
+        source_id,
+        trusted_sha256,
+        files,
+        consent,
+    )?;
+    accepted.followup?;
+    Ok(accepted.jobs.into_iter().map(|job| job.id).collect())
+}
+
+struct AcceptedJobs {
+    jobs: Vec<JobAdmission>,
+    followup: Result<(), String>,
+}
+
+fn accept_with_receipt(
+    profile_dir: &Path,
+    preview: &Preview,
+    source_id: &str,
+    trusted_sha256: &str,
+    files: &[u32],
+    consent: bool,
+) -> Result<AcceptedJobs, String> {
     if files.is_empty() || files.len() > 256 {
         return Err("Select between one and 256 files".into());
     }
@@ -361,26 +386,26 @@ pub(crate) fn accept(
         })
         .collect::<Vec<_>>();
     let store = JobStore::open(profile_dir)?;
-    let result = if backend == TransferBackend::BundledLoopback {
-        store.enqueue_with_native_policy(
-            infohash,
-            seal,
-            &selection,
-            &packet,
-            &presentation,
-            native_policy,
-        )?
-    } else {
-        store.enqueue_approved(infohash, seal, &selection, &packet, &presentation)?
-    };
-    requeue_missing_imports(profile_dir, &store, &result)?;
-    kick(profile_dir)?;
-    Ok(result)
+    let jobs = store.enqueue_with_native_policy(
+        infohash,
+        seal,
+        &selection,
+        &packet,
+        &presentation,
+        native_policy,
+    )?;
+    let followup =
+        requeue_missing_imports(profile_dir, &store, &jobs).and_then(|()| kick(profile_dir));
+    Ok(AcceptedJobs { jobs, followup })
 }
 
-fn requeue_missing_imports(profile_dir: &Path, jobs: &JobStore, ids: &[i64]) -> Result<(), String> {
+fn requeue_missing_imports(
+    profile_dir: &Path,
+    jobs: &JobStore,
+    admissions: &[JobAdmission],
+) -> Result<(), String> {
     let mut database = None;
-    for &id in ids {
+    for &JobAdmission { id, .. } in admissions {
         let job = jobs.get(id)?;
         if job.state != JobState::Imported {
             continue;
@@ -451,7 +476,9 @@ pub(crate) fn command(profile_dir: &Path, id: i64, action: Action) -> Result<(),
             catalog.approve(catalog.digest(), &receipt.source_id, true, false)?;
             check_receipt_catalog(&directory, &catalog, &receipt)?;
             store.retry(id).map_err(|error| match error {
-                jobs::RetryError::ChangedOriginal => crate::tr!("acq.retry-changed-file").to_owned(),
+                jobs::RetryError::ChangedOriginal => {
+                    crate::tr!("acq.retry-changed-file").to_owned()
+                }
                 jobs::RetryError::Journal(message) => message,
             })?;
         }

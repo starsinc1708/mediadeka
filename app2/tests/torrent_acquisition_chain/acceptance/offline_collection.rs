@@ -279,7 +279,7 @@ fn bulk_plan_treats_only_live_indexed_local_files_as_available() {
 
 #[test]
 fn bulk_confirmation_revalidates_each_grant_and_does_not_duplicate_jobs() {
-    use crate::acquisition::{Action, command, snapshot};
+    use crate::acquisition::{Action, JobState, command, snapshot};
 
     let profile = tempfile::tempdir().unwrap();
     let path = profile.path();
@@ -327,12 +327,18 @@ fn bulk_confirmation_revalidates_each_grant_and_does_not_duplicate_jobs() {
         panic!("one grant remains valid after confirmation");
     };
     assert_eq!(result.skipped, 1);
+    assert_eq!(result.existing, 0);
+    assert!(!result.needs_attention);
+    command(path, *id, Action::Pause).unwrap();
     let repeated = confirm_collection_offline(path, &plan, true).unwrap();
-    assert!(repeated.queued.iter().all(|other| other == id));
+    assert!(repeated.queued.is_empty());
+    assert_eq!((repeated.existing, repeated.skipped), (1, 1));
+    assert!(!repeated.needs_attention);
     let jobs = snapshot(path).unwrap();
     assert_eq!(jobs.len(), 1);
     assert_eq!(jobs[0].id, *id);
     assert_eq!(jobs[0].bytes, FIRST.len() as u64);
+    assert_eq!(jobs[0].state, JobState::Paused);
     assert_idle(&revoked_peer);
     command(path, *id, Action::Cancel).unwrap();
 }
@@ -402,6 +408,7 @@ fn bulk_replan_reuses_an_exact_verified_original_until_the_file_disappears() {
     }
     let repeated = confirm_collection_offline(path, &pending, true).unwrap();
     assert!(repeated.queued.is_empty());
+    assert_eq!((repeated.existing, repeated.skipped), (0, 1));
     assert_eq!(snapshot(path).unwrap().len(), 1);
     fs::remove_file(file).unwrap();
     let missing = plan_for(QualityPreference::Maximum);
