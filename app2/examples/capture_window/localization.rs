@@ -306,6 +306,12 @@ async fn capture(
         .into());
     }
     activate_control(raw, "home-page", cx)?;
+    capture
+        .frame("home-with-library", cx, |tree| {
+            node_label(tree, "home-title") == Some(labels.home)
+                && node(tree, "home-open-for-you").is_some()
+        })
+        .await?;
     activate_control(raw, "home-open-for-you", cx)?;
     capture
         .frame("home-for-you", cx, |tree| {
