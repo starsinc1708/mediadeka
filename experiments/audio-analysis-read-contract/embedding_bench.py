@@ -69,6 +69,11 @@ def pool(values, normalize_first):
 def evaluate(embeddings, labels, triples):
     scores = embeddings.astype(np.float64) @ embeddings.astype(np.float64).T
     np.fill_diagonal(scores, -np.inf)
+    if labels is None:
+        margins = [(scores[a, p] - scores[a, n], scores[p, a] - scores[p, n]) for a, p, n in triples]
+        wins = np.asarray(margins) > 0
+        return dict(triplets=len(triples), correct_pairs=int(wins.all(axis=1).sum()),
+                    correct_directions=int(wins.sum()), mean_margin=float(np.mean(margins)))
     nearest = np.argsort(-scores, axis=1, kind="stable")[:, :4]
     hits = labels[nearest] == labels[:, None]
     result = dict(genre_top1=int(hits[:, 0].sum()), genre_precision4=float(hits.mean()))
@@ -87,21 +92,32 @@ def probe(bpm, transpose):
     return 0.6 * np.sin(np.cumsum(frequency) * 2 * np.pi / RATE) * (1 - beat % 1)
 
 
-def corpus(root):
-    records = json.loads((root / "corpus.json").read_text(encoding="utf-8"))
-    labels = np.array([r["genre"] for r in records])
-    if len(records) != 50 or len(set(labels)) != 10 or any((labels == k).sum() != 5 for k in set(labels)):
-        raise ValueError("expected five tracks per genre")
+def listener_triples(records):
+    if not records or len(records) % 3:
+        raise ValueError("expected complete triplets")
+    triples = []
+    for i in range(0, len(records), 3):
+        votes = [r["votes"] for r in records[i:i + 3]]
+        if any(type(v) is not int or v < 0 for v in votes) or sum(votes) < 5 or 4 * max(votes) < 3 * sum(votes):
+            raise ValueError("insufficient agreement on outlier")
+        n = i + votes.index(max(votes))
+        a, p = (j for j in range(i, i + 3) if j != n)
+        triples.append((a, p, n))
+    return triples
+
+
+def corpus(manifest):
+    records = json.loads(manifest.read_text(encoding="utf-8"))
     if len({r["sha256"] for r in records}) != len(records):
         raise ValueError("duplicate recording")
     for record in records:
         name = record["file"]
         if Path(name).name != name or not name.endswith(".wav"):
             raise ValueError("invalid local file name")
-        path = root / name
+        path = manifest.parent / name
         if digest(path.read_bytes()) != record["sha256"]:
             raise ValueError("corpus mismatch")
-    return records, labels
+    return records
 
 
 def read_track(path):
@@ -115,14 +131,24 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("directory", type=Path)
     parser.add_argument("model", choices=MODELS)
-    parser.add_argument("--triples", type=Path)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--triples", type=Path)
+    mode.add_argument("--odd-one-out", type=Path)
     args = parser.parse_args()
     root = args.directory
-    records, labels = corpus(root)
-    triples = json.loads(args.triples.read_text(encoding="utf-8")) if args.triples else []
-    if any(len(t) != 3 or len(set(t)) != 3 or any(type(i) is not int or not 0 <= i < 50 for i in t)
-           for t in triples):
-        raise ValueError("expected distinct anchor, positive, negative indices")
+    manifest = args.odd_one_out or root / "corpus.json"
+    records = corpus(manifest)
+    if args.odd_one_out:
+        labels = None
+        triples = listener_triples(records)
+    else:
+        labels = np.array([r["genre"] for r in records])
+        if len(records) != 50 or len(set(labels)) != 10 or any((labels == k).sum() != 5 for k in set(labels)):
+            raise ValueError("expected five tracks per genre")
+        triples = json.loads(args.triples.read_text(encoding="utf-8")) if args.triples else []
+        if any(len(t) != 3 or len(set(t)) != 3 or any(type(i) is not int or not 0 <= i < 50 for i in t)
+               for t in triples):
+            raise ValueError("expected distinct anchor, positive, negative indices")
     length, dim, sha = MODELS[args.model]
     model = root / (args.model + ".onnx")
     if digest(model.read_bytes()) != sha:
@@ -144,7 +170,7 @@ def main():
     for _ in range(3):
         wall, cpu, vectors = [], [], []
         for record in records:
-            batch = patches(read_track(root / record["file"]), length)
+            batch = patches(read_track(manifest.parent / record["file"]), length)
             start = time.perf_counter_ns()
             before = time.process_time_ns()
             vectors.append(infer(batch))
@@ -166,7 +192,7 @@ def main():
                           dimension=dim, windows=WINDOWS, frames=length, platform=platform.platform(),
                           python=platform.python_version(), numpy=np.__version__, scipy=scipy.__version__,
                           runtime=ort.__version__, providers=session.get_providers(),
-                          manifest_sha256=digest((root / "corpus.json").read_bytes()),
+                          manifest_sha256=digest(manifest.read_bytes()),
                           triples_sha256=digest(args.triples.read_bytes()) if args.triples else None,
                           results=results), allow_nan=False, indent=2))
 
