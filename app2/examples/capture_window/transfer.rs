@@ -26,10 +26,11 @@ pub(super) fn run(output: PathBuf, high_dpi: bool) -> gpui::Result<()> {
     fs::create_dir_all(&output)?;
     let profile = tempfile::tempdir()?;
     unsafe { env::set_var("MEDIADEKA_PROFILE_DIR", profile.path()) };
+    let wide = env::var_os("MEDIADEKA_TRANSFER_WIDE").is_some();
     let scene = Scene {
         name: if high_dpi { "transfer-150" } else { "transfer" },
-        width: 800.,
-        height: 400.,
+        width: if wide { 1280. } else { 800. },
+        height: if wide { 800. } else { 400. },
         dpi: if high_dpi { 144 } else { 96 },
         reduced: true,
     };
@@ -83,8 +84,35 @@ async fn exercise(
 
     activate_control(raw, CANDIDATE, cx)?;
     capture
+        .wait("next-match", cx, |tree| {
+            node(tree, "transfer-candidate-4-0").is_some()
+                && focused(tree, "transfer-review-source-list")
+        })
+        .await?;
+    key(raw, "end", cx)?;
+    capture
+        .wait("list-end", cx, |tree| {
+            node(tree, "transfer-candidate-2034-0").is_some()
+                && node(tree, "transfer-match-1").is_none()
+        })
+        .await?;
+    key(raw, "home", cx)?;
+    capture
+        .wait("list-home", cx, |tree| {
+            node(tree, CANDIDATE).is_some() && selected(tree)
+        })
+        .await?;
+    key(raw, "down", cx)?;
+    capture
+        .wait("list-down", cx, |tree| {
+            node(tree, "transfer-candidate-4-0").is_some()
+        })
+        .await?;
+    activate_control(raw, "transfer-candidate-4-0", cx)?;
+    key(raw, "home", cx)?;
+    capture
         .wait("choice", cx, |tree| {
-            selected(tree) && focused(tree, CANDIDATE)
+            selected(tree) && focused(tree, "transfer-review-source-list")
         })
         .await?;
     activate_control(raw, REVIEW, cx)?;
@@ -130,6 +158,18 @@ async fn exercise(
             })
         })
         .await?;
+    activate_control(raw, "home-settings", cx)?;
+    capture
+        .wait("running-away", cx, |tree| {
+            node(tree, "transfer-step").is_none()
+        })
+        .await?;
+    activate_control(raw, "home-transfer", cx)?;
+    capture
+        .wait("running-return", cx, |tree| {
+            node(tree, "transfer-progress").is_some()
+        })
+        .await?;
     activate_control(raw, "transfer-cancel", cx)?;
     capture
         .wait("cancelled", cx, |tree| {
@@ -159,10 +199,31 @@ async fn exercise(
                 && focused(tree, "transfer-step")
         })
         .await?;
-    key(raw, "escape", cx)?;
+    activate_control(raw, "transfer-load-playlists", cx)?;
     capture
-        .wait("focus-return", cx, |tree| {
-            focused(tree, "transfer-open") && node(tree, "transfer-step").is_none()
+        .wait("playlists", cx, |tree| {
+            node(tree, "transfer-select-all").is_some()
+        })
+        .await?;
+    activate_control(raw, "transfer-tab-sync", cx)?;
+    capture
+        .wait("sync", cx, |tree| node(tree, "transfer-sync").is_some())
+        .await?;
+    activate_control(raw, "transfer-tab-history", cx)?;
+    capture
+        .wait("history", cx, |tree| {
+            node(tree, "transfer-progress").is_none()
+                && node(tree, "transfer-history-retry-0").is_some()
+        })
+        .await?;
+    activate_control(raw, "home-settings", cx)?;
+    capture
+        .wait("away", cx, |tree| node(tree, "transfer-step").is_none())
+        .await?;
+    activate_control(raw, "home-transfer", cx)?;
+    capture
+        .wait("return", cx, |tree| {
+            node(tree, "transfer-tab-history").is_some() && node(tree, "transfer-sync").is_none()
         })
         .await?;
     raw.update(cx, |_, window, _| window.remove_window())?;

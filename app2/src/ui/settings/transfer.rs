@@ -1,3 +1,4 @@
+mod review;
 mod view;
 
 use std::{
@@ -9,7 +10,7 @@ use std::{
     time::Duration,
 };
 
-use gpui::{App, Context, FocusHandle, Task, Window};
+use gpui::{Context, FocusHandle, ListAlignment, ListState, Task, Window, px};
 
 use crate::{
     providers::ProviderId,
@@ -20,14 +21,30 @@ use crate::{
 
 const SYNC_INTERVAL: Duration = Duration::from_secs(30 * 60);
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(150);
-const PAGE_SIZE: usize = 8;
+
 const FORWARD: Direction = Direction::SpotifyToYandex;
 type Accounts = (String, String);
 
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum Section {
+    #[default]
+    New,
+    Jobs,
+    Sync,
+    History,
+}
+
 pub(in crate::ui) struct TransferUi {
+    section: Section,
+    history: Vec<transfer::HistoryEntry>,
+    review: review::ReviewUi,
+    saves: std::collections::VecDeque<(Accounts, transfer::Choice)>,
+    saving: Option<Task<()>>,
+    save_error: Option<String>,
+    list: ListState,
+    history_list: ListState,
     expanded: bool,
-    jump: bool,
-    step_jump: bool,
+
     #[cfg(feature = "capture")]
     fixture: bool,
     accounts: Option<Accounts>,
@@ -36,7 +53,7 @@ pub(in crate::ui) struct TransferUi {
     preview: Option<Preview>,
     pending: Option<Request>,
     retry: Option<Request>,
-    error_page: usize,
+
     failure: Option<String>,
     outcome: Option<Report>,
     paused: bool,
@@ -48,16 +65,22 @@ pub(in crate::ui) struct TransferUi {
     sync_result: Option<Result<Report, String>>,
     working: Option<Working>,
     scheduler: Option<Task<()>>,
-    opener: FocusHandle,
+
     step: FocusHandle,
 }
 
 impl TransferUi {
-    pub(in crate::ui) fn new(cx: &App) -> Self {
+    pub(in crate::ui) fn new(window: &mut Window, cx: &mut Context<MainView>) -> Self {
         Self {
             expanded: false,
-            jump: false,
-            step_jump: false,
+            section: Section::New,
+            history: Vec::new(),
+            saves: Default::default(),
+            saving: None,
+            save_error: None,
+            review: review::ReviewUi::new(window, cx),
+            list: ListState::new(0, ListAlignment::Top, px(120.)),
+            history_list: ListState::new(0, ListAlignment::Top, px(120.)),
             #[cfg(feature = "capture")]
             fixture: false,
             accounts: None,
@@ -66,7 +89,7 @@ impl TransferUi {
             preview: None,
             pending: None,
             retry: None,
-            error_page: 0,
+
             failure: None,
             outcome: None,
             paused: false,
@@ -78,7 +101,7 @@ impl TransferUi {
             sync_result: None,
             working: None,
             scheduler: None,
-            opener: cx.focus_handle(),
+
             step: cx.focus_handle(),
         }
     }
@@ -93,7 +116,12 @@ impl TransferUi {
         self.preview = None;
         self.pending = None;
         self.retry = None;
-        self.error_page = 0;
+        self.history.clear();
+        self.history_list.reset(0);
+        self.list.reset(0);
+        self.section = Section::New;
+        self.saves.clear();
+        self.save_error = None;
         self.failure = None;
         self.outcome = None;
         self.paused = false;
@@ -105,6 +133,10 @@ impl TransferUi {
         self.cancel();
     }
 
+    fn choices_saved(&self) -> bool {
+        self.saves.is_empty() && self.saving.is_none()
+    }
+
     fn cancel(&self) {
         if let Some(work) = &self.working {
             work.cancel.store(true, Ordering::SeqCst);
@@ -112,7 +144,8 @@ impl TransferUi {
     }
 
     pub(in crate::ui) fn shutdown_pending(&self, network_grace_elapsed: bool) -> bool {
-        transfer::saving_grant()
+        self.saving.is_some()
+            || transfer::saving_grant()
             || self.working.as_ref().is_some_and(|job| {
                 job.kind == Kind::SetSync
                     || (!network_grace_elapsed && matches!(job.kind, Kind::Apply | Kind::Sync))
@@ -125,7 +158,6 @@ struct Setup {
     likes: bool,
     playlists: Option<Vec<Playlist>>,
     selected: BTreeSet<String>,
-    page: usize,
 }
 
 impl Default for Setup {
@@ -135,7 +167,6 @@ impl Default for Setup {
             likes: true,
             playlists: None,
             selected: BTreeSet::new(),
-            page: 0,
         }
     }
 }
@@ -161,8 +192,7 @@ struct Preview {
     rows: [Vec<usize>; 4],
     unresolved: BTreeSet<usize>,
     additions: usize,
-    filter: Option<Status>,
-    page: usize,
+
     confirming: bool,
 }
 
@@ -176,18 +206,17 @@ impl Preview {
             additions += usize::from(
                 matches!(row.status, Status::Exact | Status::Ambiguous) && row.selected.is_some(),
             );
-            if row.status == Status::Ambiguous && row.selected.is_none() {
+            if row.status == Status::Ambiguous && row.selected.is_none() && !row.skipped {
                 unresolved.insert(index);
             }
         }
-        let filter = (!unresolved.is_empty()).then_some(Status::Ambiguous);
+
         Self {
             plan,
             rows,
             unresolved,
             additions,
-            filter,
-            page: 0,
+
             confirming: false,
         }
     }
@@ -200,28 +229,14 @@ impl Preview {
             self.additions -= usize::from(row.selected.is_some());
             self.additions += usize::from(selection.is_some());
             row.selected = selection;
+            row.skipped = selection.is_none();
             self.unresolved.remove(&index);
         }
     }
 
-    fn row_count(&self) -> usize {
-        self.filter.map_or(self.plan.rows.len(), |status| {
-            self.rows[status_index(status)].len()
-        })
-    }
-
-    fn row_index(&self, index: usize) -> usize {
-        self.filter
-            .map_or(index, |status| self.rows[status_index(status)][index])
-    }
-
     fn can_confirm(&self) -> bool {
         self.unresolved.is_empty()
-            && (!self.plan.request.playlists.is_empty()
-                || self.plan.rows.iter().any(|row| {
-                    matches!(row.status, Status::Exact | Status::Ambiguous)
-                        && row.selected.is_some()
-                }))
+            && (!self.plan.request.playlists.is_empty() || self.additions > 0)
     }
 }
 
@@ -246,7 +261,7 @@ enum Kind {
 
 impl Kind {
     fn progress(self) -> bool {
-        matches!(self, Self::Preview | Self::Apply)
+        matches!(self, Self::Preview | Self::Apply | Self::Sync)
     }
 
     fn cancellable(self) -> bool {
@@ -289,6 +304,7 @@ impl Command {
         }
         match self {
             Self::Load => Ok(Outcome::Loaded {
+                history: transfer::history(expected)?,
                 pending: transfer::pending(expected)?,
                 sync: transfer::sync_setting(expected)?,
             }),
@@ -306,13 +322,14 @@ impl Command {
             Self::SetSync(direction) => {
                 transfer::set_sync(direction, expected).map(|()| Outcome::SyncSetting(direction))
             }
-            Self::Sync => Ok(Outcome::Sync(transfer::sync(cancel, expected))),
+            Self::Sync => Ok(Outcome::Sync(transfer::sync(cancel, expected, progress))),
         }
     }
 }
 
 enum Outcome {
     Loaded {
+        history: Vec<transfer::HistoryEntry>,
         pending: Option<Request>,
         sync: Option<Direction>,
     },
@@ -329,6 +346,7 @@ enum Outcome {
 struct Working {
     kind: Kind,
     count: (usize, usize),
+    started: std::time::Instant,
     cancel: Arc<AtomicBool>,
     _task: Task<()>,
 }
@@ -392,6 +410,7 @@ impl MainView {
     fn continue_transfer(&mut self, cx: &mut Context<Self>) {
         let transfer = &self.transfer;
         if transfer.working.is_some()
+            || !transfer.choices_saved()
             || transfer.accounts.is_none()
             || self.shutdown_window.is_some()
         {
@@ -409,7 +428,7 @@ impl MainView {
             return;
         }
         let kind = command.kind();
-        if kind != Kind::Sync {
+        if !matches!(kind, Kind::Sync | Kind::Load) {
             self.transfer.failure = None;
         }
         let generation = self.transfer.generation;
@@ -472,6 +491,7 @@ impl MainView {
         self.transfer.working = Some(Working {
             kind,
             count: (0, 0),
+            started: std::time::Instant::now(),
             cancel,
             _task: task,
         });
@@ -494,7 +514,16 @@ impl MainView {
             && matches!(&result, Ok(Outcome::Applied{report:Ok(report),..})|Ok(Outcome::Sync(Ok(Some(report)))) if report.added>0);
         if transfer.generation == generation {
             transfer.lookup_done |= kind == Kind::Load;
+            if matches!(kind, Kind::Apply | Kind::Sync) && transfer.section == Section::History {
+                transfer.lookup_done = false;
+            }
+            if kind == Kind::Apply && transfer.section == Section::New {
+                transfer.section = Section::Jobs;
+            }
             if stopped && kind != Kind::Sync {
+                if transfer.section == Section::New {
+                    transfer.section = Section::Jobs;
+                }
                 transfer.paused = true;
             }
             match result {
@@ -517,13 +546,28 @@ impl MainView {
                     Err(error) => transfer.sync_result = Some(Err(error)),
                 },
                 _ if stopped => {}
-                Ok(Outcome::Loaded { pending, sync }) => {
+                Ok(Outcome::Loaded {
+                    pending,
+                    sync,
+                    history,
+                }) => {
+                    transfer.history_list.reset(history.len());
+                    transfer.history = history;
                     transfer.pending = pending;
                     transfer.sync = sync;
                     transfer.sync_loaded = true;
                 }
-                Ok(Outcome::Playlists(playlists)) => transfer.setup.playlists = Some(playlists),
-                Ok(Outcome::Preview(plan)) => transfer.preview = Some(Preview::new(plan)),
+                Ok(Outcome::Playlists(playlists)) => {
+                    transfer.list.reset(playlists.len());
+                    transfer.setup.playlists = Some(playlists)
+                }
+                Ok(Outcome::Preview(plan)) => {
+                    transfer.preview = Some(Preview::new(plan));
+                    transfer.review.set_preview(transfer.preview.as_ref(), cx);
+                    if transfer.section == Section::Jobs {
+                        transfer.section = Section::New;
+                    }
+                }
                 Ok(Outcome::SyncSetting(direction)) => {
                     transfer.sync = direction;
                     transfer.sync_draft = None;
@@ -544,11 +588,129 @@ impl MainView {
         cx.notify();
     }
 
+    pub(in crate::ui) fn transfer_route(&mut self, active: bool, cx: &mut Context<Self>) {
+        self.transfer.expanded = active;
+        if active {
+            #[cfg(feature = "capture")]
+            if self.transfer.fixture {
+                return;
+            }
+            self.refresh_transfer_accounts(cx);
+            self.continue_transfer(cx);
+        }
+    }
+
+    fn choose_transfer_candidate(
+        &mut self,
+        index: usize,
+        selected: Option<usize>,
+        cx: &mut Context<Self>,
+    ) {
+        let t = &mut self.transfer;
+        let Some(p) = t.preview.as_mut() else { return };
+        p.decide(index, selected);
+        if let (Some(accounts), Some(choice)) = (t.accounts.clone(), p.plan.choice(index)) {
+            t.saves.push_back((accounts, choice));
+            self.persist_transfer_choice(cx);
+        }
+        cx.notify();
+    }
+
+    fn persist_transfer_choice(&mut self, cx: &mut Context<Self>) {
+        if self.transfer.saving.is_some() || self.transfer.save_error.is_some() {
+            return;
+        }
+        let Some((accounts, choice)) = self.transfer.saves.front().cloned() else {
+            self.continue_transfer(cx);
+            return;
+        };
+        let generation = self.transfer.generation;
+        self.transfer.saving = Some(cx.spawn(async move |view, cx| {
+            let result = runtime::database()
+                .spawn_with(Priority::Interactive, move || {
+                    transfer::save_choice(choice, &accounts)
+                })
+                .await;
+            let _ = view.update(cx, |view, cx| {
+                view.transfer.saving = None;
+                if view.transfer.generation == generation {
+                    view.transfer.save_error = finish_save(&mut view.transfer.saves, result);
+                }
+                view.persist_transfer_choice(cx);
+                view.finish_shutdown(cx);
+                cx.notify();
+            });
+        }));
+    }
+
     fn focus_transfer_step(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.transfer.step_jump = true;
         self.transfer.step.focus(window, cx);
         cx.notify();
     }
+}
+
+fn finish_save<T>(
+    queue: &mut std::collections::VecDeque<T>,
+    result: Result<(), String>,
+) -> Option<String> {
+    match result {
+        Ok(()) => {
+            queue.pop_front();
+            None
+        }
+        Err(error) => Some(error),
+    }
+}
+
+#[cfg(feature = "capture")]
+fn large_fixture() -> Plan {
+    let mut plan = transfer::fixture();
+    let mut row = plan.rows[1].clone();
+    row.source.title = "ARC Raiders".into();
+    row.source.artist = "Patrik Andrén, Johan Söderqvist, Embark Studios".into();
+    row.source.album = Some("ARC Raiders · Original Soundtrack".into());
+    row.source.duration_ms = 143000;
+    row.source.explicit = None;
+    row.collection = "Spotify".into();
+    row.candidates = vec![row.source.clone()];
+    row.candidates[0].duration_ms = 142000;
+    row.candidates[0].explicit = Some(false);
+    plan.rows[1] = row;
+    let titles = [
+        "Golden Hour",
+        "Low Tide",
+        "A Soft Return",
+        "Halcyon",
+        "City Lights",
+        "Rain on Glass",
+        "Nocturne",
+        "The Last Station",
+    ];
+    for i in 4..2050 {
+        let mut row = plan.rows[if i % 17 == 0 {
+            2
+        } else if i % 7 == 0 {
+            3
+        } else {
+            0
+        }]
+        .clone();
+        row.source.title = format!("{} · {i}", titles[i % titles.len()]);
+        row.source.id = i.to_string();
+        row.source.duration_ms = 145000 + (i % 85) as u64 * 1000;
+        if i % 29 == 4 {
+            row.status = Status::Ambiguous;
+            row.selected = (i != 4).then_some(0);
+            let mut alt = row.source.clone();
+            alt.title.push_str(" (Live)");
+            alt.duration_ms += 33000;
+            row.candidates = vec![row.source.clone(), alt];
+        } else if row.status != Status::Missing {
+            row.candidates = vec![row.source.clone()];
+        }
+        plan.rows.push(row);
+    }
+    plan
 }
 
 #[cfg(feature = "capture")]
@@ -559,16 +721,33 @@ fn run_fixture_command(
 ) -> Result<Outcome, String> {
     match command {
         Command::Load => Ok(Outcome::Loaded {
+            history: vec![transfer::HistoryEntry {
+                request: transfer::fixture().request,
+                report: Report {
+                    added: 120,
+                    skipped: 5,
+                    errors: vec![],
+                },
+                timestamp: 1797051600,
+                automatic: false,
+            }],
             pending: None,
             sync: None,
         }),
-        Command::Playlists(_) => Ok(Outcome::Playlists(Vec::new())),
+        Command::Playlists(_) => Ok(Outcome::Playlists(
+            (1..=250)
+                .map(|i| Playlist {
+                    id: i.to_string(),
+                    title: format!("Northern Lights {i}"),
+                })
+                .collect(),
+        )),
         Command::Preview(_) => {
             let plan = transfer::fixture();
             let total = plan.rows.len();
             for done in 0..total {
                 progress(done, total);
-                std::thread::sleep(Duration::from_millis(240));
+                std::thread::sleep(Duration::from_millis(780));
                 if cancel.load(Ordering::Relaxed) {
                     return Err(crate::tr!("transfer.paused").to_owned());
                 }
@@ -605,6 +784,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn choice_save_failure_preserves_order_until_retry_succeeds() {
+        let mut queue = std::collections::VecDeque::from([1, 2]);
+        assert_eq!(
+            finish_save(&mut queue, Err("sqlite".into())).as_deref(),
+            Some("sqlite")
+        );
+        assert_eq!(queue, [1, 2]);
+        assert_eq!(finish_save(&mut queue, Ok(())), None);
+        assert_eq!(queue, [2]);
+    }
+
+    #[test]
     fn playlist_selection_keeps_source_order_and_can_exclude_likes() {
         let mut setup = Setup {
             likes: false,
@@ -632,7 +823,7 @@ mod tests {
     #[test]
     fn ambiguous_rows_block_confirmation_until_chosen_or_skipped() {
         let mut preview = Preview::new(transfer::fixture());
-        let index = preview.row_index(0);
+        let index = *preview.unresolved.first().unwrap();
         assert_eq!(preview.plan.rows[index].status, Status::Ambiguous);
         assert!(!preview.can_confirm());
         preview.decide(index, Some(99));

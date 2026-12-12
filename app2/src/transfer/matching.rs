@@ -139,6 +139,15 @@ pub(super) fn rank(
             .is_some_and(|ids| ids.contains(recording_id));
         let right = subject(candidate);
         let canonical = identity::assess(&left, &right).link_created;
+        if same_title
+            && !credits.is_empty()
+            && !other.is_empty()
+            && !credits.iter().any(|name| other.contains(name))
+            && !known
+            && !canonical
+        {
+            continue;
+        }
         if !same_title
             && !known
             && !canonical

@@ -23,7 +23,7 @@ use crate::{
         components::{
             Activate, button, fluid_selection_marker,
             glass_control::{Material, Tone},
-            music::{cover, time_label},
+            music::{fluid_cover, time_label},
             search_input::{self, Scope, SearchInput},
         },
         design_system::materials::{Interaction, Kind},
@@ -196,7 +196,7 @@ impl ReviewUi {
 }
 
 impl MainView {
-    pub(in crate::ui) fn transfer_review(
+    pub(super) fn transfer_review(
         &self,
         preview: &Preview,
         enabled: bool,
@@ -400,7 +400,13 @@ impl MainView {
                     .role(Role::ListBox)
                     .aria_label(tr!("transfer.review.source"))
                     .aria_description(tr!("transfer.review.list-keys"))
-                    .track_focus(&review.source_focus)
+                    .track_focus(
+                        &review
+                            .source_focus
+                            .clone()
+                            .tab_index(SOURCE_ORDER)
+                            .tab_stop(enabled && count > 0),
+                    )
                     .tab_index(SOURCE_ORDER)
                     .tab_stop(enabled && count > 0)
                     .flex()
@@ -506,8 +512,19 @@ impl MainView {
                                     .truncate()
                                     .text_size(px(text::CAPTION))
                                     .text_color(theme(cx).dimmed())
-                                    .child(source_details),
-                            ),
+                                    .child(if compact {
+                                        source_details
+                                    } else {
+                                        row.source.artist.clone()
+                                    }),
+                            )
+                            .when(!compact, |d| d.child(recording_line(&row.source, cx))),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_size(px(text::CAPTION))
+                            .child(track_duration(&row.source)),
                     )
                     .child(status_glyph(row, cx)),
             )
@@ -545,18 +562,36 @@ impl MainView {
                                 control.aria_toggled(toggled(selected))
                             })
                             .when(selectable && choice == 0, |control| {
-                                control.track_focus(&review.first_candidate)
+                                control.track_focus(
+                                    &review
+                                        .first_candidate
+                                        .clone()
+                                        .tab_index(SOURCE_ORDER + 1)
+                                        .tab_stop(true),
+                                )
                             })
                             .w_full()
                             .min_w_0()
-                            .h(px(if compact { size::LG } else { size::PLAY }))
+                            .h(px(if compact {
+                                size::LG
+                            } else {
+                                size::PLAY + space::LG
+                            }))
                             .px(px(space::SM))
                             .gap(px(space::SM))
                             .rounded(px(radius::CONTROL))
                             .tooltip(guise::tooltip(label))
                             .child(
-                                cover(track.cover.as_deref(), size::XS, radius::THUMB, false)
-                                    .flex_none(),
+                                fluid_cover(
+                                    track.cover.as_deref(),
+                                    Some(crate::ui::fluid_glass::artwork::Seed::scene(
+                                        "transfer",
+                                        &[&track.artist, &track.title],
+                                    )),
+                                    size::XS,
+                                    radius::THUMB,
+                                )
+                                .flex_none(),
                             )
                             .child(
                                 div()
@@ -574,8 +609,13 @@ impl MainView {
                                             .truncate()
                                             .text_size(px(text::CAPTION))
                                             .text_color(theme(cx).dimmed())
-                                            .child(details),
-                                    ),
+                                            .child(if compact {
+                                                details
+                                            } else {
+                                                track.artist.clone()
+                                            }),
+                                    )
+                                    .when(!compact, |d| d.child(recording_line(track, cx))),
                             )
                             .when(track.duration_ms > 0, |control| {
                                 control.child(
@@ -590,7 +630,7 @@ impl MainView {
                                 control.child(
                                     Icon::new(IconName::Check)
                                         .pixel_size(px(text::METADATA))
-                                        .color(rgb(tokens::SUCCESS).into()),
+                                        .color(Hsla::from(rgb(tokens::SUCCESS))),
                                 )
                             });
                         let tone = if selected {
@@ -628,7 +668,13 @@ impl MainView {
                                     tr!("transfer.skip-match"),
                                     SOURCE_ORDER + 50,
                                 )
-                                .track_focus(&review.skip_focus)
+                                .track_focus(
+                                    &review
+                                        .skip_focus
+                                        .clone()
+                                        .tab_index(SOURCE_ORDER + 20)
+                                        .tab_stop(selectable),
+                                )
                                 .role(Role::RadioButton)
                                 .aria_toggled(toggled(row.skipped))
                                 .h(px(size::XS))
@@ -812,12 +858,23 @@ fn source_row(
     .w_full()
     .relative()
     .min_w_0()
-    .h(px(if compact { size::MD } else { size::LG }))
+    .h(px(if compact { size::LG } else { size::PLAY }))
     .px(px(space::SM))
     .gap(px(space::SM))
     .rounded(px(radius::CONTROL))
     .tooltip(guise::tooltip(label))
-    .child(cover(track.cover.as_deref(), size::XS, radius::THUMB, false).flex_none())
+    .child(
+        fluid_cover(
+            track.cover.as_deref(),
+            Some(crate::ui::fluid_glass::artwork::Seed::scene(
+                "transfer",
+                &[&track.artist, &track.title],
+            )),
+            size::XS,
+            radius::THUMB,
+        )
+        .flex_none(),
+    )
     .child(
         div()
             .flex_1()
@@ -837,6 +894,15 @@ fn source_row(
                     .child(details),
             ),
     )
+    .when(!compact, |d| {
+        d.child(
+            div()
+                .flex_none()
+                .text_size(px(text::CAPTION))
+                .text_color(theme(cx).dimmed())
+                .child(track_duration(track)),
+        )
+    })
     .child(status_glyph(row, cx))
     .when(active, |entry| {
         entry
@@ -910,15 +976,32 @@ fn row_label(row: &Row) -> &'static str {
     }
 }
 
+fn rating(track: &Track) -> &'static str {
+    match track.explicit {
+        Some(true) => tr!("transfer.explicit"),
+        Some(false) => tr!("transfer.clean"),
+        None => tr!("transfer.unknown-rating"),
+    }
+}
+fn recording_line(track: &Track, cx: &App) -> Div {
+    div()
+        .truncate()
+        .text_size(px(text::CAPTION))
+        .text_color(theme(cx).dimmed())
+        .child(
+            [Some(rating(track)), track.album.as_deref()]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(" · "),
+        )
+}
 fn track_details(track: &Track, attributed_to: Option<&str>) -> String {
     [
         Some(track.artist.as_str()),
         track.album.as_deref(),
         attributed_to,
-        track
-            .explicit
-            .filter(|explicit| *explicit)
-            .map(|_| tr!("transfer.explicit")),
+        Some(rating(track)),
     ]
     .into_iter()
     .flatten()

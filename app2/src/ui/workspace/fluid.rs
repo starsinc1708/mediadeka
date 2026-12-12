@@ -193,7 +193,7 @@ impl MainView {
                 ));
             }
             Route::Library(_) | Route::LocalTrack(_) | Route::Video => Ambient::Library,
-            Route::Settings => return Some(PageAtmosphere::settings()),
+            Route::Transfer | Route::Settings => return Some(PageAtmosphere::settings()),
         };
         Some(PageAtmosphere::ambient(ambient))
     }
@@ -205,7 +205,7 @@ fn exposure(route: &Route, local_group: Option<f32>) -> f32 {
     match route {
         Route::Home | Route::Station(_) => atmosphere::HOME,
         Route::Search { .. } => atmosphere::SEARCH,
-        Route::Settings => atmosphere::SETTINGS,
+        Route::Transfer | Route::Settings => atmosphere::SETTINGS,
         Route::Video => atmosphere::LIBRARY,
         Route::Playlist(_) | Route::SmartPlaylist(_) => atmosphere::PLAYLIST,
         Route::PublicMusic { link } => music_exposure(link.kind),

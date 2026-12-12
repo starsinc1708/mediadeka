@@ -1,61 +1,44 @@
-use gpui::{
-    AnyElement, Context, Div, ElementId, FontWeight, IntoElement, Role, SharedString, Stateful,
-    Toggled, Window, canvas, div, prelude::*, px,
+use super::{
+    super::presentation::{self, Tone as StateTone},
+    Command, Direction, Kind, MainView, Preview, Report, Section,
 };
-use guise::{Icon, IconName};
-
 use crate::{
     providers::ProviderId,
-    tr,
-    transfer::{self, Row, Track},
-    trf,
+    tr, transfer, trf,
     ui::{
         Escape,
+        assets::provider_mark,
         components::{
             Activate, button,
-            focus_reveal::RevealFocusedItem,
             glass_control::Tone,
-            music::{cover, time_label},
-            scrollbar::set_handle_offset,
+            paint_section_tab,
+            scroll_viewport::{Density, FluidScrollViewport},
+            scrollbar::ScrollSurface,
         },
-        fluid_glass::tokens::{radius, size, space, text},
+        design_system::controls::{ControlState, ControlVariant},
+        fluid_glass::tokens::{self, radius, size, space, text},
         workspace::Page,
     },
 };
-
-use super::{
-    super::presentation::{self, Tone as StateTone},
-    Command, Direction, Kind, MainView, PAGE_SIZE, Preview, Report, Status,
+use gpui::{
+    AnyElement, Context, Div, ElementId, FontWeight, IntoElement, Role, SharedString, Stateful,
+    Toggled, Window, div, list, prelude::*, px, relative, rgb,
 };
-
-const STATUSES: [Status; 4] = [
-    Status::Exact,
-    Status::Ambiguous,
-    Status::Missing,
-    Status::Present,
-];
-const DIRECTIONS: [Direction; 2] = [Direction::SpotifyToYandex, Direction::YandexToSpotify];
-
-#[derive(Clone, Copy)]
-enum List {
-    Playlists,
-    Preview,
-    Errors,
-}
+use guise::{Icon, IconName, theme};
 
 #[derive(Clone)]
 enum Action {
-    Toggle,
-    Direction(Direction),
+    RetrySave,
+    Open,
+    Tab(Section),
+    Connections,
+    Swap,
     Likes,
     Playlists,
     SelectAll(bool),
     Playlist(String),
     Preview,
     Resume,
-    Filter(Option<Status>),
-    Page(List, usize),
-    Candidate(usize, Option<usize>),
     Confirm,
     Apply,
     Back,
@@ -64,6 +47,8 @@ enum Action {
     SyncDraft(Option<Direction>),
     SaveSync,
     RunSync,
+    Retry(usize),
+    New,
 }
 
 impl MainView {
@@ -72,186 +57,713 @@ impl MainView {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        self.show_music_page(Page::Settings, window, cx);
-        if self.workspace.on_settings() && !self.is_settings_login() {
-            self.transfer.expanded = true;
-            self.transfer.jump = true;
-            self.refresh_transfer_accounts(cx);
-            self.continue_transfer(cx);
-            cx.notify();
-        }
+        self.show_music_page(Page::Transfer, window, cx);
     }
-
     pub(in crate::ui) fn transfer_settings(
         &self,
         interactive: bool,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
-        let transfer = &self.transfer;
-        let scroll = self.scroll.clone();
-        let jump = (transfer.jump || transfer.step_jump).then(|| cx.weak_entity());
-        let opener = self
-            .transfer_button(
-                "transfer-open",
-                tr!("transfer.title"),
-                0,
-                interactive,
-                Action::Toggle,
-                cx,
-            )
-            .aria_expanded(transfer.expanded)
-            .track_focus(&transfer.opener)
-            .font_weight(FontWeight::SEMIBOLD)
-            .child(
-                Icon::new(if transfer.expanded {
-                    IconName::ChevronUp
-                } else {
-                    IconName::ChevronDown
-                })
-                .pixel_size(px(text::CAPTION)),
-            );
-        presentation::subgroup(cx)
-            .id("library-transfer")
-            .accessibility_id("library-transfer")
-            .role(Role::Group)
-            .aria_label(tr!("transfer.title"))
-            .tab_index(716)
-            .tab_group()
-            .tab_stop(false)
-            .relative()
-            .items_start()
-            .child(
-                canvas(
-                    move |bounds, window, cx| {
-                        if let Some(view) = jump {
-                            let offset = bounds.top() - scroll.bounds().top() - scroll.offset().y;
-                            window.defer(cx, move |window, cx| {
-                                let _ = view.update(cx, |view, cx| {
-                                    let opener = std::mem::take(&mut view.transfer.jump);
-                                    let step = std::mem::take(&mut view.transfer.step_jump);
-                                    if view.workspace.on_settings() && (opener || step) {
-                                        view.stop_workspace_scrolling();
-                                        set_handle_offset(&view.scroll, offset);
-                                        if opener {
-                                            view.transfer.opener.focus(window, cx);
-                                        }
-                                        cx.notify();
-                                    }
-                                });
-                            });
-                        }
-                    },
-                    |_, (), _, _| {},
-                )
-                .absolute()
-                .top_0()
-                .left_0(),
-            )
-            .child(opener)
-            .when(transfer.expanded, |section| {
-                section.child(self.transfer_body(interactive, cx))
-            })
+        self.transfer_button(
+            "transfer-open",
+            tr!("transfer.title"),
+            716,
+            interactive,
+            Action::Open,
+            cx,
+        )
+        .child(Icon::new(IconName::ChevronRight).pixel_size(px(text::BODY)))
     }
 
-    fn transfer_body(&self, interactive: bool, cx: &Context<Self>) -> Stateful<Div> {
-        let transfer = &self.transfer;
-        let step = match &transfer.preview {
-            Some(preview) if preview.confirming => tr!("transfer.confirm-title"),
-            Some(_) => tr!("transfer.preview-title"),
-            None if transfer
-                .working
+    pub(in crate::ui) fn transfer_workspace(
+        &self,
+        margin: f32,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let t = &self.transfer;
+        let short = window.viewport_size().height < px(540.);
+        let narrow = self.adaptive_content(window).width < 760.;
+        let compact = short || narrow;
+        let enabled = t.working.is_none();
+        let preview = t.preview.as_ref().filter(|_| t.section == Section::New);
+        let stage = if t.outcome.is_some() {
+            3
+        } else if t
+            .working
+            .as_ref()
+            .is_some_and(|job| job.kind == Kind::Apply)
+            || preview.is_some_and(|p| p.confirming)
+        {
+            2
+        } else if preview.is_some()
+            || t.working
                 .as_ref()
-                .is_some_and(|job| job.kind == Kind::Apply) =>
-            {
-                tr!("transfer.result-copying")
-            }
-            None if transfer.outcome.is_some() => tr!("transfer.result-title"),
-            None => tr!("transfer.setup-title"),
+                .is_some_and(|job| job.kind == Kind::Preview)
+        {
+            1
+        } else {
+            0
         };
-        let body = presentation::stack()
+        let steps = [
+            tr!("transfer.stage-source"),
+            tr!("transfer.stage-match"),
+            tr!("transfer.stage-copy"),
+            tr!("transfer.stage-result"),
+        ];
+        let title = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(space::LG))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_size(px(if narrow {
+                        text::SECTION_TITLE
+                    } else {
+                        text::PAGE_TITLE_COMPACT
+                    }))
+                    .child(tr!("transfer.title")),
+            )
+            .child(div().flex_1())
+            .when(
+                matches!(t.section, Section::New | Section::Jobs) && !narrow,
+                |line| {
+                    line.children(steps.into_iter().enumerate().map(|(i, name)| {
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(space::XS))
+                            .text_size(px(text::METADATA))
+                            .text_color(if i == stage {
+                                rgb(tokens::ACCENT).into()
+                            } else {
+                                theme(cx).dimmed().hsla()
+                            })
+                            .child(format!("{}  {}", i + 1, name))
+                    }))
+                },
+            );
+        let tabs = div()
+            .flex()
+            .items_center()
+            .w_full()
+            .flex_none()
+            .gap(px(space::XS))
+            .children(
+                [
+                    (
+                        Section::New,
+                        "transfer-tab-new",
+                        if compact {
+                            tr!("transfer.short-new")
+                        } else {
+                            tr!("transfer.new")
+                        },
+                    ),
+                    (
+                        Section::Jobs,
+                        "transfer-tab-jobs",
+                        if compact {
+                            tr!("transfer.short-jobs")
+                        } else {
+                            tr!("transfer.jobs")
+                        },
+                    ),
+                    (
+                        Section::Sync,
+                        "transfer-tab-sync",
+                        if compact {
+                            tr!("transfer.short-sync")
+                        } else {
+                            tr!("transfer.sync-tab")
+                        },
+                    ),
+                    (
+                        Section::History,
+                        "transfer-tab-history",
+                        tr!("transfer.history"),
+                    ),
+                ]
+                .into_iter()
+                .enumerate()
+                .map(|(i, (section, id, label))| {
+                    let selected = section == t.section;
+                    paint_section_tab(
+                        button(id, label, 20 + i as isize)
+                            .role(Role::Tab)
+                            .aria_selected(selected)
+                            .px(px(if compact { space::SM } else { space::MD }))
+                            .h(px(size::SM))
+                            .gap(px(space::XS))
+                            .when(
+                                section == Section::Jobs
+                                    && (t.working.is_some()
+                                        || t.pending.is_some()
+                                        || t.retry.is_some()),
+                                |tab| {
+                                    tab.child(
+                                        div().size(px(6.)).rounded_full().bg(rgb(tokens::ACCENT)),
+                                    )
+                                },
+                            )
+                            .child(div().truncate().min_w_0().child(label)),
+                        self.glass_controls(cx),
+                        selected,
+                    )
+                    .text_size(px(if compact { text::METADATA } else { text::BODY }))
+                    .on_activate(cx.listener(move |v, _, w, cx| {
+                        v.transfer_action(Action::Tab(section), w, cx)
+                    }))
+                }),
+            )
+            .child(div().flex_1())
+            .when_some(preview.filter(|p| !p.confirming), |tabs, p| {
+                tabs.child(self.transfer_button(
+                    "transfer-review-back",
+                    tr!("transfer.back"),
+                    110,
+                    enabled,
+                    Action::Back,
+                    cx,
+                ))
+                .child(self.transfer_button(
+                    "transfer-confirm-step",
+                    if compact {
+                        tr!("transfer.next")
+                    } else {
+                        tr!("transfer.review-copy")
+                    },
+                    111,
+                    enabled && p.can_confirm() && t.choices_saved(),
+                    Action::Confirm,
+                    cx,
+                ))
+            });
+        let mut root = div()
             .id("transfer-wizard")
+            .accessibility_id("transfer-wizard")
+            .role(Role::Group)
+            .aria_label(tr!("transfer.title"))
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .overflow_hidden()
+            .px(px(margin))
+            .pb(px(if short { space::XS } else { space::MD }))
+            .gap(px(if short { space::XS } else { space::MD }))
             .on_action(cx.listener(|view, _: &Escape, window, cx| {
                 view.transfer_action(Action::Back, window, cx);
                 cx.stop_propagation();
             }))
             .child(
-                self.reveal_transfer_control(
-                    "transfer-step-reveal",
-                    div()
-                        .id("transfer-step")
-                        .accessibility_id("transfer-step")
-                        .role(Role::Heading)
-                        .aria_label(step)
-                        .track_focus(&transfer.step)
-                        .tab_index(1)
-                        .tab_stop(false)
-                        .border_1()
-                        .border_color(crate::ui::theme::transparent())
-                        .focus_visible(|style| style.border_color(crate::ui::theme::focus_ring()))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(step),
-                ),
+                div()
+                    .id("transfer-step")
+                    .accessibility_id("transfer-step")
+                    .role(Role::Group)
+                    .aria_label(tr!("transfer.title"))
+                    .track_focus(&t.step)
+                    .tab_stop(false)
+                    .flex_none()
+                    .flex()
+                    .flex_col()
+                    .gap(px(space::SM))
+                    .when(!short, |header| header.child(title))
+                    .child(tabs),
             );
-        if transfer.accounts.is_none() {
-            let missing = [ProviderId::Spotify, ProviderId::YandexMusic]
-                .into_iter()
-                .filter(|&provider| self.connected_provider_profile(provider).is_none());
-            return body
-                .child(presentation::note(tr!("transfer.connect-both"), cx))
+        if t.accounts.is_none() {
+            return root
+                .child(presentation::intro(
+                    tr!("transfer.setup-title"),
+                    tr!("transfer.connect-both"),
+                    cx,
+                ))
                 .child(
                     presentation::actions().children(
-                        missing
-                            .filter(|_| interactive)
+                        [ProviderId::Spotify, ProviderId::YandexMusic]
+                            .into_iter()
+                            .filter(|&p| self.connected_provider_profile(p).is_none())
                             .enumerate()
-                            .map(|(index, provider)| {
+                            .map(|(i, p)| {
                                 self.provider_recovery_action(
-                                    if index == 0 {
+                                    if i == 0 {
                                         "transfer-connect-first"
                                     } else {
                                         "transfer-connect-second"
                                     },
-                                    provider,
-                                    2 + index as isize,
+                                    p,
+                                    30 + i as isize,
                                     cx,
                                 )
                             }),
                     ),
                 );
         }
-        let enabled = interactive && transfer.working.is_none();
-        body.children(self.transfer_work_state(interactive, cx))
-            .when_some(transfer.failure.as_deref(), |wizard, error| {
-                wizard.child(presentation::state(
-                    "transfer-error",
-                    error.to_owned(),
-                    StateTone::Error,
-                    cx,
-                ))
-            })
-            .when(transfer.paused, |wizard| {
-                wizard.child(presentation::state(
-                    "transfer-paused",
-                    tr!("transfer.paused"),
-                    StateTone::Caution,
-                    cx,
-                ))
-            })
-            .when(transfer.outcome.is_none(), |wizard| {
-                wizard.children(self.transfer_resume_action(enabled, cx))
-            })
-            .when_some(transfer.outcome.as_ref(), |wizard, report| {
-                wizard.child(self.transfer_report(report, enabled, cx))
-            })
-            .child(match &transfer.preview {
-                Some(preview) if preview.confirming => {
-                    self.transfer_confirmation(preview, enabled, cx)
+        if let Some(error) = t.save_error.as_ref().or(t.failure.as_ref()) {
+            root = root.child(presentation::state(
+                "transfer-error",
+                error.clone(),
+                StateTone::Error,
+                cx,
+            ));
+        }
+        if t.save_error.is_some() {
+            root = root.child(self.transfer_button(
+                "transfer-retry-save",
+                tr!("transfer.retry-save"),
+                33,
+                true,
+                Action::RetrySave,
+                cx,
+            ));
+        }
+        if !t.sync_loaded && enabled {
+            root = root.child(self.transfer_button(
+                "transfer-reload",
+                tr!("transfer.reload-status"),
+                34,
+                true,
+                Action::Reload,
+                cx,
+            ));
+        }
+        if let Some(p) = preview
+            && !p.confirming
+        {
+            return root.child(self.transfer_review(p, enabled, window, cx));
+        }
+        if t.section == Section::History && !t.history.is_empty() {
+            return root.child(self.transfer_virtual_list(true, cx));
+        }
+        if t.section == Section::New
+            && preview.is_none()
+            && !t.setup.playlists.as_ref().is_none_or(Vec::is_empty)
+            && enabled
+        {
+            return root
+                .child(self.transfer_setup(true, true, cx))
+                .child(self.transfer_virtual_list(false, cx));
+        }
+        let scroll = div()
+            .id(("transfer-page", t.section as usize))
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll();
+        let mut body = presentation::stack()
+            .gap(px(if short { space::SM } else { space::LG }))
+            .pb(px(space::MD));
+        if matches!(t.section, Section::Jobs | Section::New | Section::Sync) {
+            body = body.children(self.transfer_work_state(true, cx));
+        }
+        body = match t.section {
+            Section::New => {
+                if let Some(p) = preview {
+                    body.child(self.transfer_confirmation(p, enabled, cx))
+                } else if t
+                    .working
+                    .as_ref()
+                    .is_some_and(|w| matches!(w.kind, Kind::Preview | Kind::Apply))
+                {
+                    body.child(presentation::note(tr!("transfer.background"), cx))
+                } else {
+                    body.child(self.transfer_setup(enabled, compact, cx))
                 }
-                Some(preview) => self.transfer_preview(preview, enabled, cx),
-                None => self.transfer_setup(enabled, cx),
-            })
-            .child(self.transfer_sync_settings(enabled, cx))
+            }
+            Section::Jobs => {
+                body = body.when(t.paused, |b| {
+                    b.child(presentation::state(
+                        "transfer-paused",
+                        tr!("transfer.paused"),
+                        StateTone::Caution,
+                        cx,
+                    ))
+                });
+                if let Some(report) = &t.outcome {
+                    body.child(self.transfer_report(report, enabled, cx))
+                } else if let Some(p) = &t.preview {
+                    body.child(presentation::note(p.plan.accounts.clone(), cx))
+                        .child(self.transfer_button(
+                            "transfer-to-review",
+                            tr!("transfer.to-review"),
+                            36,
+                            true,
+                            Action::Tab(Section::New),
+                            cx,
+                        ))
+                } else if t.working.is_some() {
+                    body.child(presentation::note(tr!("transfer.background"), cx))
+                } else if let Some(request) = t.retry.as_ref().or(t.pending.as_ref()) {
+                    body.child(presentation::note(direction_label(request.direction), cx))
+                        .children(self.transfer_resume_action(true, cx))
+                } else {
+                    body.child(self.transfer_empty(tr!("transfer.no-jobs"), cx))
+                }
+            }
+            Section::Sync => body.child(self.transfer_sync_settings(enabled, cx)),
+            Section::History => {
+                if enabled {
+                    body.child(self.transfer_empty(tr!("transfer.no-history"), cx))
+                } else {
+                    body.children(self.transfer_work_state(true, cx))
+                }
+            }
+        };
+        root.child(scroll.child(body))
     }
 
+    fn transfer_empty(&self, message: &'static str, cx: &Context<Self>) -> Div {
+        presentation::stack()
+            .items_center()
+            .py(px(space::SECTION))
+            .child(
+                Icon::new(IconName::ArrowRightLeft)
+                    .pixel_size(px(size::SM))
+                    .color(gpui::Hsla::from(rgb(tokens::SECONDARY))),
+            )
+            .child(presentation::note(message, cx))
+            .child(self.transfer_button(
+                "transfer-empty-new",
+                tr!("transfer.new"),
+                41,
+                true,
+                Action::Tab(Section::New),
+                cx,
+            ))
+    }
+    fn transfer_setup(&self, enabled: bool, compact: bool, cx: &Context<Self>) -> Div {
+        let setup = &self.transfer.setup;
+        let (source, target) = endpoints(setup.direction);
+        let account = |provider, role: &'static str| {
+            let name = self
+                .state
+                .home_view()
+                .and_then(|(home, _)| home.accounts.iter().find(|a| a.provider == provider))
+                .map(|a| a.profile.name.clone())
+                .unwrap_or_else(|| {
+                    if provider == ProviderId::Spotify {
+                        "Demo A".into()
+                    } else {
+                        "Demo B".into()
+                    }
+                });
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap(px(space::MD))
+                .rounded(px(radius::POPOVER))
+                .bg(gpui::Hsla::from(rgb(tokens::SURFACE)).alpha(0.72))
+                .border_1()
+                .border_color(theme(cx).border())
+                .p(px(if compact { space::SM } else { space::LG }))
+                .child(provider_mark(
+                    provider,
+                    if compact { size::XS } else { size::LG },
+                ))
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex_1()
+                        .flex()
+                        .flex_col()
+                        .gap(px(space::XS))
+                        .when(!compact, |c| {
+                            c.child(
+                                div()
+                                    .text_size(px(text::CAPTION))
+                                    .text_color(theme(cx).dimmed())
+                                    .child(role),
+                            )
+                        })
+                        .child(
+                            div()
+                                .truncate()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_size(px(text::CARD_TITLE))
+                                .child(provider.display_name()),
+                        )
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(px(text::METADATA))
+                                .text_color(theme(cx).dimmed())
+                                .child(name),
+                        ),
+                )
+        };
+        let has_lists = setup.playlists.as_ref().is_some_and(|p| !p.is_empty());
+        let swap = self
+            .glass_controls(cx)
+            .paint_enabled(
+                button("transfer-swap", tr!("transfer.swap"), 31)
+                    .size(px(size::MD))
+                    .flex_none()
+                    .justify_center()
+                    .rounded_full()
+                    .tab_stop(enabled)
+                    .tooltip(guise::tooltip(tr!("transfer.swap")))
+                    .child(Icon::new(IconName::ArrowRightLeft).pixel_size(px(18.))),
+                Tone::Outlined,
+                enabled,
+            )
+            .when(enabled, |b| {
+                b.on_activate(cx.listener(|v, _, w, cx| v.transfer_action(Action::Swap, w, cx)))
+            });
+        presentation::stack()
+            .flex_none()
+            .gap(px(if compact { space::SM } else { space::LG }))
+            .when(!compact, |s| {
+                s.child(
+                    presentation::actions()
+                        .child(
+                            div()
+                                .text_size(px(text::SECTION_TITLE))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(tr!("transfer.stage-source")),
+                        )
+                        .child(div().flex_1())
+                        .child(self.transfer_button(
+                            "transfer-connections",
+                            tr!("transfer.account-settings"),
+                            29,
+                            enabled,
+                            Action::Connections,
+                            cx,
+                        )),
+                )
+            })
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .gap(px(space::MD))
+                    .child(account(source, tr!("transfer.source")))
+                    .child(swap)
+                    .child(account(target, tr!("transfer.destination"))),
+            )
+            .child(
+                presentation::actions()
+                    .child(self.transfer_choice(
+                        "transfer-likes",
+                        tr!("transfer.likes"),
+                        32,
+                        Role::CheckBox,
+                        setup.likes,
+                        enabled,
+                        Action::Likes,
+                        cx,
+                    ))
+                    .when(setup.playlists.is_none(), |a| {
+                        a.child(self.transfer_button(
+                            "transfer-load-playlists",
+                            tr!("transfer.choose-playlists"),
+                            33,
+                            enabled,
+                            Action::Playlists,
+                            cx,
+                        ))
+                    })
+                    .when(has_lists, |a| {
+                        let all = setup
+                            .playlists
+                            .as_ref()
+                            .is_some_and(|p| p.len() == setup.selected.len());
+                        a.child(self.transfer_button(
+                            "transfer-select-all",
+                            if all {
+                                tr!("transfer.clear-playlists")
+                            } else {
+                                tr!("transfer.select-all")
+                            },
+                            33,
+                            enabled,
+                            Action::SelectAll(!all),
+                            cx,
+                        ))
+                        .child(presentation::note(
+                            trf!(
+                                "transfer.playlist-count",
+                                count = number(setup.selected.len())
+                            ),
+                            cx,
+                        ))
+                    })
+                    .child(div().flex_1())
+                    .child(self.transfer_button(
+                        "transfer-preview",
+                        tr!("transfer.preview-action"),
+                        35,
+                        enabled && (setup.likes || !setup.selected.is_empty()),
+                        Action::Preview,
+                        cx,
+                    )),
+            )
+            .when(setup.playlists.as_ref().is_some_and(Vec::is_empty), |s| {
+                s.child(presentation::note(tr!("transfer.no-playlists"), cx))
+            })
+            .when(!has_lists, |s| {
+                s.child(presentation::note(tr!("transfer.setup-help"), cx))
+                    .when(compact, |s| {
+                        s.child(self.transfer_button(
+                            "transfer-connections",
+                            tr!("transfer.account-settings"),
+                            36,
+                            enabled,
+                            Action::Connections,
+                            cx,
+                        ))
+                    })
+            })
+    }
+
+    fn transfer_virtual_list(&self, history: bool, cx: &Context<Self>) -> Div {
+        let state = if history {
+            &self.transfer.history_list
+        } else {
+            &self.transfer.list
+        };
+        let entity = cx.weak_entity();
+        div()
+            .flex_1()
+            .min_h_0()
+            .overflow_hidden()
+            .child(FluidScrollViewport::new(
+                list(state.clone(), move |index, _, cx| {
+                    entity
+                        .update(cx, |v, cx| v.transfer_list_item(history, index, cx))
+                        .unwrap_or_else(|_| div().into_any_element())
+                })
+                .size_full(),
+                ScrollSurface::VirtualList(state.clone()),
+                true,
+                Density::Panel,
+            ))
+    }
+    fn transfer_list_item(&self, history: bool, index: usize, cx: &Context<Self>) -> AnyElement {
+        let t = &self.transfer;
+        if history {
+            let Some(entry) = t.history.get(index) else {
+                return div().into_any_element();
+            };
+            let date = chrono::DateTime::from_timestamp(entry.timestamp, 0)
+                .map(|d| {
+                    d.with_timezone(&chrono::Local)
+                        .format("%d.%m.%Y  %H:%M")
+                        .to_string()
+                })
+                .unwrap_or_default();
+            let mode = if entry.automatic {
+                tr!("transfer.short-sync")
+            } else {
+                tr!("transfer.stage-copy")
+            };
+            let (source, target) = endpoints(entry.request.direction);
+            return div()
+                .w_full()
+                .flex()
+                .items_center()
+                .gap(px(space::MD))
+                .border_b_1()
+                .border_color(theme(cx).border())
+                .py(px(space::MD))
+                .child(provider_mark(source, size::XS))
+                .child(provider_mark(target, size::XS))
+                .child(
+                    presentation::stack()
+                        .flex_1()
+                        .gap(px(space::XS))
+                        .child(
+                            div()
+                                .text_size(px(text::BODY))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(format!(
+                                    "{mode}  ·  {}  ·  {date}",
+                                    direction_label(entry.request.direction)
+                                )),
+                        )
+                        .child(presentation::note(report_label(&entry.report), cx))
+                        .children(
+                            entry
+                                .report
+                                .errors
+                                .iter()
+                                .map(|message| presentation::note(message.clone(), cx)),
+                        ),
+                )
+                .child(self.transfer_button(
+                    SharedString::from(format!("transfer-history-retry-{index}")),
+                    if entry.report.errors.is_empty() {
+                        tr!("transfer.recheck")
+                    } else {
+                        tr!("transfer.retry")
+                    },
+                    40 + index as isize,
+                    t.working.is_none() && t.preview.is_none(),
+                    Action::Retry(index),
+                    cx,
+                ))
+                .into_any_element();
+        }
+        let Some(p) = t.setup.playlists.as_ref().and_then(|p| p.get(index)) else {
+            return div().into_any_element();
+        };
+        self.transfer_choice(
+            ("transfer-playlist", index),
+            p.title.clone(),
+            40 + index as isize,
+            Role::CheckBox,
+            t.setup.selected.contains(&p.id),
+            t.working.is_none(),
+            Action::Playlist(p.id.clone()),
+            cx,
+        )
+        .w_full()
+        .justify_between()
+        .into_any_element()
+    }
+
+    fn transfer_report(&self, report: &Report, enabled: bool, cx: &Context<Self>) -> Div {
+        let (id, tone) = if self.transfer.paused || !report.errors.is_empty() {
+            ("transfer-report-partial", StateTone::Caution)
+        } else {
+            ("transfer-report-complete", StateTone::Good)
+        };
+        presentation::stack()
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_size(px(text::SECTION_TITLE))
+                    .child(tr!("transfer.result-title")),
+            )
+            .child(presentation::state(id, report_label(report), tone, cx))
+            .child(
+                presentation::actions()
+                    .children(self.transfer_resume_action(enabled, cx))
+                    .child(self.transfer_button(
+                        "transfer-start-new",
+                        tr!("transfer.new"),
+                        37,
+                        enabled,
+                        Action::New,
+                        cx,
+                    )),
+            )
+            .children(report.errors.iter().enumerate().map(|(index, error)| {
+                presentation::state(
+                    format!("transfer-item-error-{index}"),
+                    error.clone(),
+                    StateTone::Error,
+                    cx,
+                )
+            }))
+    }
     fn transfer_work_state(&self, interactive: bool, cx: &Context<Self>) -> Option<Stateful<Div>> {
         let job = self.transfer.working.as_ref()?;
         let stopping = job.cancel.load(std::sync::atomic::Ordering::Relaxed);
@@ -291,6 +803,35 @@ impl MainView {
                     StateTone::Caution,
                     cx,
                 ))
+                .when(total > 0, |r| {
+                    r.child(
+                        div()
+                            .flex_1()
+                            .min_w(px(size::LG))
+                            .h(px(space::XS))
+                            .rounded_full()
+                            .bg(rgb(tokens::RULE))
+                            .child(
+                                div()
+                                    .h_full()
+                                    .rounded_full()
+                                    .bg(rgb(tokens::ACCENT))
+                                    .w(relative((done as f32 / total as f32).min(1.))),
+                            ),
+                    )
+                })
+                .when(done > 0, |r| {
+                    r.child(presentation::note(
+                        trf!(
+                            "transfer.speed",
+                            count = number(
+                                (done as f64 * 60. / job.started.elapsed().as_secs_f64().max(1.))
+                                    as usize
+                            )
+                        ),
+                        cx,
+                    ))
+                })
                 .when(job.kind.cancellable(), |row| {
                     row.child(self.transfer_button(
                         "transfer-cancel",
@@ -302,319 +843,6 @@ impl MainView {
                     ))
                 }),
         )
-    }
-
-    fn transfer_setup(&self, enabled: bool, cx: &Context<Self>) -> Div {
-        let transfer = &self.transfer;
-        let setup = &transfer.setup;
-        let can_preview = setup.likes || !setup.selected.is_empty();
-        let mut section = presentation::stack()
-            .child(presentation::note(tr!("transfer.setup-help"), cx))
-            .child(
-                presentation::actions().children(DIRECTIONS.into_iter().enumerate().map(
-                    |(index, direction)| {
-                        self.transfer_choice(
-                            ("transfer-direction", index),
-                            direction_label(direction),
-                            6 + index as isize,
-                            Role::RadioButton,
-                            setup.direction == direction,
-                            enabled,
-                            Action::Direction(direction),
-                            cx,
-                        )
-                    },
-                )),
-            )
-            .child(
-                presentation::actions()
-                    .child(self.transfer_choice(
-                        "transfer-likes",
-                        tr!("transfer.likes"),
-                        8,
-                        Role::CheckBox,
-                        setup.likes,
-                        enabled,
-                        Action::Likes,
-                        cx,
-                    ))
-                    .when(setup.playlists.is_none(), |row| {
-                        row.child(self.transfer_button(
-                            "transfer-load-playlists",
-                            tr!("transfer.choose-playlists"),
-                            9,
-                            enabled,
-                            Action::Playlists,
-                            cx,
-                        ))
-                    }),
-            );
-        if let Some(playlists) = &setup.playlists {
-            if playlists.is_empty() {
-                section = section.child(presentation::state(
-                    "transfer-no-playlists",
-                    tr!("transfer.no-playlists"),
-                    StateTone::Neutral,
-                    cx,
-                ));
-            } else {
-                let start = setup.page * PAGE_SIZE;
-                section = section
-                    .child(
-                        presentation::actions()
-                            .child(self.transfer_button(
-                                "transfer-select-all",
-                                tr!("transfer.select-all"),
-                                10,
-                                enabled && setup.selected.len() < playlists.len(),
-                                Action::SelectAll(true),
-                                cx,
-                            ))
-                            .child(self.transfer_button(
-                                "transfer-clear-playlists",
-                                tr!("transfer.clear-playlists"),
-                                11,
-                                enabled && !setup.selected.is_empty(),
-                                Action::SelectAll(false),
-                                cx,
-                            ))
-                            .child(presentation::note(
-                                trf!(
-                                    "transfer.playlist-count",
-                                    count = number(setup.selected.len())
-                                ),
-                                cx,
-                            )),
-                    )
-                    .children(self.transfer_pager(
-                        List::Playlists,
-                        setup.page,
-                        playlists.len(),
-                        enabled,
-                        cx,
-                    ))
-                    .children(
-                        playlists
-                            .iter()
-                            .skip(start)
-                            .take(PAGE_SIZE)
-                            .enumerate()
-                            .map(|(index, playlist)| {
-                                self.transfer_choice(
-                                    ("transfer-playlist", start + index),
-                                    playlist.title.clone(),
-                                    20 + index as isize,
-                                    Role::CheckBox,
-                                    setup.selected.contains(&playlist.id),
-                                    enabled,
-                                    Action::Playlist(playlist.id.clone()),
-                                    cx,
-                                )
-                                .max_w_full()
-                            }),
-                    );
-            }
-        }
-        section.child(
-            self.reveal_transfer_control(
-                "transfer-setup-actions-reveal",
-                presentation::actions()
-                    .child(self.transfer_button(
-                        "transfer-preview",
-                        tr!("transfer.preview-action"),
-                        32,
-                        enabled && can_preview,
-                        Action::Preview,
-                        cx,
-                    ))
-                    .when(!transfer.sync_loaded, |row| {
-                        row.child(self.transfer_button(
-                            "transfer-reload",
-                            tr!("transfer.reload-status"),
-                            34,
-                            enabled,
-                            Action::Reload,
-                            cx,
-                        ))
-                    }),
-            ),
-        )
-    }
-
-    fn transfer_preview(&self, preview: &Preview, enabled: bool, cx: &Context<Self>) -> Div {
-        let first = preview.page * PAGE_SIZE;
-        let last = (first + PAGE_SIZE).min(preview.row_count());
-        let controls = presentation::actions()
-            .child(self.transfer_button(
-                "transfer-back",
-                tr!("transfer.back"),
-                4,
-                enabled,
-                Action::Back,
-                cx,
-            ))
-            .child(
-                self.transfer_button(
-                    "transfer-confirm-step",
-                    tr!("transfer.review-copy"),
-                    5,
-                    enabled && preview.can_confirm(),
-                    Action::Confirm,
-                    cx,
-                )
-                .when(!preview.unresolved.is_empty(), |control| {
-                    control.aria_description(tr!("transfer.resolve-first"))
-                }),
-            );
-        let filters = presentation::actions().children(
-            std::iter::once(None)
-                .chain(STATUSES.into_iter().map(Some))
-                .enumerate()
-                .map(|(index, filter)| {
-                    let count = filter.map_or(preview.plan.rows.len(), |status| {
-                        preview.rows[super::status_index(status)].len()
-                    });
-                    let label = trf!(
-                        "transfer.filter-count",
-                        label = filter.map_or_else(|| tr!("transfer.all-matches"), status_label),
-                        count = number(count),
-                    );
-                    self.transfer_choice(
-                        ("transfer-filter", index),
-                        label,
-                        8 + index as isize,
-                        Role::RadioButton,
-                        preview.filter == filter,
-                        enabled,
-                        Action::Filter(filter),
-                        cx,
-                    )
-                }),
-        );
-        presentation::stack()
-            .child(presentation::note(
-                direction_label(preview.plan.request.direction),
-                cx,
-            ))
-            .child(presentation::note(preview.plan.accounts.clone(), cx))
-            .child(self.reveal_transfer_control("transfer-preview-actions-reveal", controls))
-            .when(!preview.unresolved.is_empty(), |section| {
-                section.child(presentation::state(
-                    "transfer-unresolved",
-                    trf!(
-                        "transfer.unresolved",
-                        count = number(preview.unresolved.len())
-                    ),
-                    StateTone::Caution,
-                    cx,
-                ))
-            })
-            .child(self.reveal_transfer_control("transfer-match-filters-reveal", filters))
-            .children(self.transfer_pager(
-                List::Preview,
-                preview.page,
-                preview.row_count(),
-                enabled,
-                cx,
-            ))
-            .when(first == last, |section| {
-                section.child(presentation::state(
-                    "transfer-empty",
-                    tr!("transfer.no-matches"),
-                    StateTone::Neutral,
-                    cx,
-                ))
-            })
-            .children((first..last).map(|offset| {
-                let index = preview.row_index(offset);
-                self.transfer_row(
-                    &preview.plan.rows[index],
-                    index,
-                    preview.unresolved.contains(&index),
-                    preview.plan.request.direction,
-                    enabled,
-                    cx,
-                )
-            }))
-    }
-
-    fn transfer_row(
-        &self,
-        row: &Row,
-        index: usize,
-        unresolved: bool,
-        direction: Direction,
-        enabled: bool,
-        cx: &Context<Self>,
-    ) -> Stateful<Div> {
-        let (source, destination) = endpoints(direction);
-        let id = format!("transfer-match-{index}");
-        let tone = match row.status {
-            Status::Exact | Status::Present => StateTone::Good,
-            Status::Ambiguous | Status::Missing => StateTone::Caution,
-        };
-        let group = presentation::subgroup(cx)
-            .id(id.clone())
-            .accessibility_id(id)
-            .role(Role::Group)
-            .aria_label(trf!(
-                "transfer.match-group",
-                title = row.source.title,
-                status = status_label(row.status)
-            ))
-            .child(track_detail(&row.source, source, cx))
-            .child(presentation::note(row.collection.clone(), cx))
-            .child(presentation::state(
-                format!("transfer-match-status-{index}"),
-                status_label(row.status),
-                tone,
-                cx,
-            ));
-        if row.status != Status::Ambiguous {
-            return group.when_some(
-                row.selected
-                    .and_then(|selected| row.candidates.get(selected)),
-                |group, track| group.child(track_detail(track, destination, cx)),
-            );
-        }
-        group
-            .child(presentation::note(tr!("transfer.pick-version"), cx))
-            .children(row.candidates.iter().enumerate().map(|(choice, track)| {
-                let label = trf!(
-                    "transfer.candidate",
-                    title = track.title,
-                    info = track_metadata(track, destination),
-                );
-                self.reveal_transfer_control(
-                    format!("transfer-candidate-reveal-{index}-{choice}"),
-                    self.transfer_choice(
-                        format!("transfer-candidate-{index}-{choice}"),
-                        label,
-                        20,
-                        Role::RadioButton,
-                        row.selected == Some(choice),
-                        enabled,
-                        Action::Candidate(index, Some(choice)),
-                        cx,
-                    )
-                    .child(
-                        cover(track.cover.as_deref(), size::XS, radius::CONTROL, false).flex_none(),
-                    ),
-                )
-            }))
-            .child(self.reveal_transfer_control(
-                format!("transfer-skip-reveal-{index}"),
-                self.transfer_choice(
-                    ("transfer-skip", index),
-                    tr!("transfer.skip-match"),
-                    20,
-                    Role::RadioButton,
-                    !unresolved && row.selected.is_none(),
-                    enabled,
-                    Action::Candidate(index, None),
-                    cx,
-                ),
-            ))
     }
 
     fn transfer_confirmation(&self, preview: &Preview, enabled: bool, cx: &Context<Self>) -> Div {
@@ -652,7 +880,7 @@ impl MainView {
                         "transfer-apply",
                         tr!("transfer.copy-action"),
                         5,
-                        enabled && preview.can_confirm(),
+                        enabled && self.transfer.choices_saved() && preview.can_confirm(),
                         Action::Apply,
                         cx,
                     )),
@@ -681,47 +909,10 @@ impl MainView {
         } else {
             tr!("transfer.retry")
         };
-        Some(self.reveal_transfer_control(
-            "transfer-resume-reveal",
-            presentation::actions().child(self.transfer_button(
-                "transfer-resume",
-                label,
-                5,
-                enabled,
-                Action::Resume,
-                cx,
-            )),
-        ))
-    }
-
-    fn transfer_report(&self, report: &Report, enabled: bool, cx: &Context<Self>) -> Div {
-        let errors = report.errors.len();
-        let (id, tone) = if self.transfer.paused || errors > 0 {
-            ("transfer-report-partial", StateTone::Caution)
-        } else {
-            ("transfer-report-complete", StateTone::Good)
-        };
-        let page = self.transfer.error_page;
-        presentation::stack()
-            .child(presentation::state(id, report_label(report), tone, cx))
-            .children(self.transfer_resume_action(enabled, cx))
-            .children(self.transfer_pager(List::Errors, page, errors, enabled, cx))
-            .children(
-                report
-                    .errors
-                    .iter()
-                    .enumerate()
-                    .skip(page * PAGE_SIZE)
-                    .take(PAGE_SIZE)
-                    .map(|(index, error)| {
-                        presentation::state(
-                            format!("transfer-item-error-{index}"),
-                            error.clone(),
-                            StateTone::Error,
-                            cx,
-                        )
-                    }),
-            )
+        Some(
+            self.transfer_button("transfer-resume", label, 5, enabled, Action::Resume, cx)
+                .into_any_element(),
+        )
     }
 
     fn transfer_sync_accounts(&self) -> Option<String> {
@@ -846,70 +1037,6 @@ impl MainView {
             )
     }
 
-    fn transfer_pager(
-        &self,
-        list: List,
-        page: usize,
-        count: usize,
-        enabled: bool,
-        cx: &Context<Self>,
-    ) -> Option<Div> {
-        let pages = count.div_ceil(PAGE_SIZE);
-        if pages <= 1 {
-            return None;
-        }
-        let id = match list {
-            List::Playlists => "transfer-playlist-page",
-            List::Preview => "transfer-match-page",
-            List::Errors => "transfer-error-page",
-        };
-        Some(
-            presentation::actions()
-                .child(self.transfer_button(
-                    format!("{id}-prev"),
-                    tr!("transfer.previous-page"),
-                    15,
-                    enabled && page > 0,
-                    Action::Page(list, page.saturating_sub(1)),
-                    cx,
-                ))
-                .child(presentation::state(
-                    id,
-                    trf!(
-                        "transfer.page-count",
-                        page = number(page + 1),
-                        total = number(pages)
-                    ),
-                    StateTone::Neutral,
-                    cx,
-                ))
-                .child(self.transfer_button(
-                    format!("{id}-next"),
-                    tr!("transfer.next-page"),
-                    16,
-                    enabled && page + 1 < pages,
-                    Action::Page(list, page + 1),
-                    cx,
-                )),
-        )
-    }
-
-    fn reveal_transfer_control(
-        &self,
-        id: impl Into<ElementId>,
-        control: impl IntoElement,
-    ) -> AnyElement {
-        RevealFocusedItem {
-            id: id.into(),
-            item: control.into_any_element(),
-            scroll: self.scroll.clone(),
-            top_clearance: gpui::Pixels::ZERO,
-            #[cfg(all(test, windows, feature = "capture"))]
-            capture: None,
-        }
-        .into_any_element()
-    }
-
     fn transfer_button(
         &self,
         id: impl Into<ElementId>,
@@ -919,17 +1046,28 @@ impl MainView {
         action: Action,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
-        self.glass_controls(cx)
-            .paint_enabled(
-                transfer_control(id, label.into(), order, enabled),
-                Tone::Outlined,
-                enabled,
+        let control = transfer_control(id, label.into(), order, enabled);
+        let style = self.glass_controls(cx);
+        let control = if matches!(
+            action,
+            Action::Confirm | Action::Preview | Action::Apply | Action::SaveSync | Action::Resume
+        ) {
+            ControlVariant::PrimaryButton.paint(
+                control,
+                style,
+                ControlState {
+                    disabled: !enabled,
+                    ..Default::default()
+                },
             )
-            .when(enabled, |control| {
-                control.on_activate(cx.listener(move |view, _, window, cx| {
-                    view.transfer_action(action.clone(), window, cx);
-                }))
-            })
+        } else {
+            style.paint_enabled(control, Tone::Outlined, enabled)
+        };
+        control.when(enabled, |control| {
+            control.on_activate(cx.listener(move |view, _, window, cx| {
+                view.transfer_action(action.clone(), window, cx);
+            }))
+        })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -970,23 +1108,35 @@ impl MainView {
     }
 
     fn transfer_action(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.workspace.on_settings() || self.is_settings_login() || self.soloist.is_open() {
+        if self.is_settings_login() || self.soloist.is_open() {
             return;
         }
-        if matches!(action, Action::Toggle) {
-            self.transfer.expanded = !self.transfer.expanded;
-            self.refresh_transfer_accounts(cx);
-            self.continue_transfer(cx);
-            if self.transfer.expanded {
-                self.focus_transfer_step(window, cx);
+        if matches!(action, Action::Open) {
+            self.open_transfer_settings(window, cx);
+            return;
+        }
+        if self.music_page() != Page::Transfer {
+            return;
+        }
+        if let Action::Tab(section) = action {
+            self.transfer.section = section;
+            if section == Section::History {
+                self.transfer.lookup_done = false;
+                self.continue_transfer(cx);
             }
-            cx.notify();
+            self.focus_transfer_step(window, cx);
+            return;
+        }
+        if matches!(action, Action::Back)
+            && (self.transfer.working.is_some()
+                || self.transfer.section != Section::New
+                || self.transfer.preview.is_none())
+        {
+            self.step_workspace_route(false, window, cx);
             return;
         }
         let transfer = &mut self.transfer;
-        if matches!(action, Action::Cancel)
-            || matches!(action, Action::Back) && transfer.working.is_some()
-        {
+        if matches!(action, Action::Cancel) {
             if transfer
                 .working
                 .as_ref()
@@ -998,22 +1148,53 @@ impl MainView {
             return;
         }
         if transfer.working.is_some() || transfer.accounts.is_none() {
-            if matches!(action, Action::Back) {
-                transfer.expanded = false;
-                transfer.opener.focus(window, cx);
-                cx.notify();
-            }
+            return;
+        }
+        if !transfer.choices_saved()
+            && matches!(
+                action,
+                Action::Apply
+                    | Action::Confirm
+                    | Action::Resume
+                    | Action::Preview
+                    | Action::Retry(_)
+            )
+        {
             return;
         }
         match action {
-            Action::Toggle | Action::Cancel => {}
-            Action::Direction(direction) if transfer.setup.direction != direction => {
-                transfer.setup.direction = direction;
+            Action::RetrySave => {
+                transfer.save_error = None;
+                self.persist_transfer_choice(cx);
+            }
+            Action::Tab(_) | Action::Open | Action::Cancel => {}
+            Action::Connections => self.show_connections_settings(window, cx),
+            Action::New => {
+                transfer.section = Section::New;
+                transfer.outcome = None;
+                transfer.paused = false;
+                transfer.failure = None;
+                transfer.retry = None;
+            }
+            Action::Retry(i) => {
+                if let Some(entry) = transfer.history.get(i)
+                    && transfer.preview.is_none()
+                {
+                    let request = entry.request.clone();
+                    self.begin_transfer_preview(request, window, cx);
+                }
+            }
+            Action::Swap => {
+                transfer.setup.direction = if transfer.setup.direction == Direction::SpotifyToYandex
+                {
+                    Direction::YandexToSpotify
+                } else {
+                    Direction::SpotifyToYandex
+                };
                 transfer.setup.playlists = None;
                 transfer.setup.selected.clear();
-                transfer.setup.page = 0;
+                transfer.list.reset(0);
             }
-            Action::Direction(_) => {}
             Action::Likes => transfer.setup.likes = !transfer.setup.likes,
             Action::Playlists => {
                 let direction = transfer.setup.direction;
@@ -1054,26 +1235,6 @@ impl MainView {
                     self.begin_transfer_preview(request, window, cx);
                 }
             }
-            Action::Filter(filter) => {
-                if let Some(preview) = &mut transfer.preview {
-                    preview.filter = filter;
-                    preview.page = 0;
-                }
-            }
-            Action::Page(list, page) => match list {
-                List::Playlists => transfer.setup.page = page,
-                List::Preview => {
-                    if let Some(preview) = &mut transfer.preview {
-                        preview.page = page;
-                    }
-                }
-                List::Errors => transfer.error_page = page,
-            },
-            Action::Candidate(index, selected) => {
-                if let Some(preview) = &mut transfer.preview {
-                    preview.decide(index, selected);
-                }
-            }
             Action::Confirm => {
                 if let Some(preview) = &mut transfer.preview
                     && preview.can_confirm()
@@ -1103,9 +1264,6 @@ impl MainView {
                 } else if transfer.preview.take().is_some() {
                     transfer.retry = None;
                     self.focus_transfer_step(window, cx);
-                } else if transfer.sync_draft.take().is_none() {
-                    transfer.expanded = false;
-                    transfer.opener.focus(window, cx);
                 }
             }
             Action::Reload => self.dispatch_transfer(Command::Load, cx),
@@ -1131,7 +1289,7 @@ impl MainView {
     ) {
         self.transfer.preview = None;
         self.transfer.outcome = None;
-        self.transfer.error_page = 0;
+        self.transfer.section = Section::New;
         self.transfer.paused = false;
         self.transfer.retry = Some(request.clone());
         self.dispatch_transfer(Command::Preview(request), cx);
@@ -1140,14 +1298,17 @@ impl MainView {
 
     #[cfg(feature = "capture")]
     pub fn open_transfer_fixture_for_capture(&mut self, window: &Window, cx: &mut Context<Self>) {
-        self.show_music_page(Page::Settings, window, cx);
+        self.show_music_page(Page::Transfer, window, cx);
         self.transfer.expanded = true;
-        self.transfer.jump = true;
+
         self.transfer.fixture = true;
         self.transfer.accounts = Some(("fixture-spotify".to_owned(), "fixture-yandex".to_owned()));
         self.transfer.lookup_done = true;
         self.transfer.sync_loaded = true;
-        self.transfer.preview = Some(Preview::new(transfer::fixture()));
+        self.transfer.preview = Some(Preview::new(super::large_fixture()));
+        self.transfer
+            .review
+            .set_preview(self.transfer.preview.as_ref(), cx);
         cx.notify();
     }
 }
@@ -1168,16 +1329,7 @@ fn transfer_control(
         .gap(px(space::SM))
         .rounded(px(radius::CONTROL))
         .text_size(px(text::METADATA))
-        .child(div().min_w_0().child(label))
-}
-
-fn status_label(status: Status) -> &'static str {
-    match status {
-        Status::Exact => tr!("transfer.exact"),
-        Status::Ambiguous => tr!("transfer.ambiguous"),
-        Status::Missing => tr!("transfer.missing"),
-        Status::Present => tr!("transfer.present"),
-    }
+        .child(div().min_w_0().truncate().child(label))
 }
 
 fn direction_label(direction: Direction) -> &'static str {
@@ -1195,46 +1347,6 @@ fn endpoints(direction: Direction) -> (ProviderId, ProviderId) {
         }
         Direction::YandexToSpotify => (ProviderId::YandexMusic, ProviderId::Spotify),
     }
-}
-
-fn track_detail(track: &Track, provider: ProviderId, cx: &Context<MainView>) -> Div {
-    div()
-        .flex()
-        .items_start()
-        .gap(px(space::SM))
-        .child(cover(track.cover.as_deref(), size::XS, radius::CONTROL, false).flex_none())
-        .child(
-            div()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .child(
-                    div()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(track.title.clone()),
-                )
-                .child(presentation::note(track_metadata(track, provider), cx)),
-        )
-}
-
-fn track_metadata(track: &Track, provider: ProviderId) -> String {
-    let duration = if track.duration_ms > 0 {
-        time_label(track.duration_ms as f64 / 1000.)
-    } else {
-        tr!("transfer.unknown-duration").to_owned()
-    };
-    let explicit = match track.explicit {
-        Some(true) => tr!("transfer.explicit"),
-        Some(false) => tr!("transfer.clean"),
-        None => tr!("transfer.unknown-rating"),
-    };
-    trf!(
-        "transfer.track-metadata",
-        artist = track.artist,
-        provider = provider.display_name(),
-        duration,
-        explicit
-    )
 }
 
 fn report_label(report: &Report) -> String {

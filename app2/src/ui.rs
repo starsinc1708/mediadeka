@@ -747,7 +747,7 @@ impl MainView {
             integration_controls: settings::IntegrationControls::new(cx),
             settings_sections: std::array::from_fn(|_| cx.focus_handle()),
             settings_connections_jump: false,
-            transfer: settings::TransferUi::new(cx),
+            transfer: settings::TransferUi::new(window, cx),
             suppression: settings::SuppressionSettings::new(cx),
             antislop: settings::AntislopSettings::new(cx),
             playlist_visibility: playlist::visibility::VisibilitySettings::default(),

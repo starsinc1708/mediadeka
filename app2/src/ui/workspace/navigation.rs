@@ -28,7 +28,7 @@ use crate::ui::theme::playlist::metrics::{CONTROL, CONTROL_SMALL, GAP, NAV_INSET
 #[cfg(feature = "capture")]
 use crate::ui::theme::playlist::metrics::{NAV_COMPACT, NAV_WIDTH};
 pub(super) use layout::SidebarLayout;
-use layout::{Destination, PRIMARY, SETTINGS};
+use layout::{Destination, PRIMARY, SETTINGS, TRANSFER};
 
 const FULL_NAV_TOP_PADDING: f32 = 14.;
 const FULL_NAV_LINK_MARGIN: f32 = 20.;
@@ -314,6 +314,9 @@ impl MainView {
                 )
             })
             .child(div().h(px(GAP)).flex_none())
+            .when(!video, |rail| {
+                rail.child(self.music_nav_link(TRANSFER, 18, compact, sidebar, cx))
+            })
             .child(self.music_nav_link(SETTINGS, 19, compact, sidebar, cx))
             .pb(px(if dense { GAP } else { outer_inset }))
     }
@@ -494,11 +497,14 @@ impl MainView {
                 link.justify_center().tooltip(guise::tooltip(label))
             })
             .when(!compact, |link| link.px(px(NAV_INSET)))
-            .when(selected && page == Page::Settings, |link| {
-                link.relative()
-                    .bg(fluid_highlight(high_contrast))
-                    .child(fluid_selection_marker(high_contrast))
-            })
+            .when(
+                selected && matches!(page, Page::Settings | Page::Transfer),
+                |link| {
+                    link.relative()
+                        .bg(fluid_highlight(high_contrast))
+                        .child(fluid_selection_marker(high_contrast))
+                },
+            )
             .text_color(if selected {
                 if high_contrast {
                     gpui::Hsla::from(rgb(fluid::contrast::PRIMARY))

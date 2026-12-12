@@ -49,6 +49,12 @@ pub(super) const PRIMARY: [Destination; 3] = [
 ];
 const PLAYLISTS: Destination =
     Destination::library(LibraryTab::Playlists, "home-playlists", IconName::ListMusic);
+pub(super) const TRANSFER: Destination = Destination::new(
+    Page::Transfer,
+    "home-transfer",
+    "navigation.transfer",
+    IconName::ArrowRightLeft,
+);
 pub(super) const SETTINGS: Destination = Destination::new(
     Page::Settings,
     "home-settings",

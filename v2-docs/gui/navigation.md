@@ -3,6 +3,9 @@ id: gui.navigation
 status: implemented
 type: architecture
 sources:
+  - app2/src/ui/settings/transfer.rs
+  - app2/src/ui/settings/transfer/view.rs
+  - app2/src/ui/settings/transfer/review.rs
   - app2/src/ui/workspace.rs
   - app2/src/ui/workspace/routes.rs
   - app2/src/ui/workspace/navigation.rs
@@ -59,6 +62,12 @@ used_by: []
 музыкальными сущностями.
 
 ## Contracts
+
+Пункт «Перенос» бокового меню открывает отдельный маршрут `Transfer`.
+Точки входа из настроек, медиатеки и плейлистов ведут на тот же экран.
+Модель операции, выделение и фильтр принадлежат главному окну. Навигация
+не отменяет запросы, воспроизведение и запись. Смена пары профилей
+сбрасывает состояние экрана и запрашивает остановку предыдущей операции.
 
 ```rust
 pub(super) fn navigate(&mut self, route: Route, window: &Window, cx: &mut Context<Self>);

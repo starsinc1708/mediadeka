@@ -96,6 +96,10 @@ fn arc_raiders_candidates_keep_recordings_separate_in_a_large_catalog() {
         })
         .collect::<Vec<_>>();
     catalog.extend([
+        TransferTrack {
+            artists: vec!["Unrelated".into()],
+            ..recording("unrelated", "ARC Raiders", 142_000)
+        },
         recording("invasion", "ARC Invasion", 142_000),
         recording("speranza", "Speranza", 142_000),
         recording("rust", "The Rust Belt", 142_000),
