@@ -40,7 +40,7 @@ ADR-019 **не утверждён**. Исходный вердикт Security Re
 | Первый транспорт | `FolderTarget`: выбранная пользователем папка с иммутабельными зашифрованными объектами и fault-injection |
 | Второй транспорт | WebDAV/Nextcloud; S3 позже |
 | Сопряжение | Pairing bundle, одноразовый код и SAS на обоих экранах; target не считается доверенным каналом обмена ключами |
-| Синхронизируемые сущности | `smart_playlist`, provider `pinned_object` (только membership; порядок локален), `interface_language`; опционально opaque `space_view` |
+| Синхронизируемые сущности | `smart_playlist`, provider `pinned_object` (только membership, порядок локален), `interface_language` |
 | Вне MVP | История, локальные плейлисты и состав, лайки, видео, очередь, credentials, кэши, статистика, Android, CRDT |
 | Криптография | XChaCha20-Poly1305, Ed25519, X25519; `epoch` 1 без ротации |
 | Отзыв | Registry и отказ принимать ops автора; доступ к папке и её зеркалам управляется отдельно |

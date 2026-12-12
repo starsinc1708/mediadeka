@@ -42,8 +42,8 @@ MAIN LEAD — [резолюция ADR-019](../research/adr-019-review-resolution
 профиль; первый транспорт `FolderTarget`, WebDAV/Nextcloud вторым, S3 позже;
 multi-target и LAN вне MVP; сопряжение через pairing bundle, одноразовый код
 и mutual SAS; синхронизируются только `smart_playlist`, provider
-`pinned_object` (membership, порядок локален) и `interface_language`,
-опционально opaque `space_view`; история, локальные плейлисты, лайки, видео,
+`pinned_object` (membership, порядок локален) и `interface_language`.
+Отложены `space_view`, история, локальные плейлисты, лайки, видео,
 очередь, credentials, кэши, статистика, Android и CRDT исключены; крипто —
 XChaCha20-Poly1305, Ed25519, X25519, `epoch` 1 без ротации; миграции 77–83
 подтверждены как диапазон, но не создаются до утверждения ADR. Разделы ниже,
