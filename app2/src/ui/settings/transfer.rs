@@ -157,6 +157,7 @@ struct Preview {
     plan: Plan,
     rows: [Vec<usize>; 4],
     unresolved: BTreeSet<usize>,
+    additions: usize,
     filter: Option<Status>,
     page: usize,
     confirming: bool,
@@ -166,8 +167,12 @@ impl Preview {
     fn new(plan: Plan) -> Self {
         let mut rows: [Vec<usize>; 4] = std::array::from_fn(|_| Vec::new());
         let mut unresolved = BTreeSet::new();
+        let mut additions = 0;
         for (index, row) in plan.rows.iter().enumerate() {
             rows[status_index(row.status)].push(index);
+            additions += usize::from(
+                matches!(row.status, Status::Exact | Status::Ambiguous) && row.selected.is_some(),
+            );
             if row.status == Status::Ambiguous && row.selected.is_none() {
                 unresolved.insert(index);
             }
@@ -177,6 +182,7 @@ impl Preview {
             plan,
             rows,
             unresolved,
+            additions,
             filter,
             page: 0,
             confirming: false,
@@ -188,6 +194,8 @@ impl Preview {
             && row.status == Status::Ambiguous
             && selection.is_none_or(|candidate| candidate < row.candidates.len())
         {
+            self.additions -= usize::from(row.selected.is_some());
+            self.additions += usize::from(selection.is_some());
             row.selected = selection;
             self.unresolved.remove(&index);
         }
@@ -427,15 +435,8 @@ impl MainView {
                         (done, total);
                 };
                 #[cfg(feature = "capture")]
-                if fixture && matches!(command, Command::Preview(_)) {
-                    for done in 0..4 {
-                        progress(done, 4);
-                        std::thread::sleep(Duration::from_millis(240));
-                        if running.load(Ordering::Relaxed) {
-                            return Err(crate::tr!("transfer.paused").to_owned());
-                        }
-                    }
-                    return Ok(Outcome::Preview(transfer::fixture()));
+                if fixture {
+                    return run_fixture_command(command, &running, &progress);
                 }
                 let expected=expected.as_ref().ok_or_else(||crate::tr!("transfer.accounts-changed").to_owned())?;
                 command.run(expected,&running,&progress)
@@ -538,6 +539,39 @@ impl MainView {
     fn focus_transfer_step(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.transfer.step.focus(window, cx);
         cx.notify();
+    }
+}
+
+#[cfg(feature = "capture")]
+fn run_fixture_command(
+    command: Command,
+    cancel: &AtomicBool,
+    progress: &dyn Fn(usize, usize),
+) -> Result<Outcome, String> {
+    match command {
+        Command::Load => Ok(Outcome::Loaded {
+            pending: None,
+            sync: None,
+        }),
+        Command::Playlists(_) => Ok(Outcome::Playlists(Vec::new())),
+        Command::Preview(_) => {
+            let plan = transfer::fixture();
+            let total = plan.rows.len();
+            for done in 0..total {
+                progress(done, total);
+                std::thread::sleep(Duration::from_millis(240));
+                if cancel.load(Ordering::Relaxed) {
+                    return Err(crate::tr!("transfer.paused").to_owned());
+                }
+            }
+            Ok(Outcome::Preview(plan))
+        }
+        Command::Apply(plan) => Ok(Outcome::Applied {
+            report: transfer::apply(&plan, cancel, progress),
+            pending: None,
+        }),
+        Command::SetSync(direction) => Ok(Outcome::SyncSetting(direction)),
+        Command::Sync => Ok(Outcome::Sync(Ok(None))),
     }
 }
 

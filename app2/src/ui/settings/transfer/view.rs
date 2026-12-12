@@ -154,6 +154,14 @@ impl MainView {
         let step = match &transfer.preview {
             Some(preview) if preview.confirming => tr!("transfer.confirm-title"),
             Some(_) => tr!("transfer.preview-title"),
+            None if transfer
+                .working
+                .as_ref()
+                .is_some_and(|job| job.kind == Kind::Apply) =>
+            {
+                tr!("transfer.result-copying")
+            }
+            None if transfer.outcome.is_some() => tr!("transfer.result-title"),
             None => tr!("transfer.setup-title"),
         };
         let body = presentation::stack()
@@ -207,7 +215,7 @@ impl MainView {
                 );
         }
         let enabled = interactive && transfer.working.is_none();
-        body.children(self.transfer_work_state(cx))
+        body.children(self.transfer_work_state(interactive, cx))
             .when_some(transfer.failure.as_deref(), |wizard, error| {
                 wizard.child(presentation::state(
                     "transfer-error",
@@ -237,7 +245,7 @@ impl MainView {
             .child(self.transfer_sync_settings(enabled, cx))
     }
 
-    fn transfer_work_state(&self, cx: &Context<Self>) -> Option<Stateful<Div>> {
+    fn transfer_work_state(&self, interactive: bool, cx: &Context<Self>) -> Option<Stateful<Div>> {
         let job = self.transfer.working.as_ref()?;
         let stopping = job.cancel.load(std::sync::atomic::Ordering::Relaxed);
         let label = if stopping {
@@ -281,7 +289,7 @@ impl MainView {
                         "transfer-cancel",
                         tr!("transfer.cancel"),
                         3,
-                        !stopping && !self.is_settings_login(),
+                        !stopping && interactive,
                         Action::Cancel,
                         cx,
                     ))
@@ -429,7 +437,7 @@ impl MainView {
                         ))
                     },
                 )
-                .when(!transfer.lookup_done || transfer.failure.is_some(), |row| {
+                .when(!transfer.sync_loaded, |row| {
                     row.child(self.transfer_button(
                         "transfer-reload",
                         tr!("transfer.reload-status"),
@@ -629,6 +637,7 @@ impl MainView {
                 trf!(
                     "transfer.confirm-scope",
                     playlists = number(preview.plan.request.playlists.len()),
+                    tracks = number(preview.additions),
                     likes = if preview.plan.request.likes {
                         tr!("transfer.included")
                     } else {
@@ -657,6 +666,15 @@ impl MainView {
                         cx,
                     )),
             )
+            .when(!preview.plan.playlist_names.is_empty(), |section| {
+                section.child(presentation::note(
+                    trf!(
+                        "transfer.confirm-playlists",
+                        names = preview.plan.playlist_names.join(" · ")
+                    ),
+                    cx,
+                ))
+            })
     }
 
     fn transfer_report(&self, report: &Report, enabled: bool, cx: &Context<Self>) -> Div {
@@ -688,6 +706,21 @@ impl MainView {
             )
     }
 
+    fn transfer_sync_accounts(&self) -> Option<String> {
+        let (home, _) = self.state.home_view()?;
+        let name = |provider| {
+            home.accounts
+                .iter()
+                .find(|account| account.provider == provider)
+                .map(|account| account.profile.name.as_str())
+        };
+        Some(trf!(
+            "transfer.sync-accounts",
+            spotify = name(ProviderId::Spotify)?,
+            yandex = name(ProviderId::YandexMusic)?,
+        ))
+    }
+
     fn transfer_sync_settings(&self, enabled: bool, cx: &Context<Self>) -> Stateful<Div> {
         let transfer = &self.transfer;
         let enabled = enabled && transfer.sync_loaded;
@@ -703,6 +736,9 @@ impl MainView {
                     .child(tr!("transfer.sync-title")),
             )
             .child(presentation::note(tr!("transfer.sync-help"), cx))
+            .when_some(self.transfer_sync_accounts(), |section, names| {
+                section.child(presentation::note(names, cx))
+            })
             .child(
                 presentation::actions().children(
                     [
@@ -916,7 +952,7 @@ impl MainView {
     }
 
     fn transfer_action(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.workspace.on_settings() || self.is_settings_login() {
+        if !self.workspace.on_settings() || self.is_settings_login() || self.soloist.is_open() {
             return;
         }
         if matches!(action, Action::Toggle) {
