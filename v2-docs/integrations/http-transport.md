@@ -390,6 +390,14 @@ AA67BB431C483A5FEE8D4E5E66B06B0F37D87399EE2EAFA6F927A4A13A7F06EB.
 
 ### Spotify Playlist v2
 
+У настольного клиента остаётся [вход с PKCE](https://developer.spotify.com/documentation/web-api/tutorials/code-pkce-flow).
+Для Web API действуют [права аккаунта](https://developer.spotify.com/documentation/web-api/concepts/scopes)
+и [ограничения запросов](https://developer.spotify.com/documentation/web-api/concepts/rate-limits).
+Проверка клиентских маршрутов в привязанной сессии подтверждает технический
+доступ к конкретным операциям. Она не устанавливает для них гарантий
+публичного Web API. При отказе сервиса, ограничении или потере ответа
+адаптер не переключает запись на другой маршрут.
+
 Для привязанного профиля PlaylistAdapter использует общую с Collection v2
 сессию каталога. Сверяются профиль, binding и имя пользователя в сессии.
 Сохраняются OAuth PKCE, Soloist, поиск Pathfinder и кэш каталога. Клиент
