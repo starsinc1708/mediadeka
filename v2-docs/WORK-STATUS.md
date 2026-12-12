@@ -9,6 +9,44 @@ sources:
 
 # Состояние работы
 
+## Перенос и синхронизация · 12 декабря 2026
+
+[TIM-154](https://linear.app/timofey-argus/issue/TIM-154), TIM-155, TIM-91, TIM-70, TIM-73, TIM-190 и TIM-119 в In Review.
+Отдельный GitHub Issue не создавался. Linear отклонил новую карточку из-за
+лимита рабочего пространства. Критерии регулярной сверки внесены в TIM-154.
+В feature/library-sync от origin/main 1448a2a9 объединены ветки движка,
+адаптеров и GPUI. Код 7076955367d39bc4080c21338361e1931a21a308, git status --porcelain
+пуст. Независимое ревью пройдено после исправлений повторной записи при
+смене ревизии и сохранения обновлённого сеанса при занятой SQLite и выходе.
+[Контракт](integrations/provider-contract.md#перенос-и-синхронизация) ·
+[Транспорт](integrations/http-transport.md) · [Журнал](persistence/database.md).
+
+Windows, dev, --locked --features capture,embedded-dxbc, CARGO_TARGET_DIR
+C:/git/mediadeka-open/app2/target/library-sync, build-dir app2/target.
+Относительно app2/target, время UTC+4 и SHA-256:
+
+- library-sync/debug/mediadeka.exe 18:41:17
+  556C2F534B2B7D4473CCB049276CBAD963CE66E378B0D9786DB3906A849AC7EE
+- library-sync/debug/examples/capture-window.exe 18:41:26
+  23D81B1DCAEBCF665AC3212995AA4FFD8120E94D9A9523838A39C7DFAF5FC62C
+- debug/build/mediadeka/555ffc29b4075517/out/mediadeka-555ffc29b4075517.exe 18:40:38
+  DF4CE489AC83531819B166C119599FF7494FEB36CD92361A259CE55261CC6E1B
+
+Целевая выборка 58 passed, 3 ignored (library-sync/final-tests.log).
+Отдельно пройдена миграция копии 70 → 71, сохранены 2 аккаунта и 413 снимков.
+Clippy --all-targets -D warnings, fmt и xtask quality --docs --comments
+--architecture --gui. Нативные сценарии на фикстурах при 100% и 150%
+прошли, снимки и деревья доступности в library-sync/qa5/transfer и transfer-150.
+
+Сетевые проверки на промежуточных незакоммиченных сборках
+205E440AF308624A40B9DA7FB566D12BB08B63F2120C098015345BB55557F281 и
+C62639A9880F2F514BF2542DC81BEA4E8522B2D43102A0260AEBEDBAA7A2DB7C.
+Яндекс вернул 15 плейлистов и 439 лайков. Проверены временные приватные
+списки, имя, описание, вставка A B A и очистка. Оба общих сетевых теста
+остались красными из-за Spotify 429. Запись лайков на реальных аккаунтах
+не выполнялась. Далее [живая приёмка](USER-ACTIONS.md#перенос-и-синхронизация-tim-154).
+PR в main и итоговый CI волны не запускались.
+
 ## Настольный Preview 0.3.0
 
 Кандидат продолжает консолидацию `a51a6a83` и включает

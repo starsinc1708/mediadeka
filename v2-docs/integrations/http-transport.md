@@ -276,8 +276,8 @@ Spotify получает страницы `/v1/me/playlists`, `/v1/me/tracks` и
 Для подписанного плейлиста при отказе Web API выдавать содержимое
 используется существующий путь чтения через Soloist. Поиск выполняет
 `/v1/search` с типом `track` и параметром `limit=10`. Создание через
-`POST /v1/me/playlists` передаёт название и описание. Промежуточное имя
-заменяется исходным через `PUT /v1/playlists/{id}`. Добавление отправляет
+`POST /v1/me/playlists` создаёт приватный список с временным именем.
+Исходное название и описание сохраняются отдельными запросами через `PUT /v1/playlists/{id}`. Добавление отправляет
 до 100 URI и индекс вставки в JSON на `/v1/playlists/{id}/items`, а
 сохранение лайков отправляет до 40 URI параметром `uris` на `PUT /v1/me/library`.
 [Список плейлистов](https://developer.spotify.com/personal/documentation/web-api/reference/get-a-list-of-current-users-playlists) ·
