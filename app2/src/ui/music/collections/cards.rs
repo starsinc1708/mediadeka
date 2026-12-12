@@ -16,7 +16,7 @@ use crate::{
         MainView,
         components::{
             Activate, button, entity_link,
-            music::{card_title, fluid_cover},
+            music::fluid_cover,
         },
         design_system::{
             controls::{ControlState, ControlVariant},
@@ -294,40 +294,41 @@ impl MainView {
                 }
             })
             .when(grid.portrait, |card| card.items_center())
-            .when(subtitle.is_empty() || grid.portrait, |card| {
-                card.child(
-                    div()
-                        .flex_none()
-                        .w_full()
-                        .h(px(38.))
-                        .overflow_hidden()
-                        .text_size(px(text::CARD_TITLE))
-                        .line_height(px(19.))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .line_clamp(2)
-                        .when(grid.portrait, |title| title.text_center())
-                        .child(entry.title.clone()),
-                )
-            })
-            .when(!subtitle.is_empty() && !grid.portrait, |card| {
-                card.child(card_title(entry.title.clone()).flex_none().h(px(19.)))
-                    .child(
-                        div()
-                            .flex_none()
-                            .h(px(17.))
-                            .line_height(px(17.))
-                            .w_full()
-                            .truncate()
-                            .text_color(secondary())
-                            .text_size(px(text::METADATA))
-                            .child(subtitle),
-                    )
-            })
             .child(
-                source_marks(row)
+                div()
                     .flex_none()
-                    .h(px(16.))
-                    .when(grid.portrait, |marks| marks.justify_center()),
+                    .w_full()
+                    .h(px(38.))
+                    .overflow_hidden()
+                    .text_size(px(text::CARD_TITLE))
+                    .line_height(px(19.))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .line_clamp(2)
+                    .when(grid.portrait, |title| title.text_center())
+                    .child(entry.title.clone()),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .w_full()
+                    .h(px(17.))
+                    .flex()
+                    .items_center()
+                    .gap(px(space::XS))
+                    .when(grid.portrait, |line| line.justify_center())
+                    .when(!grid.portrait && !subtitle.is_empty(), |line| {
+                        line.child(
+                            div()
+                                .min_w_0()
+                                .flex_1()
+                                .line_height(px(17.))
+                                .truncate()
+                                .text_color(secondary())
+                                .text_size(px(text::METADATA))
+                                .child(subtitle),
+                        )
+                    })
+                    .child(source_marks(row).flex_none()),
             )
             .on_activate(cx.listener(move |view, _, window, cx| {
                 if !view
