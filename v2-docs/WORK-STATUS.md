@@ -18,6 +18,27 @@ sources:
 в `app2/target/library-sync` с `capture,embedded-dxbc` используют синтетические
 данные и loopback. Живая проверка квоты Spotify для плейлистов остаётся открытой.
 
+Итоговый код 756b8c3cfee31c12237d52294bd842cd0ca3f79b, перед приёмкой
+git status --porcelain пуст. Повторное ревью подтвердило исправление отчёта
+при остановке. GitHub Issues дополнительно не создавались. 59 целевых тестов
+прошли, 2 живых пропущены. fmt, clippy --all-targets -D warnings, xtask
+quality --docs --comments --architecture --gui прошли. Полный CI не запускался.
+[Нативная проверка](quality/visual-matrix.md#перенос-и-синхронизация).
+Повторить на действующих аккаунтах замер доли ручного выбора и запись
+тестовых плейлистов после восстановления доступа к Spotify Web API.
+
+Windows x64 dev, --locked, CARGO_TARGET_DIR C:/git/mediadeka-open/app2/target/library-sync,
+build-dir C:/git/mediadeka-open/app2/target. Время UTC+4 и SHA-256:
+
+- debug/mediadeka.exe 19:37:28
+  302B746775E1E4F5B3486BD9E279316D991B0067754CE7DBCFD582BDB670A8AE
+- debug/examples/capture-window.exe 19:37:30
+  DF45315AFDAC644C5D53E20ADA7E798B46BAED0E4954C55EF80E82914EDED4B1
+- build-dir/debug/build/mediadeka/555ffc29b4075517/out/mediadeka-555ffc29b4075517.exe 19:36:48
+  19DF1A99E76EC5E8F944E5F2D524D06241C84722E1DF320B0119B64C8EC803A8
+- Downloads/Mediadeka-Windows-x64-workspace-756b8c3c.zip 19:37:48
+  08AC08175E14E784EE0D39F77228206B86B57ECE6C76BDB6EB71DF5BF780445B
+
 ## TIM-154 · Spotify Collection v2 · 12 декабря 2026
 
 Код 47d52c300a785514aaec3b680b9074d35af7d953, чистое дерево, Windows,
