@@ -73,6 +73,47 @@ async fn render_connection_recovery(cx: &mut AsyncApp, evidence: &Path) -> gpui:
         unsafe { SendMessageW(handle.hwnd.get() as _, WM_GETOBJECT, 0, UIA_ROOT_OBJECT_ID) };
         Ok(())
     })??;
+    for (stem, error, expected) in [
+        (
+            "busy",
+            StoreError::ProfileBusy,
+            crate::tr!("storage.profile-busy").to_owned(),
+        ),
+        (
+            "newer",
+            StoreError::NewerVersion(73),
+            crate::trf!("storage.newer-version", version = 73),
+        ),
+        (
+            "private",
+            StoreError::Io(io::Error::other("private-profile-path")),
+            crate::tr!("account.problem-profile").to_owned(),
+        ),
+    ] {
+        window.update(cx, |view, _, cx| {
+            let request = view.state.begin(Intent::Startup);
+            assert!(view.state.finish(&request, request.store_failure(error)));
+            cx.notify();
+        })?;
+        cx.background_executor()
+            .timer(Duration::from_millis(80))
+            .await;
+        frame(window, cx, &evidence.join(format!("{stem}.png")))?;
+        let tree = raw
+            .update(cx, |_, window, _| window.debug_a11y_tree_json())?
+            .ok_or_else(|| io::Error::other("Missing GPUI accessibility tree"))?;
+        let nodes: serde_json::Value = serde_json::from_str(&tree)?;
+        fs::write(evidence.join(format!("{stem}-a11y.json")), &tree)?;
+        assert!(!tree.contains("private-profile-path"));
+        assert!(
+            nodes["nodes"]
+                .as_object()
+                .is_some_and(|nodes| nodes.values().any(|node| {
+                    node["element_id"] == "Name(\"account-route-error\")"
+                        && node["aria"]["label"] == expected
+                }))
+        );
+    }
     for (kind, stem, message, action) in [
         (
             ErrorKind::Network,
@@ -87,7 +128,7 @@ async fn render_connection_recovery(cx: &mut AsyncApp, evidence: &Path) -> gpui:
             "Войти снова",
         ),
     ] {
-        window.update(cx, |view, _, cx| {
+        window.update(cx, |view, window, cx| {
             let request = view.state.begin(Intent::Startup);
             view.state.finish(
                 &request,
@@ -111,6 +152,7 @@ async fn render_connection_recovery(cx: &mut AsyncApp, evidence: &Path) -> gpui:
                     switch_issue: None,
                 }),
             );
+            view.show_music_page(crate::ui::workspace::Page::Home, window, cx);
             view.filter_active_home_for_capture(cx);
         })?;
         cx.background_executor()
@@ -121,6 +163,7 @@ async fn render_connection_recovery(cx: &mut AsyncApp, evidence: &Path) -> gpui:
             .update(cx, |_, window, _| window.debug_a11y_tree_json())?
             .ok_or_else(|| io::Error::other("Missing GPUI accessibility tree"))?;
         let nodes: serde_json::Value = serde_json::from_str(&tree)?;
+        fs::write(evidence.join(format!("{stem}-a11y.json")), &tree)?;
         assert!(
             nodes["nodes"]
                 .as_object()
@@ -129,7 +172,6 @@ async fn render_connection_recovery(cx: &mut AsyncApp, evidence: &Path) -> gpui:
                 })),
             "Expected {action} in the GPUI accessibility tree"
         );
-        fs::write(evidence.join(format!("{stem}-a11y.json")), tree)?;
     }
     window.update(cx, |view, window, cx| {
         view.show_music_page(crate::ui::workspace::Page::Settings, window, cx);

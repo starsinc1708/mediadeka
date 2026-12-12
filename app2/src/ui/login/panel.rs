@@ -382,7 +382,7 @@ impl MainView {
                             if matches!(error.kind, ErrorKind::InvalidInput | ErrorKind::Rejected));
                         (
                             "login-error",
-                            connection_issue_text(&failure.issue).to_owned(),
+                            connection_issue_text(&failure.issue),
                             true,
                             entry.form.is_none() || edit_input,
                         )
