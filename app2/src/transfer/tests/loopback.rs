@@ -315,6 +315,42 @@ fn additive_union_reconciles_lost_ack_and_restarts_after_partial_failure() {
             .all(|(i, id)| id == if i % 2 == 0 { SONG } else { OTHER })
     );
     drop(snapshot);
+    let journal = settings(&pair).unwrap().unwrap();
+    let item = "1:3333333333333333333333";
+    journal
+        .put("sending", item, &json!({"position":0,"ids":[OTHER]}))
+        .unwrap();
+    let protected = apply(&final_plan, &cancel, &|_, _| {}).unwrap();
+    assert!(
+        protected
+            .errors
+            .iter()
+            .any(|e| e.contains(crate::tr!("transfer.awaiting")))
+    );
+    assert_eq!(state.lock().unwrap().batches, [100, 1]);
+    let account = store.preferred_account(YA).unwrap().unwrap();
+    let rotated = Session {
+        provider: YA,
+        profile: account.profile.clone(),
+        capabilities: account.capabilities,
+        credentials: Credentials::YandexMusic {
+            access_token: "new-token".into(),
+            refresh_token: Some("rotated".into()),
+            access_expires_at: None,
+        },
+    };
+    let db = rusqlite::Connection::open(store.directory().join("mediadeka.sqlite3")).unwrap();
+    db.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(3300));
+        db.execute_batch("ROLLBACK").unwrap();
+    });
+    let updated = save_renewal(&store, &rotated, &account).unwrap();
+    release.join().unwrap();
+    assert_eq!(
+        store.credentials(&updated).unwrap(),
+        Some(rotated.credentials)
+    );
     drop(saved);
     assert!(store.accounts().unwrap().is_empty());
 }

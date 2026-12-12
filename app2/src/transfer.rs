@@ -135,6 +135,28 @@ fn accounts(store: &Store) -> Result<Option<[Account; 2]>> {
     }
 }
 
+fn save_renewal(store: &Store, session: &Session, previous: &Account) -> Result<Account> {
+    let mut delay = std::time::Duration::from_millis(25);
+    loop {
+        let session = session.clone();
+        let previous = previous.clone();
+        let saved = crate::music::likes::database(store, move |store| {
+            store.update_account_with_receipt(&session, &previous, || Some(()))
+        });
+        match saved {
+            Err(error) if error.contended() => {
+                std::thread::sleep(delay);
+                delay = (delay * 2).min(std::time::Duration::from_secs(1));
+            }
+            result => {
+                return result
+                    .map_err(message)?
+                    .ok_or_else(|| crate::tr!("playlist-backend.account-changed").to_owned());
+            }
+        }
+    }
+}
+
 struct Engine<'a> {
     store: Store,
     accounts: [Account; 2],
@@ -201,10 +223,7 @@ impl<'a> Engine<'a> {
             let original = session.credentials.clone();
             let renewal = crate::providers::renew(&mut session, cancel);
             if session.credentials != original {
-                ya = store
-                    .update_account_with_receipt(&session, &ya, || Some(()))
-                    .map_err(message)?
-                    .ok_or_else(|| crate::tr!("playlist-backend.account-changed").to_owned())?;
+                ya = save_renewal(store, &session, &ya)?;
             }
             renewal.map_err(message)?;
         }

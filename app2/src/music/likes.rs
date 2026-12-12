@@ -838,7 +838,7 @@ fn access_error(error: spotify_access::AccessError) -> ProviderError {
     }
 }
 
-fn database<T: Send + 'static>(
+pub(crate) fn database<T: Send + 'static>(
     store: &Store,
     work: impl FnOnce(&Store) -> T + Send + 'static,
 ) -> T {

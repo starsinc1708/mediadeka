@@ -23,13 +23,18 @@ END;";
 
 pub(crate) struct Journal {
     db: Connection,
+    store: Store,
     accounts: [Account; 2],
 }
 
 impl Journal {
     pub fn open(store: &Store, accounts: [Account; 2]) -> Result<Self> {
         let db = store.connect()?;
-        let journal = Self { db, accounts };
+        let journal = Self {
+            db,
+            accounts,
+            store: store.clone(),
+        };
         journal.check()?;
         Ok(journal)
     }
@@ -40,10 +45,14 @@ impl Journal {
 
     pub fn get<T: DeserializeOwned>(&self, kind: &str, item: &str) -> Result<Option<T>> {
         let [a, b] = &self.accounts;
-        let raw:Option<String>=self.db.query_row(
+        let mut query=self.db.prepare_cached(
             "SELECT payload FROM transfer_journal WHERE spotify=?1 AND yandex=?2 AND kind=?3 AND item=?4
-             AND (kind!='search' OR updated>unixepoch()-86400)",
-             params![a.profile.id,b.profile.id,kind,item],|row|row.get(0)).optional()?;
+             AND (kind!='search' OR updated>unixepoch()-86400)")?;
+        let raw: Option<String> = query
+            .query_row(params![a.profile.id, b.profile.id, kind, item], |row| {
+                row.get(0)
+            })
+            .optional()?;
         Ok(raw.map(|v| serde_json::from_str(&v)).transpose()?)
     }
 
@@ -57,43 +66,64 @@ impl Journal {
         )?)
     }
 
-    pub fn remove(&mut self, kind: &str, item: &str) -> Result<()> {
-        let tx = self
-            .db
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        check(&tx, &self.accounts)?;
-        let [a, b] = &self.accounts;
-        tx.execute(
-            "DELETE FROM transfer_journal WHERE spotify=?1 AND yandex=?2 AND kind=?3 AND item=?4",
-            params![a.profile.id, b.profile.id, kind, item],
-        )?;
-        tx.commit()?;
-        Ok(())
+    pub fn remove(&self, kind: &'static str, item: &str) -> Result<()> {
+        self.write(kind, vec![(item.to_owned(), None)])
     }
 
-    pub fn put<T: Serialize + ?Sized>(&mut self, kind: &str, item: &str, value: &T) -> Result<()> {
+    pub fn put<T: Serialize + ?Sized>(
+        &self,
+        kind: &'static str,
+        item: &str,
+        value: &T,
+    ) -> Result<()> {
         self.save(kind, [(item, serde_json::to_string(value)?)])
     }
 
     pub fn save<'a>(
-        &mut self,
-        kind: &str,
+        &self,
+        kind: &'static str,
         values: impl IntoIterator<Item = (&'a str, String)>,
     ) -> Result<()> {
-        let tx = self
-            .db
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        check(&tx, &self.accounts)?;
-        let [a, b] = &self.accounts;
-        {
-            let mut statement=tx.prepare_cached("INSERT INTO transfer_journal VALUES(?1,?2,?3,?4,?5,unixepoch())
-                ON CONFLICT(spotify,yandex,kind,item) DO UPDATE SET payload=excluded.payload,updated=excluded.updated")?;
-            for (item, value) in values {
-                statement.execute(params![a.profile.id, b.profile.id, kind, item, value])?;
-            }
+        self.write(
+            kind,
+            values
+                .into_iter()
+                .map(|(item, payload)| (item.to_owned(), Some(payload)))
+                .collect(),
+        )
+    }
+
+    fn write(&self, kind: &'static str, values: Vec<(String, Option<String>)>) -> Result<()> {
+        if values.is_empty() {
+            return Ok(());
         }
-        tx.commit()?;
-        Ok(())
+        let accounts = self.accounts.clone();
+        let store = self.store.clone();
+        let save = move || {
+            let mut db = store.connect()?;
+            let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            check(&tx, &accounts)?;
+            let [a, b] = &accounts;
+            {
+                let mut upsert=tx.prepare(
+                    "INSERT INTO transfer_journal VALUES(?1,?2,?3,?4,?5,unixepoch())
+                     ON CONFLICT(spotify,yandex,kind,item) DO UPDATE SET payload=excluded.payload,updated=excluded.updated")?;
+                for (item, value) in values {
+                    if let Some(payload) = value {
+                        upsert.execute(params![a.profile.id, b.profile.id, kind, item, payload])?;
+                    } else {
+                        tx.execute("DELETE FROM transfer_journal WHERE spotify=?1 AND yandex=?2 AND kind=?3 AND item=?4",params![a.profile.id,b.profile.id,kind,item])?;
+                    }
+                }
+            }
+            tx.commit()?;
+            Ok(())
+        };
+        if kind == "sync" {
+            save()
+        } else {
+            crate::runtime::wait(crate::runtime::database().spawn(save))
+        }
     }
 }
 

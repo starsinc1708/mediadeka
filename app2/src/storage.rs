@@ -363,6 +363,19 @@ impl fmt::Display for StoreError {
     }
 }
 
+impl StoreError {
+    pub(crate) fn contended(&self) -> bool {
+        match self {
+            Self::Sqlite(rusqlite::Error::SqliteFailure(error, _)) => matches!(
+                error.code,
+                rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked
+            ),
+            Self::Io(error) => error.kind() == io::ErrorKind::TimedOut,
+            _ => false,
+        }
+    }
+}
+
 impl std::error::Error for StoreError {}
 
 impl From<io::Error> for StoreError {

@@ -77,7 +77,6 @@ pub(super) fn insertions(
 
 #[derive(Serialize, Deserialize)]
 struct Sending {
-    revision: Option<String>,
     position: usize,
     ids: Vec<String>,
 }
@@ -116,9 +115,13 @@ impl Engine<'_> {
                 if row.status == Status::Ambiguous {
                     let a = &self.accounts[from];
                     let b = &self.accounts[1 - from];
-                    self.store
-                        .remember_track_confirmation(&identity(a, source), &identity(b, target), b)
-                        .map_err(message)?;
+                    let source = identity(a, source);
+                    let target = identity(b, target);
+                    let account = b.clone();
+                    crate::music::likes::database(&self.store, move |store| {
+                        store.remember_track_confirmation(&source, &target, &account)
+                    })
+                    .map_err(message)?;
                 }
                 let reverse = key(1 - from, &target.id);
                 let current = self.journal.get::<Link>("match", &item).map_err(message)?;
@@ -380,7 +383,6 @@ impl Engine<'_> {
         {
             if id.is_some()
                 && !sent.visible(&destination, to)
-                && destination.revision == sent.revision
                 && self.journal.recent("sending", &item).map_err(message)?
             {
                 return Err(crate::tr!("transfer.awaiting").to_owned());
@@ -395,7 +397,6 @@ impl Engine<'_> {
                     "sending",
                     &item,
                     &Sending {
-                        revision: destination.revision.clone(),
                         position,
                         ids: batch.clone(),
                     },

@@ -47,8 +47,8 @@ used_by: []
 
 ## Пакет активации durable outbox (TIM-71)
 
-Срез схемы в `implementation/ui-integration`: реестр
-`app2/src/storage.rs::MIGRATIONS` заканчивается версией 68. Версия 68
+В ветке `feature/library-sync` реестр
+`app2/src/storage.rs::MIGRATIONS` заканчивается версией 71. Версия 68
 пересобирает локальный поисковый индекс и не является этапом canonical identity.
 Ни один слот 72–76 в этой ветке не зарегистрирован. Нормативный порядок:
 [реестр резервов](../persistence/database.md#резервирование-миграций).
