@@ -362,6 +362,18 @@ fn additive_union_reconciles_lost_ack_and_restarts_after_partial_failure() {
             .count(),
         100
     );
+    let stop = AtomicBool::new(false);
+    let paused = apply(&retry, &stop, &|done, _| {
+        if done == 100 {
+            stop.store(true, Ordering::Release);
+        }
+    })
+    .unwrap();
+    assert!(stop.load(Ordering::Acquire));
+    assert_eq!((paused.added, paused.skipped), (0, 100));
+    assert!(!paused.errors.is_empty());
+    assert_eq!(history(&pair).unwrap()[0].report.skipped, paused.skipped);
+    assert_eq!(pending(&pair).unwrap(), Some(copy.clone()));
     let complete = apply(&retry, &cancel, &|_, _| {}).unwrap();
     assert_eq!(complete.added, 1, "{:?}", complete.errors);
     let final_plan = preview(copy, &pair, &cancel, &|_, _| {}).unwrap();

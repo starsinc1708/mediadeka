@@ -256,6 +256,9 @@ impl Engine<'_> {
         }
         let clear_pending = !automatic && result.is_ok() && report.errors.is_empty();
         self.record_history(&plan.request, &report, automatic, clear_pending)?;
+        if !automatic && self.cancel.load(Ordering::Acquire) {
+            return Ok(report);
+        }
         result.map(|()| report)
     }
 
