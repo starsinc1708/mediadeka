@@ -1,0 +1,219 @@
+use std::{fs, io, path::Path};
+
+use gpui::{AnyWindowHandle, AsyncApp, WindowHandle};
+use mediadeka::MainView;
+use serde_json::{Value, json};
+
+use super::{
+    Scene, activate_control, draw,
+    mix::{frame, wait_until},
+    move_menu_cursor,
+};
+use crate::sound::{activate_accessibility, node, node_label};
+
+const TOGGLE: &str = "home-personalization-toggle";
+const SPACE: &str = "home-space-select";
+const MODE: &str = "home-mode-select";
+const WAVE: &str = "home-general-wave";
+
+pub(super) async fn capture(
+    id: i64,
+    view: WindowHandle<MainView>,
+    raw: AnyWindowHandle,
+    scene: Scene,
+    output: &Path,
+    cx: &mut AsyncApp,
+) -> gpui::Result<()> {
+    activate_accessibility(raw, cx)?;
+    view.update(cx, |view, window, cx| {
+        view.start_local_guest_for_capture(window, cx)
+    })?;
+    draw(raw, scene, None, cx)?;
+    activate_control(raw, "home-playlists", cx)?;
+    let playlist = format!("local-playlist-{id}");
+    wait_until(
+        raw,
+        cx,
+        "Индекс локального плейлиста",
+        |tree, _| node(tree, &playlist).is_some().then_some(()),
+    )
+    .await?;
+    activate_control(raw, "home-page", cx)?;
+    wait_until(
+        raw,
+        cx,
+        "Обзор локальной медиатеки",
+        |tree, _| (node_label(tree, MODE) == Some("Режим главной · Обзор")).then_some(()),
+    )
+    .await?;
+    activate_control(raw, SPACE, cx)?;
+    draw(raw, scene, None, cx)?;
+    move_menu_cursor(raw, "down", 1, cx)?;
+    wait_until(
+        raw,
+        cx,
+        "Локальное пространство",
+        |tree, _| (node_label(tree, SPACE) == Some("Пространство · На компьютере")).then_some(()),
+    )
+    .await?;
+    activate_control(raw, MODE, cx)?;
+    draw(raw, scene, None, cx)?;
+    move_menu_cursor(raw, "down", 1, cx)?;
+    wait_until(
+        raw,
+        cx,
+        "Рассчитанные локальные подборки",
+        |tree, _| personal_shelves(tree).then_some(()),
+    )
+    .await?;
+    frame(raw, scene, output, "local-enabled", cx)?;
+
+    let before = view.update(cx, |view, _, cx| {
+        view.home_listening_playback_for_capture(cx)
+    })?;
+    activate_control(raw, TOGGLE, cx)?;
+    wait_until(
+        raw,
+        cx,
+        "Отключение персонализации",
+        |tree, _| {
+            (toggle_ready(tree, "False")
+                && node(tree, "home-recent-mix-preview-track-0").is_some()
+                && [
+                    "home-daily-mix",
+                    "home-repeat-mix",
+                    "home-forgotten-mix",
+                    WAVE,
+                ]
+                .iter()
+                .all(|id| node(tree, id).is_none()))
+            .then_some(())
+        },
+    )
+    .await?;
+    let disabled = view.update(cx, |view, _, cx| {
+        view.home_listening_playback_for_capture(cx)
+    })?;
+    if before["length"] != 0 || disabled != before {
+        return Err(io::Error::other("Переключатель изменил тестовую очередь.").into());
+    }
+    let profile = std::env::var_os("MEDIADEKA_PROFILE_DIR")
+        .ok_or_else(|| io::Error::other("Нет тестового профиля."))?;
+    let preference: Value = serde_json::from_slice(&fs::read(
+        Path::new(&profile).join("home-personalization.json"),
+    )?)?;
+    if preference["enabled"] != false {
+        return Err(io::Error::other("Отключение персонализации не сохранено.").into());
+    }
+    frame(raw, scene, output, "local-disabled", cx)?;
+
+    activate_control(raw, "home-history", cx)?;
+    wait_until(raw, cx, "Локальный журнал", |tree, _| {
+        node(tree, "history-stats-tab").is_some().then_some(())
+    })
+    .await?;
+    activate_control(raw, "history-stats-tab", cx)?;
+    let statistics = wait_until(
+        raw,
+        cx,
+        "15 секунд за два прослушивания",
+        |tree, _| {
+            (node_label(tree, "history-stats-period-change")
+                == Some("К предыдущему периоду: +15 с · +2 прослушивания")
+                && node_label(tree, "history-stats-tracks-1")
+                    == Some("1. Локальная запись, 2 прослушивания, 15 с")
+                && node(tree, "history-stats-tracks-2").is_none()
+                && node_label(tree, "history-stats-coverage")
+                    .is_some_and(|label| label.starts_with("Время измеряется с ")))
+            .then_some(())
+        },
+    )
+    .await;
+    frame(raw, scene, output, "local-measured-statistics", cx)?;
+    statistics?;
+
+    activate_control(raw, "home-page", cx)?;
+    wait_until(
+        raw,
+        cx,
+        "Возврат к отключённой персонализации",
+        |tree, _| toggle_ready(tree, "False").then_some(()),
+    )
+    .await?;
+    activate_control(raw, TOGGLE, cx)?;
+    let ready = wait_until(
+        raw,
+        cx,
+        "Локальная волна доступна",
+        |tree, _| {
+            (toggle_ready(tree, "True")
+                && personal_shelves(tree)
+                && node_label(tree, WAVE) == Some("Локальная волна"))
+            .then_some(())
+        },
+    )
+    .await;
+    if let Err(error) = ready {
+        frame(raw, scene, output, "local-wave-unavailable", cx)?;
+        return Err(error);
+    }
+    activate_control(raw, WAVE, cx)?;
+    let position = wait_until(
+        raw,
+        cx,
+        "Воспроизведение локальной волны",
+        |tree, _| {
+            let position = node(tree, "player-progress")?["aria"]["numeric_value"].as_f64()?;
+            let title = node_label(tree, "player-track")?;
+            (node_label(tree, "home-wave-activity-status")
+                == Some("Локальная волна пополняет очередь")
+                && (title == "Локальная запись" || title.starts_with("Архивная запись"))
+                && position > 0.1)
+                .then_some(position)
+        },
+    )
+    .await;
+    frame(raw, scene, output, "local-wave-playing", cx)?;
+    let position = position?;
+    let wave = view.update(cx, |view, _, cx| {
+        view.home_listening_playback_for_capture(cx)
+    })?;
+    if wave["playing"] != true || wave["length"].as_u64().unwrap_or_default() == 0 {
+        return Err(io::Error::other("В локальной волне нет играющей очереди.").into());
+    }
+    let gpu = raw.update(cx, |_, window, _| {
+        window.gpu_specs().map(|gpu| format!("{gpu:?}"))
+    })?;
+    fs::write(
+        output.join("local-acceptance.json"),
+        serde_json::to_vec_pretty(&json!({
+            "gpu": gpu,
+            "disabled_persisted": preference,
+            "queue_before": before,
+            "queue_when_disabled": disabled,
+            "measured_ms": 15000,
+            "measured_plays": 2,
+            "wave_queue": wave,
+            "wave_position_seconds": position,
+        }))?,
+    )?;
+    Ok(())
+}
+
+fn personal_shelves(tree: &Value) -> bool {
+    ["daily", "recent", "repeat", "forgotten"]
+        .iter()
+        .all(|slot| node(tree, &format!("home-{slot}-mix-preview-track-0")).is_some())
+}
+
+fn toggle_ready(tree: &Value, value: &str) -> bool {
+    node(tree, TOGGLE).is_some_and(|control| {
+        let aria = &control["aria"];
+        aria["role"] == "Switch"
+            && aria["toggled"] == value
+            && aria["disabled"] != true
+            && aria["on_action"]
+                .as_array()
+                .is_some_and(|actions| actions.iter().any(|action| action == "Click"))
+    })
+}
