@@ -36,7 +36,8 @@
 - [Пользовательские MusicScope](research/musicscope-composition.md) — именованные наборы источников, дубликаты и UX без второй медиатеки (TIM-146).
 - [Расширения провайдеров](research/provider-extensions.md) — static adapter, Flacora, WASM/sidecar, permissions и credentials (TIM-111).
 - [Синхронизация устройств](research/device-sync.md) — private/syncable, export, threat model, change log и конфликты (TIM-140).
-- [Резолюция ADR-019](research/adr-019-review-resolution.md) — решения MAIN LEAD после ревью, MVP-1, FolderTarget, SAS и миграции 74–80.
+- [Резолюция ADR-019](research/adr-019-review-resolution.md) — решения MAIN LEAD после ревью, MVP-1, FolderTarget, SAS и резерв миграций.
+- [Mediadeka Sync](media/device-sync.md) — проект протокола сопряжения, отзыва и репликации двух профилей (TIM-61, TIM-102, TIM-123).
 - [Handoff advanced technology](research/advanced-technology-handoff.md) — сводка TIM-147/146/111/140 для LEAD.
 
 ## Интеграции и безопасность
