@@ -127,20 +127,7 @@ fn install_package(
         }
         None => (),
     }
-    let (records, active, total): (i64, i64, i64) = tx
-        .query_row(
-            "SELECT count(*), count(*) FILTER (WHERE revoked = 0), coalesce(sum(payload_bytes), 0)
-             FROM catalogs",
-            [],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )
-        .map_err(error)?;
-    if records >= MAX_RECORDS
-        || active >= MAX_ACTIVE
-        || total.saturating_add(package.payload_bytes as i64) > MAX_REGISTRY_BYTES
-    {
-        return Err("The profile's source catalog registry has reached its limit".into());
-    }
+    check_budget(&tx, 1, 1, package.payload_bytes as i64)?;
     tx.execute(
         "INSERT INTO catalogs(pin, label, manifest, payload_bytes, revoked)
          VALUES (?1, ?2, ?3, ?4, 0)",
@@ -408,10 +395,60 @@ pub(super) fn connect(profile_dir: &Path, create: bool) -> Result<Option<Connect
     let version: u16 = db
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .map_err(error)?;
-    if version != 1 {
+    if !matches!(version, 1 | 2) {
         return Err("Unsupported source catalog registry version".into());
     }
     Ok(Some(db))
+}
+
+pub(super) fn upgrade_owned_http(db: &Connection) -> Result<(), String> {
+    let version = db
+        .pragma_query_value(None, "user_version", |row| row.get::<_, u16>(0))
+        .map_err(error)?;
+    if version == 1 {
+        db.execute_batch(include_str!("registry_owned_http.sql"))
+            .map_err(error)?;
+    }
+    Ok(())
+}
+
+pub(super) fn check_budget(
+    db: &Connection,
+    new_records: i64,
+    new_active: i64,
+    new_bytes: i64,
+) -> Result<(), String> {
+    let (mut records, mut active, mut bytes): (i64, i64, i64) = db
+        .query_row(
+            "SELECT count(*), count(*) FILTER (WHERE revoked = 0), coalesce(sum(payload_bytes), 0)
+             FROM catalogs",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .map_err(error)?;
+    let version = db
+        .pragma_query_value(None, "user_version", |row| row.get::<_, u16>(0))
+        .map_err(error)?;
+    if version == 2 {
+        let (http_records, http_active, http_bytes): (i64, i64, i64) = db
+            .query_row(
+                "SELECT count(*), count(manifest), coalesce(sum(length(manifest)), 0)
+                 FROM owned_http_grants",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .map_err(error)?;
+        records += http_records;
+        active += http_active;
+        bytes += http_bytes;
+    }
+    if records.saturating_add(new_records) > MAX_RECORDS
+        || active.saturating_add(new_active) > MAX_ACTIVE
+        || bytes.saturating_add(new_bytes) > MAX_REGISTRY_BYTES
+    {
+        return Err("The profile's source catalog registry has reached its limit".into());
+    }
+    Ok(())
 }
 
 fn check_path(path: &Path, directory: bool) -> Result<bool, String> {

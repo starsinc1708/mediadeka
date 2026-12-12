@@ -388,7 +388,9 @@ impl MainView {
                 cx,
             ))
             .child(presentation::note(
-                if !manual {
+                if preview.is_owned_http() {
+                    crate::tr!("acq.http-consent-note")
+                } else if !manual {
                     crate::tr!("acq.music-consent-note")
                 } else if pane.preview_pin.is_some() {
                     crate::tr!("acq.consent-saved")
@@ -402,7 +404,9 @@ impl MainView {
                     .child(
                         Chip::new(
                             "acq-consent",
-                            if manual {
+                            if preview.is_owned_http() {
+                                crate::tr!("acq.http-consent")
+                            } else if manual {
                                 crate::tr!("acq.consent")
                             } else {
                                 crate::tr!("acq.music-consent")

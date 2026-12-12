@@ -35,7 +35,7 @@ use sha2::{Digest, Sha256};
 use crate::{playback::QueueEntry, playlist::PlaylistKey, storage::Store};
 use jobs::{Job, JobAdmission, JobStore};
 use quality::ContentVersion;
-use sources::{ApprovedSource, DeclaredAudioFormat, SourceCatalog};
+use sources::{ApprovedSource, DeclaredAudioFormat, SourceCatalog, owned_http};
 use torrent::TorrentManifest;
 
 pub(crate) use jobs::{
@@ -57,16 +57,21 @@ pub(crate) use sources::{
     save_network_catalog, save_torznab_index, search_archive_torrents, search_knaben_index,
     search_network_catalogs, search_torrents_csv, search_torznab_indexes,
 };
-pub(crate) use sources::{
-    RegisteredLocator, SavedCatalog, list_catalogs, resolve_catalog_source, revoke_catalog,
-};
+pub(crate) use sources::{RegisteredLocator, SavedCatalog, resolve_catalog_source};
 pub(crate) use sources::{TorrentSearchHit, TorrentSearchQuery, search_authorized_torrents};
 
 #[derive(Clone)]
 pub(crate) struct Preview {
     origin: PreviewOrigin,
+    owned_http: bool,
     pub catalog_digest: String,
     pub sources: Vec<PreviewSource>,
+}
+
+impl Preview {
+    pub(crate) fn is_owned_http(&self) -> bool {
+        self.owned_http
+    }
 }
 
 #[derive(Clone)]
@@ -165,6 +170,11 @@ struct Admission {
     backend: TransferBackend,
 }
 
+enum JobReceipt {
+    Torrent(Admission),
+    OwnedHttp(Box<owned_http::Reviewed>),
+}
+
 struct ProfileWork {
     pending: bool,
     active: Option<(i64, Arc<AtomicBool>)>,
@@ -179,16 +189,38 @@ fn active() -> &'static Mutex<HashMap<PathBuf, ProfileWork>> {
 
 pub(crate) fn preview(path: &Path) -> Result<Preview, String> {
     let manifest = SourceCatalog::read_local_bytes(path)?;
+    let origin = PreviewOrigin::Local(path.to_path_buf());
+    if owned_http::Reviewed::identify(&manifest) {
+        return Ok(owned_http_preview(
+            &owned_http::Reviewed::parse(manifest)?,
+            origin,
+        ));
+    }
     let catalog = SourceCatalog::parse(&manifest)?;
-    Ok(catalog_preview(
-        &catalog,
-        PreviewOrigin::Local(path.to_path_buf()),
-    ))
+    Ok(catalog_preview(&catalog, origin))
 }
 
 pub(crate) fn load_catalog(profile_dir: &Path, pin: &str) -> Result<Preview, String> {
+    if let Some(reviewed) = owned_http::load(profile_dir, pin)? {
+        return Ok(owned_http_preview(&reviewed, PreviewOrigin::Registered));
+    }
     let (catalog, _) = sources::load_catalog(profile_dir, pin)?;
     Ok(catalog_preview(&catalog, PreviewOrigin::Registered))
+}
+
+pub(crate) fn list_catalogs(profile_dir: &Path) -> Result<Vec<SavedCatalog>, String> {
+    let mut catalogs = sources::list_catalogs(profile_dir)?;
+    catalogs.extend(owned_http::list(profile_dir)?);
+    catalogs
+        .sort_unstable_by(|left, right| (&left.label, &left.pin).cmp(&(&right.label, &right.pin)));
+    Ok(catalogs)
+}
+
+pub(crate) fn revoke_catalog(profile_dir: &Path, pin: &str) -> Result<(), String> {
+    if owned_http::revoke(profile_dir, pin)? {
+        return Ok(());
+    }
+    sources::revoke_catalog(profile_dir, pin)
 }
 
 pub(crate) fn install_catalog(
@@ -205,7 +237,36 @@ pub(crate) fn install_catalog(
     {
         return Err("The preview does not match the independently approved SHA-256".into());
     }
+    if preview.is_owned_http() {
+        return owned_http::Reviewed::read(path)?.register(profile_dir, trusted_sha256);
+    }
     sources::install_catalog(profile_dir, path, trusted_sha256.trim())
+}
+
+fn owned_http_preview(reviewed: &owned_http::Reviewed, origin: PreviewOrigin) -> Preview {
+    let grant = &reviewed.grant;
+    Preview {
+        origin,
+        owned_http: true,
+        catalog_digest: reviewed.pin.clone(),
+        sources: vec![PreviewSource {
+            id: grant.grant_id.clone(),
+            label: grant.title.clone(),
+            artist: grant.artist.clone(),
+            album: None,
+            edition: Some(grant.edition.clone()),
+            year: None,
+            authority: format!("{} · {} · {}", grant.owner, grant.reference, grant.url),
+            allows_participation: reviewed.check_grant().is_ok(),
+            files: vec![PreviewFile {
+                index: 0,
+                name: grant.title.clone(),
+                bytes: grant.bytes,
+                version: Some(grant.version.manifest_value().to_owned()),
+                declared_format: grant.format,
+            }],
+        }],
+    }
 }
 
 fn catalog_preview(catalog: &SourceCatalog, origin: PreviewOrigin) -> Preview {
@@ -250,6 +311,7 @@ fn catalog_preview(catalog: &SourceCatalog, origin: PreviewOrigin) -> Preview {
         .collect();
     Preview {
         origin,
+        owned_http: false,
         catalog_digest: catalog.digest().to_owned(),
         sources,
     }
@@ -290,6 +352,16 @@ fn accept_with_receipt(
 ) -> Result<AcceptedJobs, String> {
     if files.is_empty() || files.len() > 256 {
         return Err("Select between one and 256 files".into());
+    }
+    if preview.is_owned_http() {
+        return accept_owned_http(
+            profile_dir,
+            preview,
+            source_id,
+            trusted_sha256,
+            files,
+            consent,
+        );
     }
     let (catalog, manifest) = match &preview.origin {
         PreviewOrigin::Local(path) => {
@@ -394,9 +466,55 @@ fn accept_with_receipt(
         &presentation,
         native_policy,
     )?;
+    Ok(finish_admissions(profile_dir, &store, jobs))
+}
+
+fn accept_owned_http(
+    profile_dir: &Path,
+    preview: &Preview,
+    source_id: &str,
+    trusted_sha256: &str,
+    files: &[u32],
+    consent: bool,
+) -> Result<AcceptedJobs, String> {
+    if !consent || files != [0] {
+        return Err("Confirm permission to download the exact HTTP original".into());
+    }
+    let reviewed = match &preview.origin {
+        PreviewOrigin::Local(path) => owned_http::Reviewed::read(path)?,
+        PreviewOrigin::Registered => owned_http::load(profile_dir, &preview.catalog_digest)?
+            .ok_or("The HTTP grant is no longer registered")?,
+    };
+    if reviewed.pin != preview.catalog_digest || reviewed.grant.grant_id != source_id {
+        return Err("The HTTP grant changed after preview".into());
+    }
+    reviewed.register(profile_dir, trusted_sha256)?;
+    let packet = reviewed.receipt();
+    let grant = &reviewed.grant;
+    let store = JobStore::open(profile_dir)?;
+    let jobs = store.enqueue_with_native_policy(
+        reviewed.delivery_id(),
+        digest(&packet),
+        &[(0, grant.bytes)],
+        &packet,
+        &[(
+            0,
+            grant.title.clone(),
+            Some(grant.version.manifest_value().to_owned()),
+        )],
+        Ok(()),
+    )?;
+    Ok(finish_admissions(profile_dir, &store, jobs))
+}
+
+fn finish_admissions(
+    profile_dir: &Path,
+    store: &JobStore,
+    jobs: Vec<JobAdmission>,
+) -> AcceptedJobs {
     let followup =
-        requeue_missing_imports(profile_dir, &store, &jobs).and_then(|()| kick(profile_dir));
-    Ok(AcceptedJobs { jobs, followup })
+        requeue_missing_imports(profile_dir, store, &jobs).and_then(|()| kick(profile_dir));
+    AcceptedJobs { jobs, followup }
 }
 
 fn requeue_missing_imports(
@@ -471,10 +589,17 @@ pub(crate) fn command(profile_dir: &Path, id: i64, action: Action) -> Result<(),
         Action::Pause => store.pause(id)?,
         Action::Resume => {
             let job = store.get(id)?;
-            let receipt = load_admission(&store, &job)?;
-            let catalog = SourceCatalog::parse(&receipt.manifest)?;
-            catalog.approve(catalog.digest(), &receipt.source_id, true, false)?;
-            check_receipt_catalog(&directory, &catalog, &receipt)?;
+            match load_admission(&store, &job)? {
+                JobReceipt::Torrent(receipt) => {
+                    let catalog = SourceCatalog::parse(&receipt.manifest)?;
+                    catalog.approve(catalog.digest(), &receipt.source_id, true, false)?;
+                    check_receipt_catalog(&directory, &catalog, &receipt)?;
+                }
+                JobReceipt::OwnedHttp(reviewed) => {
+                    check_http_job(&job, &reviewed)?;
+                    reviewed.check_current(&directory)?;
+                }
+            }
             store.retry(id).map_err(|error| match error {
                 jobs::RetryError::ChangedOriginal => {
                     crate::tr!("acq.retry-changed-file").to_owned()
@@ -613,7 +738,12 @@ fn transfer(
     stopped: &AtomicBool,
 ) -> Result<(), String> {
     store.check_running(lease)?;
-    let packet = load_admission(store, job)?;
+    let packet = match load_admission(store, job)? {
+        JobReceipt::Torrent(packet) => packet,
+        JobReceipt::OwnedHttp(reviewed) => {
+            return transfer_owned_http(directory, store, job, lease, stopped, &reviewed);
+        }
+    };
     let catalog = SourceCatalog::parse(&packet.manifest)?;
     let approved = catalog.approve(catalog.digest(), &packet.source_id, true, false)?;
     let check_registration = || {
@@ -643,31 +773,10 @@ fn transfer(
         check_registration()?;
         return store.reuse_published_checked(lease, &expected_hash, &path, check_registration);
     }
-    let mut durable_progress = 0;
     let mut staged = lease.data.try_clone().map_err(err)?;
     let checked_at = Cell::new(None::<Instant>);
-    let check_lease = || {
-        let now = Instant::now();
-        if checked_at
-            .get()
-            .is_none_or(|last| now.duration_since(last) >= Duration::from_millis(200))
-        {
-            store.check_running(lease)?;
-            check_registration()?;
-            checked_at.set(Some(now));
-        }
-        Ok(())
-    };
-    let on_progress = |received: u64| {
-        if received == job.expected_bytes
-            || received.saturating_sub(durable_progress) >= 1024 * 1024
-        {
-            durable_progress = received;
-            if store.progress(lease, received).is_err() {
-                stopped.store(true, Ordering::Release);
-            }
-        }
-    };
+    let check_lease = || check_transfer_lease(store, lease, &checked_at, &check_registration);
+    let on_progress = download_progress(store, lease, stopped, job.expected_bytes);
     match packet.backend {
         TransferBackend::LegacyLoopback => {
             torrent.download_file_checked(
@@ -727,29 +836,155 @@ fn transfer(
             return Err("This job requires the bundled torrent worker build".into());
         }
     }
+    publish_download(
+        store,
+        job,
+        lease,
+        staged,
+        DownloadEvidence {
+            sha256: &evidence.sha256,
+            version: ContentVersion::from_manifest(evidence.version.as_deref()),
+            format: None,
+        },
+        stopped,
+        check_registration,
+    )
+}
+
+fn transfer_owned_http(
+    directory: &Path,
+    store: &JobStore,
+    job: &Job,
+    lease: &jobs::JobLease,
+    stopped: &AtomicBool,
+    reviewed: &owned_http::Reviewed,
+) -> Result<(), String> {
+    let grant = &reviewed.grant;
+    let check_registration = || reviewed.check_current(directory);
+    check_http_job(job, reviewed)?;
+    check_registration()?;
+    let hash = decode_hash::<32>(&grant.sha256)?;
+    if let Some(path) = store.already_published(&hash)? {
+        check_declared_format(
+            grant.format,
+            path.extension().and_then(|value| value.to_str()),
+        )?;
+        return store.reuse_published_checked(lease, &hash, &path, check_registration);
+    }
+    store.progress(lease, 0)?;
+    let checked_at = Cell::new(None::<Instant>);
+    let check_lease = || check_transfer_lease(store, lease, &checked_at, &check_registration);
+    let on_progress = download_progress(store, lease, stopped, job.expected_bytes);
+    let mut staged = lease.data.try_clone().map_err(err)?;
+    reviewed.download(&mut staged, stopped, check_lease, on_progress)?;
+    publish_download(
+        store,
+        job,
+        lease,
+        staged,
+        DownloadEvidence {
+            sha256: &grant.sha256,
+            version: grant.version,
+            format: grant.format,
+        },
+        stopped,
+        check_registration,
+    )
+}
+
+fn check_http_job(job: &Job, reviewed: &owned_http::Reviewed) -> Result<(), String> {
+    if reviewed.delivery_id() != job.info_hash
+        || job.file_index != 0
+        || reviewed.grant.bytes != job.expected_bytes
+        || job.version.as_deref() != Some(reviewed.grant.version.manifest_value())
+    {
+        return Err("The job does not match the approved HTTP original".into());
+    }
+    Ok(())
+}
+
+fn download_progress<'a>(
+    store: &'a JobStore,
+    lease: &'a jobs::JobLease,
+    stopped: &'a AtomicBool,
+    expected: u64,
+) -> impl FnMut(u64) + 'a {
+    let mut durable_progress = 0;
+    move |received| {
+        if received == expected || received.saturating_sub(durable_progress) >= 1024 * 1024 {
+            durable_progress = received;
+            if store.progress(lease, received).is_err() {
+                stopped.store(true, Ordering::Release);
+            }
+        }
+    }
+}
+
+fn check_transfer_lease(
+    store: &JobStore,
+    lease: &jobs::JobLease,
+    checked_at: &Cell<Option<Instant>>,
+    check_registration: &impl Fn() -> Result<(), String>,
+) -> Result<(), String> {
+    let now = Instant::now();
+    if checked_at
+        .get()
+        .is_none_or(|last| now.duration_since(last) >= Duration::from_millis(200))
+    {
+        store.check_running(lease)?;
+        check_registration()?;
+        checked_at.set(Some(now));
+    }
+    Ok(())
+}
+
+struct DownloadEvidence<'a> {
+    sha256: &'a str,
+    version: ContentVersion,
+    format: Option<DeclaredAudioFormat>,
+}
+
+fn check_declared_format(
+    format: Option<DeclaredAudioFormat>,
+    extension: Option<&str>,
+) -> Result<(), String> {
+    if format.is_some_and(|format| Some(format.extension()) != extension) {
+        return Err("The verified format differs from the approved original".into());
+    }
+    Ok(())
+}
+
+fn publish_download(
+    store: &JobStore,
+    job: &Job,
+    lease: &jobs::JobLease,
+    staged: std::fs::File,
+    evidence: DownloadEvidence<'_>,
+    stopped: &AtomicBool,
+    check_registration: impl Fn() -> Result<(), String>,
+) -> Result<(), String> {
     store.check_running(lease)?;
     check_registration()?;
     if stopped.load(Ordering::Acquire) {
-        return Err(torrent::CANCELLED.into());
+        return Err("The acquisition was cancelled".into());
     }
     staged.sync_all().map_err(err)?;
     drop(staged);
     store.verifying(lease)?;
-    let version = ContentVersion::from_manifest(evidence.version.as_deref());
     let checked = quality::verify(
         &lease.staging_path,
         &store.validation_pcm(lease)?,
-        evidence.bytes,
-        &evidence.sha256,
-        version,
+        job.expected_bytes,
+        evidence.sha256,
+        evidence.version,
         stopped,
     )?;
-    approved.check_current()?;
     check_registration()?;
     let hash = decode_hash::<32>(&checked.sha256)?;
-    if checked.version != version {
+    if checked.version != evidence.version {
         return Err("The verified version differs from the selected version".into());
     }
+    check_declared_format(evidence.format, Some(checked.extension))?;
     let quality = QualityView {
         codec: checked.codec,
         bitrate_bps: checked.bitrate_bps,
@@ -772,7 +1007,25 @@ fn transfer(
 
 fn finish_import(directory: &Path, store: &JobStore, job: &Job) -> Result<(), String> {
     let (path, expected) = job.published.as_ref().ok_or("No verified published file")?;
-    let packet = load_admission(store, job)?;
+    let packet = match load_admission(store, job)? {
+        JobReceipt::Torrent(packet) => packet,
+        JobReceipt::OwnedHttp(reviewed) => {
+            let grant = &reviewed.grant;
+            check_http_job(job, &reviewed)?;
+            if decode_hash::<32>(&grant.sha256)? != *expected {
+                return Err(
+                    "The published file no longer matches the approved HTTP original".into(),
+                );
+            }
+            check_declared_format(
+                grant.format,
+                path.extension().and_then(|value| value.to_str()),
+            )?;
+            return import_verified_job(directory, store, job, Some(&grant.title), || {
+                reviewed.check_current(directory)
+            });
+        }
+    };
     let catalog = SourceCatalog::parse(&packet.manifest)?;
     let approved: ApprovedSource =
         catalog.approve(catalog.digest(), &packet.source_id, true, false)?;
@@ -787,7 +1040,22 @@ fn finish_import(directory: &Path, store: &JobStore, job: &Job) -> Result<(), St
     {
         return Err("The published file no longer matches the reviewed choice".into());
     }
-    let fallback_title = evidence.title.as_deref();
+    import_verified_job(directory, store, job, evidence.title.as_deref(), || {
+        approved
+            .check_current()
+            .and_then(|_| check_receipt_catalog(directory, &catalog, &packet))
+    })
+}
+
+fn import_verified_job(
+    directory: &Path,
+    store: &JobStore,
+    job: &Job,
+    fallback_title: Option<&str>,
+    check_registration: impl Fn() -> Result<(), String>,
+) -> Result<(), String> {
+    let (path, expected) = job.published.as_ref().ok_or("No verified published file")?;
+    check_registration()?;
     let database = Store::open(directory).map_err(err)?;
     import::import_published_checked(
         &database,
@@ -796,12 +1064,7 @@ fn finish_import(directory: &Path, store: &JobStore, job: &Job) -> Result<(), St
         expected,
         fallback_title,
         &AtomicBool::new(false),
-        || {
-            approved
-                .check_current()
-                .and_then(|_| check_receipt_catalog(directory, &catalog, &packet))
-                .map_err(|_| crate::storage::StoreError::LocalChangeRejected)
-        },
+        || check_registration().map_err(|_| crate::storage::StoreError::LocalChangeRejected),
     )
     .map_err(err)?;
     store.mark_imported(job.id)
@@ -819,12 +1082,15 @@ fn check_receipt_catalog(
     }
 }
 
-fn load_admission(store: &JobStore, job: &Job) -> Result<Admission, String> {
+fn load_admission(store: &JobStore, job: &Job) -> Result<JobReceipt, String> {
     let bytes = store.approval_packet(job)?;
     if bytes.len() > ADMISSION_LIMIT || digest(&bytes) != job.approval_sha256 {
         return Err("The reviewed catalog receipt was changed".into());
     }
-    decode_admission(&bytes)
+    if let Some(reviewed) = owned_http::Reviewed::from_receipt(&bytes)? {
+        return Ok(JobReceipt::OwnedHttp(Box::new(reviewed)));
+    }
+    decode_admission(&bytes).map(JobReceipt::Torrent)
 }
 
 fn decode_admission(bytes: &[u8]) -> Result<Admission, String> {
@@ -927,6 +1193,9 @@ mod registered_catalog;
 #[cfg(test)]
 #[path = "../tests/torrent_acquisition_chain/search_multicatalog.rs"]
 mod search_multicatalog;
+
+#[cfg(test)]
+mod owned_http_acceptance;
 
 #[cfg(test)]
 mod transport_receipt_tests {
