@@ -384,6 +384,8 @@ flowchart TD
     userActions --> lrcRed
     userActions --> soloist
     userActions --> smartPlaylistBinding
+    userActions --> audioAnalysis
+    userActions --> syncProtocol
     searchResearch --> library
     searchResearch --> provider
     searchResearch --> database
