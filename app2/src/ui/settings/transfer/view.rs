@@ -236,6 +236,9 @@ impl MainView {
                     cx,
                 ))
             })
+            .when(transfer.outcome.is_none(), |wizard| {
+                wizard.children(self.transfer_resume_action(enabled, cx))
+            })
             .when_some(transfer.outcome.as_ref(), |wizard, report| {
                 wizard.child(self.transfer_report(report, enabled, cx))
             })
@@ -424,25 +427,6 @@ impl MainView {
                         Action::Preview,
                         cx,
                     ))
-                    .when(
-                        transfer.pending.is_some() || transfer.retry.is_some(),
-                        |row| {
-                            row.child(self.transfer_button(
-                                "transfer-resume",
-                                if transfer.paused
-                                    || transfer.pending.is_some() && transfer.outcome.is_none()
-                                {
-                                    tr!("transfer.resume")
-                                } else {
-                                    tr!("transfer.retry")
-                                },
-                                33,
-                                enabled,
-                                Action::Resume,
-                                cx,
-                            ))
-                        },
-                    )
                     .when(!transfer.sync_loaded, |row| {
                         row.child(self.transfer_button(
                             "transfer-reload",
@@ -684,6 +668,32 @@ impl MainView {
             })
     }
 
+    fn transfer_resume_action(&self, enabled: bool, cx: &Context<Self>) -> Option<AnyElement> {
+        let transfer = &self.transfer;
+        if transfer.preview.is_some()
+            || transfer.working.is_some()
+            || (transfer.pending.is_none() && transfer.retry.is_none())
+        {
+            return None;
+        }
+        let label = if transfer.paused || transfer.pending.is_some() && transfer.outcome.is_none() {
+            tr!("transfer.resume")
+        } else {
+            tr!("transfer.retry")
+        };
+        Some(self.reveal_transfer_control(
+            "transfer-resume-reveal",
+            presentation::actions().child(self.transfer_button(
+                "transfer-resume",
+                label,
+                5,
+                enabled,
+                Action::Resume,
+                cx,
+            )),
+        ))
+    }
+
     fn transfer_report(&self, report: &Report, enabled: bool, cx: &Context<Self>) -> Div {
         let errors = report.errors.len();
         let (id, tone) = if self.transfer.paused || errors > 0 {
@@ -694,6 +704,7 @@ impl MainView {
         let page = self.transfer.error_page;
         presentation::stack()
             .child(presentation::state(id, report_label(report), tone, cx))
+            .children(self.transfer_resume_action(enabled, cx))
             .children(self.transfer_pager(List::Errors, page, errors, enabled, cx))
             .children(
                 report
