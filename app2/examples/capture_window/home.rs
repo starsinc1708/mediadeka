@@ -16,6 +16,9 @@ use super::{Scene, draw, fail, native_dpi_change};
 
 #[path = "home/listening.rs"]
 mod listening;
+#[cfg(windows)]
+#[path = "home/local_acceptance.rs"]
+mod local_acceptance;
 #[path = "home/mix.rs"]
 mod mix;
 pub(super) use mix::activate_control;
@@ -41,9 +44,13 @@ enum CaptureMode {
     Combined,
     CombinedWide,
     Listening(i64),
+    #[cfg(windows)]
+    LocalAcceptance(i64),
     Mix,
     Radio,
-    ShelfMotion { high_contrast: bool },
+    ShelfMotion {
+        high_contrast: bool,
+    },
 }
 
 const SCENES: &[Scene] = &[
@@ -135,7 +142,7 @@ const SHELF_MOTION_SCENES: &[Scene] = &[
 ];
 
 pub(super) fn run(mut arguments: impl Iterator<Item = OsString>) -> gpui::Result<()> {
-    let usage = "--home <каталог кадров> <skeleton|fresh|workspace|cached|empty|scroll|cadence|soundcloud|soundcloud-partial|yandex|youtube-mixes|combined|combined-1920|listening|mix|radio> [каталог тестового профиля или аудиофайл для listening]\n--home <каталог кадров> shelf-motion [--high-contrast]";
+    let usage = "--home <каталог кадров> <skeleton|fresh|workspace|cached|empty|scroll|cadence|soundcloud|soundcloud-partial|yandex|youtube-mixes|combined|combined-1920|listening|local-acceptance|mix|radio> [каталог тестового профиля или аудиофайл для listening]\n--home <каталог кадров> shelf-motion [--high-contrast]";
     let argument_error = || io::Error::new(io::ErrorKind::InvalidInput, usage);
     let output = arguments
         .next()
@@ -155,6 +162,8 @@ pub(super) fn run(mut arguments: impl Iterator<Item = OsString>) -> gpui::Result
         Some("combined") => CaptureMode::Combined,
         Some("combined-1920") => CaptureMode::CombinedWide,
         Some("listening") => CaptureMode::Listening(0),
+        #[cfg(windows)]
+        Some("local-acceptance") => CaptureMode::LocalAcceptance(0),
         Some("mix") => CaptureMode::Mix,
         Some("radio") => CaptureMode::Radio,
         Some("shelf-motion") => CaptureMode::ShelfMotion {
@@ -199,6 +208,21 @@ pub(super) fn run(mut arguments: impl Iterator<Item = OsString>) -> gpui::Result
             &fixture,
         )?;
         mode = CaptureMode::Listening(id);
+    }
+    #[cfg(windows)]
+    if matches!(mode, CaptureMode::LocalAcceptance(_)) {
+        if profile_path.is_some()
+            || std::env::var("MEDIADEKA_LOCALIZATION_CAPTURE").as_deref() != Ok("1")
+        {
+            return Err(io::Error::other("Для local-acceptance нужен MEDIADEKA_LOCALIZATION_CAPTURE=1 и временный профиль без аргумента.").into());
+        }
+        let fixture = temporary_profile.path().join("Локальная запись.wav");
+        mediadeka::write_capture_silence(&fixture)?;
+        let id = mediadeka::MainView::seed_home_listening_for_capture(
+            temporary_profile.path(),
+            &fixture,
+        )?;
+        mode = CaptureMode::LocalAcceptance(id);
     }
     let check_overlay = matches!(mode, CaptureMode::Scroll) && profile_path.is_none();
     let profile = if matches!(mode, CaptureMode::Standard("empty")) {
@@ -247,6 +271,8 @@ pub(super) fn run(mut arguments: impl Iterator<Item = OsString>) -> gpui::Result
             let scenes = match mode {
                 CaptureMode::Workspace => WORKSPACE_SCENES,
                 CaptureMode::CombinedWide => COMBINED_WIDE_SCENES,
+                #[cfg(windows)]
+                CaptureMode::LocalAcceptance(_) => &SCALED_SCENES[2..],
                 CaptureMode::Scroll
                 | CaptureMode::Listening(_)
                 | CaptureMode::SoundCloudPartial => SCALED_SCENES,
@@ -370,6 +396,8 @@ async fn capture(
     let expected = match mode {
         CaptureMode::Standard(expected) => expected,
         CaptureMode::SoundCloudPartial => "partial",
+        #[cfg(windows)]
+        CaptureMode::LocalAcceptance(_) => "fresh",
         CaptureMode::GuestFresh
         | CaptureMode::Workspace
         | CaptureMode::Combined
@@ -404,6 +432,12 @@ async fn capture(
         .apply();
     if let CaptureMode::Listening(id) = mode {
         listening::capture(id, window, raw, scene, output, cx).await?;
+        raw.update(cx, |_, window, _| window.remove_window())?;
+        return Ok(());
+    }
+    #[cfg(windows)]
+    if let CaptureMode::LocalAcceptance(id) = mode {
+        local_acceptance::capture(id, window, raw, scene, output, cx).await?;
         raw.update(cx, |_, window, _| window.remove_window())?;
         return Ok(());
     }
