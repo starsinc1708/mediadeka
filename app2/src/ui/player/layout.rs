@@ -7,7 +7,7 @@ use crate::ui::fluid_glass::{
 
 const COMPACT_HEIGHT: f32 = 600.;
 const COMPACT_WIDTH: f32 = 1100.;
-const TRANSPORT_FRACTION: f32 = 0.34;
+const TRANSPORT_FRACTION: f32 = 0.40;
 const TRANSPORT_MIN: f32 = 196.;
 const TRANSPORT_TIGHT_MIN: f32 = 176.;
 const COMFORTABLE_WORKSPACE: f32 = 780.;
@@ -17,7 +17,7 @@ const VOLUME_TIGHT: f32 = 48.;
 const VOLUME_CONSTRAINED: f32 = 38.;
 const TOOL_CONSTRAINED: f32 = 24.;
 const GLYPH_CONSTRAINED: f32 = 14.;
-const TRANSPORT_MAX: f32 = 520.;
+const TRANSPORT_MAX: f32 = 620.;
 const METADATA_MAX: f32 = 360.;
 const VOLUME_COMPACT: f32 = 64.;
 const VOLUME_STANDARD: f32 = 96.;

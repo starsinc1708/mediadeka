@@ -111,7 +111,6 @@ pub(super) struct FavoriteRequested {
 
 /// The playback queue lives in the right panel, so the player only asks for it.
 pub(super) struct QueueRequested;
-pub(super) struct TrackRequested;
 pub(super) struct LyricsRequested;
 pub(super) struct ListeningRequested;
 pub(super) struct EntityRequested(pub Destination);
@@ -148,7 +147,6 @@ pub(super) struct PlayerBar {
     skip_focus: [FocusHandle; 2],
     rail_width: Option<f32>,
     queue_active: bool,
-    inspector_active: bool,
     lyrics_active: bool,
     current_cover: Option<String>,
     cover_transition: Option<CoverTransition>,
@@ -169,7 +167,6 @@ pub(super) struct PlayerBar {
 
 impl EventEmitter<FavoriteRequested> for PlayerBar {}
 impl EventEmitter<QueueRequested> for PlayerBar {}
-impl EventEmitter<TrackRequested> for PlayerBar {}
 impl EventEmitter<LyricsRequested> for PlayerBar {}
 impl EventEmitter<ListeningRequested> for PlayerBar {}
 impl EventEmitter<EntityRequested> for PlayerBar {}
@@ -229,7 +226,6 @@ impl PlayerBar {
             skip_focus: [602, 604].map(|order| cx.focus_handle().tab_index(order).tab_stop(true)),
             rail_width: None,
             queue_active: false,
-            inspector_active: false,
             lyrics_active: false,
             current_cover: None,
             cover_transition: None,
@@ -738,13 +734,6 @@ impl PlayerBar {
         if (self.queue_active, self.lyrics_active) != (queue, lyrics) {
             self.queue_active = queue;
             self.lyrics_active = lyrics;
-            cx.notify();
-        }
-    }
-
-    pub(super) fn set_inspector_active(&mut self, active: bool, cx: &mut Context<Self>) {
-        if self.inspector_active != active {
-            self.inspector_active = active;
             cx.notify();
         }
     }
@@ -1530,7 +1519,7 @@ impl PlayerBar {
         });
         let queue = compact_control(
             "player-queue",
-            crate::tr!("player.playback-queue"),
+            crate::tr!("player.playback-panel"),
             IconName::ListMusic,
             610,
             true,
@@ -1549,20 +1538,6 @@ impl PlayerBar {
         )
         .toggled(self.lyrics_active)
         .on_click(cx.listener(|_, _, _, cx| cx.emit(LyricsRequested)));
-        let inspector = (!self.listening_presentation).then(|| {
-            compact_control(
-                "player-track-inspector",
-                crate::tr!("player.track-info"),
-                IconName::Info,
-                611,
-                self.current().is_some(),
-                self.inspector_active,
-            )
-            .toggled(self.inspector_active)
-            .when(self.current().is_some(), |button| {
-                button.on_click(cx.listener(|_, _, _, cx| cx.emit(TrackRequested)))
-            })
-        });
         let volume_width = layout.volume_width();
         div()
             .id("player-tool-dock")
@@ -1625,16 +1600,13 @@ impl PlayerBar {
                 !self.queue_active,
                 self.queue_active,
             ))
-            .children(
-                inspector.map(|inspector| {
-                    style(inspector, !self.inspector_active, self.inspector_active)
-                }),
-            )
-            .child(style(
-                glyph(lyrics, "player-lyrics", Glyph::Lyrics, self.lyrics_active),
-                !self.lyrics_active,
-                self.lyrics_active,
-            ))
+            .when(self.listening_presentation, |dock| {
+                dock.child(style(
+                    glyph(lyrics, "player-lyrics", Glyph::Lyrics, self.lyrics_active),
+                    !self.lyrics_active,
+                    self.lyrics_active,
+                ))
+            })
             .when(listening_tool, |tools| {
                 tools.child(style(
                     glyph(

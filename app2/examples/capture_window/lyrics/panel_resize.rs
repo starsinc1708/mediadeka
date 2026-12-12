@@ -47,8 +47,8 @@ pub(super) async fn capture(playlist: i64, output: &Path, cx: &mut AsyncApp) -> 
     press(raw, "player-play", cx)?;
     wait(view, cx, |state| state["playing"] == false).await?;
     // Reopen from the player to exercise the same return-focus path as a listener.
-    press(raw, "player-lyrics", cx)?;
-    press(raw, "player-lyrics", cx)?;
+    press(raw, "right-panel-close", cx)?;
+    super::open_player_lyrics(raw, cx)?;
     let paused = local_text(view, cx).await?;
     focus(raw, SOURCE, cx)?;
 
@@ -66,21 +66,24 @@ pub(super) async fn capture(playlist: i64, output: &Path, cx: &mut AsyncApp) -> 
         )?);
     }
 
-    for (action, tab, content, name) in [
+    for (active, action, tab, content, name) in [
         (
-            "player-queue",
+            "right-panel-tab-lyrics",
+            "home",
             "right-panel-queue",
             "player-queue-list",
             "compact-queue",
         ),
         (
-            "player-track-inspector",
+            "right-panel-tab-queue",
+            "right",
             "right-panel-track",
             "playlist-inspector-title",
             "compact-track",
         ),
     ] {
-        press(raw, action, cx)?;
+        focus(raw, active, cx)?;
+        key(raw, action, cx)?;
         cx.background_executor()
             .timer(Duration::from_millis(220))
             .await;
@@ -88,7 +91,8 @@ pub(super) async fn capture(playlist: i64, output: &Path, cx: &mut AsyncApp) -> 
         panel(&observed, tab, false)?;
         require_node(&observed, content)?;
     }
-    press(raw, "player-lyrics", cx)?;
+    focus(raw, "right-panel-tab-track", cx)?;
+    key(raw, "end", cx)?;
     local_text(view, cx).await?;
     focus(raw, SOURCE, cx)?;
     view.update(cx, |view, _, cx| {
@@ -122,7 +126,7 @@ pub(super) async fn capture(playlist: i64, output: &Path, cx: &mut AsyncApp) -> 
     let returned = frame(raw, COMPACT, output, "compact-closed", cx)?;
     require_node(&returned, "workspace-content")?;
     if node(&returned, "right-panel").is_some()
-        || focused_id(&returned) != Some("Name(\"player-lyrics\")")
+        || focused_id(&returned) != Some("Name(\"player-queue\")")
     {
         return Err(
             io::Error::other("Escape должен вернуть страницу и фокус кнопке текста.").into(),

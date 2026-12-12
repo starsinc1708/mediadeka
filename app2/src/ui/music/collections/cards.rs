@@ -465,7 +465,9 @@ fn artist_cover(entry: &Entry, edge: f32) -> Div {
     div()
         .size(px(edge))
         .flex_none()
-        .relative().overflow_hidden().rounded_full()
+        .relative()
+        .overflow_hidden()
+        .rounded_full()
         .bg(rgb(tokens::ELEVATED))
         .flex()
         .items_center()
@@ -474,7 +476,12 @@ fn artist_cover(entry: &Entry, edge: f32) -> Div {
         .text_color(rgb(tokens::PRIMARY))
         .font_weight(gpui::FontWeight::MEDIUM)
         .child(initials)
-        .child(crate::ui::fluid_glass::artwork::thumbnail(entry.artwork.as_deref(), None, px(edge / 2.), false))
+        .child(crate::ui::fluid_glass::artwork::thumbnail(
+            entry.artwork.as_deref(),
+            None,
+            px(edge / 2.),
+            false,
+        ))
 }
 
 pub(super) fn collection_subtitle(entry: &Entry) -> Cow<'_, str> {

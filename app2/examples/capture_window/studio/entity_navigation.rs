@@ -697,7 +697,11 @@ async fn check_queue_and_inspector(
     press(raw, &track, cx)?;
     wait_for_release_selection(view, raw, ALBUM, TRACK, 1, cx).await?;
     if node(&snapshot(raw, cx)?, "right-panel-track").is_none() {
-        press(raw, &named("player-track-inspector"), cx)?;
+        if node(&snapshot(raw, cx)?, "right-panel-queue").is_none() {
+            press(raw, &named("player-queue"), cx)?;
+        }
+        focus(raw, &named("right-panel-tab-queue"), cx)?;
+        key(raw, "right", cx)?;
     }
     let tree = frame(raw, scene, output, "inspector-link", cx)?;
     require(

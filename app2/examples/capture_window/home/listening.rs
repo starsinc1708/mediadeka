@@ -4,14 +4,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use gpui::{
-    AnyWindowHandle, AsyncApp, InputEvent as _, KeyUpEvent, Keystroke, MouseButton, WindowHandle,
-    point, px,
-};
+use gpui::{AnyWindowHandle, AsyncApp, InputEvent as _, KeyUpEvent, Keystroke, WindowHandle};
 use mediadeka::MainView;
 
 use super::{
-    Scene, activate_control, click, draw,
+    Scene, activate_control, draw,
     mix::{accessibility_tree, wait_until},
     move_menu_cursor,
 };
@@ -112,8 +109,7 @@ pub(super) async fn capture(
         timer.timer(Duration::from_millis(40)).await;
     }
     let compact = scene.width == 800.;
-    let card = if compact { (190., 211.) } else { (380., 223.) };
-    click(raw, MouseButton::Left, point(px(card.0), px(card.1)), cx)?;
+    activate_control(raw, "home-continue-0", cx)?;
     let deadline = Instant::now() + Duration::from_secs(4);
     let (offset, fraction, recent) = loop {
         let (_, position, playing, fraction, recent, count) =
@@ -183,11 +179,17 @@ pub(super) async fn capture(
             &output.join(format!("home-{}-for-you-queue.json", scene.name)),
             cx,
         )?;
-        for (action, tab, marker) in [
-            ("player-track-inspector", "right-panel-track", "track"),
-            ("player-lyrics", "right-panel-lyrics", "lyrics"),
+        activate_control(raw, "right-panel-tab-queue", cx)?;
+        for (tab, marker) in [
+            ("right-panel-track", "track"),
+            ("right-panel-lyrics", "lyrics"),
         ] {
-            activate_control(raw, action, cx)?;
+            let right = Keystroke::parse("right")?;
+            raw.update(cx, |_, window, cx| {
+                window.dispatch_keystroke(right.clone(), cx);
+                window.dispatch_event(KeyUpEvent { keystroke: right }.to_platform_input(), cx);
+                window.draw(cx).clear(cx);
+            })?;
             draw(
                 raw,
                 scene,
@@ -214,9 +216,10 @@ pub(super) async fn capture(
         let focus = returned["gpui_focus"]
             .as_str()
             .and_then(|id| returned["nodes"][id]["element_id"].as_str());
-        if node(&returned, "right-panel").is_some() || focus != Some("Name(\"player-lyrics\")") {
+        if node(&returned, "right-panel").is_some() || focus != Some("Name(\"home-for-you-queue\")")
+        {
             return Err(io::Error::other(format!(
-                "Escape не вернул фокус кнопке текста в плеере: {focus:?}."
+                "Escape не вернул фокус кнопке очереди на главной: {focus:?}."
             ))
             .into());
         }

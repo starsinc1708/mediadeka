@@ -45,12 +45,12 @@ impl ControlKind {
 
     pub fn dimensions(self, compact: bool) -> (f32, f32) {
         match (self, compact) {
-            (Self::Primary, false) => (48., 24.),
-            (Self::Primary, true) => (34., 18.),
-            (Self::Transport, false) => (40., 22.),
-            (Self::Transport, true) => (30., 18.),
+            (Self::Primary, false) => (52., 26.),
+            (Self::Primary, true) => (36., 20.),
+            (Self::Transport, false) => (42., 24.),
+            (Self::Transport, true) => (32., 18.),
             (_, false) => (36., 20.),
-            (_, true) => (26., 16.),
+            (_, true) => (30., 18.),
         }
     }
 

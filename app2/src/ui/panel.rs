@@ -320,13 +320,6 @@ impl MainView {
         self.panel.follow_playing_track
     }
 
-    fn panel_shows_playing_track(&self) -> bool {
-        self.panel.open
-            && self.panel.tab == PanelTab::Track
-            && (self.panel.follow_playing_track
-                || self.panel.inspected_track.is_none() && self.selected_playlist_track().is_none())
-    }
-
     pub(super) fn leave_panel_page(&mut self, cx: &mut Context<Self>) {
         self.panel.return_focus = None;
         self.set_panel_open(false, cx);
@@ -342,6 +335,17 @@ impl MainView {
     }
 
     pub(super) fn toggle_queue_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.panel.open
+            && self.listening.mode().is_none()
+            && (inline(window) || !self.panel.compact_suspended)
+        {
+            self.close_panel(window, cx);
+            return;
+        }
+        self.panel.follow_playing_track = true;
+        self.panel.inspector = track::InspectorTransition::default();
+        self.lyrics
+            .update(cx, |lyrics, cx| lyrics.set_inspection(None, cx));
         self.toggle_queue_panel_with_return_focus(None, window, cx);
     }
 
@@ -393,28 +397,6 @@ impl MainView {
             self.close_panel(window, cx);
         } else {
             self.open_panel(PanelTab::Lyrics, true, window, cx);
-        }
-    }
-
-    pub(super) fn toggle_playing_track_panel(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let leaving_listening = self.listening.mode().is_some();
-        if leaving_listening {
-            self.set_listening_mode(None, window, cx);
-        }
-        if !leaving_listening
-            && self.panel_shows_playing_track()
-            && (inline(window) || !self.panel.compact_suspended)
-        {
-            self.close_panel(window, cx);
-        } else {
-            self.dismiss_playlist_overlay(window, cx);
-            self.panel.follow_playing_track = true;
-            self.panel.inspector = track::InspectorTransition::default();
-            self.open_panel(PanelTab::Track, true, window, cx);
         }
     }
 
@@ -608,8 +590,7 @@ impl MainView {
 
     pub(super) fn sync_panel_buttons(&mut self, cx: &mut Context<Self>) {
         let immersive = self.listening.mode();
-        let queue = immersive.is_none() && self.panel_is_open_on_queue();
-        let inspector = immersive.is_none() && self.panel_shows_playing_track();
+        let queue = immersive.is_none() && self.panel.open;
         let panel_lyrics = self.panel.open && self.panel.tab == PanelTab::Lyrics;
         let lyrics_active = match immersive {
             Some(mode) => mode == super::listening::ListeningMode::Lyrics,
@@ -617,7 +598,6 @@ impl MainView {
         };
         self.player.update(cx, |bar, cx| {
             bar.set_panel_activity(queue, lyrics_active, cx);
-            bar.set_inspector_active(inspector, cx);
         });
         let lyrics_visible = self.listening.lyrics_requested() || panel_lyrics;
         self.lyrics.update(cx, |view, cx| {
