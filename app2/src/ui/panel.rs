@@ -145,7 +145,9 @@ impl MainView {
 
     fn right_panel_width(&self, window: &Window) -> f32 {
         if inline(window) {
-            self.panel.resize.width(window, WIDTH)
+            self.panel
+                .resize
+                .width(self.panel_width_limit(window), WIDTH)
         } else {
             WIDTH
         }

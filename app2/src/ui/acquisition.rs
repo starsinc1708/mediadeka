@@ -174,6 +174,8 @@ pub(in crate::ui) struct AcquisitionUi {
     picker_summary: Option<search::PickerSummary>,
     selection_jump: bool,
     jump: bool,
+    queue_jump: bool,
+    queue_focus: FocusHandle,
     catalogs: Vec<SavedCatalog>,
     catalogs_loaded: bool,
     catalog_page: usize,
@@ -234,6 +236,8 @@ impl AcquisitionUi {
             picker_summary: None,
             selection_jump: false,
             jump: false,
+            queue_jump: false,
+            queue_focus: cx.focus_handle(),
             catalogs: Vec::new(),
             catalogs_loaded: false,
             catalog_page: 0,
@@ -324,6 +328,16 @@ fn profile() -> Result<PathBuf, String> {
 }
 
 impl MainView {
+    pub(in crate::ui) fn show_downloads(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.show_music_page(crate::ui::workspace::Page::Settings, window, cx);
+        if self.workspace.on_settings() && !self.is_settings_login() {
+            self.acquisition.jump = false;
+            self.acquisition.selection_jump = false;
+            self.acquisition.queue_jump = true;
+            cx.notify();
+        }
+    }
+
     pub(in crate::ui) fn open_original_acquisition(
         &mut self,
         request: OriginalRequest,
@@ -381,6 +395,7 @@ impl MainView {
             self.acquisition.search_epoch = self.acquisition.search_epoch.wrapping_add(1);
             self.acquisition.version_policy = VersionPolicy::Any;
             self.acquisition.jump = false;
+            self.acquisition.queue_jump = false;
             self.acquisition.clear_preview();
             self.acquisition
                 .pin

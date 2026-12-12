@@ -710,7 +710,7 @@ async fn capture_combined(
     const ALL: &str = "home-space-all";
     const MODE: &str = "home-mode-select";
     const MANAGE: &str = "space-manage-connections";
-    const ALL_LABEL: &str = "Пространство · Все источники";
+    const ALL_LABEL: &str = "Пространство · Музыкальное пространство";
     activate_accessibility(raw, cx)?;
     window.update(cx, |view, window, cx| {
         view.start_home_skeleton_for_capture(window, cx);

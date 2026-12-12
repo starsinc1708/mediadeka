@@ -146,6 +146,7 @@ pub(super) struct PlayerBar {
     sound_popover: SoundPopover,
     queue_focus: FocusHandle,
     skip_focus: [FocusHandle; 2],
+    rail_width: Option<f32>,
     queue_active: bool,
     inspector_active: bool,
     lyrics_active: bool,
@@ -226,6 +227,7 @@ impl PlayerBar {
             sound_popover: SoundPopover::new(cx),
             queue_focus: cx.focus_handle().tab_index(610).tab_stop(true),
             skip_focus: [602, 604].map(|order| cx.focus_handle().tab_index(order).tab_stop(true)),
+            rail_width: None,
             queue_active: false,
             inspector_active: false,
             lyrics_active: false,
@@ -725,6 +727,11 @@ impl PlayerBar {
             self.liked = liked;
             cx.notify();
         }
+    }
+
+    pub(super) fn set_rail_width(&mut self, width: Option<f32>, cx: &mut Context<Self>) {
+        self.rail_width = width;
+        cx.notify();
     }
 
     pub(super) fn set_panel_activity(&mut self, queue: bool, lyrics: bool, cx: &mut Context<Self>) {
@@ -1656,8 +1663,9 @@ impl Render for PlayerBar {
                 self.cover_transition = None;
             }
         }
-        let geometry = Geometry::for_window(window);
-        let layout = Layout::for_window(window);
+        let geometry = Geometry::for_window(window)
+            .with_rail(window.viewport_size().width.into(), self.rail_width);
+        let layout = Layout::for_window(window, self.rail_width);
         let compact = layout.compact;
         let listening_tool = self.place_listening_control(window);
         let row = div()

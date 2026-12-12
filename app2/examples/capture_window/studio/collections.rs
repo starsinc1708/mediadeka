@@ -115,7 +115,16 @@ pub(super) async fn verify(
                 "При открытии панели сетка должна адаптироваться к доступной ширине.",
             )?;
             key(raw, "escape", cx)?;
-            snapshot(raw, cx)?;
+            super::settle_panel(raw, scene, cx).await?;
+            wait(
+                cx,
+                "сетка вернулась к исходной ширине",
+                |cx| {
+                    snapshot(raw, cx)?;
+                    Ok(((cover_edge(window, cx)?.0 - initial.0).abs() < 0.5).then_some(()))
+                },
+            )
+            .await?;
         }
 
         let sample = |ms, cx: &mut AsyncApp| {
@@ -276,6 +285,45 @@ pub(super) async fn verify(
             "columns": columns, "docked_columns": docked_columns,
             "persisted_modes": ["grid", "list", "compact"] }),
         );
+    }
+    if scene.width == 1920. {
+        let rail = |cx: &mut AsyncApp| {
+            window.update(cx, |view, window, _| {
+                view.workspace_layout_for_capture(window).0
+            })
+        };
+        let original = rail(cx)?;
+        press(raw, &named("navigation-toggle"), cx)?;
+        let collapsed = frame(raw, scene, output, "navigation-collapsed", cx)?;
+        require(
+            rail(cx)? == 72. && node(&collapsed, "home-downloads").is_some(),
+            "Свернутая навигация должна сохранить загрузки.",
+        )?;
+        press(raw, &named("navigation-toggle"), cx)?;
+        key(raw, "right", cx)?;
+        frame(raw, scene, output, "navigation-resized", cx)?;
+        require(
+            rail(cx)? == original + 16.,
+            "Стрелка должна увеличить ширину меню.",
+        )?;
+        key(raw, "home", cx)?;
+        require(
+            rail(cx)? == original,
+            "Home должна восстановить автоматическую ширину меню.",
+        )?;
+        press(raw, &named("home-downloads"), cx)?;
+        wait(
+            cx,
+            "переход к очереди загрузок",
+            |cx| {
+                Ok(
+                    (focused(&snapshot(raw, cx)?) == Some(named("acq-download-heading").as_str()))
+                        .then_some(()),
+                )
+            },
+        )
+        .await?;
+        frame(raw, scene, output, "navigation-downloads", cx)?;
     }
     fs::write(
         output.join("collection-views.json"),

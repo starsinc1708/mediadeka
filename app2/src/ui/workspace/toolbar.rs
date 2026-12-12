@@ -8,6 +8,7 @@ use guise::{IconName, Size, Variant};
 use crate::ui::{
     MainView,
     components::{
+        Activate,
         content_state::refresh_indicator,
         music::control,
         search_input::{Scope, SearchInput},
@@ -59,6 +60,60 @@ impl MainView {
             .items_center()
             .pl(px(margin))
             .gap(px(gap))
+            .when(
+                Geometry::rail_limit(window.viewport_size().width.into())
+                    >= fluid::RAIL_LABEL_WIDTH,
+                |toolbar| {
+                    let (label, icon) = if compact {
+                        (crate::tr!("navigation.expand"), IconName::PanelLeftOpen)
+                    } else {
+                        (crate::tr!("navigation.collapse"), IconName::PanelLeftClose)
+                    };
+                    toolbar.child(
+                        ControlVariant::GhostIcon
+                            .paint(
+                                crate::ui::components::button("navigation-toggle", label, 5)
+                                    .size(px(size::SM))
+                                    .justify_center()
+                                    .flex_none()
+                                    .tooltip(guise::tooltip(label))
+                                    .aria_expanded(!compact)
+                                    .aria_description(crate::tr!("navigation.resize-keys"))
+                                    .child(guise::Icon::new(icon).pixel_size(px(18.))),
+                                material,
+                                ControlState::default(),
+                            )
+                            .on_key_down(cx.listener(
+                                move |view, event: &gpui::KeyDownEvent, window, cx| {
+                                    let limit =
+                                        Geometry::rail_limit(window.viewport_size().width.into());
+                                    let width = layout.sidebar_width;
+                                    let next = match event.keystroke.key.as_str() {
+                                        "left" if width - 16. < fluid::RAIL_LABEL_WIDTH => {
+                                            Some(fluid::RAIL_COMPACT)
+                                        }
+                                        "left" => Some(width - 16.),
+                                        "right" => Some(
+                                            (width + 16.).clamp(fluid::RAIL_LABEL_WIDTH, limit),
+                                        ),
+                                        "home" => None,
+                                        _ => return,
+                                    };
+                                    view.set_sidebar_width(next, cx);
+                                    cx.stop_propagation();
+                                },
+                            ))
+                            .on_activate(cx.listener(move |view, _, _, cx| {
+                                let next = if compact {
+                                    view.workspace.nav_expanded
+                                } else {
+                                    fluid::RAIL_COMPACT
+                                };
+                                view.set_sidebar_width(Some(next), cx);
+                            })),
+                    )
+                },
+            )
             .child(
                 div()
                     .flex_none()

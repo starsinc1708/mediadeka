@@ -71,6 +71,8 @@ pub(super) struct Workspace {
     pub(super) routes: Routes,
     pub(in crate::ui) search: search::SearchBar,
     scrolling: scrolling::WorkspaceScrolling,
+    nav_width: Option<f32>,
+    nav_expanded: f32,
     nav_at: Page,
     nav_scroll: ScrollHandle,
     nav_motion: Option<navigation::SidebarMotion>,
@@ -94,6 +96,8 @@ impl Workspace {
             routes: Routes::starting_at(Route::Library(LibraryTab::Tracks)),
             search: search::SearchBar::new(window, cx),
             scrolling: scrolling::WorkspaceScrolling::default(),
+            nav_width: None,
+            nav_expanded: crate::ui::fluid_glass::tokens::RAIL,
             nav_at: Page::Home,
             nav_scroll: ScrollHandle::new(),
             nav_motion: None,
@@ -247,7 +251,7 @@ impl MainView {
     }
 
     fn workspace_layout(&self, window: &Window) -> WorkspaceLayout {
-        WorkspaceLayout::fluid(window)
+        WorkspaceLayout::fluid(window, self.workspace.nav_width)
     }
 
     pub(in crate::ui) fn adaptive_content(&self, window: &Window) -> AdaptiveContent {

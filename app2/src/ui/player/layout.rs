@@ -32,10 +32,10 @@ pub(super) struct Layout {
 }
 
 impl Layout {
-    pub(super) fn for_window(window: &Window) -> Self {
+    pub(super) fn for_window(window: &Window, preferred: Option<f32>) -> Self {
         let viewport = window.viewport_size();
         let viewport_width = f32::from(viewport.width);
-        let shell = Geometry::for_window(window);
+        let shell = Geometry::for_window(window).with_rail(viewport_width, preferred);
         Self::resolve(
             viewport_width,
             f32::from(viewport.height),

@@ -30,6 +30,14 @@ use layout::{Destination, PRIMARY, SETTINGS};
 const FULL_NAV_TOP_PADDING: f32 = space::LG;
 const FULL_NAV_LINK_MARGIN: f32 = space::SM;
 
+struct RailDrag;
+
+impl gpui::Render for RailDrag {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+    }
+}
+
 pub(super) struct SidebarMotion {
     pub(super) from: f32,
     to: f32,
@@ -116,6 +124,88 @@ impl MainView {
             );
             (center, offset)
         })
+    }
+
+    pub(super) fn set_sidebar_width(&mut self, width: Option<f32>, cx: &mut Context<Self>) {
+        if self.workspace.nav_width == width {
+            return;
+        }
+        self.workspace.nav_width = width;
+        if let Some(width) = width.filter(|width| *width > fluid::RAIL_COMPACT) {
+            self.workspace.nav_expanded = width;
+        }
+        self.music.library_source_select.set_rail_width(width);
+        self.player
+            .update(cx, |bar, cx| bar.set_rail_width(width, cx));
+        cx.notify();
+    }
+
+    pub(super) fn sidebar_splitter(
+        &self,
+        layout: WorkspaceLayout,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        let geometry = self.workspace_geometry(window);
+        let limit =
+            crate::ui::fluid_glass::Geometry::rail_limit(window.viewport_size().width.into());
+        if limit < fluid::RAIL_LABEL_WIDTH {
+            return None;
+        }
+        let left = geometry.inset() + layout.sidebar_width;
+        Some(
+            div()
+                .id("navigation-width")
+                .absolute()
+                .left(px(left - 4.))
+                .w(px(8.))
+                .top(px(geometry.inset() + fluid::TITLEBAR))
+                .bottom(px(geometry.inset() + geometry.player()))
+                .cursor_col_resize()
+                .hover(|style| style.bg(gpui::rgba(0xffffff12)))
+                .on_drag(RailDrag, |_, _, _, cx| cx.new(|_| RailDrag))
+                .on_drag_move(cx.listener(
+                    move |view, event: &gpui::DragMoveEvent<RailDrag>, _, cx| {
+                        let width = f32::from(event.event.position.x) - geometry.inset();
+                        let width = if width < 144. {
+                            fluid::RAIL_COMPACT
+                        } else {
+                            width.round().clamp(fluid::RAIL_LABEL_WIDTH, limit)
+                        };
+                        view.set_sidebar_width(Some(width), cx);
+                    },
+                )),
+        )
+    }
+
+    fn downloads_link(
+        &self,
+        compact: bool,
+        layout: SidebarLayout,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let label = crate::tr!("acq.download-title");
+        ControlVariant::TextAction
+            .paint(
+                button("home-downloads", label, 19)
+                    .h(px(layout.row()))
+                    .w_full()
+                    .flex_none()
+                    .gap(px(NAV_LABEL_GAP))
+                    .rounded(px(radius::CONTROL))
+                    .text_size(px(text::NAVIGATION))
+                    .when(compact, |button| {
+                        button.justify_center().tooltip(guise::tooltip(label))
+                    })
+                    .when(!compact, |button| button.px(px(NAV_INSET)))
+                    .child(Icon::new(IconName::Download).pixel_size(px(18.)))
+                    .when(!compact, |button| {
+                        button.child(div().min_w_0().truncate().child(label))
+                    }),
+                self.glass_controls(cx),
+                ControlState::default(),
+            )
+            .on_activate(cx.listener(|view, _, window, cx| view.show_downloads(window, cx)))
     }
 
     pub(super) fn music_navigation(
@@ -297,6 +387,10 @@ impl MainView {
                                     )
                                 }),
                         )
+                        .child(self.reveal_sidebar_focus(
+                            "home-downloads",
+                            self.downloads_link(compact, sidebar, cx),
+                        ))
                         .when_some(pinned, |nav, pinned| nav.child(pinned))
                         .when(!self.has_pins(), |nav| nav.child(div().flex_1().min_h_0()))
                         .when(full && home.is_some(), |nav| {

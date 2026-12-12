@@ -255,7 +255,7 @@ impl Render for Controls {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.player
             .update(cx, |player, cx| {
-                let compact = Layout::for_window(window).compact;
+                let compact = Layout::for_window(window, player.rail_width).compact;
                 player.transport_controls(compact, cx)
             })
             .unwrap_or_else(|_| div())
