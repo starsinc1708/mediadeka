@@ -267,30 +267,30 @@ impl Command {
         }
     }
 
-    fn run(self, cancel: &AtomicBool, progress: &dyn Fn(usize, usize)) -> Result<Outcome, String> {
+    fn run(self, expected:&Accounts,cancel: &AtomicBool, progress: &dyn Fn(usize, usize)) -> Result<Outcome, String> {
         if cancel.load(Ordering::Relaxed) {
             return Err(crate::tr!("transfer.paused").to_owned());
         }
         match self {
             Self::Load => Ok(Outcome::Loaded {
-                pending: transfer::pending()?,
-                sync: transfer::sync_setting()?,
+                pending: transfer::pending(expected)?,
+                sync: transfer::sync_setting(expected)?,
             }),
             Self::Playlists(direction) => {
-                transfer::playlists(direction, cancel).map(Outcome::Playlists)
+                transfer::playlists(direction, cancel, expected).map(Outcome::Playlists)
             }
             Self::Preview(request) => {
-                transfer::preview(request, cancel, progress).map(Outcome::Preview)
+                transfer::preview(request, expected,cancel, progress).map(Outcome::Preview)
             }
             Self::Apply(plan) => {
                 let report = transfer::apply(&plan, cancel, progress);
-                let pending = transfer::pending().ok().flatten();
+                let pending = transfer::pending(expected).ok().flatten();
                 Ok(Outcome::Applied { report, pending })
             }
             Self::SetSync(direction) => {
-                transfer::set_sync(direction).map(|()| Outcome::SyncSetting(direction))
+                transfer::set_sync(direction,expected).map(|()| Outcome::SyncSetting(direction))
             }
-            Self::Sync => Ok(Outcome::Sync(transfer::sync(cancel))),
+            Self::Sync => Ok(Outcome::Sync(transfer::sync(cancel,expected))),
         }
     }
 }
@@ -421,7 +421,8 @@ impl MainView {
                 if fixture && matches!(command, Command::Preview(_)) {
                     return Ok(Outcome::Preview(transfer::fixture()));
                 }
-                command.run(&running, &|done, total| {
+                let expected=expected.as_ref().ok_or_else(||crate::tr!("transfer.accounts-changed").to_owned())?;
+                command.run(expected,&running, &|done, total| {
                     *published.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
                         (done, total);
                 })

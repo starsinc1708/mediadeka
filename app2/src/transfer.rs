@@ -5,7 +5,7 @@ mod tests;
 mod write;
 
 use crate::{
-    music::spotify_access,
+    music::likes::remote_account_access,
     providers::{
         ProviderId, Session,
         transfer::{TransferPlaylist, TransferProvider, TransferTrack},
@@ -101,6 +101,7 @@ pub(crate) struct Plan {
     pub request: Request,
     pub rows: Vec<Row>,
     pub accounts: String,
+    pub playlist_names: Vec<String>,
     profiles: [String; 2],
     groups: Vec<Group>,
 }
@@ -156,12 +157,34 @@ impl<'a> Engine<'a> {
             .map_err(|_| crate::tr!("transfer.busy").to_owned())?;
         let [sp, ya] =
             accounts(&store)?.ok_or_else(|| crate::tr!("transfer.connect").to_owned())?;
-        let (sp, access) =
-            spotify_access::prepare_for_account(&store, &sp, cancel, None).map_err(message)?;
-        let yandex = store
-            .credentials(&ya)
-            .map_err(message)?
-            .ok_or_else(|| crate::tr!("transfer.connect").to_owned())?;
+        let (sp, access) = remote_account_access(&store, &sp, cancel).map_err(message)?;
+        let (mut ya, yandex) = remote_account_access(&store, &ya, cancel).map_err(message)?;
+        let mut session = Session {
+            provider: YA,
+            profile: ya.profile.clone(),
+            capabilities: ya.capabilities,
+            credentials: yandex,
+        };
+        if session
+            .credentials
+            .renewal_deadline()
+            .zip(crate::providers::epoch_seconds())
+            .is_some_and(|(expiry, now)| expiry <= now.saturating_add(60))
+        {
+            let _guard = store
+                .lock_connection(YA, cancel)
+                .map_err(message)?
+                .ok_or_else(|| crate::tr!("transfer.busy").to_owned())?;
+            if !store.account_binding_is_current(&ya).map_err(message)? {
+                return Err(crate::tr!("playlist-backend.account-changed").into());
+            }
+            crate::providers::renew(&mut session, cancel).map_err(message)?;
+            ya = store
+                .update_account_with_receipt(&session, &ya, || Some(()))
+                .map_err(message)?
+                .ok_or_else(|| crate::tr!("playlist-backend.account-changed").to_owned())?;
+        }
+        let yandex = session.credentials;
         let client = |account: &Account, credentials| {
             TransferProvider::new(&Session {
                 provider: account.provider,
@@ -194,8 +217,13 @@ impl<'a> Engine<'a> {
     }
 }
 
-pub(crate) fn playlists(direction: Direction, cancel: &AtomicBool) -> Result<Vec<Playlist>> {
+pub(crate) fn playlists(
+    direction: Direction,
+    cancel: &AtomicBool,
+    expected: Expected<'_>,
+) -> Result<Vec<Playlist>> {
     let engine = Engine::new(Store::open_default().map_err(message)?, cancel)?;
+    verify(&engine.accounts, expected)?;
     let source = usize::from(direction == Direction::YandexToSpotify);
     let lists = engine.api[source].playlists(cancel).map_err(message)?;
     engine.guard()?;
@@ -210,10 +238,25 @@ pub(crate) fn playlists(direction: Direction, cancel: &AtomicBool) -> Result<Vec
 
 pub(crate) fn preview(
     request: Request,
+    expected: Expected<'_>,
     cancel: &AtomicBool,
     progress: Progress<'_>,
 ) -> Result<Plan> {
-    Engine::new(Store::open_default().map_err(message)?, cancel)?.preview(request, progress)
+    let mut engine = Engine::new(Store::open_default().map_err(message)?, cancel)?;
+    verify(&engine.accounts, expected)?;
+    if engine
+        .journal
+        .get::<Option<Request>>("pending", "")
+        .map_err(message)?
+        .flatten()
+        .is_none()
+    {
+        engine
+            .journal
+            .put("pending", "", &request)
+            .map_err(message)?;
+    }
+    engine.preview(request, progress)
 }
 
 pub(crate) fn apply(plan: &Plan, cancel: &AtomicBool, progress: Progress<'_>) -> Result<Report> {
@@ -228,15 +271,26 @@ pub(crate) fn apply(plan: &Plan, cancel: &AtomicBool, progress: Progress<'_>) ->
     Engine::new(Store::open_default().map_err(message)?, cancel)?.apply(plan, progress, false)
 }
 
-fn settings() -> Result<Option<Journal>> {
+type Expected<'a> = &'a (String, String);
+fn verify(pair: &[Account; 2], expected: Expected<'_>) -> Result<()> {
+    if pair[0].profile.id != expected.0 || pair[1].profile.id != expected.1 {
+        return Err(crate::tr!("playlist-backend.account-changed").into());
+    }
+    Ok(())
+}
+
+fn settings(expected: Expected<'_>) -> Result<Option<Journal>> {
     let store = Store::open_default().map_err(message)?;
     accounts(&store)?
-        .map(|pair| Journal::open(&store, pair).map_err(message))
+        .map(|pair| {
+            verify(&pair, expected)?;
+            Journal::open(&store, pair).map_err(message)
+        })
         .transpose()
 }
 
-pub(crate) fn pending() -> Result<Option<Request>> {
-    let Some(journal) = settings()? else {
+pub(crate) fn pending(expected: Expected<'_>) -> Result<Option<Request>> {
+    let Some(journal) = settings(expected)? else {
         return Ok(None);
     };
     Ok(journal
@@ -245,8 +299,8 @@ pub(crate) fn pending() -> Result<Option<Request>> {
         .flatten())
 }
 
-pub(crate) fn sync_setting() -> Result<Option<Direction>> {
-    let Some(journal) = settings()? else {
+pub(crate) fn sync_setting(expected: Expected<'_>) -> Result<Option<Direction>> {
+    let Some(journal) = settings(expected)? else {
         return Ok(None);
     };
     Ok(journal
@@ -255,18 +309,19 @@ pub(crate) fn sync_setting() -> Result<Option<Direction>> {
         .flatten())
 }
 
-pub(crate) fn set_sync(direction: Option<Direction>) -> Result<()> {
-    settings()?
+pub(crate) fn set_sync(direction: Option<Direction>, expected: Expected<'_>) -> Result<()> {
+    settings(expected)?
         .ok_or_else(|| crate::tr!("transfer.connect").to_owned())?
         .put("sync", "", &direction)
         .map_err(message)
 }
 
-pub(crate) fn sync(cancel: &AtomicBool) -> Result<Option<Report>> {
-    if sync_setting()?.is_none() {
+pub(crate) fn sync(cancel: &AtomicBool, expected: Expected<'_>) -> Result<Option<Report>> {
+    if sync_setting(expected)?.is_none() {
         return Ok(None);
     }
     let mut engine = Engine::new(Store::open_default().map_err(message)?, cancel)?;
+    verify(&engine.accounts, expected)?;
     let Some(direction) = engine
         .journal
         .get::<Option<Direction>>("sync", "")
@@ -324,6 +379,7 @@ pub(crate) fn fixture() -> Plan {
             playlists: vec![],
         },
         accounts: "Spotify ↔ Яндекс Музыка".into(),
+        playlist_names: Vec::new(),
         profiles: Default::default(),
         groups: vec![],
     }

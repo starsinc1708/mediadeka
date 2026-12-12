@@ -144,6 +144,10 @@ impl Engine<'_> {
             .map(|a| format!("{} · {}", a.provider.display_name(), a.profile.name))
             .join(" ↔ ");
         Ok(Plan {
+            playlist_names: groups
+                .iter()
+                .filter_map(|group| group.playlist.as_ref().map(|list| list.title.clone()))
+                .collect(),
             request,
             rows,
             groups,

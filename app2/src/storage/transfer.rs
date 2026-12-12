@@ -47,6 +47,20 @@ impl Journal {
         Ok(raw.map(|v| serde_json::from_str(&v)).transpose()?)
     }
 
+    pub fn remove(&mut self, kind: &str, item: &str) -> Result<()> {
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        check(&tx, &self.accounts)?;
+        let [a, b] = &self.accounts;
+        tx.execute(
+            "DELETE FROM transfer_journal WHERE spotify=?1 AND yandex=?2 AND kind=?3 AND item=?4",
+            params![a.profile.id, b.profile.id, kind, item],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn put<T: Serialize + ?Sized>(&mut self, kind: &str, item: &str, value: &T) -> Result<()> {
         self.save(kind, [(item, serde_json::to_string(value)?)])
     }

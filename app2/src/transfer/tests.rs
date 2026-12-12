@@ -103,6 +103,10 @@ fn conflicting_choice_requires_a_user() {
     let mut plan = fixture();
     assert_eq!(missing(&plan.rows, 0, &[track("3")], false), ["0"]);
     plan.rows[1].selected = Some(1);
+    assert_eq!(
+        super::write::insertions(&plan.rows, 0, &[track("5")], 100),
+        [(0, vec!["0".to_owned()]), (2, vec!["3".to_owned()])]
+    );
     assert_eq!(missing(&plan.rows, 0, &[track("3")], false), ["0", "5"]);
 }
 
@@ -207,15 +211,33 @@ fn live_temporary_playlists() {
                 {
                     return Err("unexpected playlist".into());
                 }
+                api.set_playlist_title(&created, "Mediadeka QA · transfer", &cancel)
+                    .map_err(message)?;
                 if i == 1 {
                     api.set_playlist_description(&created, "Mediadeka test", &cancel)
                         .map_err(message)?
                 }
                 let current = api.playlist(&created, &cancel).map_err(message)?;
-                api.append(&created, &ids, current.revision.as_deref(), 0, &cancel)
-                    .map_err(message)?;
+                api.append(
+                    &created,
+                    &[ids[0].clone(), ids[2].clone()],
+                    current.revision.as_deref(),
+                    0,
+                    &cancel,
+                )
+                .map_err(message)?;
+                let intermediate = api.playlist(&created, &cancel).map_err(message)?;
+                api.append(
+                    &created,
+                    &ids[1..2],
+                    intermediate.revision.as_deref(),
+                    1,
+                    &cancel,
+                )
+                .map_err(message)?;
                 let saved = api.playlist(&created, &cancel).map_err(message)?;
-                if saved.playlist.description.as_deref() != Some("Mediadeka test")
+                if saved.playlist.title != "Mediadeka QA · transfer"
+                    || saved.playlist.description.as_deref() != Some("Mediadeka test")
                     || saved.tracks.iter().filter_map(|t| t.id.as_ref()).ne(&ids)
                 {
                     return Err(format!(

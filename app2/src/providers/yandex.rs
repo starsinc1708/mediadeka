@@ -12,9 +12,9 @@ mod playlists;
 pub(crate) mod station;
 mod streams;
 pub(crate) mod suppression;
-pub(super) mod transfer;
 #[cfg(all(test, windows))]
 pub(crate) mod test_server;
+pub(super) mod transfer;
 mod uncensored;
 #[cfg(all(test, windows))]
 mod user_preferences_tests;

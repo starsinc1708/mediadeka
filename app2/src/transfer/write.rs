@@ -41,6 +41,40 @@ pub(super) fn missing(
         .collect()
 }
 
+pub(super) fn insertions(
+    rows: &[Row],
+    to: usize,
+    existing: &[TransferTrack],
+    limit: usize,
+) -> Vec<(usize, Vec<String>)> {
+    let desired = rows.iter().filter_map(Row::choice).collect::<Vec<_>>();
+    let mut next = existing.iter().filter_map(|t| t.id.as_deref()).peekable();
+    let mut result = Vec::<(usize, Vec<String>)>::new();
+    for (position, track) in desired.iter().enumerate() {
+        if next
+            .peek()
+            .is_some_and(|id| key(to, id) == key(to, &track.id))
+        {
+            next.next();
+        } else if let Some((start, batch)) = result.last_mut()
+            && batch.len() < limit
+            && *start + batch.len() == position
+        {
+            batch.push(track.id.clone());
+        } else {
+            result.push((position, vec![track.id.clone()]));
+        }
+    }
+    if next.peek().is_some() || existing.iter().any(|t| t.id.is_none()) {
+        return missing(rows, to, existing, false)
+            .chunks(limit)
+            .enumerate()
+            .map(|(i, batch)| (existing.len() + i * limit, batch.to_vec()))
+            .collect();
+    }
+    result
+}
+
 struct Destination {
     id: Option<String>,
     tracks: Vec<TransferTrack>,
@@ -138,30 +172,30 @@ impl Engine<'_> {
         {
             id
         } else {
-            let before = self
+            self.guard()?;
+            let staged = self
                 .journal
-                .get::<Option<Vec<String>>>("creating", &item)
-                .map_err(message)?
-                .flatten();
-            let mut matching = api
-                .playlists(self.cancel)
-                .map_err(message)?
-                .into_iter()
-                .filter(|p| p.owned && p.title == list.title)
-                .map(|p| p.id)
-                .collect::<Vec<_>>();
-            let id = if let Some(before) = before {
-                matching.retain(|id| !before.contains(id));
-                if matching.len() != 1 {
+                .get::<String>("creating", &item)
+                .map_err(message)?;
+            let id = if let Some(token) = staged {
+                let mut found = api
+                    .playlists(self.cancel)
+                    .map_err(message)?
+                    .into_iter()
+                    .filter(|p| p.owned && p.title == token);
+                let Some(created) = found.next() else {
+                    return Err(crate::tr!("transfer.uncertain").into());
+                };
+                if found.next().is_some() {
                     return Err(crate::tr!("transfer.uncertain").into());
                 }
-                matching.remove(0)
+                created.id
             } else {
+                let token = format!("Mediadeka · {}", catalog()?);
                 self.journal
-                    .put("creating", &item, &matching)
+                    .put("creating", &item, &token)
                     .map_err(message)?;
-                self.guard()?;
-                match api.create_playlist(&list.title, list.description.as_deref(), self.cancel) {
+                match api.create_playlist(&token, list.description.as_deref(), self.cancel) {
                     Ok(id) => id,
                     Err(error) => {
                         if matches!(
@@ -170,10 +204,10 @@ impl Engine<'_> {
                                 | ErrorKind::Expired
                                 | ErrorKind::InvalidInput
                                 | ErrorKind::RateLimited { .. }
+                                | ErrorKind::Cancelled
+                                | ErrorKind::Revoked
                         ) {
-                            self.journal
-                                .put("creating", &item, &None::<Vec<String>>)
-                                .map_err(message)?;
+                            self.journal.remove("creating", &item).map_err(message)?;
                         }
                         return Err(message(error));
                     }
@@ -182,6 +216,17 @@ impl Engine<'_> {
             self.journal.put("playlist", &item, &id).map_err(message)?;
             id
         };
+        if self
+            .journal
+            .get::<String>("creating", &item)
+            .map_err(message)?
+            .is_some()
+        {
+            self.guard()?;
+            api.set_playlist_title(&id, &list.title, self.cancel)
+                .map_err(message)?;
+            self.journal.remove("creating", &item).map_err(message)?;
+        }
         if from == 0
             && let Some(description) = list.description.as_deref().filter(|s| !s.is_empty())
             && self
@@ -290,22 +335,25 @@ impl Engine<'_> {
             .map(|list| self.playlist_id(group.from, list, report))
             .transpose()?;
         let mut destination = self.destination(to, id.as_deref())?;
-        let ids = missing(rows, to, &destination.tracks, id.is_none());
         let api = &self.api[to];
-        let limit = if id.is_some() {
-            api.append_limit()
+        let batches = if id.is_some() {
+            insertions(rows, to, &destination.tracks, api.append_limit())
         } else {
-            api.likes_limit()
+            missing(rows, to, &destination.tracks, true)
+                .chunks(api.likes_limit())
+                .map(|batch| (0, batch.to_vec()))
+                .collect()
         };
-        let mut position = destination.tracks.len();
-        let mut done = rows.len() - ids.len();
+        let mut done = rows.len() - batches.iter().map(|(_, b)| b.len()).sum::<usize>();
         report.skipped += done;
         progress(group.rows.start + done, plan.rows.len());
         let item = list_key(group.from, id.as_deref().unwrap_or(""));
-        for batch in ids.chunks(limit) {
+        for (position, batch) in batches {
             self.ensure_sync(plan, automatic)?;
-            self.journal.put("sending", &item, batch).map_err(message)?;
-            let result = send(api, &destination, batch, position, self.cancel);
+            self.journal
+                .put("sending", &item, &batch)
+                .map_err(message)?;
+            let result = send(api, &destination, &batch, position, self.cancel);
             match result {
                 Ok(revision) => destination.revision = revision,
                 Err(error) => {
@@ -330,18 +378,14 @@ impl Engine<'_> {
                     if !remaining.is_empty() {
                         return Err(message(error));
                     }
-                    self.journal
-                        .put("sending", &item, &Vec::<String>::new())
-                        .map_err(message)?;
+                    self.journal.remove("sending", &item).map_err(message)?;
                     return Ok(());
                 }
             }
-            position += batch.len();
+
             done += batch.len();
             report.added += batch.len();
-            self.journal
-                .put("sending", &item, &Vec::<String>::new())
-                .map_err(message)?;
+            self.journal.remove("sending", &item).map_err(message)?;
             progress(group.rows.start + done, plan.rows.len());
         }
         Ok(())

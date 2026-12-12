@@ -709,7 +709,7 @@ fn credentials_for_account(
     })
 }
 
-fn remote_account_access(
+pub(crate) fn remote_account_access(
     store: &Store,
     account: &Account,
     cancelled: &AtomicBool,
