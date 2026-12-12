@@ -2,6 +2,7 @@ mod album;
 mod download;
 mod local_original;
 mod prefetch;
+mod ranked;
 #[cfg(all(test, windows))]
 mod tests;
 #[cfg(all(test, windows, feature = "capture"))]
@@ -350,6 +351,7 @@ fn resolve(
     open_store: impl FnOnce() -> Result<Store, StoreError>,
     download_started: impl FnOnce(),
 ) -> Result<Route, Failure> {
+    let _priority = crate::providers::playback_priority();
     let mut decision = Decision::new(
         &request.cancelled,
         &request.rejected,
@@ -432,6 +434,20 @@ fn resolve(
     }
     decision.check_cancelled()?;
     let store = open_store();
+    if matches!(request.preference, SourcePreference::Ranked { .. }) {
+        let store = store.map_err(|error| crate::trf!("playback.source-profile-error", error))?;
+        let prepared = request.prefetched.as_ref().and_then(Ticket::ready);
+        if let Some(route) = decision.ranked(
+            &store,
+            &request.entry,
+            &request.preference,
+            prepared,
+            download_started,
+        )? {
+            return Ok(route);
+        }
+        return decision.no_source();
+    }
     if let Some(Media::File(path)) = &request.entry.track.media
         && local_original::requires_current_profile_proof(store.as_ref().ok(), path)
     {
@@ -477,7 +493,11 @@ fn resolve(
             decision.preferred_profile_unavailable(preferred.provider);
         }
         let store = store.map_err(|error| crate::trf!("playback.source-profile-error", error))?;
-        if let Some(stream) = decision.streams(&store, &request.entry, None)? {
+        if let Some(stream) = decision.streams(
+            &store,
+            &request.entry,
+            request.prefetched.as_ref().and_then(Ticket::ready),
+        )? {
             return Ok(Route::Ready(Box::new(decision.accept(stream))));
         }
         decision.note(crate::tr!("playback.opensubsonic-original-unavailable").into());
@@ -499,7 +519,7 @@ fn resolve(
     }
     if request.prefer_uncensored
         && let Ok(store) = &store
-        && let Some(stream) = decision.uncensored(store, &request.entry)?
+        && let Some(stream) = decision.uncensored(store, &request.entry, &mut None)?
     {
         return Ok(Route::Ready(Box::new(decision.accept(stream))));
     }
@@ -592,7 +612,7 @@ fn strict_route(
         &store,
         &request.entry,
         &mut decision,
-        None,
+        request.prefetched.as_ref().and_then(Ticket::ready).as_ref(),
         download_started,
     )? {
         return Ok(route);
@@ -771,17 +791,18 @@ fn metadata_account(entry: &QueueEntry, store: Option<&Store>) -> Option<Account
     }
 }
 
-fn speculative(entry: &QueueEntry, cancelled: &AtomicBool) -> Option<Resolved> {
-    let store = Store::open_default().ok()?;
-    if store.cached_audio(entry).ok().flatten().is_some() {
-        return None;
-    }
-    let mut decision = Decision::new(cancelled, &[], false, Preparation::Prefetch);
-    decision
-        .streams(&store, entry, None)
-        .ok()
-        .flatten()
-        .map(|stream| decision.accept(stream))
+fn speculative(
+    entry: &QueueEntry,
+    cancelled: &AtomicBool,
+    preference: &SourcePreference,
+) -> Option<Resolved> {
+    crate::telemetry::prefetch_body_bytes(|| {
+        crate::providers::yield_to_playback(cancelled).ok()?;
+        let store = Store::open_default().ok()?;
+        let mut decision = Decision::new(cancelled, &[], false, Preparation::Prefetch);
+        decision.prepare(&store, entry, preference).ok().flatten()
+    })
+    .0
 }
 
 struct Decision<'a> {
@@ -943,6 +964,7 @@ impl<'a> Decision<'a> {
         &mut self,
         store: &Store,
         entry: &QueueEntry,
+        prepared: &mut Option<Resolved>,
     ) -> Result<Option<Resolved>, Failure> {
         self.check_cancelled()?;
         let Some(recording) = sound::recording(&entry.playlist, &entry.track)
@@ -960,7 +982,7 @@ impl<'a> Decision<'a> {
                         id: id.into(),
                     },
                     crate::tr!("playback.source-original-stream"),
-                    &mut None,
+                    prepared,
                 )?,
                 _ => None,
             },
@@ -1004,7 +1026,7 @@ impl<'a> Decision<'a> {
                 entry,
                 candidate,
                 crate::tr!("playback.source-original-stream"),
-                &mut None,
+                &mut prefetched,
             );
         }
         if let Some(stream) = self.origin(store, entry, origin, &recording.id, &mut prefetched)? {

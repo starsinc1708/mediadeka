@@ -479,6 +479,7 @@ impl MainView {
         if self.shutdown_window.is_some() {
             return false;
         }
+        self.pause_transfer_for_shutdown();
         self.leave_shared_room(None, cx);
         self.checkpoint_listening_on_close(cx);
         self.checkpoint_mini_player(cx);
@@ -597,6 +598,9 @@ impl MainView {
             || self.lyrics.read(cx).is_writing()
             || self.playlist.is_saving()
             || self.smart_playlist_saving()
+            || self
+                .transfer
+                .shutdown_pending(self.workspace.startup.network_grace_elapsed)
             || self.home.is_saving()
             || (!self.workspace.startup.network_grace_elapsed && self.likes.is_writing_remote())
             || self.music.is_saving_collection_display()

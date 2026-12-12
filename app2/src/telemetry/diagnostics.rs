@@ -278,6 +278,15 @@ pub(crate) fn provider_name(provider: super::ProviderId) -> &'static str {
     }
 }
 
+pub(crate) const fn spotify_collection() -> Endpoint {
+    endpoint(
+        "spotify",
+        "librespot",
+        "check_likes",
+        "/collection/v2/paging",
+    )
+}
+
 pub(crate) const fn spotify_web(operation: &'static str) -> Endpoint {
     endpoint("spotify", "spotify_web_api", operation, "redacted")
 }
@@ -807,6 +816,7 @@ pub(crate) fn provider_error(kind: crate::providers::ErrorKind) -> &'static str 
     use crate::providers::ErrorKind;
     match kind {
         ErrorKind::Network => "network",
+        ErrorKind::QuotaExceeded => "quota_exceeded",
         ErrorKind::RateLimited { .. } => "rate_limited",
         ErrorKind::Rejected => "rejected",
         ErrorKind::Expired => "expired",

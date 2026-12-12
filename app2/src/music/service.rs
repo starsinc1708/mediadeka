@@ -76,7 +76,7 @@ struct MatchSnapshot {
     links: Vec<ConfirmedLink>,
 }
 
-pub(super) fn confirmed_music_pairs(
+pub(crate) fn confirmed_music_pairs(
     store: &Store,
     region: &str,
     kind: ObjectKind,

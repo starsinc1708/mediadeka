@@ -25,7 +25,7 @@ use crate::ui::theme::playlist::metrics::{CONTROL, CONTROL_SMALL, GAP, NAV_INSET
 #[cfg(feature = "capture")]
 use crate::ui::theme::playlist::metrics::{NAV_COMPACT, NAV_WIDTH};
 pub(super) use layout::SidebarLayout;
-use layout::{Destination, PRIMARY, SETTINGS};
+use layout::{Destination, PRIMARY, SETTINGS, TRANSFER};
 
 const FULL_NAV_TOP_PADDING: f32 = space::LG;
 const FULL_NAV_LINK_MARGIN: f32 = space::SM;
@@ -400,11 +400,15 @@ impl MainView {
                                 "home-accounts",
                                 self.accounts_card(home, compact, cx),
                             )))
-                        }),
+                        })
+                        .child(self.reveal_sidebar_focus(
+                            TRANSFER.id,
+                            self.music_nav_link(TRANSFER, 20, compact, sidebar, cx),
+                        )),
                 )
             })
             .child(div().h(px(GAP)).flex_none())
-            .child(self.music_nav_link(SETTINGS, 19, compact, sidebar, cx))
+            .child(self.music_nav_link(SETTINGS, 21, compact, sidebar, cx))
             .pb(px(if dense { GAP } else { outer_inset }))
     }
 
@@ -579,9 +583,10 @@ impl MainView {
                 link.justify_center().tooltip(guise::tooltip(label))
             })
             .when(!compact, |link| link.px(px(NAV_INSET)))
-            .when(selected && page == Page::Settings, |link| {
-                selection_surface(link, high_contrast)
-            })
+            .when(
+                selected && matches!(page, Page::Settings | Page::Transfer),
+                |link| selection_surface(link, high_contrast),
+            )
             .text_color(if selected {
                 if high_contrast {
                     gpui::Hsla::from(rgb(fluid::contrast::PRIMARY))

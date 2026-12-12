@@ -30,6 +30,7 @@ pub(in crate::ui) enum Page {
     Object,
     Station,
     Video,
+    Transfer,
     Settings,
 }
 
@@ -148,6 +149,7 @@ pub(in crate::ui) enum Route {
     LocalTrack(Box<LocalTrackTarget>),
     Station(MusicTarget),
     Video,
+    Transfer,
     Settings,
 }
 
@@ -180,6 +182,7 @@ impl Route {
             | Self::LocalTrack(_) => Page::Object,
             Self::Station(_) => Page::Station,
             Self::Video => Page::Video,
+            Self::Transfer => Page::Transfer,
             Self::Settings => Page::Settings,
         }
     }

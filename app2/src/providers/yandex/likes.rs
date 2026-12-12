@@ -99,7 +99,7 @@ pub(in crate::providers) fn set(
     confirm_revision(&response)
 }
 
-fn confirm_revision(response: &Value) -> Result<(), ProviderError> {
+pub(super) fn confirm_revision(response: &Value) -> Result<(), ProviderError> {
     numeric_id(&response["result"]["revision"])
         .map(|_| ())
         .ok_or_else(|| invalid_response(PROVIDER))

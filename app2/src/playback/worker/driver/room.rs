@@ -42,7 +42,7 @@ impl Driver {
         self.frame.sleep_halted = false;
         self.frame.sleep_blocked_load = false;
         self.reset_transition();
-        self.prefetch = None;
+        self.clear_preparation();
         let receipt = self.stop_cast_for_shutdown();
         let result = self.stop();
         if result.is_err() {

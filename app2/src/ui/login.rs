@@ -528,6 +528,9 @@ impl MainView {
             self.forget_account_playlists(provider, None, cx);
         }
         if accounts_changed {
+            self.player.update(cx, |bar, cx| {
+                bar.command(cx, crate::playback::Playback::invalidate_preparation);
+            });
             self.close_suppression_settings();
             self.close_playlist_visibility();
             self.invalidate_listening_stats(cx);
@@ -542,6 +545,7 @@ impl MainView {
             self.catalogue_connections_changed(cx);
             telemetry::catalog_invalidated(CatalogInvalidation::AccountChanged);
         }
+        self.refresh_transfer_accounts(cx);
         self.refresh_sound_source_accounts(cx);
         self.sync_like_accounts(cx);
         self.sync_home_sources(cx);
@@ -949,7 +953,9 @@ fn connection_issue_text(issue: &Issue) -> &'static str {
         Issue::Provider(error) => match error.kind {
             ErrorKind::Network => crate::tr!("account.problem-offline"),
             ErrorKind::Unavailable => crate::tr!("account.problem-unavailable"),
-            ErrorKind::RateLimited { .. } => crate::tr!("settings.connections.rate-limited"),
+            ErrorKind::QuotaExceeded | ErrorKind::RateLimited { .. } => {
+                crate::tr!("settings.connections.rate-limited")
+            }
             ErrorKind::Expired | ErrorKind::Revoked => crate::tr!("account.problem-expired"),
             ErrorKind::Rejected => crate::tr!("account.problem-rejected"),
             ErrorKind::InvalidInput => crate::tr!("account.problem-input"),

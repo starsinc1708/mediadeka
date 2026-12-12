@@ -42,7 +42,9 @@ fn contains_key(credentials: &Credentials, profile: &Profile, id: &str) -> Conta
 }
 
 use super::{
-    PROVIDER, library_access_token,
+    PROVIDER,
+    collection::tracks,
+    library_access_token,
     rate_limit::{LIBRARY, Step},
 };
 
@@ -52,6 +54,9 @@ pub(in crate::providers) fn contains(
     id: &str,
     cancelled: &AtomicBool,
 ) -> Result<bool, ProviderError> {
+    if tracks::enabled(credentials) {
+        return tracks::contains(credentials, profile, id, cancelled);
+    }
     let key = contains_key(credentials, profile, id);
     CONTAINS_FLIGHT.run(&key, Some(cancelled), || {
         let token = library_access_token(credentials, profile, cancelled)?;
@@ -82,6 +87,9 @@ pub(in crate::providers) fn set(
     liked: bool,
     cancelled: &AtomicBool,
 ) -> Result<(), ProviderError> {
+    if tracks::enabled(credentials) {
+        return tracks::change(credentials, profile, &[id.to_owned()], liked, cancelled);
+    }
     let token = library_access_token(credentials, profile, cancelled)?;
     let agent = agent();
     let endpoint = super::api_url("/v1/me/library");

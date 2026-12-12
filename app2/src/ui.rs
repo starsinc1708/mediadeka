@@ -155,7 +155,8 @@ pub fn run_desktop() {
                         .await;
                 })
                 .detach();
-                let _ = handle.update(cx, |_, window, cx| {
+                let _ = handle.update(cx, |view, window, cx| {
+                    view.start_transfer_sync(cx);
                     cx.on_next_frame(window, |_, window, cx| {
                         cx.on_next_frame(window, |view, window, cx| {
                             if view.shutdown_window.is_none() && view.desktop_tray.is_none() {
@@ -456,6 +457,7 @@ pub struct MainView {
     integration_controls: settings::IntegrationControls,
     settings_sections: [FocusHandle; settings::SETTINGS_SECTIONS.len()],
     settings_connections_jump: bool,
+    transfer: settings::TransferUi,
     sound_settings: settings::SoundSettings,
     suppression: settings::SuppressionSettings,
     antislop: settings::AntislopSettings,
@@ -601,12 +603,14 @@ impl MainView {
             cx.subscribe(&player, |view, _, action: &SharedRoomUserAction, cx| {
                 view.shared_room_transport(*action, cx);
             });
-        let mut prefetch_repeat = player.read(cx).repeat_mode();
+        let prefetch_settings =
+            |player: &PlayerBar| (player.repeat_mode(), player.prefetch_count());
+        let mut prefetch = prefetch_settings(player.read(cx));
         let player_subscription =
             cx.observe_in(&player, window, move |view, player, window, cx| {
                 let state = player.read(cx).snapshot();
-                let repeat = player.read(cx).repeat_mode();
-                let repeat_changed = std::mem::replace(&mut prefetch_repeat, repeat) != repeat;
+                let options = prefetch_settings(player.read(cx));
+                let prefetch_changed = std::mem::replace(&mut prefetch, options) != options;
                 if view.player_snapshot != state {
                     if view.player_snapshot.queue_revision != state.queue_revision {
                         view.panel.update_queue_list(player.read(cx), cx);
@@ -624,7 +628,7 @@ impl MainView {
                         view.open_soloist_on_playback(view.player_snapshot.clone(), window, cx);
                     }
                     cx.notify();
-                } else if repeat_changed && !player.read(cx).dormant() {
+                } else if prefetch_changed && !player.read(cx).dormant() {
                     view.playback_prefetch_changed(cx);
                 }
             });
@@ -736,6 +740,7 @@ impl MainView {
             integration_controls: settings::IntegrationControls::new(cx),
             settings_sections: std::array::from_fn(|_| cx.focus_handle()),
             settings_connections_jump: false,
+            transfer: settings::TransferUi::new(window, cx),
             suppression: settings::SuppressionSettings::new(cx),
             antislop: settings::AntislopSettings::new(cx),
             playlist_visibility: playlist::visibility::VisibilitySettings::default(),

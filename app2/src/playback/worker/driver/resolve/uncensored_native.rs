@@ -32,7 +32,14 @@ const NEXT: &str = "149360078";
 #[ignore = "requires libmpv and isolated loopback audio fixtures"]
 fn windows_uncensored_playback_keeps_queue_and_falls_back() {
     let Ok(scenario) = env::var(CHILD) else {
-        for scenario in ["disabled", "replacement", "unavailable", "badge"] {
+        for scenario in [
+            "disabled",
+            "replacement",
+            "unavailable",
+            "ordered",
+            "original",
+            "badge",
+        ] {
             let profile = tempfile::tempdir().unwrap();
             let status = Command::new(env::current_exe().unwrap())
                 .args([TEST, "--exact", "--ignored", "--nocapture"])
@@ -59,13 +66,18 @@ fn windows_uncensored_playback_keeps_queue_and_falls_back() {
     }
 
     let mut player = Playback::new();
+    if scenario == "ordered" {
+        player.set_source_priority(crate::playback::SourcePriority::Ordered, None);
+    } else if scenario == "original" {
+        player.set_source_priority(crate::playback::SourcePriority::Original, None);
+    }
     player.set_prefer_uncensored(scenario != "disabled");
     player.play(vec![entry(0, ORIGINAL), entry(1, NEXT)], 0);
     poll_until(&mut player, &fixture, |player| {
         player.status() == &Status::Playing && player.position() > 0.02
     });
 
-    let expected = scenario == "replacement";
+    let expected = matches!(scenario.as_str(), "replacement" | "ordered" | "original");
     assert_eq!(player.is_uncensored(), expected);
     assert_eq!(player.current().unwrap().track.id, ORIGINAL);
     assert_eq!(

@@ -37,7 +37,6 @@ use crate::{
 use efficiency::Efficiency;
 
 const INTENT_DELAY: Duration = Duration::from_millis(200);
-const UPCOMING_TRACKS: usize = 2;
 const RELATED_ARTISTS: usize = 2;
 const RELATED_RELEASES: usize = 2;
 const RECENT_LIMIT: usize = 32;
@@ -639,8 +638,7 @@ impl MainView {
             .current_entry()
             .map(|entry| (entry, Priority::Critical, Priority::Visible));
         let upcoming = player
-            .upcoming()
-            .take(UPCOMING_TRACKS)
+            .preparation_entries()
             .map(|entry| (entry, Priority::Nearby, Priority::Speculative));
         for (entry, track_priority, relation_priority) in current.into_iter().chain(upcoming) {
             let key = &entry.playlist;

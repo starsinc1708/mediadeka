@@ -15,6 +15,7 @@ mod soloist;
 mod state;
 mod storage;
 mod telemetry;
+mod transfer;
 mod ui;
 mod updates;
 pub mod video;

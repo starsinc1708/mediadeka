@@ -327,6 +327,9 @@ impl MainView {
                     cx,
                 )
                 .into_any_element(),
+            Page::Transfer => self
+                .transfer_workspace(margin, window, cx)
+                .into_any_element(),
             Page::History => self.history_view(margin, window, cx).into_any_element(),
             Page::Video => self.video_library_view(margin, window, cx),
             _ => self
@@ -489,7 +492,7 @@ impl MainView {
             }
             Page::Home => PageState::Scroll(self.remembered_scroll_offset()),
             Page::Station => PageState::Scroll(scroll_offset(&self.scroll)),
-            Page::Video | Page::Settings => return,
+            Page::Transfer | Page::Video | Page::Settings => return,
         };
         use crate::music::library::Scope;
         let service = match (&state, self.workspace.routes.current()) {
@@ -528,6 +531,7 @@ impl MainView {
             Page::Albums => Route::Library(LibraryTab::Albums),
             Page::Artists => Route::Library(LibraryTab::Artists),
             Page::Playlists => Route::Library(LibraryTab::Playlists),
+            Page::Transfer => Route::Transfer,
             Page::Settings => Route::Settings,
             Page::Video => return,
             Page::Playlist | Page::SmartPlaylist | Page::Object | Page::Station => return,
@@ -761,6 +765,7 @@ impl MainView {
             self.load_history(cx);
             self.sync_home_sources(cx);
         }
+        self.transfer_route(page == Page::Transfer, cx);
         self.acquisition_route(page == Page::Settings, cx);
         if page == Page::Settings {
             self.load_sound_download_settings(cx);

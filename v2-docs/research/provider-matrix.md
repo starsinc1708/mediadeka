@@ -49,7 +49,7 @@ related:
 
 | Площадка | Вход | Каталог/поиск | Медиатека | Радио | Рекомендации | Лайки | Запись плейлиста | История | Поток | Основной риск |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Spotify | OAuth PKCE + loopback, librespot | Pathfinder/spclient | `/collection/v2/paging` | `get_radio_for_track` | Pathfinder feed | внутренний `/v1/me/library` | да, OAuth write | нет | полный через Soloist/librespot | внутренние API и librespot |
+| Spotify | OAuth PKCE + loopback, librespot | Pathfinder/spclient | `/collection/v2/paging` | `get_radio_for_track` | Pathfinder feed | Collection v2 /write | да, Soloist или OAuth write | нет | полный через Soloist/librespot | внутренние API и librespot |
 | Яндекс Музыка | код и токен | `api.music.yandex.net` | collection | ротор/станции | редакционные полки | треки и исполнители | да, ревизия | нет | полный по подписке | неофициальный API и ToS |
 | YouTube Music | cookies + профиль | `WEB_REMIX` | browse/`LM` | нет | миксы главной | `like/like` | да, ограниченно | полки главной | полный поток | cookies и недокументированный API |
 | SoundCloud | `wry::WebView` (WebView2/WKWebView/WebKitGTK), токен и `client_id` | `api-v2` | likes/playlists | трек-радио | миксы главной | трек | только чтение | `/me/play-history` | оригинал или preview | нестабильный public/private API |

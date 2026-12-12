@@ -61,6 +61,9 @@ fn sound_preferences_reopen_with_exact_device_assignments() {
     let mut preferences = SoundPreferences::default();
     preferences.transitions.crossfade_secs = 3;
     preferences.prefer_uncensored = true;
+    preferences.playback.order.swap(0, 1);
+    preferences.playback.fallback = false;
+    preferences.playback.prefetch_count = 1;
     preferences.source_priority = SourcePriority::PreferProvider(ProviderId::YandexMusic);
     let mut bands = EqBand::default_bands();
     bands[0].gain_db = 6.0;

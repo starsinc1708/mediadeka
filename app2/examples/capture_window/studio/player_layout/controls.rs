@@ -115,6 +115,15 @@ pub(in super::super) async fn verify(
             && focused(&quality) == Some(named(QUALITY_PANEL).as_str()),
         "Кнопка качества должна открыть доступный popover и перенести фокус.",
     )?;
+    let field = |id| node(&quality, id).and_then(|node| node["aria"]["value"].as_str());
+    require(
+        field("player-sound-collection") == Some("Локальная коллекция")
+            && field("player-sound-audio-source") == Some("Локальный файл")
+            && field("player-sound-actual-quality")
+                .is_some_and(|quality| quality.starts_with("PCM"))
+            && field("player-sound-engine") == Some("libmpv"),
+        "Панель качества должна разделять исходную коллекцию, фактический источник, измеренный формат и движок.",
+    )?;
     key(raw, "escape", cx)?;
     let restored = snapshot(raw, cx)?;
     require(

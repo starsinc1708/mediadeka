@@ -9,6 +9,322 @@ sources:
 
 # Состояние работы
 
+## 0.3.1 Preview · TIM-119, TIM-141, TIM-154, TIM-155
+
+[PR #127](https://github.com/starsinc1708/mediadeka/pull/127), feature/library-sync,
+база main 5a280f04. Дизайн через #126, playback 0d2e243a через 300689b9,
+перенос 2f7f598d. Исправление ae47163c возвращает видимость пунктов при Tab
+в 800×400. Исходный тест падал до исправления и прошёл после него.
+
+12 декабря, Windows x64, дерево до коммита с версией 0.3.1.
+Из app2 с target/library-sync и build-dir target, capture,embedded-dxbc,
+cargo test --locked --lib дал 1497 успешных, 191 пропущенный, xtask 4/4.
+fmt, Clippy --all-targets -D warnings и quality --legacy --architecture
+--security --gui --docs --comments прошли с предупреждениями cargo audit.
+SHA-256 target/debug/build/mediadeka/f42464bd7b6bc955/out/mediadeka-f42464bd7b6bc955.exe
+473D517CF84F03254B36558E674DE31E5EA1AA835D0B36BF0F619469B3F5C715.
+На копии тестовой БД v70 с синтетическими аккаунтом, настройками и очередью
+SQL миграции v71 сохранил 86 таблиц, integrity_check и foreign_key_check прошли.
+Логи C:/git/release031. Live Spotify отложен по [USER-ACTIONS](USER-ACTIONS.md).
+Отдельного ревьюера в этом выпуске нет по распоряжению владельца.
+В PR проверить все три платформы, включая повторную проверку блокировки
+журнала загрузок на Linux. После merge сверить дерево и собрать пакеты
+из main через paired на Windows и package_only на Linux и macOS.
+
+## TIM-154, TIM-155, TIM-119, TIM-141 · Подготовка к живой приёмке
+
+Код db3416aeb5de4f0bdf7f61fa6e002c2767d57db6, рабочее дерево перед
+сборкой чистое. Windows x64 dev, 12 декабря 2026 UTC+4. Целевые проверки
+на коммите дали 235 успешных, 18 пропущенных, 0 ошибок. fmt, Clippy
+--all-targets с -D warnings, docs, comments, architecture и gui прошли.
+Проверены workspace14/transfer/preview.png и распаковка ZIP. SHA-256
+
+- 20:42:20 debug/mediadeka.exe
+  FB8572E27CC14E4A8A22C1000AF079A7598CD66125BEFA96E558C4E9229FED90
+- 20:42:34 debug/examples/capture-window.exe
+  9D8270D2BE11EB855EB528AC1E1A91DD38E3414A68BD8A89292389A1D8A88FB6
+- 20:42:38 C:/Users/starsinc/Downloads/Mediadeka-Windows-x64-library-sync-db3416ae.zip
+  C5967E453A8FFBEE7043DAD3005E9FBDACF62DD5A22CB882A89F0AAA214AD69A
+- 20:43:13 app2/target/debug/build/mediadeka/818bd2947b1686d3/out/mediadeka-818bd2947b1686d3.exe
+  05EAFFC1107FB404B9B0127680B27EC5452BEA6E4D8B044FBE77A8C8F0C3F6C9
+
+Loopback на рабочем дереве проверил потерю ответа о создании,
+отложенное подтверждение, защиту после отказа второго пакета и суточный
+Retry-After в новом процессе без выхода в сеть. Целевой набор дал
+235 успешных, 18 пропущенных. После него ограничено ожидание аудио.
+
+Ветка feature/library-sync, объединение 300689b9. Проверки Windows из
+app2, CARGO_TARGET_DIR target/library-sync, CARGO_BUILD_BUILD_DIR target,
+--locked --features capture,embedded-dxbc. Запускать только в одном
+процессе при явном разрешении владельца на подключённую пару аккаунтов.
+До 13 декабря 2026 19:56 UTC+4 действует наблюдавшийся Retry-After.
+Учитывать более поздние ограничения. Профиль для копирования задаётся
+через MEDIADEKA_MIX_SOURCE_PROFILE, исходный путь %LOCALAPPDATA%/Mediadeka/app2.
+
+- transfer::tests::acceptance::live_dry_run читает лайки и показывает
+  число точных, неоднозначных, отсутствующих, имеющихся и совпадающих
+  по идентификаторам записей. Снимок liked в SQLite содержит только 123
+  строки Spotify, в журнале сохранён 121 результат поиска. Для проверки
+  именно 125 треков требуется актуальный снимок. Без разметки нет оценки
+  доли верных ответов во всей группе автосопоставлений.
+- transfer::tests::acceptance::live_private_transfer с
+  MEDIADEKA_TRANSFER_TEMPORARY=1 также выполняет dry-run. Запуск одного
+  этого теста через cargo test --lib с фильтром и -- --ignored --exact
+  --nocapture достаточен для общего прогона. Проверить разрешённую пару
+  и отсутствие других активных тестов. При изменении состава коллекции
+  отразить фактический размер. Тест создаёт приватный набор Spotify с
+  повтором, переносит его в Яндекс и обратно, сверяет повторное выполнение
+  и удаляет только созданные им объекты. При ограничении на очистку
+  зафиксировать остатки для отдельной сверки. Лайки тест не меняет.
+- Нативные изменения Playlist v2 в Sonora требуют собственного клиента.
+  Для текущей сессии Mediadeka право на запись через него не установлено.
+  Используются Web API и действующие проверки. Нет независимого ревью,
+  полный CI и интеграция в main не запускались.
+
+## TIM-154, TIM-141 · Общая ветка · 12 декабря 2026
+
+В feature/library-sync на cdde93ff включена feature/intelligent-playback
+0d2e243a. Совмещены оба журнала работы. Единственный конфликт был в этом
+файле. Приёмка объединённого кода продолжается, main 5a280f04 без изменений.
+
+## TIM-154, TIM-155, TIM-119 · Источники Spotify · 12 декабря 2026
+
+Кандидат 363454eb25278b04fb650aebbf9568f76b067538. До сборки git status
+--porcelain пуст. Windows x64 dev, --locked, capture,embedded-dxbc.
+CARGO_TARGET_DIR C:/git/mediadeka-open/app2/target/library-sync.
+Время UTC+4 и SHA-256 по файлам
+
+- debug/mediadeka.exe 20:15:28
+  D76DA3C46F6B5776FB72E4D39EBE884C2F19940E3AEB7F600A92BAB051AE55C4
+- debug/examples/capture-window.exe 20:15:34
+  250803835F7D8B90572115989737B0D8CBC9F6E72D6BBC0B507BF0E54F559CE0
+- C:/Users/starsinc/Downloads/Mediadeka-Windows-x64-library-sync-363454eb.zip
+  20:15:38 6477D8ABA456748EE3BCE411F70B84439E1FE32F51666469170E8A24E3B25FAA
+
+Хеши распакованного архива сверены. Повторный запуск тех же тестов на
+чистом дереве дал 163 успешных и 7 пропущенных. Тестовый exe из
+app2/target/debug/build/mediadeka/818bd2947b1686d3/out собран до коммита
+в 20:13:41, 3610434365416E614C620B080AF58027B36A42B4C96AED550BEBC42B0726BD46.
+fmt, docs, comments, architecture и gui прошли. Снимки workspace13/transfer,
+проверен preview.png на 2 050 строках. Независимое ревью не проводилось.
+
+База 788e728f, feature/library-sync. Сравнение Sonora 4d21c72b и разделение
+маршрутов источника и назначения описаны в [транспорте](integrations/http-transport.md).
+Проверки рабочего дерева с capture,embedded-dxbc прошли, 163 успешно,
+7 пропущено, Clippy --all-targets с -D warnings. Сценарий loopback
+проверяет приватность и описание при создании, запись 100 + 1 и возврат
+в Яндекс Музыку. Нативные позиции и ревизии проверены на фикстурах.
+Живые чтение через новый маршрут и запись требуют приёмки после истечения
+Retry-After 13 декабря в 19:56 UTC+4. До этого запросы не повторять.
+
+## TIM-154, TIM-155, TIM-119 · Интеграционный кандидат · 12 декабря 2026
+
+Ветка feature/library-sync, исходная ревизия 20f8004d, main 5a280f04,
+merge f5db345e. Сохранены Editorial Glass, маршрут переноса, схема 71 и
+цепочка 00ca4780 → 47d52c30 → bddd63d4. Последний коммит этой цепочки
+фиксирует живую проверку. Владелец исключил субагентов, полный CI и
+слияние в main. Дополнительного независимого ревью этой интеграции нет.
+
+Код fc4652c42dafabb3d0261f4773df7f8ae4885630. Перед сборкой git status
+--porcelain пуст. Windows x64 dev, --locked, --features capture,embedded-dxbc,
+CARGO_TARGET_DIR C:/git/mediadeka-open/app2/target/library-sync,
+build-dir C:/git/mediadeka-open/app2/target. Время UTC+4 и SHA-256:
+
+- debug/mediadeka.exe 20:00:05
+  8D3770B125D7016A2F388E8929807CB1CC3A22C930A47568A5E0C67CC558B9ED
+- debug/examples/capture-window.exe 20:00:16
+  E78A71FF8AB79EBA0DA58904E483D3FCCDD7A62F034926ED8B00DE7927B57701
+- build-dir/debug/build/mediadeka/818bd2947b1686d3/out/mediadeka-818bd2947b1686d3.exe 19:58:43
+  CC1B578639EB815E64BCF64710BF9B4E189E387BF57048D3C2E903D87CDD29B7
+- Downloads/Mediadeka-Windows-x64-library-sync-fc4652c4.zip 20:02:05
+  59741D6479E476659D1000FB262E1804179BA6A0739EF02E6CBDC0635A4EE1A3
+
+161 тест прошёл, 7 проигнорированы. Loopback проверяет 101 позицию туда
+и обратно, 429 при создании и вставке, потерю ответа, ревизии, защиту от
+повторной записи, восстановление паузы на сутки. SQLite обновлена с 68,
+69 и 70 на 71 в изолированных профилях. Пройдены fmt, clippy --all-targets
+-D warnings и xtask quality --docs --comments --architecture --gui. GPUI
+workspace11/transfer и transfer-150 (800 × 400 DIP), workspace12/transfer
+(1280 × 800 DIP) прошли с 2 050 строками.
+
+Отдельные живые проверки на промежуточных ревизиях, включая рабочее дерево,
+использовали копии профиля. Реальные лайки не менялись. В merged-read.log
+Collection v2 вернул 125 лайков Spotify, Яндекс Музыка 439. Список плейлистов
+Spotify получил 429 с паузой 22 с. В merged-temp.log создание получило 429
+с паузой 35 с, приватный список Яндекса проверен и удалён. Два запуска с
+поиском прервались до создания из-за тайм-аутов Spotify. В retry-create.log
+изолированный POST создания после ожидания 40 с получил QUOTA_EXCEEDED
+с паузой на сутки. До живой вставки в Spotify не дошли. Пауза тестового
+процесса не записывалась в личный профиль. Не проверять Spotify Web API до
+13 декабря 2026 19:56 UTC+4. Затем проверить создание, вставку и очистку
+на приватной коллекции. [Срок и остаток проверки](USER-ACTIONS.md#перенос-и-синхронизация-tim-154).
+
+## TIM-154, TIM-155, TIM-119 · Рабочая область переноса · 12 декабря 2026
+
+Ветка `feature/library-sync`, база `bddd63d4`. Интегрированы отдельный маршрут,
+четыре раздела, виртуальные списки, поиск, разбор спорных версий с клавиатуры,
+журнал результатов и повторная сверка. После ревью добавлены проверка общих
+исполнителей и блокировка записи до сохранения решений. Проверки Windows
+в `app2/target/library-sync` с `capture,embedded-dxbc` используют синтетические
+данные и loopback. Живая проверка квоты Spotify для плейлистов остаётся открытой.
+
+Итоговый код 756b8c3cfee31c12237d52294bd842cd0ca3f79b, перед приёмкой
+git status --porcelain пуст. Повторное ревью подтвердило исправление отчёта
+при остановке. GitHub Issues дополнительно не создавались. 59 целевых тестов
+прошли, 2 живых пропущены. fmt, clippy --all-targets -D warnings, xtask
+quality --docs --comments --architecture --gui прошли. Полный CI не запускался.
+[Нативная проверка](quality/visual-matrix.md#перенос-и-синхронизация).
+Повторить на действующих аккаунтах замер доли ручного выбора и запись
+тестовых плейлистов после восстановления доступа к Spotify Web API.
+
+Windows x64 dev, --locked, CARGO_TARGET_DIR C:/git/mediadeka-open/app2/target/library-sync,
+build-dir C:/git/mediadeka-open/app2/target. Время UTC+4 и SHA-256:
+
+- debug/mediadeka.exe 19:37:28
+  302B746775E1E4F5B3486BD9E279316D991B0067754CE7DBCFD582BDB670A8AE
+- debug/examples/capture-window.exe 19:37:30
+  DF45315AFDAC644C5D53E20ADA7E798B46BAED0E4954C55EF80E82914EDED4B1
+- build-dir/debug/build/mediadeka/555ffc29b4075517/out/mediadeka-555ffc29b4075517.exe 19:36:48
+  19DF1A99E76EC5E8F944E5F2D524D06241C84722E1DF320B0119B64C8EC803A8
+- Downloads/Mediadeka-Windows-x64-workspace-756b8c3c.zip 19:37:48
+  08AC08175E14E784EE0D39F77228206B86B57ECE6C76BDB6EB71DF5BF780445B
+
+## TIM-154 · Spotify Collection v2 · 12 декабря 2026
+
+Код 47d52c300a785514aaec3b680b9074d35af7d953, чистое дерево, Windows,
+--locked --features capture,embedded-dxbc, C:/git/mediadeka-open/app2/target/library-sync.
+После тайм-аута первого чтения на 00ca4780 ограничили ожидание client-token
+и добавили одну повторную попытку только при тайм-ауте страницы.
+На 47d52c30 live_roundtrip прошёл за 11,19 с. Оба изменения HTTP 200,
+статус обновился после каждой записи, исходный список 123 ID восстановлен,
+метаданные 123, поиск 10. Логи round.log, spotify-tests.log, cl.log, build.log.
+SHA-256 относительно app2/target, время UTC+4:
+
+- debug/build/mediadeka/555ffc29b4075517/out/mediadeka-555ffc29b4075517.exe 18:56:43
+  68C7C529EAAA55C6F99B1FB23BB984673BD3E659B648FF608C06C806CBE25875
+- library-sync/debug/mediadeka.exe 18:57:13
+  EE4CAA7D9014F42C0A5EBF9685A0C9C92CB1FC3682C89B3726060216D664674A
+
+База feature/library-sync 23996cdb. Ветка codex/TIM-154-spotify-quota.
+Кнопка лайка, массовая отправка и сверка сохранённого профиля используют
+[Collection v2](integrations/http-transport.md#массовый-перенос-spotify-и-яндекс-музыки).
+Временная отметка через адаптер переноса и снятие через адаптер кнопки
+прошли на промежуточной сборке. После очистки 123 ID совпали в том же порядке.
+Целевая выборка после добавления кэша 49 passed, 6 ignored. Clippy all-targets
+-D warnings и повторное независимое ревью пройдены. Плейлисты ещё зависят
+от Web API.
+
+Spotify Desktop 1.3.13.2972. REA CLI 3.2.1, статический анализ модуля
+pip-mini-player-snapshot.js, ev_7b10d8077fc0e42dd6e0f623c940acee6de835286b4d093dbf41d0c97d0faf28.
+В JS есть ссылка на LibraryAPI. Общий анализ бандла не дал читаемого
+результата, нативный провайдер REA недоступен. Отдельный статический поиск
+в Spotify.dll (SHA-256 00647D73D379D6945B9E76200ABAAD6C39D49635235C889D8B7CECE22116E8B5)
+обнаружил collection/v2/write и spotify.collection.proto.v2.WriteRequest.
+Поля сверены с collection2v2.proto из закреплённого 24495faf.
+Сеть проверена из Mediadeka. Вызовы самого Spotify Desktop не перехватывались.
+
+## Перенос и синхронизация · 12 декабря 2026
+
+[TIM-154](https://linear.app/timofey-argus/issue/TIM-154), TIM-155, TIM-91, TIM-70, TIM-73, TIM-190 и TIM-119 в In Review.
+Отдельный GitHub Issue не создавался. Linear отклонил новую карточку из-за
+лимита рабочего пространства. Критерии регулярной сверки внесены в TIM-154.
+В feature/library-sync от origin/main 1448a2a9 объединены ветки движка,
+адаптеров и GPUI. Код 7076955367d39bc4080c21338361e1931a21a308, git status --porcelain
+пуст. Независимое ревью пройдено после исправлений повторной записи при
+смене ревизии и сохранения обновлённого сеанса при занятой SQLite и выходе.
+[Контракт](integrations/provider-contract.md#перенос-и-синхронизация) ·
+[Транспорт](integrations/http-transport.md) · [Журнал](persistence/database.md).
+
+Windows, dev, --locked --features capture,embedded-dxbc, CARGO_TARGET_DIR
+C:/git/mediadeka-open/app2/target/library-sync, build-dir app2/target.
+Относительно app2/target, время UTC+4 и SHA-256:
+
+- library-sync/debug/mediadeka.exe 18:41:17
+  556C2F534B2B7D4473CCB049276CBAD963CE66E378B0D9786DB3906A849AC7EE
+- library-sync/debug/examples/capture-window.exe 18:41:26
+  23D81B1DCAEBCF665AC3212995AA4FFD8120E94D9A9523838A39C7DFAF5FC62C
+- debug/build/mediadeka/555ffc29b4075517/out/mediadeka-555ffc29b4075517.exe 18:40:38
+  DF4CE489AC83531819B166C119599FF7494FEB36CD92361A259CE55261CC6E1B
+
+Целевая выборка 58 passed, 3 ignored (library-sync/final-tests.log).
+Отдельно пройдена миграция копии 70 → 71, сохранены 2 аккаунта и 413 снимков.
+Clippy --all-targets -D warnings, fmt и xtask quality --docs --comments
+--architecture --gui. Нативные сценарии на фикстурах при 100% и 150%
+прошли, снимки и деревья доступности в library-sync/qa5/transfer и transfer-150.
+
+Сетевые проверки на промежуточных незакоммиченных сборках
+205E440AF308624A40B9DA7FB566D12BB08B63F2120C098015345BB55557F281 и
+C62639A9880F2F514BF2542DC81BEA4E8522B2D43102A0260AEBEDBAA7A2DB7C.
+Яндекс вернул 15 плейлистов и 439 лайков. Проверены временные приватные
+списки, имя, описание, вставка A B A и очистка. Оба общих сетевых теста
+остались красными из-за Spotify 429. Запись лайков на реальных аккаунтах
+не выполнялась. Далее [живая приёмка](USER-ACTIONS.md#перенос-и-синхронизация-tim-154).
+PR в main и итоговый CI волны не запускались.
+## Intelligent Playback & Source Resolver · 2026-12-12
+
+Ветка `feature/intelligent-playback` от `5a280f04`. Основной исполнитель
+отвечает за резолвер и интеграцию, Playback Engineer за очередь, GPUI Engineer
+за настройки и индикацию. Linear TIM-70, TIM-92, TIM-73, TIM-189, TIM-170,
+TIM-186, TIM-141. Отдельного GitHub Issue для этого среза нет.
+Изменения [резолвера](media/desktop-sound.md), [очереди](media/audio-pipeline.md#подготовка-следующих-записей)
+и [лимитов](cache/architecture.md) проверены на `ebd9e975` с чистым деревом.
+После исправлений независимое ревью планировщика и резолвера на `8b2e0246`
+и дополнительного изменения состояний и проверки кандидата на `ebd9e975`
+получило APPROVED.
+
+Из `app2` прошли `cargo fmt --all -- --check`,
+`cargo clippy --locked --features capture,embedded-dxbc --all-targets -- -D warnings`
+и `cargo xtask quality --architecture --gui --docs --comments`.
+Целевая выборка библиотеки по playback, music::sound, storage::sound_preferences,
+providers::transport и UI звука, текстов и предзагрузки — 222 passed, 42 ignored.
+Отдельно прошли `queue_transition_measurement`,
+`spotify_queue_uses_confirmed_yandex_audio_once` и
+`windows_uncensored_playback_keeps_queue_and_falls_back` с изолированными
+профилями, libmpv/null и локальным HTTP. Две ссылки получены до первого Next,
+музыкальный поток открывается при переходе. В тесте Spotify → Яндекс
+сохранены исходная запись, плейлист и идентичность лайка. Событие старта
+указывает Яндекс. Проверены отказ, подтверждённая замена и ручной выбор.
+Нативные проверки `capture-window --fluid-glass <каталог> --player-layout`
+и `--uncensored-settings <каталог>` сохраняют PNG и A11y в
+`target/layout-ebd9` и `target/settings-ebd9`. Проверены размеры 1920 × 1080,
+1100 × 700, 800 × 400 при 100% и 800 × 400 при 150% для плеера.
+
+Windows 11 Pro 26200, Ryzen 7 9700X, 32 ГиБ, Rust 1.100.1, debug,
+`capture,embedded-dxbc`. Каталоги под `C:/Users/starsinc/.codex/worktrees/` —
+`intelligent-baseline/mediadeka-open` и `intelligent-playback/mediadeka-open`,
+в каждом собственный `CARGO_TARGET_DIR=target` от корня worktree.
+Бинарь теста `target/debug/build/mediadeka/83887292ff7a7404/out/mediadeka-83887292ff7a7404.exe`.
+SHA-256 итоговой сборки `083E8DB9B230B6F66C08E2DE46C31E3C765EAF9AE0C86DE3117A9276DB6EA361`,
+`target/debug/examples/capture-window.exe` — `265CDD67AE9D45761B4A53D6BC13D93BBEC0B9D799261D21CC70574432D7AC6A`.
+SHA-256 libmpv-2.dll `88C13C8A806195706918FC1C5ECFBCD466E3590A527F567BF479CCD081903DD0`.
+
+### Замер очереди TIM-141
+
+База `5a280f04` с незакоммиченной тестовой инструментализацией
+(`target/measurement.patch`, после замера снята), SHA-256 теста
+`D98A558B34A4FFFA674AB7BD9B7E7704109AEEA88A53ABB1F7566EA1F8EA8D3D`.
+После изменений — чистое дерево `8b2e0246`, SHA-256
+`89BE34299881B7D6C1FD997485B43736A504450C6CC641F149D59D3ACF970891`.
+В каждом worktree `target/measure.ps1` и журналы `target/measure/1.log`–`5.log`.
+Пять новых процессов на вариант, WAV 5 с, затем два FLAC через Yandex
+loopback. Команда Next после 0,8 с позиции. Опрос каждые 20 мс.
+Медиана десяти переходов — среднее пятого и шестого значений после сортировки.
+
+| Показатель | База | После |
+| --- | ---: | ---: |
+| Next до Playing с ненулевой позицией, мс | 131,5 | 131,5 |
+| Внутренний time_to_sound_ms, медиана | 95 | 91,5 |
+| Медиана пика рабочего набора процесса, МиБ | 46,92 | 46,81 |
+| HTTP-запросы за запуск | 6 | 6 |
+| Байты тел HTTP-ответов за запуск | 135 894 | 135 894 |
+
+Различия не доказывают ускорения. Сетевой счётчик исключает заголовки и
+служебный трафик. Выход null не измеряет паузу на физическом устройстве.
+Не проверены живые аккаунты, параллельная синхронизация реальной коллекции,
+серверная статистика и большой каталог. Следующий шаг — проверить эти сценарии
+на изолированных профилях перед интеграцией волны. PR в main и полный CI
+не запускались. Карточки Linear обновлены без закрытия.
+
 ## «Для вас» · 2026-12-12
 
 Дополнение к Editorial Glass по снимку владельца, контекст TIM-124, без

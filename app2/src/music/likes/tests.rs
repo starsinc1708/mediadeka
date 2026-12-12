@@ -646,6 +646,7 @@ fn spotify_like_refreshes_once_after_a_rejected_access_token() {
             access_token: "old-access".into(),
             refresh_token: "old-refresh".into(),
             access_expires_at: Some(crate::providers::epoch_seconds().unwrap() + 3600),
+            scope: None,
             librespot: Some(SpotifySessionCredentials {
                 username: PROFILE.into(),
                 auth_data: vec![1],

@@ -18,14 +18,14 @@ use super::{
 
 enum LoginRoute {
     Cancelled,
-    Active(Session, Account),
+    Active(Box<Session>, Account),
     Fallback(Startup),
 }
 
 impl LoginRoute {
     fn active(store: &Store, mut session: Session, binding: Account) -> Self {
         store.bind_spotify_credentials(&binding, &mut session.credentials);
-        Self::Active(session, binding)
+        Self::Active(Box::new(session), binding)
     }
 }
 
@@ -108,7 +108,7 @@ impl Request {
         match route {
             LoginRoute::Cancelled => Ok(Screen::Cancelled(self.intent)),
             LoginRoute::Active(session, binding) => {
-                self.load_verified_home(store, session, binding).await
+                self.load_verified_home(store, *session, binding).await
             }
             LoginRoute::Fallback(route) => self.home_after_account_change(store, route).await,
         }
@@ -424,6 +424,7 @@ mod tests {
                 access_token: access_token.into(),
                 refresh_token: "fixture-refresh".into(),
                 access_expires_at: None,
+                scope: None,
                 librespot: Some(SpotifySessionCredentials {
                     username: profile.id.clone(),
                     auth_data: vec![1],

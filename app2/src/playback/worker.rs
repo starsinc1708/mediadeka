@@ -10,8 +10,8 @@ use async_channel::Receiver;
 
 use super::{
     AudioDevice, AudioSupport, DEFAULT_AUDIO_DEVICE, ListeningCheckpoint, Normalization,
-    OutputMode, PlaybackMode, PollChange, QueueEntry, SleepTimer, SoundDetails, SoundSource,
-    SourceStart, Status,
+    OutputMode, PlaybackMode, PollChange, PreparationRevision, QueueEntry, SleepTimer,
+    SoundDetails, SoundSource, SourcePreference, SourceStart, Status, UpcomingPreparation,
 };
 
 use super::transitions::{TransitionHandoff, TransitionPlan, TransitionPreferences};
@@ -58,6 +58,8 @@ pub(super) struct Frame {
     pub paused_source: Option<SoundSource>,
     pub uncensored: bool,
     pub sound: SoundDetails,
+    pub preparation: Arc<[UpcomingPreparation]>,
+    pub preparation_revision: PreparationRevision,
     pub cache_revision: u64,
     #[cfg(test)]
     pub test_audio_format: Option<(String, f64, f64)>,
@@ -101,6 +103,8 @@ impl Default for Frame {
             paused_source: None,
             uncensored: false,
             sound: SoundDetails::default(),
+            preparation: Arc::default(),
+            preparation_revision: PreparationRevision::default(),
             cache_revision: 0,
             #[cfg(test)]
             test_audio_format: None,
@@ -133,6 +137,7 @@ impl Frame {
         self.paused_source = None;
         self.uncensored = false;
         self.sound = SoundDetails::default();
+        self.preparation = Arc::default();
         #[cfg(test)]
         {
             self.test_audio_format = None;
@@ -167,6 +172,8 @@ impl Frame {
             || self.paused_source != next.paused_source
             || self.uncensored != next.uncensored
             || self.sound != next.sound
+            || self.preparation_revision != next.preparation_revision
+            || self.preparation != next.preparation
         {
             PollChange::Transport
         } else if self.position != next.position {
@@ -187,6 +194,7 @@ pub(super) enum Command {
         output_mode: OutputMode,
         automatic: bool,
         source_start: SourceStart,
+        preparation_revision: PreparationRevision,
     },
     PrepareRoom {
         entry: Box<QueueEntry>,
@@ -207,6 +215,8 @@ pub(super) enum Command {
     Prefetch {
         entries: Vec<QueueEntry>,
         near_end: bool,
+        preference: SourcePreference,
+        revision: PreparationRevision,
     },
     Pause(bool),
     SetSleepTimer(Option<SleepTimer>),

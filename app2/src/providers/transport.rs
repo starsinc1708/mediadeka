@@ -22,13 +22,15 @@ use url::Url;
 use crate::telemetry;
 
 use super::{ErrorKind, ProviderError, ProviderId};
-pub(crate) use budget::{Priority, Service, current_priority};
+pub(crate) use budget::{
+    Priority, Service, current_priority, playback_priority, transfer_priority, yield_to_playback,
+};
 #[cfg(test)]
 pub(super) use cooldown::DEFAULT_DELAY;
 use cooldown::Limit;
-pub(super) use cooldown::display_delay;
 pub(crate) use cooldown::header_retry_after;
 pub(crate) use cooldown::retry_delay;
+pub(super) use cooldown::{display_delay, rate_limit_remaining, restore_rate_limit};
 pub(crate) use cooldown::{http_cooldown, http_cooldown_for};
 pub(crate) use flight::Flight;
 pub(crate) use retry::{
@@ -109,6 +111,10 @@ pub(crate) fn response_limit(name: &str, response: &Response<Body>) -> Option<St
 pub(crate) fn request_limit(name: &str, error: &ureq::Error) -> Option<String> {
     let limit = cooldown::limit_from_error(error)?;
     Some(crate::trf!("provider.http-limit", name, limit))
+}
+
+pub(super) fn response_rate_limit(response: &Response<Body>) -> Option<Instant> {
+    response.extensions().get::<Limit>()?.rate_limit_deadline()
 }
 
 pub(super) fn request_rate_limit(error: &ureq::Error) -> Option<Instant> {

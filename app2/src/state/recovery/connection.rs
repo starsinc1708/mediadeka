@@ -11,7 +11,7 @@ use std::{
 use crate::{
     providers::{self, Credentials, ErrorKind, ProviderError, ProviderId, Session},
     runtime,
-    storage::{Account, Store, StoreError},
+    storage::{Account, Store},
 };
 
 use crate::state::{Issue, missing_account};
@@ -268,16 +268,7 @@ async fn commit_connection(
 }
 
 fn commit_contended(issue: &Issue) -> bool {
-    match issue {
-        Issue::Storage(StoreError::Sqlite(rusqlite::Error::SqliteFailure(error, _))) => {
-            matches!(
-                error.code,
-                rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked
-            )
-        }
-        Issue::Storage(StoreError::Io(error)) => error.kind() == std::io::ErrorKind::TimedOut,
-        _ => false,
-    }
+    matches!(issue,Issue::Storage(error) if error.contended())
 }
 
 fn finish_connection(

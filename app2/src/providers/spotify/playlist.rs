@@ -27,6 +27,8 @@ use super::{
     metadata,
 };
 
+pub(super) mod source;
+
 const PAGE_SIZE: usize = 100;
 const PAGE_TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -34,6 +36,26 @@ pub(super) async fn library_cards(
     session: &Session,
     limit: Option<usize>,
 ) -> Result<Vec<HomeItem>, ProviderError> {
+    Ok(root_cards(session, limit, false)
+        .await?
+        .into_iter()
+        .map(|entry| HomeItem {
+            id: format!("spotify:playlist:{}", entry.id),
+            title: entry.title,
+            subtitle: String::new(),
+            url: Some(format!("https://open.spotify.com/playlist/{}", entry.id)),
+            artwork: entry.artwork,
+        })
+        .collect())
+}
+
+pub(super) async fn root_cards(
+    session: &Session,
+    limit: Option<usize>,
+    strict: bool,
+) -> Result<Vec<crate::providers::transfer::TransferPlaylist>, ProviderError> {
+    let username = session.username();
+    let mut snapshot = None;
     let mut entries = Vec::new();
     let mut offset = 0;
     let mut seen = HashSet::new();
@@ -47,6 +69,9 @@ pub(super) async fn library_cards(
         .map_err(service_error)?;
         let list = SelectedListContent::parse_from_bytes(&bytes)
             .map_err(|_| invalid_response(PROVIDER))?;
+        if strict {
+            source::validate_root(&list, offset, &mut snapshot)?;
+        }
         let playlist_cards = list
             .contents
             .items
@@ -59,12 +84,14 @@ pub(super) async fn library_cards(
                 };
                 let id = id.to_base62();
                 let title = nonempty(meta.attributes.name())?;
-                Some(HomeItem {
-                    id: format!("spotify:playlist:{id}"),
+                Some(crate::providers::transfer::TransferPlaylist {
+                    id,
                     title,
-                    subtitle: String::new(),
-                    url: Some(format!("https://open.spotify.com/playlist/{id}")),
+                    description: nonempty(meta.attributes.description()),
                     artwork: playlist_artwork(&meta.attributes),
+                    track_count: meta.length.and_then(|n| usize::try_from(n).ok()),
+                    private: None,
+                    owned: meta.owner_username() == username,
                 })
             });
         let remaining = limit.map_or(usize::MAX, |limit| limit.saturating_sub(entries.len()));
@@ -98,8 +125,7 @@ pub(super) async fn load_with_progress(
     progress: &mut PlaylistProgress<'_>,
 ) -> Result<Playlist, ProviderError> {
     let playlist_id = SpotifyId::from_base62(id).map_err(|_| invalid_response(PROVIDER))?;
-    let mut first = page(session, &playlist_id, 0).await?;
-    let revision = first.revision().to_vec();
+    let first = page(session, &playlist_id, 0).await?;
     let mut list = Playlist {
         name: nonempty(first.attributes.name()).ok_or_else(|| invalid_response(PROVIDER))?,
         owner: nonempty(first.owner_username()).map(PlaylistOwner::Named),
@@ -108,6 +134,37 @@ pub(super) async fn load_with_progress(
         tracks: Vec::new(),
     };
     let mut metadata = HashMap::new();
+    walk(
+        session,
+        &playlist_id,
+        first,
+        async |items, offset, total, last| {
+            metadata_for_page(session, items.iter().map(Item::uri), &mut metadata).await?;
+            list.tracks
+                .extend(items.iter().map(|entry| playlist_track(entry, &metadata)));
+            if !last && list.tracks.len() < total {
+                progress(PlaylistPage {
+                    playlist: &list,
+                    tracks: &list.tracks[offset..],
+                    offset,
+                    total: Some(total),
+                })?;
+            }
+            Ok(())
+        },
+    )
+    .await?;
+    Ok(list)
+}
+
+async fn walk(
+    session: &Session,
+    playlist_id: &SpotifyId,
+    mut first: SelectedListContent,
+    mut visit: impl AsyncFnMut(Vec<Item>, usize, usize, bool) -> Result<(), ProviderError>,
+) -> Result<(), ProviderError> {
+    let revision = first.revision().to_vec();
+    let mut offset = 0;
     let mut pages = 0usize;
     loop {
         pages += 1;
@@ -117,35 +174,28 @@ pub(super) async fn load_with_progress(
                 crate::tr!("provider.spotify.playlist-too-long"),
             ));
         }
-        let offset = list.tracks.len();
+
         let total = usize::try_from(first.length()).map_err(|_| invalid_response(PROVIDER))?;
         let content = first
             .contents
             .take()
             .ok_or_else(|| invalid_response(PROVIDER))?;
         let next = offset + content.items.len();
-        if next > total || (next == offset && (content.truncated() || next < total)) {
+        if content
+            .pos
+            .is_some_and(|p| usize::try_from(p) != Ok(offset))
+            || next > total
+            || (next == offset && (content.truncated() || next < total))
+        {
             return Err(invalid_response(PROVIDER));
         }
-        metadata_for_page(session, content.items.iter().map(Item::uri), &mut metadata).await?;
-        list.tracks.extend(
-            content
-                .items
-                .iter()
-                .map(|entry| playlist_track(entry, &metadata)),
-        );
-        if !content.truncated() && next == total {
-            break;
+        let last = !content.truncated() && next == total;
+        visit(content.items, offset, total, last).await?;
+        if last {
+            return Ok(());
         }
-        if next < total && next > offset {
-            progress(PlaylistPage {
-                playlist: &list,
-                tracks: &list.tracks[offset..],
-                offset,
-                total: Some(total),
-            })?;
-        }
-        first = page(session, &playlist_id, next).await?;
+        offset = next;
+        first = page(session, playlist_id, next).await?;
         if revision.is_empty()
             || first.revision() != revision
             || usize::try_from(first.length()) != Ok(total)
@@ -156,7 +206,6 @@ pub(super) async fn load_with_progress(
             ));
         }
     }
-    Ok(list)
 }
 
 async fn page(

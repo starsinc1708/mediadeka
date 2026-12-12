@@ -50,6 +50,7 @@ fn check_spotify_unlike(test: &str, retry_after: u64, retry_expected: bool) {
             access_token: "fixture-access".into(),
             refresh_token: "fixture-refresh".into(),
             access_expires_at: Some(epoch_seconds().unwrap() + 3600),
+            scope: None,
             librespot: Some(SpotifySessionCredentials {
                 username: PROFILE.into(),
                 auth_data: vec![1],

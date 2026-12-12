@@ -35,6 +35,7 @@ fn credentials(profile: &Profile) -> Credentials {
         access_token: "fixture-access".into(),
         refresh_token: "fixture-refresh".into(),
         access_expires_at: Some(u64::MAX),
+        scope: None,
         librespot: Some(SpotifySessionCredentials {
             username: profile.id.clone(),
             auth_data: vec![1],

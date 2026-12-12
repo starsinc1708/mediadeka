@@ -3,10 +3,7 @@ mod flight;
 use super::librespot::{ApSession, connect_ap, interruptible};
 use crate::{
     providers::{ErrorKind, ProviderError, SpotifySessionCredentials, transport::check_cancelled},
-    telemetry::{
-        self,
-        diagnostics::{self, SpotifyPhase, SpotifyPhases},
-    },
+    telemetry::diagnostics::{self, SpotifyPhase, SpotifyPhases},
 };
 use std::{
     future::Future,
@@ -43,6 +40,11 @@ impl Binding {
             revision,
             validate: Box::new(validate),
         }
+    }
+
+    pub(super) fn collection_key(&self) -> Result<(PathBuf, [u8; 32]), ProviderError> {
+        self.current()?;
+        Ok((self.directory.clone(), self.revision))
     }
 
     fn current(&self) -> Result<(), ProviderError> {
@@ -259,9 +261,11 @@ pub(super) fn run<T>(
         check_cancelled(cancelled).inspect_err(|_| {
             SpotifyPhase::start(parent, "before_connect").finish(Some("cancelled"))
         })?;
+        crate::providers::yield_to_playback(cancelled)?;
         let engine = engine(parent)?;
         let _running = engine.admit()?;
-        let background = telemetry::prefetching();
+        let background = crate::providers::transport::current_priority()
+            == crate::providers::transport::Priority::Background;
         let mut stopping = engine.stopped.subscribe();
         engine.runtime.block_on(async {
             tokio::select! {
