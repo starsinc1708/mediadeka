@@ -1,4 +1,9 @@
 {
+  "transfer.busy": "A transfer is already running.",
+  "transfer.connect": "Connect Spotify and Yandex Music.",
+  "transfer.invalid": "Check your selection and playlist access.",
+  "transfer.uncertain": "Playlist creation could not be verified. Check the destination account.",
+  "transfer.incomplete": "Transfer partially completed.",
   "independent.empty-partial": "No matches in the available sources. Not all catalogs returned a result.",
   "independent.expired": "Discogs data expired. Submit the search again.",
   "independent.scope": "Artists, releases and tracks · Press Enter to search public catalogs without a streaming account.",
