@@ -579,28 +579,50 @@ pub(crate) struct MusicKey {
     pub scale: MusicScale,
 }
 
+pub(crate) struct LocalFile {
+    pub canonical_path: PathBuf,
+    pub file_bytes: u64,
+    pub file_modified_ns: i128,
+    pub input_sha256: [u8; 32],
+}
+
+pub(crate) struct AnalysisVersion {
+    pub analyzer: &'static str,
+    pub implementation: NonZeroU32,
+    pub descriptors: NonZeroU32,
+    pub window_policy: NonZeroU32,
+}
+
 pub(crate) struct AnalysisInput {
-    pub track_key: String,
-    pub path: PathBuf,
+    pub file: LocalFile,
+    pub version: AnalysisVersion,
     pub expected_duration: Option<u32>,
     pub max_seconds: u32,
 }
 
+pub(crate) enum Coverage {
+    Excerpt { seconds: u16 },
+    WholeRecording { seconds: u16 },
+}
+
+pub(crate) struct Measurement<T> {
+    pub value: T,
+    pub confidence: f32,
+}
+
 pub(crate) struct AudioDescriptors {
-    pub bpm: Option<f32>,
-    pub music_key: Option<MusicKey>,
-    pub energy: Option<f32>,
-    pub danceability: Option<f32>,
-    pub loudness_lufs: Option<f32>,
-    pub dynamic_range: Option<f32>,
+    pub bpm: Option<Measurement<f32>>,
+    pub music_key: Option<Measurement<MusicKey>>,
+    pub energy: Option<Measurement<f32>>,
+    pub danceability: Option<Measurement<f32>>,
+    pub loudness_lufs: Option<Measurement<f32>>,
 }
 
 pub(crate) struct AnalysisOutput {
-    pub analyzer: &'static str,
-    pub analyzer_version: u32,
-    pub descriptor_version: u32,
+    pub file: LocalFile,
+    pub version: AnalysisVersion,
+    pub coverage: Coverage,
     pub descriptors: AudioDescriptors,
-    pub input_sha256: [u8; 32],
     pub analyzed_at_ms: i64,
 }
 
@@ -614,8 +636,10 @@ pub(crate) trait Analyzer: Send + Sync {
 ```
 
 ```rust
-pub(crate) enum AnalysisJob {
-    Descriptor { track_key: String },
+pub(crate) struct AnalysisJob {
+    pub profile: String,
+    pub generation: u64,
+    pub input: AnalysisInput,
 }
 
 pub(crate) struct AnalysisService {
@@ -642,11 +666,13 @@ pub(crate) struct AnalysisService {
 | `file_bytes` | размер файла для инвалидации | все три таблицы |
 | `file_modified_ns` | `mtime` для инвалидации | все три таблицы |
 | `input_sha256` | SHA-256 исходных байтов | все три таблицы |
-| `loudness_lufs` | громкость | exploratory, добавить при принятии |
+| `coverage`, `measured_seconds` | фактический охват и длительность | обязательны для строки дескрипторов |
+| `*_confidence` | уверенность в отдельном измерении | обязательна для каждого присутствующего поля |
+| `loudness_lufs` | интегральная громкость | только для полного охвата |
 | `dynamic_range` | динамический диапазон | exploratory, добавить при принятии |
 
-`dynamic_range` в LU и `dynamic_complexity` в `media.madok-wave` — разные
-величины; поля не дублируют друг друга.
+`dynamic_range` в LU и `dynamic_complexity` — разные величины.
+Обе остаются за пределами первой версии схемы.
 
 Если схема ещё не зарегистрирована, владелец включает поля в согласованный
 DDL. Если DDL уже применён, доработка только append-only. При отсутствии

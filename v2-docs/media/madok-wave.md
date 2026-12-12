@@ -161,15 +161,29 @@ CREATE TABLE track_audio (
     input_sha256      BLOB NOT NULL CHECK (length(input_sha256) = 32),
     descriptor_version INTEGER NOT NULL CHECK (descriptor_version > 0),
     window_policy     INTEGER NOT NULL CHECK (window_policy > 0),
+    coverage          TEXT NOT NULL CHECK (coverage IN ('excerpt', 'whole')),
+    measured_seconds  INTEGER NOT NULL CHECK (measured_seconds BETWEEN 1 AND 30),
     bpm               REAL CHECK (bpm IS NULL OR bpm > 0),
-    music_key         TEXT,
+    bpm_confidence    REAL CHECK (bpm_confidence BETWEEN 0 AND 1),
+    music_key         INTEGER CHECK (music_key BETWEEN 0 AND 11),
     music_scale       TEXT CHECK (music_scale IN ('major', 'minor')),
+    key_confidence    REAL CHECK (key_confidence BETWEEN 0 AND 1),
     danceability      REAL,
+    danceability_confidence REAL CHECK (danceability_confidence BETWEEN 0 AND 1),
     energy            REAL,
-    dynamic_complexity REAL,
+    energy_confidence REAL CHECK (energy_confidence BETWEEN 0 AND 1),
+    loudness_lufs     REAL CHECK (coverage = 'whole' OR loudness_lufs IS NULL),
+    loudness_confidence REAL CHECK (loudness_confidence BETWEEN 0 AND 1),
     analyzer          TEXT NOT NULL CHECK (length(analyzer) > 0),
     analyzer_version  INTEGER NOT NULL CHECK (analyzer_version > 0),
-    analyzed_at_ms    INTEGER NOT NULL CHECK (analyzed_at_ms >= 0)
+    analyzed_at_ms    INTEGER NOT NULL CHECK (analyzed_at_ms >= 0),
+    CHECK ((bpm IS NULL) = (bpm_confidence IS NULL)),
+    CHECK ((music_key IS NULL) = (music_scale IS NULL)),
+    CHECK ((music_key IS NULL) = (key_confidence IS NULL)),
+    CHECK ((danceability IS NULL) = (danceability_confidence IS NULL)),
+    CHECK ((energy IS NULL) = (energy_confidence IS NULL)),
+    CHECK ((loudness_lufs IS NULL) = (loudness_confidence IS NULL)),
+    CHECK (coalesce(bpm, music_key, danceability, energy, loudness_lufs) IS NOT NULL)
 ) STRICT;
 
 CREATE TABLE track_embedding (
@@ -212,6 +226,12 @@ CREATE INDEX recommendation_event_identity ON recommendation_event (identity, at
 
 Правила:
 
+- Фактический охват един для полей одного результата. `whole` требует
+  подтверждения конца записи. Достижение лимита окна само по себе даёт
+  только `excerpt`. У каждого значения собственная оценка уверенности.
+  До записи и после чтения отбрасываются нечисловые, бесконечные и
+  недопустимые значения. Если нет достоверного охвата или не осталось
+  измерений, возвращается `Unknown`. Пустой результат не сохраняется.
 - Путь кодируется без потерь в пределах платформы (байты Unix или UTF-16LE
   Windows). При переносе профиля между платформами путь проверяется заново.
   Пакетная выборка исключает только результат с совпадающими входом и
