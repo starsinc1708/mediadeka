@@ -206,6 +206,38 @@ fn no_clobber_duplicate_and_crash_recovery() {
 }
 
 #[test]
+fn unreadable_publication_fails_only_the_interrupted_job() {
+    let profile = tempfile::tempdir().unwrap();
+    let store = JobStore::open(profile.path()).unwrap();
+    let flac = include_bytes!("../../../tests/torrent_acquisition_chain/one.flac");
+    let digest: [u8; 32] = Sha256::digest(flac).into();
+    let size = flac.len() as u64;
+    let ids = store
+        .enqueue([9; 20], [7; 32], &[(0, size), (1, size)])
+        .unwrap();
+    let mut lease = store.claim(ids[0]).unwrap();
+    lease.data.write_all(flac).unwrap();
+    store.verifying(&lease).unwrap();
+    let destination = super::files::destination(store.library_root(), &digest, "flac").unwrap();
+    fs::create_dir(&destination).unwrap();
+    let marker = destination.join("owned.txt");
+    fs::write(&marker, b"preserve").unwrap();
+    assert!(
+        store
+            .publish_verified(&lease, &digest, "flac", b"fixture")
+            .is_err()
+    );
+    assert_eq!(store.get(ids[0]).unwrap().state, JobState::Verifying);
+    drop(lease);
+
+    let recovered = JobStore::open(profile.path()).unwrap();
+    assert_eq!(recovered.get(ids[0]).unwrap().state, JobState::Failed);
+    assert_eq!(fs::read(&marker).unwrap(), b"preserve");
+    let next = recovered.claim(ids[1]).unwrap();
+    recovered.check_running(&next).unwrap();
+}
+
+#[test]
 fn changed_published_original_keeps_failed_import_until_owner_restores_file() {
     let dir = tempfile::tempdir().unwrap();
     let store = JobStore::open(dir.path()).unwrap();

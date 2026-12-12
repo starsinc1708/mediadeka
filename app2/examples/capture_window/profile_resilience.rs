@@ -1,6 +1,6 @@
 use std::{
     env,
-    ffi::OsString,
+    ffi::{OsStr, OsString},
     fs, io,
     path::{Path, PathBuf},
     process::Command,
@@ -32,10 +32,18 @@ const SCENE: Scene = Scene {
     dpi: 96,
     reduced: true,
 };
+const DESKTOP: Scene = Scene {
+    name: "profile-resilience-1920x1080",
+    width: 1920.,
+    height: 1080.,
+    ..SCENE
+};
 const READY: Duration = Duration::from_secs(20);
 const POLL: Duration = Duration::from_millis(25);
 
-pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> gpui::Result<()> {
+pub(super) fn run(case: &OsStr, mut args: impl Iterator<Item = OsString>) -> gpui::Result<()> {
+    let desktop = case == "--profile-resilience-desktop";
+    let scene = if desktop { DESKTOP } else { SCENE };
     let output = args
         .next()
         .map(PathBuf::from)
@@ -53,9 +61,9 @@ pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> gpui::Result<()> 
         {
             return Err(io::Error::other("Missing isolated resilience profile").into());
         }
-        return with_window(move |view, mut cx| async move {
+        return with_window(scene, move |view, mut cx| async move {
             let raw = AnyWindowHandle::from(view);
-            raw.update(&mut cx, |_, window, _| native_dpi_change(window, SCENE))??
+            raw.update(&mut cx, |_, window, _| native_dpi_change(window, scene))??
                 .apply();
             activate_accessibility(raw, &mut cx)?;
             let state = await_state(view, &mut cx, "restored profile", |state| {
@@ -85,10 +93,16 @@ pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> gpui::Result<()> 
                 "Restart lost the committed playback position",
                 &json!({ "before_close": position(&saved), "persisted_ms": checkpoint_ms, "restored": position(&state) }),
             )?;
-            checkpoint(view, &output, "reopened", &state, &mut cx)?;
+            checkpoint(view, scene, &output, "reopened", &state, &mut cx)?;
+            require(
+                persisted["space_selection"]["kind"] == "profile"
+                    && persisted["space_selection"]["provider"] == "jellyfin"
+                    && persisted["space_selection"]["account"] == BETA
+                    && state["library_accounts"] == json!([BETA]),
+                "Restart did not restore the persisted music space",
+                &json!({ "persisted": persisted["space_selection"], "restored": state["library_accounts"] }),
+            )?;
             click(raw, "studio-library", &mut cx)?;
-            click(raw, "library-source-select", &mut cx)?;
-            choose_scope(raw, "library-space-jellyfin", &mut cx)?;
             let scope = await_library(view, &mut cx, "reopened account projection", |state| {
                 state["pending"] == false
                     && state["tracks"] == 2
@@ -101,7 +115,14 @@ pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> gpui::Result<()> 
                 &mut cx,
             )?;
             require_track_markers(&tree, "Профиль B")?;
-            checkpoint(view, &output, "reopened-account-scope", &scope, &mut cx)
+            checkpoint(
+                view,
+                scene,
+                &output,
+                "reopened-account-scope",
+                &scope,
+                &mut cx,
+            )
         });
     }
 
@@ -129,10 +150,18 @@ pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> gpui::Result<()> 
     stand.release(usize::MAX);
     let loopback = Arc::clone(&stand);
     let stages = output.clone();
-    let exercise_result = with_window(move |view, mut cx| async move {
-        exercise(view, &mut cx, &stages, &loopback, playlist, folder, &disk).await
+    let exercise_result = with_window(scene, move |view, mut cx| async move {
+        exercise(
+            view,
+            scene,
+            &mut cx,
+            &stages,
+            &loopback,
+            (playlist, folder, &disk),
+        )
+        .await
     })
-    .and_then(|()| restart(&output, profile.path(), &stand));
+    .and_then(|()| restart(case, &output, profile.path(), &stand));
     let server = stand.server();
     let cleanup = MainView::clean_resilience_accounts_for_capture(
         profile.path(),
@@ -149,12 +178,12 @@ pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> gpui::Result<()> 
     exercise_result.and(cleanup)
 }
 
-fn restart(output: &Path, profile: &Path, stand: &Stand) -> gpui::Result<()> {
+fn restart(case: &OsStr, output: &Path, profile: &Path, stand: &Stand) -> gpui::Result<()> {
     let checkpoint = integrity(profile)?;
     write(output, "sqlite-after-close", &checkpoint)?;
     stand.release(usize::MAX);
     let restarted = Command::new(env::current_exe()?)
-        .arg("--profile-resilience")
+        .arg(case)
         .arg(output)
         .arg("reopen")
         .arg(profile)
@@ -170,7 +199,7 @@ fn restart(output: &Path, profile: &Path, stand: &Stand) -> gpui::Result<()> {
     Ok(())
 }
 
-fn with_window<F, Fut>(check: F) -> gpui::Result<()>
+fn with_window<F, Fut>(scene: Scene, check: F) -> gpui::Result<()>
 where
     F: FnOnce(WindowHandle<MainView>, AsyncApp) -> Fut + 'static,
     Fut: Future<Output = gpui::Result<()>> + 'static,
@@ -183,9 +212,9 @@ where
             let view = mediadeka::open_capture_window_visible(
                 cx,
                 CaptureLayout {
-                    width: SCENE.width,
-                    height: SCENE.height,
-                    reduced_motion: SCENE.reduced,
+                    width: scene.width,
+                    height: scene.height,
+                    reduced_motion: scene.reduced,
                 },
             )
             .unwrap_or_else(|error| super::fail(error));
@@ -204,15 +233,15 @@ where
 
 async fn exercise(
     view: WindowHandle<MainView>,
+    scene: Scene,
     cx: &mut AsyncApp,
     output: &Path,
     stand: &Stand,
-    playlist: i64,
-    folder: i64,
-    disk: &Path,
+    fixture: (i64, i64, &Path),
 ) -> gpui::Result<()> {
+    let (playlist, folder, disk) = fixture;
     let raw = AnyWindowHandle::from(view);
-    raw.update(cx, |_, window, _| native_dpi_change(window, SCENE))??
+    raw.update(cx, |_, window, _| native_dpi_change(window, scene))??
         .apply();
     activate_accessibility(raw, cx)?;
     await_state(view, cx, "guest startup", |state| state["ready"] == true).await?;
@@ -283,6 +312,7 @@ async fn exercise(
     )?;
     checkpoint(
         view,
+        scene,
         output,
         "fast-filter",
         &json!({ "collection": filtered, "requests_before": filters_requests, "requests_after": queries_after }),
@@ -315,9 +345,9 @@ async fn exercise(
             && state["position_seconds"].as_f64().unwrap_or_default() > 0.1
     })
     .await?;
-    checkpoint(view, output, "local-playback", &playing, cx)?;
+    checkpoint(view, scene, output, "local-playback", &playing, cx)?;
     click(raw, "player-play", cx)?;
-    await_state(view, cx, "pause local playback", |state| {
+    let paused_player = await_state(view, cx, "pause local playback", |state| {
         state["paused"] == true
     })
     .await?;
@@ -352,7 +382,7 @@ async fn exercise(
 
     click(raw, "home-settings", cx)?;
     click(raw, "settings-appearance-shortcut", cx)?;
-    draw(raw, SCENE, None, cx)?;
+    draw(raw, scene, None, cx)?;
     view.update(cx, |view, window, cx| {
         view.reveal_lyrics_typography_for_capture(window, cx)
     })?;
@@ -382,7 +412,7 @@ async fn exercise(
         "Partial failure discarded the healthy provider collection",
         &partial,
     )?;
-    checkpoint(view, output, "partial", &partial, cx)?;
+    checkpoint(view, scene, output, "partial", &partial, cx)?;
     let tree: Value = serde_json::from_slice(&fs::read(output.join("partial-a11y.json"))?)?;
     let healthy_album = tree["nodes"].as_object().is_some_and(|nodes| {
         nodes
@@ -409,7 +439,7 @@ async fn exercise(
         "Offline refresh lost cached rows",
         &offline,
     )?;
-    checkpoint(view, output, "offline", &offline, cx)?;
+    checkpoint(view, scene, output, "offline", &offline, cx)?;
     stand.set_offline(false);
     refresh(view, cx)?;
     let recovered = await_sync(view, cx, "network recovery", |state| {
@@ -418,8 +448,14 @@ async fn exercise(
             && state["rows"].as_u64().unwrap_or(0) > 0
     })
     .await?;
-    checkpoint(view, output, "recovered", &recovered, cx)?;
+    checkpoint(view, scene, output, "recovered", &recovered, cx)?;
 
+    click(raw, "library-source-select", cx)?;
+    choose_scope(raw, "library-space-jellyfin", cx)?;
+    let alpha_selected = await_state(view, cx, "first account space", |state| {
+        state["library_accounts"] == json!([ALPHA])
+    })
+    .await?;
     stand.hold_account(Some(ALPHA));
     let before_switch = stand.held_account_requests();
     refresh(view, cx)?;
@@ -430,10 +466,15 @@ async fn exercise(
     view.update(cx, |view, _, cx| {
         view.disconnect_resilience_account_for_capture(cx)
     })?;
-    await_state(view, cx, "first account disconnected", |state| {
+    let disconnected = await_state(view, cx, "first account disconnected", |state| {
         state["ready"] == true && state["jellyfin_connected"] == false
     })
     .await?;
+    require(
+        disconnected["library_accounts"] == json!([]),
+        "Disconnected profile remained in the music space",
+        &disconnected,
+    )?;
     let beta = MainView::connect_jellyfin_stand_for_capture(server, BETA.into())
         .await
         .map_err(io::Error::other)?;
@@ -473,17 +514,29 @@ async fn exercise(
         "New account was not selected as the sole library scope",
         &selected,
     )?;
+    require(
+        ["queue", "current", "position_seconds", "paused"]
+            .iter()
+            .all(|key| selected[*key] == paused_player[*key]),
+        "Account replacement or switching space changed playback",
+        &json!({ "before": paused_player, "after": selected }),
+    )?;
     let tree = accessibility(raw, &output.join("account-scope-a11y.json"), cx)?;
     require_track_markers(&tree, "Профиль B")?;
     checkpoint(
         view,
+        scene,
         output,
         "account-switched",
         &json!({
             "ui": switched,
             "collection": scope,
+            "first_account_space": alpha_selected,
             "held_before_disconnect": held,
             "old_account_response_socket_write": response_write,
+            "disconnected": disconnected,
+            "player_before": paused_player,
+            "player_after": selected,
         }),
         cx,
     )?;
@@ -518,7 +571,7 @@ async fn exercise(
         "No durable queue, settings and pin to check after close",
         &saved,
     )?;
-    checkpoint(view, output, "before-close", &saved, cx)?;
+    checkpoint(view, scene, output, "before-close", &saved, cx)?;
     let handle = raw.update(cx, |_, window, _| hwnd(window))??;
     if unsafe { PostMessageW(handle, WM_CLOSE, 0, 0) } == 0 {
         return Err(io::Error::last_os_error().into());
@@ -685,13 +738,14 @@ async fn wait_for(
 
 fn checkpoint(
     view: WindowHandle<MainView>,
+    scene: Scene,
     output: &Path,
     name: &str,
     state: &Value,
     cx: &mut AsyncApp,
 ) -> gpui::Result<()> {
     let raw = AnyWindowHandle::from(view);
-    draw(raw, SCENE, Some(&output.join(format!("{name}.png"))), cx)?;
+    draw(raw, scene, Some(&output.join(format!("{name}.png"))), cx)?;
     accessibility(raw, &output.join(format!("{name}-a11y.json")), cx)?;
     write(output, name, state)
 }
@@ -713,8 +767,21 @@ fn integrity(profile: &Path) -> gpui::Result<Value> {
         [],
         |row| row.get(0),
     )?;
+    let space_selection = database.query_row(
+        "SELECT scope_kind, provider, profile_id FROM space_selection WHERE id = 1",
+        [],
+        |row| {
+            let profile: String = row.get(2)?;
+            Ok(json!({
+                "kind": row.get::<_, String>(0)?,
+                "provider": row.get::<_, String>(1)?,
+                "account": profile.rsplit_once('#').map(|(_, account)| account),
+            }))
+        },
+    )?;
     let summary = json!({
         "integrity": integrity,
+        "space_selection": space_selection,
         "foreign_key_violations": foreign_key_violations,
         "queue_position_ms": queue_position_ms,
     });

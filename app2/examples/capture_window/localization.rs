@@ -109,7 +109,7 @@ impl Stage {
         match self {
             Self::Russian | Self::ReopenRussian => Labels {
                 guest: "Гостевой вход",
-                jellyfin_error: "Укажите адрес Jellyfin с http:// или https://.",
+                jellyfin_error: "Проверьте данные подключения и повторите попытку.",
                 home: "Главная",
                 for_you: "Для вас",
                 library: "Медиатека",
@@ -125,7 +125,7 @@ impl Stage {
             },
             Self::English => Labels {
                 guest: "Continue as guest",
-                jellyfin_error: "Enter a Jellyfin server address starting with http:// or https://.",
+                jellyfin_error: "Check the connection details and try again.",
                 home: "Home",
                 for_you: "For you",
                 library: "Library",
@@ -227,7 +227,7 @@ async fn capture(
     capture
         .frame("jellyfin-error", cx, |tree| {
             node(tree, "login-error").is_some_and(|error| {
-                error["aria"]["role"] == "Label" && error["aria"]["value"] == labels.jellyfin_error
+                error["aria"]["role"] == "Alert" && error["aria"]["label"] == labels.jellyfin_error
             })
         })
         .await?;
@@ -249,7 +249,7 @@ async fn capture(
     activate_control(raw, "home-page", cx)?;
     capture
         .frame("home", cx, |tree| {
-            node_label(tree, "home-title") == Some(labels.for_you)
+            node_label(tree, "home-title") == Some(labels.home)
                 && node_label(tree, "home-editorial-wave-title") == Some("Mediadeka Wave")
         })
         .await?;
@@ -305,6 +305,20 @@ async fn capture(
         ))
         .into());
     }
+    activate_control(raw, "home-page", cx)?;
+    capture
+        .frame("home-with-library", cx, |tree| {
+            node_label(tree, "home-title") == Some(labels.home)
+                && node(tree, "home-open-for-you").is_some()
+        })
+        .await?;
+    activate_control(raw, "home-open-for-you", cx)?;
+    capture
+        .frame("home-for-you", cx, |tree| {
+            node_label(tree, "home-title") == Some(labels.for_you)
+                && node(tree, "home-personalization-toggle").is_some()
+        })
+        .await?;
     activate_control(raw, "home-settings", cx)?;
     capture
         .frame("settings", cx, |tree| {

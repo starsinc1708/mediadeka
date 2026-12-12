@@ -36,7 +36,8 @@
 - [Пользовательские MusicScope](research/musicscope-composition.md) — именованные наборы источников, дубликаты и UX без второй медиатеки (TIM-146).
 - [Расширения провайдеров](research/provider-extensions.md) — static adapter, Flacora, WASM/sidecar, permissions и credentials (TIM-111).
 - [Синхронизация устройств](research/device-sync.md) — private/syncable, export, threat model, change log и конфликты (TIM-140).
-- [Резолюция ADR-019](research/adr-019-review-resolution.md) — решения MAIN LEAD после ревью, MVP-1, FolderTarget, SAS и миграции 74–80.
+- [Резолюция ADR-019](research/adr-019-review-resolution.md) — решения MAIN LEAD после ревью, MVP-1, FolderTarget, SAS и резерв миграций.
+- [Mediadeka Sync](media/device-sync.md) — проект протокола сопряжения, отзыва и репликации двух профилей (TIM-61, TIM-102, TIM-123).
 - [Handoff advanced technology](research/advanced-technology-handoff.md) — сводка TIM-147/146/111/140 для LEAD.
 
 ## Интеграции и безопасность
@@ -115,7 +116,7 @@
 - [ADR-011](decisions/ADR-011-shared-listening-lan.md) — граница доверия LAN-комнаты и собственный доступ к каталогу.
 - [ADR-012](decisions/ADR-012-desktop-audio-input.md) — граница входа PCM, общий тракт libmpv и внешний вывод.
 - [ADR-013](decisions/ADR-013-musicscope-scope.md) — пространства MusicScope, транзакционная смена и ключи хранения.
-- [ADR-014](decisions/ADR-014-canonical-identity.md) — единый слой идентичности, миграции 68–70 и границы fingerprint.
+- [ADR-014](decisions/ADR-014-canonical-identity.md) — личная медиатека TIM-182, идентичность записей и границы fingerprint.
 - [ADR-015](decisions/ADR-015-personalization-consent.md) — источник истины, очередь, согласие и experimental-чтения.
 - [ADR-016](decisions/ADR-016-audio-analysis.md) — собственный DSP над PCM libmpv, границы анализа и отложенный ML.
 - [ADR-017](decisions/ADR-017-audio-output-modes.md) — режимы вывода, подтверждение bit-perfect и отказ от второго движка.
@@ -125,4 +126,4 @@
 - [ADR-020](decisions/ADR-020-bundled-torrent-worker.md) — комплектный libtorrent worker, точный loopback-допуск и критерии включения.
 - [ADR-021](decisions/ADR-021-library-source-presets.md) — proposed: локальные именованные фильтры медиатеки, строгий состав источников и жизненный цикл (TIM-146).
 - [ADR-022](decisions/ADR-022-local-fingerprint-candidates.md) — proposed: локальный аудиоотпечаток только как подсказка, без автосвязи и сетевой отправки (TIM-147).
-- [ADR-023](decisions/ADR-023-smart-playlist-account-binding.md) — proposed: привязка умного плейлиста к аккаунту, барьер версии и откат (TIM-153).
+- [ADR-023](decisions/ADR-023-smart-playlist-account-binding.md) — принятое решение о привязке умного плейлиста к аккаунту, барьер версии и откат (TIM-153).

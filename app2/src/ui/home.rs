@@ -312,9 +312,7 @@ impl MainView {
                 (!self.reduced_motion).then(|| self.presentation_time()),
             );
             return div()
-                .child(
-                    fluid::heading(layout, self.home.space.is_all()).mb(px(layout.section_gap())),
-                )
+                .child(fluid::heading(layout, HomeMode::Overview).mb(px(layout.section_gap())))
                 .child(pending)
                 .into_any_element();
         };
@@ -326,7 +324,7 @@ impl MainView {
         let inline_switch = mode == HomeMode::ForYou
             && self.compact_personalization()
             && layout.content_width >= 640.;
-        let heading = fluid::heading(layout, editorial);
+        let heading = fluid::heading(layout, mode);
         let heading = if inline_switch {
             div()
                 .flex()

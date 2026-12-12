@@ -21,7 +21,10 @@ use crate::{
 
 use super::{
     MIGRATIONS, Result, SmartPlaylistRules, Store, StoreError,
-    mini_player_geometry::MiniPlayerGeometry, schema_version, space_view,
+    mini_player_geometry::MiniPlayerGeometry,
+    schema_version,
+    smart_playlists::{ACCOUNT_BINDING_SCHEMA_VERSION, ACCOUNT_RULES_VERSION},
+    space_view,
 };
 
 pub(crate) const FORMAT: &str = "mediadeka-profile-backup";
@@ -29,6 +32,7 @@ pub(crate) const FORMAT_VERSION: u32 = 2;
 const VIDEO_LIMIT: i64 = 512;
 
 const MAX_BACKUP_BYTES: usize = 64 * 1024 * 1024;
+const COMPLETE_SECTIONS_SCHEMA: i64 = 71;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -373,6 +377,7 @@ impl Store {
         let mut connection = self.connect()?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
         let mut sections = read_sections(&transaction)?;
+        let schema_version = schema_version(&transaction)? as i64;
         transaction.commit()?;
         let mut omitted = Vec::new();
         if sections.validate().is_err() {
@@ -387,7 +392,7 @@ impl Store {
         let header = json!({
             "format": FORMAT,
             "format_version": FORMAT_VERSION,
-            "schema_version": MIGRATIONS.len() as i64,
+            "schema_version": schema_version,
             "created_at_ms": created_at_ms,
             "omitted": omitted,
             "sections": sections_value,
@@ -396,7 +401,7 @@ impl Store {
         let file = BackupFile {
             format: FORMAT.to_owned(),
             format_version: FORMAT_VERSION,
-            schema_version: MIGRATIONS.len() as i64,
+            schema_version,
             app_version: env!("CARGO_PKG_VERSION").to_owned(),
             created_at_ms,
             omitted,
@@ -630,7 +635,16 @@ fn parse_backup(bytes: &[u8], policy: ImportPolicy) -> Result<ParsedBackup> {
         return Err(StoreError::BackupInvalid);
     }
     file.sections.validate()?;
-    if file.schema_version == current {
+    if file.schema_version < ACCOUNT_BINDING_SCHEMA_VERSION
+        && file
+            .sections
+            .smart_playlists
+            .iter()
+            .any(|row| row.rules_version == ACCOUNT_RULES_VERSION)
+    {
+        return Err(StoreError::BackupInvalid);
+    }
+    if file.schema_version >= COMPLETE_SECTIONS_SCHEMA {
         mark_missing_sections(&root["sections"], &mut file.omitted)?;
     }
     if policy == ImportPolicy::Replace && !file.omitted.is_empty() {
@@ -1083,7 +1097,7 @@ fn read_video(connection: &Connection) -> Result<Vec<VideoRow>> {
 
 fn read_smart_playlists(connection: &Connection) -> Result<Vec<SmartPlaylistRow>> {
     let mut statement = connection
-        .prepare("SELECT id, name, rules_version, rules FROM smart_playlist ORDER BY id")?;
+        .prepare("SELECT id, name, rules_version, rules FROM smart_playlist_rule ORDER BY id")?;
     let rows = statement.query_map([], |row| {
         Ok(SmartPlaylistRow {
             source_id: row.get(0)?,
@@ -1152,7 +1166,7 @@ fn clear_profile_data(transaction: &Transaction<'_>) -> Result<()> {
          DELETE FROM favorite_track;
          DELETE FROM liked_local_record;
          DELETE FROM like_destinations;
-         DELETE FROM smart_playlist;
+         DELETE FROM smart_playlist_rule;
          DELETE FROM space_view;
          DELETE FROM space_selection;
          DELETE FROM recommendation_reaction;
@@ -2049,14 +2063,14 @@ fn import_smart_playlists(
         }
         let id = if policy == ImportPolicy::Replace && row.source_id > 0 {
             transaction.execute(
-                "INSERT INTO smart_playlist (id, name, rules_version, rules)
+                "INSERT INTO smart_playlist_rule (id, name, rules_version, rules)
                  VALUES (?1, ?2, ?3, ?4)",
                 params![row.source_id, row.name, row.rules_version, row.rules],
             )?;
             row.source_id
         } else {
             transaction.execute(
-                "INSERT INTO smart_playlist (name, rules_version, rules) VALUES (?1, ?2, ?3)",
+                "INSERT INTO smart_playlist_rule (name, rules_version, rules) VALUES (?1, ?2, ?3)",
                 params![row.name, row.rules_version, row.rules],
             )?;
             transaction.last_insert_rowid()
@@ -2068,14 +2082,14 @@ fn import_smart_playlists(
     }
     if policy == ImportPolicy::Replace {
         transaction.execute(
-            "UPDATE sqlite_sequence SET seq = COALESCE((SELECT MAX(id) FROM smart_playlist), 0)
-             WHERE name = 'smart_playlist'",
+            "UPDATE sqlite_sequence SET seq = COALESCE((SELECT MAX(id) FROM smart_playlist_rule), 0)
+             WHERE name = 'smart_playlist_rule'",
             [],
         )?;
         transaction.execute(
             "INSERT INTO sqlite_sequence (name, seq)
-             SELECT 'smart_playlist', COALESCE((SELECT MAX(id) FROM smart_playlist), 0)
-             WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'smart_playlist')",
+             SELECT 'smart_playlist_rule', COALESCE((SELECT MAX(id) FROM smart_playlist_rule), 0)
+             WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'smart_playlist_rule')",
             [],
         )?;
     }
@@ -2507,12 +2521,11 @@ impl Sections {
         for row in &self.smart_playlists {
             if row.name.trim().is_empty()
                 || row.source_id < 0
-                || row.rules_version != 1
                 || (row.source_id > 0 && !smart_ids.insert(row.source_id))
             {
                 return Err(StoreError::BackupInvalid);
             }
-            serde_json::from_str::<SmartPlaylistRules>(&row.rules)
+            SmartPlaylistRules::decode(row.rules_version, &row.rules)
                 .map_err(|_| StoreError::BackupInvalid)?;
         }
         self.space.validate()?;
@@ -3356,6 +3369,117 @@ fn run_cli(arguments: &[String]) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn account_rules_survive_backup_and_require_their_schema() {
+        use crate::storage::SmartSource;
+
+        let directory = tempfile::tempdir().unwrap();
+        let source = Store::open(directory.path().join("source")).unwrap();
+        let dynamic = source
+            .create_smart_playlist(
+                "Dynamic",
+                &SmartPlaylistRules {
+                    source: SmartSource::Provider(ProviderId::Spotify),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let exact = source
+            .create_smart_playlist(
+                "Account",
+                &SmartPlaylistRules {
+                    source: SmartSource::Account {
+                        provider: ProviderId::Spotify,
+                        profile_id: "first".into(),
+                    },
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let bytes = source.export_profile_backup().unwrap();
+        let file: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(file["schema_version"], ACCOUNT_BINDING_SCHEMA_VERSION);
+        assert_eq!(file["sections"]["smart_playlists"][0]["rules_version"], 1);
+        assert_eq!(
+            file["sections"]["smart_playlists"][1]["rules_version"],
+            ACCOUNT_RULES_VERSION
+        );
+
+        let target_path = directory.path().join("target");
+        let target = Store::open(&target_path).unwrap();
+        target.connect().unwrap().execute_batch(
+            "INSERT INTO account (provider, profile_id, display_name, capabilities, credential_ref)
+             VALUES ('spotify', 'second', 'Other account', '{}', 'stub-ref');
+             INSERT INTO account_source VALUES ('spotify', 'second');",
+        ).unwrap();
+        target
+            .preview_profile_backup_with(&bytes, ImportPolicy::Merge)
+            .unwrap();
+        target
+            .import_profile_backup(&bytes, ImportPolicy::Merge)
+            .unwrap();
+        drop(target);
+        let target = Store::open(&target_path).unwrap();
+        assert_eq!(
+            target.smart_playlists().unwrap(),
+            vec![exact.clone(), dynamic.clone()]
+        );
+        let edit = target
+            .update_smart_playlist(&exact, "Renamed", &exact.rules)
+            .unwrap()
+            .unwrap();
+        assert_eq!(edit.rules, exact.rules);
+        assert!(target.delete_smart_playlist(&edit).unwrap());
+        target
+            .preview_profile_backup_with(&bytes, ImportPolicy::Replace)
+            .unwrap();
+        target
+            .import_profile_backup(&bytes, ImportPolicy::Replace)
+            .unwrap();
+        assert_eq!(
+            target.smart_playlists().unwrap(),
+            vec![exact.clone(), dynamic.clone()]
+        );
+
+        let mut spoofed = file.clone();
+        spoofed["schema_version"] = json!(ACCOUNT_BINDING_SCHEMA_VERSION - 1);
+        let mut unknown = file.clone();
+        unknown["sections"]["smart_playlists"][1]["rules_version"] = json!(3);
+        let mut missing_profile = file.clone();
+        missing_profile["sections"]["smart_playlists"][1]["rules"] = json!(
+            r#"{"source":{"account":{"provider":"spotify"}},"artist":null,"history":"any","liked":"any"}"#
+        );
+        let mut misversioned = file.clone();
+        misversioned["sections"]["smart_playlists"][1]["rules_version"] = json!(1);
+        for invalid in [spoofed, unknown, missing_profile, misversioned] {
+            let invalid = reseal(invalid);
+            assert!(matches!(
+                target.preview_profile_backup(&invalid),
+                Err(StoreError::BackupInvalid)
+            ));
+            assert!(matches!(
+                target.import_profile_backup(&invalid, ImportPolicy::Replace),
+                Err(StoreError::BackupInvalid)
+            ));
+            assert_eq!(
+                target.smart_playlists().unwrap(),
+                vec![exact.clone(), dynamic.clone()]
+            );
+        }
+
+        let mut legacy = file;
+        legacy["schema_version"] = json!(ACCOUNT_BINDING_SCHEMA_VERSION - 1);
+        legacy["sections"]["smart_playlists"]
+            .as_array_mut()
+            .unwrap()
+            .pop();
+        let legacy = reseal(legacy);
+        target
+            .import_profile_backup(&legacy, ImportPolicy::Merge)
+            .unwrap();
+        assert_eq!(target.smart_playlists().unwrap(), vec![exact, dynamic]);
+    }
     use rusqlite::params;
 
     fn insert_playlist(
@@ -3563,7 +3687,7 @@ mod tests {
             .unwrap();
         connection
             .execute(
-                "INSERT INTO smart_playlist (name, rules_version, rules)
+                "INSERT INTO smart_playlist_rule (name, rules_version, rules)
                  VALUES ('Favourites', 1, ?1)",
                 [smart_rules()],
             )
@@ -3939,7 +4063,8 @@ mod tests {
             .unwrap();
         let bytes = source.export_profile_backup().unwrap();
         let mut value: Value = serde_json::from_slice(&bytes).unwrap();
-        value["schema_version"] = json!(MIGRATIONS.len() as i64 - 1);
+        let legacy = COMPLETE_SECTIONS_SCHEMA - 1;
+        value["schema_version"] = json!(legacy);
         let sections = value["sections"].as_object_mut().unwrap();
         sections.remove("video_history");
         sections.remove("recommendation_reactions");
@@ -3949,7 +4074,7 @@ mod tests {
         assert!(preview.warnings.iter().any(|warning| matches!(
             warning,
             BackupWarning::SchemaBehind { backup, current }
-                if *backup == MIGRATIONS.len() as i64 - 1 && *current == MIGRATIONS.len() as i64
+                if *backup == legacy && *current == MIGRATIONS.len() as i64
         )));
         let report = target
             .import_profile_backup(&sealed, ImportPolicy::Replace)
@@ -4228,7 +4353,7 @@ mod tests {
         let connection = source.connect().unwrap();
         connection
             .execute(
-                "INSERT INTO smart_playlist (name, rules_version, rules) VALUES ('Favourites', 1, ?1)",
+                "INSERT INTO smart_playlist_rule (name, rules_version, rules) VALUES ('Favourites', 1, ?1)",
                 [smart_rules()],
             )
             .unwrap();
@@ -4247,7 +4372,7 @@ mod tests {
         let restored: i64 = target
             .connect()
             .unwrap()
-            .query_row("SELECT id FROM smart_playlist", [], |row| row.get(0))
+            .query_row("SELECT id FROM smart_playlist_rule", [], |row| row.get(0))
             .unwrap();
         assert_eq!(restored, id);
         let route: String = target

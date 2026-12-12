@@ -9,6 +9,101 @@ sources:
 
 # Состояние работы
 
+## Активная волна · 13 декабря 2026
+
+MAIN LEAD, `codex/TIM-153-active-wave`, `C:/git/mediadeka-open`.
+База main `119bbc70ff35348d5a5563a6cd2af700fe7d9377` ([PR #128](https://github.com/starsinc1708/mediadeka/pull/128)).
+Отдельные worktree в `C:/Users/starsinc/.codex/worktrees/sol-<номер>-1213/mediadeka-open`.
+Проверять текущие ветки и SHA перед продолжением. Для этой группы используются
+Linear и PR, отдельных открытых технических Issues в проверенных карточках нет.
+В работе workflow, docs-sync, quality-review, architecture-review, Rust, GPUI,
+visual-acceptance, technology-research, profiling и defect-diagnosis.
+
+- **Done +1, TIM-185**. Исследование `1a4178b6` вошло в [PR #123](https://github.com/starsinc1708/mediadeka/pull/123).
+  На main проверены [источники и прогоны](research/local-first-acquisition.md),
+  деревья `f423e980` и `8d192e66` совпадают, Windows/Linux/macOS успешны.
+  Sol №3 APPROVED. Приёмка TIM-186 продолжается.
+- **TIM-61 → TIM-102**. [PR #129](https://github.com/starsinc1708/mediadeka/pull/129)
+  вошёл в волну на `c0f44159c341518741f77a3b900d45eda3532551` с деревом
+  `3d3cac25`. [ADR-019](decisions/ADR-019-device-sync.md) принят после
+  APPROVED Sol №2 и №3 на `16e06b6e`. На чистом `de076251` Windows x64
+  `app2/target`, capture,embedded-dxbc, sync_protocol_proof и
+  sync_local_transport 10/10, restart_proof.py 2/2 включая аварийный выход.
+  SHA-256 тестовых EXE в `debug/build/mediadeka/*/out` соответственно
+  `114B56BE305BC4DCF98F09B8AD2873DA8E3A4F40C99DA44CB8486E41DABE9D2C`,
+  `2DBF6A04B6D29321183A3B31E7FCE6B6DE9372C2B92F5C5668078AB0D0B8E8CC`.
+  [PR #138](https://github.com/starsinc1708/mediadeka/pull/138) на `0c9dd0c8`,
+  Sol №2 APPROVED `72c535c6`. Пакет добавляет
+  взаимную аутентификацию и передачу ключа в памяти. На чистом `481a547a`
+  Rust 1.100 Windows x64, отдельный пакет mediadeka-device-sync без флагов,
+  цель `D:/md-1213/sol102`, тестовый EXE в `debug/build/mediadeka-device-sync/8278d7f9acab36a3/out`
+  SHA-256 `8BDC526B4FCB7C3664E7498EEEF21F60AA70BF7CEADD2C9D8D151D2A4AF1F6C0`.
+  3/3, в том числе вектор libsodium. fmt, строгий Clippy, architecture/docs/comments
+  успешны. На `72c535c6` восстановлено исходное ребро зависимостей cssparser-macros,
+  metadata и сборка с --locked прошли, SHA-256 не изменился. Далее нужны QR,
+  vault, журнал установки, обмен через папку и два профиля.
+- **TIM-133**. [PR #132](https://github.com/starsinc1708/mediadeka/pull/132)
+  вошёл на `da456901c84197f0b9f68f713b3b361f7ebde7f8`. Sol №1 APPROVED
+  `5a6f8e4d`. [Методика и команды](media/audio-analysis.md#локальное-сравнение-onnx),
+  чистый `05ce77b7`, артефакты `D:/md-1213/tim133`, Python EXE
+  `C0E7F4802C2A2E06C5357D3CD0834717A0E859E9AAF18112E379DB4D79BA3709`.
+  [PR #136](https://github.com/starsinc1708/mediadeka/pull/136) на `26ab5405`
+  и [PR #137](https://github.com/starsinc1708/mediadeka/pull/137) на `d0a615b2`.
+  Sol №1 APPROVED `8f2bcd41` и `690497e8`. На 18 тройках MagnaTagATune
+  MusiCNN 18/18, EffNet 15/18 или 17/18. Чистый `daf9c276`, одинаковые
+  SHA-256 выходов за три прохода на CPU Windows и Ubuntu через WSL2
+  (Python SHA-256 `6AADB2FDB67D93EDADE833A074619E6BE6B060D25EF47B0CEBB6F0AA952BD410`).
+  DirectML на чистых `f054ccfd` и `e882b819` даёт те же оценки, хеши
+  отличаются от CPU. Данные в `D:/md-1213/tim133/magna`. Веса и корпус только
+  локально. Открыты Stage 0, нативные Linux и macOS, совместимость tract/Candle.
+- **TIM-182**. [PR #135](https://github.com/starsinc1708/mediadeka/pull/135)
+  вошёл на `e79bb305`, Sol №2 APPROVED `0bc83a48`. Локальное владение
+  и отзыв профиля в [ADR-014](decisions/ADR-014-canonical-identity.md).
+  Уже пройденный сценарий последнего подключения из `1ae61d9b` проверен
+  по `C:/git/release032/lib.log:1312`. Миграция claims остаётся предложением.
+- **TIM-186 / TIM-100**. [PR #134](https://github.com/starsinc1708/mediadeka/pull/134)
+  вошёл на `18e16b544c225fa6ea9542750b2f1e29c7b24d93`. Sol №3 APPROVED,
+  чистый `796f03e2f9818726c0ff1bc596d4d555d2cbaf9f`, Windows x64,
+  `app2/target/debug/build/mediadeka/e815b4ba3aa41dea/out/mediadeka-e815b4ba3aa41dea.exe`
+  SHA-256 `5C66BD37DBAE8279C8E0BCF155E7BCFBA97D1BCE241225B3A287D675BEC4936E`,
+  capture,embedded-dxbc. Четыре нативные проверки PCM прошли, журнал
+  `D:/md-1213/lead-pcm`. fmt, Clippy всех целей с -D warnings,
+  architecture/docs/comments успешны. [PR #133](https://github.com/starsinc1708/mediadeka/pull/133)
+  на `6c24aca2`, Sol №3, LEAD APPROVED `8b8ea05e`. Публикация продолжает
+  очередь после локальной ошибки. 10/10 jobs и 2/2 journal_replay,
+  capture,embedded-dxbc,windows-torrent-worker. Тестовый SHA-256
+  `D80EA6EC40FE018B22A92DB71E755991BF6BD4C13B63CD9BB6DB465A8DDCB64D`,
+  артефакты `D:/md-1213/sol186/evidence`. Следующая ветка
+  `codex/TIM-186-owned-http` для постоянного импорта из HTTP-каталога.
+- **TIM-67 → TIM-153 / TIM-116**. [PR #130](https://github.com/starsinc1708/mediadeka/pull/130)
+  вошёл на `6b33a8b5`. Sol №1, Sol №3 APPROVED `3e1ae83a`, LEAD APPROVED
+  перенос импорта в тест на `198bc050`. Владелец одобрил барьер версии и
+  восстановление из предварительной полной копии. На `3e1ae83a` прошли 13
+  smart, 29 backup, 22 storage, два live пропущены. SHA-256 тестового EXE
+  `80B3506A2DA87727A9B38B0F26F2885D2BEBF833A82B1D7780AD71D574EC332A`.
+  CLI и GUI в `D:/md-1213/sol153/tim153-verified-w97uzqrv`, включая запуск
+  старого процесса. Бинарь с правкой импорта до коммита, SHA-256
+  `808ECB05D5432934B724911773D92700732A0E6F080DBB5CBAADA8B909C943FA`.
+  Старый GUI отказывает общей ошибкой. CLI даёт точную причину.
+  Не использовать алиасы старых EXE с совпадающими хешами как доказательство.
+  [PR #131](https://github.com/starsinc1708/mediadeka/pull/131) на `acac6a2f`,
+  LEAD APPROVED финальную дельту локализации `02aee575`. Sol №2,
+  `D:/md-1213/sol116/acceptance`, capture,embedded-dxbc. Переход A → B
+  с поздним ответом и перезапуском в 800×400 на `d760e7b3` и 1920×1080
+  на `928c815c` восстановил 1235 и 2110 мс соответственно. Проверены
+  четыре локальные подборки 96/144 DPI. Sol №3 APPROVED `928c815c`,
+  SHA-256 `9830C1026C687D1DF40E26F5ED7BF8D04DFE80C1A9B6217A4CE2E1D97FE71E3F`.
+  На `02aee575` штатные localization (ru/en/reopen-ru) и empty прошли,
+  SHA-256 `47A5EE07C4D03A985095D396AB22B83ECDEFD42775A1CE98995C770B9A5FA34E`.
+  Полная матрица источников, управление полками и зависимости TIM-116 открыты.
+
+Дальше один полный CI для группы в main, сверка дерева и зависимостей.
+После промежуточных merge обнаружены преждевременные Done в Linear.
+Восстановлены In Review для TIM-61/67/100/153/182 и In Progress для
+TIM-102/116/133/186. Повторно проверить статусы после итогового PR.
+Без повторных прогонов для неизменённого кода. Следующие срезы —
+автосверка лайков TIM-154, допуск локальной главной TIM-149 и HTTP TIM-186.
+
 ## 0.3.2 Preview · Spotify Native · 12 декабря 2026
 
 База main 8205e50f, передача 5928c9ac. Состав выпуска в

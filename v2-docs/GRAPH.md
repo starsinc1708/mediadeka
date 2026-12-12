@@ -11,6 +11,7 @@ flowchart TD
     shutdown[runtime.graceful-shutdown]
     database[persistence.database]
     profileBackup[persistence.profile-backup]
+    syncProtocol[media.device-sync]
     deviceSyncDecision[decision.device-sync]
     deviceSyncReview[decision.device-sync-review]
     pendingLike[decision.pending-like-intent]
@@ -111,6 +112,7 @@ flowchart TD
     identity --> musicbrainz
     identity --> database
     identityDecision --> identity
+    identityDecision --> localFirstPersonal
     identityDecision --> database
     boundaries --> model
     overview --> executors
@@ -382,6 +384,8 @@ flowchart TD
     userActions --> lrcRed
     userActions --> soloist
     userActions --> smartPlaylistBinding
+    userActions --> audioAnalysis
+    userActions --> syncProtocol
     searchResearch --> library
     searchResearch --> provider
     searchResearch --> database
@@ -441,6 +445,11 @@ flowchart TD
     deviceSync --> database
     profileBackup --> database
     profileBackup --> credentials
+    syncProtocol --> deviceSyncDecision
+    syncProtocol --> database
+    syncProtocol --> profileBackup
+    syncProtocol --> credentials
+    syncProtocol --> smartPlaylists
     deviceSyncDecision --> deviceSync
     deviceSyncDecision --> database
     deviceSyncDecision --> profileBackup

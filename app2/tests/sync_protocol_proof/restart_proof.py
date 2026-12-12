@@ -1,3 +1,5 @@
+import multiprocessing
+import os
 import sqlite3
 import tempfile
 import unittest
@@ -53,7 +55,47 @@ def snapshot(db, scope, author):
     )
 
 
+def interrupted_writer(path, commit):
+    db = sqlite3.connect(path)
+    if db.execute("PRAGMA journal_mode").fetchone() != ("wal",):
+        raise RuntimeError("expected WAL")
+    result = applied(db, "space", "A", 2, "jazz", commit=commit)
+    if result != ("applied" if commit else "pending"):
+        raise RuntimeError(result)
+    os._exit(17)
+
+
 class SyncRestartProof(unittest.TestCase):
+    def test_abrupt_exit_before_and_after_wal_commit(self):
+        with tempfile.TemporaryDirectory(prefix="tim-102-wal-") as temp:
+            path = Path(temp) / "replica.sqlite3"
+            with closing(sqlite3.connect(path)) as db:
+                self.assertEqual(db.execute("PRAGMA journal_mode=WAL").fetchone(), ("wal",))
+                db.executescript(SCHEMA)
+                self.assertEqual(applied(db, "space", "A", 1, "ambient"), "applied")
+            for commit in (False, True):
+                writer = multiprocessing.get_context("spawn").Process(
+                    target=interrupted_writer, args=(path, commit)
+                )
+                writer.start()
+                try:
+                    writer.join(15)
+                    self.assertEqual(writer.exitcode, 17)
+                finally:
+                    if writer.is_alive():
+                        writer.kill()
+                        writer.join()
+                    writer.close()
+                with closing(sqlite3.connect(path)) as db:
+                    expected = [(1, "ambient"), (2, "jazz")] if commit else [(1, "ambient")]
+                    self.assertEqual(
+                        snapshot(db, "space", "A"),
+                        ((expected[-1][1],), (len(expected),), expected),
+                    )
+                    if commit:
+                        self.assertEqual(applied(db, "space", "A", 2, "jazz"), "duplicate")
+                        self.assertEqual(applied(db, "space", "A", 3, "folk"), "applied")
+
     def test_only_committed_prefix_survives_reopen(self):
         scope, other, author = "selected-space", "other-space", "fixture-device"
         with tempfile.TemporaryDirectory(prefix="tim-102-restart-") as temp:

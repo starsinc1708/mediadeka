@@ -118,7 +118,9 @@ journal_mode = WAL;
   Если задача отменена до получения блокировки или до фиксации, транзакция
   не публикуется. Метод возвращает ID исключённых кандидатов этой партии.
 - Таблицы `STRICT` с CHECK-ограничениями; внешние ключи включены.
-- Записи выполняются в транзакции `Immediate`.
+- Обычные записи выполняются в транзакции `Immediate`. Для миграции
+  используется отдельное соединение с `locking_mode=EXCLUSIVE` и транзакция
+  `Exclusive`. При конфликте захвата приложение сообщает `ProfileBusy`.
 - `account_source` допускает один подключённый профиль на площадку.
   При смене привязки или отключении SQLite удаляет только домашний снимок
   прежнего аккаунта. Гостевой снимок сохраняется.
@@ -131,9 +133,11 @@ journal_mode = WAL;
   Транзакция публикации удаляет новую цель из staging и добавляет
   заменённую цель в cleanup. Протокол описан в [спецификации vault](../security/credentials.md).
 - `local_playlist.revision` растёт при изменении состава или порядка.
-- `smart_playlist` содержит имя и версионированный набор правил без сохранённого
-  состава. Выборка строится из текущей медиатеки. Миграция создаёт отдельную
-  таблицу без преобразования ручных плейлистов.
+- `smart_playlist_rule` хранит определение без состава. Миграция 72 заменяет
+  таблицу `smart_playlist`, сохраняет ID, счётчик AUTOINCREMENT и правила v1.
+  Для v2 обязательны площадка и точный профиль. Несогласованную версию и
+  привязку отклоняет CHECK. Откат требует полной копии до обновления
+  по [ADR-023](../decisions/ADR-023-smart-playlist-account-binding.md).
 - Статистика хранит отдельно воспроизведения, накопления по датам и кредиты
   исполнителей. Существующий журнал не участвует в заполнении новых таблиц.
   Строка воспроизведения хранит пары провайдера и профиля звука и метаданных.
@@ -266,7 +270,7 @@ journal_mode = WAL;
 | Аккаунты | `account`, `startup`, `account_source`, `credential_staging`, `credential_cleanup`, `music_revoked` |
 | Избранное | `liked_local_record`, `liked_remote_change`, `confirmed_track_link`, `like_destinations` |
 | Каталог | `home_cache`, `music_snapshot`, `music_match`, `music_public_alias`, `catalog_entity`, `catalog_binding`, `catalog_address`, `catalog_preference` |
-| Медиатека | `local_playlist`, `local_playlist_folder`, `local_playlist_track`, `favorite_track`, `local_tag_cache`, `local_tag_cache_budget`, `smart_playlist`, `space_view`, `space_selection` |
+| Медиатека | `local_playlist`, `local_playlist_folder`, `local_playlist_track`, `favorite_track`, `local_tag_cache`, `local_tag_cache_budget`, `smart_playlist_rule`, `space_view`, `space_selection` |
 | История | `listening_history`, `collection_listening`, `queue_resume`, `local_video_resume` |
 | Видео (TIM-80/TIM-95/TIM-110) | `video_source`, `video_title`, `video_external_id`, `video_season`, `video_episode`, `video_item`, `video_match`, `video_merge`, `video_playback_state`, `video_watch_event`, `video_collection`, `video_collection_item` |
 | Статистика | `listening_stats_play`, `listening_stats_day`, `listening_stats_credit`, представления `visible_listening_stats_day` и `listening_stats_active_profile` |
@@ -295,14 +299,15 @@ journal_mode = WAL;
 | 69 | `gui.navigation` | вид каталога исполнителей в `collection_layout`, с переносом настроек альбомов и плейлистов | implemented |
 | 70 | `gui.interaction` | ширина колонок плейлиста в `track_density` | implemented |
 | 71 | `integrations.provider-contract` | журнал переноса и сверки лайков `transfer_journal` | implemented |
-| 72–74 | `domain.canonical-identity` | claims/aliases/release track, перестройка `catalog_entity` | proposed |
-| 75 | `media.personalization` | `listening_outbox`, `listenbrainz_dispatch`, `listenbrainz_receipt`, `listenbrainz_remote_snapshot` | DDL подготовлен (TIM-71), не зарегистрирован |
-| 76 | `media.madok-wave` | `track_audio`, `track_embedding`, `track_analysis_attempt`, `recommendation_event` | proposed |
+| 72 | `media.smart-playlists` | `smart_playlist_rule`, версии v1/v2 и точная привязка | implemented (TIM-153) |
+| 73–75 | `domain.canonical-identity` | claims/aliases/release track, перестройка `catalog_entity` | proposed |
+| 76 | `media.personalization` | `listening_outbox`, `listenbrainz_dispatch`, `listenbrainz_receipt`, `listenbrainz_remote_snapshot` | DDL подготовлен (TIM-71), не зарегистрирован |
+| 77 | `media.madok-wave` | `track_audio`, `track_embedding`, `track_analysis_attempt`, `recommendation_event` | proposed |
 
-Следующий свободный номер — 84. Позиции 77–83 зарезервированы за
-`media.device-sync` ([ADR-019](../decisions/ADR-019-device-sync.md), proposed).
-Интеграционный шаг владельца реестра: после настоящих версий 72–74
-добавить `&[crate::integrations::personalization::OUTBOX_MIGRATION]` на позицию 75
+Следующий свободный номер — 85. Позиции 78–84 зарезервированы за
+`media.device-sync` ([ADR-019](../decisions/ADR-019-device-sync.md), контракт принят, DDL не зарегистрирован).
+Интеграционный шаг владельца реестра: после настоящих версий 73–75
+добавить `&[crate::integrations::personalization::OUTBOX_MIGRATION]` на позицию 76
 в `app2/src/storage.rs::MIGRATIONS` только в миграционной волне с
 отдельным закрытым барьером отправки. Не переписывать применённые миграции
 и не вводить пустые версии. Точный порядок, условия и список проверок —

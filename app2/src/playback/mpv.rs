@@ -209,6 +209,7 @@ impl Mpv {
         let end = CString::new(max_seconds.to_string()).expect("numeric duration");
         let mpv = Self::initialize(&[
             (c"ao", c"pcm"),
+            (c"gapless-audio", c"no"),
             (c"ao-pcm-file", &output),
             (c"ao-pcm-waveheader", c"no"),
             (c"ao-pcm-append", c"yes"),

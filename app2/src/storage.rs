@@ -137,6 +137,15 @@ pub(crate) fn register_functions(connection: &Connection) -> Result<()> {
     Ok(())
 }
 
+const ACTIVE_ACCOUNT: &str = "
+    SELECT provider, profile_id
+    FROM account_source JOIN account USING (provider, profile_id)
+    WHERE NOT EXISTS (
+        SELECT 1 FROM music_revoked
+        WHERE provider = account.provider AND profile_id = account.profile_id
+          AND credential_ref = account.credential_ref
+    )";
+
 const MIGRATIONS: &[&[&str]] = &[
     &["CREATE TABLE account (
         provider TEXT NOT NULL,
@@ -272,6 +281,7 @@ const MIGRATIONS: &[&[&str]] = &[
     &[collection_layout::ARTIST_LAYOUT_MIGRATION],
     &[collection_layout::PLAYLIST_COLUMN_WIDTHS_MIGRATION],
     &[transfer::MIGRATION],
+    &[smart_playlists::ACCOUNT_BINDING_MIGRATION],
 ];
 
 #[derive(Clone, Debug)]
@@ -324,6 +334,7 @@ pub(crate) enum StoreError {
     PlaylistInput(String),
     ImportCancelled,
     NoProfileFolder,
+    ProfileBusy,
     NewerVersion(i64),
     BackupInvalid,
     BackupMergeOnly,
@@ -349,6 +360,7 @@ impl fmt::Display for StoreError {
             Self::PlaylistInput(message) => formatter.write_str(message),
             Self::ImportCancelled => formatter.write_str(crate::tr!("storage.import-canceled")),
             Self::NoProfileFolder => formatter.write_str(crate::tr!("storage.profile-unavailable")),
+            Self::ProfileBusy => formatter.write_str(crate::tr!("storage.profile-busy")),
             Self::NewerVersion(version) => {
                 formatter.write_str(&crate::trf!("storage.newer-version", version))
             }
@@ -371,6 +383,7 @@ impl StoreError {
                 rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked
             ),
             Self::Io(error) => error.kind() == io::ErrorKind::TimedOut,
+            Self::ProfileBusy => true,
             _ => false,
         }
     }
@@ -491,32 +504,9 @@ impl Store {
         let store = Self::with_database(directory.as_ref().join(DATABASE));
         let mut connection = store.connect()?;
         if schema_version(&connection)? < MIGRATIONS.len() {
-            let transaction =
-                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            // Another process may have migrated the profile while we waited for the writer.
-            let version = schema_version(&transaction)?;
-            for (index, migrations) in MIGRATIONS.iter().enumerate().skip(version) {
-                for migration in *migrations {
-                    transaction.execute_batch(migration)?;
-                }
-                if migrations.contains(&music::PLAYLIST_SNAPSHOT_BUDGET_MIGRATION) {
-                    music::trim_playlist_snapshots(&transaction)?;
-                }
-                if migrations.contains(&lyrics::SNAPSHOT_BUDGET_MIGRATION) {
-                    lyrics::install_lyrics_snapshot_budget(&transaction)?;
-                }
-                if migrations.contains(&home_cache::SNAPSHOT_BUDGET_MIGRATION) {
-                    home_cache::install_home_snapshot_budget(&transaction)?;
-                }
-                if migrations.contains(&playlists::TAG_CACHE_BUDGET_MIGRATION) {
-                    playlists::install_tag_cache_budget(&transaction)?;
-                }
-                if migrations.contains(&music::CATALOG_BUDGET_MIGRATION) {
-                    music::install_catalog_budget(&transaction)?;
-                }
-                transaction.pragma_update(None, "user_version", index as i64 + 1)?;
-            }
-            transaction.commit()?;
+            drop(connection);
+            store.migrate()?;
+            connection = store.connect()?;
         }
         let journal_mode: String =
             connection.pragma_query_value(None, "journal_mode", |row| row.get(0))?;
@@ -528,6 +518,45 @@ impl Store {
             eprintln!("Не удалось восстановить аудиокэш Mediadeka: {error}");
         }
         Ok(store)
+    }
+
+    fn migrate(&self) -> Result<()> {
+        let mut connection = self.connect()?;
+        connection.pragma_update(None, "locking_mode", "EXCLUSIVE")?;
+        let transaction = connection
+            .transaction_with_behavior(TransactionBehavior::Exclusive)
+            .map_err(|error| {
+                let error = StoreError::from(error);
+                if error.contended() {
+                    StoreError::ProfileBusy
+                } else {
+                    error
+                }
+            })?;
+        let version = schema_version(&transaction)?;
+        for (index, migrations) in MIGRATIONS.iter().enumerate().skip(version) {
+            for migration in *migrations {
+                transaction.execute_batch(migration)?;
+            }
+            if migrations.contains(&music::PLAYLIST_SNAPSHOT_BUDGET_MIGRATION) {
+                music::trim_playlist_snapshots(&transaction)?;
+            }
+            if migrations.contains(&lyrics::SNAPSHOT_BUDGET_MIGRATION) {
+                lyrics::install_lyrics_snapshot_budget(&transaction)?;
+            }
+            if migrations.contains(&home_cache::SNAPSHOT_BUDGET_MIGRATION) {
+                home_cache::install_home_snapshot_budget(&transaction)?;
+            }
+            if migrations.contains(&playlists::TAG_CACHE_BUDGET_MIGRATION) {
+                playlists::install_tag_cache_budget(&transaction)?;
+            }
+            if migrations.contains(&music::CATALOG_BUDGET_MIGRATION) {
+                music::install_catalog_budget(&transaction)?;
+            }
+            transaction.pragma_update(None, "user_version", index as i64 + 1)?;
+        }
+        transaction.commit()?;
+        Ok(())
     }
 
     /// Interrupted downloads keep resumable checkpoints, but a profile that

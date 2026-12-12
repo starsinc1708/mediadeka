@@ -15,8 +15,8 @@ use super::{Activate, HomeMode, Layout, MainView, Page, button, listening::Tile}
 const SPOTLIGHT_WIDTH: f32 = 880.;
 const SPOTLIGHT_ACTION_GROUP: &str = "home-spotlight-action";
 
-pub(super) fn heading(layout: Layout, editorial: bool) -> Stateful<Div> {
-    let title = if editorial {
+pub(super) fn heading(layout: Layout, mode: HomeMode) -> Stateful<Div> {
+    let title = if mode == HomeMode::ForYou {
         crate::tr!("home.for-you")
     } else {
         crate::tr!("navigation.home")
