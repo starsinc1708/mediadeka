@@ -112,6 +112,7 @@ flowchart TD
     identity --> musicbrainz
     identity --> database
     identityDecision --> identity
+    identityDecision --> localFirstPersonal
     identityDecision --> database
     boundaries --> model
     overview --> executors
