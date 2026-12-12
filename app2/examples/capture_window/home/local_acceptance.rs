@@ -6,15 +6,20 @@ use serde_json::{Value, json};
 
 use super::{
     Scene, activate_control, draw,
-    mix::{frame, wait_until},
+    mix::{activate_element, frame, wait_until},
     move_menu_cursor,
 };
-use crate::sound::{activate_accessibility, node, node_label};
+use crate::{
+    login_ux::key,
+    sound::{activate_accessibility, node, node_label},
+};
 
 const TOGGLE: &str = "home-personalization-toggle";
 const SPACE: &str = "home-space-select";
 const MODE: &str = "home-mode-select";
 const WAVE: &str = "home-general-wave";
+const TRACK_MENU: &str = r#"NamedInteger("playlist-row-menu", 0)"#;
+const WAVE_EXHAUSTED: &str = "Для локальной волны пока нет новых треков.";
 
 pub(super) async fn capture(
     id: i64,
@@ -38,6 +43,28 @@ pub(super) async fn capture(
         |tree, _| node(tree, &playlist).is_some().then_some(()),
     )
     .await?;
+    activate_control(raw, &playlist, cx)?;
+    wait_until(
+        raw,
+        cx,
+        "Меню локального трека",
+        |tree, _| {
+            tree["nodes"]
+                .as_object()?
+                .values()
+                .any(|entry| entry["element_id"] == TRACK_MENU)
+                .then_some(())
+        },
+    )
+    .await?;
+    activate_element(raw, TRACK_MENU, cx)?;
+    let menu = frame(raw, scene, output, "local-track-menu", cx)?;
+    if !node(&menu, "playlist-menu").is_some_and(|entry| entry["aria"]["role"] == "Menu")
+        || node(&menu, "track-radio-action").is_some()
+    {
+        return Err(io::Error::other("У локального трека доступно контекстное радио.").into());
+    }
+    key(raw, "escape", cx)?;
     activate_control(raw, "home-page", cx)?;
     wait_until(
         raw,
@@ -165,8 +192,7 @@ pub(super) async fn capture(
         |tree, _| {
             let position = node(tree, "player-progress")?["aria"]["numeric_value"].as_f64()?;
             let title = node_label(tree, "player-track")?;
-            (node_label(tree, "home-wave-activity-status")
-                == Some("Локальная волна пополняет очередь")
+            (node(tree, "right-panel-close").is_some()
                 && (title == "Локальная запись" || title.starts_with("Архивная запись"))
                 && position > 0.1)
                 .then_some(position)
@@ -178,9 +204,36 @@ pub(super) async fn capture(
     let wave = view.update(cx, |view, _, cx| {
         view.home_listening_playback_for_capture(cx)
     })?;
-    if wave["playing"] != true || wave["length"].as_u64().unwrap_or_default() == 0 {
-        return Err(io::Error::other("В локальной волне нет играющей очереди.").into());
+    let wave_queue = view.update(cx, |view, _, cx| view.home_mix_queue_for_capture(cx))?;
+    if wave["playing"] != true
+        || wave["length"] != 2
+        || !wave_queue.is_some_and(|snapshot| {
+            snapshot["queue"].as_array().is_some_and(|entries| {
+                entries.len() == 2
+                    && entries.iter().all(|entry| {
+                        entry["recording"].is_null()
+                            && entry["origins"].as_array().is_some_and(Vec::is_empty)
+                    })
+                    && entries
+                        .iter()
+                        .any(|entry| entry["title"] == "Локальная запись")
+                    && entries.iter().any(|entry| {
+                        entry["title"]
+                            .as_str()
+                            .is_some_and(|title| title.starts_with("Архивная запись"))
+                    })
+            })
+        })
+    {
+        return Err(io::Error::other("Локальная волна не играет обе тестовые записи.").into());
     }
+    activate_control(raw, "right-panel-close", cx)?;
+    let exhausted = wait_until(raw, cx, WAVE_EXHAUSTED, |tree, _| {
+        (node_label(tree, "home-mix-status") == Some(WAVE_EXHAUSTED)).then_some(())
+    })
+    .await;
+    frame(raw, scene, output, "local-wave-exhausted", cx)?;
+    exhausted?;
     let gpu = raw.update(cx, |_, window, _| {
         window.gpu_specs().map(|gpu| format!("{gpu:?}"))
     })?;
@@ -193,8 +246,10 @@ pub(super) async fn capture(
             "queue_when_disabled": disabled,
             "measured_ms": 15000,
             "measured_plays": 2,
+            "track_radio_available": false,
             "wave_queue": wave,
             "wave_position_seconds": position,
+            "wave_exhausted_status": WAVE_EXHAUSTED,
         }))?,
     )?;
     Ok(())
