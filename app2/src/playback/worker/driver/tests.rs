@@ -29,6 +29,7 @@ fn windows_reopens_after_libmpv_shutdown() {
         output_mode: Default::default(),
         automatic: false,
         source_start: Default::default(),
+        preparation_revision: Default::default(),
         entry: Box::new(QueueEntry {
             playlist_revision: None,
             recommendations: Vec::new(),

@@ -43,7 +43,8 @@ pub(crate) use queue_resume::{QueueResume, QueueResumePlan, QueueResumeUpdate};
 pub(crate) use shared_room::SharedRoomAudio;
 pub(crate) use sleep::SleepTimer;
 pub(crate) use sound_preferences::{
-    EqBand, EqPreset, EqualizerSettings, MAX_BANDS, Normalization, SoundPreferences,
+    AudioSource, EqBand, EqPreset, EqualizerSettings, MAX_BANDS, Normalization,
+    PlaybackPreferences, SoundPreferences,
 };
 use source_choice::SourceStart;
 pub(crate) use source_choice::{
@@ -56,6 +57,7 @@ use worker::{Command, Frame, Worker};
 
 const DEFAULT_AUDIO_DEVICE: &str = "auto";
 const PREFETCH_TAIL: Duration = Duration::from_secs(20);
+const MAX_PREPARATION_ENTRIES: usize = 2;
 
 #[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
 pub(crate) struct RecommendationOrigin {
@@ -71,6 +73,26 @@ pub(crate) struct QueueEntry {
     pub index: usize,
     pub track: PlaylistTrack,
     pub recommendations: Vec<RecommendationOrigin>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum PreparationStatus {
+    Preparing,
+    SourceReady,
+    AudioReady,
+    Unavailable,
+}
+
+#[derive(Clone, PartialEq)]
+pub(crate) struct UpcomingPreparation {
+    pub entry: QueueEntry,
+    pub status: PreparationStatus,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct PreparationRevision {
+    queue: u64,
+    source: u64,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -298,6 +320,7 @@ pub(crate) struct Playback {
     collection_update: Option<CollectionProgressUpdate>,
     prefetched_near_end: bool,
     prefer_uncensored: bool,
+    playback: PlaybackPreferences,
     source_priority: SourcePriority,
     source_profile: Option<String>,
     source_revision: u64,
@@ -386,6 +409,18 @@ impl Playback {
         self.sound_source().or(self.frame.paused_source.as_ref())
     }
 
+    pub(crate) fn preparation(&self) -> &[UpcomingPreparation] {
+        if self.frame.preparation_revision == self.preparation_revision() {
+            &self.frame.preparation
+        } else {
+            &[]
+        }
+    }
+
+    pub(crate) fn prefetch_count(&self) -> usize {
+        usize::from(self.playback.prefetch_count).min(MAX_PREPARATION_ENTRIES)
+    }
+
     pub(crate) fn is_uncensored(&self) -> bool {
         self.frame.generation == self.generation
             && self.frame.uncensored
@@ -397,7 +432,17 @@ impl Playback {
     }
 
     pub(crate) fn set_prefer_uncensored(&mut self, prefer: bool) {
-        self.prefer_uncensored = prefer;
+        if self.prefer_uncensored != prefer {
+            self.prefer_uncensored = prefer;
+            self.invalidate_preparation();
+        }
+    }
+
+    pub(crate) fn set_playback_preferences(&mut self, settings: PlaybackPreferences) {
+        if self.playback != settings {
+            self.playback = settings;
+            self.invalidate_preparation();
+        }
     }
 
     pub(crate) fn set_source_priority(&mut self, priority: SourcePriority, profile: Option<&str>) {
@@ -406,7 +451,12 @@ impl Playback {
         }
         self.source_priority = priority;
         self.source_profile = profile.map(str::to_owned);
+        self.invalidate_preparation();
+    }
+
+    pub(crate) fn invalidate_preparation(&mut self) {
         self.source_revision = self.source_revision.wrapping_add(1);
+        self.frame.preparation = Arc::default();
         self.update_prefetch(false);
     }
 
@@ -940,6 +990,7 @@ impl Playback {
 
     pub(crate) fn suspend_for_video(&mut self) -> Option<VideoAudioStop> {
         self.video_holds_audio = true;
+        self.frame.preparation = Arc::default();
         self.worker.as_ref()?;
         let (reply, stopped) = async_channel::bounded(1);
         self.send(Command::StopForVideo(reply));
@@ -1250,6 +1301,7 @@ impl Playback {
             .then_some(frame.position);
         frame.completed = false;
         self.frame = frame;
+        self.frame.preparation = Arc::default();
         self.settle_requested_volume();
         self.resume_position = None;
         self.prefetched_near_end = false;
@@ -1402,6 +1454,13 @@ impl Playback {
     fn profile_source_preference(&self) -> SourcePreference {
         match self.source_priority {
             SourcePriority::Automatic => SourcePreference::Automatic,
+            SourcePriority::Original | SourcePriority::Ordered => SourcePreference::Ranked {
+                original: self.source_priority == SourcePriority::Original,
+                settings: self.playback.clone(),
+            },
+            SourcePriority::PreferProvider(provider) if !self.playback.fallback => {
+                SourcePreference::StrictProfile(provider, self.source_profile.clone())
+            }
             SourcePriority::PreferProvider(provider) => {
                 SourcePreference::ProfilePriority(provider, self.source_profile.clone())
             }
@@ -1461,6 +1520,7 @@ impl Playback {
         self.frame.uncensored = false;
         self.frame.sound = SoundDetails::default();
         self.frame.sound.strict_source = source_start.strict_retry();
+        self.frame.preparation = Arc::default();
         self.send(Command::Load {
             entry: Box::new(entry),
             position,
@@ -1470,6 +1530,7 @@ impl Playback {
             output_mode: self.output_mode,
             automatic: automatic_from.is_some(),
             source_start,
+            preparation_revision: self.preparation_revision(),
         });
         self.update_prefetch(false);
     }
@@ -1481,14 +1542,27 @@ impl Playback {
             if self.worker.is_none() {
                 return;
             }
+            let preference = self.profile_source_preference();
             self.send(Command::Prefetch {
-                entries: if self.profile_source_preference().allows_prefetch() {
-                    self.upcoming().cloned().collect()
+                entries: if !self.video_holds_audio && preference.allows_prefetch() {
+                    self.upcoming()
+                        .take(self.prefetch_count())
+                        .cloned()
+                        .collect()
                 } else {
                     Vec::new()
                 },
                 near_end,
+                preference,
+                revision: self.preparation_revision(),
             });
+        }
+    }
+
+    fn preparation_revision(&self) -> PreparationRevision {
+        PreparationRevision {
+            queue: self.queue.replacement_revision(),
+            source: self.source_revision,
         }
     }
 
@@ -1573,6 +1647,7 @@ impl Playback {
     }
 
     fn engine_failed(&mut self, error: &str) {
+        self.frame.preparation = Arc::default();
         self.output_mode_request_sequence = None;
         if let Some(worker) = self.worker.take() {
             self.listening_checkpoints

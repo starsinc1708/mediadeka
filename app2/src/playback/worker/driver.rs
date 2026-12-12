@@ -24,8 +24,8 @@ use std::{
 use async_channel::Sender;
 
 use super::super::{
-    AudioQuality, AudioSupport, DEFAULT_AUDIO_DEVICE, Normalization, OutputMode, SignalFormat,
-    dlna,
+    AudioQuality, AudioSupport, DEFAULT_AUDIO_DEVICE, Normalization, OutputMode,
+    PreparationRevision, SignalFormat, dlna,
     mpv::{Event, Mpv},
     output::exclusive_backend,
     relay::Relay,
@@ -179,6 +179,7 @@ fn run_driver(
         if driver.frame.generation == signals.requested.load(Ordering::Acquire) {
             driver.poll_room(Instant::now());
         }
+        driver.poll_preparation();
         let checkpoint_result =
             checkpoint_reply.map(|reply| (reply, driver.stop_for_listening_checkpoint()));
         if checkpoint_result.is_none() {
@@ -199,6 +200,7 @@ fn run_driver(
             break;
         }
     }
+    driver.clear_preparation();
     let _ = driver.stop();
 }
 
@@ -243,7 +245,7 @@ impl Driver {
         self.measured_play = None;
         self.listening.discontinuity();
         self.mpv = None;
-        self.prefetch = None;
+        self.clear_preparation();
         self.frame.checkpoint_stopped |= self.frame.completed
             || matches!(
                 self.frame.status,
@@ -270,6 +272,37 @@ impl Driver {
             Some(deadline.map_or(TICK, |wait| wait.min(TICK)))
         } else {
             deadline
+        }
+    }
+
+    fn set_preparation_revision(&mut self, revision: PreparationRevision) {
+        if self.frame.preparation_revision != revision {
+            self.clear_preparation();
+            self.frame.preparation_revision = revision;
+        }
+    }
+
+    fn clear_preparation(&mut self) {
+        if let Some(prefetch) = &mut self.prefetch {
+            prefetch.set_enabled(false);
+            prefetch.clear();
+        }
+        self.frame.preparation = Arc::default();
+    }
+
+    fn poll_preparation(&mut self) {
+        if self.frame.sleep_halted || matches!(self.frame.status, Status::Failed(_)) {
+            self.clear_preparation();
+            return;
+        }
+        if let Some(prefetch) = &mut self.prefetch {
+            prefetch.set_enabled(
+                self.opening.is_none()
+                    && !self.room.active
+                    && self.frame.generation == self.signals.requested.load(Ordering::Acquire)
+                    && matches!(self.frame.status, Status::Playing | Status::Paused),
+            );
+            prefetch.publish(&mut self.frame.preparation);
         }
     }
 
@@ -306,7 +339,7 @@ impl Driver {
         self.frame.sleep_timer = None;
         self.frame.sleep_halted = true;
         self.cancel_transition();
-        self.prefetch = None;
+        self.clear_preparation();
         if self.frame.completed || matches!(self.frame.status, Status::Idle | Status::Failed(_)) {
             return;
         }
@@ -343,7 +376,12 @@ impl Driver {
                 output_mode,
                 automatic,
                 source_start,
+                preparation_revision,
             } => {
+                self.set_preparation_revision(preparation_revision);
+                if let Some(prefetch) = &mut self.prefetch {
+                    prefetch.set_enabled(false);
+                }
                 if self.closing_checkpoint {
                     self.frame.clear_track();
                     self.frame.position = position;
@@ -434,6 +472,7 @@ impl Driver {
                 return;
             }
             Command::RejectTransition => {
+                self.clear_preparation();
                 self.reset_transition();
                 self.frame.status = Status::Idle;
                 self.frame.completed = true;
@@ -442,15 +481,21 @@ impl Driver {
                 self.frame.source = None;
                 self.stop()
             }
-            Command::Prefetch { entries, near_end } => {
-                if self.frame.sleep_halted {
+            Command::Prefetch {
+                entries,
+                near_end,
+                preference,
+                revision,
+            } => {
+                self.set_preparation_revision(revision);
+                if self.frame.sleep_halted || self.room.active {
                     return;
                 }
                 if self.prefetch.is_none() && !entries.is_empty() {
                     self.prefetch = Prefetch::spawn().ok();
                 }
                 if let Some(prefetch) = &mut self.prefetch {
-                    prefetch.replace(entries, near_end);
+                    prefetch.replace(entries, near_end, preference);
                 }
                 return;
             }
@@ -460,6 +505,7 @@ impl Driver {
                 return;
             }
             Command::StopForVideo(reply) => {
+                self.clear_preparation();
                 self.frame.sleep_timer = None;
                 self.frame.sleep_halted = false;
                 let position = (self.opening.is_some()
@@ -1203,6 +1249,7 @@ fn rapid_plays_keep_both_final_checkpoints_before_the_player_reads_them() {
             output_mode: crate::playback::OutputMode::Shared,
             automatic: false,
             source_start: Default::default(),
+            preparation_revision: Default::default(),
         },
         &sender,
     );
@@ -1290,6 +1337,7 @@ fn listening_checkpoint_acknowledges_after_the_final_frame_and_measurement() {
                 output_mode: crate::playback::OutputMode::Shared,
                 automatic: false,
                 source_start: Default::default(),
+                preparation_revision: Default::default(),
             },
         )
         .unwrap();

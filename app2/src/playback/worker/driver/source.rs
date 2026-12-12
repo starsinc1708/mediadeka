@@ -41,6 +41,7 @@ pub(super) struct Pending {
 struct Selected {
     candidate: Candidate,
     source: SoundSource,
+    prepared_remote: bool,
     account: Option<Account>,
     metadata_account: Option<Account>,
     statistics_eligible: bool,
@@ -62,6 +63,7 @@ impl Driver {
             selected: Some(Selected {
                 candidate: source.candidate,
                 source: source.source,
+                prepared_remote: false,
                 account: source.account,
                 metadata_account: source.metadata_account,
                 statistics_eligible: source.statistics_eligible,
@@ -130,7 +132,7 @@ impl Driver {
         let prefetched = if source_start.preference.allows_prefetch() {
             self.prefetch
                 .as_mut()
-                .and_then(|prefetch| prefetch.take(&entry))
+                .and_then(|prefetch| prefetch.take(&entry, &source_start.preference))
         } else {
             None
         };
@@ -158,6 +160,7 @@ impl Driver {
                     pending.selected = Some(Selected {
                         candidate: local.candidate,
                         source: local.source,
+                        prepared_remote: false,
                         account: local.account,
                         metadata_account: local.metadata_account,
                         statistics_eligible: local.statistics_eligible,
@@ -248,6 +251,11 @@ impl Driver {
         if self.frame.generation != self.signals.requested.load(Ordering::Acquire) {
             return Ok(());
         }
+        let prepared_remote = self
+            .pending
+            .as_ref()
+            .and_then(|pending| pending.prefetched.as_ref())
+            .is_some_and(|ticket| ticket.matches_remote(&input));
         let account = input.account;
         let started_at = Instant::now();
         #[cfg(all(test, windows))]
@@ -277,6 +285,7 @@ impl Driver {
             pending.selected = Some(Selected {
                 candidate: input.candidate,
                 source: input.source,
+                prepared_remote,
                 account: account.clone(),
                 metadata_account: input.metadata_account,
                 statistics_eligible: input.statistics_eligible,
@@ -357,7 +366,10 @@ impl Driver {
             && self.frame.sound.time_to_sound_ms.is_none()
             && let Some(pending) = &mut self.pending
             && let Some(Selected {
-                candidate, source, ..
+                candidate,
+                source,
+                prepared_remote,
+                ..
             }) = pending.selected.take()
             && candidate != Candidate::File
         {
@@ -372,7 +384,9 @@ impl Driver {
                 self.frame.duration = None;
             }
             let reason = format!("{}: {}", source.label(), error.into_message());
-            pending.rejected.push((candidate, reason.clone()));
+            if !prepared_remote || pending.prefetched.take().is_none() {
+                pending.rejected.push((candidate, reason.clone()));
+            }
             match self.stop_input().and_then(|_| self.resolve()) {
                 Ok(()) => {
                     self.frame.status = Status::Loading;
@@ -442,6 +456,7 @@ impl Driver {
                 account,
                 metadata_account,
                 statistics_eligible,
+                ..
             }) = pending.selected
         {
             self.measured_play = statistics_eligible.then(|| {

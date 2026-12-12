@@ -21,26 +21,24 @@ pub(super) fn observe(event: Event) {
     }
 }
 
-fn test_prefetch() -> (
-    Prefetch,
-    Arc<Mutex<Option<Task>>>,
-    async_channel::Receiver<()>,
-) {
-    let requests = Arc::new(Mutex::new(None));
+fn test_prefetch() -> (Prefetch, async_channel::Receiver<()>) {
     let (wake, receiver) = async_channel::bounded(1);
     (
         Prefetch {
-            requests: Arc::clone(&requests),
+            requests: Arc::new(Mutex::new(VecDeque::new())),
             wake,
-            upcoming: None,
+            preference: SourcePreference::default(),
+            upcoming: Vec::new(),
+            enabled: true,
         },
-        requests,
         receiver,
     )
 }
 
-fn pending(requests: &Mutex<Option<Task>>) -> Task {
-    requests.lock().unwrap().take().unwrap()
+fn start_pending(prefetch: &Prefetch) -> Task {
+    let task = prefetch.pending().pop_front().unwrap();
+    assert!(task.ticket.begin(Instant::now()));
+    task
 }
 
 fn recording(index: usize) -> QueueEntry {
@@ -54,48 +52,142 @@ fn recording(index: usize) -> QueueEntry {
 }
 
 #[test]
-fn failed_preparation_retries_are_bounded() {
-    assert_eq!(retry_delay(1), Some(RETRY_DELAY));
-    assert_eq!(retry_delay(MAX_ATTEMPTS - 1), Some(RETRY_DELAY));
-    assert_eq!(retry_delay(MAX_ATTEMPTS), None);
+fn failure_backs_off_without_blocking_the_second_occurrence_and_retries_are_bounded() {
+    let (mut prefetch, _wake) = test_prefetch();
+    prefetch.replace(
+        vec![recording(1), recording(2)],
+        false,
+        SourcePreference::Automatic,
+    );
+    let first = start_pending(&prefetch);
+    first.ticket.finish(None);
+    assert!(!first.ticket.needs_work(Instant::now()));
+    assert_eq!(start_pending(&prefetch).entry.index, 2);
+
+    for attempt in 1..MAX_ATTEMPTS {
+        let now = first.ticket.state().last_attempt.unwrap() + RETRY_DELAY;
+        assert!(first.ticket.begin(now), "retry {attempt}");
+        first.ticket.finish(None);
+    }
+    assert_eq!(first.ticket.snapshot(), PreparationStatus::Unavailable);
+    assert!(!first.ticket.needs_work(Instant::now() + RETRY_DELAY));
 }
 
 #[test]
-fn audio_prefetch_only_tracks_the_first_upcoming_occurrence() {
-    let (mut prefetch, requests, _wake) = test_prefetch();
-    prefetch.replace(vec![recording(1), recording(2)], false);
-    let initial = pending(&requests);
+fn keeps_two_actual_occurrences_and_reuses_one_ticket_for_duplicate_recordings() {
+    let (mut prefetch, _wake) = test_prefetch();
+    let first = recording(1);
+    let mut duplicate = first.clone();
+    duplicate.index = 4;
+    prefetch.replace(
+        vec![first, duplicate, recording(3)],
+        false,
+        SourcePreference::Automatic,
+    );
+    let initial = start_pending(&prefetch);
     assert_eq!(initial.entry.index, 1);
-
-    prefetch.replace(vec![recording(3), recording(1)], false);
-    let replacement = pending(&requests);
-    assert!(initial.ticket.0.cancelled.load(Ordering::Acquire));
-    assert_eq!(replacement.entry.index, 3);
-    assert!(!replacement.ticket.0.cancelled.load(Ordering::Acquire));
+    assert!(prefetch.pending().is_empty());
+    let mut snapshot = Arc::default();
+    prefetch.publish(&mut snapshot);
+    assert_eq!(
+        snapshot
+            .iter()
+            .map(|item| item.entry.index)
+            .collect::<Vec<_>>(),
+        [1, 4]
+    );
 
     prefetch.replace(
-        vec![
-            entry(7, Some(Media::File("local.wav".into()))),
-            recording(3),
-        ],
-        true,
+        vec![recording(3), recording(1)],
+        false,
+        SourcePreference::Automatic,
     );
-    assert!(replacement.ticket.0.cancelled.load(Ordering::Acquire));
-    assert!(requests.lock().unwrap().is_none());
+    assert!(!initial.ticket.0.cancelled.load(Ordering::Acquire));
+    assert_eq!(start_pending(&prefetch).entry.index, 3);
+
+    prefetch.replace(vec![recording(3)], false, SourcePreference::Automatic);
+    assert!(initial.ticket.0.cancelled.load(Ordering::Acquire));
+    assert!(prefetch.pending().is_empty());
 }
 
 #[test]
 fn completed_attempts_are_eligible_for_one_renewal_in_the_final_window() {
-    let (mut prefetch, requests, _wake) = test_prefetch();
-    prefetch.replace(vec![recording(1)], false);
-    let initial = pending(&requests);
-    initial.ticket.0.finished.store(true, Ordering::Release);
+    let (mut prefetch, _wake) = test_prefetch();
+    prefetch.replace(vec![recording(1)], false, SourcePreference::Automatic);
+    let initial = start_pending(&prefetch);
+    initial.ticket.state().completed = true;
 
-    prefetch.replace(vec![recording(1)], false);
-    assert!(requests.lock().unwrap().is_none());
-    prefetch.replace(vec![recording(1)], true);
-    assert_eq!(pending(&requests).entry.index, 1);
+    prefetch.replace(vec![recording(1)], false, SourcePreference::Automatic);
+    assert!(prefetch.pending().is_empty());
+    prefetch.replace(vec![recording(1)], true, SourcePreference::Automatic);
+    assert_eq!(start_pending(&prefetch).entry.index, 1);
     assert!(initial.ticket.0.cancelled.load(Ordering::Acquire));
-    prefetch.replace(vec![recording(1)], true);
-    assert!(requests.lock().unwrap().is_none());
+    prefetch.replace(vec![recording(1)], true, SourcePreference::Automatic);
+    assert!(prefetch.pending().is_empty());
+}
+
+#[test]
+fn foreground_load_cancels_running_work_and_keeps_unstarted_work_suspended() {
+    let (mut prefetch, _wake) = test_prefetch();
+    prefetch.replace(
+        vec![recording(1), recording(2)],
+        false,
+        SourcePreference::Automatic,
+    );
+    let initial = start_pending(&prefetch);
+    prefetch.set_enabled(false);
+    assert!(initial.ticket.0.cancelled.load(Ordering::Acquire));
+    assert!(prefetch.pending().is_empty());
+    assert!(
+        prefetch
+            .take(&recording(1), &SourcePreference::Automatic)
+            .is_none()
+    );
+    prefetch.set_enabled(true);
+    prefetch.drive();
+    let second = start_pending(&prefetch);
+    assert_eq!(second.entry.index, 2);
+
+    prefetch.replace(
+        vec![recording(2)],
+        false,
+        SourcePreference::ProfilePriority(ProviderId::YandexMusic, Some("other-profile".into())),
+    );
+    assert!(second.ticket.0.cancelled.load(Ordering::Acquire));
+    assert_eq!(start_pending(&prefetch).entry.index, 2);
+}
+
+#[test]
+fn warms_file_bytes_and_drops_expired_audio() {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(file.path(), b"fixture audio").unwrap();
+    let entry = entry(1, Some(Media::File(file.path().to_path_buf())));
+    let ticket = Ticket::default();
+    ticket.finish(prepare(
+        &entry,
+        &AtomicBool::new(false),
+        &SourcePreference::Automatic,
+    ));
+    assert_eq!(ticket.snapshot(), PreparationStatus::AudioReady);
+    ticket.state().value.as_mut().unwrap().expires = Instant::now();
+    assert!(ticket.ready().is_none());
+    assert_eq!(ticket.snapshot(), PreparationStatus::Unavailable);
+    assert!(ticket.state().value.is_none());
+}
+
+#[test]
+fn signed_urls_shorten_ticket_lifetime_in_seconds_or_milliseconds() {
+    let wall = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+    assert_eq!(
+        signed_url_lifetime("https://example.test/stream?Expires=1800000011", wall),
+        Some(Duration::from_secs(10))
+    );
+    assert_eq!(
+        signed_url_lifetime("https://example.test/stream?exp=1800000000500", wall),
+        Some(Duration::ZERO)
+    );
+    assert_eq!(
+        signed_url_lifetime("https://example.test/stream?a=1", wall),
+        None
+    );
 }

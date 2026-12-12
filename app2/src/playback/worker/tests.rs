@@ -51,6 +51,44 @@ fn playback_with_open_worker(volume: f64) -> (Playback, mpsc::Receiver<Message>)
 }
 
 #[test]
+fn preparation_commands_follow_repeat_shuffle_and_the_configured_window() {
+    let (mut playback, requests) = playback_with_open_worker(1.);
+    let make = |index| {
+        super::super::tests::entry(
+            index,
+            Some(crate::playlist::Media::File(
+                format!("track-{index}.wav").into(),
+            )),
+        )
+    };
+    let next_window = || loop {
+        if let Command::Prefetch { entries, .. } = next_command(&requests) {
+            break entries
+                .into_iter()
+                .map(|entry| entry.index)
+                .collect::<Vec<_>>();
+        }
+    };
+
+    playback.play((0..4).map(make).collect(), 3);
+    assert!(next_window().is_empty());
+    playback.cycle_repeat();
+    assert_eq!(next_window(), [0, 1]);
+    playback.set_playback_preferences(super::super::PlaybackPreferences {
+        prefetch_count: 1,
+        ..Default::default()
+    });
+    assert_eq!(next_window(), [0]);
+    playback.cycle_repeat();
+    assert!(next_window().is_empty());
+
+    playback.cycle_repeat();
+    assert!(next_window().is_empty());
+    playback.play_shuffled((4..8).map(make).collect());
+    assert_eq!(next_window(), [playback.queued(1).unwrap().1.index]);
+}
+
+#[test]
 fn leaving_bit_perfect_restores_volume_after_the_mode_switch() {
     let (mut playback, requests) = playback_with_open_worker(0.4);
     playback.apply_output_mode(OutputMode::BitPerfect);
