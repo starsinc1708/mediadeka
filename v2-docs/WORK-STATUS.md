@@ -11,6 +11,21 @@ sources:
 
 ## TIM-154, TIM-155, TIM-119, TIM-141 · Подготовка к живой приёмке
 
+Код db3416aeb5de4f0bdf7f61fa6e002c2767d57db6, рабочее дерево перед
+сборкой чистое. Windows x64 dev, 12 декабря 2026 UTC+4. Целевые проверки
+на коммите дали 235 успешных, 18 пропущенных, 0 ошибок. fmt, Clippy
+--all-targets с -D warnings, docs, comments, architecture и gui прошли.
+Проверены workspace14/transfer/preview.png и распаковка ZIP. SHA-256
+
+- 20:42:20 debug/mediadeka.exe
+  FB8572E27CC14E4A8A22C1000AF079A7598CD66125BEFA96E558C4E9229FED90
+- 20:42:34 debug/examples/capture-window.exe
+  9D8270D2BE11EB855EB528AC1E1A91DD38E3414A68BD8A89292389A1D8A88FB6
+- 20:42:38 C:/Users/starsinc/Downloads/Mediadeka-Windows-x64-library-sync-db3416ae.zip
+  C5967E453A8FFBEE7043DAD3005E9FBDACF62DD5A22CB882A89F0AAA214AD69A
+- 20:43:13 app2/target/debug/build/mediadeka/818bd2947b1686d3/out/mediadeka-818bd2947b1686d3.exe
+  05EAFFC1107FB404B9B0127680B27EC5452BEA6E4D8B044FBE77A8C8F0C3F6C9
+
 Loopback на рабочем дереве проверил потерю ответа о создании,
 отложенное подтверждение, защиту после отказа второго пакета и суточный
 Retry-After в новом процессе без выхода в сеть. Целевой набор дал
