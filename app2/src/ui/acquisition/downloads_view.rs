@@ -81,11 +81,13 @@ impl MainView {
             QueueStatus::Ready => None,
         };
         presentation::stack()
-            .child(presentation::intro(
-                crate::tr!("acq.download-title"),
-                crate::tr!("acq.download-hint"),
-                cx,
-            ))
+            .child(
+                self.acquisition_anchor(true, cx)
+                    .text_size(gpui::px(crate::ui::fluid_glass::tokens::text::CARD_TITLE))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(crate::tr!("acq.download-title")),
+            )
+            .child(presentation::note(crate::tr!("acq.download-hint"), cx))
             .child(self.acquisition_storage_quota(editable, cx))
             .when_some(banner, |section, (label, tone)| {
                 section.child(presentation::state("acq-download-state", label, tone, cx))

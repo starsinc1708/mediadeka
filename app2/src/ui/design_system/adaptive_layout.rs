@@ -128,7 +128,7 @@ impl TrackDensity {
     pub(in crate::ui) const fn row_height(self) -> f32 {
         match self {
             Self::Compact => 36.,
-            Self::Standard => 42.,
+            Self::Standard => 48.,
             Self::Comfortable => 54.,
         }
     }

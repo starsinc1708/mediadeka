@@ -32,6 +32,7 @@ use crate::{
             scrollbar::ScrollSurface,
         },
         design_system::motion::{ExitingSpans, MOTION, out_cubic},
+        fluid_glass::tokens::{radius, space, text},
         music::detail::hero_motion::{HeroMotion, cover_span, painted_fragment},
         theme::{ACCENT, ELEVATED, NAV_LINK_HOVER, secondary, surface_border},
     },
@@ -456,8 +457,8 @@ impl MainView {
         })
         .w_full()
         .h(px(pin_row_height(compact)))
-        .gap(px(9.))
-        .rounded(px(9.))
+        .gap(px(space::SM))
+        .rounded(px(radius::CONTROL))
         .when_some(appearing, |item, (_, started)| {
             let progress =
                 out_cubic(started.elapsed().as_secs_f32() / MOTION.normal().as_secs_f32());
@@ -468,8 +469,13 @@ impl MainView {
             item.justify_center()
                 .tooltip(guise::tooltip(pin.title.clone()))
         })
-        .when(!compact, |item| item.px(px(9.)))
-        .when(selected, |item| item.bg(rgb(ELEVATED)))
+        .when(!compact, |item| item.px(px(space::SM)))
+        .when(selected, |item| {
+            crate::ui::design_system::controls::selection_surface(
+                item,
+                self.fluid_high_contrast(cx),
+            )
+        })
         .hover(|style| style.bg(rgb(NAV_LINK_HOVER)))
         .child(pin_art(pin))
         .when(!compact, |item| {
@@ -478,7 +484,7 @@ impl MainView {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_size(px(13.))
+                    .text_size(px(text::METADATA))
                     .font_weight(if selected {
                         FontWeight::SEMIBOLD
                     } else {
@@ -489,7 +495,7 @@ impl MainView {
             .child(
                 div()
                     .flex_none()
-                    .text_size(px(11.))
+                    .text_size(px(text::UTILITY))
                     .text_color(secondary())
                     .child(kind_label(pin.id.kind)),
             )

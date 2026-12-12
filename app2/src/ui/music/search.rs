@@ -34,7 +34,6 @@ use crate::{
         design_system::controls::ControlVariant,
         fluid_glass::tokens,
         playlist::navigation::Destination,
-        theme::surface_border,
         workspace::{MusicTarget, Page, PageState, Route, SearchLocation, SearchResultKey, Target},
     },
 };
@@ -1125,9 +1124,7 @@ impl MainView {
                     .aria_label(crate::tr!("search.categories"))
                     .flex()
                     .flex_wrap()
-                    .gap(px(4.))
-                    .border_b_1()
-                    .border_color(surface_border())
+                    .gap(px(tokens::space::XS))
                     .children(
                         [
                             (ObjectKind::Track, crate::tr!("library.tracks")),
@@ -1190,6 +1187,38 @@ impl MainView {
                         IconName::Search,
                         cx,
                     ))
+                },
+            )
+            .when(
+                link && !pending
+                    && !search.submitted
+                    && self.workspace.search.text(cx).trim() == query,
+                |page| {
+                    let address = query.clone();
+                    page.child(
+                        div().flex().child(
+                            ControlVariant::SecondaryButton
+                                .text_button(
+                                    Button::new(
+                                        "music-search-check-link",
+                                        crate::tr!("search.check-link"),
+                                    )
+                                    .variant(Variant::Light)
+                                    .tab_order(42),
+                                    controls,
+                                )
+                                .on_click(cx.listener(move |view, _, window, cx| {
+                                    if view.music_page() == Page::Search
+                                        && view.workspace.search.text(cx).trim() == address
+                                        && !view.music.search.submitted
+                                        && !view.global_search_pending()
+                                    {
+                                        view.focus_workspace_page();
+                                        view.submit_global_search(window, cx);
+                                    }
+                                })),
+                        ),
+                    )
                 },
             )
             .when_some(search.direct.clone(), |page, (object, url)| {

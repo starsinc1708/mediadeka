@@ -123,6 +123,17 @@ impl HeroSize {
         }
     }
 
+    pub(super) fn artist(width: f32, compact: bool) -> Self {
+        let room = hero_room(width);
+        let edge: f32 = if compact { 94. } else { 176. + 40. * room };
+        Self {
+            cover: edge.min((width * 0.34).max(44.)),
+            title: if compact { 36. } else { 40. + 4. * room },
+            gap: if compact { space::MD } else { space::XL },
+            vertical_inset: if compact { space::SM } else { space::LG },
+        }
+    }
+
     pub(in crate::ui) fn expanded_height(self) -> f32 {
         self.cover + self.vertical_inset * 2.
     }
@@ -398,6 +409,59 @@ pub(in crate::ui) fn monthly_audience(details: &ArtistDetails) -> Option<String>
     )
 }
 
+pub(super) fn artist_audience(details: &ArtistDetails) -> Option<(String, String)> {
+    if let Some(count) = details.monthly_listeners {
+        let stem = "count.monthly-listener";
+        return Some((
+            crate::localization::format_count(crate::localization::active(), count, stem),
+            editorial_count(count, stem),
+        ));
+    }
+    if let Some(caption) = &details.monthly_listeners_caption {
+        return Some((caption.clone(), caption.clone()));
+    }
+    let count = details.followers?;
+    let stem = "count.follower";
+    Some((
+        crate::localization::format_count(crate::localization::active(), count, stem),
+        editorial_count(count, stem),
+    ))
+}
+
+pub(super) fn editorial_count(count: u64, stem: &str) -> String {
+    editorial_count_for(crate::localization::active(), count, stem)
+}
+
+fn editorial_count_for(locale: crate::localization::Locale, count: u64, stem: &str) -> String {
+    use crate::localization::{format_count, format_for, text_for};
+
+    let units = [
+        (1_000_000_000_000, "catalog.number-trillions"),
+        (1_000_000_000, "catalog.number-billions"),
+        (1_000_000, "catalog.number-millions"),
+        (1_000, "catalog.number-thousands"),
+    ];
+    let Some((base, unit)) = units
+        .into_iter()
+        .find(|&(base, _)| count >= 100_000 && count >= base - base / 2_000)
+    else {
+        return format_count(locale, count, stem);
+    };
+    let value = count as f64 / base as f64;
+    let precision = usize::from(value < 100. && (value * 10.).round() % 10. != 0.);
+    let number = format!(
+        "{}{}",
+        locale.decimal(value, precision),
+        text_for(locale, unit)
+    );
+    let plural = if locale == crate::localization::Locale::Russian {
+        "many"
+    } else {
+        "other"
+    };
+    format_for(locale, &format!("{stem}.{plural}"), &[("number", &number)])
+}
+
 pub(in crate::ui) fn primary_icon(icon: IconName) -> guise::Icon {
     guise::Icon::new(icon)
         .pixel_size(px(16.))
@@ -438,4 +502,30 @@ pub(super) fn radio_action(
                 .children(provider.map(|source| provider_mark(source, 14.)))
         });
     ControlVariant::SecondaryButton.paint(control, material, ControlState::default())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::localization::Locale;
+
+    #[test]
+    fn large_visible_counts_use_locale_with_existing_full_count_labels() {
+        assert_eq!(
+            editorial_count_for(Locale::Russian, 1_234_567, "count.monthly-listener"),
+            "1,2 млн слушателей за месяц"
+        );
+        assert_eq!(
+            editorial_count_for(Locale::English, 1_234_567, "count.play"),
+            "1.2M plays"
+        );
+        assert_eq!(
+            editorial_count_for(Locale::English, 999_980, "count.play"),
+            "1M plays"
+        );
+        assert_eq!(
+            editorial_count_for(Locale::English, 42, "count.follower"),
+            "42 followers"
+        );
+    }
 }

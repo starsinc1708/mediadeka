@@ -8,10 +8,7 @@ use gpui::{
     accesskit::ActionData, canvas, div, prelude::*, px, rgb, transparent_black,
 };
 
-use crate::{
-    storage::PanelChange,
-    ui::fluid_glass::{ShellGeometry, tokens},
-};
+use crate::{storage::PanelChange, ui::fluid_glass::tokens};
 
 use super::{MainView, inline};
 
@@ -46,11 +43,11 @@ impl Resize {
         }
     }
 
-    pub(super) fn width(&self, window: &Window, fallback: f32) -> f32 {
+    pub(super) fn width(&self, limit: f32, fallback: f32) -> f32 {
         self.width_dip
             .map(f32::from)
             .unwrap_or(fallback)
-            .clamp(MIN_WIDTH, width_limit(window))
+            .clamp(MIN_WIDTH, limit)
     }
 
     pub(super) fn preferred_width(&self) -> Option<u16> {
@@ -122,7 +119,7 @@ impl MainView {
             .aria_description(crate::tr!("panel.width-keys"))
             .aria_orientation(Orientation::Vertical)
             .aria_min_numeric_value(f64::from(MIN_WIDTH))
-            .aria_max_numeric_value(f64::from(width_limit(window)))
+            .aria_max_numeric_value(f64::from(self.panel_width_limit(window)))
             .aria_numeric_value(f64::from(self.right_panel_width(window)))
             .aria_numeric_value_step(f64::from(KEY_STEP))
             .track_focus(&self.panel.resize.focus)
@@ -165,7 +162,7 @@ impl MainView {
                     "left" => current + KEY_STEP,
                     "right" => current - KEY_STEP,
                     "home" => MIN_WIDTH,
-                    "end" => width_limit(window),
+                    "end" => view.panel_width_limit(window),
                     _ => return,
                 };
                 view.set_panel_width(next, window, cx);
@@ -261,7 +258,9 @@ impl MainView {
     }
 
     fn resize_to(&mut self, width: f32, window: &Window, cx: &mut Context<Self>) -> bool {
-        let width = width.clamp(MIN_WIDTH, width_limit(window)).round();
+        let width = width
+            .clamp(MIN_WIDTH, self.panel_width_limit(window))
+            .round();
         if width != self.right_panel_width(window) {
             self.panel.resize.width_dip = Some(width as u16);
             cx.notify();
@@ -271,19 +270,22 @@ impl MainView {
     }
 }
 
-fn width_limit(window: &Window) -> f32 {
-    let content = ShellGeometry::for_window(window)
-        .content_bounds()
-        .size
-        .width;
-    (f32::from(content) - PAGE_RESERVE).clamp(MIN_WIDTH, MAX_WIDTH)
+impl MainView {
+    pub(super) fn panel_width_limit(&self, window: &Window) -> f32 {
+        let geometry = self.workspace_geometry(window);
+        (f32::from(window.viewport_size().width)
+            - 2. * geometry.inset()
+            - geometry.rail()
+            - PAGE_RESERVE)
+            .clamp(MIN_WIDTH, MAX_WIDTH)
+    }
 }
 
 #[cfg(feature = "capture")]
 impl MainView {
     pub fn dock_splitter_for_capture(&self, window: &Window) -> (f32, Pixels) {
         let width = self.docked_panel_width(window);
-        let geometry = ShellGeometry::for_workspace(window, width);
+        let geometry = crate::ui::fluid_glass::ShellGeometry::for_workspace(window, width);
         (width, geometry.content_bounds().right())
     }
 }

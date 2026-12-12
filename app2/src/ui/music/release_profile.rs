@@ -357,30 +357,37 @@ impl MainView {
     }
 
     pub(super) fn release_information(&self, detail: &Detail) -> Option<Div> {
-        let metadata = detail
-            .release
-            .pages(detail.data.as_ref())
+        let sources = detail.release.pages(detail.data.as_ref());
+        let metadata = sources
             .iter()
-            .filter_map(|page| {
-                let details = page.page.release_details.as_ref()?;
+            .filter_map(|scoped| {
+                let page = &scoped.page;
+                let details = page.release_details.as_ref();
                 let date = details
-                    .date
-                    .as_deref()
+                    .and_then(|details| details.date.as_deref())
                     .map(crate::ui::labels::readable_date);
-                let facts = date
+                let version = page
+                    .version
                     .as_deref()
+                    .filter(|value| !value.trim().is_empty());
+                let facts = version
                     .into_iter()
-                    .chain(details.label.as_deref())
-                    .chain(details.genres.iter().map(String::as_str))
+                    .chain(date.as_deref())
+                    .chain(details.and_then(|details| details.label.as_deref()))
+                    .chain(
+                        details
+                            .into_iter()
+                            .flat_map(|details| details.genres.iter().map(String::as_str)),
+                    )
                     .filter(|value| !value.trim().is_empty())
                     .collect::<Vec<_>>();
-                if facts.is_empty() {
-                    return None;
-                }
-                let provider = page.page.reference.provider;
-                let caption = format!("{} · {}", provider.display_name(), facts.join(" · "));
+                let provider = page.reference.provider;
+                let caption = std::iter::once(provider.display_name())
+                    .chain(facts.iter().copied())
+                    .collect::<Vec<_>>()
+                    .join(" · ");
                 let id = format!("release-source-metadata-{}", provider.as_str());
-                Some(
+                (sources.len() > 1 || !facts.is_empty()).then(|| {
                     div()
                         .id(id.clone())
                         .accessibility_id(id)
@@ -388,8 +395,8 @@ impl MainView {
                         .aria_label(caption.clone())
                         .text_size(px(13.))
                         .text_color(secondary())
-                        .child(caption),
-                )
+                        .child(caption)
+                })
             })
             .collect::<Vec<_>>();
         (!metadata.is_empty()).then(|| {

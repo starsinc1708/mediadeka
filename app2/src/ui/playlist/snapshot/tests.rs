@@ -35,6 +35,25 @@ fn playlist(order: &[&str]) -> Playlist {
 }
 
 #[test]
+fn file_filter_keeps_occurrences_in_order_and_rechecks_after_removal() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("track.wav");
+    std::fs::write(&path, []).unwrap();
+    let mut list = playlist(&["a", "missing", "a"]);
+    for (index, track) in list.tracks.iter_mut().enumerate() {
+        track.media = Some(crate::playlist::Media::File(if index == 1 {
+            dir.path().join("missing")
+        } else {
+            path.clone()
+        }));
+    }
+    let snapshot = Snapshot::prepare(list, Some(1), &PlaylistKey::Local(1));
+    assert_eq!(snapshot.unavailable_files(), [false, true, false]);
+    std::fs::remove_file(path).unwrap();
+    assert_eq!(snapshot.unavailable_files(), [true, true, true]);
+}
+
+#[test]
 fn cache_keeps_recent_results_in_their_account_scope() {
     let mut cache = Cache::default();
     let snapshot = Snapshot::prepare(playlist(&["A"]), Some(1), &key("one", 0));

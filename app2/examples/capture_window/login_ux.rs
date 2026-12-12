@@ -94,8 +94,9 @@ async fn capture(
     draw(raw, scene, Some(&output.join("welcome.png")), cx)?;
     let welcome = accessibility(raw, &output.join("welcome.json"), cx)?;
     ensure(
-        node(&welcome, "guest")
-            .is_some_and(|node| node["aria"]["description"] == "Публичные подборки без аккаунта"),
+        node(&welcome, "guest").is_some_and(|node| {
+            node["aria"]["description"] == "Локальная музыка и публичные подборки"
+        }),
         "Гостевой вход не объясняет доступную подборку.",
     )?;
 

@@ -111,6 +111,7 @@ impl Stage {
                 guest: "Гостевой вход",
                 jellyfin_error: "Укажите адрес Jellyfin с http:// или https://.",
                 home: "Главная",
+                for_you: "Для вас",
                 library: "Медиатека",
                 tracks: "Треки",
                 library_sections: "Разделы медиатеки",
@@ -126,6 +127,7 @@ impl Stage {
                 guest: "Continue as guest",
                 jellyfin_error: "Enter a Jellyfin server address starting with http:// or https://.",
                 home: "Home",
+                for_you: "For you",
                 library: "Library",
                 tracks: "Tracks",
                 library_sections: "Library sections",
@@ -145,6 +147,7 @@ struct Labels {
     guest: &'static str,
     jellyfin_error: &'static str,
     home: &'static str,
+    for_you: &'static str,
     library: &'static str,
     tracks: &'static str,
     library_sections: &'static str,
@@ -246,7 +249,8 @@ async fn capture(
     activate_control(raw, "home-page", cx)?;
     capture
         .frame("home", cx, |tree| {
-            node_label(tree, "home-title") == Some(labels.home)
+            node_label(tree, "home-title") == Some(labels.for_you)
+                && node_label(tree, "home-editorial-wave-title") == Some("Mediadeka Wave")
         })
         .await?;
 

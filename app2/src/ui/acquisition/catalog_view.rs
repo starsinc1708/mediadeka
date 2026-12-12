@@ -30,20 +30,41 @@ impl MainView {
     }
 
     pub(super) fn acquisition_heading(&self, cx: &Context<Self>) -> impl IntoElement {
-        let title = crate::tr!("acq.title");
-        let focus = self.acquisition.focus.clone();
+        self.acquisition_anchor(false, cx)
+            .text_size(px(text::SECTION_TITLE))
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(crate::tr!("acq.title"))
+    }
+
+    pub(super) fn acquisition_anchor(
+        &self,
+        queue: bool,
+        cx: &Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let (id, title, focus, pending) = if queue {
+            (
+                "acq-download-heading",
+                crate::tr!("acq.download-title"),
+                &self.acquisition.queue_focus,
+                self.acquisition.queue_jump,
+            )
+        } else {
+            (
+                "acq-heading",
+                crate::tr!("acq.title"),
+                &self.acquisition.focus,
+                self.acquisition.jump,
+            )
+        };
         let scroll = self.scroll.clone();
-        let jump = self.acquisition.jump.then(|| cx.weak_entity());
+        let jump = pending.then(|| cx.weak_entity());
         div()
-            .id("acq-heading")
-            .accessibility_id("acq-heading")
+            .id(id)
+            .accessibility_id(id)
             .role(Role::Heading)
             .aria_label(title)
             .relative()
-            .track_focus(&focus)
-            .text_size(px(text::SECTION_TITLE))
-            .font_weight(FontWeight::SEMIBOLD)
-            .child(title)
+            .track_focus(focus)
             .when_some(jump, |heading, view| {
                 heading.child(
                     canvas(
@@ -51,11 +72,16 @@ impl MainView {
                             let desired = bounds.top() - scroll.bounds().top() - scroll.offset().y;
                             window.defer(cx, move |window, cx| {
                                 let _ = view.update(cx, |view, cx| {
-                                    if view.workspace.on_settings() && view.acquisition.jump {
-                                        view.acquisition.jump = false;
+                                    let pane = &mut view.acquisition;
+                                    let (pending, focus) = if queue {
+                                        (&mut pane.queue_jump, pane.queue_focus.clone())
+                                    } else {
+                                        (&mut pane.jump, pane.focus.clone())
+                                    };
+                                    if view.workspace.on_settings() && std::mem::take(pending) {
                                         view.stop_workspace_scrolling();
                                         set_handle_offset(&view.scroll, desired);
-                                        window.focus(&view.acquisition.focus, cx);
+                                        window.focus(&focus, cx);
                                         cx.notify();
                                     }
                                 });

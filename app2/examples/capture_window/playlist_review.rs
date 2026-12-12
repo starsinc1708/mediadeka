@@ -237,7 +237,6 @@ pub(super) async fn check_commands(
         "player-volume",
         "player-devices",
         "player-queue",
-        "player-lyrics",
     ] {
         require(
             node(&transport, &format!(r#"Name("{id}")"#)).is_some(),
@@ -260,6 +259,8 @@ pub(super) async fn check_commands(
     });
     require(
         node(&queue, r#"Name("player-queue-list")"#).is_some()
+            && node(&queue, r#"Name("right-panel-tab-track")"#).is_some()
+            && node(&queue, r#"Name("right-panel-tab-lyrics")"#).is_some()
             && node(&queue, r#"Name("right-panel-close")"#).is_some()
             && current,
         "Клавиатура не открыла доступную панель очереди.".into(),

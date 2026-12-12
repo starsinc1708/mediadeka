@@ -15,12 +15,17 @@ use super::{Activate, HomeMode, Layout, MainView, Page, button, listening::Tile}
 const SPOTLIGHT_WIDTH: f32 = 880.;
 const SPOTLIGHT_ACTION_GROUP: &str = "home-spotlight-action";
 
-pub(super) fn heading(layout: Layout) -> Stateful<Div> {
+pub(super) fn heading(layout: Layout, editorial: bool) -> Stateful<Div> {
+    let title = if editorial {
+        crate::tr!("home.for-you")
+    } else {
+        crate::tr!("navigation.home")
+    };
     div()
         .id("home-title")
         .accessibility_id("home-title")
         .role(Role::Heading)
-        .aria_label(crate::tr!("navigation.home"))
+        .aria_label(title)
         .min_w_0()
         .truncate()
         .font_weight(FontWeight::SEMIBOLD)
@@ -29,7 +34,7 @@ pub(super) fn heading(layout: Layout) -> Stateful<Div> {
         } else {
             tokens::text::PAGE_TITLE
         }))
-        .child(crate::tr!("navigation.home"))
+        .child(title)
 }
 
 pub(super) fn section_heading(id: &'static str, title: &'static str) -> AnyElement {
@@ -185,20 +190,27 @@ impl MainView {
     pub(super) fn home_discovery_entry(
         &self,
         layout: Layout,
+        order: isize,
         cx: &Context<Self>,
     ) -> Option<Stateful<Div>> {
         if !self.for_you_supported() {
             return None;
         }
-        let title = crate::tr!("home.for-you");
-        let control = button("home-open-for-you", title, 36)
+        let title = if layout.editorial {
+            crate::tr!("home.mix-settings")
+        } else {
+            crate::tr!("home.for-you")
+        };
+        let control = button("home-open-for-you", title, order)
             .flex_none()
             .h(px(tokens::size::SM))
             .px(px(space::SM))
             .gap(px(space::SM))
             .tooltip(guise::tooltip(crate::tr!("home.discovery-short")))
             .text_size(px(tokens::text::BODY))
-            .child(Icon::new(IconName::Sparkles).pixel_size(px(16.)))
+            .when(!layout.editorial, |control| {
+                control.child(Icon::new(IconName::Sparkles).pixel_size(px(16.)))
+            })
             .child(title)
             .child(Icon::new(IconName::ChevronRight).pixel_size(px(14.)));
         Some(
@@ -223,7 +235,7 @@ impl MainView {
             }))
     }
 
-    pub(super) fn home_library_intro(&self, layout: Layout, cx: &Context<Self>) -> Div {
+    pub(super) fn home_library_action(&self, layout: Layout, cx: &Context<Self>) -> Stateful<Div> {
         let open = button("home-open-library", crate::tr!("home.open-library"), 37)
             .self_start()
             .gap(px(7.))
@@ -233,8 +245,19 @@ impl MainView {
             .text_size(px(tokens::text::BODY))
             .child(Icon::new(IconName::Music).pixel_size(px(16.)))
             .child(crate::tr!("home.open-library"));
-        let open =
-            ControlVariant::SecondaryButton.paint(open, layout.glass, ControlState::default());
+        ControlVariant::SecondaryButton
+            .paint(open, layout.glass, ControlState::default())
+            .flex_none()
+            .on_activate(cx.listener(|view, _, window, cx| {
+                if view.home.space.is_local() {
+                    view.open_local_tracks(window, cx);
+                } else {
+                    view.show_music_page(Page::Tracks, window, cx);
+                }
+            }))
+    }
+
+    pub(super) fn home_library_intro(&self, layout: Layout, cx: &Context<Self>) -> Div {
         div()
             .flex()
             .flex_col()
@@ -253,15 +276,6 @@ impl MainView {
                     )
                 },
             )
-            .child(
-                open.flex_none()
-                    .on_activate(cx.listener(|view, _, window, cx| {
-                        if view.home.space.is_local() {
-                            view.open_local_tracks(window, cx);
-                        } else {
-                            view.show_music_page(Page::Tracks, window, cx);
-                        }
-                    })),
-            )
+            .child(self.home_library_action(layout, cx))
     }
 }

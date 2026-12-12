@@ -88,6 +88,28 @@ fn static_shapes(name: IconName) -> Option<Vec<Shape>> {
     let stroke = |points: &[_]| stroke_path(points, STROKE, 1.);
     let circle = |center, radius| stroke(&arc_points(center, radius, 0., TAU, 32));
     Some(match name {
+        IconName::Layers2 => vec![
+            stroke(&[
+                [0.50, 0.12],
+                [0.90, 0.34],
+                [0.50, 0.56],
+                [0.10, 0.34],
+                [0.50, 0.12],
+            ]),
+            stroke(&[[0.10, 0.65], [0.50, 0.87], [0.90, 0.65]]),
+        ],
+        IconName::PinOff => vec![
+            stroke(&[[0.36, 0.19], [0.68, 0.19], [0.64, 0.46]]),
+            stroke(&[
+                [0.36, 0.40],
+                [0.37, 0.48],
+                [0.25, 0.60],
+                [0.25, 0.66],
+                [0.64, 0.66],
+            ]),
+            stroke(&[[0.50, 0.66], [0.50, 0.87]]),
+            stroke(&[[0.14, 0.14], [0.86, 0.86]]),
+        ],
         IconName::Search => vec![
             circle([0.43, 0.43], 0.25),
             line([0.61, 0.61], [0.82, 0.82], STROKE, 1.),

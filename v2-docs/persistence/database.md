@@ -292,8 +292,8 @@ journal_mode = WAL;
 | 66 | `media.local-search` | FTS5 `local_track_search`, `local_track_search_fuzzy`, дедуплицирующая таблица `local_track_search_doc` и триггеры | implemented |
 | 67 | `media.video-library` | `video_source`, `video_title`, `video_external_id`, `video_season`, `video_episode`, `video_item`, `video_match`, `video_merge`, `video_playback_state`, `video_watch_event`, `video_collection`, `video_collection_item` | implemented |
 | 68 | `media.local-search` | пересборка `local_track_search_doc` и FTS, индекс `local_playlist_track_canonical`, модель метаданных дублирующегося пути (TIM-181) | implemented (wave G) |
-| 69 | `gui.navigation` | совместимость с видом исполнителей в `collection_layout` | implemented |
-| 70 | `gui.interaction` | совместимость с `track_density.playlist_widths` | implemented |
+| 69 | `gui.navigation` | вид каталога исполнителей в `collection_layout`, с переносом настроек альбомов и плейлистов | implemented |
+| 70 | `gui.interaction` | ширина колонок плейлиста в `track_density` | implemented |
 | 71 | `integrations.provider-contract` | журнал переноса и сверки лайков `transfer_journal` | implemented |
 | 72–74 | `domain.canonical-identity` | claims/aliases/release track, перестройка `catalog_entity` | proposed |
 | 75 | `media.personalization` | `listening_outbox`, `listenbrainz_dispatch`, `listenbrainz_receipt`, `listenbrainz_remote_snapshot` | DDL подготовлен (TIM-71), не зарегистрирован |

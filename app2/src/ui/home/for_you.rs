@@ -5,7 +5,7 @@ use std::{
     hash::{DefaultHasher, Hash, Hasher},
 };
 
-use gpui::{Context, Div, FontWeight, Role, Stateful, div, prelude::*, px, relative, rgb};
+use gpui::{Context, Div, FontWeight, Role, Stateful, div, prelude::*, px, rgb};
 
 use crate::{
     music::{ObjectKind, ObjectRef, recommendations::daily::Category},
@@ -13,12 +13,18 @@ use crate::{
     state::HomeView,
     storage::PanelTab,
     ui::{
-        components::glass_control::Tone,
+        components::{
+            glass_control::Tone,
+            music::{fluid_cover, time_label},
+        },
         design_system::{
             controls::{ControlState, ControlVariant},
             icons::{Glyph, animated_glyph},
         },
-        fluid_glass::tokens::{SECONDARY, contrast, size, space, text},
+        fluid_glass::{
+            artwork::Seed,
+            tokens::{SECONDARY, contrast, size, space, text},
+        },
         panel,
         theme::secondary,
         workspace::{MusicTarget, Page},
@@ -27,7 +33,7 @@ use crate::{
 
 use super::{
     Activate, FeedSource, Layout, MainView, button,
-    listening::{Tile, section, tile, tile_base, tiles},
+    listening::{Tile, cover_card, section},
     open_track,
 };
 
@@ -53,7 +59,16 @@ impl MainView {
             .copied()
             .find(|source| source.provider == ProviderId::YandexMusic && source.profile.is_some());
         let recommendations = enabled
-            .then(|| self.home_recommendation_controls(visible, active, home, refreshing, cx))
+            .then(|| {
+                self.home_recommendation_controls(
+                    visible,
+                    active,
+                    home,
+                    refreshing,
+                    layout.short,
+                    cx,
+                )
+            })
             .flatten();
         let mut candidates =
             sources
@@ -112,14 +127,13 @@ impl MainView {
             return None;
         }
         let bar = self.player.read(cx);
-        let next = bar
-            .current_index()
-            .and_then(|index| bar.entries().nth(index + 1));
+        let next = bar.upcoming().next();
+        let card_edge = service_edge(layout.content_width, layout.viewport_height);
         let queue_count = bar.queue_len();
         let queue_label = crate::trf!("home.queue-count", count = queue_count);
         let wave = wave.map(|source| {
             let profile = source.profile.clone();
-            let wave = tile_base(
+            let wave = cover_card(
                 "home-yandex-wave",
                 crate::tr!("home.my-wave-start"),
                 layout,
@@ -127,21 +141,22 @@ impl MainView {
                     title: crate::tr!("home.my-wave"),
                     detail: crate::tr!("home.play-station"),
                     artwork: None,
-                    fallback: None,
+                    fallback: Some(Seed::scene(
+                        "station",
+                        &[source.provider.as_str(), crate::music::station::MY_WAVE],
+                    )),
                     provider: Some(source.provider),
                     label_elements: None,
                 },
+                card_edge,
             );
-            layout
-                .glass
-                .paint(wave, Tone::Outlined)
-                .on_activate(cx.listener(move |view, _, window, cx| {
-                    if !view.home_personalization_enabled() {
-                        return;
-                    }
-                    view.open_yandex_wave(profile.clone(), window, cx);
-                    view.reveal_home_station_launch(window, cx);
-                }))
+            wave.on_activate(cx.listener(move |view, _, window, cx| {
+                if !view.home_personalization_enabled() {
+                    return;
+                }
+                view.open_yandex_wave(profile.clone(), window, cx);
+                view.reveal_home_station_launch(window, cx);
+            }))
         });
         let has_collections = wave.is_some() || candidates.peek().is_some();
         let cards = candidates.map(|(source, item, object)| {
@@ -157,7 +172,7 @@ impl MainView {
                 title: item.title.clone(),
                 artwork: item.artwork.clone(),
             };
-            tile(
+            cover_card(
                 id,
                 format!("{} · {}", kind.label(), item.title),
                 layout,
@@ -169,10 +184,11 @@ impl MainView {
                         crate::tr!("home.personal-mix")
                     },
                     artwork: item.artwork.as_deref(),
-                    fallback: None,
+                    fallback: Some(Seed::object(&target.object)),
                     provider: Some(source.provider),
                     label_elements: None,
                 },
+                card_edge,
             )
             .on_activate(cx.listener(move |view, _, window, cx| {
                 if !view.home_personalization_enabled() {
@@ -240,56 +256,122 @@ impl MainView {
                 }),
             )
             .into_any_element();
-        let group = section("home-for-you", crate::tr!("home.for-you"));
-        let title = super::fluid::section_heading("home-for-you-title", crate::tr!("home.for-you"));
+        let group =
+            section("home-for-you", crate::tr!("home.for-you")).gap(px(layout.section_gap()));
         #[cfg(feature = "capture")]
         let group = group
             .relative()
             .child(self.track_home_section_origin(self.home.for_you_origin.clone()));
-        let hero = div()
-            .id("home-for-you-hero")
-            .w_full()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .gap(px(space::SM))
-            .rounded(px(8.))
-            .p(px(if layout.short { space::SM } else { space::MD }))
-            .child(
-                div()
-                    .flex()
-                    .w_full()
-                    .gap(px(space::SM))
-                    .flex_wrap()
-                    .items_center()
-                    .child(div().flex_1().min_w_0().child(title))
-                    .children(
-                        preview
-                            .filter(|_| !layout.short && layout.content_width >= 600.)
-                            .map(|title| {
-                                queue_preview(title)
-                                    .max_w(relative(0.42))
-                                    .text_color(detail)
-                            }),
-                    )
-                    .when(queue_count > 0 || open, |row| row.child(queue_control)),
-            )
-            .children(recommendations)
-            .children(daily_mix)
-            .children(saved_mix)
-            .children(context)
-            .children(status);
+        let rail = queue_rail(
+            layout.content_width,
+            layout.short,
+            open,
+            next.is_some() && recommendations.is_some(),
+        );
+        let queue = (queue_count > 0 || open).then(|| {
+            let row = div()
+                .w_full()
+                .min_w_0()
+                .flex()
+                .gap(px(space::SM))
+                .items_center()
+                .justify_between()
+                .when(rail, |row| {
+                    let title = if bar.current_entry().is_some() {
+                        crate::tr!("home.now-and-next")
+                    } else {
+                        crate::tr!("home.up-next")
+                    };
+                    row.child(super::fluid::section_heading("home-up-next-title", title))
+                })
+                .when(!rail && !open, |row| {
+                    row.children(preview.map(queue_preview))
+                })
+                .child(queue_control);
+            if !rail {
+                return row.into_any_element();
+            }
+            div()
+                .id("home-queue-preview")
+                .accessibility_id("home-queue-preview")
+                .role(Role::Group)
+                .aria_label(crate::tr!("home.queue"))
+                .flex()
+                .flex_col()
+                .w(px((layout.content_width * 0.32).clamp(282., 420.)))
+                .min_w_0()
+                .flex_none()
+                .gap(px(space::MD))
+                .child(row)
+                .children(
+                    bar.current_entry()
+                        .into_iter()
+                        .chain(bar.upcoming())
+                        .map(queue_track),
+                )
+                .into_any_element()
+        });
+        let hero = recommendations.map(|controls| {
+            let lead = div()
+                .id("home-for-you-hero")
+                .relative()
+                .flex()
+                .flex_col()
+                .justify_center()
+                .min_w_0()
+                .min_h(px(if layout.short { 144. } else { 216. }))
+                .overflow_hidden()
+                .rounded(px(11.))
+                .border_1()
+                .p(px(if layout.short { space::MD } else { space::XL }))
+                .when(rail, |lead| lead.flex_1())
+                .when(!rail, |lead| lead.w_full());
+            let width = if rail {
+                layout.content_width * 0.65
+            } else {
+                layout.content_width
+            };
+            super::editorial::wave_surface(lead, layout, width, cx).child(controls.relative())
+        });
         Some(
             group
-                .child(layout.glass.paint(hero, Tone::Quiet))
+                .when(hero.is_some() || queue.is_some(), |group| {
+                    group.child(
+                        div()
+                            .flex()
+                            .w_full()
+                            .min_w_0()
+                            .gap(px(if rail { space::XL } else { space::SM }))
+                            .when(!rail, |row| row.flex_col())
+                            .children(hero)
+                            .children(queue),
+                    )
+                })
+                .children(status)
+                .children(saved_mix)
+                .children(context)
+                .children(daily_mix)
                 .children(library_shelves)
                 .when(has_collections, |group| {
-                    group
-                        .child(super::fluid::section_heading(
-                            "home-for-you-collections-title",
-                            crate::tr!("home.discovery-services"),
-                        ))
-                        .child(tiles().children(wave).children(cards))
+                    group.child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(space::MD))
+                            .child(super::fluid::section_heading(
+                                "home-for-you-collections-title",
+                                crate::tr!("home.discovery-services"),
+                            ))
+                            .child(
+                                div()
+                                    .w_full()
+                                    .flex()
+                                    .flex_wrap()
+                                    .gap(px(space::MD))
+                                    .children(wave)
+                                    .children(cards),
+                            ),
+                    )
                 }),
         )
     }
@@ -368,4 +450,92 @@ fn queue_preview(title: String) -> Stateful<Div> {
         .text_size(px(12.))
         .text_color(secondary())
         .child(title)
+}
+
+fn queue_rail(width: f32, short: bool, open: bool, has_preview: bool) -> bool {
+    width >= 768. && !short && !open && has_preview
+}
+
+fn service_edge(width: f32, height: f32) -> f32 {
+    let columns = if width >= 600. {
+        4.
+    } else if width >= 270. {
+        2.
+    } else {
+        1.
+    };
+    ((width - space::MD * (columns - 1.)) / columns)
+        .floor()
+        .clamp(16., (height - 650.).clamp(144., 304.))
+}
+
+fn queue_track(entry: &crate::playback::QueueEntry) -> Div {
+    let track = &entry.track;
+    div()
+        .w_full()
+        .min_w_0()
+        .flex()
+        .items_center()
+        .gap(px(space::MD))
+        .child(fluid_cover(
+            track.artwork.as_deref(),
+            Some(Seed::queue_track(&entry.playlist, track)),
+            46.,
+            6.,
+        ))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(
+                    div()
+                        .truncate()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_size(px(text::BODY))
+                        .child(track.title.clone()),
+                )
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(px(text::METADATA))
+                        .text_color(secondary())
+                        .child(track.artist.clone()),
+                ),
+        )
+        .children(track.duration.map(|duration| {
+            div()
+                .flex_none()
+                .text_size(px(text::METADATA))
+                .text_color(secondary())
+                .child(time_label(duration as f64))
+        }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn upcoming_tracks_need_room_and_a_closed_queue() {
+        assert!(queue_rail(1272., false, false, true));
+        assert!(queue_rail(800., false, false, true));
+        assert!(!queue_rail(650., false, false, true));
+        assert!(!queue_rail(1000., true, false, true));
+        assert!(!queue_rail(1272., false, true, true));
+        assert!(!queue_rail(1272., false, false, false));
+    }
+
+    #[test]
+    fn service_covers_fit_the_available_width() {
+        assert_eq!(service_edge(1132., 850.), 200.);
+        assert_eq!(service_edge(680., 400.), 144.);
+        for (width, columns) in [(255., 1.), (480., 2.), (600., 4.), (1272., 4.)] {
+            let edge = service_edge(width, 1080.);
+            assert!(edge * columns + space::MD * (columns - 1.) <= width);
+            assert!((140. ..=304.).contains(&edge));
+        }
+    }
 }

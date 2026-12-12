@@ -625,6 +625,12 @@ fn key(raw: AnyWindowHandle, input: &str, cx: &mut AsyncApp) -> gpui::Result<()>
     })
 }
 
+fn open_player_lyrics(raw: AnyWindowHandle, cx: &mut AsyncApp) -> gpui::Result<()> {
+    press(raw, "player-queue", cx)?;
+    focus(raw, "right-panel-tab-queue", cx)?;
+    key(raw, "end", cx)
+}
+
 fn press(raw: AnyWindowHandle, id: &str, cx: &mut AsyncApp) -> gpui::Result<()> {
     focus(raw, id, cx)?;
     key(raw, "enter", cx)

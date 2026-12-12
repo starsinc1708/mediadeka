@@ -76,7 +76,7 @@ async fn verify(
         timer.timer(Duration::from_millis(40)).await;
     }
     press(raw, "music-object-play", cx)?;
-    press(raw, "player-lyrics", cx)?;
+    super::open_player_lyrics(raw, cx)?;
     wait(view, cx, |state| {
         state["source"].is_string() && state["playing"] == true
     })

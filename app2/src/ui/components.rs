@@ -75,22 +75,16 @@ pub(in crate::ui) fn paint_section_tab(
     material: glass_control::Material,
     selected: bool,
 ) -> Stateful<Div> {
-    use super::design_system::controls::{paint_page_tab, tab_selection_marker};
+    use super::design_system::controls::{ControlState, ControlVariant};
 
-    paint_page_tab(tab, material, selected)
-        .relative()
-        .when(selected, |tab| {
-            tab.child(
-                div()
-                    .absolute()
-                    .bottom(px(super::fluid_glass::tokens::control::SELECTION_BOTTOM))
-                    .left_0()
-                    .right_0()
-                    .flex()
-                    .justify_center()
-                    .child(tab_selection_marker(material)),
-            )
-        })
+    ControlVariant::Tab.paint(
+        tab.justify_center(),
+        material,
+        ControlState {
+            active: selected,
+            ..ControlState::default()
+        },
+    )
 }
 
 pub(in crate::ui) fn fluid_selection_marker(high_contrast: bool) -> Div {

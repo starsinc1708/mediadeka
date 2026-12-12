@@ -245,42 +245,62 @@ pub(in crate::ui) fn like_button(
     div()
         .flex_none()
         .child(
-            compact_control(id.clone(), label, IconName::Heart, order, enabled, active)
-                .when(playlist_presentation, |button| {
-                    button
-                        .pixel_size(gpui::px(playlist::metrics::CONTROL_SMALL))
-                        .color(gpui::Hsla::from(gpui::rgb(if active {
-                            playlist::SIGNAL
-                        } else {
-                            playlist::INK_SECONDARY
-                        })))
-                })
-                .toggled(active)
-                .surface_style(ControlVariant::GhostIcon.surface(
-                    controls::material(fluid),
-                    ControlState {
-                        active,
-                        ..ControlState::default()
+            div()
+                .id((id.clone(), "row-visibility"))
+                .when(
+                    playlist_presentation
+                        && enabled
+                        && !active
+                        && !controls::material(fluid).contrast(),
+                    |control| {
+                        control
+                            .focusable()
+                            .tab_stop(false)
+                            .opacity(0.65)
+                            .group_hover(crate::ui::components::track_row::HOVER_GROUP, |control| {
+                                control.opacity(1.)
+                            })
+                            .in_focus(|control| control.opacity(1.))
                     },
-                ))
-                .glyph_content(icons::animated_glyph(
-                    id,
-                    Glyph::Like,
-                    filled,
-                    16.,
-                    None,
-                    fluid,
-                ))
-                .when(enabled, |button| {
-                    button
-                        .accessible_description(tr!("likes.open-destinations"))
-                        .on_click(move |_, window, cx| {
-                            cx.stop_propagation();
-                            if !pending {
-                                click(&Gesture::Activate, window, cx);
-                            }
+                )
+                .child(
+                    compact_control(id.clone(), label, IconName::Heart, order, enabled, active)
+                        .when(playlist_presentation, |button| {
+                            button
+                                .pixel_size(gpui::px(playlist::metrics::CONTROL_SMALL))
+                                .color(gpui::Hsla::from(gpui::rgb(if active {
+                                    playlist::SIGNAL
+                                } else {
+                                    playlist::INK_SECONDARY
+                                })))
                         })
-                }),
+                        .toggled(active)
+                        .surface_style(ControlVariant::GhostIcon.surface(
+                            controls::material(fluid),
+                            ControlState {
+                                active,
+                                ..ControlState::default()
+                            },
+                        ))
+                        .glyph_content(icons::animated_glyph(
+                            id,
+                            Glyph::Like,
+                            filled,
+                            16.,
+                            None,
+                            fluid,
+                        ))
+                        .when(enabled, |button| {
+                            button
+                                .accessible_description(tr!("likes.open-destinations"))
+                                .on_click(move |_, window, cx| {
+                                    cx.stop_propagation();
+                                    if !pending {
+                                        click(&Gesture::Activate, window, cx);
+                                    }
+                                })
+                        }),
+                ),
         )
         .when(enabled, |wrapper| {
             wrapper

@@ -81,6 +81,51 @@ impl TrackColumnVisibility {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum PlaylistColumn {
+    Artist,
+    Album,
+    Date,
+    Duration,
+}
+
+impl PlaylistColumn {
+    pub(crate) const ALL: [Self; 4] = [Self::Artist, Self::Album, Self::Date, Self::Duration];
+
+    pub(crate) const fn width_bounds(self) -> (u16, u16) {
+        match self {
+            Self::Artist | Self::Album => (84, 440),
+            Self::Date => (84, 180),
+            Self::Duration => (44, 128),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub(crate) struct PlaylistColumnWidths([Option<u16>; PlaylistColumn::ALL.len()]);
+
+impl PlaylistColumnWidths {
+    pub(crate) fn width(self, column: PlaylistColumn) -> Option<f32> {
+        self.0[column as usize].map(f32::from)
+    }
+
+    pub(crate) fn set(&mut self, column: PlaylistColumn, width: f32) {
+        let (min, max) = column.width_bounds();
+        self.0[column as usize] = Some((width.round() as u16).clamp(min, max));
+    }
+
+    pub(crate) fn is_valid(self) -> bool {
+        PlaylistColumn::ALL
+            .into_iter()
+            .zip(self.0)
+            .all(|(column, width)| {
+                let (min, max) = column.width_bounds();
+                width.is_none_or(|width| (min..=max).contains(&width))
+            })
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum GlassPalette {

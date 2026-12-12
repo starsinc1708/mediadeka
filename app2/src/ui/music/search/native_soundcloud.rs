@@ -34,6 +34,7 @@ const ALBUM: &str = "https://soundcloud.com/studio-fixture/sets/album";
 const ALBUM_INPUT: &str = "https://m.soundcloud.com/studio-fixture/sets/album?utm_source=copy_link";
 const PLAYLIST: &str = "https://soundcloud.com/studio-fixture/sets/playlist";
 const CONNECT: &str = "music-search-source-connect";
+const CHECK_LINK: &str = "music-search-check-link";
 const RETRY: &str = "music-search-source-retry";
 const OPEN: &str = "music-search-open-url";
 
@@ -46,6 +47,7 @@ fn public_soundcloud_set_recovers_the_same_url_and_opens_the_confirmed_route() {
             Command::new(env::current_exe().unwrap())
                 .args(["--exact", TEST, "--ignored", "--nocapture"])
                 .env(CHILD, "1")
+                .env("MEDIADEKA_NATIVE_E2E", "1")
                 .env("MEDIADEKA_PROFILE_DIR", profile.path())
                 .env("HTTP_PROXY", "http://127.0.0.1:1")
                 .env("HTTPS_PROXY", "http://127.0.0.1:1")
@@ -222,12 +224,21 @@ async fn check(
         "SoundCloud"
     );
     key(raw, "escape", cx)?;
+    let returned = capture(raw, cx, evidence, "soundcloud-dismissed")?;
+    assert!(node(&returned, "settings-login-modal").is_none());
+    let focus = returned["gpui_focus"].as_str().unwrap();
+    assert_eq!(
+        returned["nodes"][focus]["element_id"],
+        "Name(\"settings-sign-in-soundcloud\")"
+    );
     press(raw, "workspace-back", cx)?;
-    wait_node(raw, CONNECT, cx).await?;
+    wait_node(raw, CHECK_LINK, cx).await?;
     assert_query(
         &capture(raw, cx, evidence, "return-to-same-link")?,
         ALBUM_INPUT,
     );
+    press(raw, CHECK_LINK, cx)?;
+    wait_node(raw, CONNECT, cx).await?;
     press(raw, CONNECT, cx)?;
     wait_node(raw, "settings-login-modal", cx).await?;
     key(raw, "escape", cx)?;
@@ -261,6 +272,9 @@ async fn check(
     })
     .await?;
     press(raw, "workspace-back", cx)?;
+    wait_node(raw, CHECK_LINK, cx).await?;
+    assert!(server.resolved.lock().unwrap().is_empty());
+    press(raw, CHECK_LINK, cx)?;
     wait_node(raw, RETRY, cx).await?;
     let temporary = capture(raw, cx, evidence, "transport-retry")?;
     assert_query(&temporary, ALBUM_INPUT);
@@ -358,16 +372,35 @@ async fn wait(
 }
 
 fn press(raw: AnyWindowHandle, id: &str, cx: &mut AsyncApp) -> gpui::Result<()> {
+    let direction = if id == "workspace-back" {
+        "shift-tab"
+    } else {
+        "tab"
+    };
     let id = format!("Name({id:?})");
-    for _ in 0..60 {
-        let tree = frame(raw, cx, None)?;
+    let mut tree = frame(raw, cx, None)?;
+    let stops = tree["frame"]["tab_stop_count"]
+        .as_u64()
+        .ok_or_else(|| io::Error::other("missing tab stop count"))?;
+    let mut visited = Vec::new();
+    for _ in 0..=stops {
         let focus = tree["gpui_focus"].as_str().unwrap_or_default();
         if tree["nodes"][focus]["element_id"] == id {
             return key(raw, "enter", cx);
         }
-        key(raw, "tab", cx)?;
+        visited.push(
+            tree["nodes"][focus]["element_id"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
+        );
+        key(raw, direction, cx)?;
+        tree = frame(raw, cx, None)?;
     }
-    Err(io::Error::other(format!("keyboard focus did not reach {id}")).into())
+    Err(io::Error::other(format!(
+        "keyboard focus did not reach {id} after {stops} stops: {visited:?}"
+    ))
+    .into())
 }
 
 fn key(raw: AnyWindowHandle, name: &str, cx: &mut AsyncApp) -> gpui::Result<()> {

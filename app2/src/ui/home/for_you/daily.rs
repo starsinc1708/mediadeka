@@ -7,8 +7,12 @@ use crate::{
     ui::{
         MainView,
         components::content_state::{NoticeTone, inline_notice, refresh_indicator},
+        components::music::fluid_cover,
         design_system::controls::ControlVariant,
-        fluid_glass::tokens::{space, text},
+        fluid_glass::{
+            artwork::Seed,
+            tokens::{space, text},
+        },
         home::mix::feedback::explanation,
         labels::{play_count, readable_date},
         theme::{primary, secondary},
@@ -130,7 +134,7 @@ impl ShelfLabels {
 }
 
 impl MainView {
-    pub(super) fn home_personal_mix_section(
+    pub(in crate::ui::home) fn home_personal_mix_section(
         &self,
         category: Category,
         layout: Layout,
@@ -252,49 +256,57 @@ impl MainView {
                 .flex()
                 .flex_col()
                 .gap(px(space::XS))
-                .children(mix.tracks.iter().take(PREVIEW_COUNT).enumerate().map(
-                    |(index, track)| {
-                        let entry = &track.entry.track;
-                        let reason = match category {
-                            Category::Daily => explanation(&track.reasons),
-                            Category::RecentlyAdded => entry
-                                .added
-                                .as_deref()
-                                .map(readable_date)
-                                .map(|date| trf!("home.recent-mix-added-on", date)),
-                            Category::OnRepeat => {
-                                track.repeat_plays.filter(|&count| count > 0).map(|count| {
-                                    let plays = play_count(u64::from(count));
-                                    trf!("home.repeat-mix-row-count", plays)
-                                })
-                            }
-                            Category::ForgottenFavorites => track
-                                .last_played
-                                .as_deref()
-                                .map(readable_date)
-                                .map(|date| trf!("home.forgotten-mix-last-listened", date)),
-                            Category::FavoriteArtists => track
-                                .favorite_artist
-                                .as_deref()
-                                .filter(|artist| !artist.trim().is_empty())
-                                .map(|artist| trf!("home.artists-mix-credit", artist)),
-                            Category::WeeklyDiscoveries => {
-                                Some(tr!("home.weekly-mix-source").to_owned())
-                            }
-                        };
-                        let artist = if category == Category::FavoriteArtists && reason.is_some() {
-                            ""
-                        } else {
-                            entry.artist.as_str()
-                        };
-                        preview_track(
-                            labels.id(&format!("preview-track-{index}")),
-                            entry.localized_title(),
-                            artist,
-                            reason,
-                        )
-                    },
-                ))
+                .children(
+                    mix.tracks
+                        .iter()
+                        .take(if layout.editorial { 2 } else { PREVIEW_COUNT })
+                        .enumerate()
+                        .map(|(index, track)| {
+                            let entry = &track.entry.track;
+                            let reason = match category {
+                                Category::Daily => explanation(&track.reasons),
+                                Category::RecentlyAdded => entry
+                                    .added
+                                    .as_deref()
+                                    .map(readable_date)
+                                    .map(|date| trf!("home.recent-mix-added-on", date)),
+                                Category::OnRepeat => {
+                                    track.repeat_plays.filter(|&count| count > 0).map(|count| {
+                                        let plays = play_count(u64::from(count));
+                                        trf!("home.repeat-mix-row-count", plays)
+                                    })
+                                }
+                                Category::ForgottenFavorites => track
+                                    .last_played
+                                    .as_deref()
+                                    .map(readable_date)
+                                    .map(|date| trf!("home.forgotten-mix-last-listened", date)),
+                                Category::FavoriteArtists => track
+                                    .favorite_artist
+                                    .as_deref()
+                                    .filter(|artist| !artist.trim().is_empty())
+                                    .map(|artist| trf!("home.artists-mix-credit", artist)),
+                                Category::WeeklyDiscoveries => {
+                                    Some(tr!("home.weekly-mix-source").to_owned())
+                                }
+                            };
+                            let artist =
+                                if category == Category::FavoriteArtists && reason.is_some() {
+                                    ""
+                                } else {
+                                    entry.artist.as_str()
+                                };
+                            preview_track(
+                                labels.id(&format!("preview-track-{index}")),
+                                entry.localized_title(),
+                                artist,
+                                reason,
+                                layout
+                                    .editorial
+                                    .then(|| (entry.artwork.as_deref(), Seed::track(entry))),
+                            )
+                        }),
+                )
         });
         Some(
             div()
@@ -327,6 +339,7 @@ impl MainView {
                                         .children(
                                             labels
                                                 .icon
+                                                .filter(|_| !layout.editorial)
                                                 .map(|name| Icon::new(name).pixel_size(px(14.))),
                                         )
                                         .text_size(px(text::BODY))
@@ -348,7 +361,13 @@ impl MainView {
     }
 }
 
-fn preview_track(id: String, title: &str, artist: &str, reason: Option<String>) -> Stateful<Div> {
+fn preview_track(
+    id: String,
+    title: &str,
+    artist: &str,
+    reason: Option<String>,
+    artwork: Option<(Option<&str>, Option<Seed>)>,
+) -> Stateful<Div> {
     let details = [(!artist.is_empty()).then_some(artist), reason.as_deref()]
         .into_iter()
         .flatten()
@@ -366,24 +385,33 @@ fn preview_track(id: String, title: &str, artist: &str, reason: Option<String>) 
         .aria_label(label)
         .min_w_0()
         .flex()
-        .flex_col()
-        .gap(px(2.))
+        .items_center()
+        .gap(px(space::SM))
+        .children(artwork.map(|(url, seed)| fluid_cover(url, seed, 32., 5.)))
         .child(
             div()
+                .flex_1()
                 .min_w_0()
-                .truncate()
-                .text_size(px(text::BODY))
-                .text_color(primary())
-                .child(title.to_owned()),
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(text::BODY))
+                        .text_color(primary())
+                        .child(title.to_owned()),
+                )
+                .when(!details.is_empty(), |row| {
+                    row.child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(text::CAPTION))
+                            .text_color(secondary())
+                            .child(details),
+                    )
+                }),
         )
-        .when(!details.is_empty(), |row| {
-            row.child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(px(text::CAPTION))
-                    .text_color(secondary())
-                    .child(details),
-            )
-        })
 }

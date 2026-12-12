@@ -124,11 +124,13 @@ impl MainView {
                 button("shared-listening-open", title, 607)
                     .track_focus(&self.panel.room.entry)
                     .h(px(size::SM))
+                    .text_size(px(text::METADATA))
+                    .justify_center()
                     .w_full()
                     .gap(px(space::SM))
                     .px(px(space::SM))
                     .child(Icon::new(IconName::Users).pixel_size(px(16.)))
-                    .child(div().truncate().child(title)),
+                    .child(div().min_w_0().truncate().child(title)),
                 controls,
                 ControlState {
                     active: description.is_some(),

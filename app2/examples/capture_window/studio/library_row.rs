@@ -108,9 +108,21 @@ pub(super) async fn verify(
         }),
         "Контекстная команда навигации должна быть отдельным пунктом.",
     )?;
-    for _ in 0..4 {
+    let on_track = |tree: &Value| {
+        tree["active_descendant_focus"]
+            .as_str()
+            .is_some_and(|id| tree["nodes"][id]["element_id"] == named(OPEN_TRACK))
+    };
+    for _ in 0..actions["nodes"].as_object().map_or(0, |nodes| nodes.len()) {
+        if on_track(&snapshot(raw, cx)?) {
+            break;
+        }
         key(raw, "down", cx)?;
     }
+    require(
+        on_track(&snapshot(raw, cx)?),
+        "Команда открытия трека недоступна с клавиатуры.",
+    )?;
     key(raw, "enter", cx)?;
     let selected = wait(
         cx,

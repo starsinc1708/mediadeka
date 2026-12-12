@@ -308,7 +308,7 @@ pub(super) async fn verify(
     let listening = named(LISTENING);
     let desktop = scene.width == 1920.;
     if desktop {
-        focus(raw, &named("player-lyrics"), cx)?;
+        focus(raw, &named("player-queue"), cx)?;
         key(raw, "tab", cx)?;
     } else {
         focus(raw, &listening, cx)?;

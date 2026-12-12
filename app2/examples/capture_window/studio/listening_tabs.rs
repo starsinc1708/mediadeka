@@ -46,9 +46,13 @@ pub(super) async fn verify(
     let cover = frame(raw, scene, output, "listening-cover-selected", cx)?;
     require(selection(&cover, COVER, TEXT), "Выбрана вкладка «Обложка».")?;
 
-    // The toolbar has two equal wings and the 32 DIP tabs are vertically
-    // centered in its 50 DIP compact or 72 DIP desktop row.
-    let center_y = if scene.width <= 1100. { 25. } else { 36. };
+    let center_y = if scene.height < 450. {
+        19.
+    } else if scene.width < 1100. {
+        25.
+    } else {
+        36.
+    };
     let cover_point = point(px(scene.width * 0.5 - 40.), px(center_y));
     let text_point = point(px(scene.width * 0.5 + 40.), px(center_y));
     events(raw, [mouse_move(text_point, false)], cx)?;
@@ -98,12 +102,17 @@ pub(super) async fn verify(
         "Enter возвращает обложку.",
     )?;
     key(raw, "escape", cx)?;
-    let restored = snapshot(raw, cx)?;
-    require(
-        node(&restored, "listening-tabs").is_none()
-            && focused(&restored) == Some(named(LISTENING).as_str()),
-        "Escape возвращает клавиатурный фокус к кнопке полноэкранного режима.",
-    )?;
+    let restored = super::wait(
+        cx,
+        "Возврат фокуса к полноэкранному режиму после Escape",
+        |cx| {
+            let tree = snapshot(raw, cx)?;
+            Ok((node(&tree, "listening-tabs").is_none()
+                && focused(&tree) == Some(named(LISTENING).as_str()))
+            .then_some(tree))
+        },
+    )
+    .await?;
     let after = state(window, cx)?;
     require(
         after["playing"] == true
@@ -152,25 +161,28 @@ fn verify_paint(
         let pixel = frame.get_pixel(x, y);
         (f32::from(pixel[0]) + f32::from(pixel[1]) + f32::from(pixel[2])) / 3.
     };
-    let marker = |frame: &RgbaImage, slot: f32| {
-        (y(11.)..=y(15.))
-            .map(|y| {
-                (x(slot - 13.)..=x(slot + 13.))
-                    .filter(|x| shade(frame, *x, y) > 100.)
-                    .count()
-            })
-            .max()
-            .unwrap_or(0) as f32
-            / scale
+    let band = |frame: &RgbaImage| {
+        let row = y(10.);
+        let background = (shade(frame, x(-88.), row) + shade(frame, x(88.), row)) * 0.5;
+        let pixels = (x(-80.)..x(80.))
+            .filter(|column| shade(frame, *column, row) > background + 22.)
+            .collect::<Vec<_>>();
+        let width = pixels.len() as f32 / scale;
+        let center = (pixels.iter().sum::<u32>() as f32 / pixels.len().max(1) as f32 + 0.5) / scale
+            - scene.width * 0.5;
+        (width, center)
     };
-    let cover_marker = marker(&cover, -40.);
-    let text_marker = marker(&text, 40.);
+    let (cover_width, cover_center) = band(&cover);
+    let (text_width, text_center) = band(&text);
+    let full_width = |width: f32| (72. ..=77.).contains(&width);
     require(
-        (14. ..=20.).contains(&cover_marker)
-            && (14. ..=20.).contains(&text_marker)
-            && marker(&cover, 40.) < 2.
-            && marker(&text, -40.) < 2.,
-        "Короткая акцентная черта видна только под выбранной вкладкой.",
+        full_width(cover_width)
+            && full_width(text_width)
+            && (cover_center + 40.).abs() < 1.
+            && (text_center - 40.).abs() < 1.,
+        &format!(
+            "Подложка должна занимать выбранную вкладку. Обложка {cover_width} при {cover_center}, текст {text_width} при {text_center}."
+        ),
     )?;
     let gap_delta = (shade(&cover, x(0.), y(0.)) - shade(&cover, x(-96.), y(0.))).abs();
     let hover_delta = shade(&hover, x(64.), y(0.)) - shade(&cover, x(64.), y(0.));
@@ -182,21 +194,12 @@ fn verify_paint(
     )?;
 
     let center = |name| -> gpui::Result<f32> {
-        let image = read(name)?;
-        let row = (y(11.)..=y(14.))
-            .map(|y| {
-                (x(-56.)..=x(56.))
-                    .filter(|x| {
-                        let [r, g, b, _] = image.get_pixel(*x, y).0;
-                        r.max(g).max(b) - r.min(g).min(b) > 24 && shade(&image, *x, y) > 100.
-                    })
-                    .collect::<Vec<_>>()
-            })
-            // Skip the outline on the bottom edge when recording a focus frame.
-            .filter(|row| (14. ..=20.).contains(&(row.len() as f32 / scale)))
-            .max_by_key(Vec::len)
-            .ok_or_else(|| io::Error::other(format!("Не найдена метка вкладки в кадре {name}.")))?;
-        Ok(row.iter().sum::<u32>() as f32 / row.len() as f32 / scale - scene.width * 0.5)
+        let (width, center) = band(&read(name)?);
+        require(
+            full_width(width),
+            &format!("Ширина подложки в кадре {name} равна {width} DIP."),
+        )?;
+        Ok(center)
     };
     let initial = center("listening-text-initial")?;
     let middle = center("listening-text-midway")?;
@@ -212,16 +215,16 @@ fn verify_paint(
     require(
         expected_positions && at(returned, -40.) && at(keyboard, -40.),
         &format!(
-            "Метка вкладок должна сохранять видимую позицию при развороте и сразу реагировать на клавиатуру. Координаты: {initial}, {middle}, {reverse}, {returned}, {keyboard}."
+            "Подложка вкладок должна сохранять видимую позицию при развороте и сразу реагировать на клавиатуру. Координаты: {initial}, {middle}, {reverse}, {returned}, {keyboard}."
         ),
     )?;
     Ok(json!({
-        "cover_marker_dip": cover_marker,
-        "text_marker_dip": text_marker,
+        "cover_fill_width_dip": cover_width,
+        "text_fill_width_dip": text_width,
         "rest_gap_delta": gap_delta,
         "hover_surface_delta": hover_delta,
         "motion_expected": motion_expected,
-        "marker_centers_dip": {
+        "fill_centers_dip": {
             "pointer_initial": initial,
             "pointer_midpoint": middle,
             "reverse_start": reverse,

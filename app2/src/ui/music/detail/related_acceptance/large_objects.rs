@@ -101,11 +101,20 @@ async fn check_objects(cx: &mut AsyncApp) -> gpui::Result<()> {
                 detail.set_artist(Some(ArtistProfile::from_source(data.clone())));
             }
             detail.data = Some(data);
-            detail.show_all_tracks = true;
             view.music.object = Some(detail);
             view.scroll.set_offset(point(px(0.), px(0.)));
+            view.focus_workspace_page();
             cx.notify();
         })?;
+        if kind == ObjectKind::Artist {
+            let overview = draw(window, "large-objects", "artist-overview", cx)?;
+            assert!(overview.contains("Fixture track 00004"));
+            assert!(!overview.contains("Fixture track 00005"));
+            assert!(!overview.contains("artist-filter-types"));
+            unified_artist::press(window, "music-artist-show-tracks", cx)?;
+            let tracks = unified_artist::snapshot(window, cx)?;
+            assert!(unified_artist::active_tab(&tracks, "artist-section-tracks"));
+        }
         let initial = draw(window, "large-objects", kind.path(), cx)?;
         assert!(initial.contains("Fixture track 00000"));
         assert!(!initial.contains("Fixture track 05000"));
@@ -133,12 +142,25 @@ async fn check_objects(cx: &mut AsyncApp) -> gpui::Result<()> {
             cx.notify();
         })?;
         let bottom = draw(window, "large-objects", &format!("{}-end", kind.path()), cx)?;
+        assert!(bottom.contains("Fixture track 09998"));
         if kind == ObjectKind::Artist {
-            assert!(bottom.contains("Fixture release 240"));
-            assert!(!bottom.contains("Fixture release 120"));
-            assert!(bottom.matches("artist-release-open-").count() < 100);
-        } else {
-            assert!(bottom.contains("Fixture track 09998"));
+            window.update(cx, |view, window, cx| {
+                view.scroll.set_offset(point(px(0.), px(0.)));
+                window.focus(&view.focus, cx);
+                cx.notify();
+            })?;
+            unified_artist::press(window, "artist-section-releases", cx)?;
+            let start = draw(window, "large-objects", "artist-releases", cx)?;
+            assert!(!start.contains("Fixture release 120"));
+            window.update(cx, |view, _, cx| {
+                view.scroll
+                    .set_offset(point(px(0.), -view.scroll.max_offset().y));
+                cx.notify();
+            })?;
+            let end = draw(window, "large-objects", "artist-releases-end", cx)?;
+            assert!(end.contains("Fixture release 240"));
+            assert!(!end.contains("Fixture release 120"));
+            assert!(end.matches("artist-release-open-").count() < 100);
         }
     }
     Ok(())

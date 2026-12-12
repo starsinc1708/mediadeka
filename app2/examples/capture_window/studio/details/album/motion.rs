@@ -14,6 +14,7 @@ use super::super::super::{Scene, named, node_label, press, require, snapshot, wa
 const SAMPLES_MS: [u64; 5] = [0, 105, 210, 315, 420];
 const SOURCE: &str = "library-album-0";
 const HEADING: &str = "music-liked-title";
+const EXPANDED_LOCAL_COVER_DIP: std::ops::RangeInclusive<u32> = 190..=226;
 
 pub(in super::super) async fn verify_card(
     handle: WindowHandle<MainView>,
@@ -194,15 +195,25 @@ fn record_samples(
             "mean_rgb_delta_vs_card": difference,
         }));
     }
+    let expanded = handle
+        .update(cx, |view, window, cx| {
+            view.expanded_local_cover_edge_for_capture(window, cx)
+        })?
+        .map(|edge| f32::from(edge).round() as u32)
+        .ok_or_else(|| io::Error::other("Нет геометрии развёрнутой шапки локального альбома."))?;
     require(
-        sizes.windows(2).all(|pair| pair[0] < pair[1])
-            && sizes.last().is_some_and(|edge| (276..=380).contains(edge)),
-        &format!("Обложка должна вырасти от карточки до полноразмерного квадрата: {sizes:?}."),
+        EXPANDED_LOCAL_COVER_DIP.contains(&expanded)
+            && sizes.windows(2).all(|pair| pair[0] < pair[1])
+            && sizes
+                .last()
+                .is_some_and(|edge| edge.abs_diff(expanded) <= 1),
+        &format!("Обложка должна вырасти до квадрата шапки {expanded} DIP: {sizes:?}."),
     )?;
     Ok(json!({
         "animated": true,
         "source_crop_px": bounds,
         "source_pattern_marker_px": marker,
+        "expanded_cover_edge_dip": expanded,
         "frames": frames,
     }))
 }

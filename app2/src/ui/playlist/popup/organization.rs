@@ -36,6 +36,7 @@ impl Command {
             | Self::Edit(Edit::Create | Edit::Rename(_)) => Group::Collection,
             Self::Details(_)
             | Self::OpenSource(_)
+            | Self::PlayableOnly
             | Self::Density(_)
             | Self::Album
             | Self::Date

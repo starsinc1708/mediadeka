@@ -139,9 +139,8 @@ impl MainView {
                 ))
             })
             .child(
-                div()
-                    .flex()
-                    .flex_col()
+                presentation::stack()
+                    .gap(px(if compact { space::XS } else { space::SM }))
                     .children(ProviderId::ALL.into_iter().enumerate().flat_map(
                         |(index, provider)| {
                             let order = 31 + 8 * index as isize;
@@ -266,7 +265,11 @@ impl MainView {
             .gap(px(space::SM))
             .child(
                 div()
-                    .pt(px(3.))
+                    .size(px(space::XL))
+                    .flex_none()
+                    .flex()
+                    .justify_center()
+                    .items_center()
                     .child(provider_mark(provider, if compact { 20. } else { 24. })),
             )
             .child(
@@ -302,11 +305,7 @@ impl MainView {
                         ))
                     }),
             );
-        let actions = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap(px(space::XS))
+        let actions = presentation::row_actions()
             .when_some(profile.filter(|_| !is_primary), |actions, profile| {
                 let profile_id = profile.id.clone();
                 actions.child(
@@ -377,20 +376,12 @@ impl MainView {
             .flex_col()
             .gap(px(space::XS))
             .child(
-                div()
+                presentation::control_row()
                     .id(("settings-provider", provider_index(provider)))
                     .accessibility_id(format!("settings-provider-{}", provider.as_str()))
                     .role(Role::Group)
                     .aria_label(name)
-                    .w_full()
-                    .flex()
-                    .flex_wrap()
-                    .justify_between()
-                    .items_center()
-                    .gap(px(space::SM))
-                    .py(px(if compact { space::SM } else { space::MD }))
-                    .border_t_1()
-                    .border_color(palette.border())
+                    .py(px(space::XS))
                     .child(info)
                     .child(actions),
             )

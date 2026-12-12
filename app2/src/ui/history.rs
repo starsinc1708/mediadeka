@@ -26,7 +26,7 @@ use crate::{
             scrollbar::{ScrollChrome, ScrollSurface, scrollbar_element, with_list_height_hints},
             track_row,
         },
-        fluid_glass::{Geometry, ShellGeometry, artwork::Seed, tokens},
+        fluid_glass::{ShellGeometry, artwork::Seed, tokens},
         labels::readable_date_time,
         playlist::navigation::{artists, track_destination},
         theme::{ELEVATED, PRIMARY, SECONDARY, secondary},
@@ -1196,7 +1196,7 @@ impl MainView {
         window: &gpui::Window,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let layout = Geometry::for_window(window);
+        let layout = self.workspace_geometry(window);
         let width = layout.content_width(window.viewport_size().width.into())
             - self.docked_panel_width(window);
         let compact = layout.compact() || window.viewport_size().height < px(500.);

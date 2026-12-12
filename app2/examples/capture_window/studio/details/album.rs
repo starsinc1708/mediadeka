@@ -29,6 +29,8 @@ pub(super) struct ShortRelease {
     name: &'static str,
     id: &'static str,
     title: &'static str,
+    kind: &'static str,
+    kind_label: &'static str,
     tracks: usize,
 }
 
@@ -37,12 +39,16 @@ pub(super) const SHORT_RELEASES: [ShortRelease; 2] = [
         name: "stage-single",
         id: "FluidShortSingle001234",
         title: "Ледяной берег",
+        kind: "single",
+        kind_label: "Сингл",
         tracks: 1,
     },
     ShortRelease {
         name: "stage-ep",
         id: "FluidShortRecord001234",
         title: "У кромки воды",
+        kind: "ep",
+        kind_label: "EP",
         tracks: 4,
     },
 ];
@@ -54,6 +60,13 @@ impl ShortRelease {
 
     fn art(&self) -> String {
         format!("https://i.scdn.co/image/{}", self.name)
+    }
+
+    pub(super) fn metadata(&self) -> (String, serde_json::Value) {
+        (
+            format!("spotify:album:{}", self.id),
+            json!({"kind": self.kind}),
+        )
     }
 
     pub(super) fn item(&self) -> serde_json::Value {
@@ -126,7 +139,8 @@ pub(super) fn seed(profile: &Path, region: &str) -> gpui::Result<()> {
             "tracks": &tracks[..release.tracks],
             "releases": [],
             "year": 2026,
-            "single": release.tracks == 1,
+            "single": release.kind == "single",
+            "release_details": {"kind": release.kind},
         });
         database.execute(
             "INSERT INTO music_snapshot (provider, profile_id, region, slot, payload)
@@ -160,6 +174,7 @@ pub(super) async fn verify_short_releases(
                 (node_label(&tree, "music-object-title") == Some(release.title)
                     && decoded
                     && node_label(&tree, "music-object-play") == Some("Слушать")
+                    && node_label(&tree, "music-object-release-kind") == Some(release.kind_label)
                     && node_label(&tree, "music-object-releases") == Some("Другие релизы артиста"))
                 .then_some(()),
             )

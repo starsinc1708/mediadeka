@@ -243,6 +243,7 @@ async fn exercise(
         state["pending"] == false && state["tracks"].as_u64().unwrap_or(0) >= 3
     })
     .await?;
+    click(raw, "tracks-filters-trigger", cx)?;
     let source_tree = accessibility(raw, &output.join("library-account-controls-a11y.json"), cx)?;
     require(
         super::sound::node(&source_tree, "liked-source-jellyfin").is_some()
@@ -264,6 +265,7 @@ async fn exercise(
         state["pending"] == false && state["sources"] == json!(["Mediadeka"])
     })
     .await?;
+    key(raw, "escape", cx)?;
     let filters_requests = stand.items_requests();
     click(raw, "tracks-search-trigger", cx)?;
     for letter in "контрольная".chars() {
@@ -287,7 +289,9 @@ async fn exercise(
         cx,
     )?;
     click(raw, "music-filter-clear", cx)?;
+    click(raw, "tracks-filters-trigger", cx)?;
     click(raw, "liked-source-local", cx)?;
+    key(raw, "escape", cx)?;
     await_library(view, cx, "all sources and cleared query", |state| {
         state["pending"] == false
             && state["query"] == ""

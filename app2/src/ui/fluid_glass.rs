@@ -95,6 +95,7 @@ pub(super) struct Backdrop {
     from: Field,
     target: Palette,
     changed: Duration,
+    rail_width: Option<f32>,
     dock: DockSurface,
     exposure: Exposure,
     contextual: Contextual,
@@ -189,6 +190,7 @@ impl Backdrop {
             from: Field::uniform(palette),
             target: palette,
             changed: Duration::ZERO,
+            rail_width: None,
             dock: DockSurface::default(),
             exposure: Exposure::new(tokens::atmosphere::HOME),
             contextual: Contextual::default(),
@@ -256,6 +258,7 @@ impl Backdrop {
 
     pub(super) fn set_workspace(
         view: &Entity<Self>,
+        rail_width: Option<f32>,
         dock: DockSurface,
         exposure: f32,
         page: Option<PageAtmosphere<'_>>,
@@ -265,9 +268,15 @@ impl Backdrop {
         let resize_dock = current.dock != dock;
         let grade_scene = current.exposure.target() != exposure;
         let change_context = current.contextual.differs(page);
-        if resize_dock || grade_scene || current.scene != Scene::Workspace || change_context {
+        if current.rail_width != rail_width
+            || resize_dock
+            || grade_scene
+            || current.scene != Scene::Workspace
+            || change_context
+        {
             view.update(cx, |view, cx| {
                 view.scene = Scene::Workspace;
+                view.rail_width = rail_width;
                 if change_context {
                     view.contextual.select(page);
                 }
@@ -534,7 +543,8 @@ impl Render for Backdrop {
             .and_then(|sample| sample.shader_phase)
             .filter(|_| motion)
             .unwrap_or(now);
-        let mut geometry = Geometry::for_window(window);
+        let mut geometry = Geometry::for_window(window)
+            .with_rail(window.viewport_size().width.into(), self.rail_width);
         let (dock, exposure) = match self.scene {
             Scene::Workspace => (
                 self.dock,
@@ -623,7 +633,7 @@ impl super::MainView {
             .and_then(|(point, backdrop)| {
                 let view = backdrop.read(cx);
                 let viewport = window.viewport_size();
-                let geometry = Geometry::for_window(window);
+                let geometry = self.workspace_geometry(window);
                 let in_workspace = point.x >= px(geometry.inset() + geometry.rail())
                     && point.x < viewport.width - px(geometry.inset())
                     && point.y >= px(geometry.inset() + tokens::TITLEBAR)

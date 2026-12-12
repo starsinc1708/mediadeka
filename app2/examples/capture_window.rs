@@ -189,8 +189,8 @@ fn main() -> gpui::Result<()> {
         return silent_player::run(arguments);
     }
     #[cfg(windows)]
-    if output.as_os_str() == "--player" {
-        return player::run(arguments);
+    if output.as_os_str() == "--player" || output.as_os_str() == "--mini-player" {
+        return player::run(arguments, output.as_os_str() == "--mini-player");
     }
     #[cfg(windows)]
     if output.as_os_str() == "--player-reopen" {
@@ -374,12 +374,16 @@ fn main() -> gpui::Result<()> {
         return Err(io::Error::other("--transfer or --transfer-150 <evidence directory>").into());
     }
     #[cfg(windows)]
-    if output.as_os_str() == "--settings" {
+    if output.as_os_str() == "--settings" || output.as_os_str() == "--settings-layout" {
         let evidence = arguments
             .next()
             .map(PathBuf::from)
             .ok_or_else(|| io::Error::other("Укажите каталог для кадров настроек Mediadeka."))?;
-        return settings::run(evidence, capture_high_contrast(arguments)?);
+        return settings::run(
+            evidence,
+            capture_high_contrast(arguments)?,
+            output.as_os_str() == "--settings-layout",
+        );
     }
     #[cfg(windows)]
     if output.as_os_str() == "--settings-save" {

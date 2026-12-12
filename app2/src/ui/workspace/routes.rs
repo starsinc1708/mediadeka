@@ -230,6 +230,7 @@ pub(in crate::ui) struct LibraryLocation {
     pub(in crate::ui) scroll: LibraryScroll,
     pub(in crate::ui) sort: LibrarySort,
     pub(in crate::ui) downloaded: bool,
+    pub(in crate::ui) track_filters: crate::music::library::TrackFilters,
     pub(in crate::ui) group: Option<LibraryGroup>,
     pub(in crate::ui) ready: bool,
 }
@@ -1269,6 +1270,7 @@ mod tests {
     fn a_space_view_round_trips_without_sources_or_scroll() {
         let location = LibraryLocation {
             query: "найденное".into(),
+            track_filters: Default::default(),
             sources: vec![Scope::Local],
             sort: LibrarySort::Album,
             downloaded: true,

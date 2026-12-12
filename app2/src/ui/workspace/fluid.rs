@@ -7,7 +7,7 @@ use crate::{
     state::HomeView,
     ui::{
         MainView,
-        fluid_glass::{Ambient, Backdrop, Geometry, PageAtmosphere, ShellGeometry, tokens},
+        fluid_glass::{Ambient, Backdrop, Geometry, PageAtmosphere, tokens},
         listening::ListeningMode,
     },
 };
@@ -15,20 +15,27 @@ use crate::{
 use super::{WorkspaceLayout, routes::Route};
 
 impl WorkspaceLayout {
-    pub(super) fn fluid(window: &Window) -> Self {
-        let shell = ShellGeometry::for_window(window);
-        let geometry = shell.base();
+    pub(super) fn fluid(window: &Window, preferred: Option<f32>) -> Self {
+        let width = f32::from(window.viewport_size().width);
+        let geometry = Geometry::for_window(window).with_rail(width, preferred);
         let compact = geometry.compact();
         Self {
             compact,
             sidebar_width: geometry.rail(),
             margin: geometry.margin(),
-            content_width: f32::from(shell.content_bounds().size.width),
+            content_width: width - 2. * geometry.inset() - geometry.rail(),
         }
     }
 }
 
 impl MainView {
+    pub(in crate::ui) fn workspace_geometry(&self, window: &Window) -> Geometry {
+        Geometry::for_window(window).with_rail(
+            window.viewport_size().width.into(),
+            self.workspace.nav_width,
+        )
+    }
+
     pub(super) fn has_full_fluid_navigation(
         &self,
         layout: WorkspaceLayout,
@@ -50,7 +57,7 @@ impl MainView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        let geometry = Geometry::for_window(window);
+        let geometry = self.workspace_geometry(window);
         let high_contrast = self.fluid_high_contrast(cx);
         let page_panel = self.panel_replaces_page(window);
         let backdrop = self.fluid_backdrop.as_ref().map(|backdrop| {
@@ -62,6 +69,7 @@ impl MainView {
             };
             Backdrop::set_workspace(
                 backdrop,
+                self.workspace.nav_width,
                 self.docked_panel_surface(window),
                 exposure(route, self.fluid_local_group_exposure()),
                 atmosphere,
@@ -138,6 +146,7 @@ impl MainView {
                     ),
             )
             .child(player)
+            .children(self.sidebar_splitter(layout, window, cx))
             .when(!page_panel || self.now_playing_menu_open(), |workspace| {
                 workspace.children(self.playlist_overlay(window, cx))
             })

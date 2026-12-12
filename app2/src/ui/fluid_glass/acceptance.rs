@@ -5,7 +5,7 @@ use gpui::{Context, Window};
 use super::audio::ENVELOPE_POINTS;
 use crate::ui::MainView;
 
-use super::{Geometry, Sample, graphics};
+use super::{Sample, graphics};
 use crate::{appearance::GlassPalette, visual::VisualSettings};
 
 impl MainView {
@@ -27,7 +27,7 @@ impl MainView {
     }
 
     pub fn fluid_glass_geometry_for_capture(&self, window: &Window) -> [f32; 7] {
-        let geometry = Geometry::for_window(window);
+        let geometry = self.workspace_geometry(window);
         [
             geometry.inset(),
             geometry.rail(),
@@ -55,7 +55,7 @@ impl MainView {
             .fluid_backdrop
             .as_ref()
             .map_or(0., |backdrop| backdrop.read(cx).dock.width);
-        graphics::edge::work(Geometry::for_window(window), dock, window)
+        graphics::edge::work(self.workspace_geometry(window), dock, window)
     }
 
     pub fn fluid_glass_quality_for_capture(

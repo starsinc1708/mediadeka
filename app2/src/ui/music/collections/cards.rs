@@ -14,10 +14,7 @@ use crate::{
     providers::ProviderId,
     ui::{
         MainView,
-        components::{
-            Activate, button, entity_link,
-            music::{card_title, fluid_cover},
-        },
+        components::{Activate, button, entity_link, music::fluid_cover},
         design_system::{
             controls::{ControlState, ControlVariant},
             icons::{Glyph, animated_glyph},
@@ -53,6 +50,7 @@ pub(super) const PIN_GROUP: &str = "collection-pinnable";
 pub(super) struct Grid {
     pub(super) columns: usize,
     edge: f32,
+    portrait: bool,
 }
 
 impl Grid {
@@ -62,7 +60,30 @@ impl Grid {
         let preferred = ((width + GAP) / (PREFERRED_EDGE + spacing)) as usize;
         let columns = fit.min(preferred.max(DESKTOP_COLUMNS)).max(1);
         let edge = ((width + GAP) / columns as f32 - GAP - 2. * TILE_INSET).max(1.);
-        Self { columns, edge }
+        Self {
+            columns,
+            edge,
+            portrait: false,
+        }
+    }
+
+    fn catalog(width: f32, preferred: f32, portrait: bool) -> Self {
+        let available = width + GAP;
+        let columns = ((available / (preferred + 2. * TILE_INSET + GAP)).round() as usize).max(1);
+        let edge = (available / columns as f32 - GAP - 2. * TILE_INSET).max(1.);
+        Self {
+            columns,
+            edge,
+            portrait,
+        }
+    }
+
+    pub(super) fn portraits(width: f32) -> Self {
+        Self::catalog(width, 174., true)
+    }
+
+    pub(super) fn playlists(width: f32) -> Self {
+        Self::catalog(width, 186., false)
     }
 
     pub(super) fn row_height(self) -> f32 {
@@ -84,6 +105,80 @@ impl MainView {
         let row = library.row_at(0)?;
         let entry = row.entry(library.row_sources());
         window.rendered_span(cover_span(("library", &entry.key)))
+    }
+
+    pub(super) fn playlist_shortcuts(&self, cx: &Context<Self>) -> Option<Div> {
+        let location = &self.music.collections.location;
+        if !location.query.is_empty() || location.downloaded {
+            return None;
+        }
+        let mut pins = self
+            .pins
+            .items()
+            .iter()
+            .filter(|pin| {
+                pin.id.kind == crate::storage::PinnedKind::Playlist
+                    && (location.sources.is_empty()
+                        || location.sources.iter().any(|source| match source {
+                            Scope::Local => pin.id.provider.is_none(),
+                            Scope::Provider { provider, profile } => {
+                                Some(*provider) == pin.id.provider && *profile == pin.id.profile
+                            }
+                        }))
+            })
+            .peekable();
+        pins.peek()?;
+        let material = self.glass_controls(cx);
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(space::MD))
+                .child(
+                    div()
+                        .flex_none()
+                        .text_size(px(text::METADATA))
+                        .text_color(secondary())
+                        .child(crate::tr!("navigation.pinned")),
+                )
+                .child(
+                    div()
+                        .id("playlist-shortcuts")
+                        .flex()
+                        .flex_1()
+                        .min_w_0()
+                        .flex_wrap()
+                        .gap(px(space::XS))
+                        .children(pins.take(8).enumerate().map(|(index, pin)| {
+                            let id = pin.id.clone();
+                            ControlVariant::TextAction
+                                .paint(
+                                    button(
+                                        format!("pinned-playlist-{}", cover_span(&id)),
+                                        pin.title.clone(),
+                                        70 + index as isize,
+                                    )
+                                    .flex_none()
+                                    .h(px(size::MD))
+                                    .max_w(px(216.))
+                                    .px(px(space::SM))
+                                    .gap(px(space::SM))
+                                    .child(fluid_cover(
+                                        pin.artwork.as_deref(),
+                                        None,
+                                        24.,
+                                        radius::THUMB,
+                                    ))
+                                    .child(div().min_w_0().truncate().child(pin.title.clone())),
+                                    material,
+                                    ControlState::default(),
+                                )
+                                .on_activate(cx.listener(move |view, _, window, cx| {
+                                    view.open_pinned(id.clone(), window, cx)
+                                }))
+                        })),
+                ),
+        )
     }
 
     pub(super) fn collection_tiles(
@@ -151,6 +246,7 @@ impl MainView {
         let edge = grid.edge;
         let order = 102 + index as isize * 3;
         let id = match &entry.action {
+            _ if grid.portrait => format!("library-row-{index}"),
             EntryAction::LocalPlaylist { id, .. } => format!("local-playlist-{id}"),
             EntryAction::Object { object, .. } if object.kind == ObjectKind::Playlist => {
                 format!("library-playlist-{index}")
@@ -182,7 +278,11 @@ impl MainView {
                 tokens::PRIMARY
             }))
             .child({
-                let cover = self.collection_cover(entry, edge, 6.);
+                let cover = if grid.portrait {
+                    artist_cover(entry, edge)
+                } else {
+                    self.collection_cover(entry, edge, radius::CONTROL)
+                };
                 if let Some(motion) = self.music_hero_motion() {
                     shared_artwork(cover, origin_id, Some(motion))
                 } else {
@@ -190,19 +290,43 @@ impl MainView {
                     painted_fragment(cover, origin_id, layout_motion)
                 }
             })
-            .child(card_title(entry.title.clone()).flex_none().h(px(19.)))
+            .when(grid.portrait, |card| card.items_center())
             .child(
                 div()
                     .flex_none()
-                    .h(px(17.))
-                    .line_height(px(17.))
                     .w_full()
-                    .truncate()
-                    .text_color(secondary())
-                    .text_size(px(text::CAPTION))
-                    .child(subtitle),
+                    .h(px(38.))
+                    .overflow_hidden()
+                    .text_size(px(text::CARD_TITLE))
+                    .line_height(px(19.))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .line_clamp(2)
+                    .when(grid.portrait, |title| title.text_center())
+                    .child(entry.title.clone()),
             )
-            .child(source_marks(row).flex_none().h(px(16.)))
+            .child(
+                div()
+                    .flex_none()
+                    .w_full()
+                    .h(px(17.))
+                    .flex()
+                    .items_center()
+                    .gap(px(space::XS))
+                    .when(grid.portrait, |line| line.justify_center())
+                    .when(!grid.portrait && !subtitle.is_empty(), |line| {
+                        line.child(
+                            div()
+                                .min_w_0()
+                                .flex_1()
+                                .line_height(px(17.))
+                                .truncate()
+                                .text_color(secondary())
+                                .text_size(px(text::METADATA))
+                                .child(subtitle),
+                        )
+                    })
+                    .child(source_marks(row).flex_none()),
+            )
             .on_activate(cx.listener(move |view, _, window, cx| {
                 if !view
                     .music
@@ -217,7 +341,17 @@ impl MainView {
             }));
         let pin = self
             .collection_pin_control(entry, format!("collection-card-pin-{index}"), order + 1, cx)
-            .map(|pin| pin.absolute().right(px(TILE_PADDING)).bottom(px(space::XS)));
+            .map(|pin| {
+                pin.absolute()
+                    .right(px(TILE_PADDING + space::XS))
+                    .top(px(TILE_PADDING + space::XS))
+                    .bg(rgb(if material.contrast() {
+                        tokens::contrast::SURFACE
+                    } else {
+                        tokens::SURFACE
+                    }))
+                    .rounded(px(radius::CONTROL))
+            });
         div()
             .id(("collection-card", index))
             .group(PIN_GROUP)
@@ -316,6 +450,36 @@ impl MainView {
             radius,
         )
     }
+}
+
+fn artist_cover(entry: &Entry, edge: f32) -> Div {
+    let initials = entry
+        .title
+        .split_whitespace()
+        .filter_map(|word| word.chars().next())
+        .take(2)
+        .collect::<String>()
+        .to_uppercase();
+    div()
+        .size(px(edge))
+        .flex_none()
+        .relative()
+        .overflow_hidden()
+        .rounded_full()
+        .bg(rgb(tokens::ELEVATED))
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_size(px((edge * 0.30).min(60.)))
+        .text_color(rgb(tokens::PRIMARY))
+        .font_weight(gpui::FontWeight::MEDIUM)
+        .child(initials)
+        .child(crate::ui::fluid_glass::artwork::thumbnail(
+            entry.artwork.as_deref(),
+            None,
+            px(edge / 2.),
+            false,
+        ))
 }
 
 pub(super) fn collection_subtitle(entry: &Entry) -> Cow<'_, str> {

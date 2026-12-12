@@ -2,7 +2,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 use super::{Result, Store, StoreError};
-use crate::appearance::{TrackColumnVisibility, TrackDensity};
+use crate::appearance::{PlaylistColumnWidths, TrackColumnVisibility, TrackDensity};
 
 pub(super) const MIGRATION: &str = "CREATE TABLE collection_layout (
     kind TEXT PRIMARY KEY NOT NULL CHECK (kind IN ('albums', 'playlists')),
@@ -34,6 +34,7 @@ pub(super) const TRACK_COLUMNS_MIGRATION: &str = "ALTER TABLE track_density
 #[serde(rename_all = "kebab-case")]
 pub(crate) enum CollectionKind {
     Albums,
+    Artists,
     Playlists,
 }
 
@@ -41,6 +42,7 @@ impl CollectionKind {
     const fn key(self) -> &'static str {
         match self {
             Self::Albums => "albums",
+            Self::Artists => "artists",
             Self::Playlists => "playlists",
         }
     }
@@ -180,6 +182,40 @@ impl Store {
         }
     }
 
+    pub(crate) fn playlist_column_widths(&self) -> Result<PlaylistColumnWidths> {
+        let saved = self
+            .connect()?
+            .query_row(
+                "SELECT playlist_widths FROM track_density WHERE id = 1",
+                [],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .optional()?
+            .flatten();
+        let Some(saved) = saved else {
+            return Ok(PlaylistColumnWidths::default());
+        };
+        let widths: PlaylistColumnWidths =
+            serde_json::from_str(&saved).map_err(|_| StoreError::InvalidData)?;
+        widths
+            .is_valid()
+            .then_some(widths)
+            .ok_or(StoreError::InvalidData)
+    }
+
+    pub(super) fn save_playlist_column_widths_in(
+        connection: &Connection,
+        widths: PlaylistColumnWidths,
+    ) -> Result<()> {
+        let encoded = serde_json::to_string(&widths).map_err(|_| StoreError::InvalidData)?;
+        connection.execute(
+            "INSERT INTO track_density (id, density, playlist_widths) VALUES (1, ?1, ?2)
+             ON CONFLICT (id) DO UPDATE SET playlist_widths = excluded.playlist_widths",
+            params![TrackDensity::default().as_str(), encoded],
+        )?;
+        Ok(())
+    }
+
     #[cfg(test)]
     fn save_track_density(&self, density: TrackDensity) -> Result<()> {
         Self::save_track_density_in(&self.connect()?, density)
@@ -221,7 +257,33 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::appearance::TrackColumn;
+    use crate::appearance::{PlaylistColumn, TrackColumn};
+
+    #[test]
+    fn playlist_column_widths_reopen_and_preserve_the_other_track_preferences() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        assert_eq!(
+            store.playlist_column_widths().unwrap(),
+            PlaylistColumnWidths::default()
+        );
+        let mut widths = PlaylistColumnWidths::default();
+        widths.set(PlaylistColumn::Album, 223.);
+        widths.set(PlaylistColumn::Duration, 1000.);
+        store
+            .write_local_change(super::super::LocalChange::PlaylistColumnWidths(widths))
+            .unwrap();
+        store.save_track_density(TrackDensity::Compact).unwrap();
+        let visibility = TrackColumnVisibility::default().toggle(TrackColumn::Date);
+        store.save_track_columns(visibility).unwrap();
+        let reopened = Store::open(directory.path()).unwrap();
+        assert_eq!(reopened.playlist_column_widths().unwrap(), widths);
+        assert_eq!(widths.width(PlaylistColumn::Duration), Some(128.));
+        assert_eq!(
+            reopened.track_display().unwrap(),
+            (TrackDensity::Compact, visibility)
+        );
+    }
 
     #[test]
     fn collection_views_and_track_density_reopen_independently() {
@@ -239,7 +301,12 @@ mod tests {
             view: CollectionView::Compact,
             card_edge: 208,
         };
+        let artists = CollectionDisplay {
+            view: CollectionView::List,
+            card_edge: 180,
+        };
         for (kind, display) in [
+            (CollectionKind::Artists, artists),
             (CollectionKind::Albums, albums),
             (CollectionKind::Playlists, playlists),
         ] {
@@ -257,6 +324,12 @@ mod tests {
         store.save_track_columns(visibility).unwrap();
         store.save_track_density(TrackDensity::Compact).unwrap();
         let reopened = Store::open(directory.path()).unwrap();
+        assert_eq!(
+            reopened
+                .collection_display(CollectionKind::Artists)
+                .unwrap(),
+            artists
+        );
         assert_eq!(
             reopened.collection_display(CollectionKind::Albums).unwrap(),
             albums

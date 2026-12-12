@@ -174,7 +174,7 @@ pub(in crate::ui) fn empty_state(
         )
         .children(detail.map(|detail| {
             div()
-                .max_w(px(300.))
+                .max_w(px(456.))
                 .text_size(px(text::CAPTION))
                 .line_height(px(text::CAPTION + space::XS))
                 .text_color(ink.dimmed())

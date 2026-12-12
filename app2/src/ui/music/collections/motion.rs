@@ -64,6 +64,13 @@ impl Reflow {
         }
     }
 
+    #[cfg(feature = "capture")]
+    pub(super) fn settled(&self) -> bool {
+        self.transition
+            .as_ref()
+            .is_none_or(|change| change.began.elapsed() >= LAYOUT_TRAVEL)
+    }
+
     pub(super) fn begin(&mut self, surface: Surface) {
         self.transition = Some(LayoutChange {
             began: Instant::now(),

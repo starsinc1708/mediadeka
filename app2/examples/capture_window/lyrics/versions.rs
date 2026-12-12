@@ -416,7 +416,7 @@ async fn verify_track_page_lyrics(
     cx: &mut AsyncApp,
 ) -> gpui::Result<()> {
     let raw = AnyWindowHandle::from(view);
-    press(raw, "player-lyrics", cx)?;
+    press(raw, "right-panel-close", cx)?;
     press(raw, "playlist-track-title-1", cx)?;
     press(raw, "music-object-lyrics", cx)?;
     let inspected = wait(view, cx, |state| {
@@ -437,8 +437,8 @@ async fn verify_track_page_lyrics(
     frame(raw, scene, output, "inspected-track", cx)?;
     record(output, "inspected-track", &inspected)?;
 
-    press(raw, "player-lyrics", cx)?;
-    press(raw, "player-lyrics", cx)?;
+    press(raw, "right-panel-close", cx)?;
+    super::open_player_lyrics(raw, cx)?;
     let current = wait(view, cx, |state| {
         state["lyrics_track"] == state["current_track"]
             && state["follows_playback"] == true

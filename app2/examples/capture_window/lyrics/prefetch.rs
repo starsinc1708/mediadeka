@@ -105,7 +105,7 @@ async fn capture(
     record(output, "advanced", &advanced)?;
     frame(raw, scene, output, "advanced", cx)?;
 
-    press(raw, "player-lyrics", cx)?;
+    press(raw, "right-panel-close", cx)?;
     view.update(cx, |view, _, cx| view.playlist_scroll_for_capture(0, cx))?;
     press(raw, "playlist-track-title-0", cx)?;
     press(raw, "music-object-lyrics", cx)?;

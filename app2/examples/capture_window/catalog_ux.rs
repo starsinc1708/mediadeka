@@ -164,7 +164,7 @@ async fn capture(scene: Scene, output: &Path, cx: &mut AsyncApp) -> gpui::Result
         activate(raw, &target, cx)?;
         wait_node(raw, "library-empty", cx).await?;
         let tree = frame(raw, scene, output, &format!("library-{tab}"), cx)?;
-        check_empty_library(&tree, tab == "albums")?;
+        check_empty_library(&tree, true)?;
     }
     activate(raw, "library-empty-import", cx)?;
     require_node(

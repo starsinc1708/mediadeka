@@ -140,22 +140,11 @@ async fn verify(
     )?;
     let origin = Instant::now();
     eprintln!("[now-playing] begin {}", scene.name);
+    super::press(raw, "player-queue", cx)?;
     let steps = [
-        (
-            "docked-text",
-            "player-lyrics",
-            "right-panel-lyrics",
-            true,
-            None,
-        ),
-        ("queue", "player-queue", "player-queue-list", false, None),
-        (
-            "docked-return",
-            "player-lyrics",
-            "right-panel-lyrics",
-            true,
-            None,
-        ),
+        ("docked-text", "end", "right-panel-lyrics", true, None),
+        ("queue", "home", "player-queue-list", false, None),
+        ("docked-return", "end", "right-panel-lyrics", true, None),
         (
             "immersive-cover",
             "player-listening",
@@ -175,8 +164,11 @@ async fn verify(
     let mut previous_position = ready["player_position"].as_f64().unwrap();
     let mut cover_end = None;
     for (name, action, control, visible, mode) in steps {
-        if action != "escape" {
-            focus(raw, action, cx)?;
+        match action {
+            "home" => focus(raw, "right-panel-tab-lyrics", cx)?,
+            "end" => focus(raw, "right-panel-tab-queue", cx)?,
+            "escape" => (),
+            _ => focus(raw, action, cx)?,
         }
         let capture_artwork = first_artwork && mode.is_some();
         if capture_artwork {
@@ -189,8 +181,8 @@ async fn verify(
         let started = Instant::now();
         key(
             raw,
-            if action == "escape" {
-                "escape"
+            if matches!(action, "escape" | "home" | "end") {
+                action
             } else {
                 "enter"
             },

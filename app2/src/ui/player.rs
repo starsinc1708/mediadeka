@@ -111,7 +111,6 @@ pub(super) struct FavoriteRequested {
 
 /// The playback queue lives in the right panel, so the player only asks for it.
 pub(super) struct QueueRequested;
-pub(super) struct TrackRequested;
 pub(super) struct LyricsRequested;
 pub(super) struct ListeningRequested;
 pub(super) struct EntityRequested(pub Destination);
@@ -146,8 +145,9 @@ pub(super) struct PlayerBar {
     sound_popover: SoundPopover,
     queue_focus: FocusHandle,
     skip_focus: [FocusHandle; 2],
+    rail_width: Option<f32>,
     queue_active: bool,
-    inspector_active: bool,
+    compact_suspended: bool,
     lyrics_active: bool,
     current_cover: Option<String>,
     cover_transition: Option<CoverTransition>,
@@ -168,7 +168,6 @@ pub(super) struct PlayerBar {
 
 impl EventEmitter<FavoriteRequested> for PlayerBar {}
 impl EventEmitter<QueueRequested> for PlayerBar {}
-impl EventEmitter<TrackRequested> for PlayerBar {}
 impl EventEmitter<LyricsRequested> for PlayerBar {}
 impl EventEmitter<ListeningRequested> for PlayerBar {}
 impl EventEmitter<EntityRequested> for PlayerBar {}
@@ -226,8 +225,9 @@ impl PlayerBar {
             sound_popover: SoundPopover::new(cx),
             queue_focus: cx.focus_handle().tab_index(610).tab_stop(true),
             skip_focus: [602, 604].map(|order| cx.focus_handle().tab_index(order).tab_stop(true)),
+            rail_width: None,
             queue_active: false,
-            inspector_active: false,
+            compact_suspended: false,
             lyrics_active: false,
             current_cover: None,
             cover_transition: None,
@@ -727,17 +727,27 @@ impl PlayerBar {
         }
     }
 
-    pub(super) fn set_panel_activity(&mut self, queue: bool, lyrics: bool, cx: &mut Context<Self>) {
-        if (self.queue_active, self.lyrics_active) != (queue, lyrics) {
-            self.queue_active = queue;
-            self.lyrics_active = lyrics;
-            cx.notify();
-        }
+    pub(super) fn set_rail_width(&mut self, width: Option<f32>, cx: &mut Context<Self>) {
+        self.rail_width = width;
+        cx.notify();
     }
 
-    pub(super) fn set_inspector_active(&mut self, active: bool, cx: &mut Context<Self>) {
-        if self.inspector_active != active {
-            self.inspector_active = active;
+    pub(super) fn set_panel_activity(
+        &mut self,
+        queue: bool,
+        suspended: bool,
+        lyrics: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if (
+            self.queue_active,
+            self.compact_suspended,
+            self.lyrics_active,
+        ) != (queue, suspended, lyrics)
+        {
+            self.compact_suspended = suspended;
+            self.queue_active = queue;
+            self.lyrics_active = lyrics;
             cx.notify();
         }
     }
@@ -1472,8 +1482,11 @@ impl PlayerBar {
         compact: bool,
         layout: Layout,
         listening_tool: bool,
+        window: &Window,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
+        let active_panel =
+            self.queue_active && (!self.compact_suspended || super::panel::inline(window));
         let volume = self.playback.volume();
         let audio_available = self.playback.can_set_volume();
         let icon_size = if compact {
@@ -1523,13 +1536,13 @@ impl PlayerBar {
         });
         let queue = compact_control(
             "player-queue",
-            crate::tr!("player.playback-queue"),
+            crate::tr!("player.playback-panel"),
             IconName::ListMusic,
             610,
             true,
-            self.queue_active,
+            active_panel,
         )
-        .toggled(self.queue_active)
+        .toggled(active_panel)
         .track_focus(&self.queue_focus)
         .on_click(cx.listener(|_, _, _, cx| cx.emit(QueueRequested)));
         let lyrics = compact_control(
@@ -1542,20 +1555,6 @@ impl PlayerBar {
         )
         .toggled(self.lyrics_active)
         .on_click(cx.listener(|_, _, _, cx| cx.emit(LyricsRequested)));
-        let inspector = (!self.listening_presentation).then(|| {
-            compact_control(
-                "player-track-inspector",
-                crate::tr!("player.track-info"),
-                IconName::Info,
-                611,
-                self.current().is_some(),
-                self.inspector_active,
-            )
-            .toggled(self.inspector_active)
-            .when(self.current().is_some(), |button| {
-                button.on_click(cx.listener(|_, _, _, cx| cx.emit(TrackRequested)))
-            })
-        });
         let volume_width = layout.volume_width();
         div()
             .id("player-tool-dock")
@@ -1614,20 +1613,17 @@ impl PlayerBar {
                     .mr(px(if layout.tight { 0. } else { fluid::space::XS })),
             )
             .child(style(
-                glyph(queue, "player-queue", Glyph::Queue, self.queue_active),
-                !self.queue_active,
-                self.queue_active,
+                glyph(queue, "player-queue", Glyph::Queue, active_panel),
+                !active_panel,
+                active_panel,
             ))
-            .children(
-                inspector.map(|inspector| {
-                    style(inspector, !self.inspector_active, self.inspector_active)
-                }),
-            )
-            .child(style(
-                glyph(lyrics, "player-lyrics", Glyph::Lyrics, self.lyrics_active),
-                !self.lyrics_active,
-                self.lyrics_active,
-            ))
+            .when(self.listening_presentation, |dock| {
+                dock.child(style(
+                    glyph(lyrics, "player-lyrics", Glyph::Lyrics, self.lyrics_active),
+                    !self.lyrics_active,
+                    self.lyrics_active,
+                ))
+            })
             .when(listening_tool, |tools| {
                 tools.child(style(
                     glyph(
@@ -1656,8 +1652,9 @@ impl Render for PlayerBar {
                 self.cover_transition = None;
             }
         }
-        let geometry = Geometry::for_window(window);
-        let layout = Layout::for_window(window);
+        let geometry = Geometry::for_window(window)
+            .with_rail(window.viewport_size().width.into(), self.rail_width);
+        let layout = Layout::for_window(window, self.rail_width);
         let compact = layout.compact;
         let listening_tool = self.place_listening_control(window);
         let row = div()
@@ -1670,7 +1667,7 @@ impl Render for PlayerBar {
             .child(self.track_details(compact, geometry, layout, listening_tool, window, cx))
             .child(self.transport_section(compact, layout, cx))
             .child(
-                self.tools(compact, layout, listening_tool, cx)
+                self.tools(compact, layout, listening_tool, window, cx)
                     .when(!self.listening_presentation && !layout.tight, |tools| {
                         tools.flex_basis(px(geometry.rail()))
                     })

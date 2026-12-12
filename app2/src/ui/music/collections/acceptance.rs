@@ -281,18 +281,32 @@ impl MainView {
         self.receive_library_update(
             LibraryTab::Tracks,
             CollectionUpdate::Links(MatchLinks {
-                native: vec![(
-                    ObjectRef {
-                        provider: spotify,
-                        kind: ObjectKind::Track,
-                        id: "1AbCdEfgHiJkL0mNOpQR00".into(),
-                    },
-                    ObjectRef {
-                        provider: youtube,
-                        kind: ObjectKind::Track,
-                        id: "xyzabc01_00".into(),
-                    },
-                )],
+                native: vec![
+                    (
+                        ObjectRef {
+                            provider: spotify,
+                            kind: ObjectKind::Track,
+                            id: "1AbCdEfgHiJkL0mNOpQR00".into(),
+                        },
+                        ObjectRef {
+                            provider: youtube,
+                            kind: ObjectKind::Track,
+                            id: "xyzabc01_00".into(),
+                        },
+                    ),
+                    (
+                        ObjectRef {
+                            provider: spotify,
+                            kind: ObjectKind::Track,
+                            id: "1AbCdEfgHiJkL0mNOpQR00".into(),
+                        },
+                        ObjectRef {
+                            provider: yandex,
+                            kind: ObjectKind::Track,
+                            id: "100:400".into(),
+                        },
+                    ),
+                ],
                 ..Default::default()
             }),
             cx,

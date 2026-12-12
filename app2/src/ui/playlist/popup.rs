@@ -118,6 +118,7 @@ enum Command {
     },
     OpenSource(String),
     Density(TrackDensity),
+    PlayableOnly,
     Album,
     Date,
     CopyLink(String),
@@ -397,7 +398,7 @@ impl MainView {
             cx.notify();
             true
         } else {
-            self.dismiss_local_editor(window, cx)
+            self.dismiss_local_editor(window, cx) || self.dismiss_playlist_selection(cx)
         }
     }
 
@@ -1071,7 +1072,15 @@ impl MainView {
                     self.track_column_visibility.shows(TrackColumn::Album),
                     self.track_column_visibility.shows(TrackColumn::Date),
                 );
-                let mut items = Vec::new();
+                let mut items = vec![Item::new(
+                    if self.playlist.playable_only {
+                        tr!("playlist.show-unavailable-tracks")
+                    } else {
+                        tr!("playlist.show-playable-tracks")
+                    },
+                    IconName::ListFilter,
+                    Command::PlayableOnly,
+                )];
                 if album {
                     items.push(Item::new(
                         if show_album {
@@ -1466,6 +1475,11 @@ impl MainView {
             Command::Import(kind) => self.choose_playlist_paths(kind, cx),
             Command::Edit(edit) => self.edit_local_playlist(edit, window, cx),
             Command::Density(density) => self.choose_track_density(density, cx),
+            Command::PlayableOnly => {
+                self.playlist.playable_only = !self.playlist.playable_only;
+                self.playlist.project(true, cx);
+                self.reset_list_prefetch(cx);
+            }
             Command::Album | Command::Date => {
                 let column = if matches!(command, Command::Album) {
                     TrackColumn::Album

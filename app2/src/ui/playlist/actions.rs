@@ -609,6 +609,7 @@ impl MainView {
     }
 
     pub(super) fn select_track(&mut self, index: usize, window: &Window, cx: &mut Context<Self>) {
+        self.playlist.selection.reset(index);
         self.select_inspector_track(index, window, cx);
         self.reveal_track_tab(window, cx);
         cx.notify();

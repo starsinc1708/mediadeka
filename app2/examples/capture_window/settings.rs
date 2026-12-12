@@ -100,7 +100,7 @@ pub(super) fn host_sonora_gallery() -> gpui::Result<()> {
     Ok(())
 }
 
-pub(super) fn run(output: PathBuf, high_contrast: bool) -> gpui::Result<()> {
+pub(super) fn run(output: PathBuf, high_contrast: bool, layout_only: bool) -> gpui::Result<()> {
     fs::create_dir_all(&output)?;
     if let Some(profile) = env::var_os(LYRICS_PROFILE) {
         return reopen_lyrics_settings(PathBuf::from(profile), output, high_contrast);
@@ -120,6 +120,13 @@ pub(super) fn run(output: PathBuf, high_contrast: bool) -> gpui::Result<()> {
         )
         .unwrap_or_else(|error| fail(error));
         cx.spawn(async move |cx| {
+            if layout_only {
+                if let Err(error) = capture_layout(&output, high_contrast, cx).await {
+                    fail(error);
+                }
+                let _ = anchor.update(cx, |_, window, _| window.remove_window());
+                return;
+            }
             for (index, scene) in SETTINGS_SCENES.into_iter().enumerate() {
                 if let Err(error) =
                     capture(scene, &output, index > 0, high_contrast, profile.path(), cx).await
@@ -1030,27 +1037,51 @@ async fn answer_artwork_prompt(
     clear: bool,
     cx: &mut AsyncApp,
 ) -> gpui::Result<()> {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        BM_CLICK, GW_OWNER, GetDlgItem, GetLastActivePopup, GetWindow, GetWindowTextW, IDCANCEL,
-        IDOK, IsWindow, PostMessageW,
+    use windows_sys::Win32::{
+        Foundation::HWND,
+        UI::WindowsAndMessaging::{
+            BM_CLICK, EnumChildWindows, GW_OWNER, GetClassNameW, GetLastActivePopup, GetWindow,
+            GetWindowTextW, IsWindow, PostMessageW,
+        },
     };
+
+    #[derive(Default)]
+    struct Buttons {
+        cancel: Option<HWND>,
+        confirm: Option<HWND>,
+    }
+
+    unsafe extern "system" fn find_button(child: HWND, data: isize) -> i32 {
+        let mut class = [0; 32];
+        let length = unsafe { GetClassNameW(child, class.as_mut_ptr(), class.len() as i32) };
+        if !class[..length as usize]
+            .iter()
+            .copied()
+            .eq("Button".encode_utf16())
+        {
+            return 1;
+        }
+        let mut title = [0; 128];
+        let length = unsafe { GetWindowTextW(child, title.as_mut_ptr(), title.len() as i32) };
+        let buttons = unsafe { &mut *(data as *mut Buttons) };
+        match String::from_utf16_lossy(&title[..length as usize]).as_str() {
+            "Очистить кэш обложек" => buttons.confirm = Some(child),
+            "Отменить" => buttons.cancel = Some(child),
+            _ => {}
+        }
+        1
+    }
 
     let owner = raw.update(cx, |_, window, _| super::live_motion::hwnd(window))??;
     let deadline = Instant::now() + Duration::from_secs(5);
     let dialog = loop {
         let popup = unsafe { GetLastActivePopup(owner) };
         if !popup.is_null() && popup != owner && unsafe { GetWindow(popup, GW_OWNER) } == owner {
-            let yes = unsafe { GetDlgItem(popup, IDOK) };
-            let mut title = [0; 128];
-            let length = unsafe { GetWindowTextW(yes, title.as_mut_ptr(), title.len() as i32) };
-            if String::from_utf16_lossy(&title[..length as usize]) == "Очистить кэш обложек"
-            {
-                let button = if clear {
-                    yes
-                } else {
-                    unsafe { GetDlgItem(popup, IDCANCEL) }
-                };
-                if button.is_null() || unsafe { PostMessageW(button, BM_CLICK, 0, 0) } == 0 {
+            let mut buttons = Buttons::default();
+            unsafe { EnumChildWindows(popup, Some(find_button), (&raw mut buttons) as isize) };
+            if let (Some(confirm), Some(cancel)) = (buttons.confirm, buttons.cancel) {
+                let button = if clear { confirm } else { cancel };
+                if unsafe { PostMessageW(button, BM_CLICK, 0, 0) } == 0 {
                     return Err(io::Error::other("Не удалось ответить на подтверждение.").into());
                 }
                 break popup;
@@ -1158,6 +1189,58 @@ async fn capture_artwork_clear(
         "GPUI: очистка обложек сохранила фокус, очередь и профиль ({})",
         scene.name
     );
+    Ok(())
+}
+
+async fn capture_layout(output: &Path, high_contrast: bool, cx: &mut AsyncApp) -> gpui::Result<()> {
+    let extra = [
+        Scene {
+            name: "1280x720",
+            width: 1280.,
+            height: 720.,
+            ..SETTINGS_SCENES[0]
+        },
+        Scene {
+            name: "1440x900",
+            width: 1440.,
+            height: 900.,
+            ..SETTINGS_SCENES[0]
+        },
+        Scene {
+            name: "minimum-125",
+            dpi: 120,
+            ..SETTINGS_SCENES[1]
+        },
+    ];
+    for (index, scene) in SETTINGS_SCENES.into_iter().chain(extra).enumerate() {
+        let window = open_settings(scene, index > 0, high_contrast, cx).await?;
+        let raw = AnyWindowHandle::from(window);
+        for (section, action) in [
+            ("connections", "settings-sign-in-opensubsonic"),
+            ("library", "settings-connect-folder"),
+            ("appearance", "appearance-palette-auto"),
+        ] {
+            window.update(cx, |view, _, cx| {
+                view.set_home_scroll_offset_for_capture(0., cx)
+            })?;
+            draw(raw, scene, None, cx)?;
+            let heading = format!("settings-{section}");
+            activate_control(raw, &format!("{heading}-shortcut"), cx)?;
+            let stem = format!("settings-{}-{section}", scene.name);
+            draw(raw, scene, Some(&output.join(format!("{stem}.png"))), cx)?;
+            let tree = accessibility(raw, &output.join(format!("{stem}-a11y.json")), cx)?;
+            require_node(&tree, action)?;
+            if tree["gpui_focus"].as_str().is_none_or(|focus| {
+                tree["nodes"][focus]["element_id"] != format!("Name({heading:?})")
+            }) {
+                return Err(io::Error::other(format!(
+                    "Ярлык {heading} не передал фокус заголовку."
+                ))
+                .into());
+            }
+        }
+        raw.update(cx, |_, window, _| window.remove_window())?;
+    }
     Ok(())
 }
 

@@ -54,7 +54,7 @@ const SCENES: [Scene; 3] = [
     },
 ];
 
-pub(super) fn run(args: impl Iterator<Item = OsString>) -> gpui::Result<()> {
+pub(super) fn run(args: impl Iterator<Item = OsString>, mini_only: bool) -> gpui::Result<()> {
     let arguments = args.collect::<Vec<_>>();
     let (output, wav, artwork_directory) = match arguments.as_slice() {
         [output] => (output, None, None),
@@ -92,19 +92,26 @@ pub(super) fn run(args: impl Iterator<Item = OsString>) -> gpui::Result<()> {
         )?,
     }
     // Set the isolated profile before constructing GPUI and its worker threads.
-    unsafe { std::env::set_var("MEDIADEKA_PROFILE_DIR", profile.path()) };
+    unsafe {
+        std::env::set_var("MEDIADEKA_PROFILE_DIR", profile.path());
+        std::env::set_var("MEDIADEKA_LOCALIZATION_CAPTURE", "1");
+    }
     mediadeka::application().run(move |cx| {
         let anchor = new_window(SCENES[0], cx).unwrap_or_else(|error| fail(error));
         cx.spawn(async move |cx| {
             let profile_path = profile.path().to_path_buf();
             let _profile = profile;
             let result: gpui::Result<()> = async {
-                for scene in SCENES {
-                    verify_scene(scene, id, &output, cx).await?;
+                if !mini_only {
+                    for scene in SCENES {
+                        verify_scene(scene, id, &output, cx).await?;
+                    }
+                    verify_live_motion(id, &output.join("live-motion"), cx).await?;
                 }
-                verify_live_motion(id, &output.join("live-motion"), cx).await?;
                 verify_mini_player(id, &output, &profile_path, cx).await?;
-                capture_queue_jump(id, &output, cx).await?;
+                if !mini_only {
+                    capture_queue_jump(id, &output, cx).await?;
+                }
                 anchor.update(cx, |_, window, _| window.remove_window())?;
                 Ok(())
             }
@@ -202,16 +209,13 @@ async fn verify_scene(scene: Scene, id: i64, output: &Path, cx: &mut AsyncApp) -
     )?;
     draw(raw, scene, Some(&output.join("queue.png")), cx)?;
     let queue = accessibility(raw, &output.join("queue-a11y.json"), cx)?;
-    let title = node(&queue, "right-panel-title");
     require(
-        if scene.width < 1440. {
-            title.is_some_and(|title| {
-                title["aria"]["role"] == "Heading" && title["aria"]["label"] == "Очередь"
-            })
-        } else {
-            title.is_none()
-        },
-        "Заголовок очереди должен появляться при замене рабочей области.",
+        node(&queue, "right-panel-title").is_none()
+            && node(&queue, "right-panel-queue")
+                .is_some_and(|body| body["aria"]["label"] == "Очередь")
+            && node(&queue, "right-panel-tab-queue")
+                .is_some_and(|tab| tab["aria"]["role"] == "Tab" && tab["aria"]["selected"] == true),
+        "Активная вкладка должна называть очередь без дублирующего заголовка.",
     )?;
     key(raw, "tab", cx)?;
     draw(raw, scene, Some(&output.join("queue-row-focus.png")), cx)?;
@@ -492,6 +496,53 @@ async fn verify_mini_player(
     Ok(())
 }
 
+fn verify_mini_frame(mini: AnyWindowHandle, mode: &str, cx: &mut AsyncApp) -> gpui::Result<()> {
+    use windows_sys::Win32::{
+        Foundation::{POINT, RECT},
+        Graphics::Gdi::ClientToScreen,
+        UI::WindowsAndMessaging::{GetWindowRect, HTCAPTION, HTTOP, SendMessageW, WM_NCHITTEST},
+    };
+
+    let (hwnd, scale, position) = mini.update(cx, |_, window, cx| {
+        let y = if mode == "minimal" {
+            px(34.)
+        } else {
+            window.viewport_size().height / 2.
+        };
+        let position = point(px(42.), y);
+        window.dispatch_event(
+            MouseMoveEvent {
+                position,
+                ..Default::default()
+            }
+            .to_platform_input(),
+            cx,
+        );
+        super::live_motion::hwnd(window).map(|hwnd| (hwnd, window.scale_factor(), position))
+    })??;
+    let mut origin = POINT::default();
+    let mut bounds = RECT::default();
+    if unsafe { ClientToScreen(hwnd, &mut origin) == 0 || GetWindowRect(hwnd, &mut bounds) == 0 } {
+        return Err(io::Error::last_os_error().into());
+    }
+    let hit = |x: i32, y: i32| {
+        let packed = ((origin.x + x) & 0xffff) | ((origin.y + y) << 16);
+        unsafe { SendMessageW(hwnd, WM_NCHITTEST, 0, packed as isize) }
+    };
+    let drag = hit(
+        (f32::from(position.x) * scale) as i32,
+        (f32::from(position.y) * scale) as i32,
+    );
+    let resize = hit(50, 1);
+    let inset = origin.y - bounds.top;
+    println!("mini {mode}: top={inset}, drag={drag}, resize={resize}");
+    require(inset == 0, "Остался системный заголовок мини-плеера.")?;
+    require(
+        drag == HTCAPTION as isize && resize == HTTOP as isize,
+        "Мини-плеер потерял перемещение или изменение размера.",
+    )
+}
+
 async fn verify_mini_scene(
     id: i64,
     output: &Path,
@@ -531,6 +582,15 @@ async fn verify_mini_scene(
             view.open_mini_player_for_capture(window, cx)
         })?
         .ok_or_else(|| io::Error::other("Мини-плеер не открылся."))?;
+    let border = window.update(cx, |view, _, cx| view.mini_player_border_for_capture(cx))?;
+    println!("mini DWMWA_BORDER_COLOR=NONE: {border:?}");
+    require(
+        matches!(
+            border,
+            Some(0 | windows_sys::Win32::Foundation::E_INVALIDARG)
+        ),
+        "Не удалось отключить рамку DWM мини-плеера.",
+    )?;
     let timer = cx.background_executor().clone();
     timer.timer(Duration::from_millis(400)).await;
     if scene.dpi != 96 {
@@ -555,6 +615,7 @@ async fn verify_mini_scene(
             .update(cx, |view, _, cx| view.mini_player_state_for_capture(cx))?
             .ok_or_else(|| io::Error::other("Мини-плеер закрылся до кадра."))?;
         save_frame(mini, &output.join(format!("mini-{mode}{suffix}.png")), cx)?;
+        verify_mini_frame(mini, mode, cx)?;
         frames.push((mode, bounds));
         if index < 2 {
             let previous = mode;

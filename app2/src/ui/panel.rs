@@ -145,7 +145,9 @@ impl MainView {
 
     fn right_panel_width(&self, window: &Window) -> f32 {
         if inline(window) {
-            self.panel.resize.width(window, WIDTH)
+            self.panel
+                .resize
+                .width(self.panel_width_limit(window), WIDTH)
         } else {
             WIDTH
         }
@@ -200,7 +202,11 @@ impl RightPanel {
             #[cfg(feature = "capture")]
             dock_sample: None,
             focus: cx.focus_handle(),
-            tab_focus: std::array::from_fn(|_| cx.focus_handle()),
+            tab_focus: std::array::from_fn(|index| {
+                cx.focus_handle()
+                    .tab_index(TAB_GROUP + 1 + index as isize)
+                    .tab_stop(true)
+            }),
             return_focus: None,
             load: None,
             save: None,
@@ -288,6 +294,7 @@ impl MainView {
                 self.panel.room.dismiss(cx);
             }
             self.panel.compact_suspended = true;
+            self.sync_panel_buttons(cx);
             self.panel.return_focus = None;
             self.focus_workspace_page();
             cx.notify();
@@ -318,13 +325,6 @@ impl MainView {
         self.panel.follow_playing_track
     }
 
-    fn panel_shows_playing_track(&self) -> bool {
-        self.panel.open
-            && self.panel.tab == PanelTab::Track
-            && (self.panel.follow_playing_track
-                || self.panel.inspected_track.is_none() && self.selected_playlist_track().is_none())
-    }
-
     pub(super) fn leave_panel_page(&mut self, cx: &mut Context<Self>) {
         self.panel.return_focus = None;
         self.set_panel_open(false, cx);
@@ -340,6 +340,17 @@ impl MainView {
     }
 
     pub(super) fn toggle_queue_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.panel.open
+            && self.listening.mode().is_none()
+            && (inline(window) || !self.panel.compact_suspended)
+        {
+            self.close_panel(window, cx);
+            return;
+        }
+        self.panel.follow_playing_track = true;
+        self.panel.inspector = track::InspectorTransition::default();
+        self.lyrics
+            .update(cx, |lyrics, cx| lyrics.set_inspection(None, cx));
         self.toggle_queue_panel_with_return_focus(None, window, cx);
     }
 
@@ -369,6 +380,7 @@ impl MainView {
         } else {
             self.dismiss_playlist_overlay(window, cx);
             self.open_panel(PanelTab::Queue, true, window, cx);
+            window.focus(&self.panel.tab_focus[0], cx);
             self.panel.return_focus =
                 Some(return_focus.unwrap_or_else(|| self.player.read(cx).queue_focus().clone()));
         }
@@ -391,28 +403,6 @@ impl MainView {
             self.close_panel(window, cx);
         } else {
             self.open_panel(PanelTab::Lyrics, true, window, cx);
-        }
-    }
-
-    pub(super) fn toggle_playing_track_panel(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let leaving_listening = self.listening.mode().is_some();
-        if leaving_listening {
-            self.set_listening_mode(None, window, cx);
-        }
-        if !leaving_listening
-            && self.panel_shows_playing_track()
-            && (inline(window) || !self.panel.compact_suspended)
-        {
-            self.close_panel(window, cx);
-        } else {
-            self.dismiss_playlist_overlay(window, cx);
-            self.panel.follow_playing_track = true;
-            self.panel.inspector = track::InspectorTransition::default();
-            self.open_panel(PanelTab::Track, true, window, cx);
         }
     }
 
@@ -606,16 +596,14 @@ impl MainView {
 
     pub(super) fn sync_panel_buttons(&mut self, cx: &mut Context<Self>) {
         let immersive = self.listening.mode();
-        let queue = immersive.is_none() && self.panel_is_open_on_queue();
-        let inspector = immersive.is_none() && self.panel_shows_playing_track();
+        let queue = immersive.is_none() && self.panel.open;
         let panel_lyrics = self.panel.open && self.panel.tab == PanelTab::Lyrics;
         let lyrics_active = match immersive {
             Some(mode) => mode == super::listening::ListeningMode::Lyrics,
             None => panel_lyrics,
         };
         self.player.update(cx, |bar, cx| {
-            bar.set_panel_activity(queue, lyrics_active, cx);
-            bar.set_inspector_active(inspector, cx);
+            bar.set_panel_activity(queue, self.panel.compact_suspended, lyrics_active, cx);
         });
         let lyrics_visible = self.listening.lyrics_requested() || panel_lyrics;
         self.lyrics.update(cx, |view, cx| {
@@ -696,11 +684,7 @@ impl MainView {
                     .occlude()
                     .shadow_lg()
             })
-            .child(self.panel_header(
-                page_panel.then_some(body_label),
-                window.viewport_size().height < px(440.),
-                cx,
-            ))
+            .child(self.panel_header(window.viewport_size().height < px(440.), cx))
             .child(body)
             .when(inline && dock.strength >= 1., |panel| {
                 panel.relative().child(self.resize_handle(window, cx))
@@ -728,12 +712,7 @@ impl MainView {
         Some(panel)
     }
 
-    fn panel_header(&self, title: Option<&'static str>, compact: bool, cx: &Context<Self>) -> Div {
-        let divider = if self.fluid_high_contrast(cx) {
-            gpui::Hsla::from(rgb(tokens::contrast::RULE))
-        } else {
-            gpui::Hsla::from(rgb(tokens::RULE)).alpha(0.55)
-        };
+    fn panel_header(&self, compact: bool, cx: &Context<Self>) -> Div {
         let glass = self.glass_controls(cx);
         let tabs = div()
             .id("right-panel-tabs")
@@ -763,7 +742,9 @@ impl MainView {
                     .flex_1()
                     .justify_center()
                     .relative();
-                let control = ControlVariant::Tab.with_density(control, ControlDensity::Compact);
+                let control = ControlVariant::Tab
+                    .with_density(control, ControlDensity::Compact)
+                    .px(px(space::XS));
                 paint_section_tab(control, glass, selected)
                     .text_size(px(tokens::text::CAPTION))
                     .child(div().min_w_0().truncate().child(label))
@@ -795,25 +776,8 @@ impl MainView {
             } else {
                 size::LG + space::XS
             }))
-            .px(px(space::SM))
+            .px(px(space::MD))
             .gap(px(space::XS))
-            .border_b_1()
-            .border_color(divider)
-            .when_some(title, |header, title| {
-                header.child(
-                    div()
-                        .id("right-panel-title")
-                        .accessibility_id("right-panel-title")
-                        .role(Role::Heading)
-                        .aria_label(title)
-                        .min_w_0()
-                        .max_w(px(112.))
-                        .truncate()
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_size(px(tokens::text::CARD_TITLE))
-                        .child(title),
-                )
-            })
             .child(tabs)
             .child(self.panel_close(cx))
     }

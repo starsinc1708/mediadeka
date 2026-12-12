@@ -64,19 +64,11 @@ fn domain_warp(uv: vec2<f32>, time: f32, mid: f32, octaves: i32) -> vec2<f32> {
     );
 }
 
-// Window-sized field with its source in the cover or portrait area. Reuse the
-// same low-frequency warp as the atmosphere so both fields drift together.
-fn artwork_influence(pixel: vec2<f32>, size: vec2<f32>, warp: vec2<f32>, portrait: bool) -> f32 {
-    let center = vec2<f32>(
-        select(clamp(size.x * 0.12, 58.0, 174.0), min(size.x * 0.76, ARTIST_STAGE_MAX_WIDTH * 0.80), portrait),
-        clamp(size.y * 0.26, 62.0, 205.0),
-    );
-    let radius = vec2<f32>(clamp(size.x * 0.43, 110.0, 720.0), clamp(size.y * 0.34, 84.0, 320.0));
-    let p = (pixel - center) / radius;
-    let bend = vec2<f32>(0.13 * sin(p.y * 2.5 + p.x), 0.14 * sin(p.x * 2.9));
-    let flow = rotate(p + bend + warp * 1.15, select(-0.23, 0.29, portrait))
-        * vec2<f32>(0.83, 1.16);
-    return exp(-1.45 * dot(flow, flow));
+fn artwork_influence(pixel: vec2<f32>, size: vec2<f32>, portrait: bool) -> f32 {
+    let center = vec2<f32>(clamp(size.x * 0.15, 74.0, 144.0), clamp(size.y * 0.21, 60.0, 122.0));
+    let radius = vec2<f32>(clamp(size.x * 0.33, 155.0, 384.0), clamp(size.y * 0.36, 110.0, 228.0));
+    let p = (pixel - center) / (radius * select(1.0, 1.12, portrait));
+    return exp(-1.35 * dot(p, p));
 }
 
 fn flowing_light(p: vec2<f32>, drift: vec2<f32>, light: Atmosphere) -> vec3<f32> {

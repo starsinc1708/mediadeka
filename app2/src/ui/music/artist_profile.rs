@@ -3,12 +3,15 @@ mod observations;
 
 use std::collections::BTreeSet;
 
-use gpui::{Context, Div, FocusHandle, Pixels, Role, SharedString, Stateful, div, prelude::*, px};
+use gpui::{
+    Context, Div, FocusHandle, Pixels, Role, SharedString, Stateful, Window, div, prelude::*, px,
+};
 use guise::IconName;
 
 use crate::{
     music::{
-        ArtistProfile, ArtistRelease, ArtistReleaseSource, ObjectRef, ReleaseKind, normalized,
+        ArtistProfile, ArtistRelease, ArtistReleaseSource, ObjectRef, ReleaseKind, ScopedPage,
+        normalized,
     },
     providers::ProviderId,
     ui::{
@@ -18,13 +21,19 @@ use crate::{
     },
 };
 
-use super::{detail::Detail, detail_style, heading};
+use super::{
+    detail::{
+        Detail,
+        artist_sections::{ArtistTab, split_overview},
+    },
+    detail_style, heading,
+};
 use discography::{open_id, play_id, source_id};
 
 #[derive(Clone, Default, PartialEq, Eq)]
 pub(in crate::ui) struct ReleaseFilters {
     sources: BTreeSet<ProviderId>,
-    kind: Option<ReleaseKind>,
+    kind: ReleaseType,
     oldest_first: bool,
 }
 
@@ -34,7 +43,7 @@ impl ReleaseFilters {
     }
 
     fn accepts(&self, release: &ArtistRelease) -> bool {
-        self.kind.is_none_or(|kind| release.kind == Some(kind))
+        self.kind.accepts(release.kind)
             && release
                 .variants
                 .iter()
@@ -42,11 +51,69 @@ impl ReleaseFilters {
     }
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum ReleaseType {
+    #[default]
+    All,
+    Album,
+    Ep,
+    Single,
+    Other,
+}
+
+impl ReleaseType {
+    const GROUPS: [Self; 4] = [Self::Album, Self::Ep, Self::Single, Self::Other];
+
+    fn group_title(self) -> &'static str {
+        match self {
+            Self::All => crate::tr!("catalog.discography"),
+            Self::Album => crate::tr!("library.albums"),
+            Self::Ep => "EP",
+            Self::Single => crate::tr!("catalog.singles"),
+            Self::Other => crate::tr!("catalog.other-release-types"),
+        }
+    }
+
+    fn grid_id(self) -> &'static str {
+        match self {
+            Self::All => "artist-release-rows",
+            Self::Album => "artist-overview-album-rows",
+            Self::Ep => "artist-overview-ep-rows",
+            Self::Single => "artist-overview-single-rows",
+            Self::Other => "artist-overview-other-rows",
+        }
+    }
+
+    fn of(kind: Option<ReleaseKind>) -> Self {
+        match kind {
+            Some(ReleaseKind::Album) => Self::Album,
+            Some(ReleaseKind::Ep) => Self::Ep,
+            Some(ReleaseKind::Single) => Self::Single,
+            None => Self::Other,
+        }
+    }
+
+    fn heading_id(self) -> &'static str {
+        match self {
+            Self::All => "artist-discography-heading",
+            Self::Album => "artist-overview-albums",
+            Self::Ep => "artist-overview-eps",
+            Self::Single => "artist-overview-singles",
+            Self::Other => "artist-overview-other",
+        }
+    }
+
+    fn accepts(self, kind: Option<ReleaseKind>) -> bool {
+        self == Self::All || self == Self::of(kind)
+    }
+}
+
 #[derive(Clone)]
 pub(in crate::ui) struct ArtistLocation {
     pub(in crate::ui) scroll: Pixels,
     pub(super) filters: ReleaseFilters,
-    pub(super) show_all_tracks: bool,
+    pub(super) tab: ArtistTab,
+    pub(super) singles_filter: Option<bool>,
     pub(super) focus: Option<ReleaseFocus>,
 }
 
@@ -80,10 +147,11 @@ impl FocusRestore {
         }
     }
 
-    fn available(&self, profile: &ArtistProfile, filters: &ReleaseFilters) -> bool {
+    fn available(&self, profile: &ArtistProfile, filters: &ReleaseFilters, limit: usize) -> bool {
         profile
             .releases
             .iter()
+            .take(limit)
             .filter(|release| filters.accepts(release))
             .any(|release| {
                 let mut choices = release
@@ -105,8 +173,10 @@ impl FocusRestore {
 #[derive(Default)]
 pub(super) struct Discography {
     indices: std::rc::Rc<[usize]>,
+    groups: [std::rc::Rc<[usize]>; 5],
+    overview_max_actions: usize,
     sources: BTreeSet<ProviderId>,
-    kinds: [bool; 3],
+    kinds: [bool; 5],
     max_actions: usize,
     has_caption: bool,
 }
@@ -119,7 +189,8 @@ impl Detail {
     ) {
         self.release_filters =
             location.map_or_else(ReleaseFilters::default, |place| place.filters.clone());
-        self.show_all_tracks = location.is_some_and(|place| place.show_all_tracks);
+        self.artist_tab = location.map_or(ArtistTab::default(), |place| place.tab);
+        self.singles_filter = location.and_then(|place| place.singles_filter);
         self.artist_return = location.and_then(|place| place.focus.clone());
         self.artist_restore = self
             .artist_return
@@ -175,22 +246,27 @@ impl Detail {
             .iter()
             .any(|&i| profile.releases[i].date.is_some() || profile.releases[i].kind.is_some());
         let mut sources = BTreeSet::new();
-        let mut kinds = [false; 3];
-        for release in &profile.releases {
+        let mut kinds = [false; 5];
+        let mut groups: [Vec<usize>; 5] = Default::default();
+        for (index, release) in profile.releases.iter().enumerate() {
             sources.extend(
                 release
                     .variants
                     .iter()
                     .map(|variant| variant.object.provider),
             );
-            match release.kind {
-                Some(ReleaseKind::Album) => kinds[0] = true,
-                Some(ReleaseKind::Single) => kinds[1] = true,
-                Some(ReleaseKind::Ep) => kinds[2] = true,
-                None => {}
-            }
+            let kind = ReleaseType::of(release.kind) as usize;
+            kinds[kind] = true;
+            groups[kind].push(index);
         }
         self.discography = Discography {
+            groups: groups.map(Into::into),
+            overview_max_actions: profile
+                .releases
+                .iter()
+                .map(|release| release.variants.len() + 1)
+                .max()
+                .unwrap_or(1),
             sources,
             kinds,
             has_caption,
@@ -213,91 +289,153 @@ impl MainView {
         (detail.target.object.kind == crate::music::ObjectKind::Artist).then(|| ArtistLocation {
             scroll,
             filters: detail.release_filters.clone(),
-            show_all_tracks: detail.show_all_tracks,
+            tab: detail.artist_tab,
+            singles_filter: detail.singles_filter,
             focus: detail.artist_return.clone(),
         })
     }
 
-    pub(in crate::ui) fn artist_releases_restorable(&self) -> bool {
+    pub(in crate::ui) fn artist_releases_restorable(&self, window: &Window) -> bool {
         let Some(detail) = self.music.object.as_ref() else {
             return true;
         };
         detail.artist_restore.as_ref().is_none_or(|restore| {
-            detail
-                .artist
-                .as_ref()
-                .is_some_and(|profile| restore.available(profile, &detail.release_filters))
+            detail.artist.as_ref().is_some_and(|profile| {
+                self.artist_focus_available(window, detail, profile, restore)
+            })
         }) || !self.music_request_pending()
     }
 
-    pub(in crate::ui) fn take_artist_release_focus(&mut self) -> Option<FocusHandle> {
-        let detail = self.music.object.as_mut()?;
-        let restore = detail.artist_restore.as_mut()?;
-        if restore.applied || !restore.available(detail.artist.as_ref()?, &detail.release_filters) {
+    pub(in crate::ui) fn take_artist_release_focus(
+        &mut self,
+        window: &Window,
+    ) -> Option<FocusHandle> {
+        let detail = self.music.object.as_ref()?;
+        let restore = detail.artist_restore.as_ref()?;
+        if restore.applied {
             return None;
         }
+        let visible = detail
+            .artist
+            .as_ref()
+            .is_some_and(|profile| self.artist_focus_available(window, detail, profile, restore));
+        if !visible {
+            if !self.music_request_pending() && detail.data.is_some() {
+                let detail = self.music.object.as_mut()?;
+                detail.artist_restore = None;
+                detail.restoring_alias_focus = false;
+            }
+            return None;
+        }
+        let detail = self.music.object.as_mut()?;
+        let restore = detail.artist_restore.as_mut()?;
         restore.applied = true;
         detail.restoring_alias_focus = false;
         Some(restore.handle.clone())
+    }
+
+    fn artist_focus_available(
+        &self,
+        window: &Window,
+        detail: &Detail,
+        profile: &ArtistProfile,
+        restore: &FocusRestore,
+    ) -> bool {
+        match detail.artist_tab {
+            ArtistTab::Overview => {
+                let content = self.adaptive_content(window);
+                let compact = content.compact() || window.viewport_size().height < px(560.);
+                let wide = split_overview(compact, content.width).is_some()
+                    && detail
+                        .data
+                        .as_ref()
+                        .is_some_and(|data| !data.page.tracks.is_empty());
+                if restore.source.control == discography::FEATURED_RELEASE_ID {
+                    return wide
+                        && discography::featured_release(profile)
+                            .is_some_and(|(_, source)| restore.source.targets(source));
+                }
+                let limit = if wide {
+                    profile.releases.len()
+                } else {
+                    discography::preview_layout(compact, content.width).1
+                };
+                restore.available(profile, &ReleaseFilters::default(), limit)
+            }
+            ArtistTab::Releases => {
+                restore.available(profile, &detail.release_filters, profile.releases.len())
+            }
+            _ => false,
+        }
     }
 
     pub(super) fn artist_sources(
         &self,
         profile: &ArtistProfile,
         detail: &Detail,
+        active: Option<&ScopedPage>,
         cx: &Context<Self>,
-    ) -> Stateful<Div> {
-        let sources = profile.sources.iter().map(|source| {
-            let provider = source.page.reference.provider;
-            let name = provider.display_name();
-            let details = source.page.artist_details.as_ref();
-            let audience = details
-                .and_then(detail_style::monthly_audience)
-                .or_else(|| {
-                    details?.followers.map(|count| {
-                        crate::localization::format_count(
-                            crate::localization::active(),
-                            count,
-                            "count.follower",
-                        )
-                    })
-                });
-            let caption =
-                audience.map_or_else(|| name.to_owned(), |value| format!("{name} · {value}"));
-            let id = format!("artist-profile-source-{}", provider.as_str());
-            div()
-                .id(id.clone())
-                .accessibility_id(id)
-                .role(Role::Label)
-                .aria_label(caption.clone())
-                .flex()
-                .items_center()
-                .gap(px(4.))
-                .text_size(px(12.))
-                .text_color(secondary())
-                .child(provider_mark(provider, 14.))
-                .child(caption)
-        });
-        div()
-            .id("artist-profile-sources")
-            .accessibility_id("artist-profile-sources")
-            .role(Role::Group)
-            .aria_label(crate::tr!("catalog.confirmed-audience"))
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap(px(8.))
-            .children(sources)
-            .when(!detail.links.is_empty(), |row| {
-                row.child(self.playlist_menu_trigger(
-                    "music-platform-menu",
-                    crate::tr!("catalog.link-actions"),
-                    IconName::Ellipsis,
-                    73,
-                    crate::ui::playlist::popup::MenuKind::ObjectLinks { can_search: false },
-                    cx,
-                ))
+    ) -> Option<Stateful<Div>> {
+        let mut sources = profile
+            .sources
+            .iter()
+            .filter(|source| {
+                active.is_none_or(|active| {
+                    source.page.reference != active.page.reference
+                        || source.profile != active.profile
+                })
             })
+            .map(|source| {
+                let provider = source.page.reference.provider;
+                let name = provider.display_name();
+                let audience = source
+                    .page
+                    .artist_details
+                    .as_ref()
+                    .and_then(detail_style::artist_audience);
+                let (exact, caption) = audience.map_or_else(
+                    || (name.to_owned(), name.to_owned()),
+                    |(exact, visible)| (format!("{name} · {exact}"), format!("{name} · {visible}")),
+                );
+                let id = format!("artist-profile-source-{}", provider.as_str());
+                div()
+                    .id(id.clone())
+                    .accessibility_id(id)
+                    .role(Role::Label)
+                    .aria_label(exact.clone())
+                    .tooltip(guise::tooltip(exact))
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .text_size(px(12.))
+                    .text_color(secondary())
+                    .child(provider_mark(provider, 14.))
+                    .child(caption)
+            })
+            .peekable();
+        sources.peek()?;
+        Some(
+            div()
+                .id("artist-profile-sources")
+                .accessibility_id("artist-profile-sources")
+                .role(Role::Group)
+                .aria_label(crate::tr!("catalog.confirmed-audience"))
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(8.))
+                .children(sources)
+                .when(!detail.links.is_empty(), |row| {
+                    row.child(self.playlist_menu_trigger(
+                        "music-platform-menu",
+                        crate::tr!("catalog.link-actions"),
+                        IconName::Ellipsis,
+                        73,
+                        crate::ui::playlist::popup::MenuKind::ObjectLinks { can_search: false },
+                        cx,
+                    ))
+                }),
+        )
     }
 
     pub(super) fn artist_information(&self, profile: &ArtistProfile) -> Option<Div> {

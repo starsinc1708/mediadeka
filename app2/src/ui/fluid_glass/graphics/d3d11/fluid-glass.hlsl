@@ -143,9 +143,9 @@ static const float HERO_LIGHT_STRIDE = 32.0;
 static const float SURFACE_STRIDE = 64.0;
 static const float TITLEBAR_HEIGHT = 48.0;
 static const float OPTICAL_EDGE_LIMIT = 6.0;
-static const float ARTIST_STAGE_MAX_WIDTH = 1320.0;
 static const uint PORTRAIT_LIGHT = 2u;
 static const float LIBRARY_EXPOSURE = 0.3;
+static const float3 NEUTRAL_CANVAS = float3(0.0627451, 0.06666667, 0.08627451);
 static const uint VISUAL_REFRACTION = 2u;
 static const uint VISUAL_DISPERSION = 4u;
 static const uint VISUAL_GLITCH = 32u;
@@ -154,13 +154,13 @@ static const uint VISUAL_FLUTED = 1u;
 static const float AIR_TO_GLASS = 0.6756757;
 static const float TRACK_GLITCH_SPLIT_RATIO = 0.48;
 static const uint VISUAL_BLOOM = 16u;
-static const float3 GLASS_TINT = float3(0.09019608, 0.08235294, 0.11372549);
+static const float3 GLASS_TINT = float3(0.08627451, 0.09019608, 0.11764706);
 static const uint VISUAL_GRAIN = 8u;
 static const uint VISUAL_VIGNETTE = 64u;
-static const float3 NEUTRAL_CANVAS = float3(0.05490196, 0.05098039, 0.07058824);
 static const float READING_LIGHT_KNEE = 0.025;
 static const float READING_LIGHT_CEILING = 0.038;
 static const float TRACK_GLITCH_SHADE = 0.22;
+static const float ARTIST_STAGE_MAX_WIDTH = 1320.0;
 
 cbuffer gpui_globals : register(b2) { GpuiShaderGlobals gpui_globals; }
 ByteAddressBuffer gpui_shader_instances : register(t2);
@@ -709,15 +709,12 @@ float2 domain_warp(float2 uv, float time, float mid, int octaves_2)
     return (spectral_shift + (float2(0.28, 0.22) * float2(_e51, _e57)));
 }
 
-float artwork_influence(float2 pixel_2, float2 size_2, float2 warp, bool portrait)
+float artwork_influence(float2 pixel_2, float2 size_2, bool portrait)
 {
-    float2 center_3 = float2((portrait ? min((size_2.x * 0.76), 1056.0) : clamp((size_2.x * 0.12), 58.0, 174.0)), clamp((size_2.y * 0.26), 62.0, 205.0));
-    float2 radius_3 = float2(clamp((size_2.x * 0.43), 110.0, 720.0), clamp((size_2.y * 0.34), 84.0, 320.0));
-    float2 p_24 = ((pixel_2 - center_3) / radius_3);
-    float2 bend = float2((0.13 * sin(((p_24.y * 2.5) + p_24.x))), (0.14 * sin((p_24.x * 2.9))));
-    const float2 _e60 = rotate(((p_24 + bend) + (warp * 1.15)), (portrait ? 0.29 : -0.23));
-    float2 flow = (_e60 * float2(0.83, 1.16));
-    return exp((-1.45 * dot(flow, flow)));
+    float2 center_3 = float2(clamp((size_2.x * 0.15), 74.0, 144.0), clamp((size_2.y * 0.21), 60.0, 122.0));
+    float2 radius_3 = float2(clamp((size_2.x * 0.33), 155.0, 384.0), clamp((size_2.y * 0.36), 110.0, 228.0));
+    float2 p_24 = ((pixel_2 - center_3) / (radius_3 * (portrait ? 1.12 : 1.0)));
+    return exp((-1.35 * dot(p_24, p_24)));
 }
 
 float light_field(float2 p_7, float2 center_, float2 radii_1)
@@ -766,9 +763,9 @@ float4 edge_lighting(float distance_3, float2 normal, float2 pixel_3, float2 uv_
     float _e142 = gleam;
     float3 warm = lerp((light_1.rose * 0.61), light_1.warm_light, min(1.0, ((0.88 * _e16) + (0.67 * _e142))));
     float3 cool = lerp((light_1.cyan * 0.73), light_1.warm_light, (0.3 * _e24));
-    float3 color_3 = ((lerp(warm, cool, smoothstep(0.38, 0.9, uv_1.x)) * 0.79) + float3(0.14, 0.13, 0.17));
+    float3 color_3 = ((lerp(warm, cool, smoothstep(0.38, 0.9, uv_1.x)) * 0.24) + float3(0.44, 0.43, 0.48));
     float _e174 = gleam;
-    float width_4 = max((0.7 / scale), ((0.55 + (0.78 * reflection)) + (0.42 * _e174)));
+    float width_4 = max((0.65 / scale), ((0.48 + (0.42 * reflection)) + (0.24 * _e174)));
     float edge = ((distance_3 + 0.22) / width_4);
     float shoulder = (((distance_3 + 1.5) + (2.0 * reflection)) / max((0.76 / scale), (0.82 + (0.34 * reflection))));
     float bass_rim = ((0.22 * light_1.audio.pulse) * (_e16 + (0.5 * player_key)));
@@ -783,7 +780,7 @@ float4 edge_lighting(float distance_3, float2 normal, float2 pixel_3, float2 uv_
     bool _e217 = local_1;
     if (_e217) {
         float curvature = (2.0 * abs((normal.x * normal.y)));
-        float spread = (((0.34 + (0.2 * curvature)) + (0.2 * light_1.audio.dispersion)) / (width_4 * scale));
+        float spread = (((0.09 + (0.08 * curvature)) + (0.12 * light_1.audio.dispersion)) / (width_4 * scale));
         float3 bands = ((edge).xxx + float3(spread, 0.0, -(spread)));
         profile = exp2((-(bands) * bands));
     }
@@ -791,7 +788,7 @@ float4 edge_lighting(float distance_3, float2 normal, float2 pixel_3, float2 uv_
     float _e254 = gleam;
     float3 rim_2 = (_e243 * (((((0.14 + (0.12 * rail_rim)) + (fresnel * 0.08)) + (reflection * 0.48)) + (0.44 * _e254)) + bass_rim));
     float reflected = (exp2((-(shoulder) * shoulder)) * ((0.13 * reflection) + ((light_1.audio.reflection * 0.2) * _e16)));
-    float3 energy = (rim_2 + (reflected).xxx);
+    float3 energy = ((0.48 * rim_2) + ((0.32 * reflected)).xxx);
     float alpha = min(max(energy.x, max(energy.y, energy.z)), 1.0);
     return float4(((color_3 * energy) / (max(alpha, 0.0001)).xxx), alpha);
 }
@@ -835,7 +832,7 @@ float2 fluted_glass(float2 pixel_6, float2 uv_4, float2 junction_3, VisualField 
     const float _e21 = light_field(uv_4, float2(0.76, 0.3), float2(0.05, 0.16));
     float curtain = (far_right * (1.0 - (0.65 * _e21)));
     const float _e30 = light_field(pixel_6, junction_3, float2(158.0, 114.0));
-    float near_junction = (_e30 * 0.29);
+    float near_junction = (_e30 * 0.52);
     float page_lens = lerp(1.0, (0.72 + (0.62 * field_1.intensity)), field_1.coverage);
     float strength = max((curtain * page_lens), near_junction);
     if ((strength < 0.002)) {
@@ -888,9 +885,9 @@ float3 flowing_light(float2 p_8, float2 drift, Atmosphere light_2)
     return ((top_light + lower_light) + _e176);
 }
 
-float3 atmosphere_sample(float2 uv_5, float2 warp_1, Atmosphere light_3)
+float3 atmosphere_sample(float2 uv_5, float2 warp, Atmosphere light_3)
 {
-    float2 p_25 = (uv_5 + warp_1);
+    float2 p_25 = (uv_5 + warp);
     float slow = (light_3.time * 0.075);
     float2 drift_2 = float2((0.043 * sin(slow)), (0.031 * sin((slow * 0.73))));
     const float _e23 = light_field(p_25, (float2(0.79, 0.105) + drift_2), float2(0.19, 0.17));
@@ -920,11 +917,11 @@ float guided_light(float2 pixel_8, float2 junction_5)
     return exp2(-(lerp(along_rail, along_player, on_player)));
 }
 
-float3 chromatic_edge(float3 sampled, float2 ray, float2 offset_1, float2 warp_2, Atmosphere light_4)
+float3 chromatic_edge(float3 sampled, float2 ray, float2 offset_1, float2 warp_1, Atmosphere light_4)
 {
-    const float3 _e6 = atmosphere_sample((ray + offset_1), warp_2, light_4);
+    const float3 _e6 = atmosphere_sample((ray + offset_1), warp_1, light_4);
     float red = _e6.x;
-    const float3 _e9 = atmosphere_sample((ray - offset_1), warp_2, light_4);
+    const float3 _e9 = atmosphere_sample((ray - offset_1), warp_1, light_4);
     float blue = _e9.z;
     return float3(red, sampled.y, blue);
 }
@@ -1082,8 +1079,8 @@ PatternSample pattern_signal_distortion(float2 p_12, float t_5, VisualField fiel
 
 PatternSample pattern_optical_caustics(float2 p_13, float t_6, VisualField field_6)
 {
-    float warp_4 = lerp(0.1, 0.35, field_6.distortion);
-    float2 q_3 = (p_13 + (float2(sin(((p_13.y * 3.7) + (t_6 * 0.6))), cos(((p_13.x * 3.2) - (t_6 * 0.5)))) * warp_4));
+    float warp_3 = lerp(0.1, 0.35, field_6.distortion);
+    float2 q_3 = (p_13 + (float2(sin(((p_13.y * 3.7) + (t_6 * 0.6))), cos(((p_13.x * 3.2) - (t_6 * 0.5)))) * warp_3));
     float a_3 = sin((((q_3.x * 11.0) + (q_3.y * 8.0)) + (t_6 * 0.4)));
     float b_3 = sin((((q_3.y * 13.0) - (q_3.x * 6.0)) - (t_6 * 0.3)));
     float c_4 = sin((((q_3.x + q_3.y) * 17.0) + (t_6 * 0.2)));
@@ -1101,10 +1098,10 @@ PatternSample pattern_light_leak(float2 p_14, float t_7, VisualField field_7)
     float2 side_2 = float2(-(axis_2.y), axis_2.x);
     float along = dot(p_14, axis_2);
     float across = dot(p_14, side_2);
-    float bend_1 = ((across - 0.1) + (0.16 * sin(((along * 1.6) + (t_7 * 0.05)))));
-    float streak = exp2((-((bend_1 * bend_1)) / 0.075));
-    float core = (exp2((-((bend_1 * bend_1)) / 0.012)) * smoothstep(-1.3, 0.5, along));
-    float wash = exp2((-((bend_1 * bend_1)) / 0.34));
+    float bend = ((across - 0.1) + (0.16 * sin(((along * 1.6) + (t_7 * 0.05)))));
+    float streak = exp2((-((bend * bend)) / 0.075));
+    float core = (exp2((-((bend * bend)) / 0.012)) * smoothstep(-1.3, 0.5, along));
+    float wash = exp2((-((bend * bend)) / 0.34));
     const float _e60 = visual_fbm((((p_14 * 2.6) + drift_5) + ((t_7 * 0.03)).xx), int(field_7.octaves));
     float2 warm_1 = (float2(-0.34, 0.24) + drift_5);
     float da = length(((p_14 - warm_1) * float2(0.62, 1.5)));
@@ -1190,12 +1187,12 @@ PatternSample pattern_gem_smoke(float2 p_16, float t_8, VisualField field_8)
     int octaves_4 = int(field_8.octaves);
     const float _e17 = visual_fbm((((p_16 * 1.7) + float2(seed_1, 0.0)) + ((t_8 * 0.025)).xx), octaves_4);
     const float _e29 = visual_fbm((((p_16 * 1.7) + float2(4.3, (1.7 - seed_1))) - ((t_8 * 0.02)).xx), octaves_4);
-    float2 warp_5 = float2(_e17, _e29);
-    float2 q_4 = ((p_16 * 1.35) + (warp_5 * lerp(0.6, 1.8, field_8.distortion)));
+    float2 warp_4 = float2(_e17, _e29);
+    float2 q_4 = ((p_16 * 1.35) + (warp_4 * lerp(0.6, 1.8, field_8.distortion)));
     const float2 _e48 = pattern_voronoi(((q_4 * 2.4) + float2((t_8 * 0.04), (-(t_8) * 0.03))));
     float crystal = (1.0 - smoothstep(0.02, 0.32, (_e48.y - _e48.x)));
     float facet = exp2(-(pow(((_e48.y - _e48.x) / 0.045), 2.0)));
-    float smoke = clamp(((0.5 + (0.5 * ((warp_5.x * 0.72) + (warp_5.y * 0.36)))) + ((_e48.x - 0.5) * 0.5)), 0.0, 1.0);
+    float smoke = clamp(((0.5 + (0.5 * ((warp_4.x * 0.72) + (warp_4.y * 0.36)))) + ((_e48.x - 0.5) * 0.5)), 0.0, 1.0);
     float smoke3_ = ((smoke * smoke) * smoke);
     float value_5 = clamp((((crystal * 0.55) + (facet * 0.32)) + (smoothstep(0.25, 0.8, smoke) * 0.42)), 0.0, 1.0);
     const PatternSample patternsample_6 = ConstructPatternSample(value_5, ((smoothstep(0.04, 0.45, ((smoke * 0.8) + (crystal * 0.6))) * 0.85) + (facet * 0.12)), (((crystal * 0.55) + (facet * 0.72)) + (smoke3_ * 0.15)), smoke);
@@ -1468,10 +1465,10 @@ float4 preview_shade(ShaderInput input_4, VisualField context_1, Atmosphere ligh
 float3 junction_caustic(float2 pixel_9, float2 junction_6, Atmosphere light_8)
 {
     float2 p_28 = (pixel_9 - junction_6);
-    float bend_2 = (((p_28.y + 14.0) - (0.45 * p_28.x)) - ((0.0027 * p_28.x) * p_28.x));
+    float bend_1 = (((p_28.y + 14.0) - (0.45 * p_28.x)) - ((0.0027 * p_28.x) * p_28.x));
     const float _e23 = light_field(p_28, float2(-29.0, 5.0), float2(134.0, 90.0));
-    float warm_ridge = (bend_2 / 12.0);
-    float cool_ridge = ((bend_2 - 14.0) / 25.0);
+    float warm_ridge = (bend_1 / 12.0);
+    float cool_ridge = ((bend_1 - 14.0) / 25.0);
     float warm_2 = (exp2((-(warm_ridge) * warm_ridge)) * smoothstep(-132.0, 30.0, p_28.x));
     float cool_1 = (exp2((-(cool_ridge) * cool_ridge)) * (1.0 - smoothstep(-125.0, 46.0, p_28.x)));
     return ((_e23 * light_8.intensity) * (((0.23 * warm_2) * light_8.hot) + ((0.13 * cool_1) * light_8.cyan)));
@@ -1528,7 +1525,7 @@ float4 shade(ShaderInput input_5)
     float2 caustic_ray = (float2)0;
     float grain = (float)0;
     bool local_5 = (bool)0;
-    float2 warp_3 = (0.0).xx;
+    float2 warp_2 = (0.0).xx;
     bool local_6 = (bool)0;
     float upper_weight_1 = 0.0;
     bool local_7 = (bool)0;
@@ -1639,7 +1636,7 @@ float4 shade(ShaderInput input_5)
             float2 _e248 = uv_11;
             const AudioModulation _e250 = visual_audio(input_5);
             const float2 _e252 = domain_warp(_e248, input_5.time, _e250.mid, octaves_5);
-            warp_3 = _e252;
+            warp_2 = _e252;
         }
         if (hero) {
             float _e254 = junction_7.x;
@@ -1659,408 +1656,414 @@ float4 shade(ShaderInput input_5)
             float _e299 = pixel_11.y;
             float feather_bottom = (1.0 - smoothstep((_e291 - 74.0), (_e295 - 16.0), _e299));
             float2 _e303 = pixel_11;
-            float2 _e305 = warp_3;
-            const float _e308 = artwork_influence((_e303 - origin), size_3, _e305, (artwork_placement == PORTRAIT_LIGHT));
-            influence = (((((_e308 * feather_left) * feather_right) * feather_top) * feather_bottom) * (hero_light / 255.0));
+            const float _e307 = artwork_influence((_e303 - origin), size_3, (artwork_placement == PORTRAIT_LIGHT));
+            influence = (((((_e307 * feather_left) * feather_right) * feather_top) * feather_bottom) * (hero_light / 255.0));
         }
-        float _e321 = pixel_11.y;
-        float content_gate = smoothstep((content_top - 8.0), (content_top + 44.0), _e321);
-        float _e328 = pixel_11.x;
-        float page_right = (1.0 - smoothstep((content_right - 48.0), (content_right + 30.0), _e328));
-        float _e333 = junction_7.x;
-        float _e337 = junction_7.x;
-        float _e341 = pixel_11.x;
-        float page_left = smoothstep((_e333 - 22.0), (_e337 + 48.0), _e341);
-        float _e344 = junction_7.y;
-        float _e348 = junction_7.y;
-        float _e352 = pixel_11.y;
-        float page_bottom = (1.0 - smoothstep((_e344 - 62.0), (_e348 + 35.0), _e352));
+        float _e320 = pixel_11.y;
+        float content_gate = smoothstep((content_top - 8.0), (content_top + 44.0), _e320);
+        float _e327 = pixel_11.x;
+        float page_right = (1.0 - smoothstep((content_right - 48.0), (content_right + 30.0), _e327));
+        float _e332 = junction_7.x;
+        float _e336 = junction_7.x;
+        float _e340 = pixel_11.x;
+        float page_left = smoothstep((_e332 - 22.0), (_e336 + 48.0), _e340);
+        float _e343 = junction_7.y;
+        float _e347 = junction_7.y;
+        float _e351 = pixel_11.y;
+        float page_bottom = (1.0 - smoothstep((_e343 - 62.0), (_e347 + 35.0), _e351));
         if (((animation & 16384u) != 0u)) {
-            float _e363 = junction_7.x;
-            float side_feather = clamp(((content_right - _e363) * 0.1), 48.0, 144.0);
-            float _e371 = junction_7.y;
-            float top_feather = clamp(((_e371 - content_top) * 0.16), 48.0, 136.0);
-            float _e382 = pixel_11.y;
-            float palette_top = smoothstep((content_top - 28.0), (content_top + top_feather), _e382);
-            float _e385 = junction_7.x;
-            float _e388 = junction_7.x;
-            float _e391 = pixel_11.x;
-            float palette_left = smoothstep((_e385 - 28.0), (_e388 + side_feather), _e391);
-            float _e396 = pixel_11.x;
-            float palette_right = (1.0 - smoothstep((content_right - side_feather), (content_right + 28.0), _e396));
+            float _e362 = junction_7.x;
+            float side_feather = clamp(((content_right - _e362) * 0.1), 48.0, 144.0);
+            float _e370 = junction_7.y;
+            float top_feather = clamp(((_e370 - content_top) * 0.16), 48.0, 136.0);
+            float _e381 = pixel_11.y;
+            float palette_top = smoothstep((content_top - 28.0), (content_top + top_feather), _e381);
+            float _e384 = junction_7.x;
+            float _e387 = junction_7.x;
+            float _e390 = pixel_11.x;
+            float palette_left = smoothstep((_e384 - 28.0), (_e387 + side_feather), _e390);
+            float _e395 = pixel_11.x;
+            float palette_right = (1.0 - smoothstep((content_right - side_feather), (content_right + 28.0), _e395));
             upper_weight_1 = (((palette_top * palette_left) * palette_right) * page_bottom);
         }
-        float _e408 = pixel_11.y;
-        float header_weight_1 = (1.0 - smoothstep((content_top - 4.0), (content_top + 40.0), _e408));
-        float _e413 = uv_11.x;
-        float _e418 = junction_7.y;
-        float _e422 = junction_7.y;
-        float _e426 = pixel_11.y;
-        float workspace = ((smoothstep(0.52, 0.83, _e413) * (1.0 - smoothstep((_e418 - 135.0), (_e422 - 37.0), _e426))) * content_gate);
-        float _e437 = uv_11.x;
-        float _e445 = pixel_11.y;
-        float _e449 = junction_7.y;
-        float _e453 = junction_7.y;
-        float _e457 = pixel_11.y;
-        float context_coverage = ((smoothstep(max(0.36, (content_left + 0.1)), 0.75, _e437) * smoothstep((content_top - 24.0), (content_top + 66.0), _e445)) * (1.0 - smoothstep((_e449 - 80.0), (_e453 - 14.0), _e457)));
-        float _e464 = influence;
-        float coverage_3 = (hero ? min(1.0, ((0.22 * context_coverage) + (0.8 * _e464))) : context_coverage);
-        float _e478 = junction_7.y;
-        float _e482 = pixel_11.y;
-        float upper_light = (1.0 - smoothstep((content_top + 64.0), min((content_top + 390.0), max((content_top + 65.0), _e478)), _e482));
-        float _e489 = influence;
-        reading_grade_1 = ((((content_gate * page_left) * page_right) * page_bottom) * (1.0 - (0.64 * max(_e489, (upper_light * exposure)))));
-        float _e501 = dims_2.y;
-        rail_grade = (((1.0 - page_left) * page_bottom) * ((_e501 > 0.0) ? 1.0 : 0.0));
-        const VisualField _e508 = visual_field(input_5, coverage_3);
-        context_2 = _e508;
-        float _e509 = upper_weight_1;
-        VisualField _e510 = context_2;
-        const Atmosphere _e511 = atmosphere_for(input_5, animated_2, _e509, _e510);
-        light_9 = _e511;
-        float _e513 = light_9.intensity;
-        light_9.intensity = (_e513 * (0.83 + (((exposure - LIBRARY_EXPOSURE) * workspace) * 0.78)));
-        float _e523 = light_9.intensity;
-        float _e524 = influence;
-        light_9.intensity = (_e523 * (hero ? (0.54 + (0.22 * _e524)) : 1.0));
+        float _e407 = pixel_11.y;
+        float header_weight_1 = (1.0 - smoothstep((content_top - 4.0), (content_top + 40.0), _e407));
+        float _e412 = uv_11.x;
+        float _e417 = junction_7.y;
+        float _e421 = junction_7.y;
+        float _e425 = pixel_11.y;
+        float workspace = ((smoothstep(0.52, 0.83, _e412) * (1.0 - smoothstep((_e417 - 135.0), (_e421 - 37.0), _e425))) * content_gate);
+        float _e436 = uv_11.x;
+        float _e444 = pixel_11.y;
+        float _e448 = junction_7.y;
+        float _e452 = junction_7.y;
+        float _e456 = pixel_11.y;
+        float context_coverage = ((smoothstep(max(0.36, (content_left + 0.1)), 0.75, _e436) * smoothstep((content_top - 24.0), (content_top + 66.0), _e444)) * (1.0 - smoothstep((_e448 - 80.0), (_e452 - 14.0), _e456)));
+        float _e462 = dims_2.y;
+        bool desktop = (_e462 > 0.0);
+        float _e468 = influence;
+        float coverage_3 = (desktop ? (((0.02 * exposure) * context_coverage) + (0.16 * _e468)) : context_coverage);
+        float _e480 = junction_7.y;
+        float _e484 = pixel_11.y;
+        float upper_light = (1.0 - smoothstep((content_top + 64.0), min((content_top + 390.0), max((content_top + 65.0), _e480)), _e484));
+        float _e491 = influence;
+        reading_grade_1 = ((((content_gate * page_left) * page_right) * page_bottom) * (1.0 - (0.64 * max(_e491, (upper_light * exposure)))));
+        float _e503 = dims_2.y;
+        rail_grade = (((1.0 - page_left) * page_bottom) * ((_e503 > 0.0) ? 1.0 : 0.0));
+        const VisualField _e510 = visual_field(input_5, coverage_3);
+        context_2 = _e510;
+        float _e511 = upper_weight_1;
+        VisualField _e512 = context_2;
+        const Atmosphere _e513 = atmosphere_for(input_5, animated_2, _e511, _e512);
+        light_9 = _e513;
+        float _e515 = light_9.intensity;
+        light_9.intensity = (_e515 * (0.83 + (((exposure - LIBRARY_EXPOSURE) * workspace) * 0.78)));
+        if (desktop) {
+            float3 _e527 = light_9.canvas;
+            float _e528 = influence;
+            light_9.canvas = lerp(NEUTRAL_CANVAS, _e527, (0.08 + (0.32 * _e528)));
+            float _e535 = light_9.intensity;
+            light_9.intensity = (_e535 * 0.065);
+        }
         if ((layer_kind != 1u)) {
             if (on_joined_edge) {
-                float2 _e534 = pixel_11;
-                float2 _e535 = uv_11;
-                float2 _e536 = junction_7;
-                Atmosphere _e537 = light_9;
-                const float4 _e539 = edge_lighting(surface_distance, surface_normal, _e534, _e535, _e536, right_join_2, _e537, input_5.scale_factor, pulse_2);
-                rim_1 = _e539;
-                float _e543 = pixel_11.y;
-                float _e545 = dims_2.x;
-                float _e549 = junction_7.y;
-                float _e554 = junction_7.y;
-                float _e557 = pixel_11.y;
-                float dock_span = (smoothstep(72.0, 160.0, (_e543 - _e545)) * (1.0 - smoothstep(((_e549 - inner_3) - 92.0), (_e554 - inner_3), _e557)));
-                float _e563 = rim_1.w;
-                rim_1.w = (_e563 * (1.0 - ((_e177 < _e170) ? ((0.53 * abs(surface_normal.x)) * dock_span) : 0.0)));
+                float2 _e540 = pixel_11;
+                float2 _e541 = uv_11;
+                float2 _e542 = junction_7;
+                Atmosphere _e543 = light_9;
+                const float4 _e545 = edge_lighting(surface_distance, surface_normal, _e540, _e541, _e542, right_join_2, _e543, input_5.scale_factor, pulse_2);
+                rim_1 = _e545;
+                float _e549 = pixel_11.y;
+                float _e551 = dims_2.x;
+                float _e555 = junction_7.y;
+                float _e560 = junction_7.y;
+                float _e563 = pixel_11.y;
+                float dock_span = (smoothstep(72.0, 160.0, (_e549 - _e551)) * (1.0 - smoothstep(((_e555 - inner_3) - 92.0), (_e560 - inner_3), _e563)));
+                float _e569 = rim_1.w;
+                rim_1.w = (_e569 * (1.0 - ((_e177 < _e170) ? ((0.53 * abs(surface_normal.x)) * dock_span) : 0.0)));
             }
             if ((layer_kind == 2u)) {
-                float4 _e577 = rim_1;
-                return _e577;
+                float4 _e583 = rim_1;
+                return _e583;
             }
         }
         float upright = ((_e177 < _e170) ? abs(surface_normal.x) : 0.0);
         float falloff = (lerp(0.65, 1.5, upright) / raster_dpi);
         glass_mask = (1.0 - smoothstep(-(falloff), falloff, surface_distance));
-        float _e592 = pixel_11.y;
-        float _e594 = junction_7.y;
-        dock_grade = ((dock_strength * (1.0 - smoothstep(-22.0, 26.0, (_e592 - _e594)))) * (1.0 - smoothstep(-16.0, 4.0, _e177)));
+        float _e598 = pixel_11.y;
+        float _e600 = junction_7.y;
+        dock_grade = ((dock_strength * (1.0 - smoothstep(-22.0, 26.0, (_e598 - _e600)))) * (1.0 - smoothstep(-16.0, 4.0, _e177)));
         if (((animation & 2u) != 0u)) {
-            VisualField _e614 = context_2;
-            const bool _e616 = visual_flag(_e614, VISUAL_GLITCH);
-            local_7 = _e616;
+            VisualField _e620 = context_2;
+            const bool _e622 = visual_flag(_e620, VISUAL_GLITCH);
+            local_7 = _e622;
         } else {
             local_7 = false;
         }
-        bool _e618 = local_7;
-        if (_e618) {
-            float2 _e619 = pixel_11;
-            float2 _e620 = uv_11;
-            const float _e622 = track_glitch(_e619, _e620, pulse_2, input_5.scale_factor);
-            glitch = _e622;
+        bool _e624 = local_7;
+        if (_e624) {
+            float2 _e625 = pixel_11;
+            float2 _e626 = uv_11;
+            const float _e628 = track_glitch(_e625, _e626, pulse_2, input_5.scale_factor);
+            glitch = _e628;
         }
         if ((animated_2 > 0.0)) {
-            float _e629 = light_9.audio.glitch;
-            local_8 = (_e629 > 0.0);
+            float _e635 = light_9.audio.glitch;
+            local_8 = (_e635 > 0.0);
         } else {
             local_8 = false;
         }
-        bool _e633 = local_8;
-        if (_e633) {
-            VisualField _e636 = context_2;
-            const bool _e638 = visual_flag(_e636, VISUAL_GLITCH);
-            local_9 = _e638;
+        bool _e639 = local_8;
+        if (_e639) {
+            VisualField _e642 = context_2;
+            const bool _e644 = visual_flag(_e642, VISUAL_GLITCH);
+            local_9 = _e644;
         } else {
             local_9 = false;
         }
-        bool _e640 = local_9;
-        if (_e640) {
-            float2 _e641 = pixel_11;
-            float2 _e642 = uv_11;
-            float _e645 = light_9.audio.glitch;
-            const float _e648 = audio_glitch(_e641, _e642, _e645, input_5.scale_factor, input_5.time);
-            float _e649 = glitch;
-            glitch = clamp((_e649 + _e648), -8.0, TRACK_GLITCH_SHIFT_PX);
+        bool _e646 = local_9;
+        if (_e646) {
+            float2 _e647 = pixel_11;
+            float2 _e648 = uv_11;
+            float _e651 = light_9.audio.glitch;
+            const float _e654 = audio_glitch(_e647, _e648, _e651, input_5.scale_factor, input_5.time);
+            float _e655 = glitch;
+            glitch = clamp((_e655 + _e654), -8.0, TRACK_GLITCH_SHIFT_PX);
         }
-        float _e654 = glitch;
-        float2 scanline_shift = float2((_e654 / input_5.scale_factor), 0.0);
-        VisualField _e659 = context_2;
-        const bool _e661 = visual_flag(_e659, VISUAL_FLUTED);
-        if (_e661) {
-            float _e664 = glass_mask;
-            local_10 = (_e664 > 0.0);
+        float _e660 = glitch;
+        float2 scanline_shift = float2((_e660 / input_5.scale_factor), 0.0);
+        VisualField _e665 = context_2;
+        const bool _e667 = visual_flag(_e665, VISUAL_FLUTED);
+        if (_e667) {
+            float _e670 = glass_mask;
+            local_10 = (_e670 > 0.0);
         } else {
             local_10 = false;
         }
-        bool _e668 = local_10;
-        if (_e668) {
-            float2 _e669 = pixel_11;
-            float2 _e671 = uv_11;
-            float2 _e672 = junction_7;
-            VisualField _e673 = context_2;
-            const float2 _e674 = fluted_glass((_e669 + scanline_shift), _e671, _e672, _e673);
-            float _e687 = light_9.audio.reflection;
-            flutes_1 = ((((_e674 * smoothstep(0.0, 12.0, -(_e170))) * content_gate) * lerp(0.58, 1.0, animated_2)) * (1.0 + (0.3 * _e687)));
+        bool _e674 = local_10;
+        if (_e674) {
+            float2 _e675 = pixel_11;
+            float2 _e677 = uv_11;
+            float2 _e678 = junction_7;
+            VisualField _e679 = context_2;
+            const float2 _e680 = fluted_glass((_e675 + scanline_shift), _e677, _e678, _e679);
+            float _e693 = light_9.audio.reflection;
+            flutes_1 = ((((_e680 * smoothstep(0.0, 12.0, -(_e170))) * content_gate) * lerp(0.58, 1.0, animated_2)) * (1.0 + (0.3 * _e693)));
         }
-        float2 _e693 = uv_11;
-        float2 _e694 = dimensions_1;
-        float2 displaced = (_e693 + (scanline_shift / _e694));
-        float _e697 = glitch;
-        digital_split = (abs(_e697) > 0.05);
-        float _e702 = glitch;
-        float2 _e708 = dimensions_1;
-        float2 digital_offset = (float2(((TRACK_GLITCH_SPLIT_RATIO * _e702) / input_5.scale_factor), 0.0) / _e708);
-        float2 _e710 = warp_3;
-        Atmosphere _e711 = light_9;
-        const float3 _e712 = atmosphere_sample(displaced, _e710, _e711);
-        float2 _e713 = pixel_11;
-        float2 _e714 = junction_7;
-        const float _e715 = bevel_width(_e713, surface_normal, _e714, right_join_2);
-        float2 _e716 = pixel_11;
-        float2 _e717 = junction_7;
-        const float _e718 = guided_light(_e716, _e717);
-        float _e719 = glass_mask;
-        if ((_e719 < 1.0)) {
-            color_2 = _e712;
-            bool _e722 = digital_split;
-            if (_e722) {
-                float3 _e723 = color_2;
-                float2 _e724 = warp_3;
-                Atmosphere _e725 = light_9;
-                const float3 _e726 = chromatic_edge(_e723, displaced, digital_offset, _e724, _e725);
-                color_2 = _e726;
+        float2 _e699 = uv_11;
+        float2 _e700 = dimensions_1;
+        float2 displaced = (_e699 + (scanline_shift / _e700));
+        float _e703 = glitch;
+        digital_split = (abs(_e703) > 0.05);
+        float _e708 = glitch;
+        float2 _e714 = dimensions_1;
+        float2 digital_offset = (float2(((TRACK_GLITCH_SPLIT_RATIO * _e708) / input_5.scale_factor), 0.0) / _e714);
+        float2 _e716 = warp_2;
+        Atmosphere _e717 = light_9;
+        const float3 _e718 = atmosphere_sample(displaced, _e716, _e717);
+        float2 _e719 = pixel_11;
+        float2 _e720 = junction_7;
+        const float _e721 = bevel_width(_e719, surface_normal, _e720, right_join_2);
+        float2 _e722 = pixel_11;
+        float2 _e723 = junction_7;
+        const float _e724 = guided_light(_e722, _e723);
+        float _e725 = glass_mask;
+        if ((_e725 < 1.0)) {
+            color_2 = _e718;
+            bool _e728 = digital_split;
+            if (_e728) {
+                float3 _e729 = color_2;
+                float2 _e730 = warp_2;
+                Atmosphere _e731 = light_9;
+                const float3 _e732 = chromatic_edge(_e729, displaced, digital_offset, _e730, _e731);
+                color_2 = _e732;
             }
         }
         caustic_ray = displaced;
-        float _e730 = glass_mask;
-        if ((_e730 > 0.0)) {
+        float _e736 = glass_mask;
+        if ((_e736 > 0.0)) {
             float depth_3 = max(-(surface_distance), 0.0);
-            float _e737 = flutes_1.x;
-            float2 _e740 = dimensions_1;
-            ray_1 = ConstructGlassRay((displaced + (float2(_e737, 0.0) / _e740)), (0.0).xx, (0.0).xx, 0.0);
-            VisualField _e750 = context_2;
-            const bool _e752 = visual_flag(_e750, VISUAL_REFRACTION);
-            if (_e752) {
-                float2 _e753 = flutes_1;
-                float2 _e754 = dimensions_1;
-                const GlassRay _e756 = glass_ray(displaced, surface_normal, depth_3, _e715, _e753, _e754, input_5.scale_factor);
-                ray_1 = _e756;
+            float _e743 = flutes_1.x;
+            float2 _e746 = dimensions_1;
+            ray_1 = ConstructGlassRay((displaced + (float2(_e743, 0.0) / _e746)), (0.0).xx, (0.0).xx, 0.0);
+            VisualField _e756 = context_2;
+            const bool _e758 = visual_flag(_e756, VISUAL_REFRACTION);
+            if (_e758) {
+                float2 _e759 = flutes_1;
+                float2 _e760 = dimensions_1;
+                const GlassRay _e762 = glass_ray(displaced, surface_normal, depth_3, _e721, _e759, _e760, input_5.scale_factor);
+                ray_1 = _e762;
             }
-            float2 _e758 = ray_1.center_;
-            float2 _e759 = warp_3;
-            Atmosphere _e760 = light_9;
-            const float3 _e761 = atmosphere_sample(_e758, _e759, _e760);
-            transmitted = _e761;
-            float _e764 = ray_1.bevel;
-            if ((_e764 > 0.06)) {
-                VisualField _e769 = context_2;
-                const bool _e771 = visual_flag(_e769, VISUAL_DISPERSION);
-                local_11 = _e771;
+            float2 _e764 = ray_1.center_;
+            float2 _e765 = warp_2;
+            Atmosphere _e766 = light_9;
+            const float3 _e767 = atmosphere_sample(_e764, _e765, _e766);
+            transmitted = _e767;
+            float _e770 = ray_1.bevel;
+            if ((_e770 > 0.06)) {
+                VisualField _e775 = context_2;
+                const bool _e777 = visual_flag(_e775, VISUAL_DISPERSION);
+                local_11 = _e777;
             } else {
                 local_11 = false;
             }
             bool disperses = local_11;
             if (!(disperses)) {
-                bool _e777 = digital_split;
-                local_12 = _e777;
+                bool _e783 = digital_split;
+                local_12 = _e783;
             } else {
                 local_12 = true;
             }
-            bool _e779 = local_12;
-            if (_e779) {
-                float2 _e781 = ray_1.dispersion;
-                float _e784 = light_9.audio.dispersion;
-                float2 dispersion_1 = (_e781 * (1.0 + (0.45 * _e784)));
+            bool _e785 = local_12;
+            if (_e785) {
+                float2 _e787 = ray_1.dispersion;
+                float _e790 = light_9.audio.dispersion;
+                float2 dispersion_1 = (_e787 * (1.0 + (0.45 * _e790)));
                 float2 offset_3 = ((disperses ? dispersion_1 : (0.0).xx) + digital_offset);
-                float3 _e794 = transmitted;
-                float2 _e796 = ray_1.center_;
-                float2 _e797 = warp_3;
-                Atmosphere _e798 = light_9;
-                const float3 _e799 = chromatic_edge(_e794, _e796, offset_3, _e797, _e798);
-                transmitted = _e799;
+                float3 _e800 = transmitted;
+                float2 _e802 = ray_1.center_;
+                float2 _e803 = warp_2;
+                Atmosphere _e804 = light_9;
+                const float3 _e805 = chromatic_edge(_e800, _e802, offset_3, _e803, _e804);
+                transmitted = _e805;
             }
             if ((blur > 0.0)) {
-                float _e805 = ray_1.bevel;
-                if (!((_e805 > 0.07))) {
-                    local_14 = (_e718 > 0.26);
+                float _e811 = ray_1.bevel;
+                if (!((_e811 > 0.07))) {
+                    local_14 = (_e724 > 0.26);
                 } else {
                     local_14 = true;
                 }
-                bool _e814 = local_14;
-                local_13 = _e814;
+                bool _e820 = local_14;
+                local_13 = _e820;
             } else {
                 local_13 = false;
             }
-            bool _e816 = local_13;
-            if (_e816) {
-                float2 _e818 = ray_1.scatter;
-                float2 spread_1 = (_e818 * (1.0 + ((16.0 * blur) * blur)));
-                float2 _e826 = ray_1.center_;
-                float2 _e828 = warp_3;
-                Atmosphere _e829 = light_9;
-                const float3 _e830 = atmosphere_sample((_e826 + spread_1), _e828, _e829);
+            bool _e822 = local_13;
+            if (_e822) {
+                float2 _e824 = ray_1.scatter;
+                float2 spread_1 = (_e824 * (1.0 + ((16.0 * blur) * blur)));
                 float2 _e832 = ray_1.center_;
-                float2 _e834 = warp_3;
+                float2 _e834 = warp_2;
                 Atmosphere _e835 = light_9;
-                const float3 _e836 = atmosphere_sample((_e832 - spread_1), _e834, _e835);
-                float3 diffuse = (_e830 + _e836);
-                float3 _e838 = transmitted;
-                float _e842 = ray_1.bevel;
-                transmitted = lerp(_e838, (diffuse * 0.5), ((0.18 + (0.27 * _e842)) * min(1.0, (2.0 * blur))));
+                const float3 _e836 = atmosphere_sample((_e832 + spread_1), _e834, _e835);
+                float2 _e838 = ray_1.center_;
+                float2 _e840 = warp_2;
+                Atmosphere _e841 = light_9;
+                const float3 _e842 = atmosphere_sample((_e838 - spread_1), _e840, _e841);
+                float3 diffuse = (_e836 + _e842);
+                float3 _e844 = transmitted;
+                float _e848 = ray_1.bevel;
+                transmitted = lerp(_e844, (diffuse * 0.5), ((0.18 + (0.27 * _e848)) * min(1.0, (2.0 * blur))));
             }
-            float3 _e853 = transmitted;
-            Atmosphere _e854 = light_9;
-            float _e855 = dock_grade;
-            const float3 _e856 = glass_tint(_e853, depth_3, _e715, surface_normal, _e718, _e854, _e855, header_weight_1, opacity_1);
-            float3 _e857 = color_2;
-            float _e858 = glass_mask;
-            color_2 = lerp(_e857, _e856, _e858);
-            float2 _e861 = ray_1.center_;
-            float _e862 = glass_mask;
-            caustic_ray = lerp(displaced, _e861, _e862);
-            float2 _e864 = caustic_ray;
-            float2 _e866 = dimensions_1;
-            refraction_offset = ((_e864 - displaced) * _e866);
+            float3 _e859 = transmitted;
+            Atmosphere _e860 = light_9;
+            float _e861 = dock_grade;
+            const float3 _e862 = glass_tint(_e859, depth_3, _e721, surface_normal, _e724, _e860, _e861, header_weight_1, opacity_1);
+            float3 _e863 = color_2;
+            float _e864 = glass_mask;
+            color_2 = lerp(_e863, _e862, _e864);
+            float2 _e867 = ray_1.center_;
+            float _e868 = glass_mask;
+            caustic_ray = lerp(displaced, _e867, _e868);
+            float2 _e870 = caustic_ray;
+            float2 _e872 = dimensions_1;
+            refraction_offset = ((_e870 - displaced) * _e872);
         }
         if ((debug_mode != 0u)) {
-            float _e870 = glass_mask;
-            float2 _e871 = uv_11;
-            float2 _e872 = refraction_offset;
-            float4 _e873 = rim_1;
-            const float3 _e874 = inspect_surface(debug_mode, surface_distance, surface_normal, _e870, _e871, _e872, _e873);
-            return float4(_e874, 1.0);
+            float _e876 = glass_mask;
+            float2 _e877 = uv_11;
+            float2 _e878 = refraction_offset;
+            float4 _e879 = rim_1;
+            const float3 _e880 = inspect_surface(debug_mode, surface_distance, surface_normal, _e876, _e877, _e878, _e879);
+            return float4(_e880, 1.0);
         }
         float feather = clamp((inner_3 * 1.6), 40.0, 100.0);
         float feather_band = (1.0 - smoothstep(0.0, feather, max(surface_distance, 0.0)));
         if ((feather_band > 0.0)) {
-            float _e892 = glass_mask;
-            local_15 = (_e892 < 0.999);
+            float _e898 = glass_mask;
+            local_15 = (_e898 < 0.999);
         } else {
             local_15 = false;
         }
-        bool _e896 = local_15;
-        if (_e896) {
-            Atmosphere _e898 = light_9;
-            float _e899 = dock_grade;
-            const float3 _e900 = glass_tint(_e712, 0.0, _e715, surface_normal, _e718, _e898, _e899, header_weight_1, opacity_1);
-            float3 _e901 = color_2;
-            float _e902 = glass_mask;
-            color_2 = lerp(_e901, _e900, ((feather_band * (1.0 - _e902)) * 0.72));
+        bool _e902 = local_15;
+        if (_e902) {
+            Atmosphere _e904 = light_9;
+            float _e905 = dock_grade;
+            const float3 _e906 = glass_tint(_e718, 0.0, _e721, surface_normal, _e724, _e904, _e905, header_weight_1, opacity_1);
+            float3 _e907 = color_2;
+            float _e908 = glass_mask;
+            color_2 = lerp(_e907, _e906, ((feather_band * (1.0 - _e908)) * 0.72));
         }
-        VisualField _e909 = context_2;
-        const bool _e911 = visual_flag(_e909, VISUAL_GRAIN);
-        if (_e911) {
-            float2 _e913 = uv_11;
-            float _e915 = light_9.time;
-            const float _e916 = film_grain(input_5.frag_coord, _e913, _e915, animated_2, raster_scale_1);
-            float _e919 = light_9.audio.light;
-            grain = (_e916 * (1.0 + (0.08 * _e919)));
+        VisualField _e915 = context_2;
+        const bool _e917 = visual_flag(_e915, VISUAL_GRAIN);
+        if (_e917) {
+            float2 _e919 = uv_11;
+            float _e921 = light_9.time;
+            const float _e922 = film_grain(input_5.frag_coord, _e919, _e921, animated_2, raster_scale_1);
+            float _e925 = light_9.audio.light;
+            grain = (_e922 * (1.0 + (0.08 * _e925)));
         }
-        float _e927 = light_9.context.coverage;
-        if ((_e927 > 0.0)) {
-            float _e934 = light_9.context.intensity;
-            local_16 = (_e934 > 0.0);
+        float _e933 = light_9.context.coverage;
+        if ((_e933 > 0.0)) {
+            float _e940 = light_9.context.intensity;
+            local_16 = (_e940 > 0.0);
         } else {
             local_16 = false;
         }
-        bool _e938 = local_16;
-        paint_motif = _e938;
-        bool _e939 = paint_motif;
-        if (_e939) {
-            float2 _e940 = caustic_ray;
-            float _e941 = influence;
-            float2 _e944 = warp_3;
-            motif_uv = (_e940 + ((0.32 * _e941) * _e944));
+        bool _e944 = local_16;
+        paint_motif = _e944;
+        bool _e945 = paint_motif;
+        if (_e945) {
+            float2 _e946 = caustic_ray;
+            float _e947 = influence;
+            float2 _e950 = warp_2;
+            motif_uv = (_e946 + ((0.32 * _e947) * _e950));
         }
     }
     if (!(preview)) {
-        bool _e953 = paint_motif;
-        local_17 = _e953;
+        bool _e959 = paint_motif;
+        local_17 = _e959;
     } else {
         local_17 = true;
     }
-    bool _e955 = local_17;
-    if (_e955) {
-        float2 _e956 = motif_uv;
-        Atmosphere _e957 = light_9;
-        const float3 _e958 = pattern_light(_e956, _e957);
-        motif_1 = _e958;
+    bool _e961 = local_17;
+    if (_e961) {
+        float2 _e962 = motif_uv;
+        Atmosphere _e963 = light_9;
+        const float3 _e964 = pattern_light(_e962, _e963);
+        motif_1 = _e964;
     }
     if (preview) {
-        VisualField _e959 = context_2;
-        Atmosphere _e960 = light_9;
-        float3 _e961 = motif_1;
-        const float4 _e962 = preview_shade(input_5, _e959, _e960, _e961);
-        return _e962;
+        VisualField _e965 = context_2;
+        Atmosphere _e966 = light_9;
+        float3 _e967 = motif_1;
+        const float4 _e968 = preview_shade(input_5, _e965, _e966, _e967);
+        return _e968;
     }
-    bool _e963 = paint_motif;
-    if (_e963) {
-        float _e964 = dock_grade;
-        float _e969 = reading_grade_1;
-        float reading = ((1.0 - (0.82 * _e964)) * (1.0 - (0.37 * _e969)));
-        float3 _e975 = color_2;
-        float _e978 = light_9.context.coverage;
-        float3 _e984 = motif_1;
-        float _e985 = glass_mask;
-        float3 tinted = ((_e975 * (1.0 - (0.2 * _e978))) + ((_e984 * lerp(1.02, 0.76, _e985)) * reading));
-        float3 _e992 = color_2;
-        float _e995 = light_9.context.coverage;
-        color_2 = lerp(_e992, tinted, (_e995 * 0.92));
+    bool _e969 = paint_motif;
+    if (_e969) {
+        float _e970 = dock_grade;
+        float _e975 = reading_grade_1;
+        float reading = ((1.0 - (0.82 * _e970)) * (1.0 - (0.37 * _e975)));
+        float3 _e981 = color_2;
+        float _e984 = light_9.context.coverage;
+        float3 _e990 = motif_1;
+        float _e991 = glass_mask;
+        float3 tinted = ((_e981 * (1.0 - (0.2 * _e984))) + ((_e990 * lerp(1.02, 0.76, _e991)) * reading));
+        float3 _e998 = color_2;
+        float _e1001 = light_9.context.coverage;
+        color_2 = lerp(_e998, tinted, (_e1001 * 0.92));
     }
-    float3 _e1000 = light_9.hot;
-    float3 _e1004 = light_9.rose;
-    float _e1009 = context_2.intensity;
-    float _e1011 = influence;
-    float _e1013 = dock_grade;
-    float _e1018 = light_9.energy;
-    float3 spill = ((((((0.06 * _e1000) + (0.027 * _e1004)) * _e1009) * _e1011) * (1.0 - _e1013)) * (0.92 + (0.14 * _e1018)));
-    float3 _e1024 = color_2;
-    color_2 = (_e1024 + spill);
-    float2 _e1026 = caustic_ray;
-    float2 _e1027 = dimensions_1;
-    float2 _e1029 = junction_7;
-    Atmosphere _e1030 = light_9;
-    const float3 _e1031 = junction_caustic((_e1026 * _e1027), _e1029, _e1030);
-    float3 _e1032 = color_2;
-    color_2 = (_e1032 + _e1031);
-    float3 _e1034 = color_2;
-    float3 _e1035 = color_2;
-    float3 _e1037 = light_9.canvas;
-    float _e1040 = flutes_1.y;
-    float3 focused = (_e1034 + ((_e1035 - _e1037) * (0.24 * _e1040)));
-    float _e1045 = dock_grade;
-    float _e1048 = rail_grade;
-    float neutral_chrome = max((_e1045 * 0.72), (_e1048 * 0.62));
-    float _e1053 = reading_grade_1;
-    float3 subdued = lerp(lerp(focused, NEUTRAL_CANVAS, (0.24 * _e1053)), GLASS_TINT, neutral_chrome);
-    float2 _e1059 = uv_11;
-    VisualField _e1075 = context_2;
-    const bool _e1077 = visual_flag(_e1075, VISUAL_VIGNETTE);
-    float vignette_1 = (_e1077 ? (1.0 - (0.3 * smoothstep(0.3, 0.92, length(((_e1059 - (0.5).xx) * float2(1.05, 1.15)))))) : 1.0);
-    float _e1081 = dims_2.x;
-    float _e1083 = dims_2.x;
-    float _e1085 = dimensions_1.x;
-    float _e1087 = dims_2.x;
-    float _e1090 = junction_7.y;
-    float4 work_area_1 = float4(_e1081, _e1083, (_e1085 - _e1087), _e1090);
-    float _e1093 = grain;
-    float2 _e1096 = pixel_11;
-    float _e1097 = dock_grade;
-    const float3 _e1098 = limit_reading_light(((subdued * vignette_1) + (_e1093).xxx), _e1096, work_area_1, _e1097);
-    float4 _e1099 = rim_1;
-    float _e1102 = rim_1.w;
-    float3 composited = lerp(_e1098, _e1099.xyz, _e1102);
-    bool _e1104 = digital_split;
-    if (_e1104) {
-        float _e1105 = glitch;
-        const float _e1106 = glitch_transmission(_e1105);
-        return float4((composited * _e1106), 1.0);
+    float3 _e1006 = light_9.hot;
+    float3 _e1010 = light_9.rose;
+    float _e1015 = context_2.intensity;
+    float _e1017 = influence;
+    float _e1019 = dock_grade;
+    float _e1024 = light_9.energy;
+    float3 spill = ((((((0.14 * _e1006) + (0.06 * _e1010)) * _e1015) * _e1017) * (1.0 - _e1019)) * (0.92 + (0.14 * _e1024)));
+    float3 _e1030 = color_2;
+    color_2 = (_e1030 + spill);
+    float2 _e1032 = caustic_ray;
+    float2 _e1033 = dimensions_1;
+    float2 _e1035 = junction_7;
+    Atmosphere _e1036 = light_9;
+    const float3 _e1037 = junction_caustic((_e1032 * _e1033), _e1035, _e1036);
+    float3 _e1038 = color_2;
+    color_2 = (_e1038 + (0.68 * _e1037));
+    float3 _e1042 = color_2;
+    float3 _e1043 = color_2;
+    float3 _e1045 = light_9.canvas;
+    float _e1048 = flutes_1.y;
+    float3 focused = (_e1042 + ((_e1043 - _e1045) * (0.24 * _e1048)));
+    float _e1053 = dock_grade;
+    float _e1056 = rail_grade;
+    float neutral_chrome = max((_e1053 * 0.78), (_e1056 * 0.74));
+    float3 ambient = lerp(focused, (dot(focused, float3(0.2126, 0.7152, 0.0722))).xxx, 0.26);
+    float _e1069 = reading_grade_1;
+    float3 subdued = lerp(lerp(ambient, NEUTRAL_CANVAS, (0.16 + (0.32 * _e1069))), GLASS_TINT, neutral_chrome);
+    float2 _e1077 = uv_11;
+    VisualField _e1093 = context_2;
+    const bool _e1095 = visual_flag(_e1093, VISUAL_VIGNETTE);
+    float vignette_1 = (_e1095 ? (1.0 - (0.3 * smoothstep(0.3, 0.92, length(((_e1077 - (0.5).xx) * float2(1.05, 1.15)))))) : 1.0);
+    float _e1099 = dims_2.x;
+    float _e1101 = dims_2.x;
+    float _e1103 = dimensions_1.x;
+    float _e1105 = dims_2.x;
+    float _e1108 = junction_7.y;
+    float4 work_area_1 = float4(_e1099, _e1101, (_e1103 - _e1105), _e1108);
+    float _e1111 = grain;
+    float2 _e1114 = pixel_11;
+    float _e1115 = dock_grade;
+    const float3 _e1116 = limit_reading_light(((subdued * vignette_1) + (_e1111).xxx), _e1114, work_area_1, _e1115);
+    float4 _e1117 = rim_1;
+    float _e1120 = rim_1.w;
+    float3 composited = lerp(_e1116, _e1117.xyz, _e1120);
+    bool _e1122 = digital_split;
+    if (_e1122) {
+        float _e1123 = glitch;
+        const float _e1124 = glitch_transmission(_e1123);
+        return float4((composited * _e1124), 1.0);
     }
     return float4(composited, 1.0);
 }

@@ -267,7 +267,7 @@ fn title_has_edition(mut title: &str, version: &str) -> bool {
     false
 }
 
-fn edition_title_markers(mut title: &str) -> BTreeSet<identity::VersionMarker> {
+pub(super) fn edition_title_markers(mut title: &str) -> BTreeSet<identity::VersionMarker> {
     use identity::VersionMarker::{Live, Remaster};
 
     let mut markers = BTreeSet::new();

@@ -16,13 +16,13 @@ use crate::{
             controls::{self, ControlState, ControlVariant},
             icons,
         },
-        fluid_glass::artwork::Seed,
+        fluid_glass::{artwork::Seed, tokens::control},
         labels::track_count,
         music::{
             detail::hero_motion::{HERO_ARTWORK_SPAN, cover_span, shared_artwork},
             detail::sticky_hero::{
                 CatalogPlayControl, CollapsingMediaHero, HeroHeader, blend_hero_artwork,
-                catalog_hero_actions, scroll_to_hero_top,
+                scroll_to_hero_top,
             },
             detail_style,
         },
@@ -258,17 +258,24 @@ impl MainView {
         );
         if let Some(hero) = collapsing {
             let show_play = !needs_connection || playing || loading;
-            let secondary = vec![
-                shuffle.into_any_element(),
-                pin_toggle.into_any_element(),
-                more.into_any_element(),
-            ];
-            let (actions, action_width) = catalog_hero_actions(
+            let actions = show_play
+                .then_some(play)
+                .into_iter()
+                .chain([
+                    shuffle.into_any_element(),
+                    pin_toggle.into_any_element(),
+                    more.into_any_element(),
+                ])
+                .collect::<Vec<_>>();
+            let action_width = 3. * metrics::CONTROL
+                + control::DIVIDER_WIDTH * (actions.len() - 1) as f32
+                + 2. * (control::CLUSTER_INSET + 1.)
+                + if show_play { play_control.width() } else { 0. };
+            let actions = controls::action_cluster(
                 "playlist-hero-secondary-actions",
                 controls,
                 layout.compact || hero.play_size() < 50.,
-                show_play.then_some((play_control, play)),
-                secondary,
+                actions,
             );
             let edge = hero.artwork_size();
             let radius = hero.artwork_radius();

@@ -265,7 +265,7 @@ pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> gpui::Result<()> 
     // This process owns the profile and proxy configuration. Set them before it starts GPUI.
     unsafe {
         env::set_var("MEDIADEKA_PROFILE_DIR", profile.path());
-        if matches!(checks, Checks::NativeFullscreen | Checks::SmartSelection) {
+        if !matches!(checks, Checks::All | Checks::Audio) {
             env::set_var("MEDIADEKA_LOCALIZATION_CAPTURE", "1");
         }
         if matches!(checks, Checks::Performance(_)) {
@@ -539,7 +539,7 @@ async fn flow(
         },
     )
     .await?;
-    focus(raw, SAVED_RESULT, cx)?;
+    focus(raw, &named("music-search-saved-play-0"), cx)?;
     frame(raw, scene, output, "search", cx)?;
     key(raw, "enter", cx)?;
     let first = sound(window, TITLE, cx).await?;

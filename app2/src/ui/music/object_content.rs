@@ -9,7 +9,7 @@ use crate::{
     music::{ArtistDetails, MusicPage, ObjectKind, ObjectRef, ScopedPage},
     playback::can_resolve,
     playlist::{PlaylistKey, PlaylistTrack},
-    providers::ProviderId,
+    providers::{HomeItem, ProviderId},
     ui::{
         MainView,
         components::{
@@ -20,17 +20,26 @@ use crate::{
             paint_section_tab, track_row,
         },
         design_system::adaptive_layout::TrackColumns,
-        fluid_glass::{artwork::Seed, tokens::text},
+        fluid_glass::{
+            artwork::Seed,
+            tokens::{space, text},
+        },
         labels::play_count,
-        playlist::{navigation::Destination, popup::MenuKind},
-        theme::{ACTIVE, SURFACE, secondary, surface_border},
+        playlist::{
+            navigation::{Destination, credits},
+            popup::MenuKind,
+        },
+        theme::{ACTIVE, SURFACE, secondary},
         workspace::MusicTarget,
     },
 };
 
 use super::{
     PlaybackAction,
-    detail::Detail,
+    detail::{
+        Detail,
+        artist_sections::{ARTIST_CONTENT_WIDTH, ArtistTab},
+    },
     detail_style::{self, Ink},
     heading,
     virtual_rows::{LARGE_SECTION, virtual_rows},
@@ -39,19 +48,25 @@ use super::{
 mod artist_track;
 
 const ARTIST_PREVIEW_TRACKS: usize = 5;
-const ARTIST_TRACK_LIST_MAX_WIDTH: f32 = 800.;
 const TRACK_MENU_WIDTH: f32 = 43.;
 const HERO_COLUMNS_HEIGHT: f32 = 33.;
 const TABLE_COVER: f32 = 30.;
 const TABLE_GAP: f32 = 9.;
+
+pub(super) struct TrackListLayout {
+    pub compact: bool,
+    pub width: f32,
+    pub overview: bool,
+}
 
 struct TrackRow<'a> {
     index: usize,
     key: &'a PlaylistKey,
     track: &'a PlaylistTrack,
     compact: bool,
-    artwork: bool,
     artist_presentation: bool,
+    album_row: bool,
+    show_credit: bool,
     animate_artist_mark: bool,
     playable: bool,
     active: bool,
@@ -60,26 +75,20 @@ struct TrackRow<'a> {
 
 #[derive(Clone, Copy)]
 struct TrackTable {
-    columns: Option<TrackColumns>,
-    row_height: Option<f32>,
+    columns: TrackColumns,
+    row_height: f32,
     artist_inline: bool,
+    artwork: bool,
 }
 
 impl TrackTable {
     fn artist_column(self) -> Option<Div> {
         let column = div().flex_none().min_w_0();
-        match self.columns {
-            Some(columns) => columns.artist.map(|width| column.w(px(width))),
-            None if !self.artist_inline => Some(column.w_1_4()),
-            None => None,
-        }
+        self.columns.artist.map(|width| column.w(px(width)))
     }
 
     fn time_column(self) -> Div {
-        div()
-            .w(px(self.columns.map_or(56., |columns| columns.duration)))
-            .flex_none()
-            .text_right()
+        div().w(px(self.columns.duration)).flex_none().text_right()
     }
 }
 
@@ -110,11 +119,7 @@ impl MainView {
                 .tracks
                 .iter()
                 .any(|track| can_resolve(&key, track));
-        let table = TrackTable {
-            columns: Some(TrackColumns::playlist(width, self.track_column_visibility)),
-            row_height: None,
-            artist_inline: false,
-        };
+        let table = self.object_track_table(&data.page, width, false);
         Some(
             div().child(
                 div()
@@ -131,12 +136,31 @@ impl MainView {
         )
     }
 
+    fn object_track_table(&self, page: &MusicPage, width: f32, compact: bool) -> TrackTable {
+        let album = page.reference.kind == ObjectKind::Album;
+        let mut columns = TrackColumns::playlist(width, self.track_column_visibility);
+        if album {
+            columns.artist = None;
+        }
+        TrackTable {
+            artist_inline: (album || compact && columns.artist.is_none())
+                && self.track_column_visibility.shows(TrackColumn::Artist),
+            columns,
+            row_height: self.track_density.row_height(),
+            artwork: !album,
+        }
+    }
+
     pub(super) fn object_tracks(
         &self,
         detail: &Detail,
         page: &MusicPage,
         key: &PlaylistKey,
-        (compact, width): (bool, f32),
+        TrackListLayout {
+            compact,
+            width,
+            overview,
+        }: TrackListLayout,
         pinned_header: Option<Pixels>,
         cx: &Context<Self>,
     ) -> Option<Div> {
@@ -146,22 +170,14 @@ impl MainView {
         let artist = page.reference.kind == ObjectKind::Artist;
         let pinned_columns = pinned_header.is_some();
         let release_selection = self.selected_release_index();
-        let controls = self.glass_controls(cx);
         let artist_presentation = artist;
-        let columns = Some(TrackColumns::playlist(width, self.track_column_visibility));
-        let table = TrackTable {
-            columns,
-            row_height: Some(self.track_density.row_height()),
-            artist_inline: compact
-                && columns.and_then(|columns| columns.artist).is_none()
-                && self.track_column_visibility.shows(TrackColumn::Artist),
-        };
+        let album = page.reference.kind == ObjectKind::Album;
+        let table = self.object_track_table(page, width, compact);
         let high_contrast = self.fluid_high_contrast(cx);
         let ink = Ink::new(true, high_contrast);
         let row_style = track_row::Style::new(cx, high_contrast);
-        let truncated = artist && page.tracks.len() > ARTIST_PREVIEW_TRACKS;
-        let visible = if truncated && !detail.show_all_tracks {
-            ARTIST_PREVIEW_TRACKS
+        let visible = if overview {
+            page.tracks.len().min(ARTIST_PREVIEW_TRACKS)
         } else {
             page.tracks.len()
         };
@@ -171,41 +187,15 @@ impl MainView {
                 .any(|track| can_resolve(key, track));
         let animate_artist_mark =
             !high_contrast && crate::ui::fluid_glass::transition_motion_configured();
-        let toggle = truncated.then(|| {
-            let label = if detail.show_all_tracks {
-                crate::tr!("catalog.collapse-tracks")
-            } else if artist_presentation {
-                crate::tr!("catalog.all-tracks")
-            } else {
-                crate::tr!("catalog.show-all-tracks")
-            };
-            let toggle_button = button("music-artist-show-tracks", label, 90)
-                .gap(px(7.))
-                .h(px(30.))
-                .px(px(6.))
-                .rounded(px(6.))
-                .text_size(px(13.));
-            controls
-                .paint(toggle_button, Tone::Quiet)
-                .child(label)
-                .child(
-                    Icon::new(if detail.show_all_tracks {
-                        IconName::ChevronRight
-                    } else {
-                        IconName::ChevronDown
-                    })
-                    .pixel_size(px(14.))
-                    .color(secondary()),
-                )
-                .on_toggle(
-                    detail.show_all_tracks,
-                    cx.listener(|view, _, _, cx| {
-                        if let Some(detail) = view.music.object.as_mut() {
-                            detail.show_all_tracks = !detail.show_all_tracks;
-                            cx.notify();
-                        }
-                    }),
-                )
+        let has_more_tracks = overview && page.tracks.len() > ARTIST_PREVIEW_TRACKS;
+        let all_tracks = has_more_tracks.then(|| {
+            self.open_artist_tab_action(
+                "music-artist-show-tracks",
+                crate::tr!("catalog.all-tracks"),
+                90,
+                ArtistTab::Tracks,
+                cx,
+            )
         });
         let large = visible > LARGE_SECTION;
         let row =
@@ -235,7 +225,8 @@ impl MainView {
                                 key,
                                 track,
                                 compact,
-                                artwork: artist,
+                                album_row: album,
+                                show_credit: !album || !repeats_album_artist(&data.page, track),
                                 artist_presentation,
                                 animate_artist_mark,
                                 playable,
@@ -330,7 +321,11 @@ impl MainView {
                 .flex_col()
                 .gap(px(if compact { 4. } else { 9. }))
                 .when(artist_presentation, |list| {
-                    list.w_full().max_w(px(ARTIST_TRACK_LIST_MAX_WIDTH))
+                    list.w_full().max_w(px(if overview {
+                        width
+                    } else {
+                        ARTIST_CONTENT_WIDTH
+                    }))
                 })
                 .when(!pinned_columns || artist, |list| {
                     list.child(
@@ -342,10 +337,8 @@ impl MainView {
                             .child(
                                 heading(
                                     "music-object-tracks",
-                                    if artist_presentation || page.artist_details.is_some() {
+                                    if overview || !artist && page.artist_details.is_some() {
                                         crate::tr!("catalog.popular")
-                                    } else if artist {
-                                        crate::tr!("catalog.artist-tracks")
                                     } else {
                                         crate::tr!("library.tracks")
                                     },
@@ -358,7 +351,7 @@ impl MainView {
                                     },
                                 )),
                             )
-                            .children(toggle),
+                            .children(all_tracks),
                     )
                 })
                 .child(
@@ -373,7 +366,7 @@ impl MainView {
                         .border_color(ink.rule)
                         .when(artist_presentation && !compact, |list| list.gap(px(3.)))
                         .when(
-                            !pinned_columns && !artist_presentation && !compact,
+                            !pinned_columns && !artist_presentation && (!compact || album),
                             |list| list.child(object_columns(table, radio_column, ink)),
                         )
                         .children(track_sections),
@@ -393,8 +386,9 @@ impl MainView {
             key,
             track,
             compact,
-            artwork,
             artist_presentation,
+            album_row,
+            show_credit,
             playable,
             active,
             ..
@@ -421,36 +415,34 @@ impl MainView {
                 view.play_object(Some(index), PlaybackAction::Play, cx)
             });
         };
-        let cover = {
+        let cover = table.artwork.then(|| {
             let edge = if artist_presentation {
                 if compact { 32. } else { 42. }
             } else {
                 TABLE_COVER
             };
-            Some(
-                fluid_cover(
-                    track.artwork.as_deref(),
-                    Seed::track(track),
-                    edge,
-                    if artist_presentation { 4. } else { 5. },
-                )
-                .when(playable, |cover| {
-                    cover.child(
-                        row_style
-                            .cover_play_button(
-                                format!("music-track-cover-play-{index}"),
-                                crate::trf!("queue.play-title", title = track.title),
-                                order,
-                                edge,
-                            )
-                            .on_activate_at(cx.listener(move |view, origin, window, cx| {
-                                cx.stop_propagation();
-                                play(view, origin, window, cx);
-                            })),
-                    )
-                }),
+            fluid_cover(
+                track.artwork.as_deref(),
+                Seed::track(track),
+                edge,
+                if artist_presentation { 4. } else { 5. },
             )
-        };
+            .when(playable, |cover| {
+                cover.child(
+                    row_style
+                        .cover_play_button(
+                            format!("music-track-cover-play-{index}"),
+                            crate::trf!("queue.play-title", title = track.title),
+                            order,
+                            edge,
+                        )
+                        .on_activate_at(cx.listener(move |view, origin, window, cx| {
+                            cx.stop_propagation();
+                            play(view, origin, window, cx);
+                        })),
+                )
+            })
+        });
         let body = if artist_presentation {
             artist_track::body(
                 &row,
@@ -462,7 +454,12 @@ impl MainView {
                 cx,
             )
         } else {
-            let credits = (table.artist_inline && !track.artist.is_empty()).then(|| {
+            let credits = (table.artist_inline
+                && show_credit
+                && (!track.artist.is_empty()
+                    || !track.artists.is_empty()
+                    || !track.artist_credits.is_empty()))
+            .then(|| {
                 self.object_track_credits(
                     div().text_color(ink.secondary).text_size(px(12.)),
                     &artist_id,
@@ -473,19 +470,36 @@ impl MainView {
                 )
             });
             track_columns()
-                .h(px(table.row_height.unwrap_or(if artwork || compact {
-                    39.
-                } else {
-                    43.
-                })))
+                .h(px(table.row_height))
                 .child(
                     div()
                         .w(px(28.))
+                        .h(px(28.))
                         .flex_none()
+                        .relative()
+                        .flex()
+                        .items_center()
                         .text_color(ink.secondary)
                         .text_size(px(12.))
                         .when(!active, |cell| cell.child((index + 1).to_string()))
-                        .when(active, |cell| cell.child(row_style.playback_marker(status))),
+                        .when(active, |cell| cell.child(row_style.playback_marker(status)))
+                        .when(album_row && playable, |cell| {
+                            cell.child(
+                                row_style
+                                    .cover_play_button(
+                                        format!("music-track-number-play-{index}"),
+                                        crate::trf!("queue.play-title", title = track.title),
+                                        order,
+                                        28.,
+                                    )
+                                    .on_activate_at(cx.listener(
+                                        move |view, origin, window, cx| {
+                                            cx.stop_propagation();
+                                            play(view, origin, window, cx);
+                                        },
+                                    )),
+                            )
+                        }),
                 )
                 .children(cover)
                 .child(
@@ -584,11 +598,19 @@ impl MainView {
         )
     }
 
+    pub(super) fn has_artist_release_cards(&self, data: &ScopedPage) -> bool {
+        data.page
+            .releases
+            .iter()
+            .any(|item| ObjectRef::from_item(data.page.reference.provider, item).is_some())
+    }
+
     pub(super) fn object_releases(
         &self,
         detail: &Detail,
         data: &ScopedPage,
         compact: bool,
+        preview_width: Option<f32>,
         cx: &Context<Self>,
     ) -> Option<Div> {
         let page = &data.page;
@@ -623,6 +645,10 @@ impl MainView {
             return None;
         }
         let edge = if compact { 112. } else { 144. };
+        let gap = if compact { space::SM } else { space::MD };
+        let limit = preview_width.map_or(if linked_releases { 8 } else { usize::MAX }, |width| {
+            super::detail::artist_sections::shelf_count(width, edge + 16., gap)
+        });
         let title = if linked_releases {
             crate::tr!("catalog.other-releases")
         } else if page.reference.kind == ObjectKind::Collection {
@@ -643,8 +669,8 @@ impl MainView {
                 .flex_col()
                 .gap(px(11.))
                 .pt(px(5.))
-                .child(heading("music-object-releases", title).text_size(px(22.)))
-                .when(can_filter, |releases| {
+                .child(self.artist_release_heading(title, preview_width.is_some(), cx))
+                .when(can_filter && preview_width.is_none(), |releases| {
                     releases.child(
                         div().flex().gap(px(6.)).children(
                             [
@@ -692,14 +718,15 @@ impl MainView {
                 .child(
                     div()
                         .flex()
-                        .flex_wrap()
-                        .gap(px(if compact { 9. } else { 12. }))
+                        .when(preview_width.is_none(), |cards| cards.flex_wrap())
+                        .gap(px(gap))
                         .children(
                             items
                                 .iter()
                                 .enumerate()
                                 .filter_map(|(index, item)| {
-                                    if let Some(filter) = detail.singles_filter
+                                    if preview_width.is_none()
+                                        && let Some(filter) = detail.singles_filter
                                         && types.and_then(|types| types.get(&item.id))
                                             != Some(&filter)
                                     {
@@ -787,29 +814,39 @@ impl MainView {
                                         cx,
                                     ))
                                 })
-                                .take(if linked_releases { 8 } else { usize::MAX }),
+                                .take(limit),
                         ),
                 ),
         )
     }
 
+    pub(super) fn artist_related_items(&self, data: &ScopedPage) -> Vec<HomeItem> {
+        let Some(details) = &data.page.artist_details else {
+            return Vec::new();
+        };
+        ArtistDetails::related_preview(&data.page.reference, details.related.iter().cloned())
+    }
+
     pub(super) fn related_artists(
         &self,
         data: &ScopedPage,
+        related: Vec<HomeItem>,
         width: f32,
+        preview: bool,
         cx: &Context<Self>,
     ) -> Option<gpui::Stateful<Div>> {
         let source = data.page.reference.provider;
-        let related = ArtistDetails::related_preview(
-            &data.page.reference,
-            data.page.artist_details.as_ref()?.related.iter().cloned(),
-        );
         if related.is_empty() {
             return None;
         }
         let controls = self.glass_controls(cx);
         let gap = 8.;
-        let columns = ((width - gap) / 230.).floor().clamp(1., 3.);
+        let columns = ((width + gap) / (214. + gap)).floor().clamp(1., 3.);
+        let limit = if preview {
+            columns as usize
+        } else {
+            usize::MAX
+        };
         let card_width = ((width - gap * (columns - 1.)) / columns).max(0.);
         Some(
             div()
@@ -822,38 +859,59 @@ impl MainView {
                 .flex_none()
                 .gap(px(8.))
                 .w_full()
-                .border_t_1()
-                .border_color(surface_border())
-                .pt(px(12.))
                 .child(
-                    heading("music-related-title", crate::tr!("catalog.related-artists"))
-                        .text_size(px(16.)),
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(space::SM))
+                        .child(
+                            heading("music-related-title", crate::tr!("catalog.related-artists"))
+                                .text_size(px(text::SECTION_TITLE)),
+                        )
+                        .when(preview && related.len() > limit, |header| {
+                            header.child(self.open_artist_tab_action(
+                                "artist-show-related",
+                                crate::tr!("catalog.all-related-artists"),
+                                super::detail::artist_sections::RELATED_TAB_ORDER - 1,
+                                ArtistTab::Information,
+                                cx,
+                            ))
+                        }),
                 )
-                .child(div().w_full().flex().flex_wrap().gap(px(gap)).children(
-                    related.into_iter().enumerate().filter_map(|(index, item)| {
-                        let target = MusicTarget {
-                            object: ObjectRef::from_item(source, &item)?,
-                            profile: data.profile.clone(),
-                            title: item.title.clone(),
-                            artwork: item.artwork.clone(),
-                        };
-                        let intent = Destination::Object(target.clone());
-                        let visibility = self.prefetch_visibility_probe([intent.clone()]);
-                        let order =
-                            super::detail::artist_sections::RELATED_TAB_ORDER + index as isize;
-                        let id = super::detail::hero_motion::cover_span((
-                            "related-artist",
-                            &data.page.reference,
-                            index,
-                        ));
-                        let artwork = fluid_cover(
-                            item.artwork.as_deref(),
-                            Some(Seed::object(&target.object)),
-                            40.,
-                            20.,
-                        );
-                        let row =
-                            button(("music-related-artist", index), item.title.clone(), order)
+                .child(
+                    div().w_full().flex().flex_wrap().gap(px(gap)).children(
+                        related
+                            .into_iter()
+                            .take(limit)
+                            .enumerate()
+                            .filter_map(|(index, item)| {
+                                let target = MusicTarget {
+                                    object: ObjectRef::from_item(source, &item)?,
+                                    profile: data.profile.clone(),
+                                    title: item.title.clone(),
+                                    artwork: item.artwork.clone(),
+                                };
+                                let intent = Destination::Object(target.clone());
+                                let visibility = self.prefetch_visibility_probe([intent.clone()]);
+                                let order = super::detail::artist_sections::RELATED_TAB_ORDER
+                                    + index as isize;
+                                let id = super::detail::hero_motion::cover_span((
+                                    "related-artist",
+                                    &data.page.reference,
+                                    index,
+                                ));
+                                let artwork = fluid_cover(
+                                    item.artwork.as_deref(),
+                                    Some(Seed::object(&target.object)),
+                                    40.,
+                                    20.,
+                                );
+                                let row = button(
+                                    ("music-related-artist", index),
+                                    item.title.clone(),
+                                    order,
+                                )
                                 .relative()
                                 .w(px(card_width))
                                 .max_w_full()
@@ -861,53 +919,54 @@ impl MainView {
                                 .px(px(5.))
                                 .h(px(48.))
                                 .rounded(px(7.));
-                        let row = controls
-                            .paint(row, Tone::Quiet)
-                            .child(if item.artwork.is_some() {
-                                super::detail::hero_motion::shared_artwork(
-                                    artwork,
-                                    id,
-                                    self.music_hero_motion(),
-                                )
-                            } else {
-                                artwork.into_any_element()
-                            })
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_size(px(13.))
-                                    .child(item.title.clone()),
-                            )
-                            .child(
-                                Icon::new(IconName::ChevronRight)
-                                    .pixel_size(px(14.))
-                                    .color(secondary()),
-                            )
-                            .children(visibility)
-                            .on_activate(cx.listener(move |view, _, window, cx| {
-                                let open =
+                                let row = controls
+                                    .paint(row, Tone::Quiet)
+                                    .child(if item.artwork.is_some() {
+                                        super::detail::hero_motion::shared_artwork(
+                                            artwork,
+                                            id,
+                                            self.music_hero_motion(),
+                                        )
+                                    } else {
+                                        artwork.into_any_element()
+                                    })
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_size(px(13.))
+                                            .child(item.title.clone()),
+                                    )
+                                    .child(
+                                        Icon::new(IconName::ChevronRight)
+                                            .pixel_size(px(14.))
+                                            .color(secondary()),
+                                    )
+                                    .children(visibility)
+                                    .on_activate(cx.listener(move |view, _, window, cx| {
+                                        let open =
                                     |view: &mut Self,
                                      window: &gpui::Window,
                                      cx: &mut Context<Self>| {
                                         view.open_music_target(target.clone(), window, cx);
                                     };
-                                if item.artwork.is_some() {
-                                    view.navigate_from_artwork(id, window, cx, open);
-                                } else {
-                                    open(view, window, cx);
-                                }
-                            }));
-                        Some(entity_link::hint(
-                            row,
-                            &format!("music-related-artist-{index}"),
-                            order,
-                            Some(intent),
-                            cx,
-                        ))
-                    }),
-                )),
+                                        if item.artwork.is_some() {
+                                            view.navigate_from_artwork(id, window, cx, open);
+                                        } else {
+                                            open(view, window, cx);
+                                        }
+                                    }));
+                                Some(entity_link::hint(
+                                    row,
+                                    &format!("music-related-artist-{index}"),
+                                    order,
+                                    Some(intent),
+                                    cx,
+                                ))
+                            }),
+                    ),
+                ),
         )
     }
 
@@ -953,15 +1012,39 @@ impl MainView {
     }
 }
 
+fn repeats_album_artist(page: &MusicPage, track: &PlaylistTrack) -> bool {
+    let album = credits(&page.artists, "", &page.artist_credits);
+    let track = credits(&track.artists, &track.artist, &track.artist_credits);
+    same_single_artist(album, track)
+}
+
+fn same_single_artist<'a>(
+    mut album: impl Iterator<Item = (&'a str, Option<&'a ObjectRef>)>,
+    mut track: impl Iterator<Item = (&'a str, Option<&'a ObjectRef>)>,
+) -> bool {
+    let (Some((album_name, album_id)), Some((track_name, track_id))) = (album.next(), track.next())
+    else {
+        return false;
+    };
+    if album_name.trim().is_empty() || album.next().is_some() || track.next().is_some() {
+        return false;
+    }
+    if let (Some(album_id), Some(track_id)) = (album_id, track_id) {
+        return album_id == track_id;
+    }
+    let album_name = crate::model::normalized(album_name);
+    !album_name.is_empty() && album_name == crate::model::normalized(track_name)
+}
+
 fn track_caption(row: &TrackRow<'_>, credits: Option<Div>, ink: Ink) -> Option<Div> {
     let Some((count, provider)) = row.play_count else {
         return credits;
     };
     let mut label = play_count(count);
-    let mut visible = if row.compact {
-        crate::localization::format_count(crate::localization::active(), count, "count.play-short")
+    let mut visible = if row.compact || row.album_row {
+        detail_style::editorial_count(count, "count.play-short")
     } else {
-        label.clone()
+        detail_style::editorial_count(count, "count.play")
     };
     if let Some(provider) = provider {
         let source = format!(" · {}", provider.display_name());
@@ -1018,7 +1101,9 @@ fn object_columns(table: TrackTable, radio: bool, ink: Ink) -> Div {
             div()
                 .flex_1()
                 .min_w_0()
-                .pl(px(TABLE_COVER + TABLE_GAP))
+                .when(table.artwork, |column| {
+                    column.pl(px(TABLE_COVER + TABLE_GAP))
+                })
                 .child(crate::tr!("library.title-column")),
         )
         .children(
@@ -1040,4 +1125,42 @@ fn track_columns() -> Div {
         .items_center()
         .gap(px(TABLE_GAP))
         .px(px(TRACK_COLUMN_PADDING))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn album_rows_keep_guests_various_artists_and_distinct_native_credits() {
+        let page_credit = [("Main Name", None)];
+        assert!(same_single_artist(
+            page_credit.into_iter(),
+            [("main name", None)].into_iter()
+        ));
+        assert!(!same_single_artist(
+            page_credit.into_iter(),
+            [("main name", None), ("Guest", None)].into_iter()
+        ));
+        assert!(!same_single_artist(
+            [("Various Artists", None)].into_iter(),
+            page_credit.into_iter()
+        ));
+        assert!(!same_single_artist(
+            [("", None)].into_iter(),
+            [("", None)].into_iter()
+        ));
+        let same =
+            ObjectRef::native(ProviderId::YandexMusic, ObjectKind::Artist, "101".into()).unwrap();
+        let other =
+            ObjectRef::native(ProviderId::YandexMusic, ObjectKind::Artist, "102".into()).unwrap();
+        assert!(!same_single_artist(
+            [("Main Name", Some(&same))].into_iter(),
+            [("Main Name", Some(&other))].into_iter()
+        ));
+        assert!(same_single_artist(
+            [("Main Name", Some(&same))].into_iter(),
+            [("Alternate spelling", Some(&same))].into_iter()
+        ));
+    }
 }

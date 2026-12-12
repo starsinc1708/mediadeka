@@ -33,7 +33,7 @@ use crate::{
         music::{PlaybackAction, QUEUE_CONTROL, detail::sticky_hero::scroll_to_hero_top},
         playlist::popup::MenuKind,
         theme::{secondary, surface_border},
-        workspace::{LibraryLocation, LibraryScroll, MusicTarget, Page, Target},
+        workspace::{LibraryLocation, LibraryScroll, LibraryTab, MusicTarget, Page, Target},
     },
 };
 
@@ -443,6 +443,18 @@ impl MainView {
             .map_or(1., |hero| hero.hero_light())
     }
 
+    #[cfg(feature = "capture")]
+    pub fn expanded_local_cover_edge_for_capture(
+        &self,
+        window: &gpui::Window,
+        cx: &Context<Self>,
+    ) -> Option<gpui::Pixels> {
+        let width = self.adaptive_content(window).width;
+        let compact = width < WIDE_TABLE || window.viewport_size().height < px(560.);
+        let hero = self.local_group_hero(width, compact, cx)?;
+        (hero.progress() == 0.).then(|| px(hero.artwork_size()))
+    }
+
     pub(super) fn collection_motion(
         &self,
         span: gpui::SpanId,
@@ -465,6 +477,11 @@ impl MainView {
         self.music.collections.list.reflow.sample =
             elapsed_ms.map(std::time::Duration::from_millis);
         cx.notify();
+    }
+
+    #[cfg(feature = "capture")]
+    pub fn collection_reflow_settled_for_capture(&self) -> bool {
+        self.music.collections.list.reflow.settled()
     }
 
     #[cfg(feature = "capture")]
@@ -556,6 +573,12 @@ impl MainView {
         let display_ready = kind.is_none_or(|kind| views.layout_ready(kind));
         let layout = if let Some(display) = display {
             match display.view {
+                CollectionView::Grid if tab == Some(LibraryTab::Artists) => {
+                    Layout::Grid(Grid::portraits(width))
+                }
+                CollectionView::Grid if tab == Some(LibraryTab::Playlists) => {
+                    Layout::Grid(Grid::playlists(width))
+                }
                 CollectionView::Grid => Layout::Grid(Grid::new(width)),
                 CollectionView::List => Layout::Rows(COLLECTION_LIST_HEIGHT),
                 CollectionView::Compact => Layout::Rows(COLLECTION_COMPACT_HEIGHT),
@@ -572,6 +595,10 @@ impl MainView {
         self.music
             .collections
             .set_layout(layout, display_ready, loading);
+    }
+
+    fn pinned_library_header(&self) -> bool {
+        self.is_tracks_table() && self.music.collections.row_len() > 0
     }
 
     pub(in crate::ui) fn library_view(
@@ -722,7 +749,7 @@ impl MainView {
         .accessibility_id(id)
         .role(Role::List)
         .aria_label(title);
-        if !self.is_tracks_table() {
+        if !self.pinned_library_header() {
             return viewport.into_any_element();
         }
         div()
@@ -828,7 +855,7 @@ impl MainView {
                     .collection_tiles(index, grid, window, cx)
                     .into_any_element(),
             }
-        } else if self.is_tracks_table() {
+        } else if self.pinned_library_header() {
             div().h(px(0.)).into_any_element()
         } else {
             self.library_header(width, wide, show_tabs, group_hero_height, window, cx)
@@ -893,18 +920,17 @@ impl MainView {
         } else {
             Vec::new()
         };
-        let marks = if tracks_table {
-            liked_scopes
-                .iter()
-                .map(|scope| scope.label())
-                .collect::<Vec<_>>()
-                .join(", ")
-        } else {
-            row.scopes()
-                .map(Scope::label)
-                .collect::<Vec<_>>()
-                .join(", ")
-        };
+        let marks = row
+            .scopes()
+            .chain(&liked_scopes)
+            .map(Scope::label)
+            .fold(Vec::new(), |mut labels, label| {
+                if !labels.contains(&label) {
+                    labels.push(label);
+                }
+                labels
+            })
+            .join(", ");
         let album = track
             .and_then(|(_, track)| track.album.as_deref())
             .unwrap_or("");
@@ -1203,12 +1229,11 @@ impl MainView {
                     )
             })
             .children(cols.source.map(|width| {
-                let marks = if tracks_table && !liked_scopes.is_empty() {
-                    super::tracks::liked_marks(&liked_scopes, index)
+                if tracks_table {
+                    super::tracks::track_platform_marks(row, &liked_scopes, index, width).into_any_element()
                 } else {
-                    source_marks(row)
-                };
-                marks.flex_none().w(px(width)).overflow_hidden()
+                    source_marks(row).flex_none().w(px(width)).overflow_hidden().into_any_element()
+                }
             }))
             .when(inline_source, |button| {
                 button.children(track.map(|(key, _)| {
@@ -1354,8 +1379,10 @@ impl MainView {
             .w_full()
             .opacity(row_opacity)
             .max_w(px(table.width))
-            .border_b_1()
-            .border_color(gpui::Hsla::from(rgb(fluid::RULE)).alpha(0.18))
+            .when(!tracks_table || high_contrast, |row| {
+                row.border_b_1()
+                    .border_color(gpui::Hsla::from(rgb(fluid::RULE)).alpha(0.18))
+            })
             .child(row_button)
             .children(likes)
             .children(collection_pin)

@@ -1,6 +1,7 @@
 #[cfg(feature = "capture")]
 mod acceptance;
 mod content;
+mod editorial;
 mod feeds;
 mod fluid;
 mod for_you;
@@ -90,7 +91,9 @@ struct Layout {
     glass: super::components::glass_control::Material,
     compact: bool,
     short: bool,
+    editorial: bool,
     content_width: f32,
+    viewport_height: f32,
     columns: usize,
     card_width: f32,
     quick_columns: usize,
@@ -130,7 +133,9 @@ impl Layout {
             glass,
             compact,
             short,
+            editorial: false,
             content_width,
+            viewport_height: f32::from(height),
             columns,
             card_width: cell_width(columns).min(if short { 112. } else { 186. }),
             quick_columns,
@@ -162,6 +167,7 @@ pub(super) struct HomeUi {
     resume: Option<(crate::playback::CollectionKey, gpui::Task<()>)>,
     mix: mix::MixUi,
     personalization: personalization::Personalization,
+    personalization_focus: FocusHandle,
     shelf_origins: [Rc<Cell<f32>>; 2],
     pub(super) queue_focus: FocusHandle,
     #[cfg(feature = "capture")]
@@ -252,6 +258,7 @@ impl HomeUi {
             resume: None,
             mix: mix::MixUi::default(),
             personalization: personalization::Personalization::default(),
+            personalization_focus: cx.focus_handle().tab_index(personalization::TOGGLE_ORDER),
             shelf_origins: Default::default(),
             queue_focus: cx
                 .focus_handle()
@@ -305,7 +312,9 @@ impl MainView {
                 (!self.reduced_motion).then(|| self.presentation_time()),
             );
             return div()
-                .child(fluid::heading(layout).mb(px(layout.section_gap())))
+                .child(
+                    fluid::heading(layout, self.home.space.is_all()).mb(px(layout.section_gap())),
+                )
                 .child(pending)
                 .into_any_element();
         };
@@ -313,7 +322,22 @@ impl MainView {
         let sources = FeedSource::available(home);
         let visible = self.home_visible_sources(&sources);
         let mode = self.home_mode(home);
-        let heading = fluid::heading(layout);
+        let editorial = self.home.space.is_all() && mode == HomeMode::Overview;
+        let inline_switch = mode == HomeMode::ForYou
+            && self.compact_personalization()
+            && layout.content_width >= 640.;
+        let heading = fluid::heading(layout, editorial);
+        let heading = if inline_switch {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(crate::ui::fluid_glass::tokens::space::LG))
+                .child(heading)
+                .child(self.home_personalization_panel(layout, cx))
+                .into_any_element()
+        } else {
+            heading.into_any_element()
+        };
         let header = self.home_header(
             sources::HomeHeader {
                 home,
@@ -321,7 +345,9 @@ impl MainView {
                 visible: &visible,
                 mode,
                 refreshing,
-                compact: layout.short || layout.content_width < 620.,
+                compact: layout.short
+                    || layout.content_width < 620.
+                    || inline_switch && layout.content_width < 900.,
             },
             heading,
             window,
@@ -355,7 +381,9 @@ impl MainView {
                 .flex_col()
                 .gap(px(layout.section_gap()))
                 .child(header)
-                .child(self.home_personalization_panel(layout, cx))
+                .when(!inline_switch, |page| {
+                    page.child(self.home_personalization_panel(layout, cx))
+                })
                 .children(for_you)
                 .children(notices)
                 .when(show_loading, |page| {
@@ -406,14 +434,7 @@ impl MainView {
                 .child(content)
                 .into_any_element();
         }
-        let listening::Listening {
-            spotlight,
-            continuation,
-            sections,
-        } = self.home_listening(&visible, layout, cx);
         let local = self.home.space.is_local();
-        let pins = self.home_pins(&visible, layout, cx);
-        let has_listening = spotlight.is_some() || continuation.is_some();
         let has_service_content = visible.iter().any(|source| {
             self.home
                 .feeds
@@ -433,9 +454,6 @@ impl MainView {
                     })
                 })
         });
-        let show_intro =
-            !has_listening && sections.is_empty() && pins.is_none() && !has_service_content;
-        let discover = self.home_discovery_entry(layout, cx);
         let content = (!local).then(|| {
             if let [source] = visible.as_slice() {
                 let feed = self.home.feeds.get(source, &active, home, refreshing);
@@ -466,6 +484,34 @@ impl MainView {
                     .into_any_element()
             }
         });
+        if editorial {
+            return self.home_editorial(
+                header.into_any_element(),
+                editorial::Feed {
+                    visible: &visible,
+                    active: &active,
+                    home,
+                    refreshing,
+                    has_service_content,
+                    content,
+                },
+                Layout {
+                    editorial,
+                    ..layout
+                },
+                cx,
+            );
+        }
+        let listening::Listening {
+            spotlight,
+            continuation,
+            sections,
+        } = self.home_listening(&visible, layout, cx);
+        let pins = self.home_pins(&visible, layout, cx);
+        let has_listening = spotlight.is_some() || continuation.is_some();
+        let show_intro =
+            !has_listening && sections.is_empty() && pins.is_none() && !has_service_content;
+        let discover = self.home_discovery_entry(layout, 36, cx);
         let listening =
             if layout.continuation_rail() && spotlight.is_some() && continuation.is_some() {
                 div()

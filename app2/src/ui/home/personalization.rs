@@ -25,6 +25,7 @@ use crate::{
 
 use super::{HomeMode, Layout};
 
+pub(super) const TOGGLE_ORDER: isize = 23;
 const FILE: &str = "home-personalization.json";
 const VERSION: u8 = 1;
 
@@ -59,6 +60,14 @@ impl Personalization {
 }
 
 impl MainView {
+    #[cfg(feature = "capture")]
+    pub fn enable_home_personalization_for_capture(&mut self) {
+        self.home.personalization = Personalization {
+            stored: Some(true),
+            ..Default::default()
+        };
+    }
+
     pub(in crate::ui) fn home_personalization_enabled(&self) -> bool {
         self.home.personalization.enabled()
     }
@@ -135,6 +144,11 @@ impl MainView {
         self.run_home_personalization(work, cx);
     }
 
+    pub(super) fn compact_personalization(&self) -> bool {
+        let state = &self.home.personalization;
+        state.enabled() && state.pending.is_none() && state.failed.is_none()
+    }
+
     pub(super) fn home_personalization_panel(
         &self,
         layout: Layout,
@@ -144,14 +158,20 @@ impl MainView {
         let ready = state.pending.is_none();
         let enabled = state.enabled();
         let label = tr!("home.personalization");
-        let control = button("home-personalization-toggle", label, 23)
+        let focus = self
+            .home
+            .personalization_focus
+            .clone()
+            .tab_stop(ready && state.failed.is_none());
+        let control = button("home-personalization-toggle", label, TOGGLE_ORDER)
+            .track_focus(&focus)
             .role(Role::Switch)
             .aria_description(tr!("home.personalization-description"))
             .aria_toggled(Toggled::from(enabled))
-            .tab_stop(ready && state.failed.is_none())
             .min_h(px(size::SM))
             .gap(px(space::SM))
-            .justify_between()
+            .text_size(px(text::METADATA))
+            .tooltip(guise::tooltip(tr!("home.personalization-description")))
             .child(div().min_w_0().child(label))
             .child(
                 Switch::new("home-personalization-indicator")
@@ -209,10 +229,10 @@ impl MainView {
             .accessibility_id("home-personalization")
             .role(Role::Group)
             .aria_label(label)
-            .w_full()
             .min_w_0()
             .flex()
             .flex_col()
+            .items_start()
             .gap(px(space::XS))
             .child(ControlVariant::TextAction.paint(
                 control,
@@ -222,12 +242,14 @@ impl MainView {
                     ..Default::default()
                 },
             ))
-            .child(
-                div()
-                    .text_size(px(text::CAPTION))
-                    .text_color(secondary())
-                    .child(tr!("home.personalization-description")),
-            )
+            .when(!self.compact_personalization(), |panel| {
+                panel.child(
+                    div()
+                        .text_size(px(text::CAPTION))
+                        .text_color(secondary())
+                        .child(tr!("home.personalization-description")),
+                )
+            })
             .children(message.map(|(message, tone)| {
                 inline_notice("home-personalization-status", message, tone, cx)
             }))
