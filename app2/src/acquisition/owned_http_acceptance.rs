@@ -1,0 +1,404 @@
+use std::{
+    env, fs,
+    io::{BufRead, BufReader, ErrorKind, Write},
+    net::{TcpListener, TcpStream},
+    path::Path,
+    process::Command,
+    sync::mpsc,
+    thread,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+use serde_json::{Value, json};
+
+use super::*;
+
+const FLAC: &[u8] = include_bytes!("../../tests/torrent_acquisition_chain/two.flac");
+
+fn grant(listener: &TcpListener, epoch: i64) -> Value {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    json!({
+        "schema": 1,
+        "transport": "owned-http",
+        "owner": "Mediadeka fixture author",
+        "grant_id": "generated-original",
+        "reference": "owner:generated-sine-fixtures",
+        "epoch": epoch,
+        "download": true,
+        "valid_from_unix": now.saturating_sub(60),
+        "expires_unix": now + 120,
+        "recording": "fixture-two",
+        "title": "Fixture two",
+        "artist": "Generated tones",
+        "edition": "Authored loopback recordings",
+        "version": "unknown",
+        "format": "flac",
+        "bytes": FLAC.len(),
+        "sha256": hex(&digest(FLAC)),
+        "url": format!("http://{}/original", listener.local_addr().unwrap())
+    })
+}
+
+fn load_preview(path: &Path, grant: &Value) -> Preview {
+    fs::write(path, serde_json::to_vec(grant).unwrap()).unwrap();
+    let preview = preview(path).unwrap();
+    assert!(preview.is_owned_http());
+    preview
+}
+
+fn submit(profile: &Path, preview: &Preview) -> Result<Vec<i64>, String> {
+    accept(
+        profile,
+        preview,
+        &preview.sources[0].id,
+        &preview.catalog_digest,
+        &[0],
+        true,
+    )
+}
+
+fn witness() -> TcpListener {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    listener
+}
+
+fn assert_idle(listener: &TcpListener) {
+    assert_eq!(listener.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
+}
+
+fn request(listener: &TcpListener) -> TcpStream {
+    let deadline = Instant::now() + Duration::from_secs(8);
+    let stream = loop {
+        match listener.accept() {
+            Ok((connection, _)) => break connection,
+            Err(error) if error.kind() == ErrorKind::WouldBlock && Instant::now() < deadline => {
+                thread::sleep(Duration::from_millis(10));
+            }
+            Err(error) => panic!("The permitted original did not reach the fixture: {error}"),
+        }
+    };
+    stream.set_nonblocking(false).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    stream
+        .set_write_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let mut reader = BufReader::new(&stream);
+    let mut line = String::new();
+    reader.read_line(&mut line).unwrap();
+    assert_eq!(line, "GET /original HTTP/1.1\r\n");
+    loop {
+        line.clear();
+        assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+        if line == "\r\n" {
+            return stream;
+        }
+        let line = line.to_ascii_lowercase();
+        assert!(!line.starts_with("range:"));
+        assert!(!line.starts_with("authorization:"));
+    }
+}
+
+fn send_header(stream: &mut TcpStream) {
+    write!(
+        stream,
+        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        FLAC.len()
+    )
+    .unwrap();
+}
+
+fn wait_for(profile: &Path, id: i64, expected: JobState) {
+    let deadline = Instant::now() + Duration::from_secs(12);
+    loop {
+        let job = snapshot(profile)
+            .unwrap()
+            .into_iter()
+            .find(|job| job.id == id)
+            .unwrap();
+        if job.state == expected {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "Expected {expected:?}, found {:?}",
+            job.state
+        );
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn http_original_denies_unpinned_expired_or_missing_rights_without_a_connection() {
+    let profile = tempfile::tempdir().unwrap();
+    let other_profile = tempfile::tempdir().unwrap();
+    let listener = witness();
+    let manifest = profile.path().join("approved.json");
+    let current = grant(&listener, 1);
+    let approved = load_preview(&manifest, &current);
+    assert!(
+        accept(
+            profile.path(),
+            &approved,
+            &approved.sources[0].id,
+            &approved.catalog_digest,
+            &[0],
+            false,
+        )
+        .is_err()
+    );
+    assert!(
+        accept(
+            profile.path(),
+            &approved,
+            &approved.sources[0].id,
+            &"0".repeat(64),
+            &[0],
+            true,
+        )
+        .is_err()
+    );
+    let mut changed = current.clone();
+    changed["version"] = json!("clean");
+    load_preview(&manifest, &changed);
+    assert!(submit(profile.path(), &approved).is_err());
+    let mut denied = current.clone();
+    denied["download"] = json!(false);
+    let denied = load_preview(&manifest, &denied);
+    assert!(!denied.sources[0].allows_participation);
+    assert!(
+        submit(profile.path(), &denied)
+            .unwrap_err()
+            .contains("download rights")
+    );
+
+    let mut expired = current.clone();
+    expired["valid_from_unix"] = json!(1);
+    expired["expires_unix"] = json!(2);
+    let expired = load_preview(&manifest, &expired);
+    assert!(!expired.sources[0].allows_participation);
+    assert!(
+        submit(profile.path(), &expired)
+            .unwrap_err()
+            .contains("currently valid")
+    );
+    let mut external = current.clone();
+    external["url"] = json!("http://192.0.2.1/original");
+    fs::write(&manifest, serde_json::to_vec(&external).unwrap()).unwrap();
+    assert!(preview(&manifest).is_err());
+
+    let approved = load_preview(&manifest, &current);
+    let saved = install_catalog(profile.path(), &approved, &approved.catalog_digest).unwrap();
+    let approved = load_catalog(profile.path(), &saved.pin).unwrap();
+    assert!(submit(other_profile.path(), &approved).is_err());
+    assert!(list_catalogs(other_profile.path()).unwrap().is_empty());
+    assert!(snapshot(profile.path()).unwrap().is_empty());
+    assert_idle(&listener);
+}
+
+#[test]
+fn http_original_rejects_redirect_without_contacting_its_destination() {
+    let profile = tempfile::tempdir().unwrap();
+    let listener = witness();
+    let destination = witness();
+    let manifest = profile.path().join("approved.json");
+    let reviewed = load_preview(&manifest, &grant(&listener, 1));
+    let id = submit(profile.path(), &reviewed).unwrap()[0];
+    let mut stream = request(&listener);
+    write!(
+        stream,
+        "HTTP/1.1 302 Found\r\nLocation: http://{}/original\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        destination.local_addr().unwrap()
+    )
+    .unwrap();
+    drop(stream);
+    wait_for(profile.path(), id, JobState::Failed);
+    assert!(playable(profile.path(), id).is_err());
+    assert_idle(&destination);
+}
+
+#[test]
+fn http_original_rejects_modified_body_before_import() {
+    let profile = tempfile::tempdir().unwrap();
+    let listener = witness();
+    let manifest = profile.path().join("approved.json");
+    let reviewed = load_preview(&manifest, &grant(&listener, 1));
+    let id = submit(profile.path(), &reviewed).unwrap()[0];
+    let mut stream = request(&listener);
+    send_header(&mut stream);
+    let mut modified = FLAC.to_vec();
+    let last = modified.last_mut().unwrap();
+    *last ^= 1;
+    stream.write_all(&modified).unwrap();
+    drop(stream);
+    wait_for(profile.path(), id, JobState::Failed);
+    assert!(playable(profile.path(), id).is_err());
+    assert_eq!(
+        fs::read_dir(JobStore::open(profile.path()).unwrap().library_root())
+            .unwrap()
+            .count(),
+        0
+    );
+    assert_idle(&listener);
+}
+
+#[test]
+fn http_original_rechecks_epoch_during_transfer_and_cancels_the_replacement() {
+    let profile = tempfile::tempdir().unwrap();
+    let listener = witness();
+    let broker = listener.try_clone().unwrap();
+    let manifest = profile.path().join("approved.json");
+    let first = load_preview(&manifest, &grant(&listener, 1));
+    let (contacted, contact) = mpsc::channel();
+    let (release, proceed) = mpsc::channel();
+    let server = thread::spawn(move || {
+        let mut stream = request(&broker);
+        send_header(&mut stream);
+        stream.write_all(&FLAC[..1024]).unwrap();
+        contacted.send(()).unwrap();
+        proceed.recv_timeout(Duration::from_secs(8)).unwrap();
+        let _ = stream.write_all(&FLAC[1024..]);
+        drop(stream);
+
+        let mut stream = request(&broker);
+        send_header(&mut stream);
+        contacted.send(()).unwrap();
+        proceed.recv_timeout(Duration::from_secs(8)).unwrap();
+        let _ = stream.write_all(FLAC);
+    });
+
+    let old = submit(profile.path(), &first).unwrap()[0];
+    contact.recv_timeout(Duration::from_secs(8)).unwrap();
+    let replacement = load_preview(&manifest, &grant(&listener, 2));
+    install_catalog(profile.path(), &replacement, &replacement.catalog_digest).unwrap();
+    release.send(()).unwrap();
+    wait_for(profile.path(), old, JobState::Failed);
+    assert!(command(profile.path(), old, Action::Resume).is_err());
+    assert!(playable(profile.path(), old).is_err());
+    let current = submit(profile.path(), &replacement).unwrap()[0];
+    assert_ne!(old, current);
+    contact.recv_timeout(Duration::from_secs(8)).unwrap();
+    command(profile.path(), current, Action::Cancel).unwrap();
+    release.send(()).unwrap();
+    wait_for(profile.path(), current, JobState::Cancelled);
+    server.join().unwrap();
+    assert!(playable(profile.path(), current).is_err());
+    assert!(command(profile.path(), current, Action::Resume).is_err());
+    revoke_catalog(profile.path(), &replacement.catalog_digest).unwrap();
+    assert!(submit(profile.path(), &replacement).is_err());
+    let first = load_preview(&manifest, &grant(&listener, 1));
+    assert!(submit(profile.path(), &first).is_err());
+    assert_idle(&listener);
+}
+
+#[test]
+#[ignore = "requires bundled libmpv for the authored FLAC"]
+fn http_original_retries_in_a_fresh_process_and_imports_exactly_once() {
+    const CHILD: &str = "MEDIADEKA_TEST_OWNED_HTTP_RESTART";
+    const MARKER: &str = "owned-http-fixture";
+    if env::var_os(CHILD).is_some() {
+        let profile = env::current_dir().unwrap();
+        assert_eq!(fs::read(profile.join(MARKER)).unwrap(), b"private");
+        assert!(!profile.join("approved.json").exists());
+        let saved = list_catalogs(&profile).unwrap();
+        let [saved] = saved.as_slice() else {
+            panic!("Expected one saved HTTP source");
+        };
+        assert_eq!(
+            saved.label,
+            "HTTP · Mediadeka fixture author · generated-original"
+        );
+        let preview = load_catalog(&profile, &saved.pin).unwrap();
+        let origin = preview.owned_http.as_ref().unwrap();
+        assert_eq!(
+            origin.url,
+            env::var("MEDIADEKA_TEST_OWNED_HTTP_URL").unwrap()
+        );
+        assert_eq!(origin.recording, "fixture-two");
+        assert_eq!(
+            preview.sources[0].edition.as_deref(),
+            Some("Authored loopback recordings")
+        );
+        assert_eq!(
+            preview.sources[0].files[0].declared_format,
+            Some(DeclaredAudioFormat::Flac)
+        );
+        let jobs = snapshot(&profile).unwrap();
+        let [job] = jobs.as_slice() else {
+            panic!("Expected one persisted HTTP job");
+        };
+        assert_eq!(job.state, JobState::Failed);
+        command(&profile, job.id, Action::Resume).unwrap();
+        wait_for(&profile, job.id, JobState::Imported);
+        return;
+    }
+
+    let profile = tempfile::tempdir().unwrap();
+    fs::write(profile.path().join(MARKER), b"private").unwrap();
+    let listener = witness();
+    let broker = listener.try_clone().unwrap();
+    let manifest = profile.path().join("approved.json");
+    let reviewed = load_preview(&manifest, &grant(&listener, 1));
+    let server = thread::spawn(move || {
+        let mut stream = request(&broker);
+        send_header(&mut stream);
+        stream.write_all(&FLAC[..1024]).unwrap();
+        drop(stream);
+        let mut stream = request(&broker);
+        send_header(&mut stream);
+        stream.write_all(FLAC).unwrap();
+    });
+
+    let ids = submit(profile.path(), &reviewed).unwrap();
+    assert_eq!(ids.len(), 1);
+    let id = ids[0];
+    wait_for(profile.path(), id, JobState::Failed);
+    assert!(playable(profile.path(), id).is_err());
+    fs::remove_file(manifest).unwrap();
+    let test = thread::current().name().unwrap().to_owned();
+    let child = Command::new(env::current_exe().unwrap())
+        .args(["--ignored", "--exact", &test])
+        .env(CHILD, "1")
+        .env(
+            "MEDIADEKA_TEST_OWNED_HTTP_URL",
+            &reviewed.owned_http.as_ref().unwrap().url,
+        )
+        .current_dir(profile.path())
+        .output()
+        .unwrap();
+    assert!(
+        child.status.success() && String::from_utf8_lossy(&child.stdout).contains("1 passed;"),
+        "Fresh owner did not import: {} {}",
+        String::from_utf8_lossy(&child.stdout),
+        String::from_utf8_lossy(&child.stderr)
+    );
+    server.join().unwrap();
+    let item = playable(profile.path(), id).unwrap();
+    assert_eq!(fs::read(item.library_file().unwrap()).unwrap(), FLAC);
+    let rows = snapshot(profile.path()).unwrap();
+    let quality = rows[0].quality.as_ref().unwrap();
+    assert_eq!(quality.codec, "flac");
+    assert_eq!(quality.sample_rate_hz, 44_100);
+    assert_eq!(quality.bit_depth, Some(16));
+    assert_eq!(quality.version.as_deref(), Some("unknown"));
+    let reopened = load_catalog(profile.path(), &reviewed.catalog_digest).unwrap();
+    assert_eq!(submit(profile.path(), &reopened).unwrap(), ids);
+    assert_eq!(snapshot(profile.path()).unwrap().len(), 1);
+    assert_eq!(
+        Store::open(profile.path())
+            .unwrap()
+            .local_library_tracks()
+            .unwrap()
+            .len(),
+        1
+    );
+    revoke_catalog(profile.path(), &reviewed.catalog_digest).unwrap();
+    assert!(list_catalogs(profile.path()).unwrap().is_empty());
+    assert!(playable(profile.path(), id).is_ok());
+    assert_idle(&listener);
+}

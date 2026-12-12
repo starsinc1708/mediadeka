@@ -69,6 +69,18 @@ pub(crate) enum DeclaredAudioFormat {
 }
 
 impl DeclaredAudioFormat {
+    pub(crate) fn extension(self) -> &'static str {
+        match self {
+            Self::Flac => "flac",
+            Self::Wav => "wav",
+            Self::Aiff => "aiff",
+            Self::Mp3 => "mp3",
+            Self::Aac => "aac",
+            Self::Opus => "opus",
+            Self::Vorbis => "ogg",
+        }
+    }
+
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Flac => "FLAC",
