@@ -395,6 +395,12 @@ AA67BB431C483A5FEE8D4E5E66B06B0F37D87399EE2EAFA6F927A4A13A7F06EB.
 реализации spotifyapis в Sonora не подтверждает доступ на запись для
 сессии Mediadeka или отсутствие серверных квот.
 
+В [HTTP-клиенте Sonora](https://github.com/sonorahq/sonora/blob/4d21c72b718ab13afd9214fccc2d3de1510687b5/crates/spotifyapis/src/http.rs#L181-L221)
+при HTTP 429 чтение повторяется один раз после двух секунд.
+[Запись плейлистов](https://github.com/sonorahq/sonora/blob/4d21c72b718ab13afd9214fccc2d3de1510687b5/crates/spotifyapis/src/proto/playlist_v2.rs#L458-L472)
+использует post_proto и send без этого повтора. Mediadeka сохраняет
+приоритет Retry-After.
+
 ## Локальная диагностика сети
 
 В настройках «Медиатека и хранилище» пользователь запускает запись на 15

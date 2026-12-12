@@ -11,6 +11,25 @@ sources:
 
 ## TIM-154, TIM-155, TIM-119 · Источники Spotify · 12 декабря 2026
 
+Кандидат 363454eb25278b04fb650aebbf9568f76b067538. До сборки git status
+--porcelain пуст. Windows x64 dev, --locked, capture,embedded-dxbc.
+CARGO_TARGET_DIR C:/git/mediadeka-open/app2/target/library-sync.
+Время UTC+4 и SHA-256 по файлам
+
+- debug/mediadeka.exe 20:15:28
+  D76DA3C46F6B5776FB72E4D39EBE884C2F19940E3AEB7F600A92BAB051AE55C4
+- debug/examples/capture-window.exe 20:15:34
+  250803835F7D8B90572115989737B0D8CBC9F6E72D6BBC0B507BF0E54F559CE0
+- C:/Users/starsinc/Downloads/Mediadeka-Windows-x64-library-sync-363454eb.zip
+  20:15:38 6477D8ABA456748EE3BCE411F70B84439E1FE32F51666469170E8A24E3B25FAA
+
+Хеши распакованного архива сверены. Повторный запуск тех же тестов на
+чистом дереве дал 163 успешных и 7 пропущенных. Тестовый exe из
+app2/target/debug/build/mediadeka/818bd2947b1686d3/out собран до коммита
+в 20:13:41, 3610434365416E614C620B080AF58027B36A42B4C96AED550BEBC42B0726BD46.
+fmt, docs, comments, architecture и gui прошли. Снимки workspace13/transfer,
+проверен preview.png на 2 050 строках. Независимое ревью не проводилось.
+
 База 788e728f, feature/library-sync. Сравнение Sonora 4d21c72b и разделение
 маршрутов источника и назначения описаны в [транспорте](integrations/http-transport.md).
 Проверки рабочего дерева с capture,embedded-dxbc прошли, 163 успешно,
