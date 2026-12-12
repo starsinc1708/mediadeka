@@ -14,6 +14,7 @@ mod streams;
 pub(crate) mod suppression;
 #[cfg(all(test, windows))]
 pub(crate) mod test_server;
+pub(super) mod transfer;
 mod uncensored;
 #[cfg(all(test, windows))]
 mod user_preferences_tests;

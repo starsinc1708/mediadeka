@@ -365,7 +365,7 @@ impl Cooldown {
     }
 }
 
-fn quota_exceeded(response: &mut Response<Body>) -> bool {
+pub(in crate::providers) fn quota_exceeded(response: &mut Response<Body>) -> bool {
     let reader = crate::telemetry::api_body(
         response
             .body_mut()

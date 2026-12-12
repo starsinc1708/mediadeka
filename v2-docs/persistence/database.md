@@ -4,6 +4,7 @@ status: implemented
 type: architecture
 sources:
   - app2/src/storage.rs
+  - app2/src/storage/transfer.rs
   - app2/src/storage/antislop.rs
   - app2/src/storage/appearance.rs
   - app2/src/storage/backup.rs
@@ -280,7 +281,7 @@ journal_mode = WAL;
 
 ## Резервирование миграций
 
-Текущая длина `MIGRATIONS` — 68. Номера резервируются до реализации, чтобы
+Текущая длина `MIGRATIONS` — 71. Номера резервируются до реализации, чтобы
 независимые контракты не занимали одну версию.
 
 | Версия | Владелец | Изменение | Статус |
@@ -291,18 +292,30 @@ journal_mode = WAL;
 | 66 | `media.local-search` | FTS5 `local_track_search`, `local_track_search_fuzzy`, дедуплицирующая таблица `local_track_search_doc` и триггеры | implemented |
 | 67 | `media.video-library` | `video_source`, `video_title`, `video_external_id`, `video_season`, `video_episode`, `video_item`, `video_match`, `video_merge`, `video_playback_state`, `video_watch_event`, `video_collection`, `video_collection_item` | implemented |
 | 68 | `media.local-search` | пересборка `local_track_search_doc` и FTS, индекс `local_playlist_track_canonical`, модель метаданных дублирующегося пути (TIM-181) | implemented (wave G) |
-| 69–71 | `domain.canonical-identity` | claims/aliases/release track, перестройка `catalog_entity` | proposed |
-| 72 | `media.personalization` | `listening_outbox`, `listenbrainz_dispatch`, `listenbrainz_receipt`, `listenbrainz_remote_snapshot` | DDL подготовлен (TIM-71), не зарегистрирован |
-| 73 | `media.madok-wave` | `track_audio`, `track_embedding`, `track_analysis_attempt`, `recommendation_event` | proposed |
+| 69 | `gui.navigation` | совместимость с видом исполнителей в `collection_layout` | implemented |
+| 70 | `gui.interaction` | совместимость с `track_density.playlist_widths` | implemented |
+| 71 | `integrations.provider-contract` | журнал переноса и сверки лайков `transfer_journal` | implemented |
+| 72–74 | `domain.canonical-identity` | claims/aliases/release track, перестройка `catalog_entity` | proposed |
+| 75 | `media.personalization` | `listening_outbox`, `listenbrainz_dispatch`, `listenbrainz_receipt`, `listenbrainz_remote_snapshot` | DDL подготовлен (TIM-71), не зарегистрирован |
+| 76 | `media.madok-wave` | `track_audio`, `track_embedding`, `track_analysis_attempt`, `recommendation_event` | proposed |
 
-Следующий незарезвированный номер — 74; 74–80 зарезервированы за
+Следующий свободный номер — 84. Позиции 77–83 зарезервированы за
 `media.device-sync` ([ADR-019](../decisions/ADR-019-device-sync.md), proposed).
-Интеграционный шаг владельца реестра: после настоящих версий 69–71
-добавить `&[crate::integrations::personalization::OUTBOX_MIGRATION]` на позицию 72
+Интеграционный шаг владельца реестра: после настоящих версий 72–74
+добавить `&[crate::integrations::personalization::OUTBOX_MIGRATION]` на позицию 75
 в `app2/src/storage.rs::MIGRATIONS` только в миграционной волне с
 отдельным закрытым барьером отправки. Не переписывать применённые миграции
 и не вводить пустые версии. Точный порядок, условия и список проверок —
 [пакет активации ListenBrainz](../integrations/listenbrainz.md#пакет-активации-durable-outbox-tim-71).
+
+Версии 69 и 70 воспроизводят DDL профилей из ветки design-refinement.
+Версия 71 хранит настройки, незавершённый запрос, связи плейлистов, кэш
+кандидатов на сутки, подтверждённые пары и отправляемый пакет. Ключ состоит
+из двух профилей, вида операции и ID. Триггер удаляет строки при отключении
+любого аккаунта. Транзакция IMMEDIATE проверяет актуальность обеих привязок,
+сетевые операции выполняются за её пределами. Запись проходит через очередь базы данных. Файловая блокировка профиля
+исключает параллельных отправителей. При возобновлении новый предпросмотр
+сверяет фактическое содержимое, в том числе отправку без ответа.
 
 Версия миграции — позиция в append-only реестре `MIGRATIONS`.
 

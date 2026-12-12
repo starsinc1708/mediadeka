@@ -48,6 +48,7 @@ pub(crate) fn invalidate_account_cache(provider: crate::providers::ProviderId, p
     search_cache::invalidate_account(provider, profile_id);
     library::invalidate_playlist_account(provider, profile_id);
 }
+pub(crate) use service::confirmed_music_pairs;
 #[cfg(test)]
 pub(crate) use service::load_page;
 pub(crate) use service::{

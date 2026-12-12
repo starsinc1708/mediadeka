@@ -18,6 +18,7 @@ sources:
   - app2/src/ui/assets/tests/native/dxgi.rs
   - app2/Cargo.lock
   - app2/examples/capture_window/localization.rs
+  - app2/examples/capture_window/transfer.rs
   - app2/src/playback/worker/driver/resolve/uncensored_native.rs
   - app2/src/playback/worker/driver/resolve/download/tests/verified_staging.rs
   - app2/src/playback/worker/driver/resolve/download/transfer.rs
@@ -377,6 +378,24 @@ PCM-файл без вывода звука на аудиоустройство.
   текст должен помещаться с переносом или прокруткой, а элементы управления
   оставаться доступны с клавиатуры.
   [Контракт локализации](../gui/localization.md).
+
+## Перенос и синхронизация
+
+В Windows сценарии `--transfer` и `--transfer-150` используют отдельный
+временный профиль и синтетический план совпадений. В 800 × 400 DIP при
+100% и 150% DPI они проверяют выбор версии клавиатурой, запрет записи
+до подтверждения, возврат из подтверждения, частичный ответ, фактическое
+обновление прогресса, остановку повторного предпросмотра, возобновление и
+возврат фокуса. Кадр и дерево доступности сохраняются для каждого шага из
+одного прогона. Сценарий не подключает аккаунты площадок.
+
+```powershell
+cargo build --locked --features capture,embedded-dxbc --example capture-window
+& "$env:CARGO_TARGET_DIR/debug/examples/capture-window.exe" --transfer target/acceptance/transfer-100
+& "$env:CARGO_TARGET_DIR/debug/examples/capture-window.exe" --transfer-150 target/acceptance/transfer-150
+```
+
+[Контракт взаимодействия](../gui/interaction.md#перенос-и-синхронизация).
 
 ## Медиатека, история и рекомендации
 
@@ -973,3 +992,7 @@ PNG и дерево GPUI подтверждают заливку, значени
 состояние, описание «Текущий трек · пауза» и непустую подпись: исполнитель и
 альбом выводятся отдельными доступными узлами столбцов, поэтому суффикс
 « · » в подписи строки не проверяется.
+
+### Сверка переноса на loopback
+
+`transfer::tests::loopback` на Windows с `capture` изолирует оба HTTP-адаптера в дочернем процессе и временном профиле. Двусторонняя сверка различает потерю ответа после записи и отказ до записи. Повтор после открытия SQLite не отправляет подтверждённые лайки. Перенос 101 позиции проверяет две страницы Spotify, порядок повторяющихся записей и восстановление после потери подтверждения первого пакета.

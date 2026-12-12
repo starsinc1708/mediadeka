@@ -19,6 +19,7 @@ mod shader_debug;
 mod sound;
 mod sound_downloads;
 mod suppression;
+mod transfer;
 mod updates;
 mod visual;
 
@@ -51,6 +52,7 @@ pub(super) use shader_debug::ShaderDebug;
 pub(super) use sound::SoundSettings;
 pub(super) use sound_downloads::SoundDownloadSettings;
 pub(super) use suppression::SuppressionSettings;
+pub(super) use transfer::TransferUi;
 
 pub(super) const SETTINGS_SECTIONS: [(&str, &str, isize); 7] = [
     ("settings-connections", "settings.connections", 30),
@@ -181,6 +183,7 @@ impl MainView {
                 )
                 .child(
                     self.settings_section(1, section_size, compact, &anchors[1], cx)
+                        .child(self.transfer_settings(interactive, cx))
                         .child(presentation::intro(
                             crate::tr!("settings.library.music-folders"),
                             crate::tr!("settings.library.music-folders-description"),

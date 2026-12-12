@@ -31,6 +31,7 @@ mod spotify;
 pub(crate) use spotify::connect as spotify_connect;
 mod streams;
 pub(crate) mod torrserver;
+pub(crate) mod transfer;
 mod transport;
 pub(crate) use transport::{
     check_cancelled, header_retry_after as diagnostic_retry_after, http_cooldown_for,

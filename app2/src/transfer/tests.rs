@@ -1,0 +1,264 @@
+use super::*;
+use super::{matching::rank, write::missing};
+
+fn track(id: &str) -> TransferTrack {
+    TransferTrack {
+        id: Some(id.into()),
+        title: "Night".into(),
+        artists: vec!["Ensemble".into()],
+        duration_ms: Some(181000),
+        explicit: Some(false),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn matching_keeps_editions_separate_and_requires_evidence() {
+    let mut source = track("1");
+    let other = track("2");
+    assert_eq!(
+        rank(&source, &[other.clone(), track("3")], None).0,
+        Status::Ambiguous
+    );
+    assert_eq!(
+        rank(&source, std::slice::from_ref(&other), None).0,
+        Status::Exact
+    );
+    for changed in [
+        TransferTrack {
+            title: "Night (Live)".into(),
+            ..other.clone()
+        },
+        TransferTrack {
+            title: "Night (Remix)".into(),
+            ..other.clone()
+        },
+        TransferTrack {
+            explicit: Some(true),
+            ..other.clone()
+        },
+        TransferTrack {
+            explicit: None,
+            ..other.clone()
+        },
+        TransferTrack {
+            duration_ms: Some(185000),
+            ..other.clone()
+        },
+        TransferTrack {
+            artists: vec!["Another".into()],
+            ..other.clone()
+        },
+    ] {
+        assert_eq!(rank(&source, &[changed], None).0, Status::Ambiguous);
+    }
+    source.isrc = Some("USABC2412345".into());
+    let conflict = TransferTrack {
+        isrc: Some("USABC2412346".into()),
+        ..other.clone()
+    };
+    assert_eq!(rank(&source, &[conflict], None).0, Status::Ambiguous);
+    let canonical = TransferTrack {
+        isrc: source.isrc.clone(),
+        ..other
+    };
+    let (status, hits) = rank(&source, &[track("3"), canonical], None);
+    assert_eq!(status, Status::Exact);
+    assert_eq!(hits[0].id, "2");
+}
+
+#[test]
+fn both_directions_preserve_repeated_occurrences_on_restart() {
+    for to in [0, 1] {
+        let tracks = (0..10001)
+            .map(|i| track(&(i % 709 + 1).to_string()))
+            .collect::<Vec<_>>();
+        let mut rows = Vec::new();
+        for t in &tracks {
+            let source = Track::from(t);
+            rows.push(Row {
+                collection: String::new(),
+                candidates: vec![source.clone()],
+                source,
+                status: Status::Exact,
+                selected: Some(0),
+            });
+        }
+        let remaining = missing(&rows, to, &tracks[..3743], false);
+        assert_eq!(
+            remaining,
+            tracks[3743..]
+                .iter()
+                .map(|t| t.id.clone().unwrap())
+                .collect::<Vec<_>>()
+        );
+        assert!(missing(&rows, to, &tracks, false).is_empty());
+        assert_eq!(missing(&rows, to, &[], true).len(), 709);
+        assert!(missing(&rows, to, &tracks[..709], true).is_empty());
+    }
+}
+
+#[test]
+fn conflicting_choice_requires_a_user() {
+    let mut plan = fixture();
+    assert_eq!(missing(&plan.rows, 0, &[track("3")], false), ["0"]);
+    plan.rows[1].selected = Some(1);
+    assert_eq!(
+        super::write::insertions(&plan.rows, 0, &[track("5")], 100),
+        [(0, vec!["0".to_owned()]), (2, vec!["3".to_owned()])]
+    );
+    assert_eq!(missing(&plan.rows, 0, &[track("3")], false), ["0", "5"]);
+}
+
+#[cfg(windows)]
+fn live_clients() -> (tempfile::TempDir, [TransferProvider; 2]) {
+    let (dir, store) = crate::storage::test_support::copy_profile();
+    let pair = accounts(&store).unwrap().expect("two connected accounts");
+    let clients = pair.map(|a| {
+        let credentials = store.credentials(&a).unwrap().expect("saved credentials");
+        TransferProvider::new(&Session {
+            provider: a.provider,
+            profile: a.profile,
+            credentials,
+            capabilities: a.capabilities,
+        })
+        .unwrap()
+    });
+    (dir, clients)
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "reads explicitly authorized connected accounts on an isolated profile snapshot"]
+fn live_read() {
+    let (_dir, clients) = live_clients();
+    let cancel = AtomicBool::new(false);
+    let mut errors = vec![];
+    for (i, client) in clients.iter().enumerate() {
+        let lists = client.playlists(&cancel);
+        let likes = client.likes(&cancel);
+        eprintln!(
+            "source {i}: playlists {:?}, likes {:?}",
+            lists.as_ref().map(Vec::len),
+            likes.as_ref().map(Vec::len)
+        );
+        if let Ok(lists) = &lists
+            && let Some(p) = lists
+                .iter()
+                .find(|p| p.owned && p.track_count.unwrap_or_default() > 0)
+        {
+            let read = client.playlist(&p.id, &cancel);
+            eprintln!("playlist read {:?}", read.as_ref().map(|p| p.tracks.len()));
+            if let Err(e) = read {
+                errors.push(e)
+            }
+        }
+        if let Ok(likes) = &likes
+            && let Some(t) = likes.iter().find(|t| t.id.is_some())
+        {
+            let search =
+                clients[1 - i].search(&format!("{} {}", t.artists.join(" "), t.title), &cancel);
+            eprintln!(
+                "cross-service search {:?}",
+                search.as_ref().map(|c| rank(t, c, None).0)
+            );
+            if let Err(e) = search {
+                errors.push(e)
+            }
+        }
+        errors.extend(lists.err());
+        errors.extend(likes.err());
+    }
+    assert!(errors.is_empty(), "{errors:?}");
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "creates and removes a private temporary playlist per explicitly authorized provider"]
+fn live_temporary_playlists() {
+    assert_eq!(
+        std::env::var("MEDIADEKA_TRANSFER_TEMPORARY").as_deref(),
+        Ok("1")
+    );
+    let (_dir, clients) = live_clients();
+    let cancel = AtomicBool::new(false);
+    let mut failures = vec![];
+    for (i, api) in clients.iter().enumerate() {
+        let run = || -> Result<()> {
+            let hits = api.search("Mozart", &cancel).map_err(message)?;
+            let selected = hits
+                .into_iter()
+                .filter_map(|t| t.id)
+                .take(2)
+                .collect::<Vec<_>>();
+            if selected.len() != 2 {
+                return Err("target search".into());
+            }
+            let ids = vec![
+                selected[0].clone(),
+                selected[1].clone(),
+                selected[0].clone(),
+            ];
+            let title = format!("Mediadeka QA {:016x}", getrandom::u64().unwrap());
+            let created = api
+                .create_playlist(&title, Some("Mediadeka test"), &cancel)
+                .map_err(message)?;
+            let verify = || -> Result<()> {
+                let before = api.playlist(&created, &cancel).map_err(message)?;
+                if before.playlist.title != title
+                    || !before.playlist.owned
+                    || !before.tracks.is_empty()
+                {
+                    return Err("unexpected playlist".into());
+                }
+                api.set_playlist_title(&created, "Mediadeka QA · transfer", &cancel)
+                    .map_err(message)?;
+                if i == 1 {
+                    api.set_playlist_description(&created, "Mediadeka test", &cancel)
+                        .map_err(message)?
+                }
+                let current = api.playlist(&created, &cancel).map_err(message)?;
+                api.append(
+                    &created,
+                    &[ids[0].clone(), ids[2].clone()],
+                    current.revision.as_deref(),
+                    0,
+                    &cancel,
+                )
+                .map_err(message)?;
+                let intermediate = api.playlist(&created, &cancel).map_err(message)?;
+                api.append(
+                    &created,
+                    &ids[1..2],
+                    intermediate.revision.as_deref(),
+                    1,
+                    &cancel,
+                )
+                .map_err(message)?;
+                let saved = api.playlist(&created, &cancel).map_err(message)?;
+                if saved.playlist.title != "Mediadeka QA · transfer"
+                    || saved.playlist.description.as_deref() != Some("Mediadeka test")
+                    || saved.tracks.iter().filter_map(|t| t.id.as_ref()).ne(&ids)
+                {
+                    return Err(format!(
+                        "metadata or order mismatch, {} tracks",
+                        saved.tracks.len()
+                    ));
+                }
+                Ok(())
+            };
+            let result = verify();
+            api.remove_temporary_playlist(&created, &cancel)
+                .map_err(|e| format!("cleanup {title}: {e}"))?;
+            eprintln!("source {i}: cleanup confirmed");
+            result
+        };
+        if let Err(e) = run() {
+            failures.push((i, e))
+        }
+    }
+    assert!(failures.is_empty(), "{failures:?}");
+}
+
+#[cfg(all(windows, feature = "capture"))]
+mod loopback;

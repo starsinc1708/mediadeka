@@ -542,6 +542,7 @@ impl MainView {
             self.catalogue_connections_changed(cx);
             telemetry::catalog_invalidated(CatalogInvalidation::AccountChanged);
         }
+        self.refresh_transfer_accounts(cx);
         self.refresh_sound_source_accounts(cx);
         self.sync_like_accounts(cx);
         self.sync_home_sources(cx);

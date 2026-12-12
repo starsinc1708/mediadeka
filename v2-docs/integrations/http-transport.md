@@ -9,6 +9,9 @@ sources:
   - app2/src/providers/transport/flight.rs
   - app2/src/providers/transport/retry.rs
   - app2/src/providers/spotify/rate_limit.rs
+  - app2/src/providers/transfer.rs
+  - app2/src/providers/spotify/transfer.rs
+  - app2/src/providers/yandex/transfer.rs
   - app2/src/providers/yandex/likes.rs
   - app2/src/providers/yandex/likes/tests.rs
   - app2/src/providers/spotify/pathfinder/hashes.rs
@@ -264,6 +267,60 @@ Web API. Тело ошибки HTTP 429 разбирается с предело
 librespot/Soloist или WebView. Общий middleware `ureq` не читает reason
 и не задаёт серверную квоту; бюджеты таблицы выше — локальная защита.
 Изменение Client ID, OAuth PKCE и продуктовой авторизации не требуется.
+
+## Массовый перенос Spotify и Яндекс Музыки
+
+Spotify получает страницы `/v1/me/playlists`, `/v1/me/tracks` и
+`/v1/playlists/{id}/items` до конца выдачи. Адаптер проверяет смещения и
+ожидаемое число строк, а у плейлистов сверяет `snapshot_id` после чтения.
+Для подписанного плейлиста при отказе Web API выдавать содержимое
+используется существующий путь чтения через Soloist. Поиск выполняет
+`/v1/search` с типом `track` и параметром `limit=10`. Создание через
+`POST /v1/me/playlists` создаёт приватный список с временным именем.
+Исходное название и описание сохраняются отдельными запросами через `PUT /v1/playlists/{id}`. Добавление отправляет
+до 100 URI и индекс вставки в JSON на `/v1/playlists/{id}/items`, а
+сохранение лайков отправляет до 40 URI параметром `uris` на `PUT /v1/me/library`.
+[Список плейлистов](https://developer.spotify.com/personal/documentation/web-api/reference/get-a-list-of-current-users-playlists) ·
+[Избранные треки](https://developer.spotify.com/personal/documentation/web-api/reference/get-users-saved-tracks) ·
+[Элементы плейлиста](https://developer.spotify.com/personal/documentation/web-api/reference/get-playlists-items) ·
+[Изменения Web API](https://developer.spotify.com/personal/documentation/web-api/references/changes/february-2026) ·
+[Создание](https://developer.spotify.com/business/documentation/web-api/reference/create-playlist) ·
+[Добавление](https://developer.spotify.com/personal/documentation/web-api/reference/add-items-to-playlist) ·
+[Изменение плейлиста](https://developer.spotify.com/personal/documentation/web-api/reference/change-playlist-details) ·
+[Сохранение в библиотеку](https://developer.spotify.com/personal/documentation/web-api/reference/save-library-items).
+
+В Яндекс Музыке `/users/{uid}/playlists/list` возвращает собственные
+плейлисты, `/users/{uid}/likes/playlists` — добавленные в коллекцию, а
+`/users/{uid}/likes/tracks` — полный список ID лайков. Первые два списка
+объединяются по ID плейлиста. Запрос плейлиста по владельцу и `kind` запрашивает
+компактный список, а недостающие данные треков догружает через `/tracks`
+партиями по 100. Для неполного списка с `pager` проверяются номера страниц,
+число строк и ревизия. Догрузка сохраняет исходный порядок и повторяющиеся
+позиции. Обе площадки представляют недоступную строку без переносимого ID.
+
+Яндекс Музыка создаёт приватный плейлист через `/playlists/create` и
+записывает исходное название на `/name` и описание на `/description`.
+Приложение повторно подтверждает `uid` перед мутацией. Добавление использует
+существующий в Mediadeka `/change-relative` с ревизией прочитанного
+плейлиста и массивом пар `id` / `albumId` на позиции добавления. Лайки
+используют `/likes/tracks/add-multiple` с CSV в поле `track-ids` и проверкой
+числовой ревизии в ответе. Партии записи для обоих маршрутов ограничены
+50 треками в клиенте. Для OAuth-маршрута Яндекс Музыки загрузка обложек
+остаётся неподдержанной. Схемы форм и полей сверены с MarshalX v3.2.0
+(`8b77dcf154d7ef235dbb03e7540e7d8246ec1a9a`) и опубликованным OpenAPI.
+[Релиз API-клиента](https://github.com/MarshalX/yandex-music-api/releases/tag/v3.2.0) ·
+[OpenAPI](https://ym.marshal.dev/api/openapi.json) ·
+[Клиент плейлистов](https://github.com/MarshalX/yandex-music-api/blob/v3.2.0/yandex_music/_client/playlists.py).
+
+Сетевой запрос адаптера берёт общий бюджет и проверяет отмену после
+очереди. Запись выдаёт ровно одну попытку и сохраняет подтверждённый ответ
+при поздней отмене. HTTP 400, 413–415 и 422 считаются отклонённым вводом.
+Ошибки 5xx сохраняют сетевой статус для сверки с площадкой. HTTP 429
+возвращает `RateLimited` с тем же дедлайном, который использует общая пауза
+по origin. При отсутствии корректного `Retry-After` пауза составляет 30 с.
+Для Spotify `QUOTA_EXCEEDED` сообщается как ошибка квоты без автоматического
+ожидания. Решение о повторе после отказа
+принимает исполнитель переноса по результату сверки с площадкой.
 
 ## Локальная диагностика сети
 

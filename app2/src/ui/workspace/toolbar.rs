@@ -21,7 +21,7 @@ use crate::ui::{
     window_controls,
 };
 
-use super::WorkspaceLayout;
+use super::{Page, WorkspaceLayout};
 
 impl MainView {
     pub(super) fn music_toolbar(
@@ -102,6 +102,14 @@ impl MainView {
                     .h_full()
                     .window_control_area(WindowControlArea::Drag),
             )
+            .when(
+                self.music_page().library_tab().is_some()
+                    || matches!(
+                        self.music_page(),
+                        Page::Playlist | Page::SmartPlaylist | Page::Settings
+                    ),
+                |toolbar| toolbar.child(self.transfer_toolbar_action(cx)),
+            )
             .when(self.workspace.routes.video_section(), |toolbar| {
                 toolbar.child(self.local_video_button(cx)).child(
                     div()
@@ -110,6 +118,33 @@ impl MainView {
                 )
             })
             .child(window_controls(window, cx))
+    }
+
+    fn transfer_toolbar_action(&self, cx: &Context<Self>) -> guise::ActionIcon {
+        let enabled = !self.is_settings_login() && !self.disconnecting();
+        control(
+            "workspace-transfer",
+            crate::tr!("transfer.title"),
+            IconName::ArrowRightLeft,
+            14,
+            enabled,
+            false,
+            false,
+        )
+        .size(Size::Md)
+        .radius(Size::Sm)
+        .variant(Variant::Subtle)
+        .color(secondary())
+        .pixel_size(px(size::SM))
+        .glyph_size(px(18.))
+        .surface_style(ControlVariant::GhostIcon.surface(
+            self.glass_controls(cx),
+            ControlState {
+                disabled: !enabled,
+                ..Default::default()
+            },
+        ))
+        .on_click(cx.listener(|view, _, window, cx| view.open_transfer_settings(window, cx)))
     }
 
     fn local_video_button(&self, cx: &Context<Self>) -> guise::ActionIcon {

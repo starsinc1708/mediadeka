@@ -16,6 +16,7 @@ sources:
   - app2/src/ui/desktop_tray.rs
   - app2/src/ui/settings/sound.rs
   - app2/src/ui/settings/language.rs
+  - app2/src/ui/settings/transfer.rs
   - app2/src/ui/likes.rs
   - app2/src/ui/workspace/pins/commands.rs
   - app2/src/ui/music/collections/views.rs
@@ -57,6 +58,14 @@ const SHUTDOWN_LOCAL_GRACE: Duration = Duration::from_secs(7);
 ```
 
 ## Invariants
+
+- Закрытие запрашивает остановку ручного переноса и автосинхронизации.
+  Приложение ждёт сохранения настройки направления и даёт текущей сетевой
+  записи общее время завершения сетевых операций. Во всех режимах, включая
+  предпросмотр, подготовка доступа от начала возможной ротации до фиксации
+  обновлённых данных удерживает барьер локальной записи. При превышении
+  локального срока выход откладывается. После запроса остановки новый обмен
+  не запускается.
 
 - `on_window_should_close` откладывает разрушение HWND до завершения записей
   и остановки потока системной медиапанели Windows.

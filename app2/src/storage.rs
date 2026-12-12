@@ -33,6 +33,7 @@ mod soloist;
 mod sound_cache;
 mod sound_preferences;
 mod space_view;
+pub(crate) mod transfer;
 mod vault;
 mod video_library;
 mod video_playback;
@@ -268,6 +269,9 @@ const MIGRATIONS: &[&[&str]] = &[
     &[local_search::MIGRATION],
     &[crate::video::MIGRATION],
     &[local_search::METADATA_MIGRATION],
+    &[collection_layout::ARTIST_LAYOUT_MIGRATION],
+    &[collection_layout::PLAYLIST_COLUMN_WIDTHS_MIGRATION],
+    &[transfer::MIGRATION],
 ];
 
 #[derive(Clone, Debug)]
@@ -355,6 +359,19 @@ impl fmt::Display for StoreError {
                 formatter.write_str(&crate::trf!("backup.newer", version))
             }
             Self::BackupTooLarge => formatter.write_str(crate::tr!("backup.too-large")),
+        }
+    }
+}
+
+impl StoreError {
+    pub(crate) fn contended(&self) -> bool {
+        match self {
+            Self::Sqlite(rusqlite::Error::SqliteFailure(error, _)) => matches!(
+                error.code,
+                rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked
+            ),
+            Self::Io(error) => error.kind() == io::ErrorKind::TimedOut,
+            _ => false,
         }
     }
 }

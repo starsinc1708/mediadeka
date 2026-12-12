@@ -14,6 +14,19 @@ CREATE TABLE track_density (
     density TEXT NOT NULL CHECK (density IN ('compact', 'standard', 'comfortable'))
 ) STRICT;";
 
+pub(super) const ARTIST_LAYOUT_MIGRATION: &str = "CREATE TABLE expanded_collection_layout (
+    kind TEXT PRIMARY KEY NOT NULL CHECK (kind IN ('albums', 'playlists', 'artists')),
+    view TEXT NOT NULL CHECK (view IN ('grid', 'list', 'compact')),
+    card_edge INTEGER NOT NULL CHECK (card_edge BETWEEN 112 AND 256)
+) STRICT;
+INSERT INTO expanded_collection_layout SELECT kind, view, card_edge FROM collection_layout;
+DROP TABLE collection_layout;
+ALTER TABLE expanded_collection_layout RENAME TO collection_layout;";
+
+pub(super) const PLAYLIST_COLUMN_WIDTHS_MIGRATION: &str =
+    "ALTER TABLE track_density ADD COLUMN playlist_widths TEXT
+     CHECK (playlist_widths IS NULL OR json_valid(playlist_widths));";
+
 pub(super) const TRACK_COLUMNS_MIGRATION: &str = "ALTER TABLE track_density
     ADD COLUMN hidden_columns INTEGER NOT NULL DEFAULT 0 CHECK (hidden_columns BETWEEN 0 AND 15);";
 

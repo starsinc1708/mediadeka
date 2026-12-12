@@ -219,7 +219,9 @@ fn recording_matches(
     Ok(accounts)
 }
 
-fn confirmation_key(identity: &LikeIdentity) -> (Option<ProviderId>, Option<String>, String) {
+pub(crate) fn confirmation_key(
+    identity: &LikeIdentity,
+) -> (Option<ProviderId>, Option<String>, String) {
     let profile = identity
         .provider
         .filter(|provider| provider.is_profile_scoped())

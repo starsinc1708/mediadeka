@@ -111,6 +111,10 @@ pub(crate) fn request_limit(name: &str, error: &ureq::Error) -> Option<String> {
     Some(crate::trf!("provider.http-limit", name, limit))
 }
 
+pub(super) fn response_rate_limit(response: &Response<Body>) -> Option<Instant> {
+    response.extensions().get::<Limit>()?.rate_limit_deadline()
+}
+
 pub(super) fn request_rate_limit(error: &ureq::Error) -> Option<Instant> {
     cooldown::limit_from_error(error)?.rate_limit_deadline()
 }

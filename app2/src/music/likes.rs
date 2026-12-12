@@ -709,7 +709,7 @@ fn credentials_for_account(
     })
 }
 
-fn remote_account_access(
+pub(crate) fn remote_account_access(
     store: &Store,
     account: &Account,
     cancelled: &AtomicBool,
@@ -838,7 +838,7 @@ fn access_error(error: spotify_access::AccessError) -> ProviderError {
     }
 }
 
-fn database<T: Send + 'static>(
+pub(crate) fn database<T: Send + 'static>(
     store: &Store,
     work: impl FnOnce(&Store) -> T + Send + 'static,
 ) -> T {
