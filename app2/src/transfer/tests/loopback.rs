@@ -392,7 +392,7 @@ fn background_likes_wait_for_the_exact_saved_choice() {
         likes: true,
         playlists: vec![],
     };
-    let manual = preview(request, &pair, &cancel, &|_, _| {}).unwrap();
+    let manual = preview(request.clone(), &pair, &cancel, &|_, _| {}).unwrap();
     assert_eq!(manual.rows[0].status, Status::Exact);
     assert!(manual.rows[0].selected.is_some());
     let choice = manual.choice(0).unwrap();
@@ -404,6 +404,41 @@ fn background_likes_wait_for_the_exact_saved_choice() {
     assert_eq!((changed.added, changed.skipped), (0, 1));
     assert_eq!(state.lock().unwrap().writes, 0);
     state.lock().unwrap().changed_target = false;
+
+    let database = rusqlite::Connection::open(store.directory().join("mediadeka.sqlite3")).unwrap();
+    let region = crate::music::region();
+    let store_isrc =
+        |provider: ProviderId, profile: &str, region: &str, track: &str, isrc: &str| {
+            database
+                .execute(
+                    "INSERT INTO music_snapshot (provider, profile_id, region, slot, payload)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+                    rusqlite::params![
+                        provider.as_str(),
+                        profile,
+                        region,
+                        format!("track:{track}"),
+                        json!({"reference":{"id":track},"isrc":isrc}).to_string()
+                    ],
+                )
+                .unwrap();
+        };
+    store_isrc(SP, &pair.0, &region, SONG, "USABC1234567");
+    store_isrc(YA, &pair.1, &region, "10", "USABC1234568");
+    store_isrc(YA, &pair.1, &region, "10:20", "USABC1234567");
+    store_isrc(YA, "other-account", &region, "10", "USABC1234568");
+    store_isrc(YA, &pair.1, "other-region", "10", "USABC1234568");
+    let conflicting = run();
+    assert_eq!((conflicting.added, conflicting.skipped), (0, 1));
+    assert_eq!(state.lock().unwrap().writes, 0);
+    let still_manual = preview(request, &pair, &cancel, &|_, _| {}).unwrap();
+    assert!(still_manual.rows[0].selected.is_some());
+    database.execute(
+        "DELETE FROM music_snapshot WHERE provider = 'yandex-music' AND profile_id = ?1 AND region = ?2 AND slot IN ('track:10', 'track:10:20')",
+        rusqlite::params![pair.1, region],
+    ).unwrap();
+    drop(database);
+
     let applied = run();
     assert_eq!((applied.added, applied.skipped), (1, 0));
     assert!(applied.errors.is_empty());

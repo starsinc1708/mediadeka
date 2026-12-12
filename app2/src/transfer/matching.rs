@@ -10,7 +10,7 @@ use crate::{
     playlist::PlaylistTrack,
     providers::playlist_edit::membership_id,
 };
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, hash_map::Entry};
 
 pub(super) fn key(from: usize, id: &str) -> String {
     format!("{from}:{}", membership_id([SP, YA][from], id))
@@ -18,6 +18,7 @@ pub(super) fn key(from: usize, id: &str) -> String {
 
 pub(super) struct Links {
     codes: HashMap<String, String>,
+    conflicting_codes: HashSet<String>,
     canonical: HashMap<String, HashSet<String>>,
     preferred: HashMap<String, HashSet<String>>,
     mode: MatchMode,
@@ -27,6 +28,13 @@ pub(super) struct Links {
 pub(super) enum MatchMode {
     Manual,
     BackgroundLikes,
+}
+
+#[derive(PartialEq, Eq)]
+enum RecordingEvidence {
+    Conflict,
+    MetadataOnly,
+    Confirmed,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -62,17 +70,30 @@ impl Links {
                 add_link(&mut preferred, a, &id, b, &target);
             }
         }
-        let codes = engine
+        let mut codes = HashMap::new();
+        let mut conflicting_codes = HashSet::new();
+        for (index, id, code) in engine
             .journal
             .cached_recordings(&music::region())
             .map_err(message)?
-            .into_iter()
-            .filter_map(|(index, id, code)| {
-                Some((key(index, &id), identity::normalize_isrc(&code)?))
-            })
-            .collect();
+        {
+            let Some(code) = identity::normalize_isrc(&code) else {
+                continue;
+            };
+            match codes.entry(key(index, &id)) {
+                Entry::Vacant(entry) => {
+                    entry.insert(code);
+                }
+                Entry::Occupied(mut entry) if entry.get() != &code => {
+                    conflicting_codes.insert(entry.key().clone());
+                    entry.insert(code);
+                }
+                Entry::Occupied(_) => {}
+            }
+        }
         Ok(Self {
             codes,
+            conflicting_codes,
             canonical,
             preferred,
             mode,
@@ -87,8 +108,32 @@ impl Links {
     }
 
     pub(super) fn accepts_recording(&self, from: usize, source: &Track, target: &Track) -> bool {
+        match self.recording_evidence(from, source, target) {
+            RecordingEvidence::Conflict => false,
+            RecordingEvidence::MetadataOnly => self.mode == MatchMode::Manual,
+            RecordingEvidence::Confirmed => true,
+        }
+    }
+
+    pub(super) fn accepts_saved_recording(
+        &self,
+        from: usize,
+        source: &Track,
+        target: &Track,
+    ) -> bool {
+        self.mode == MatchMode::Manual
+            || self.recording_evidence(from, source, target) != RecordingEvidence::Conflict
+    }
+
+    fn recording_evidence(&self, from: usize, source: &Track, target: &Track) -> RecordingEvidence {
         let source_key = key(from, &source.id);
         let target_key = key(1 - from, &target.id);
+        if self.requires_confirmed_recording()
+            && (self.conflicting_codes.contains(&source_key)
+                || self.conflicting_codes.contains(&target_key))
+        {
+            return RecordingEvidence::Conflict;
+        }
         let source_isrc = source.isrc.as_deref().and_then(identity::normalize_isrc);
         let target_isrc = target.isrc.as_deref().and_then(identity::normalize_isrc);
         let source_cached = self.codes.get(&source_key);
@@ -105,10 +150,7 @@ impl Links {
             .next()
             .is_some_and(|first| codes.any(|value| value != first))
         {
-            return false;
-        }
-        if self.mode == MatchMode::Manual {
-            return true;
+            return RecordingEvidence::Conflict;
         }
         let mbids = source
             .mbid
@@ -119,17 +161,20 @@ impl Links {
             .as_ref()
             .is_some_and(|(source, target)| source != target)
         {
-            return false;
+            return RecordingEvidence::Conflict;
         }
-        if (source_isrc.is_some() || source_cached.is_some())
-            && (target_isrc.is_some() || target_cached.is_some())
-        {
-            return true;
-        }
-        mbids.is_some()
+        let both_isrc = (source_isrc.is_some() || source_cached.is_some())
+            && (target_isrc.is_some() || target_cached.is_some());
+        if both_isrc
+            || mbids.is_some()
             || self.canonical.get(&source_key).is_some_and(|ids| {
                 ids.len() == 1 && ids.contains(&membership_id([SP, YA][1 - from], &target.id))
             })
+        {
+            RecordingEvidence::Confirmed
+        } else {
+            RecordingEvidence::MetadataOnly
+        }
     }
 
     pub(super) fn requires_confirmed_recording(&self) -> bool {
@@ -362,6 +407,7 @@ mod tests {
         let mut links = Links {
             canonical: HashMap::new(),
             preferred: HashMap::new(),
+            conflicting_codes: HashSet::new(),
             codes: HashMap::from([
                 (key(0, "s"), "USABC1234567".into()),
                 (key(1, "42"), "USABC1234568".into()),
@@ -390,6 +436,7 @@ mod tests {
             canonical: HashMap::new(),
             preferred: HashMap::from([(key(0, "s"), HashSet::from(["42".into()]))]),
             codes: HashMap::new(),
+            conflicting_codes: HashSet::new(),
             mode: MatchMode::BackgroundLikes,
         };
         assert!(!links.accepts_recording(0, &source, &target));

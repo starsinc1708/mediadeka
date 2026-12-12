@@ -158,7 +158,9 @@ impl Engine<'_> {
                 let skipped = matches!(decision, Some(Decision::Skip));
                 let selected = match &decision {
                     Some(saved @ Decision::Select(_)) => {
-                        let found = saved.selected(&candidates);
+                        let found = saved.selected(&candidates).filter(|&index| {
+                            links.accepts_saved_recording(from, &source, &candidates[index])
+                        });
                         status = match (found, candidates.is_empty()) {
                             (Some(_), _) => Status::Ambiguous,
                             (None, false) => Status::Ambiguous,
