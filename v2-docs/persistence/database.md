@@ -300,7 +300,7 @@ journal_mode = WAL;
 | 76 | `media.madok-wave` | `track_audio`, `track_embedding`, `track_analysis_attempt`, `recommendation_event` | proposed |
 
 Следующий свободный номер — 84. Позиции 77–83 зарезервированы за
-`media.device-sync` ([ADR-019](../decisions/ADR-019-device-sync.md), proposed).
+`media.device-sync` ([ADR-019](../decisions/ADR-019-device-sync.md), контракт принят, DDL не зарегистрирован).
 Интеграционный шаг владельца реестра: после настоящих версий 72–74
 добавить `&[crate::integrations::personalization::OUTBOX_MIGRATION]` на позицию 75
 в `app2/src/storage.rs::MIGRATIONS` только в миграционной волне с

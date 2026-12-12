@@ -11,6 +11,7 @@ flowchart TD
     shutdown[runtime.graceful-shutdown]
     database[persistence.database]
     profileBackup[persistence.profile-backup]
+    syncProtocol[media.device-sync]
     deviceSyncDecision[decision.device-sync]
     deviceSyncReview[decision.device-sync-review]
     pendingLike[decision.pending-like-intent]
@@ -441,6 +442,11 @@ flowchart TD
     deviceSync --> database
     profileBackup --> database
     profileBackup --> credentials
+    syncProtocol --> deviceSyncDecision
+    syncProtocol --> database
+    syncProtocol --> profileBackup
+    syncProtocol --> credentials
+    syncProtocol --> smartPlaylists
     deviceSyncDecision --> deviceSync
     deviceSyncDecision --> database
     deviceSyncDecision --> profileBackup
