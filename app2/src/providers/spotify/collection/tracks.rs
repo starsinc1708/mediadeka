@@ -189,7 +189,12 @@ async fn write(session: &Session, ids: &[String], liked: bool) -> Result<(), Pro
         i32::try_from(chrono::Utc::now().timestamp()).map_err(|_| invalid_response(PROVIDER))?;
     let payload = encode_write(&session.username(), ids, liked, now, &update)
         .map_err(|_| invalid_response(PROVIDER))?;
-    post(session, "/collection/v2/write", payload).await?;
+    timeout(
+        PAGE_TIMEOUT,
+        post(session, "/collection/v2/write", &payload),
+    )
+    .await
+    .map_err(|_| timed_out())??;
     Ok(())
 }
 
