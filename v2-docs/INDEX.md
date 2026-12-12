@@ -116,7 +116,7 @@
 - [ADR-011](decisions/ADR-011-shared-listening-lan.md) — граница доверия LAN-комнаты и собственный доступ к каталогу.
 - [ADR-012](decisions/ADR-012-desktop-audio-input.md) — граница входа PCM, общий тракт libmpv и внешний вывод.
 - [ADR-013](decisions/ADR-013-musicscope-scope.md) — пространства MusicScope, транзакционная смена и ключи хранения.
-- [ADR-014](decisions/ADR-014-canonical-identity.md) — единый слой идентичности, миграции 68–70 и границы fingerprint.
+- [ADR-014](decisions/ADR-014-canonical-identity.md) — личная медиатека TIM-182, идентичность записей и границы fingerprint.
 - [ADR-015](decisions/ADR-015-personalization-consent.md) — источник истины, очередь, согласие и experimental-чтения.
 - [ADR-016](decisions/ADR-016-audio-analysis.md) — собственный DSP над PCM libmpv, границы анализа и отложенный ML.
 - [ADR-017](decisions/ADR-017-audio-output-modes.md) — режимы вывода, подтверждение bit-perfect и отказ от второго движка.
