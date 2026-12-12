@@ -150,14 +150,14 @@ impl MainView {
                         .flex()
                         .flex_1()
                         .min_w_0()
-                        .overflow_x_scroll()
+                        .flex_wrap()
                         .gap(px(space::XS))
                         .children(pins.take(8).enumerate().map(|(index, pin)| {
                             let id = pin.id.clone();
                             ControlVariant::TextAction
                                 .paint(
                                     button(
-                                        format!("pinned-playlist-{index}"),
+                                        format!("pinned-playlist-{}", cover_span(&id)),
                                         pin.title.clone(),
                                         70 + index as isize,
                                     )
@@ -455,9 +455,6 @@ impl MainView {
 }
 
 fn artist_cover(entry: &Entry, edge: f32) -> Div {
-    if entry.artwork.as_deref().is_some_and(|url| !url.is_empty()) {
-        return fluid_cover(entry.artwork.as_deref(), None, edge, edge / 2.);
-    }
     let initials = entry
         .title
         .split_whitespace()
@@ -468,7 +465,7 @@ fn artist_cover(entry: &Entry, edge: f32) -> Div {
     div()
         .size(px(edge))
         .flex_none()
-        .rounded_full()
+        .relative().overflow_hidden().rounded_full()
         .bg(rgb(tokens::ELEVATED))
         .flex()
         .items_center()
@@ -477,6 +474,7 @@ fn artist_cover(entry: &Entry, edge: f32) -> Div {
         .text_color(rgb(tokens::PRIMARY))
         .font_weight(gpui::FontWeight::MEDIUM)
         .child(initials)
+        .child(crate::ui::fluid_glass::artwork::thumbnail(entry.artwork.as_deref(), None, px(edge / 2.), false))
 }
 
 pub(super) fn collection_subtitle(entry: &Entry) -> Cow<'_, str> {

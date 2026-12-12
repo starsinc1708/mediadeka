@@ -134,7 +134,7 @@ impl ShelfLabels {
 }
 
 impl MainView {
-    pub(super) fn home_personal_mix_section(
+    pub(in crate::ui::home) fn home_personal_mix_section(
         &self,
         category: Category,
         layout: Layout,

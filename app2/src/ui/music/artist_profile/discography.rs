@@ -337,7 +337,7 @@ impl MainView {
         width: f32,
         top_clearance: Pixels,
         cx: &Context<Self>,
-    ) -> Option<Div> {
+    ) -> Option<gpui::Stateful<Div>> {
         let profile = detail.artist.as_ref()?;
         if profile.releases.is_empty() {
             return None;

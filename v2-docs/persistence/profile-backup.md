@@ -56,7 +56,7 @@ integrity       = { algorithm: "sha256", digest: <hex> }
 
 | Раздел | Источник | Содержимое |
 | --- | --- | --- |
-| `settings` | `appearance`, `interface_language`, `workspace_route`, `right_panel`, `collection_layout`, `track_density`, `mini_player_geometry`, `sound_preferences`, `listening_preferences`, `like_destinations`, `sound_download_disabled`, `antislop_*` | Оформление, язык, маршрут, панель, вид коллекций, мини-плеер, звук, назначения лайков и фильтр Антислоп |
+| `settings` | `appearance`, `interface_language`, `workspace_route`, `right_panel`, `collection_layout`, `track_density`, `mini_player_geometry`, `sound_preferences`, `listening_preferences`, `like_destinations`, `sound_download_disabled`, `antislop_*` | Оформление, язык, маршрут, панель, вид альбомов, плейлистов и исполнителей, мини-плеер, звук, назначения лайков и фильтр Антислоп |
 | `playlists` | `local_playlist`, `local_playlist_track`, `local_playlist_folder` | Локальные плейлисты с порядком, метаданными и путями |
 | `likes` | `favorite_track`, `liked_local_record` | Избранное и локальные лайки |
 | `pins` | `pinned_object` | Закреплённые плейлисты, альбомы, исполнители и станции |

@@ -325,7 +325,7 @@ fn shade(input: ShaderInput) -> vec4<f32> {
             + motif * mix(1.02, 0.76, glass_mask) * reading;
         color = mix(color, tinted, light.context.coverage * 0.92);
     }
-    let spill = (0.14 * light.hot + 0.06 * light.rose) * (0.60 + 0.40 * context.intensity)
+    let spill = (0.14 * light.hot + 0.06 * light.rose) * context.intensity
         * influence * (1.0 - dock_grade) * (0.92 + 0.14 * light.energy);
     color += spill;
     let caustic = junction_caustic(caustic_ray * dimensions, junction, light);

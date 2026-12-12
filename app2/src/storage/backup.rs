@@ -2554,7 +2554,7 @@ impl SettingsSection {
             }
         }
         for layout in &self.collection_layout {
-            if !matches!(layout.kind.as_str(), "albums" | "playlists")
+            if !matches!(layout.kind.as_str(), "albums" | "playlists" | "artists")
                 || !matches!(layout.view.as_str(), "grid" | "list" | "compact")
                 || !(112..=256).contains(&layout.card_edge)
             {
@@ -3494,7 +3494,7 @@ mod tests {
         connection
             .execute(
                 "INSERT INTO collection_layout (kind, view, card_edge)
-                 VALUES ('albums', 'grid', 180)",
+                 VALUES ('albums', 'grid', 180), ('artists', 'list', 160)",
                 [],
             )
             .unwrap();
