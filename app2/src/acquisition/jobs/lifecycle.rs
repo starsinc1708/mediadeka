@@ -264,21 +264,25 @@ impl JobStore {
             if !matches!(state.as_str(), "downloading" | "verifying") {
                 continue;
             }
+            let mut next_state = "queued";
             if let (Some(hash), Some(ext), Some(quality)) = (digest, ext, quality) {
-                let dest = files::destination(&self.library, &hash, &ext)?;
-                if files::regular_if_present(&dest)?
-                    && super::publish::matches_file(&dest, &hash, expected)?
-                {
-                    tx.execute(
-                        "INSERT OR IGNORE INTO assets(digest,extension,size,quality) VALUES (?1,?2,?3,?4)",
-                        params![hash, ext, expected as i64, quality],
-                    )
-                    .map_err(error)?;
-                    tx.execute("UPDATE jobs SET state='published',received=expected,discard_part=1,pending_quality=NULL WHERE id=?1",[id]).map_err(error)?;
-                    continue;
+                let published = files::destination(&self.library, &hash, &ext)
+                    .and_then(|dest| super::publish::matches_file(&dest, &hash, expected));
+                match published {
+                    Ok(true) => {
+                        tx.execute(
+                            "INSERT OR IGNORE INTO assets(digest,extension,size,quality) VALUES (?1,?2,?3,?4)",
+                            params![hash, ext, expected as i64, quality],
+                        )
+                        .map_err(error)?;
+                        tx.execute("UPDATE jobs SET state='published',received=expected,discard_part=1,pending_quality=NULL WHERE id=?1",[id]).map_err(error)?;
+                        continue;
+                    }
+                    Ok(false) => {}
+                    Err(_) => next_state = "failed",
                 }
             }
-            tx.execute("UPDATE jobs SET state='queued',digest=NULL,extension=NULL,pending_quality=NULL,generation=generation+1 WHERE id=?1",[id]).map_err(error)?;
+            tx.execute("UPDATE jobs SET state=?2,digest=NULL,extension=NULL,pending_quality=NULL,generation=generation+1 WHERE id=?1",params![id,next_state]).map_err(error)?;
         }
         tx.commit().map_err(error)
     }
