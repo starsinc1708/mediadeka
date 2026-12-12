@@ -356,12 +356,6 @@ impl MainView {
         let mut content = collection_tile(record);
         let credit = match &key {
             CollectionKey::LocalAlbum { artist, .. } => Some(artist.as_str()),
-            CollectionKey::Playlist(key) if layout.editorial => self
-                .history
-                .rows()
-                .iter()
-                .find(|row| row.key == *key && !row.track.artist.trim().is_empty())
-                .map(|row| row.track.artist.as_str()),
             CollectionKey::Playlist(_) => None,
         }
         .filter(|artist| !artist.trim().is_empty())

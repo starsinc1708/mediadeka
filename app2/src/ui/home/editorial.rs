@@ -146,7 +146,7 @@ impl MainView {
             (None, Some(settings)) if !enabled => (
                 settings.into_any_element(),
                 crate::tr!("home.wave-editorial-off"),
-                None,
+                Some(self.home_library_action(layout, cx)),
             ),
             (None, settings) => (
                 self.home_library_action(layout, cx).into_any_element(),
