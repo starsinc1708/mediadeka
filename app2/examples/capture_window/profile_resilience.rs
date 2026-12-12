@@ -86,9 +86,15 @@ pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> gpui::Result<()> 
                 &json!({ "before_close": position(&saved), "persisted_ms": checkpoint_ms, "restored": position(&state) }),
             )?;
             checkpoint(view, &output, "reopened", &state, &mut cx)?;
+            require(
+                persisted["space_selection"]["kind"] == "profile"
+                    && persisted["space_selection"]["provider"] == "jellyfin"
+                    && persisted["space_selection"]["account"] == BETA
+                    && state["library_accounts"] == json!([BETA]),
+                "Restart did not restore the persisted music space",
+                &json!({ "persisted": persisted["space_selection"], "restored": state["library_accounts"] }),
+            )?;
             click(raw, "studio-library", &mut cx)?;
-            click(raw, "library-source-select", &mut cx)?;
-            choose_scope(raw, "library-space-jellyfin", &mut cx)?;
             let scope = await_library(view, &mut cx, "reopened account projection", |state| {
                 state["pending"] == false
                     && state["tracks"] == 2
@@ -317,7 +323,7 @@ async fn exercise(
     .await?;
     checkpoint(view, output, "local-playback", &playing, cx)?;
     click(raw, "player-play", cx)?;
-    await_state(view, cx, "pause local playback", |state| {
+    let paused_player = await_state(view, cx, "pause local playback", |state| {
         state["paused"] == true
     })
     .await?;
@@ -420,6 +426,12 @@ async fn exercise(
     .await?;
     checkpoint(view, output, "recovered", &recovered, cx)?;
 
+    click(raw, "library-source-select", cx)?;
+    choose_scope(raw, "library-space-jellyfin", cx)?;
+    let alpha_selected = await_state(view, cx, "first account space", |state| {
+        state["library_accounts"] == json!([ALPHA])
+    })
+    .await?;
     stand.hold_account(Some(ALPHA));
     let before_switch = stand.held_account_requests();
     refresh(view, cx)?;
@@ -430,10 +442,15 @@ async fn exercise(
     view.update(cx, |view, _, cx| {
         view.disconnect_resilience_account_for_capture(cx)
     })?;
-    await_state(view, cx, "first account disconnected", |state| {
+    let disconnected = await_state(view, cx, "first account disconnected", |state| {
         state["ready"] == true && state["jellyfin_connected"] == false
     })
     .await?;
+    require(
+        disconnected["library_accounts"] == json!([]),
+        "Disconnected profile remained in the music space",
+        &disconnected,
+    )?;
     let beta = MainView::connect_jellyfin_stand_for_capture(server, BETA.into())
         .await
         .map_err(io::Error::other)?;
@@ -473,6 +490,13 @@ async fn exercise(
         "New account was not selected as the sole library scope",
         &selected,
     )?;
+    require(
+        ["queue", "current", "position_seconds", "paused"]
+            .iter()
+            .all(|key| selected[*key] == paused_player[*key]),
+        "Account replacement or switching space changed playback",
+        &json!({ "before": paused_player, "after": selected }),
+    )?;
     let tree = accessibility(raw, &output.join("account-scope-a11y.json"), cx)?;
     require_track_markers(&tree, "Профиль B")?;
     checkpoint(
@@ -482,8 +506,12 @@ async fn exercise(
         &json!({
             "ui": switched,
             "collection": scope,
+            "first_account_space": alpha_selected,
             "held_before_disconnect": held,
             "old_account_response_socket_write": response_write,
+            "disconnected": disconnected,
+            "player_before": paused_player,
+            "player_after": selected,
         }),
         cx,
     )?;
@@ -713,8 +741,21 @@ fn integrity(profile: &Path) -> gpui::Result<Value> {
         [],
         |row| row.get(0),
     )?;
+    let space_selection = database.query_row(
+        "SELECT scope_kind, provider, profile_id FROM space_selection WHERE id = 1",
+        [],
+        |row| {
+            let profile: String = row.get(2)?;
+            Ok(json!({
+                "kind": row.get::<_, String>(0)?,
+                "provider": row.get::<_, String>(1)?,
+                "account": profile.rsplit_once('#').map(|(_, account)| account),
+            }))
+        },
+    )?;
     let summary = json!({
         "integrity": integrity,
+        "space_selection": space_selection,
         "foreign_key_violations": foreign_key_violations,
         "queue_position_ms": queue_position_ms,
     });
