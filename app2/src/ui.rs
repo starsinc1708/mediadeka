@@ -155,7 +155,8 @@ pub fn run_desktop() {
                         .await;
                 })
                 .detach();
-                let _ = handle.update(cx, |_, window, cx| {
+                let _ = handle.update(cx, |view, window, cx| {
+                    view.start_transfer_sync(cx);
                     cx.on_next_frame(window, |_, window, cx| {
                         cx.on_next_frame(window, |view, window, cx| {
                             if view.shutdown_window.is_none() && view.desktop_tray.is_none() {
@@ -457,6 +458,7 @@ pub struct MainView {
     integration_controls: settings::IntegrationControls,
     settings_sections: [FocusHandle; settings::SETTINGS_SECTIONS.len()],
     settings_connections_jump: bool,
+    transfer: settings::TransferUi,
     sound_settings: settings::SoundSettings,
     suppression: settings::SuppressionSettings,
     antislop: settings::AntislopSettings,
@@ -745,6 +747,7 @@ impl MainView {
             integration_controls: settings::IntegrationControls::new(cx),
             settings_sections: std::array::from_fn(|_| cx.focus_handle()),
             settings_connections_jump: false,
+            transfer: settings::TransferUi::new(cx),
             suppression: settings::SuppressionSettings::new(cx),
             antislop: settings::AntislopSettings::new(cx),
             playlist_visibility: playlist::visibility::VisibilitySettings::default(),
