@@ -95,6 +95,9 @@ mod studio;
 #[path = "capture_window/sync_stage.rs"]
 mod sync_stage;
 #[cfg(windows)]
+#[path = "capture_window/transfer.rs"]
+mod transfer;
+#[cfg(windows)]
 #[path = "capture_window/video_library.rs"]
 mod video_library;
 
@@ -361,6 +364,14 @@ fn main() -> gpui::Result<()> {
             return Err(io::Error::other("Лишний аргумент проверки UIA галереи Sonora.").into());
         }
         return settings::host_sonora_gallery();
+    }
+    #[cfg(windows)]
+    if output.as_os_str() == "--transfer" || output.as_os_str() == "--transfer-150" {
+        let evidence = arguments.next().map(PathBuf::from);
+        if let (Some(evidence), None) = (evidence, arguments.next()) {
+            return transfer::run(evidence, output.as_os_str() == "--transfer-150");
+        }
+        return Err(io::Error::other("--transfer or --transfer-150 <evidence directory>").into());
     }
     #[cfg(windows)]
     if output.as_os_str() == "--settings" {

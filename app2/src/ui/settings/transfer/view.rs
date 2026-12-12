@@ -1,6 +1,6 @@
 use gpui::{
-    Context, Div, ElementId, FontWeight, Role, SharedString, Stateful, Toggled, Window, canvas,
-    div, prelude::*, px,
+    AnyElement, Context, Div, ElementId, FontWeight, IntoElement, Role, SharedString, Stateful,
+    Toggled, Window, canvas, div, prelude::*, px,
 };
 use guise::{Icon, IconName};
 
@@ -12,7 +12,8 @@ use crate::{
     ui::{
         Escape,
         components::{
-            Activate, button, glass_control::Tone, music::cover, scrollbar::set_handle_offset,
+            Activate, button, focus_reveal::RevealFocusedItem, glass_control::Tone, music::cover,
+            scrollbar::set_handle_offset,
         },
         fluid_glass::tokens::{radius, size, space, text},
         music::detail_style::duration_label,
@@ -162,19 +163,22 @@ impl MainView {
                 cx.stop_propagation();
             }))
             .child(
-                div()
-                    .id("transfer-step")
-                    .accessibility_id("transfer-step")
-                    .role(Role::Heading)
-                    .aria_label(step)
-                    .track_focus(&transfer.step)
-                    .tab_index(1)
-                    .tab_stop(false)
-                    .border_1()
-                    .border_color(crate::ui::theme::transparent())
-                    .focus_visible(|style| style.border_color(crate::ui::theme::focus_ring()))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(step),
+                self.reveal_transfer_control(
+                    "transfer-step-reveal",
+                    div()
+                        .id("transfer-step")
+                        .accessibility_id("transfer-step")
+                        .role(Role::Heading)
+                        .aria_label(step)
+                        .track_focus(&transfer.step)
+                        .tab_index(1)
+                        .tab_stop(false)
+                        .border_1()
+                        .border_color(crate::ui::theme::transparent())
+                        .focus_visible(|style| style.border_color(crate::ui::theme::focus_ring()))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(step),
+                ),
             );
         if transfer.accounts.is_none() {
             let missing = [ProviderId::Spotify, ProviderId::YandexMusic]
@@ -582,27 +586,35 @@ impl MainView {
                     title = track.title,
                     info = track_metadata(track, destination),
                 );
+                self.reveal_transfer_control(
+                    format!("transfer-candidate-reveal-{index}-{choice}"),
+                    self.transfer_choice(
+                        format!("transfer-candidate-{index}-{choice}"),
+                        label,
+                        20,
+                        Role::RadioButton,
+                        row.selected == Some(choice),
+                        enabled,
+                        Action::Candidate(index, Some(choice)),
+                        cx,
+                    )
+                    .child(
+                        cover(track.cover.as_deref(), size::XS, radius::CONTROL, false).flex_none(),
+                    ),
+                )
+            }))
+            .child(self.reveal_transfer_control(
+                format!("transfer-skip-reveal-{index}"),
                 self.transfer_choice(
-                    format!("transfer-candidate-{index}-{choice}"),
-                    label,
+                    ("transfer-skip", index),
+                    tr!("transfer.skip-match"),
                     20,
                     Role::RadioButton,
-                    row.selected == Some(choice),
+                    !unresolved && row.selected.is_none(),
                     enabled,
-                    Action::Candidate(index, Some(choice)),
+                    Action::Candidate(index, None),
                     cx,
-                )
-                .child(cover(track.cover.as_deref(), size::XS, radius::CONTROL, false).flex_none())
-            }))
-            .child(self.transfer_choice(
-                ("transfer-skip", index),
-                tr!("transfer.skip-match"),
-                20,
-                Role::RadioButton,
-                !unresolved && row.selected.is_none(),
-                enabled,
-                Action::Candidate(index, None),
-                cx,
+                ),
             ))
     }
 
@@ -826,6 +838,22 @@ impl MainView {
                     cx,
                 )),
         )
+    }
+
+    fn reveal_transfer_control(
+        &self,
+        id: impl Into<ElementId>,
+        control: impl IntoElement,
+    ) -> AnyElement {
+        RevealFocusedItem {
+            id: id.into(),
+            item: control.into_any_element(),
+            scroll: self.scroll.clone(),
+            top_clearance: gpui::Pixels::ZERO,
+            #[cfg(all(test, windows, feature = "capture"))]
+            capture: None,
+        }
+        .into_any_element()
     }
 
     fn transfer_button(

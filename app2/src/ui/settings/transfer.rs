@@ -417,14 +417,22 @@ impl MainView {
                 if !fixture && !transfer_account_matches(expected.as_ref())? {
                     return Err(crate::tr!("transfer.accounts-changed").to_owned());
                 }
-                #[cfg(feature = "capture")]
-                if fixture && matches!(command, Command::Preview(_)) {
-                    return Ok(Outcome::Preview(transfer::fixture()));
-                }
-                command.run(&running, &|done, total| {
+                let progress = |done, total| {
                     *published.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
                         (done, total);
-                })
+                };
+                #[cfg(feature = "capture")]
+                if fixture && matches!(command, Command::Preview(_)) {
+                    for done in 0..4 {
+                        progress(done, 4);
+                        std::thread::sleep(Duration::from_millis(240));
+                        if running.load(Ordering::Relaxed) {
+                            return Err(crate::tr!("transfer.paused").to_owned());
+                        }
+                    }
+                    return Ok(Outcome::Preview(transfer::fixture()));
+                }
+                command.run(&running, &progress)
             });
             tokio::pin!(work);
             let result = loop {
@@ -570,5 +578,21 @@ mod tests {
         assert_eq!(request.direction, FORWARD);
         assert!(!request.likes);
         assert_eq!(request.playlists, ["source-first", "source-last"]);
+    }
+
+    #[test]
+    fn ambiguous_rows_block_confirmation_until_chosen_or_skipped() {
+        let mut preview = Preview::new(transfer::fixture());
+        let index = preview.row_index(0);
+        assert_eq!(preview.plan.rows[index].status, Status::Ambiguous);
+        assert!(!preview.can_confirm());
+        preview.decide(index, Some(99));
+        assert!(!preview.can_confirm());
+        preview.decide(index, Some(1));
+        assert!(preview.can_confirm());
+        assert_eq!(preview.plan.rows[index].selected, Some(1));
+        preview.decide(index, None);
+        assert!(preview.can_confirm());
+        assert_eq!(preview.plan.rows[index].selected, None);
     }
 }
