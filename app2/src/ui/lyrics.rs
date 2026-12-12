@@ -226,8 +226,12 @@ impl LyricsView {
             playing_entry.is_some_and(|playing| inspected.same_recording(playing))
         });
         let prepare_playing = playing_entry.filter(|_| !follows_playback);
-        self.prefetch
-            .reconcile(entry, prepare_playing.into_iter().chain(player.upcoming()));
+        self.prefetch.reconcile(
+            entry,
+            prepare_playing
+                .into_iter()
+                .chain(player.preparation_entries()),
+        );
         let entry_changed = self.entry.as_ref() != entry;
         let follows_playback_changed = self.follows_playback != follows_playback;
         self.follows_playback = follows_playback;

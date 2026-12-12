@@ -14,9 +14,10 @@ use guise::{Icon, IconName};
 
 use crate::{
     playback::{
-        AudioQuality, AudioSupport, PlaybackMode, SleepTimer, SoundDetails, SoundSource,
-        SourceOption, available_sources,
+        AudioQuality, AudioSupport, ExternalPlayback, PlaybackMode, PreparationStatus, SleepTimer,
+        SoundDetails, SoundSource, SourceOption, UpcomingPreparation, available_sources,
     },
+    providers::ProviderId,
     ui::{
         Escape,
         assets::provider_mark,
@@ -320,6 +321,19 @@ impl PlayerBar {
         }
     }
 
+    fn sound_collection(&self) -> Option<&'static str> {
+        self.current().map(|entry| {
+            entry.playlist.provider().map_or_else(
+                || crate::tr!("player.local-collection"),
+                ProviderId::display_name,
+            )
+        })
+    }
+
+    fn has_next_preparation_target(&self) -> bool {
+        !self.in_shared_room() && self.upcoming().next().is_some()
+    }
+
     pub(super) fn sound_control(&self, labeled: bool, cx: &Context<Self>) -> Option<Div> {
         let source = self.playback.loaded_sound_source().copied();
         let quality_label = crate::tr!("player.sound-quality");
@@ -332,6 +346,37 @@ impl PlayerBar {
             || crate::tr!("player.sound-and-timer").into(),
             |source| stream_summary(source, quality),
         );
+        let upcoming = self.playback.preparation().first();
+        let collection = self
+            .sound_collection()
+            .map(|collection| crate::trf!("player.collection-summary", collection));
+        let engine = source
+            .and(self.playback.playback_mode())
+            .map(|mode| crate::trf!("player.engine-summary", engine = engine_label(mode)));
+        let next = upcoming
+            .map(preparation_summary)
+            .or_else(|| {
+                self.has_next_preparation_target()
+                    .then(|| crate::tr!("player.preparation-inactive").into())
+            })
+            .map(|preparation| crate::trf!("player.preparation-next-summary", preparation));
+        let description = [
+            Some(
+                if timer_active {
+                    crate::tr!("player.sleep-on")
+                } else {
+                    quality_label
+                }
+                .into(),
+            ),
+            collection,
+            engine,
+            next,
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" · ");
         let expanded = self.sound_popover.open;
         let icon = source.filter(|_| !timer_active).map_or_else(
             || {
@@ -354,13 +399,9 @@ impl PlayerBar {
             )
             .track_focus(&self.sound_popover.trigger)
             .aria_expanded(expanded)
-            .aria_description(if timer_active {
-                crate::tr!("player.sleep-on")
-            } else {
-                quality_label
-            })
+            .aria_description(description.clone())
             .when(!expanded, |control| {
-                control.tooltip(guise::tooltip(format!("{quality_label} · {label}")))
+                control.tooltip(guise::tooltip(format!("{label} · {description}")))
             })
             .h(px(space::XL))
             .max_w(px(QUALITY_COMPACT_WIDTH))
@@ -376,6 +417,19 @@ impl PlayerBar {
                     },
                     |quality| quality.compact_label(),
                 )))
+            })
+            .when_some(upcoming, |trigger, item| {
+                let icon = match item.status {
+                    PreparationStatus::Preparing => IconName::LoaderCircle,
+                    PreparationStatus::SourceReady => IconName::Link,
+                    PreparationStatus::AudioReady => IconName::Check,
+                    PreparationStatus::Unavailable => IconName::X,
+                };
+                trigger.child(
+                    div()
+                        .flex_none()
+                        .child(Icon::new(icon).pixel_size(px(13.)).color(secondary())),
+                )
             })
             .on_activate(cx.listener(|bar, _, window, cx| bar.toggle_sound_popover(window, cx)));
         Some(self.sound_popover.anchor.capture(trigger))
@@ -395,7 +449,7 @@ impl PlayerBar {
             return Some(self.source_list_panel(list, window, cx));
         }
         let material = controls::material(cx);
-        let layout = MenuLayout::new(window, 290.);
+        let layout = MenuLayout::new(window, 360.);
         let (source, details) = self.sound_report();
         let can_choose_source = self.current().is_some()
             && !self.in_shared_room()
@@ -403,29 +457,87 @@ impl PlayerBar {
         let failed_source = self.playback.failed_audio_choice();
         let failed_strict = self.playback.failed_strict_source();
         let mut fields = Vec::new();
-        if let Some(source) = source {
+        if let Some(collection) = self.sound_collection() {
+            fields.push((
+                "player-sound-collection",
+                crate::tr!("player.metadata-collection"),
+                collection.to_owned(),
+            ));
+        }
+        let audio_source = if let Some(source) = source {
             let audio = details.audio_profile.as_ref().map_or_else(
                 || source.label().to_owned(),
                 |profile| format!("{} · {profile}", source.label()),
             );
-            fields.push((crate::tr!("track.source"), audio));
+            (crate::tr!("track.audio-source"), audio)
         } else if let Some((option, _)) = failed_source {
-            fields.push((crate::tr!("player.audio-source-failed"), option.label()));
+            (crate::tr!("player.audio-source-failed"), option.label())
         } else if let Some(provider) = failed_strict {
-            fields.push((
+            (
                 crate::tr!("player.audio-source-failed"),
-                self.playback
-                    .sound_details()
+                details
                     .reason
                     .clone()
                     .unwrap_or_else(|| provider.display_name().to_owned()),
-            ));
+            )
         } else {
+            (
+                crate::tr!("track.audio-source"),
+                crate::tr!("player.sound-unreported").to_owned(),
+            )
+        };
+        fields.push(("player-sound-audio-source", audio_source.0, audio_source.1));
+        if self.current().is_some() {
+            let quality = source.and(details.quality.as_ref()).map_or_else(
+                || crate::tr!("player.sound-unreported").into(),
+                AudioQuality::label,
+            );
             fields.push((
-                crate::tr!("track.source"),
-                crate::tr!("player.identifying").to_owned(),
+                "player-sound-actual-quality",
+                crate::tr!("player.actual-quality"),
+                quality,
+            ));
+            let mode = source.and(self.playback.playback_mode());
+            let engine = mode.map_or(crate::tr!("player.sound-unreported"), engine_label);
+            fields.push((
+                "player-sound-engine",
+                crate::tr!("player.playback-engine"),
+                engine.into(),
+            ));
+            let capabilities = self.playback_capabilities();
+            if matches!(mode, Some(PlaybackMode::External(_)))
+                && capabilities.fft == AudioSupport::Unavailable
+                && capabilities.equalizer == AudioSupport::Unavailable
+            {
+                fields.push((
+                    "player-sound-signal-processing",
+                    crate::tr!("player.signal-processing"),
+                    crate::tr!("player.fft-eq-unavailable").into(),
+                ));
+            }
+        }
+        let preparation = self.playback.preparation();
+        const NEXT_ID: &str = "player-sound-preparation-next";
+        let next_label = crate::tr!("player.preparation-next");
+        if preparation.is_empty() && self.has_next_preparation_target() {
+            fields.push((
+                NEXT_ID,
+                next_label,
+                crate::tr!("player.preparation-inactive").into(),
             ));
         }
+        fields.extend(
+            preparation
+                .iter()
+                .zip([
+                    (NEXT_ID, next_label),
+                    (
+                        "player-sound-preparation-following",
+                        crate::tr!("player.preparation-following"),
+                    ),
+                ])
+                .map(|(item, (id, label))| (id, label, preparation_summary(item))),
+        );
         if self
             .sound_popover
             .original
@@ -433,6 +545,7 @@ impl PlayerBar {
             .is_some_and(|check| check.generation == self.playback.generation() && check.verified)
         {
             fields.push((
+                "player-sound-offline-original",
                 crate::tr!("player.offline-availability"),
                 crate::tr!("sound.verified-local-original").into(),
             ));
@@ -444,49 +557,43 @@ impl PlayerBar {
                 .iter()
                 .find(|device| device.id == output)
                 .map_or(output, |device| device.label.as_str());
-            fields.push((crate::tr!("player.active-audio-output"), output.to_owned()));
+            fields.push((
+                "player-sound-active-output",
+                crate::tr!("player.active-audio-output"),
+                output.to_owned(),
+            ));
         }
         if source.is_some()
             && let Some(fallback) = details.source_fallback
         {
             if let Some(label) = fallback.profile_label() {
-                fields.push((crate::tr!("settings.audio-source-priority"), label));
+                fields.push((
+                    "player-sound-priority",
+                    crate::tr!("settings.audio-source-priority"),
+                    label,
+                ));
             }
             if let Some(label) = fallback.version_label() {
-                fields.push((crate::tr!("player.recording-version"), label.to_owned()));
-            }
-        }
-        if let Some(mode) = self.playback.playback_mode() {
-            let label = match mode {
-                PlaybackMode::Internal => crate::tr!("player.playback-internal"),
-                PlaybackMode::External(_) => crate::tr!("player.playback-external"),
-            };
-            fields.push((crate::tr!("player.playback-mode"), label.into()));
-            let capabilities = self.playback_capabilities();
-            if matches!(mode, PlaybackMode::External(_))
-                && capabilities.fft == AudioSupport::Unavailable
-                && capabilities.equalizer == AudioSupport::Unavailable
-            {
                 fields.push((
-                    crate::tr!("player.signal-processing"),
-                    crate::tr!("player.fft-eq-unavailable").into(),
+                    "player-sound-recording-version",
+                    crate::tr!("player.recording-version"),
+                    label.to_owned(),
                 ));
             }
         }
-        if let Some(quality) = &details.quality {
-            fields.push((crate::tr!("track.codec"), quality.codec_label()));
-            if quality.sample_rate_hz != 0 {
-                fields.push((crate::tr!("track.sample-rate"), quality.sample_rate_label()));
-            }
-            if let Some(bitrate) = quality.bitrate_label() {
-                fields.push((crate::tr!("track.bitrate"), bitrate));
-            }
-        }
         if let Some(decoded) = &details.decoded_signal {
-            fields.push((crate::tr!("player.decoded-signal"), decoded.label()));
+            fields.push((
+                "player-sound-decoded",
+                crate::tr!("player.decoded-signal"),
+                decoded.label(),
+            ));
         }
         if let Some(output) = &details.output_signal {
-            fields.push((crate::tr!("player.output-signal"), output.label()));
+            fields.push((
+                "player-sound-output",
+                crate::tr!("player.output-signal"),
+                output.label(),
+            ));
         }
         let can_retry = can_choose_source && failed_source.is_some();
         let can_ignore_strict = can_choose_source && failed_strict.is_some();
@@ -538,8 +645,15 @@ impl PlayerBar {
                             })),
                     ),
             )
-            .children(fields.into_iter().map(|(field, value)| {
+            .children(fields.into_iter().map(|(id, field, value)| {
                 div()
+                    .id(id)
+                    .accessibility_id(id)
+                    .role(Role::Label)
+                    .aria_label(field)
+                    .aria_value(value.clone())
+                    .tooltip(guise::tooltip(format!("{field} · {value}")))
+                    .flex_none()
                     .flex()
                     .h(px(layout.item_height))
                     .items_center()
@@ -547,15 +661,14 @@ impl PlayerBar {
                     .px(px(space::SM))
                     .gap(px(space::SM))
                     .text_size(px(text::CAPTION))
-                    .child(div().flex_none().text_color(secondary()).child(field))
                     .child(
                         div()
-                            .id(field)
-                            .min_w_0()
+                            .max_w(px(152.))
                             .truncate()
-                            .tooltip(guise::tooltip(value.clone()))
-                            .child(value),
+                            .text_color(secondary())
+                            .child(field),
                     )
+                    .child(div().min_w_0().truncate().child(value))
             }))
             .when(can_ignore_strict, |panel| {
                 use crate::playback::Playback;
@@ -716,6 +829,28 @@ impl PlayerBar {
                 ),
         )
     }
+}
+
+fn engine_label(mode: PlaybackMode) -> &'static str {
+    match mode {
+        PlaybackMode::Internal => "libmpv",
+        PlaybackMode::External(ExternalPlayback::Delegated) => "Spotify Soloist",
+        PlaybackMode::External(ExternalPlayback::Renderer { .. }) => "UPnP/DLNA",
+    }
+}
+
+fn preparation_summary(item: &UpcomingPreparation) -> String {
+    let status = match item.status {
+        PreparationStatus::Preparing => crate::tr!("player.preparation-running"),
+        PreparationStatus::SourceReady => crate::tr!("player.preparation-source-ready"),
+        PreparationStatus::AudioReady => crate::tr!("player.preparation-audio-ready"),
+        PreparationStatus::Unavailable => crate::tr!("player.preparation-unavailable"),
+    };
+    crate::trf!(
+        "player.preparation-summary",
+        status,
+        track = item.entry.track.localized_title()
+    )
 }
 
 fn stream_summary(source: SoundSource, quality: Option<&AudioQuality>) -> String {
