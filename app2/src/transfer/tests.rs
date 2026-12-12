@@ -46,7 +46,7 @@ fn matching_keeps_editions_separate_and_requires_evidence() {
             ..other.clone()
         },
         TransferTrack {
-            artists: vec!["Another".into()],
+            artists: vec!["Ensemble".into(), "Another".into()],
             ..other.clone()
         },
     ] {
@@ -55,6 +55,13 @@ fn matching_keeps_editions_separate_and_requires_evidence() {
             Status::Ambiguous
         );
     }
+    let unrelated = TransferTrack {
+        artists: vec!["Another".into()],
+        ..other.clone()
+    };
+    let (status, hits) = rank(&source, &[unrelated], Default::default());
+    assert_eq!(status, Status::Missing);
+    assert!(hits.is_empty());
     source.isrc = Some("USABC2412345".into());
     let conflict = TransferTrack {
         isrc: Some("USABC2412346".into()),
