@@ -71,20 +71,24 @@ pub(super) fn insertions(
 struct Sending {
     position: usize,
     ids: Vec<String>,
+    #[serde(default)]
+    minimum_length: usize,
 }
 
 impl Sending {
     fn visible(&self, list: &Destination, to: usize) -> bool {
-        list.tracks
-            .get(self.position..self.position.saturating_add(self.ids.len()))
-            .is_some_and(|slice| {
-                slice.iter().zip(&self.ids).all(|(track, id)| {
-                    track
-                        .id
-                        .as_deref()
-                        .is_some_and(|actual| key(to, actual) == key(to, id))
+        list.tracks.len() >= self.minimum_length
+            && list
+                .tracks
+                .get(self.position..self.position.saturating_add(self.ids.len()))
+                .is_some_and(|slice| {
+                    slice.iter().zip(&self.ids).all(|(track, id)| {
+                        track
+                            .id
+                            .as_deref()
+                            .is_some_and(|actual| key(to, actual) == key(to, id))
+                    })
                 })
-            })
     }
 }
 
@@ -99,10 +103,7 @@ impl Engine<'_> {
         let api = &self.api[to];
         match id {
             Some(id) => {
-                let list = api.playlist(id, self.cancel).map_err(message)?;
-                if !list.playlist.owned {
-                    return Err(crate::tr!("transfer.invalid").into());
-                }
+                let list = api.editable_playlist(id, self.cancel).map_err(message)?;
                 Ok(Destination {
                     id: Some(id.to_owned()),
                     tracks: list.tracks,
@@ -144,9 +145,6 @@ impl Engine<'_> {
                     .into_iter()
                     .filter(|p| p.owned && p.title == token);
                 let Some(created) = found.next() else {
-                    if !self.journal.recent("creating", &item).map_err(message)? {
-                        self.journal.remove("creating", &item).map_err(message)?;
-                    }
                     return Err(crate::tr!("transfer.uncertain").into());
                 };
                 if found.next().is_some() {
@@ -155,6 +153,7 @@ impl Engine<'_> {
                 created.id
             } else {
                 let token = format!("Mediadeka · {}", catalog()?);
+                check(self.cancel)?;
                 self.journal
                     .put("creating", &item, &token)
                     .map_err(message)?;
@@ -178,7 +177,7 @@ impl Engine<'_> {
                                 | ErrorKind::Expired
                                 | ErrorKind::InvalidInput
                                 | ErrorKind::RateLimited { .. }
-                                | ErrorKind::Cancelled
+                                | ErrorKind::QuotaExceeded
                                 | ErrorKind::Revoked
                         ) {
                             self.journal.remove("creating", &item).map_err(message)?;
@@ -190,6 +189,7 @@ impl Engine<'_> {
             self.journal.put("playlist", &item, &id).map_err(message)?;
             id
         };
+        let mut verified = false;
         if self
             .journal
             .get::<String>("creating", &item)
@@ -197,6 +197,11 @@ impl Engine<'_> {
             .is_some()
         {
             self.guard()?;
+            let created = api.editable_playlist(&id, self.cancel).map_err(message)?;
+            if created.playlist.private == Some(false) {
+                return Err(crate::tr!("transfer.uncertain").into());
+            }
+            verified = true;
             api.set_playlist_title(&id, &list.title, self.cancel)
                 .map_err(message)?;
             self.journal.remove("creating", &item).map_err(message)?;
@@ -209,11 +214,23 @@ impl Engine<'_> {
                 .is_none()
         {
             self.guard()?;
+            if !verified {
+                api.editable_playlist(&id, self.cancel).map_err(message)?;
+                verified = true;
+            }
             match api.set_playlist_description(&id, description, self.cancel) {
                 Ok(()) => self
                     .journal
                     .put("description", &item, &true)
                     .map_err(message)?,
+                Err(error)
+                    if matches!(
+                        error.kind,
+                        ErrorKind::QuotaExceeded | ErrorKind::RateLimited { .. }
+                    ) =>
+                {
+                    return Err(message(error));
+                }
                 Err(error) => report.errors.push(format!("{} · {error}", list.title)),
             }
         }
@@ -225,11 +242,22 @@ impl Engine<'_> {
                 .is_none()
         {
             self.guard()?;
+            if !verified {
+                api.editable_playlist(&id, self.cancel).map_err(message)?;
+            }
             match api.set_playlist_cover(&id, cover, self.cancel) {
                 Ok(supported) => self
                     .journal
                     .put("cover", &item, &supported)
                     .map_err(message)?,
+                Err(error)
+                    if matches!(
+                        error.kind,
+                        ErrorKind::QuotaExceeded | ErrorKind::RateLimited { .. }
+                    ) =>
+                {
+                    return Err(message(error));
+                }
                 Err(error) => report.errors.push(format!("{} · {error}", list.title)),
             }
         }
@@ -359,52 +387,63 @@ impl Engine<'_> {
             .get::<Sending>("sending", &item)
             .map_err(message)?
         {
-            if id.is_some()
-                && !sent.visible(&destination, to)
-                && self.journal.recent("sending", &item).map_err(message)?
-            {
+            if id.is_some() && !sent.visible(&destination, to) {
                 return Err(crate::tr!("transfer.awaiting").to_owned());
             }
             self.journal.remove("sending", &item).map_err(message)?;
         }
+        let mut previous: Option<Sending> = None;
+        let mut length = destination.tracks.len();
         for (position, batch) in batches {
             self.refresh_access()?;
             self.ensure_sync(plan, automatic)?;
+            length += batch.len();
+            let sending = Sending {
+                position,
+                ids: batch,
+                minimum_length: length,
+            };
             self.journal
-                .put(
-                    "sending",
-                    &item,
-                    &Sending {
-                        position,
-                        ids: batch.clone(),
-                    },
-                )
+                .put("sending", &item, &sending)
                 .map_err(message)?;
-            let result = send(&self.api[to], &destination, &batch, position, self.cancel);
+            let result = send(
+                &self.api[to],
+                &destination,
+                &sending.ids,
+                position,
+                self.cancel,
+            );
             match result {
                 Ok(revision) => destination.revision = revision,
                 Err(error) => {
-                    check(self.cancel)?;
                     if matches!(
                         error.kind,
-                        ErrorKind::RateLimited { .. }
+                        ErrorKind::QuotaExceeded
+                            | ErrorKind::RateLimited { .. }
                             | ErrorKind::Expired
                             | ErrorKind::Revoked
                             | ErrorKind::Rejected
                             | ErrorKind::InvalidInput
                     ) {
-                        self.journal.remove("sending", &item).map_err(message)?;
+                        if let Some(accepted) = previous {
+                            self.journal
+                                .put("sending", &item, &accepted)
+                                .map_err(message)?;
+                        } else {
+                            self.journal.remove("sending", &item).map_err(message)?;
+                        }
                         return Err(message(error));
                     }
+                    check(self.cancel)?;
                     let actual = self.destination(to, id.as_deref())?;
                     let remaining = missing(rows, to, &actual.tracks, id.is_none());
                     let confirmed = rows
                         .len()
                         .saturating_sub(done + remaining.len())
-                        .min(batch.len());
+                        .min(sending.ids.len());
                     report.added += confirmed;
                     progress(group.rows.start + done + confirmed, plan.rows.len());
-                    if !remaining.is_empty() {
+                    if !remaining.is_empty() || (id.is_some() && !sending.visible(&actual, to)) {
                         return Err(message(error));
                     }
                     self.journal.remove("sending", &item).map_err(message)?;
@@ -412,9 +451,13 @@ impl Engine<'_> {
                 }
             }
 
-            done += batch.len();
-            report.added += batch.len();
-            self.journal.remove("sending", &item).map_err(message)?;
+            done += sending.ids.len();
+            report.added += sending.ids.len();
+            if id.is_some() {
+                previous = Some(sending);
+            } else {
+                self.journal.remove("sending", &item).map_err(message)?;
+            }
             progress(group.rows.start + done, plan.rows.len());
         }
         Ok(())

@@ -57,7 +57,7 @@ impl Engine<'_> {
             let destination = match target {
                 Some(target) => {
                     self.api[1 - from]
-                        .playlist(&target, self.cancel)
+                        .editable_playlist(&target, self.cancel)
                         .map_err(message)?
                         .tracks
                 }
@@ -134,6 +134,12 @@ impl Engine<'_> {
                     .map_err(message)?;
                 let (mut status, candidates) =
                     self.resolve(from, &track, local, &links, &version, decision.as_ref())?;
+                if status == Status::Exact
+                    && let Some(best) = candidates.first()
+                    && !super::matching::verify_cached_recording(&links, from, &source, best)
+                {
+                    status = Status::Ambiguous;
+                }
                 let skipped = matches!(decision, Some(Decision::Skip));
                 let selected = match &decision {
                     Some(saved @ Decision::Select(_)) => {

@@ -351,6 +351,7 @@ fn resolve(
     open_store: impl FnOnce() -> Result<Store, StoreError>,
     download_started: impl FnOnce(),
 ) -> Result<Route, Failure> {
+    let _priority = crate::providers::playback_priority();
     let mut decision = Decision::new(
         &request.cancelled,
         &request.rejected,
@@ -796,6 +797,7 @@ fn speculative(
     preference: &SourcePreference,
 ) -> Option<Resolved> {
     crate::telemetry::prefetch_body_bytes(|| {
+        crate::providers::yield_to_playback(cancelled).ok()?;
         let store = Store::open_default().ok()?;
         let mut decision = Decision::new(cancelled, &[], false, Preparation::Prefetch);
         decision.prepare(&store, entry, preference).ok().flatten()

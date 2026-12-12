@@ -342,3 +342,6 @@ fn live_temporary_playlists() {
 
 #[cfg(all(windows, feature = "capture"))]
 mod loopback;
+
+#[cfg(windows)]
+mod acceptance;

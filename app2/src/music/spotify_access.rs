@@ -174,6 +174,7 @@ mod tests {
                 access_token: access.into(),
                 refresh_token: refresh.into(),
                 access_expires_at: Some(expiration),
+                scope: None,
                 librespot: Some(SpotifySessionCredentials {
                     username: PROFILE.into(),
                     auth_data: vec![1],

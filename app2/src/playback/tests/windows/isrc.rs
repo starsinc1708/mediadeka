@@ -181,6 +181,7 @@ impl<'a> FixtureAccounts<'a> {
                 access_token: "fixture".into(),
                 refresh_token: "fixture".into(),
                 access_expires_at: None,
+                scope: None,
                 librespot: None,
             },
             Credentials::YandexMusic {

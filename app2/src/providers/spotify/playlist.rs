@@ -90,6 +90,7 @@ pub(super) async fn root_cards(
                     description: nonempty(meta.attributes.description()),
                     artwork: playlist_artwork(&meta.attributes),
                     track_count: meta.length.and_then(|n| usize::try_from(n).ok()),
+                    private: None,
                     owned: meta.owner_username() == username,
                 })
             });

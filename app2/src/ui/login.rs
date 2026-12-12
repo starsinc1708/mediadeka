@@ -953,7 +953,9 @@ fn connection_issue_text(issue: &Issue) -> &'static str {
         Issue::Provider(error) => match error.kind {
             ErrorKind::Network => crate::tr!("account.problem-offline"),
             ErrorKind::Unavailable => crate::tr!("account.problem-unavailable"),
-            ErrorKind::RateLimited { .. } => crate::tr!("settings.connections.rate-limited"),
+            ErrorKind::QuotaExceeded | ErrorKind::RateLimited { .. } => {
+                crate::tr!("settings.connections.rate-limited")
+            }
             ErrorKind::Expired | ErrorKind::Revoked => crate::tr!("account.problem-expired"),
             ErrorKind::Rejected => crate::tr!("account.problem-rejected"),
             ErrorKind::InvalidInput => crate::tr!("account.problem-input"),

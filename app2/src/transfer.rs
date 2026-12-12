@@ -323,6 +323,7 @@ impl<'a> Engine<'a> {
     }
 
     fn guard(&self) -> Result<()> {
+        crate::providers::yield_to_playback(self.cancel).map_err(message)?;
         check(self.cancel)?;
         self.journal.check().map_err(message)
     }
@@ -334,7 +335,7 @@ fn restore_cooldown(journal: &Journal) -> Result<()> {
         .map_err(message)?
     {
         let remaining = deadline.saturating_sub(chrono::Utc::now().timestamp());
-        if remaining > 0 && spotify_cooldown_seconds().is_none() {
+        if remaining > 0 && spotify_cooldown_seconds().unwrap_or_default() < remaining as u64 {
             crate::providers::transfer::restore_spotify_cooldown(std::time::Duration::from_secs(
                 remaining as u64,
             ));
@@ -402,7 +403,7 @@ pub(crate) fn preview(
             .put("pending", "", &request)
             .map_err(message)?;
     }
-    let result = engine.preview(request, progress);
+    let result = crate::providers::transfer_priority(|| engine.preview(request, progress));
     finish_request(&engine.journal, result)
 }
 
@@ -418,7 +419,7 @@ pub(crate) fn apply(plan: &Plan, cancel: &AtomicBool, progress: Progress<'_>) ->
     let [spotify, yandex] = plan.profiles.clone();
     let pair = (spotify, yandex);
     let mut engine = Engine::new(Store::open_default().map_err(message)?, cancel, &pair)?;
-    let result = engine.apply(plan, progress, false);
+    let result = crate::providers::transfer_priority(|| engine.apply(plan, progress, false));
     finish_request(&engine.journal, result)
 }
 
@@ -471,6 +472,15 @@ pub(crate) fn sync(
     expected: Expected<'_>,
     progress: Progress<'_>,
 ) -> Result<Option<Report>> {
+    crate::providers::transfer_priority(|| sync_background(cancel, expected, progress))
+}
+
+fn sync_background(
+    cancel: &AtomicBool,
+    expected: Expected<'_>,
+    progress: Progress<'_>,
+) -> Result<Option<Report>> {
+    crate::providers::yield_to_playback(cancel).map_err(message)?;
     if sync_setting(expected)?.is_none() {
         return Ok(None);
     }
@@ -488,7 +498,8 @@ pub(crate) fn sync(
         likes: true,
         playlists: vec![],
     };
-    let plan = match engine.preview(request.clone(), progress) {
+    let result = engine.preview(request.clone(), progress);
+    let plan = match finish_request(&engine.journal, result) {
         Ok(plan) => plan,
         Err(error) => {
             let report = Report {
@@ -499,7 +510,8 @@ pub(crate) fn sync(
             return Err(error);
         }
     };
-    engine.apply(&plan, progress, true).map(Some)
+    let result = engine.apply(&plan, progress, true).map(Some);
+    finish_request(&engine.journal, result)
 }
 
 #[cfg(any(test, feature = "capture"))]

@@ -32,6 +32,7 @@ pub(crate) use spotify::connect as spotify_connect;
 mod streams;
 pub(crate) mod torrserver;
 pub(crate) mod transfer;
+pub(crate) use transport::{playback_priority, transfer_priority, yield_to_playback};
 mod transport;
 pub(crate) use transport::{
     check_cancelled, header_retry_after as diagnostic_retry_after, http_cooldown_for,
@@ -105,6 +106,14 @@ pub enum OpenSubsonicAuth {
     ApiKey { key: String },
 }
 
+#[derive(Clone, Copy, Eq, PartialEq, Serialize, Deserialize)]
+pub struct SpotifyPlaylistGrants {
+    read_private: bool,
+    modify_private: bool,
+    modify_public: bool,
+    upload_image: bool,
+}
+
 #[derive(Clone, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "provider", rename_all = "kebab-case")]
 pub enum Credentials {
@@ -114,6 +123,8 @@ pub enum Credentials {
         refresh_token: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         access_expires_at: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        scope: Option<SpotifyPlaylistGrants>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         librespot: Option<SpotifySessionCredentials>,
     },
@@ -256,6 +267,7 @@ mod personal_mix_tests {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ErrorKind {
+    QuotaExceeded,
     Network,
     RateLimited { retry_at: std::time::Instant },
     Rejected,
@@ -593,6 +605,7 @@ mod renewal_tests {
             access_token: "cached-access".into(),
             refresh_token: "concurrent-refresh".into(),
             access_expires_at: Some(epoch_seconds().unwrap_or_default() + 3600),
+            scope: None,
             librespot: None,
         };
         remember_renewal(renewal_key(&cached).unwrap(), &cached);
@@ -607,6 +620,7 @@ mod renewal_tests {
                 access_token: "stale-access".into(),
                 refresh_token: "concurrent-refresh".into(),
                 access_expires_at: Some(0),
+                scope: None,
                 librespot: None,
             },
             capabilities: Capabilities {

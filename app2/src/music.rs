@@ -65,7 +65,7 @@ pub(crate) struct ConfirmedLink {
     pub checked_at: u64,
 }
 
-fn artist_names(names: &[String]) -> Vec<String> {
+pub(crate) fn artist_names(names: &[String]) -> Vec<String> {
     let mut names: Vec<_> = names.iter().map(|name| normalized(name)).collect();
     names.retain(|name| !name.is_empty());
     names.sort_unstable();

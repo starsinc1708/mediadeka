@@ -17,6 +17,10 @@ const CHILD: &str = "MEDIADEKA_TRANSFER_CHILD";
 
 #[derive(Default)]
 struct State {
+    rejected: bool,
+    staged: String,
+    quota: bool,
+    quota_calls: usize,
     spotify: bool,
     yandex: bool,
     writes: usize,
@@ -40,6 +44,13 @@ fn yandex(id: u32, title: &str) -> Value {
 impl State {
     fn respond(&mut self, method: &str, url: &str, body: &str) -> (u16, Value) {
         let path = url.split('?').next().unwrap();
+        if self.quota && path.starts_with("/v1/") {
+            self.quota_calls += 1;
+            return (
+                429,
+                json!({"error":{"status":429,"reason":"QUOTA_EXCEEDED"}}),
+            );
+        }
         if method == "POST"
             && matches!(
                 path,
@@ -62,8 +73,17 @@ impl State {
                 assert_eq!(self.revision, 0);
                 assert!(body.contains("visibility=private"));
                 self.revision = 1;
-                json!({"result":{"uid":42,"kind":1001,"title":"Temporary"}})
+                self.staged = url::form_urlencoded::parse(body.as_bytes())
+                    .find(|(k, _)| k == "title")
+                    .unwrap()
+                    .1
+                    .into_owned();
+                return (500, json!({"error":"lost creation acknowledgement"}));
             }
+            ("GET", "/users/42/playlists/list") => {
+                json!({"result":[{"uid":42,"kind":1001,"title":self.staged,"visibility":"private"}]})
+            }
+            ("GET", "/users/42/likes/playlists") => json!({"result":[]}),
             ("POST", "/users/42/playlists/1001/name") => {
                 json!({"result":{"kind":1001,"title":"Source"}})
             }
@@ -87,6 +107,10 @@ impl State {
                 assert_eq!(fields["revision"], self.revision.to_string());
                 let diff: Value = serde_json::from_str(&fields["diff"]).unwrap();
                 assert_eq!(diff[0]["at"], self.reverse.len());
+                if self.reverse.len() == 50 && !self.rejected {
+                    self.rejected = true;
+                    return (400, json!({"error":"rejected before commit"}));
+                }
                 let rows = diff[0]["tracks"].as_array().unwrap();
                 assert!(rows.len() <= 50);
                 self.reverse.extend(
@@ -153,6 +177,7 @@ impl State {
                     .collect::<Vec<_>>();
                 json!({"result":{"uid":42,"kind":1000,"title":"Source","description":"Example","trackCount":101,"revision":7,"tracks":tracks}})
             }
+            ("GET", "/v1/me/playlists") => json!({"items":[],"total":0,"offset":0,"next":null}),
             ("POST", "/v1/me/playlists") => {
                 assert!(!self.created);
                 let payload: Value = serde_json::from_str(body).unwrap();
@@ -236,7 +261,9 @@ fn server(listener: TcpListener, state: Arc<Mutex<State>>) {
                 .unwrap()
                 .respond(method, url, std::str::from_utf8(&body).unwrap());
         let reply = json.to_string();
-        let retry = if status == 429 {
+        let retry = if json["error"]["reason"] == "QUOTA_EXCEEDED" {
+            "Retry-After: 86400\r\n"
+        } else if status == 429 {
             "Retry-After: 1\r\n"
         } else {
             ""
@@ -270,6 +297,24 @@ fn additive_union_reconciles_lost_ack_and_restarts_after_partial_failure() {
         );
         return;
     }
+    if std::env::var(CHILD).as_deref() == Ok("restore") {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        use_spotify_loopback_for_test(format!("http://{}", listener.local_addr().unwrap()));
+        listener.set_nonblocking(true).unwrap();
+        let pair = ("fixture".to_owned(), "42".to_owned());
+        assert!(spotify_cooldown_seconds().is_none());
+        crate::providers::transfer::restore_spotify_cooldown(Duration::from_secs(2));
+        pending(&pair).unwrap();
+        assert!(spotify_cooldown_seconds().unwrap() > 86000);
+        let error =
+            playlists(Direction::SpotifyToYandex, &AtomicBool::new(false), &pair).unwrap_err();
+        assert!(
+            error.contains(crate::tr!("transfer.waiting-limit")),
+            "{error}"
+        );
+        assert!(listener.accept().is_err());
+        return;
+    }
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     use_spotify_loopback_for_test(format!("http://{address}"));
@@ -289,6 +334,7 @@ fn additive_union_reconciles_lost_ack_and_restarts_after_partial_failure() {
                 access_token: "token".into(),
                 refresh_token: "refresh".into(),
                 access_expires_at: Some(u64::MAX),
+                scope: None,
                 librespot: Some(SpotifySessionCredentials {
                     username: pair.0.clone(),
                     auth_data: vec![1],
@@ -413,6 +459,33 @@ fn additive_union_reconciles_lost_ack_and_restarts_after_partial_failure() {
     };
     let plan = preview(copy.clone(), &pair, &cancel, &|_, _| {}).unwrap();
     assert_eq!(plan.rows.len(), 101);
+    {
+        let journal = settings(&pair).unwrap().unwrap();
+        journal.put("creating", "1:42:1000", "staged").unwrap();
+        journal.age_pending_writes();
+        drop(journal);
+        for _ in 0..2 {
+            let blocked = apply(&plan, &cancel, &|_, _| {}).unwrap();
+            assert!(
+                blocked
+                    .errors
+                    .iter()
+                    .any(|e| e.contains(crate::tr!("transfer.uncertain"))),
+                "{:?}",
+                blocked.errors
+            );
+            assert!(!state.lock().unwrap().created);
+        }
+        let journal = settings(&pair).unwrap().unwrap();
+        assert_eq!(
+            journal
+                .get::<String>("creating", "1:42:1000")
+                .unwrap()
+                .as_deref(),
+            Some("staged")
+        );
+        journal.remove("creating", "1:42:1000").unwrap();
+    }
     let partial = apply(&plan, &cancel, &|_, _| {}).unwrap();
     assert_eq!(partial.added, 100, "{:?}", partial.errors);
     assert!(!partial.errors.is_empty());
@@ -460,8 +533,23 @@ fn additive_union_reconciles_lost_ack_and_restarts_after_partial_failure() {
         playlists: vec!["3333333333333333333333".into()],
     };
     let reverse = preview(backwards.clone(), &pair, &cancel, &|_, _| {}).unwrap();
+    let lost = apply(&reverse, &cancel, &|_, _| {}).unwrap();
+    assert_eq!(lost.added, 0);
+    assert!(!lost.errors.is_empty());
+    assert_eq!(state.lock().unwrap().revision, 1);
+    settings(&pair).unwrap().unwrap().age_pending_writes();
+    let rejected = apply(&reverse, &cancel, &|_, _| {}).unwrap();
+    assert_eq!(rejected.added, 50);
+    assert!(!rejected.errors.is_empty());
+    let last = settings(&pair)
+        .unwrap()
+        .unwrap()
+        .get::<Value>("sending", "0:42:1001")
+        .unwrap()
+        .unwrap();
+    assert_eq!(last["minimum_length"], 50);
     let result = apply(&reverse, &cancel, &|_, _| {}).unwrap();
-    assert_eq!(result.added, 101, "{:?}", result.errors);
+    assert_eq!(result.added, 51, "{:?}", result.errors);
     let repeated = preview(backwards, &pair, &cancel, &|_, _| {}).unwrap();
     assert_eq!(apply(&repeated, &cancel, &|_, _| {}).unwrap().added, 0);
     {
@@ -480,6 +568,7 @@ fn additive_union_reconciles_lost_ack_and_restarts_after_partial_failure() {
     journal
         .put("sending", item, &json!({"position":0,"ids":[OTHER]}))
         .unwrap();
+    journal.age_pending_writes();
     let protected = apply(&final_plan, &cancel, &|_, _| {}).unwrap();
     assert!(
         protected
@@ -488,15 +577,49 @@ fn additive_union_reconciles_lost_ack_and_restarts_after_partial_failure() {
             .any(|e| e.contains(crate::tr!("transfer.awaiting")))
     );
     assert_eq!(state.lock().unwrap().batches, [100, 1]);
-    let deadline = chrono::Utc::now().timestamp() + 86400;
-    journal.put("spotify-web-resume", "", &deadline).unwrap();
-    assert!(spotify_cooldown_seconds().is_none());
-    let refused = playlists(Direction::SpotifyToYandex, &cancel, &pair).unwrap_err();
-    assert!(refused.contains(crate::tr!("transfer.waiting-limit")));
-    assert!(spotify_cooldown_seconds().unwrap() > 86000);
+    journal
+        .put(
+            "sending",
+            item,
+            &json!({"position":0,"ids":[SONG],"minimum_length":102}),
+        )
+        .unwrap();
+    journal.age_pending_writes();
+    let delayed = apply(&final_plan, &cancel, &|_, _| {}).unwrap();
+    assert!(
+        delayed
+            .errors
+            .iter()
+            .any(|e| e.contains(crate::tr!("transfer.awaiting")))
+    );
+    state.lock().unwrap().playlist.push(SONG.to_owned());
+    let visible = apply(&final_plan, &cancel, &|_, _| {}).unwrap();
+    assert!(visible.errors.is_empty());
+    assert_eq!(visible.added, 0);
+    assert_eq!(state.lock().unwrap().batches, [100, 1]);
+    state.lock().unwrap().quota = true;
+    let refused = sync(&cancel, &pair, &|_, _| {}).unwrap_err();
+    assert!(refused.contains("QUOTA_EXCEEDED"), "{refused}");
+    let deadline = journal
+        .get::<i64>("spotify-web-resume", "")
+        .unwrap()
+        .unwrap();
+    assert!(deadline > chrono::Utc::now().timestamp() + 86000);
+    journal
+        .put("spotify-web-resume", "", &(deadline - 7200))
+        .unwrap();
     assert_eq!(
         journal.get::<i64>("spotify-web-resume", "").unwrap(),
         Some(deadline)
+    );
+    assert_eq!(state.lock().unwrap().quota_calls, 1);
+    let restored=std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact","transfer::tests::loopback::additive_union_reconciles_lost_ack_and_restarts_after_partial_failure","--nocapture"])
+        .env(CHILD,"restore").output().unwrap();
+    assert!(
+        restored.status.success() && String::from_utf8_lossy(&restored.stdout).contains("1 passed"),
+        "{}",
+        String::from_utf8_lossy(&restored.stderr)
     );
     let account = store.preferred_account(YA).unwrap().unwrap();
     let rotated = Session {

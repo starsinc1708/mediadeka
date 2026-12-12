@@ -56,6 +56,34 @@ impl Journal {
         Ok(raw.map(|v| serde_json::from_str(&v)).transpose()?)
     }
 
+    pub fn cached_recordings(&self, region: &str) -> Result<Vec<(usize, String, String)>> {
+        self.check()?;
+        let mut query=self.db.prepare_cached(
+            "SELECT substr(slot,7),json_extract(payload,'$.isrc')
+             FROM music_snapshot WHERE provider=?1 AND profile_id=?2 AND region=?3
+             AND slot GLOB 'track:*' AND json_valid(payload)
+             AND json_type(payload,'$.isrc')='text' AND json_extract(payload,'$.reference.id')=substr(slot,7)
+             AND EXISTS (SELECT 1 FROM account_source JOIN account USING(provider,profile_id)
+             WHERE provider=?1 AND profile_id=?2 AND credential_ref=?4 AND NOT EXISTS
+             (SELECT 1 FROM music_revoked WHERE provider=?1 AND profile_id=?2 AND credential_ref=?4))")?;
+        let mut result = Vec::new();
+        for (index, account) in self.accounts.iter().enumerate() {
+            let rows = query.query_map(
+                params![
+                    account.provider.as_str(),
+                    account.profile.id,
+                    region,
+                    account.credential_ref
+                ],
+                |row| Ok((index, row.get(0)?, row.get(1)?)),
+            )?;
+            for row in rows {
+                result.push(row?);
+            }
+        }
+        Ok(result)
+    }
+
     pub fn records<T: DeserializeOwned>(&self, kind: &str) -> Result<Vec<T>> {
         self.check()?;
         let [a, b] = &self.accounts;
@@ -69,14 +97,9 @@ impl Journal {
         rows.map(|row| Ok(serde_json::from_str(&row?)?)).collect()
     }
 
-    pub fn recent(&self, kind: &str, item: &str) -> Result<bool> {
-        let [a, b] = &self.accounts;
-        Ok(self.db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM transfer_journal
-             WHERE spotify=?1 AND yandex=?2 AND kind=?3 AND item=?4 AND updated>unixepoch()-60)",
-            params![a.profile.id, b.profile.id, kind, item],
-            |row| row.get(0),
-        )?)
+    #[cfg(all(test, windows, feature = "capture"))]
+    pub(crate) fn age_pending_writes(&self) {
+        self.db.execute("UPDATE transfer_journal SET updated=unixepoch()-86400 WHERE kind IN ('sending','creating')",[]).unwrap();
     }
 
     pub fn remove(&self, kind: &'static str, item: &str) -> Result<()> {
@@ -139,7 +162,8 @@ impl Journal {
             {
                 let mut upsert=tx.prepare(
                     "INSERT INTO transfer_journal VALUES(?1,?2,?3,?4,?5,unixepoch())
-                     ON CONFLICT(spotify,yandex,kind,item) DO UPDATE SET payload=excluded.payload,updated=excluded.updated")?;
+                     ON CONFLICT(spotify,yandex,kind,item) DO UPDATE SET payload=excluded.payload,updated=excluded.updated
+                     WHERE excluded.kind!='spotify-web-resume' OR CAST(excluded.payload AS INTEGER)>CAST(transfer_journal.payload AS INTEGER)")?;
                 for (item, value) in values {
                     if let Some(payload) = value {
                         upsert.execute(params![a.profile.id, b.profile.id, kind, item, payload])?;

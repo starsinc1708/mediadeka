@@ -59,6 +59,7 @@ pub(in crate::providers::spotify) async fn read(
             title: nonempty(first.attributes.name()).ok_or_else(|| invalid_response(PROVIDER))?,
             description: nonempty(first.attributes.description()),
             artwork: playlist_artwork(&first.attributes),
+            private: None,
             owned: first.owner_username() == session.username(),
             track_count: Some(
                 first

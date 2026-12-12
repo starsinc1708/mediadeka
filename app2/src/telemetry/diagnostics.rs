@@ -816,6 +816,7 @@ pub(crate) fn provider_error(kind: crate::providers::ErrorKind) -> &'static str 
     use crate::providers::ErrorKind;
     match kind {
         ErrorKind::Network => "network",
+        ErrorKind::QuotaExceeded => "quota_exceeded",
         ErrorKind::RateLimited { .. } => "rate_limited",
         ErrorKind::Rejected => "rejected",
         ErrorKind::Expired => "expired",

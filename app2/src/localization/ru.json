@@ -45,7 +45,7 @@
   "transfer.review.ambiguous": "Спорные",
   "transfer.review.skipped": "Пропущено вручную",
   "transfer.review.chosen": "Выбрано вручную",
-  "transfer.awaiting": "Площадка ещё не подтвердила запись. Повторите сверку через минуту.",
+  "transfer.awaiting": "Запись ещё не видна на площадке. Повторная отправка приостановлена до подтверждения.",
   "transfer.busy": "Перенос уже выполняется.",
   "transfer.connect": "Подключите Spotify и Яндекс Музыку.",
   "transfer.invalid": "Проверьте выбранные коллекции и доступ к плейлисту.",

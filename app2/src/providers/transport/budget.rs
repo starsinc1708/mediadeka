@@ -21,8 +21,45 @@ pub(crate) enum Priority {
     Background,
 }
 
+thread_local! {
+    static TRANSFER: std::cell::Cell<bool> = const {std::cell::Cell::new(false)};
+}
+static PLAYBACK: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+pub(crate) fn playback_priority() -> impl Drop {
+    struct Active;
+    impl Drop for Active {
+        fn drop(&mut self) {
+            PLAYBACK.fetch_sub(1, Ordering::Release);
+        }
+    }
+    PLAYBACK.fetch_add(1, Ordering::AcqRel);
+    Active
+}
+
+pub(crate) fn transfer_priority<T>(action: impl FnOnce() -> T) -> T {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            TRANSFER.set(self.0);
+        }
+    }
+    let _guard = Restore(TRANSFER.replace(true));
+    action()
+}
+
+pub(crate) fn yield_to_playback(cancelled: &AtomicBool) -> Result<(), ProviderError> {
+    let deadline = Instant::now() + ACQUIRE_TIMEOUT;
+    while current_priority() == Priority::Background && PLAYBACK.load(Ordering::Acquire) > 0 {
+        check_deadline(Some(deadline))?;
+        check_cancelled(Some(cancelled))?;
+        std::thread::sleep(CANCELLATION_POLL);
+    }
+    check_cancelled(Some(cancelled))
+}
+
 pub(crate) fn current_priority() -> Priority {
-    if telemetry::prefetching() {
+    if TRANSFER.get() || telemetry::prefetching() {
         Priority::Background
     } else {
         Priority::Interactive
@@ -110,7 +147,8 @@ impl Budget {
             let available = match priority {
                 Priority::Interactive => state.in_flight < self.limits.concurrent,
                 Priority::Background => {
-                    state.background_in_flight < self.limits.background
+                    (!TRANSFER.get() || PLAYBACK.load(Ordering::Acquire) == 0)
+                        && state.background_in_flight < self.limits.background
                         && state.in_flight < self.limits.concurrent
                 }
             };
@@ -376,6 +414,29 @@ mod tests {
         drop(first);
         release.send(()).unwrap();
         worker.join().unwrap();
+    }
+
+    #[test]
+    fn background_transfer_waits_for_playback_and_restores_priority() {
+        let active = playback_priority();
+        let cancel = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let cancel = &cancel;
+            scope.spawn(move || {
+                transfer_priority(|| {
+                    assert_eq!(current_priority(), Priority::Background);
+                    tx.send(()).unwrap();
+                    yield_to_playback(cancel).unwrap();
+                });
+                assert_eq!(current_priority(), Priority::Interactive);
+                tx.send(()).unwrap();
+            });
+            rx.recv().unwrap();
+            assert!(rx.recv_timeout(Duration::from_millis(60)).is_err());
+            drop(active);
+            rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        });
     }
 
     #[test]

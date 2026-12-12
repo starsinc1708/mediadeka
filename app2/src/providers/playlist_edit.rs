@@ -116,9 +116,10 @@ fn spotify_lists(
             ) else {
                 continue;
             };
-            let writable = row["owner"]["id"].as_str() == Some(&profile.id)
-                || (row["collaborative"] == true
-                    && spotify_can_write(&agent, token, profile, id, cancelled)?);
+            let writable = spotify::playlist_write_scope(credentials, row["public"].as_bool())
+                && (row["owner"]["id"].as_str() == Some(&profile.id)
+                    || (row["collaborative"] == true
+                        && spotify_can_write(&agent, token, credentials, profile, id, cancelled)?));
             if writable {
                 result.push(Playlist {
                     id: id.into(),
@@ -136,6 +137,7 @@ fn spotify_lists(
 fn spotify_can_write(
     agent: &ureq::Agent,
     token: &str,
+    credentials: &Credentials,
     profile: &Profile,
     id: &str,
     cancelled: &AtomicBool,
@@ -145,13 +147,16 @@ fn spotify_can_write(
             agent
                 .get(spotify::api_url(&format!("/v1/playlists/{id}")))
                 .header("Authorization", format!("Bearer {token}"))
-                .query("fields", "owner(id),collaborative,items(total)")
+                .query("fields", "owner(id),public,collaborative,items(total)")
                 .call()
         })
     });
     match result {
-        Ok(data) => Ok(data["owner"]["id"].as_str() == Some(&profile.id)
-            || (data["collaborative"] == true && data["items"]["total"].is_u64())),
+        Ok(data) => Ok(
+            spotify::playlist_write_scope(credentials, data["public"].as_bool())
+                && (data["owner"]["id"].as_str() == Some(&profile.id)
+                    || (data["collaborative"] == true && data["items"]["total"].is_u64())),
+        ),
         Err(error) if matches!(error.kind, ErrorKind::Rejected | ErrorKind::Unavailable) => {
             Ok(false)
         }
@@ -246,7 +251,7 @@ pub(crate) fn verify_writable(
     let allowed = match provider {
         ProviderId::Spotify => {
             let token = spotify::library_access_token(credentials, profile, cancelled)?;
-            spotify_can_write(&agent(), token, profile, id, cancelled)?
+            spotify_can_write(&agent(), token, credentials, profile, id, cancelled)?
         }
         ProviderId::YouTubeMusic => {
             let session = youtube::restore(&mut credentials.clone(), profile, cancelled)?;
@@ -301,7 +306,7 @@ pub(crate) fn append_guarded(
     match (provider, credentials) {
         (ProviderId::Spotify, Credentials::Spotify { .. }) => {
             let token = spotify::library_access_token(credentials, profile, cancelled)?;
-            if !spotify_can_write(&agent, token, profile, id, cancelled)? {
+            if !spotify_can_write(&agent, token, credentials, profile, id, cancelled)? {
                 return Err(write_denied());
             }
             spotify::transfer::playlist_call(cancelled, || {

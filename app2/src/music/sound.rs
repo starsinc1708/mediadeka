@@ -27,7 +27,7 @@ const STREAM_PROVIDERS: [ProviderId; 4] = [
     ProviderId::Spotify,
 ];
 const MAX_METADATA_CHECKS: usize = 4;
-const DURATION_TOLERANCE_SECS: u32 = 2;
+pub(crate) const DURATION_TOLERANCE_SECS: u32 = 2;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct AlternateStream {

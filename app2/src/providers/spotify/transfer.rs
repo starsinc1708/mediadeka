@@ -25,7 +25,7 @@ use crate::{
 use super::{PROVIDER, api_url, collection::tracks, library_access_token};
 
 const PLAYLIST_FIELDS: &str =
-    "id,name,description,images,owner(id),snapshot_id,items(total),tracks(total)";
+    "id,name,description,images,public,owner(id),snapshot_id,items(total),tracks(total)";
 const MAX_COVER_BYTES: usize = 256_000;
 
 pub(in crate::providers) fn playlist_call<T>(
@@ -230,33 +230,40 @@ pub(in crate::providers) fn search(
     cancelled: &AtomicBool,
 ) -> Result<Vec<TransferTrack>, ProviderError> {
     if tracks::enabled(&session.credentials) {
-        return tracks::run(
-            &session.credentials,
-            &session.profile,
-            cancelled,
-            async |sp| {
-                let result = super::pathfinder::search(sp, query).await?;
-                let items = result["searchV2"]["tracksV2"]["items"]
-                    .as_array()
-                    .ok_or_else(|| invalid_response(PROVIDER))?;
-                let mut ids = Vec::new();
-                for entry in items {
-                    if let Some(id) = entry
-                        .pointer("/item/data/uri")
-                        .or_else(|| entry.pointer("/data/uri"))
-                        .and_then(Value::as_str)
-                        .and_then(super::playlist::track_id)
-                        && !ids.contains(&id)
-                    {
-                        ids.push(id)
-                    }
-                    if ids.len() == 10 {
-                        break;
-                    }
-                }
-                tracks::metadata(sp, &ids, false).await
+        return crate::providers::transport::with_budget(
+            PROVIDER,
+            crate::providers::transport::current_priority(),
+            Some(cancelled),
+            || {
+                tracks::run(
+                    &session.credentials,
+                    &session.profile,
+                    cancelled,
+                    async |sp| {
+                        let result = super::pathfinder::search(sp, query).await?;
+                        let items = result["searchV2"]["tracksV2"]["items"]
+                            .as_array()
+                            .ok_or_else(|| invalid_response(PROVIDER))?;
+                        let mut ids = Vec::new();
+                        for entry in items {
+                            if let Some(id) = entry
+                                .pointer("/item/data/uri")
+                                .or_else(|| entry.pointer("/data/uri"))
+                                .and_then(Value::as_str)
+                                .and_then(super::playlist::track_id)
+                                && !ids.contains(&id)
+                            {
+                                ids.push(id)
+                            }
+                            if ids.len() == 10 {
+                                break;
+                            }
+                        }
+                        tracks::metadata(sp, &ids, false).await
+                    },
+                )
             },
-        );
+        )?;
     }
     let data = get(
         session,
@@ -281,6 +288,11 @@ pub(in crate::providers) fn create_playlist(
     cancelled: &AtomicBool,
 ) -> Result<String, ProviderError> {
     let authorization = authorization(session, cancelled)?;
+    if !super::playlist_write_scope(&session.credentials, Some(false))
+        || !super::granted(&session.credentials, |scope| scope.read_private)
+    {
+        return Err(crate::providers::playlist_edit::write_denied());
+    }
     let mut body = json!({"name": title, "public": false});
     if let Some(description) = description {
         body["description"] = json!(description);
@@ -340,7 +352,9 @@ pub(in crate::providers) fn set_playlist_cover(
     cancelled: &AtomicBool,
 ) -> Result<bool, ProviderError> {
     validate_playlist(id)?;
-    if !is_public_artwork_url(url) {
+    if !super::granted(&session.credentials, |scope| scope.upload_image)
+        || !is_public_artwork_url(url)
+    {
         return Ok(false);
     }
     let authorization = authorization(session, cancelled)?;
@@ -535,6 +549,7 @@ fn playlist_row(row: &Value, user: &str) -> Result<TransferPlaylist, ProviderErr
         description: field(row, "description"),
         artwork: images(&row["images"]),
         track_count: count(&row["items"]["total"]).or_else(|| count(&row["tracks"]["total"])),
+        private: row["public"].as_bool().map(|public| !public),
         owned: row["owner"]["id"].as_str() == Some(user),
     })
 }

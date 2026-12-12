@@ -17,6 +17,7 @@ pub(super) fn key(from: usize, id: &str) -> String {
 }
 
 pub(super) struct Links {
+    codes: HashMap<String, String>,
     canonical: HashMap<String, HashSet<String>>,
     preferred: HashMap<String, HashSet<String>>,
 }
@@ -54,7 +55,17 @@ impl Links {
                 add_link(&mut preferred, a, &id, b, &target);
             }
         }
+        let codes = engine
+            .journal
+            .cached_recordings(&music::region())
+            .map_err(message)?
+            .into_iter()
+            .filter_map(|(index, id, code)| {
+                Some((key(index, &id), identity::normalize_isrc(&code)?))
+            })
+            .collect();
         Ok(Self {
+            codes,
             canonical,
             preferred,
         })
@@ -163,7 +174,7 @@ pub(super) fn rank(
             .zip(candidate.duration_ms)
             .filter(|(left, right)| *left > 0 && *right > 0)
             .map_or(u64::MAX, |(left, right)| left.abs_diff(right));
-        let compatible = drift <= 2000
+        let compatible = drift <= u64::from(music::sound::DURATION_TOLERANCE_SECS) * 1000
             && source.explicit.is_some()
             && source.explicit == candidate.explicit
             && versions == identity::version_markers(&candidate.title)
@@ -227,14 +238,7 @@ pub(super) fn rank(
 }
 
 fn artists(track: &TransferTrack) -> Vec<String> {
-    let mut names = track
-        .artists
-        .iter()
-        .map(|name| normalized(name))
-        .filter(|name| !name.is_empty())
-        .collect::<Vec<_>>();
-    names.sort();
-    names
+    music::artist_names(&track.artists)
 }
 
 fn recording_title(title: &str) -> String {
@@ -267,6 +271,26 @@ fn conflicts(
         .is_some_and(|(a, b)| a != b)
 }
 
+pub(super) fn verify_cached_recording(
+    links: &Links,
+    from: usize,
+    source: &Track,
+    target: &Track,
+) -> bool {
+    let source_code = source.isrc.as_deref().and_then(identity::normalize_isrc);
+    let target_code = target.isrc.as_deref().and_then(identity::normalize_isrc);
+    let codes = [
+        source_code.as_ref(),
+        target_code.as_ref(),
+        links.codes.get(&key(from, &source.id)),
+        links.codes.get(&key(1 - from, &target.id)),
+    ];
+    let mut valid = codes.into_iter().flatten();
+    valid
+        .next()
+        .is_none_or(|first| valid.all(|value| value == first))
+}
+
 pub(super) fn available(tracks: &[TransferTrack], to: usize) -> HashMap<String, usize> {
     let mut counts = HashMap::new();
     for id in tracks.iter().filter_map(|t| t.id.as_deref()) {
@@ -288,6 +312,30 @@ pub(super) fn take(counts: &mut HashMap<String, usize>, to: usize, id: &str) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cached_identifier_conflict_prevents_an_automatic_choice() {
+        let track = |id: &str| {
+            Track::from(&TransferTrack {
+                id: Some(id.into()),
+                ..Default::default()
+            })
+        };
+        let mut links = Links {
+            canonical: HashMap::new(),
+            preferred: HashMap::new(),
+            codes: HashMap::from([
+                (key(0, "s"), "USABC1234567".into()),
+                (key(1, "42"), "USABC1234568".into()),
+            ]),
+        };
+        let source = track("s");
+        let target = track("42:9");
+        assert!(!verify_cached_recording(&links, 0, &source, &target));
+        assert!(!verify_cached_recording(&links, 1, &target, &source));
+        links.codes.insert(key(1, "42"), "USABC1234567".into());
+        assert!(verify_cached_recording(&links, 0, &source, &target));
+    }
 
     #[test]
     fn legacy_confirmation_orders_equivalent_candidates_without_choosing_for_the_user() {

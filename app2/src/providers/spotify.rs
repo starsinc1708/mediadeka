@@ -105,6 +105,7 @@ fn authorization_url(client_id: &str, callback: &Url, state: &str, challenge: &s
 
 #[derive(Deserialize)]
 struct Token {
+    scope: Option<String>,
     access_token: String,
     refresh_token: Option<String>,
     expires_in: Option<u64>,
@@ -182,6 +183,7 @@ pub fn sign_in(
         client_id,
         access_token: token.access_token,
         refresh_token,
+        scope: token.scope.as_deref().map(playlist_grants),
         access_expires_at: expiration_after(token.expires_in),
         librespot: None,
     };
@@ -429,6 +431,37 @@ pub(crate) fn refresh_library_access(
     Ok(true)
 }
 
+fn playlist_grants(scope: &str) -> super::SpotifyPlaylistGrants {
+    let has = |required: &str| {
+        scope
+            .split_ascii_whitespace()
+            .any(|grant| grant == required)
+    };
+    super::SpotifyPlaylistGrants {
+        read_private: has("playlist-read-private"),
+        modify_private: has("playlist-modify-private"),
+        modify_public: has("playlist-modify-public"),
+        upload_image: has("ugc-image-upload"),
+    }
+}
+
+fn granted(
+    credentials: &Credentials,
+    allowed: impl FnOnce(super::SpotifyPlaylistGrants) -> bool,
+) -> bool {
+    match credentials {
+        Credentials::Spotify { scope, .. } => scope.is_none_or(allowed),
+        _ => false,
+    }
+}
+
+pub(super) fn playlist_write_scope(credentials: &Credentials, public: Option<bool>) -> bool {
+    granted(credentials, |scope| {
+        (public != Some(true) && scope.modify_private)
+            || (public != Some(false) && scope.modify_public)
+    })
+}
+
 pub(super) fn library_access_token<'a>(
     credentials: &'a Credentials,
     profile: &Profile,
@@ -493,6 +526,7 @@ pub(super) fn refresh_access_token(credentials: &mut Credentials) -> Result<(), 
         access_token,
         refresh_token,
         access_expires_at,
+        scope,
         ..
     } = credentials
     else {
@@ -520,6 +554,9 @@ pub(super) fn refresh_access_token(credentials: &mut Credentials) -> Result<(), 
             .is_some_and(|rotated| !valid_token(rotated, 4096))
     {
         return Err(invalid_response(PROVIDER));
+    }
+    if let Some(value) = token.scope.as_deref() {
+        *scope = Some(playlist_grants(value));
     }
     *access_token = token.access_token;
     if let Some(rotated) = token.refresh_token {
@@ -645,6 +682,7 @@ mod tests {
             access_token: "old-access".into(),
             refresh_token: "refresh".into(),
             access_expires_at: Some(u64::MAX),
+            scope: None,
             librespot: Some(super::super::SpotifySessionCredentials {
                 username: profile.id.clone(),
                 auth_data: vec![1],
@@ -711,6 +749,7 @@ mod tests {
             access_token: "old-access".into(),
             refresh_token: "refresh".into(),
             access_expires_at: Some(0),
+            scope: None,
             librespot: Some(super::super::SpotifySessionCredentials {
                 username: profile.id.clone(),
                 auth_data: vec![1],

@@ -459,6 +459,7 @@ async fn check_revoked_source(
             access_token: "synthetic-cache-profile".into(),
             refresh_token: "synthetic-cache-profile".into(),
             access_expires_at: None,
+            scope: None,
             librespot: None,
         },
         capabilities: Capabilities {

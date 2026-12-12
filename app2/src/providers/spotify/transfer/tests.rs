@@ -122,3 +122,37 @@ fn repeated_playlist_limits_stop_after_two_retries() {
     ));
     assert_eq!(count, 3);
 }
+
+#[test]
+fn private_grants_are_profile_specific_and_missing_scope_is_legacy() {
+    let mut credentials: crate::providers::Credentials = serde_json::from_value(
+        json!({"provider":"spotify","client_id":"c","access_token":"a","refresh_token":"r"}),
+    )
+    .unwrap();
+    assert!(super::super::playlist_write_scope(
+        &credentials,
+        Some(false)
+    ));
+    if let crate::providers::Credentials::Spotify { scope, .. } = &mut credentials {
+        *scope = Some(super::super::playlist_grants(
+            "playlist-modify-public playlist-read-private",
+        ));
+    }
+    assert!(super::super::playlist_write_scope(&credentials, Some(true)));
+    assert!(!super::super::playlist_write_scope(
+        &credentials,
+        Some(false)
+    ));
+    assert!(!super::super::granted(&credentials, |s| s.upload_image));
+}
+
+#[test]
+fn exhausted_quota_does_not_retry() {
+    let mut calls = 0;
+    let result = playlist_call(&AtomicBool::new(false), || {
+        calls += 1;
+        Err::<(), _>(ProviderError::new(ErrorKind::QuotaExceeded, "test"))
+    });
+    assert_eq!(calls, 1);
+    assert_eq!(result.unwrap_err().kind, ErrorKind::QuotaExceeded);
+}

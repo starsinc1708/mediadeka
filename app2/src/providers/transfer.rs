@@ -20,6 +20,8 @@ pub(crate) struct TransferPlaylist {
     pub artwork: Option<String>,
     pub track_count: Option<usize>,
     pub owned: bool,
+    #[serde(default)]
+    pub private: Option<bool>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -139,6 +141,29 @@ impl TransferProvider {
         .map_err(operation(crate::tr!("transfer.read-playlist")))
     }
 
+    pub(crate) fn editable_playlist(
+        &self,
+        id: &str,
+        cancelled: &AtomicBool,
+    ) -> Result<PlaylistContent, ProviderError> {
+        let content = self.playlist(id, cancelled)?;
+        if self.session.provider == ProviderId::Spotify
+            && !spotify::playlist_write_scope(
+                &self.session.credentials,
+                content.playlist.private.map(|private| !private),
+            )
+        {
+            return Err(super::playlist_edit::write_denied());
+        }
+        if content.playlist.id != id
+            || !content.playlist.owned
+            || content.revision.as_deref().is_none_or(str::is_empty)
+        {
+            return Err(super::playlist_edit::write_denied());
+        }
+        Ok(content)
+    }
+
     pub(crate) fn search(
         &self,
         query: &str,
@@ -156,7 +181,11 @@ impl TransferProvider {
         description: Option<&str>,
         cancelled: &AtomicBool,
     ) -> Result<String, ProviderError> {
-        if title.trim().is_empty() {
+        transport::check_cancelled(cancelled)?;
+        if self.session.profile.id.trim().is_empty()
+            || !super::playlist_edit::supports_append(self.session.provider)
+            || title.trim().is_empty()
+        {
             return Err(invalid_input(self.session.provider));
         }
         match self.session.provider {
@@ -320,6 +349,7 @@ pub(super) fn request(
                 && response.status() == StatusCode::TOO_MANY_REQUESTS
                 && spotify::transfer_quota_exceeded(&mut response)
             {
+                error.kind = ErrorKind::QuotaExceeded;
                 error.message.push_str(" (QUOTA_EXCEEDED)");
                 return Err(error);
             }
@@ -408,7 +438,7 @@ mod tests {
             Ok(reply(429, br#"{"error":{"reason":"QUOTA_EXCEEDED"}}"#))
         })
         .unwrap_err();
-        assert_eq!(quota.kind, ErrorKind::Network);
+        assert_eq!(quota.kind, ErrorKind::QuotaExceeded);
         assert!(quota.message.contains("QUOTA_EXCEEDED"));
 
         let ordinary =

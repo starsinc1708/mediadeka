@@ -508,6 +508,7 @@ fn settings_connections_preserve_the_collection_and_disconnect_atomically() {
             access_token: "test-access".into(),
             refresh_token: "test-refresh".into(),
             access_expires_at: None,
+            scope: None,
             librespot: Some(SpotifySessionCredentials {
                 username: "primary".into(),
                 auth_data: vec![1],
@@ -872,6 +873,7 @@ fn selects_each_saved_source_and_previews_a_recent_spotify_feed() {
             access_token: "storage-test-spotify".into(),
             refresh_token: "storage-test-refresh".into(),
             access_expires_at: None,
+            scope: None,
             librespot: Some(SpotifySessionCredentials {
                 username: profile_id.into(),
                 auth_data: vec![1],

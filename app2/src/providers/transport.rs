@@ -22,7 +22,9 @@ use url::Url;
 use crate::telemetry;
 
 use super::{ErrorKind, ProviderError, ProviderId};
-pub(crate) use budget::{Priority, Service, current_priority};
+pub(crate) use budget::{
+    Priority, Service, current_priority, playback_priority, transfer_priority, yield_to_playback,
+};
 #[cfg(test)]
 pub(super) use cooldown::DEFAULT_DELAY;
 use cooldown::Limit;

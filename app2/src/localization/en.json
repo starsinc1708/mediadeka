@@ -45,7 +45,7 @@
   "transfer.review.ambiguous": "Ambiguous",
   "transfer.review.skipped": "Skipped manually",
   "transfer.review.chosen": "Chosen manually",
-  "transfer.awaiting": "The service has not confirmed the write yet. Check again in one minute.",
+  "transfer.awaiting": "The write is not visible yet. Resending is paused until the service confirms it.",
   "transfer.busy": "A transfer is already running.",
   "transfer.connect": "Connect Spotify and Yandex Music.",
   "transfer.invalid": "Check your selection and playlist access.",

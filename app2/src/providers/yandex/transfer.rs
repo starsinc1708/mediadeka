@@ -418,6 +418,7 @@ fn playlist_row(
         description: field(row, "description").or_else(|| field(row, "descriptionFormatted")),
         artwork: cover(row),
         track_count: count(&row["trackCount"]),
+        private: row["visibility"].as_str().map(|value| value == "private"),
         owned,
     })
 }
