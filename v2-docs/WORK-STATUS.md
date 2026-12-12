@@ -9,6 +9,41 @@ sources:
 
 # Состояние работы
 
+## «Для вас» · 2026-12-12
+
+Дополнение к Editorial Glass по снимку владельца, контекст TIM-124, без
+отдельного Issue, PR или CI. Ветка `feature/design-refinement`, начало
+`7e4133cf`, реализация `02d2af31`.
+На `ca5f8660cd566352d9262a61c5e81ec31dfcddd8` исправлена потеря фокуса
+переключателя при переносе между шапкой и страницей. Повторное ревью
+этого изменения получило APPROVED.
+Настройка персонализации перенесена к заголовку при достаточной ширине.
+Появились блок микса, краткая очередь и адаптивные обложки сервисов.
+Контракт в [режимах главной](gui/musicscope-ux.md#режимы-главной).
+
+Сборка Windows из рабочего дерева перед коммитом. Ранее запущенный
+`target/debug/mediadeka.exe` оставлен без изменений. Для той же рабочей
+копии `CARGO_BUILD_BUILD_DIR=C:/git/mediadeka-open/app2/target`,
+`CARGO_TARGET_DIR=C:/git/mediadeka-open/app2/target/editorial/for-you`.
+Команда `cargo build --locked --features capture,embedded-dxbc --bin mediadeka --example capture-window`.
+Время +04 и SHA-256 файлов в новом каталоге:
+
+- `debug/mediadeka.exe`, 17:44:51,
+  `4C4DE0531051FCA29BCDC839201DE70251FDC28485600D9E40766D9A02879C34`.
+- `debug/examples/capture-window.exe`, 17:46:02,
+  `7DD825B525246319C0DA2DC8059DD07AC6CA16A897C9BC97F412777398535A69`.
+
+В `app2/target/editorial` журналы `you-tests4.log` и `you-clippy5.log`.
+Из 96 тестов главной, плеера, панели, локализации и рекомендаций 92 прошли,
+четыре с данными реальных профилей не запускались. Clippy со всеми целями,
+`capture,embedded-dxbc` и `-D warnings`, fmt и проверки архитектуры, GUI,
+комментариев и документации прошли. `cargo check --locked --features embedded-dxbc --bin mediadeka`
+завершился с шестью предупреждениями об unused и dead code в неизменённых
+файлах (`you-check5.log`). Изолированные прогоны `you5/{wide,combined}` и
+`you4/listening` завершены с кодом 0. Преждевременная повторная активация
+в стенде устранена ожиданием доступного действия Click после записи. [Кадры и границы проверки](quality/visual-matrix.md).
+Полная приёмка с личными профилями и CI волны остаются открытыми.
+
 ## Editorial Glass · 2026-12-12
 
 Локальная ветка `feature/design-refinement`, начало `b109a9a8`. Связанный

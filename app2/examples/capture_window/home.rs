@@ -913,12 +913,23 @@ async fn capture_combined(
                     );
                 }
                 if node(&tree, "home-personalization-toggle").is_some_and(|control| {
-                    control["aria"]["toggled"] == expected && control["aria"]["disabled"] != true
+                    control["aria"]["toggled"] == expected
+                        && control["aria"]["disabled"] != true
+                        && control["aria"]["on_action"]
+                            .as_array()
+                            .is_some_and(|actions| actions.iter().any(|action| action == "Click"))
                 }) {
                     break;
                 }
                 if Instant::now() >= deadline {
-                    return Err(io::Error::other("Персонализация не обновилась.").into());
+                    fs::write(
+                        output.join("personalization-error.json"),
+                        serde_json::to_vec_pretty(&tree)?,
+                    )?;
+                    return Err(io::Error::other(format!(
+                        "Персонализация не обновилась до {expected}"
+                    ))
+                    .into());
                 }
                 cx.background_executor()
                     .timer(Duration::from_millis(20))
