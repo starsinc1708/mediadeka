@@ -119,6 +119,23 @@ impl TransferProvider {
         }
     }
 
+    pub(crate) fn set_playlist_title(
+        &self,
+        id: &str,
+        title: &str,
+        cancelled: &AtomicBool,
+    ) -> Result<(), ProviderError> {
+        if title.trim().is_empty() {
+            return Err(invalid_input(self.session.provider));
+        }
+        match self.session.provider {
+            ProviderId::Spotify => {
+                spotify::transfer::set_playlist_title(&self.session, id, title, cancelled)
+            }
+            _ => yandex::transfer::set_playlist_title(&self.session, id, title, cancelled),
+        }
+    }
+
     pub(crate) fn set_playlist_description(
         &self,
         id: &str,
@@ -168,7 +185,9 @@ impl TransferProvider {
             return Err(invalid_input(self.session.provider));
         }
         match self.session.provider {
-            ProviderId::Spotify => spotify::transfer::append(&self.session, id, tracks, cancelled),
+            ProviderId::Spotify => {
+                spotify::transfer::append(&self.session, id, tracks, position, cancelled)
+            }
             _ => yandex::transfer::append(&self.session, id, tracks, revision, position, cancelled),
         }
     }

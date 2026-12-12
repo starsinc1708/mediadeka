@@ -198,25 +198,49 @@ pub(in crate::providers) fn create_playlist(
     Ok(playlist.id)
 }
 
+pub(in crate::providers) fn set_playlist_title(
+    session: &Session,
+    id: &str,
+    title: &str,
+    cancelled: &AtomicBool,
+) -> Result<(), ProviderError> {
+    let playlist = update_playlist(session, id, "name", title, cancelled)?;
+    if field(&playlist, "title").as_deref() != Some(title.trim()) {
+        return Err(invalid_response(PROVIDER));
+    }
+    Ok(())
+}
+
 pub(in crate::providers) fn set_playlist_description(
     session: &Session,
     id: &str,
     description: &str,
     cancelled: &AtomicBool,
 ) -> Result<(), ProviderError> {
+    update_playlist(session, id, "description", description, cancelled).map(|_| ())
+}
+
+fn update_playlist(
+    session: &Session,
+    id: &str,
+    detail: &str,
+    value: &str,
+    cancelled: &AtomicBool,
+) -> Result<Value, ProviderError> {
     let path = editable_path(session, id)?;
     let authorization = write_authorization(session, cancelled)?;
-    let data = post(
-        &format!("{path}/description"),
+    let mut data = post(
+        &format!("{path}/{detail}"),
         &authorization,
-        &[("value", description)],
+        &[("value", value)],
         cancelled,
     )?;
+    let playlist = data["result"].take();
     let kind = id.split_once(':').map(|(_, kind)| kind);
-    if numeric_id(&data["result"]["kind"]).as_deref() != kind {
+    if numeric_id(&playlist["kind"]).as_deref() != kind {
         return Err(invalid_response(PROVIDER));
     }
-    Ok(())
+    Ok(playlist)
 }
 
 pub(in crate::providers) fn append(
