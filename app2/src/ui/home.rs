@@ -1,6 +1,7 @@
 #[cfg(feature = "capture")]
 mod acceptance;
 mod content;
+mod editorial;
 mod feeds;
 mod fluid;
 mod for_you;
@@ -90,6 +91,7 @@ struct Layout {
     glass: super::components::glass_control::Material,
     compact: bool,
     short: bool,
+    editorial: bool,
     content_width: f32,
     columns: usize,
     card_width: f32,
@@ -130,6 +132,7 @@ impl Layout {
             glass,
             compact,
             short,
+            editorial: false,
             content_width,
             columns,
             card_width: cell_width(columns).min(if short { 112. } else { 186. }),
@@ -305,7 +308,9 @@ impl MainView {
                 (!self.reduced_motion).then(|| self.presentation_time()),
             );
             return div()
-                .child(fluid::heading(layout).mb(px(layout.section_gap())))
+                .child(
+                    fluid::heading(layout, self.home.space.is_all()).mb(px(layout.section_gap())),
+                )
                 .child(pending)
                 .into_any_element();
         };
@@ -313,7 +318,8 @@ impl MainView {
         let sources = FeedSource::available(home);
         let visible = self.home_visible_sources(&sources);
         let mode = self.home_mode(home);
-        let heading = fluid::heading(layout);
+        let editorial = self.home.space.is_all() && mode == HomeMode::Overview;
+        let heading = fluid::heading(layout, editorial);
         let header = self.home_header(
             sources::HomeHeader {
                 home,
@@ -406,14 +412,7 @@ impl MainView {
                 .child(content)
                 .into_any_element();
         }
-        let listening::Listening {
-            spotlight,
-            continuation,
-            sections,
-        } = self.home_listening(&visible, layout, cx);
         let local = self.home.space.is_local();
-        let pins = self.home_pins(&visible, layout, cx);
-        let has_listening = spotlight.is_some() || continuation.is_some();
         let has_service_content = visible.iter().any(|source| {
             self.home
                 .feeds
@@ -433,9 +432,6 @@ impl MainView {
                     })
                 })
         });
-        let show_intro =
-            !has_listening && sections.is_empty() && pins.is_none() && !has_service_content;
-        let discover = self.home_discovery_entry(layout, cx);
         let content = (!local).then(|| {
             if let [source] = visible.as_slice() {
                 let feed = self.home.feeds.get(source, &active, home, refreshing);
@@ -466,6 +462,34 @@ impl MainView {
                     .into_any_element()
             }
         });
+        if editorial {
+            return self.home_editorial(
+                header.into_any_element(),
+                editorial::Feed {
+                    visible: &visible,
+                    active: &active,
+                    home,
+                    refreshing,
+                    has_service_content,
+                    content,
+                },
+                Layout {
+                    editorial,
+                    ..layout
+                },
+                cx,
+            );
+        }
+        let listening::Listening {
+            spotlight,
+            continuation,
+            sections,
+        } = self.home_listening(&visible, layout, cx);
+        let pins = self.home_pins(&visible, layout, cx);
+        let has_listening = spotlight.is_some() || continuation.is_some();
+        let show_intro =
+            !has_listening && sections.is_empty() && pins.is_none() && !has_service_content;
+        let discover = self.home_discovery_entry(layout, 36, cx);
         let listening =
             if layout.continuation_rail() && spotlight.is_some() && continuation.is_some() {
                 div()
