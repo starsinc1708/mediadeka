@@ -112,7 +112,9 @@ async fn exercise(
     key(raw, "home", cx)?;
     capture
         .wait("choice", cx, |tree| {
-            selected(tree) && focused(tree, "transfer-review-source-list")
+            selected(tree)
+                && focused(tree, "transfer-review-source-list")
+                && node(tree, REVIEW).is_some_and(can_activate)
         })
         .await?;
     activate_control(raw, REVIEW, cx)?;
