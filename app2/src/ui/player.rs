@@ -295,6 +295,14 @@ impl PlayerBar {
         self.playback.upcoming()
     }
 
+    pub(super) fn prefetch_count(&self) -> usize {
+        self.playback.prefetch_count()
+    }
+
+    pub(super) fn preparation_entries(&self) -> impl Iterator<Item = &QueueEntry> {
+        self.upcoming().take(self.prefetch_count())
+    }
+
     pub(super) fn repeat_mode(&self) -> Repeat {
         self.playback.repeat()
     }
@@ -517,7 +525,13 @@ impl PlayerBar {
             preferences.source_priority,
             preferences.source_profile.as_deref(),
         );
+        let previous_count = self.prefetch_count();
+        self.playback
+            .set_playback_preferences(preferences.playback.clone());
         self.start_polling(cx);
+        if self.prefetch_count() != previous_count {
+            cx.notify();
+        }
     }
 
     pub(super) fn collection_checkpoint(&mut self) -> Option<CollectionProgressUpdate> {

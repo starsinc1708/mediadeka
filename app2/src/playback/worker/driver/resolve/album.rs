@@ -267,6 +267,32 @@ pub(super) fn sources(
     sources
 }
 
+pub(super) fn ranked_original(
+    store: &Store,
+    entry: &QueueEntry,
+    decision: &mut Decision<'_>,
+    download_started: impl FnOnce(),
+) -> Result<Option<Route>, Failure> {
+    let mut directory = None;
+    let jobs: Vec<_> = std::mem::take(&mut decision.downloads)
+        .iter()
+        .filter_map(|source| original_job(store, decision, &mut directory, source))
+        .collect();
+    if jobs.is_empty() {
+        return Ok(None);
+    }
+    let competition = run_jobs(
+        store,
+        entry,
+        decision,
+        Vec::new(),
+        jobs,
+        Some(PREFERRED_SOURCE_WINDOW),
+        download_started,
+    )?;
+    Ok(competition.route(store, decision))
+}
+
 pub(super) fn compare_sources(
     store: &Store,
     entry: &QueueEntry,

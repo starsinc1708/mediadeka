@@ -528,6 +528,9 @@ impl MainView {
             self.forget_account_playlists(provider, None, cx);
         }
         if accounts_changed {
+            self.player.update(cx, |bar, cx| {
+                bar.command(cx, crate::playback::Playback::invalidate_preparation);
+            });
             self.close_suppression_settings();
             self.close_playlist_visibility();
             self.invalidate_listening_stats(cx);

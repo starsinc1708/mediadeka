@@ -1,4 +1,5 @@
 mod equalizer;
+mod playback;
 
 use std::collections::BTreeMap;
 
@@ -399,6 +400,7 @@ impl MainView {
                                 cx,
                             ))
                             .child(self.source_priority_setting(preferences, enabled, glass, cx))
+                            .child(self.playback_policy_settings(preferences, enabled, glass, cx))
                             .child(self.transition_settings(preferences, enabled, glass, cx))
                             .child(self.normalization_setting(preferences, enabled, glass, cx))
                             .child(self.uncensored_setting(preferences, enabled, glass, cx)),
@@ -658,6 +660,9 @@ impl MainView {
     ) -> Div {
         let label = crate::tr!("settings.audio-source-priority");
         let selected = preferences.source_priority;
+        let strict = matches!(selected, SourcePriority::StrictProvider(_))
+            || matches!(selected, SourcePriority::PreferProvider(_))
+                && !preferences.playback.fallback;
         let stored_profile = preferences.source_profile.as_deref();
         let enabled = enabled && !self.state.has_pending_account_change();
         let accounts = self
@@ -681,6 +686,16 @@ impl MainView {
                 "auto",
                 crate::tr!("settings.audio-source-auto"),
                 SourcePriority::Automatic,
+            ),
+            (
+                "original",
+                crate::tr!("settings.audio-source-original"),
+                SourcePriority::Original,
+            ),
+            (
+                "ordered",
+                crate::tr!("settings.audio-source-ordered"),
+                SourcePriority::Ordered,
             ),
             (
                 "internal",
@@ -733,44 +748,47 @@ impl MainView {
                     .flex()
                     .flex_wrap()
                     .gap(px(space::XS))
-                    .children(choices.chain(providers).enumerate().map(
-                        |(index, (id, label, priority, account))| {
-                            let draft = SourceDraft {
-                                priority,
-                                account,
-                                label,
-                            };
-                            let selected =
-                                selected == priority && stored_profile == draft.profile();
-                            option(
-                                glass,
-                                format!("sound-source-priority-{id}"),
-                                draft.label.clone(),
-                                1_104 + index as isize,
-                                Some(selected),
-                                enabled,
-                            )
-                            .when(enabled, |row| {
-                                row.on_activate(cx.listener(move |view, _, _, cx| {
-                                    view.save_source_priority(draft.clone(), cx);
-                                }))
-                            })
-                        },
-                    )),
+                    .children(
+                        choices
+                            .chain(providers)
+                            .map(|(id, label, priority, account)| {
+                                let draft = SourceDraft {
+                                    priority,
+                                    account,
+                                    label,
+                                };
+                                let selected =
+                                    selected == priority && stored_profile == draft.profile();
+                                option(
+                                    glass,
+                                    format!("sound-source-priority-{id}"),
+                                    draft.label.clone(),
+                                    1_104,
+                                    Some(selected),
+                                    enabled,
+                                )
+                                .when(enabled, |row| {
+                                    row.on_activate(cx.listener(move |view, _, _, cx| {
+                                        view.save_source_priority(draft.clone(), cx);
+                                    }))
+                                })
+                            }),
+                    ),
             )
             .child(presentation::note(
                 crate::tr!("settings.audio-source-next"),
                 cx,
             ))
-            .when(
-                matches!(selected, SourcePriority::StrictProvider(_)),
-                |section| {
-                    section.child(presentation::note(
-                        crate::tr!("settings.audio-source-strict-summary"),
-                        cx,
-                    ))
-                },
-            )
+            .child(presentation::note(
+                crate::tr!("settings.audio-source-manual"),
+                cx,
+            ))
+            .when(strict, |section| {
+                section.child(presentation::note(
+                    crate::tr!("settings.audio-source-strict-summary"),
+                    cx,
+                ))
+            })
             .when_some(
                 self.sound_settings.pending_source.as_ref(),
                 |section, draft| {
@@ -789,7 +807,7 @@ impl MainView {
             .when_some(
                 selected.provider().filter(|_| active.is_none()),
                 |section, provider| {
-                    let text = if matches!(selected, SourcePriority::StrictProvider(_)) {
+                    let text = if strict {
                         crate::trf!(
                             "settings.audio-source-strict-unavailable",
                             provider = provider.display_name()
@@ -923,7 +941,7 @@ impl MainView {
         let label = crate::tr!("settings.normalization");
         let description = crate::tr!("settings.normalization-description");
         let checked = preferences.normalization == Normalization::Loudness;
-        let control = button("settings-normalization", label, 1_117)
+        let control = button("settings-normalization", label, 1_108)
             .role(Role::Switch)
             .tab_stop(interactive)
             .aria_toggled(Toggled::from(checked))
@@ -1056,7 +1074,7 @@ impl MainView {
                                     glass,
                                     format!("replaygain-{index}"),
                                     label,
-                                    1_101 + index as isize,
+                                    1_106,
                                     Some(options.replay_gain == mode),
                                     replay_enabled,
                                 )
@@ -1092,36 +1110,31 @@ impl MainView {
                     .flex()
                     .flex_wrap()
                     .gap(px(space::XS))
-                    .children(
-                        [0, 3, 6, 9, 12]
-                            .into_iter()
-                            .enumerate()
-                            .map(|(index, seconds)| {
-                                let label = if seconds == 0 {
-                                    crate::tr!("settings.off-short").into()
-                                } else {
-                                    crate::trf!("units.seconds", seconds)
-                                };
-                                option(
-                                    glass,
-                                    format!("crossfade-{seconds}"),
-                                    label,
-                                    1_105 + index as isize,
-                                    Some(options.crossfade_secs == seconds),
-                                    mix_enabled,
-                                )
-                                .when(mix_enabled, |row| {
-                                    row.on_activate(cx.listener(move |view, _, _, cx| {
-                                        if let Some(mut preferences) =
-                                            view.sound_settings.preferences.clone()
-                                        {
-                                            preferences.transitions.crossfade_secs = seconds;
-                                            view.save_sound_settings(preferences, cx);
-                                        }
-                                    }))
-                                })
-                            }),
-                    ),
+                    .children([0, 3, 6, 9, 12].into_iter().map(|seconds| {
+                        let label = if seconds == 0 {
+                            crate::tr!("settings.off-short").into()
+                        } else {
+                            crate::trf!("units.seconds", seconds)
+                        };
+                        option(
+                            glass,
+                            format!("crossfade-{seconds}"),
+                            label,
+                            1_107,
+                            Some(options.crossfade_secs == seconds),
+                            mix_enabled,
+                        )
+                        .when(mix_enabled, |row| {
+                            row.on_activate(cx.listener(move |view, _, _, cx| {
+                                if let Some(mut preferences) =
+                                    view.sound_settings.preferences.clone()
+                                {
+                                    preferences.transitions.crossfade_secs = seconds;
+                                    view.save_sound_settings(preferences, cx);
+                                }
+                            }))
+                        })
+                    })),
             )
             .when(preferences.output_mode.exclusive(), |section| {
                 section.child(status(

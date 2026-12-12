@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Deserializer, Serialize};
 
 use super::{OutputMode, SourcePriority, TransitionPreferences};
+use crate::providers::ProviderId;
 
 const MAX_PRESETS: usize = 12;
 const MAX_OUTPUTS: usize = 32;
@@ -14,6 +15,7 @@ pub(crate) const MAX_BANDS: usize = 12;
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct SoundPreferences {
+    pub playback: PlaybackPreferences,
     pub transitions: TransitionPreferences,
     pub equalizer: EqualizerSettings,
     pub prefer_uncensored: bool,
@@ -23,6 +25,50 @@ pub(crate) struct SoundPreferences {
     pub source_priority: SourcePriority,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source_profile: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum AudioSource {
+    Local,
+    Torrent,
+    Provider(ProviderId),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct PlaybackPreferences {
+    pub prefetch_count: u8,
+    pub fallback: bool,
+    pub order: Vec<AudioSource>,
+}
+
+impl Default for PlaybackPreferences {
+    fn default() -> Self {
+        use AudioSource::{Local, Provider, Torrent};
+        Self {
+            prefetch_count: 2,
+            fallback: true,
+            order: vec![
+                Provider(ProviderId::Spotify),
+                Provider(ProviderId::YandexMusic),
+                Local,
+                Torrent,
+                Provider(ProviderId::SoundCloud),
+                Provider(ProviderId::Jellyfin),
+                Provider(ProviderId::OpenSubsonic),
+            ],
+        }
+    }
+}
+
+impl PlaybackPreferences {
+    fn valid(&self) -> bool {
+        let expected = Self::default().order;
+        self.prefetch_count <= 2
+            && self.order.len() == expected.len()
+            && expected.iter().all(|source| self.order.contains(source))
+    }
 }
 
 fn source_priority<'de, D: Deserializer<'de>>(deserializer: D) -> Result<SourcePriority, D::Error> {
@@ -54,12 +100,14 @@ impl SoundPreferences {
         if self.transitions.crossfade_secs > TransitionPreferences::MAX_CROSSFADE {
             return Err(crate::tr!("settings.crossfade-range"));
         }
-        if self.source_profile.as_ref().is_some_and(|profile| {
-            self.source_priority.provider().is_none()
-                || profile.trim().is_empty()
-                || profile.len() > 4096
-                || profile.chars().any(char::is_control)
-        }) {
+        if !self.playback.valid()
+            || self.source_profile.as_ref().is_some_and(|profile| {
+                self.source_priority.provider().is_none()
+                    || profile.trim().is_empty()
+                    || profile.len() > 4096
+                    || profile.chars().any(char::is_control)
+            })
+        {
             return Err(crate::tr!("settings.audio-source-profile-unavailable"));
         }
         self.equalizer.validate()
@@ -215,6 +263,8 @@ impl EqBand {
 fn legacy_profiles_default_to_shared_output() {
     let preferences: SoundPreferences =
         serde_json::from_str(r#"{"transitions":{"crossfade_secs":3}}"#).unwrap();
+    assert_eq!(preferences.playback.prefetch_count, 2);
+    assert!(preferences.playback.fallback);
     assert_eq!(preferences.output_mode, OutputMode::Shared);
     assert_eq!(preferences.normalization, Normalization::Off);
     assert_eq!(preferences.transitions.crossfade_secs, 3);
@@ -258,4 +308,16 @@ fn auto_eq_preamp_supplies_headroom_instead_of_the_gain_sum() {
         ..preset
     };
     assert_eq!(manual.headroom_db(), -5.5);
+}
+
+#[test]
+fn playback_settings_accept_only_bounded_depth_and_complete_source_order() {
+    let mut settings = PlaybackPreferences::default();
+    for depth in 0..=3 {
+        settings.prefetch_count = depth;
+        assert_eq!(settings.valid(), depth <= 2);
+    }
+    settings.prefetch_count = 2;
+    settings.order[0] = AudioSource::Local;
+    assert!(!settings.valid());
 }
