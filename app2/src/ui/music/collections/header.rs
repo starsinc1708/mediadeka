@@ -5,6 +5,7 @@ use gpui::{
 use guise::{Button, Icon, IconName, Size, Variant};
 
 use crate::providers::ProviderId;
+use crate::storage::SmartSource;
 use crate::ui::{
     MainView,
     components::{
@@ -357,6 +358,9 @@ impl MainView {
         let loading = self.music_request_pending() || library.projection_loading();
         let presentation = self.collection_presentation(count, loading);
         let source_unavailable = !loading && library.smart_source_unavailable();
+        let account_bound = self
+            .smart_playlist()
+            .is_some_and(|playlist| matches!(playlist.rules.source, SmartSource::Account { .. }));
         let selection = (library.selection_len() > 0).then(|| {
             div()
                 .relative()
@@ -388,12 +392,16 @@ impl MainView {
                 |header| {
                     header.child(empty_state(
                         "smart-playlist-empty",
-                        if source_unavailable {
+                        if source_unavailable && account_bound {
+                            crate::tr!("smart-playlist.source-binding-inactive")
+                        } else if source_unavailable {
                             crate::tr!("smart-playlist.source-account-inactive")
                         } else {
                             crate::tr!("library.smart-empty")
                         },
-                        if source_unavailable {
+                        if source_unavailable && account_bound {
+                            Some(crate::tr!("smart-playlist.source-binding-unavailable"))
+                        } else if source_unavailable {
                             Some(crate::tr!("smart-playlist.source-account-unavailable"))
                         } else {
                             has_year_rule.then(|| crate::tr!("smart-playlist.year-help"))

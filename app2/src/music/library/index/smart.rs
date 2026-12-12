@@ -73,10 +73,12 @@ impl SmartProjection {
         rules: &SmartPlaylistRules,
     ) -> Result<Arc<Self>, StoreError> {
         let facts = SmartPlaylistFacts::read(store, rules)?;
-        let source_unavailable = matches!(
-            rules.source,
-            SmartSource::Provider(provider) if !facts.active_profiles.contains_key(&provider)
-        );
+        let source_unavailable = rules.source.provider().is_some_and(|provider| {
+            facts
+                .active_profiles
+                .get(&provider)
+                .is_none_or(|active| !rules.source.matches_account(Some(provider), Some(active)))
+        });
         let mut index = smart_index(batches, matches, changes, &facts);
         if rules.offline_only {
             let cached = store.cached_recording_retention()?;
@@ -284,13 +286,29 @@ fn release_year(entry: &Entry, facts: &SmartPlaylistFacts) -> Option<u32> {
         })
 }
 
-fn representative(entry: &Entry, source: SmartSource, artist: Option<&str>) -> bool {
-    let source_matches = match source {
+fn source_matches(entry: &Entry, source: &SmartSource) -> bool {
+    match source {
         SmartSource::Any => true,
         SmartSource::Local => entry.key.0 == Scope::Local,
-        SmartSource::Provider(provider) => entry.key.0.provider() == Some(provider),
-    };
-    source_matches
+        SmartSource::Provider(provider) => entry.key.0.provider() == Some(*provider),
+        SmartSource::Account { .. } => match &entry.key.0 {
+            Scope::Provider { provider, profile } => {
+                source.matches_account(Some(*provider), Some(profile))
+                    && entry.identity().is_some_and(|identity| {
+                        source.matches_account(identity.provider, identity.profile.as_deref())
+                    })
+            }
+            Scope::Local => false,
+        },
+    }
+}
+
+fn fact_entry(entry: &Entry, source: &SmartSource) -> bool {
+    !matches!(source, SmartSource::Account { .. }) || source_matches(entry, source)
+}
+
+fn representative(entry: &Entry, source: &SmartSource, artist: Option<&str>) -> bool {
+    source_matches(entry, source)
         && artist.is_none_or(|artist| {
             let EntryAction::Track(_, track) = &entry.action else {
                 return false;
@@ -312,22 +330,24 @@ fn representative(entry: &Entry, source: SmartSource, artist: Option<&str>) -> b
         })
 }
 
-fn like_matches(row: &LibraryRow, rule: SmartLike, facts: &SmartPlaylistFacts) -> bool {
+fn like_matches(row: &LibraryRow, rules: &SmartPlaylistRules, facts: &SmartPlaylistFacts) -> bool {
     let states = || {
-        row.entries().map(|entry| {
-            let identity = known_identity(entry, facts)?;
-            if entry.key.0 == Scope::Local {
-                let liked = facts.local_likes.contains(&identity);
-                return (identity.provider.is_none() || liked).then_some(liked);
-            }
-            facts
-                .remote_likes
-                .get(&identity)
-                .copied()
-                .or(entry.liked.then_some(true))
-        })
+        row.entries()
+            .filter(|entry| fact_entry(entry, &rules.source))
+            .map(|entry| {
+                let identity = known_identity(entry, facts)?;
+                if entry.key.0 == Scope::Local {
+                    let liked = facts.local_likes.contains(&identity);
+                    return (identity.provider.is_none() || liked).then_some(liked);
+                }
+                facts
+                    .remote_likes
+                    .get(&identity)
+                    .copied()
+                    .or(entry.liked.then_some(true))
+            })
     };
-    match rule {
+    match rules.liked {
         SmartLike::Any => true,
         SmartLike::Liked => states().any(|state| state == Some(true)),
         SmartLike::NotLiked => states().all(|state| state == Some(false)),
@@ -355,15 +375,20 @@ fn history_aliases(
     index: &LibraryIndex,
     facts: &SmartPlaylistFacts,
     matches: &MatchLinks,
+    source: &SmartSource,
 ) -> (std::vec::IntoIter<usize>, HashMap<usize, Starts>) {
     let mut identities = HashMap::<_, Starts>::new();
     for (identity, &started) in &facts.latest_starts {
-        if active_identity(identity, facts) {
+        if active_identity(identity, facts)
+            && source.matches_account(identity.provider, identity.profile.as_deref())
+        {
             identities.entry(identity).or_default().latest = Some(started);
         }
     }
     for (identity, &started) in &facts.next_start {
-        if active_identity(identity, facts) {
+        if active_identity(identity, facts)
+            && source.matches_account(identity.provider, identity.profile.as_deref())
+        {
             identities.entry(identity).or_default().future = Some(started);
         }
     }
@@ -419,8 +444,8 @@ fn apply_rules(
     facts: &SmartPlaylistFacts,
     matches: &MatchLinks,
 ) -> Option<i64> {
-    let mut history =
-        (rules.history != SmartHistory::Any).then(|| history_aliases(index, facts, matches));
+    let mut history = (rules.history != SmartHistory::Any)
+        .then(|| history_aliases(index, facts, matches, &rules.source));
     let artist = rules.artist.as_deref().map(normalized);
     let mut next = None;
     index.rows.retain_mut(|row| {
@@ -434,7 +459,7 @@ fn apply_rules(
             starts
         });
         for member in &mut row.members {
-            member.selectable = representative(member.entry(), rules.source, artist.as_deref())
+            member.selectable = representative(member.entry(), &rules.source, artist.as_deref())
                 && (!rules.offline_only || member.downloaded())
                 && rules
                     .release_year
@@ -443,9 +468,7 @@ fn apply_rules(
         if rules.offline_only {
             row.downloaded = row.members.iter().any(|member| member.selectable);
         }
-        if !row.members.iter().any(|member| member.selectable)
-            || !like_matches(row, rules.liked, facts)
-        {
+        if !row.members.iter().any(|member| member.selectable) || !like_matches(row, rules, facts) {
             return false;
         }
         let Some(starts) = starts else {
@@ -469,6 +492,7 @@ fn apply_rules(
             latest.is_none()
                 && row
                     .entries()
+                    .filter(|entry| fact_entry(entry, &rules.source))
                     .all(|entry| known_identity(entry, facts).is_some())
         }
     });
