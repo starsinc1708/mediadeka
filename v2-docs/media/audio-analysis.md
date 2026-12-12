@@ -19,6 +19,7 @@ sources:
   - experiments/audio-analysis-read-contract/probe.rs
   - experiments/audio-analysis-read-contract/model_package_proof.py
   - experiments/audio-analysis-read-contract/embedding_aggregation_proof.rs
+  - experiments/audio-analysis-read-contract/embedding_bench.py
   - v2-docs/quality/license-audit.md
 depends_on:
   - media.local-library
@@ -322,9 +323,52 @@ Fingerprint не является доказательством издания 
 
 ## Benchmark-план TIM-133
 
-Прототип в этой задаче не реализуется. План задаёт вход, метрики и
-критерии, чтобы следующий исполнитель не менял постановку после получения
-чисел.
+План определяет критерии Stage 0. Отдельный [прототип сравнения](../../experiments/audio-analysis-read-contract/embedding_bench.py)
+измеряет эмбеддинги на музыкальных фрагментах. Его результаты не меняют
+порогов Stage 0 и не подключают анализ к приложению.
+
+### Локальное сравнение ONNX
+
+Внешний каталог со входами содержит [GTZAN](https://huggingface.co/datasets/m-a-p/GTZAN/tree/3b38eca127a9d82ab91ea1b5740add78f4cd9305)
+и две модели MTG, [MSD MusiCNN](https://essentia.upf.edu/models/feature-extractors/musicnn/)
+и [Discogs EffNet](https://essentia.upf.edu/models/feature-extractors/discogs-effnet/).
+Владелец разрешил локальное сравнение 13 декабря 2026. Сторонние данные
+и веса остаются вне Git и поставки. Для распространения решение остаётся
+за владельцем.
+
+Из `GTZANBeatTracking.test.jsonl` выбрать строки с tempo от 60 до 200
+включительно, упорядочить по audio_path и взять первые пять на каждый
+из десяти жанров. Сохранить WAV без преобразования по basename.
+`corpus.json` — массив в этом порядке. Поля каждой записи `file`,
+`bpm`, `genre`, `sha256` обозначают имя, значение label.tempo,
+название родительской папки и SHA-256 исходных байтов. В этой же папке
+нужны файлы ONNX с именами из команд. Хеши моделей закреплены в прототипе.
+
+```sh
+python experiments/audio-analysis-read-contract/embedding_bench.py CORPUS msd-musicnn-1
+python experiments/audio-analysis-read-contract/embedding_bench.py CORPUS discogs-effnet-bsdynamic-1
+```
+
+Для каждой модели запускать отдельный процесс. Вход — моно WAV 22 050 Гц
+PCM16. После ресемплинга до 16 кГц выбираются восемь равномерно
+распределённых окон по 187 и 128 кадров соответственно. Препроцессинг
+по [TensorflowInputMusiCNN](https://github.com/MTG/essentia/blob/master/src/algorithms/spectral/tensorflowinputmusicnn.cpp)
+использует Hann 512, шаг 256, спектр мощности, 96 полос Slaney и
+`log10(1 + 10000 × mel)`. Побитовое совпадение с Essentia не проверено.
+Сравниваются среднее с L2 и дополнительная L2-нормировка каждого окна.
+Формат для опыта — вектор float32 little-endian с отдельной идентичностью
+модели и рецепта. Размерности 200 и 1280 несовместимы.
+
+Для каждого трека ищем соседей по cosine, исключая его самого. Top-1
+считает совпадения жанра первого соседа, Precision@4 — долю того же жанра
+среди четырёх. Это приближённая проверка, она не оценивает совпадение
+записей или вкус слушателя. Для независимой разметки `--triples FILE`
+читает JSON-массив троек индексов с нуля (запрос, похожий, непохожий).
+Успех требует строго большего cosine у похожего. Чувствительность к темпу
+и транспозиции измеряется на одном синтетическом арпеджио, 120 → 150 BPM
+и +2 полутона по отдельности. Время CPU и wall охватывает только
+`session.run` с проверкой формы. Память относится ко всему процессу.
+Три прохода должны совпасть по SHA-256 выходных векторов.
 
 ### Корпус
 
