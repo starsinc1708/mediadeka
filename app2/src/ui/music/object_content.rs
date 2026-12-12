@@ -485,21 +485,19 @@ impl MainView {
                         .when(active, |cell| cell.child(row_style.playback_marker(status)))
                         .when(album_row && playable, |cell| {
                             cell.child(
-                                div().absolute().left(px(-5.)).top(px(-7.)).child(
-                                    row_style
-                                        .cover_play_button(
-                                            format!("music-track-number-play-{index}"),
-                                            crate::trf!("queue.play-title", title = track.title),
-                                            order,
-                                            28.,
-                                        )
-                                        .on_activate_at(cx.listener(
-                                            move |view, origin, window, cx| {
-                                                cx.stop_propagation();
-                                                play(view, origin, window, cx);
-                                            },
-                                        )),
-                                ),
+                                row_style
+                                    .cover_play_button(
+                                        format!("music-track-number-play-{index}"),
+                                        crate::trf!("queue.play-title", title = track.title),
+                                        order,
+                                        28.,
+                                    )
+                                    .on_activate_at(cx.listener(
+                                        move |view, origin, window, cx| {
+                                            cx.stop_propagation();
+                                            play(view, origin, window, cx);
+                                        },
+                                    )),
                             )
                         }),
                 )
