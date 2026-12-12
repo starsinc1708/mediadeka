@@ -20,7 +20,6 @@ const PLAY: &str = "player-play";
 const SEEK: &str = "player-progress";
 const QUALITY: &str = "player-sound-details";
 const QUALITY_PANEL: &str = "player-sound-popover";
-const INSPECTOR: &str = "player-track-inspector";
 const SEEK_FRACTION: f32 = 0.72;
 type MeasuredLayout = (
     Bounds<Pixels>,
@@ -154,7 +153,9 @@ pub(in super::super) async fn verify(
         },
     )
     .await?;
-    press(raw, &named(INSPECTOR), cx)?;
+    press(raw, &named(QUEUE_BUTTON), cx)?;
+    focus(raw, &named("right-panel-tab-queue"), cx)?;
+    key(raw, "right", cx)?;
     settle_panel(raw, scene, cx).await?;
     let inspector = frame(raw, scene, output, "player-track-inspector", cx)?;
     require(
@@ -164,8 +165,8 @@ pub(in super::super) async fn verify(
     )?;
     key(raw, "escape", cx)?;
     require(
-        focused(&snapshot(raw, cx)?) == Some(named(INSPECTOR).as_str()),
-        "Фокус должен вернуться кнопке инспектора.",
+        focused(&snapshot(raw, cx)?) == Some(named(QUEUE_BUTTON).as_str()),
+        "Фокус должен вернуться кнопке панели плеера.",
     )?;
 
     let cursor = point(

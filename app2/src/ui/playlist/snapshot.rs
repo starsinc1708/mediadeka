@@ -38,6 +38,21 @@ pub(super) struct SearchText {
 }
 
 impl Snapshot {
+    pub(super) fn unavailable_files(&self) -> Vec<bool> {
+        let mut missing = std::collections::HashMap::new();
+        self.playlist
+            .tracks
+            .iter()
+            .map(|track| {
+                if let Some(crate::playlist::Media::File(path)) = &track.media {
+                    *missing.entry(path).or_insert_with(|| !path.is_file())
+                } else {
+                    false
+                }
+            })
+            .collect()
+    }
+
     pub(super) fn prepare(
         playlist: Playlist,
         revision: Option<u64>,

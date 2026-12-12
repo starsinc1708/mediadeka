@@ -148,6 +148,7 @@ impl MainView {
         let details = playback.sound_details();
         Some(serde_json::json!({
             "source": source.label(),
+            "audio_output": playback.observed_audio_output(),
             "quality": quality.map(|quality| quality.label()),
             "codec": quality.map(|quality| &quality.codec),
             "bitrate_bps": quality.and_then(|quality| quality.bitrate_bps),
@@ -239,6 +240,14 @@ impl MainView {
     ) -> Option<gpui::AnyWindowHandle> {
         self.show_mini_player(window, cx);
         self.mini_player_window().map(gpui::AnyWindowHandle::from)
+    }
+
+    #[cfg(windows)]
+    pub fn mini_player_border_for_capture(&self, cx: &gpui::App) -> Option<i32> {
+        self.mini_player_window()?
+            .read(cx)
+            .ok()
+            .map(|mini| mini.border_status)
     }
 
     pub fn mini_player_state_for_capture(

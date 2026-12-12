@@ -41,6 +41,7 @@ impl MainView {
         if self.music_page() == Page::SmartPlaylist {
             return self.smart_library_header(width, window, cx);
         }
+        let short = window.viewport_size().height < px(560.);
         let controls = self.glass_controls(cx);
         let library = &self.music.collections;
         let local_group = library.location.group.as_ref();
@@ -92,7 +93,7 @@ impl MainView {
         } else {
             crate::tr!("navigation.library")
         };
-        let title_size = if wide {
+        let title_size = if wide && !short {
             text::PAGE_TITLE
         } else {
             text::PAGE_TITLE_COMPACT
@@ -108,12 +109,12 @@ impl MainView {
             .w_full()
             .pt(px(if group_hero_height.is_some() {
                 0.
-            } else if wide {
+            } else if wide && !short {
                 space::LG
             } else {
                 space::SM
             }))
-            .gap(px(space::SM))
+            .gap(px(if short { space::XS } else { space::SM }))
             .when_some(group_hero_height, |header, height| {
                 header.child(div().h(height).flex_none())
             })
@@ -131,9 +132,6 @@ impl MainView {
                                 .flex_none(),
                         )
                         .child(div().flex_1().min_w_0())
-                        .when(track_table && count > 0, |row| {
-                            row.child(self.track_library_play_actions(cx))
-                        })
                         .child(refresh_slot(refreshing, &library.sync, cx)),
                 )
             })
@@ -174,8 +172,6 @@ impl MainView {
                                 .min_w_0()
                                 .overflow_x_scroll()
                                 .gap(px(space::XS))
-                                .border_b_1()
-                                .border_color(surface_border())
                                 .children(LibraryTab::ALL.into_iter().enumerate().map(
                                     |(index, page)| {
                                         section_tab(
@@ -319,11 +315,12 @@ impl MainView {
             .when(tab == LibraryTab::Playlists, |header| {
                 header
                     .children(self.local_playlist_feedback(cx))
+                    .children(self.playlist_shortcuts(cx))
                     .child(self.smart_playlist_definitions(&library.location.query, window, cx))
             })
             .children(self.collection_status(tab, presentation, loading, cx))
             .when(presentation == ContentPresentation::Empty, |header| {
-                header.child(self.library_empty(tab, cx))
+                header.child(self.library_empty(tab, short, cx))
             })
             .when(count > 0 && list, |header| {
                 if group_hero_height.is_some() {
@@ -411,14 +408,16 @@ impl MainView {
             })
     }
 
-    fn library_empty(&self, tab: LibraryTab, cx: &Context<Self>) -> Div {
+    fn library_empty(&self, tab: LibraryTab, short: bool, cx: &Context<Self>) -> Div {
         let id = if tab == LibraryTab::Tracks {
             "liked-empty"
         } else {
             "library-empty"
         };
         let library = &self.music.collections;
-        let filtered = !library.location.query.trim().is_empty() || library.location.downloaded;
+        let filtered = !library.location.query.trim().is_empty()
+            || library.location.downloaded
+            || (self.is_tracks_table() && library.location.track_filters.count() > 0);
         if filtered {
             let controls = self.glass_controls(cx);
             let reset = ControlVariant::TextAction
@@ -443,6 +442,9 @@ impl MainView {
                         IconName::Search,
                         cx,
                     )
+                    .when(short, |state| {
+                        state.pt(px(space::SM)).pb_0().gap(px(space::XS))
+                    })
                     .when(self.is_tracks_table() || !library.filters_open, |state| {
                         state.child(reset)
                     }),
@@ -483,44 +485,51 @@ impl MainView {
             }
         };
         div().child(
-            empty_state(id, title, Some(explanation), icon, cx).child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .justify_center()
-                    .gap(px(8.))
-                    .when(tab != LibraryTab::Playlists, |actions| {
-                        actions.child(
-                            ControlVariant::TextAction
+            empty_state(id, title, Some(explanation), icon, cx)
+                .when(short, |state| {
+                    state.pt(px(space::SM)).pb_0().gap(px(space::XS))
+                })
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .justify_center()
+                        .gap(px(8.))
+                        .when(tab != LibraryTab::Playlists, |actions| {
+                            actions.child(
+                                ControlVariant::TextAction
+                                    .text_button(
+                                        Button::new(
+                                            "library-empty-import",
+                                            crate::tr!("library.open-import"),
+                                        )
+                                        .variant(Variant::Light)
+                                        .size(Size::Sm)
+                                        .tab_order(47),
+                                        self.glass_controls(cx),
+                                    )
+                                    .on_click(cx.listener(|view, _, window, cx| {
+                                        view.show_music_page(Page::Playlists, window, cx);
+                                    })),
+                            )
+                        })
+                        .child(
+                            ControlVariant::SecondaryButton
                                 .text_button(
                                     Button::new(
-                                        "library-empty-import",
-                                        crate::tr!("library.open-import"),
+                                        "library-empty-connect",
+                                        crate::tr!("library.connect"),
                                     )
-                                    .variant(Variant::Light)
-                                    .size(Size::Sm)
-                                    .tab_order(47),
-                                    self.glass_controls(cx),
-                                )
-                                .on_click(cx.listener(|view, _, window, cx| {
-                                    view.show_music_page(Page::Playlists, window, cx);
-                                })),
-                        )
-                    })
-                    .child(
-                        ControlVariant::SecondaryButton
-                            .text_button(
-                                Button::new("library-empty-connect", crate::tr!("library.connect"))
                                     .variant(Variant::Default)
                                     .size(Size::Sm)
                                     .tab_order(49),
-                                self.glass_controls(cx),
-                            )
-                            .on_click(cx.listener(|view, _, window, cx| {
-                                view.show_music_page(Page::Settings, window, cx);
-                            })),
-                    ),
-            ),
+                                    self.glass_controls(cx),
+                                )
+                                .on_click(cx.listener(|view, _, window, cx| {
+                                    view.show_music_page(Page::Settings, window, cx);
+                                })),
+                        ),
+                ),
         )
     }
 

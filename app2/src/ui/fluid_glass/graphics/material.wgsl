@@ -112,8 +112,8 @@ fn edge_lighting(
     }
     let warm = mix(light.rose * 0.61, light.warm_light, min(1.0, 0.88 * left_elbow + 0.67 * gleam));
     let cool = mix(light.cyan * 0.73, light.warm_light, 0.30 * right_elbow);
-    let color = mix(warm, cool, smoothstep(0.38, 0.90, uv.x)) * 0.79 + vec3<f32>(0.14, 0.13, 0.17);
-    let width = max(0.70 / scale, 0.55 + 0.78 * reflection + 0.42 * gleam);
+    let color = mix(warm, cool, smoothstep(0.38, 0.90, uv.x)) * 0.24 + vec3<f32>(0.44, 0.43, 0.48);
+    let width = max(0.65 / scale, 0.48 + 0.42 * reflection + 0.24 * gleam);
     let edge = (distance + 0.22) / width;
     let shoulder = (distance + 1.5 + 2.0 * reflection) / max(0.76 / scale, 0.82 + 0.34 * reflection);
     let bass_rim = 0.22 * light.audio.pulse * (left_elbow + 0.5 * player_key);
@@ -122,14 +122,14 @@ fn edge_lighting(
         // The bevel can catch light even when the transmitted source has
         // little colour gradient. Refract its specular lobe per channel.
         let curvature = 2.0 * abs(normal.x * normal.y);
-        let spread = (0.34 + 0.20 * curvature + 0.20 * light.audio.dispersion) / (width * scale);
+        let spread = (0.09 + 0.08 * curvature + 0.12 * light.audio.dispersion) / (width * scale);
         let bands = edge + vec3<f32>(spread, 0.0, -spread);
         profile = exp2(-bands * bands);
     }
     let rim = profile * (0.14 + 0.12 * rail_rim + fresnel * 0.08 + reflection * 0.48 + 0.44 * gleam + bass_rim);
     let reflected = exp2(-shoulder * shoulder)
         * (0.13 * reflection + light.audio.reflection * 0.20 * left_elbow);
-    let energy = rim + reflected;
+    let energy = 0.48 * rim + 0.32 * reflected;
     let alpha = min(max(energy.r, max(energy.g, energy.b)), 1.0);
     return vec4<f32>(color * energy / max(alpha, 0.0001), alpha);
 }

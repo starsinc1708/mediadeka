@@ -199,7 +199,7 @@ impl MainView {
         let short = window.viewport_size().height < px(500.);
         let toolbar = div()
             .flex()
-            .items_start()
+            .items_center()
             .gap(px(fluid::space::XS))
             .child(div().flex_1().min_w_0().child(self.autoplay_control(cx)))
             .children(jump)
@@ -209,9 +209,9 @@ impl MainView {
         let toolbar = if one_row {
             div()
                 .flex()
-                .items_start()
+                .items_center()
                 .gap(px(fluid::space::SM))
-                .child(entry.max_w(px(210.)).min_w_0().flex_none())
+                .child(entry.max_w(px(248.)).min_w_0().flex_none())
                 .child(toolbar.flex_1().min_w_0())
         } else {
             div()
@@ -230,6 +230,11 @@ impl MainView {
             .w_full()
             .px(px(fluid::space::MD))
             .pb(px(fluid::space::SM))
+            .pt(px(if short {
+                fluid::space::XS
+            } else {
+                fluid::space::SM
+            }))
             .child(toolbar.flex_none())
             .children(room.error.map(room_error))
             .children(self.queue_recommendation_controls(cx));

@@ -320,6 +320,9 @@ async fn verify_window(
     let standard_catalog_id = canonical_id(window, cx).await?;
     let from_search = capture(window, scene, "from-search", cx)?;
     assert_single_tracklist(&from_search);
+    assert!(node(&from_search, "music-track-number-play-0").is_some());
+    assert!(node(&from_search, "music-track-cover-play-0").is_none());
+    assert!(node(&from_search, "music-track-artist-0-0").is_none());
     assert_metadata(&from_search);
     scroll(window, f32::MAX, cx)?;
     capture(window, scene, "attributed-metadata", cx)?;
@@ -447,6 +450,7 @@ async fn verify_window(
     assert_eq!(canonical_id(window, cx).await?, standard_catalog_id);
 
     open_address(window, YANDEX, ObjectKind::Artist, YANDEX_ARTIST, cx)?;
+    super::unified_artist::open_releases(window, cx).await?;
     let release_card = format!("artist-release-open-yandex-music-{YANDEX_ALBUM}");
     wait_source(window, &release_card, cx).await?;
     press(window, &release_card, cx)?;
@@ -478,6 +482,11 @@ async fn verify_window(
     let deluxe = capture(window, scene, "independent-deluxe", cx)?;
     assert_single_tracklist(&deluxe);
     assert!(node(&deluxe, YANDEX_METADATA).is_none());
+    assert!(
+        node(&deluxe, SPOTIFY_METADATA)
+            .and_then(|entry| entry["aria"]["label"].as_str())
+            .is_some_and(|label| label.contains("Deluxe"))
+    );
 
     let mut other_catalog_ids = Vec::new();
     for (title, spotify, yandex, kind, frame) in [

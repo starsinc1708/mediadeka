@@ -33,7 +33,6 @@ pub(in crate::ui) mod playlist {
         pub const CONTROL: f32 = 32.;
         pub const CONTROL_SMALL: f32 = 26.;
         pub const GLYPH: f32 = 16.;
-        pub const HEADER: f32 = 32.;
         pub const THUMB: f32 = 34.;
         pub const LIST_ROW: f32 = 52.;
         #[cfg(feature = "capture")]
@@ -85,7 +84,6 @@ pub(in crate::ui) const SHELF_TAB_ARTWORK: u32 = 0x4b3a2f;
 
 // Login and settings
 pub(in crate::ui) const SETTINGS_ERROR_BACKGROUND: u32 = 0x402638;
-pub(in crate::ui) const SETTINGS_ROW_DIVIDER: u32 = DIVIDER;
 
 pub(in crate::ui) fn notice_surface(warning: bool) -> Hsla {
     if warning {

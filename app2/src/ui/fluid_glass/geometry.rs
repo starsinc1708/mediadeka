@@ -20,6 +20,23 @@ impl Geometry {
         Self::for_size(viewport.width.into(), viewport.height.into())
     }
 
+    pub(in crate::ui) fn with_rail(mut self, width: f32, preference: Option<f32>) -> Self {
+        if let Some(preferred) = preference {
+            let maximum = self.rail_limit(width);
+            self.rail =
+                if preferred < tokens::RAIL_LABEL_WIDTH || maximum < tokens::RAIL_LABEL_WIDTH {
+                    tokens::RAIL_COMPACT
+                } else {
+                    preferred.min(maximum)
+                };
+        }
+        self
+    }
+
+    pub(in crate::ui) fn rail_limit(self, width: f32) -> f32 {
+        (width - 840. - 2. * self.inset).clamp(tokens::RAIL_COMPACT, 320.)
+    }
+
     pub(in crate::ui) fn preview() -> Self {
         Self {
             inset: 0.,
@@ -226,6 +243,20 @@ fn mix(start: f32, end: f32, progress: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sidebar_preference_yields_to_the_minimum_workspace() {
+        let rail = |width, preferred| {
+            Geometry::for_size(width, 800.)
+                .with_rail(width, preferred)
+                .rail()
+        };
+        assert_eq!(rail(800., Some(320.)), 72.);
+        assert_eq!(rail(1080., Some(288.)), 200.);
+        assert_eq!(rail(1440., Some(288.)), 288.);
+        assert_eq!(rail(1440., Some(72.)), 72.);
+        assert_eq!(rail(1440., None), 248.);
+    }
 
     #[test]
     fn broadening_the_window_also_broadens_the_music_area() {

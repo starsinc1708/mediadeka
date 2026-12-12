@@ -78,6 +78,7 @@ pub(super) struct MusicUi {
     >,
     track_release: Option<detail::track_release::ReleaseTracks>,
     artist_discography: Option<ScopedPage>,
+    artist_tab_focus: detail::artist_sections::ArtistTabFocus,
     artist_play: Option<MusicTarget>,
     #[cfg(all(test, windows, feature = "capture"))]
     artist_release_focus_bounds: components::focus_reveal::CaptureBounds,
@@ -137,7 +138,7 @@ impl MusicUi {
                 .tab_index(collections::LIBRARY_FILTER_ORDER)
                 .tab_stop(true),
             tracks_search_focus: cx.focus_handle().tab_index(30).tab_stop(true),
-            track_table: Default::default(),
+            track_table: collections::TrackTable::new(cx),
             track_lyrics_focus: cx
                 .focus_handle()
                 .tab_index(TRACK_LYRICS_ORDER)
@@ -156,6 +157,7 @@ impl MusicUi {
             public_display_timer: None,
             track_release: None,
             artist_discography: None,
+            artist_tab_focus: detail::artist_sections::ArtistTabFocus::new(cx),
             artist_play: None,
             #[cfg(all(test, windows, feature = "capture"))]
             artist_release_focus_bounds: Default::default(),

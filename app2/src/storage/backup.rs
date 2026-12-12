@@ -214,6 +214,8 @@ struct CollectionLayoutRow {
 struct TrackDensityRow {
     density: String,
     hidden_columns: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    playlist_widths: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -848,12 +850,13 @@ fn read_settings(connection: &Connection) -> Result<SettingsSection> {
     let collection_layout = read_collection_layout(connection)?;
     let track_density = connection
         .query_row(
-            "SELECT density, hidden_columns FROM track_density WHERE id = 1",
+            "SELECT density, hidden_columns, playlist_widths FROM track_density WHERE id = 1",
             [],
             |row| {
                 Ok(TrackDensityRow {
                     density: row.get(0)?,
                     hidden_columns: row.get(1)?,
+                    playlist_widths: row.get(2)?,
                 })
             },
         )
@@ -1517,10 +1520,16 @@ fn import_settings(
             (Some(_), false) => conflicts += 1,
             _ => {
                 transaction.execute(
-                    "INSERT INTO track_density (id, density, hidden_columns) VALUES (1, ?1, ?2)
+                    "INSERT INTO track_density (id, density, hidden_columns, playlist_widths)
+                     VALUES (1, ?1, ?2, ?3)
                      ON CONFLICT (id) DO UPDATE SET density = excluded.density,
-                         hidden_columns = excluded.hidden_columns",
-                    params![density.density, density.hidden_columns],
+                         hidden_columns = excluded.hidden_columns,
+                         playlist_widths = excluded.playlist_widths",
+                    params![
+                        density.density,
+                        density.hidden_columns,
+                        density.playlist_widths
+                    ],
                 )?;
                 inserted += 1;
             }
@@ -2554,7 +2563,7 @@ impl SettingsSection {
             }
         }
         for layout in &self.collection_layout {
-            if !matches!(layout.kind.as_str(), "albums" | "playlists")
+            if !matches!(layout.kind.as_str(), "albums" | "playlists" | "artists")
                 || !matches!(layout.view.as_str(), "grid" | "list" | "compact")
                 || !(112..=256).contains(&layout.card_edge)
             {
@@ -2565,7 +2574,11 @@ impl SettingsSection {
             && (!matches!(
                 density.density.as_str(),
                 "compact" | "standard" | "comfortable"
-            ) || !(0..=15).contains(&density.hidden_columns))
+            ) || !(0..=15).contains(&density.hidden_columns)
+                || density.playlist_widths.as_deref().is_some_and(|widths| {
+                    !serde_json::from_str::<crate::appearance::PlaylistColumnWidths>(widths)
+                        .is_ok_and(crate::appearance::PlaylistColumnWidths::is_valid)
+                }))
         {
             return Err(StoreError::BackupInvalid);
         }
@@ -3494,7 +3507,7 @@ mod tests {
         connection
             .execute(
                 "INSERT INTO collection_layout (kind, view, card_edge)
-                 VALUES ('albums', 'grid', 180)",
+                 VALUES ('albums', 'grid', 180), ('artists', 'list', 160)",
                 [],
             )
             .unwrap();

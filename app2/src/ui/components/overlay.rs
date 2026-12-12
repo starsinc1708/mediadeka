@@ -841,6 +841,7 @@ pub(in crate::ui) struct SelectLabel {
 
 #[derive(Default)]
 struct SidebarSelectScroll {
+    preferred: Cell<Option<f32>>,
     handle: ScrollHandle,
     revealed: Cell<Option<(usize, Bounds<Pixels>)>>,
 }
@@ -897,6 +898,12 @@ impl Select {
     pub(in crate::ui) fn with_trigger_width(mut self, width: f32) -> Self {
         self.trigger_width = Some(width);
         self
+    }
+
+    pub(in crate::ui) fn set_rail_width(&self, width: Option<f32>) {
+        if let Some(sidebar) = &self.sidebar_scroll {
+            sidebar.preferred.set(width);
+        }
     }
 
     pub(in crate::ui) fn in_sidebar(mut self) -> Self {
@@ -1005,7 +1012,12 @@ impl Select {
         let count = choices.len();
         let display = label.display.unwrap_or_else(|| label.value.clone());
         let name = format!("{} · {}", label.label, label.value);
-        let geometry = crate::ui::fluid_glass::Geometry::for_window(window);
+        let geometry = crate::ui::fluid_glass::Geometry::for_window(window).with_rail(
+            window.viewport_size().width.into(),
+            self.sidebar_scroll
+                .as_ref()
+                .and_then(|state| state.preferred.get()),
+        );
         let rail = geometry.rail();
         let sidebar = self.sidebar_scroll.is_some();
         let compact = sidebar && geometry.compact();
@@ -1013,7 +1025,8 @@ impl Select {
             ControlVariant::SelectTrigger.paint(
                 button(label.trigger, name.clone(), self.order)
                     .aria_expanded(opened)
-                    .size(px(tokens::size::SM))
+                    .h(px(tokens::size::SM))
+                    .w_full()
                     .justify_center()
                     .tooltip(guise::tooltip(name))
                     .child(Icon::new(IconName::Layers).pixel_size(px(18.))),

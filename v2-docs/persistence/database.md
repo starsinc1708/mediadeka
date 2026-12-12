@@ -280,7 +280,7 @@ journal_mode = WAL;
 
 ## Резервирование миграций
 
-Текущая длина `MIGRATIONS` — 68. Номера резервируются до реализации, чтобы
+Текущая длина `MIGRATIONS` — 70. Номера резервируются до реализации, чтобы
 независимые контракты не занимали одну версию.
 
 | Версия | Владелец | Изменение | Статус |
@@ -291,18 +291,24 @@ journal_mode = WAL;
 | 66 | `media.local-search` | FTS5 `local_track_search`, `local_track_search_fuzzy`, дедуплицирующая таблица `local_track_search_doc` и триггеры | implemented |
 | 67 | `media.video-library` | `video_source`, `video_title`, `video_external_id`, `video_season`, `video_episode`, `video_item`, `video_match`, `video_merge`, `video_playback_state`, `video_watch_event`, `video_collection`, `video_collection_item` | implemented |
 | 68 | `media.local-search` | пересборка `local_track_search_doc` и FTS, индекс `local_playlist_track_canonical`, модель метаданных дублирующегося пути (TIM-181) | implemented (wave G) |
-| 69–71 | `domain.canonical-identity` | claims/aliases/release track, перестройка `catalog_entity` | proposed |
-| 72 | `media.personalization` | `listening_outbox`, `listenbrainz_dispatch`, `listenbrainz_receipt`, `listenbrainz_remote_snapshot` | DDL подготовлен (TIM-71), не зарегистрирован |
-| 73 | `media.madok-wave` | `track_audio`, `track_embedding`, `track_analysis_attempt`, `recommendation_event` | proposed |
+| 69 | `gui.navigation` | вид каталога исполнителей в `collection_layout`, с переносом настроек альбомов и плейлистов | implemented |
+| 70 | `gui.interaction` | ширина колонок плейлиста в `track_density` | implemented |
+| 71–73 | `domain.canonical-identity` | claims/aliases/release track, перестройка `catalog_entity` | proposed |
+| 74 | `media.personalization` | `listening_outbox`, `listenbrainz_dispatch`, `listenbrainz_receipt`, `listenbrainz_remote_snapshot` | DDL подготовлен (TIM-71), не зарегистрирован |
+| 75 | `media.madok-wave` | `track_audio`, `track_embedding`, `track_analysis_attempt`, `recommendation_event` | proposed |
 
-Следующий незарезвированный номер — 74; 74–80 зарезервированы за
+Диапазон 76–82 зарезервирован за
 `media.device-sync` ([ADR-019](../decisions/ADR-019-device-sync.md), proposed).
-Интеграционный шаг владельца реестра: после настоящих версий 69–71
-добавить `&[crate::integrations::personalization::OUTBOX_MIGRATION]` на позицию 72
+Следующий свободный номер — 83. После применения версий 71–73
+добавить `&[crate::integrations::personalization::OUTBOX_MIGRATION]` на позицию 74
 в `app2/src/storage.rs::MIGRATIONS` только в миграционной волне с
 отдельным закрытым барьером отправки. Не переписывать применённые миграции
 и не вводить пустые версии. Точный порядок, условия и список проверок —
 [пакет активации ListenBrainz](../integrations/listenbrainz.md#пакет-активации-durable-outbox-tim-71).
+
+2026-12-12 настройки Editorial Glass заняли версии 69 и 70. Применённые
+версии 1–68 сохраняются. Резервы следующих миграций сдвинуты на две позиции.
+Настройки интерфейса не меняют привязки записей и отправку истории.
 
 Версия миграции — позиция в append-only реестре `MIGRATIONS`.
 

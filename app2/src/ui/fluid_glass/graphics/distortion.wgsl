@@ -6,7 +6,7 @@ fn fluted_glass(pixel: vec2<f32>, uv: vec2<f32>, junction: vec2<f32>, field: Vis
     let far_right = smoothstep(0.60, 0.84, uv.x) * (1.0 - smoothstep(0.43, 0.69, uv.y));
     let clear_patch = light_field(uv, vec2<f32>(0.76, 0.30), vec2<f32>(0.05, 0.16));
     let curtain = far_right * (1.0 - 0.65 * clear_patch);
-    let near_junction = light_field(pixel, junction, vec2<f32>(158.0, 114.0)) * 0.29;
+    let near_junction = light_field(pixel, junction, vec2<f32>(158.0, 114.0)) * 0.52;
     let page_lens = mix(1.0, 0.72 + 0.62 * field.intensity, field.coverage);
     let strength = max(curtain * page_lens, near_junction);
     if strength < 0.002 { return vec2<f32>(0.0); }

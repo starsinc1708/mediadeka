@@ -26,9 +26,10 @@ pub(super) fn stack() -> Div {
 pub(super) fn subgroup(cx: &Context<MainView>) -> Div {
     stack()
         .gap(px(space::MD))
-        .border_t_1()
-        .border_color(theme(cx).border())
-        .pt(px(space::MD))
+        .when(crate::ui::theme::fluid_high_contrast(cx), |group| {
+            group.border_t_1().border_color(theme(cx).border())
+        })
+        .pt(px(space::SM))
 }
 
 pub(super) fn actions() -> Div {
@@ -39,6 +40,28 @@ pub(super) fn actions() -> Div {
         .flex_wrap()
         .items_center()
         .gap(px(space::SM))
+}
+
+pub(in crate::ui) fn control_row() -> Div {
+    div()
+        .w_full()
+        .min_w_0()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(px(space::SM))
+}
+
+pub(in crate::ui) fn row_actions() -> Div {
+    div()
+        .ml_auto()
+        .min_w_0()
+        .max_w_full()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .justify_end()
+        .gap(px(space::XS))
 }
 
 pub(super) fn note(label: impl Into<gpui::SharedString>, cx: &Context<MainView>) -> Div {
@@ -98,7 +121,11 @@ pub(super) fn state(
         .child(div().min_w_0().child(label))
 }
 
-pub(super) fn intro(title: &'static str, description: &'static str, cx: &Context<MainView>) -> Div {
+pub(in crate::ui) fn intro(
+    title: &'static str,
+    description: &'static str,
+    cx: &Context<MainView>,
+) -> Div {
     stack()
         .gap(px(space::XS))
         .child(

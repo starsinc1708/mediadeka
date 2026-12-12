@@ -317,6 +317,54 @@ impl MainView {
         cx.notify();
     }
 
+    pub fn populate_for_you_for_capture(&mut self, cx: &mut Context<Self>) {
+        let provider = ProviderId::YandexMusic;
+        let mut snapshot = sample_collection(provider, 5, ["Знакомое", "Открытия"]);
+        snapshot.home.items[0].id = "playlist:12:23".into();
+        snapshot.home.items[0].title = "Плейлист дня".into();
+        self.home.feeds.set_for_capture(
+            super::FeedSource {
+                provider,
+                profile: Some(format!("capture-{}", provider.as_str())),
+            },
+            HomeContent::Fresh(snapshot),
+        );
+        let entries = [
+            ("Тихий вечер", "Северный ансамбль", 238),
+            ("Свет в переходе", "Линии", 192),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(
+            |(index, (title, artist, duration))| crate::playback::QueueEntry {
+                playlist: PlaylistKey::Local(1),
+                playlist_revision: None,
+                recommendations: Vec::new(),
+                index,
+                track: crate::playlist::PlaylistTrack {
+                    id: format!("for-you-{index}"),
+                    title: title.into(),
+                    artist: artist.into(),
+                    artists: Vec::new(),
+                    artist_credits: Vec::new(),
+                    album: None,
+                    album_ref: None,
+                    artwork: None,
+                    added: None,
+                    duration: Some(duration),
+                    media: Some(crate::playlist::Media::File(
+                        format!("for-you-{index}.wav").into(),
+                    )),
+                },
+            },
+        )
+        .collect();
+        self.player.update(cx, |bar, cx| {
+            bar.command(cx, |playback| playback.append(entries))
+        });
+        cx.notify();
+    }
+
     pub fn publish_late_home_source_for_capture(
         &mut self,
         provider: ProviderId,

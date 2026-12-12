@@ -14,11 +14,8 @@ use crate::{
     ui::{
         MainView,
         assets::mark,
-        components::{
-            Activate, button, fluid_selection_marker, focus_reveal::RevealFocusedItem,
-            paint_section_tab,
-        },
-        design_system::controls::{ControlState, ControlVariant},
+        components::{Activate, button, focus_reveal::RevealFocusedItem, paint_section_tab},
+        design_system::controls::{ControlState, ControlVariant, selection_surface},
         fluid_glass::tokens::{self as fluid, radius, space, text},
     },
 };
@@ -30,8 +27,16 @@ use crate::ui::theme::playlist::metrics::{NAV_COMPACT, NAV_WIDTH};
 pub(super) use layout::SidebarLayout;
 use layout::{Destination, PRIMARY, SETTINGS};
 
-const FULL_NAV_TOP_PADDING: f32 = 14.;
-const FULL_NAV_LINK_MARGIN: f32 = 20.;
+const FULL_NAV_TOP_PADDING: f32 = space::LG;
+const FULL_NAV_LINK_MARGIN: f32 = space::SM;
+
+struct RailDrag;
+
+impl gpui::Render for RailDrag {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+    }
+}
 
 pub(super) struct SidebarMotion {
     pub(super) from: f32,
@@ -119,6 +124,87 @@ impl MainView {
             );
             (center, offset)
         })
+    }
+
+    pub(super) fn set_sidebar_width(&mut self, width: Option<f32>, cx: &mut Context<Self>) {
+        if self.workspace.nav_width == width {
+            return;
+        }
+        self.workspace.nav_width = width;
+        if width != Some(fluid::RAIL_COMPACT) {
+            self.workspace.nav_expanded = width;
+        }
+        self.music.library_source_select.set_rail_width(width);
+        self.player
+            .update(cx, |bar, cx| bar.set_rail_width(width, cx));
+        cx.notify();
+    }
+
+    pub(super) fn sidebar_splitter(
+        &self,
+        layout: WorkspaceLayout,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        let geometry = self.workspace_geometry(window);
+        let limit = geometry.rail_limit(window.viewport_size().width.into());
+        if limit < fluid::RAIL_LABEL_WIDTH {
+            return None;
+        }
+        let left = geometry.inset() + layout.sidebar_width;
+        Some(
+            div()
+                .id("navigation-width")
+                .absolute()
+                .left(px(left - 4.))
+                .w(px(8.))
+                .top(px(geometry.inset() + fluid::TITLEBAR))
+                .bottom(px(geometry.inset() + geometry.player()))
+                .cursor_col_resize()
+                .hover(|style| style.bg(gpui::rgba(0xffffff12)))
+                .on_drag(RailDrag, |_, _, _, cx| cx.new(|_| RailDrag))
+                .on_drag_move(cx.listener(
+                    move |view, event: &gpui::DragMoveEvent<RailDrag>, _, cx| {
+                        let width = f32::from(event.event.position.x) - geometry.inset();
+                        let width = if width < 144. {
+                            fluid::RAIL_COMPACT
+                        } else {
+                            width.round().clamp(fluid::RAIL_LABEL_WIDTH, limit)
+                        };
+                        view.set_sidebar_width(Some(width), cx);
+                    },
+                )),
+        )
+    }
+
+    fn downloads_link(
+        &self,
+        compact: bool,
+        layout: SidebarLayout,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let label = crate::tr!("acq.download-title");
+        ControlVariant::TextAction
+            .paint(
+                button("home-downloads", label, 19)
+                    .h(px(layout.row()))
+                    .w_full()
+                    .flex_none()
+                    .gap(px(NAV_LABEL_GAP))
+                    .rounded(px(radius::CONTROL))
+                    .text_size(px(text::NAVIGATION))
+                    .when(compact, |button| {
+                        button.justify_center().tooltip(guise::tooltip(label))
+                    })
+                    .when(!compact, |button| button.px(px(NAV_INSET)))
+                    .child(Icon::new(IconName::Download).pixel_size(px(18.)))
+                    .when(!compact, |button| {
+                        button.child(div().min_w_0().truncate().child(label))
+                    }),
+                self.glass_controls(cx),
+                ControlState::default(),
+            )
+            .on_activate(cx.listener(|view, _, window, cx| view.show_downloads(window, cx)))
     }
 
     pub(super) fn music_navigation(
@@ -282,7 +368,7 @@ impl MainView {
                                         )
                                 })
                                 .when(!full, |links| {
-                                    links.child(library_separator(compact, sidebar)).children(
+                                    links.children(
                                         sidebar.library().iter().copied().enumerate().map(
                                             |(index, link)| {
                                                 self.reveal_sidebar_focus(
@@ -300,6 +386,10 @@ impl MainView {
                                     )
                                 }),
                         )
+                        .child(self.reveal_sidebar_focus(
+                            "home-downloads",
+                            self.downloads_link(compact, sidebar, cx),
+                        ))
                         .when_some(pinned, |nav, pinned| nav.child(pinned))
                         .when(!self.has_pins(), |nav| nav.child(div().flex_1().min_h_0()))
                         .when(full && home.is_some(), |nav| {
@@ -369,7 +459,8 @@ impl MainView {
                             .min_w_0()
                             .min_h_0()
                             .justify_center()
-                            .gap(px(space::XS))
+                            .gap(px(space::SM))
+                            .text_size(px(text::NAVIGATION))
                             .when(compact, |tab| tab.w_full().tooltip(guise::tooltip(label)))
                             .when(!compact, |tab| tab.h_full()),
                         material,
@@ -434,22 +525,16 @@ impl MainView {
             })
             .unwrap_or(end);
         self.workspace.nav_visible.set(Some(position));
-        Some(
+        Some(selection_surface(
             div()
                 .absolute()
                 .left_0()
                 .right_0()
                 .top(px(position))
                 .h(px(layout.row()))
-                .rounded(px(radius::CONTROL))
-                .bg(fluid_highlight(high_contrast))
-                .when(high_contrast, |highlight| {
-                    highlight
-                        .border_1()
-                        .border_color(rgb(fluid::contrast::ACCENT))
-                })
-                .child(fluid_selection_marker(high_contrast)),
-        )
+                .rounded(px(radius::CONTROL)),
+            high_contrast,
+        ))
     }
 
     fn music_nav_link(
@@ -495,9 +580,7 @@ impl MainView {
             })
             .when(!compact, |link| link.px(px(NAV_INSET)))
             .when(selected && page == Page::Settings, |link| {
-                link.relative()
-                    .bg(fluid_highlight(high_contrast))
-                    .child(fluid_selection_marker(high_contrast))
+                selection_surface(link, high_contrast)
             })
             .text_color(if selected {
                 if high_contrast {
@@ -517,17 +600,7 @@ impl MainView {
                 FontWeight::MEDIUM
             });
         let link = link
-            .child(Icon::new(glyph).pixel_size(px(18.)).color(if selected {
-                if high_contrast {
-                    gpui::Hsla::from(rgb(fluid::contrast::ACCENT))
-                } else {
-                    gpui::Hsla::from(rgb(fluid::ACCENT))
-                }
-            } else if high_contrast {
-                gpui::Hsla::from(rgb(fluid::contrast::SECONDARY))
-            } else {
-                gpui::Hsla::from(rgb(fluid::SECONDARY))
-            }))
+            .child(Icon::new(glyph).pixel_size(px(18.)))
             .when(!compact, |link| {
                 link.child(div().min_w_0().truncate().child(label))
             });
@@ -568,14 +641,6 @@ fn section_tabs_height(compact: bool) -> f32 {
     }
 }
 
-fn fluid_highlight(high_contrast: bool) -> gpui::Hsla {
-    if high_contrast {
-        rgb(fluid::contrast::SELECTED).into()
-    } else {
-        gpui::Hsla::from(rgb(fluid::ACTIVE)).alpha(0.72)
-    }
-}
-
 fn section_label(label: &'static str) -> Div {
     div()
         .h(px(CONTROL_SMALL))
@@ -586,23 +651,6 @@ fn section_label(label: &'static str) -> Div {
         .text_size(px(text::CAPTION))
         .text_color(rgb(fluid::SECONDARY))
         .child(label)
-}
-
-fn library_separator(compact: bool, layout: SidebarLayout) -> Div {
-    div()
-        .h(px(layout.separator_height()))
-        .flex_none()
-        .flex()
-        .items_center()
-        .justify_center()
-        .px(px(NAV_INSET))
-        .child(
-            div()
-                .h(px(1.))
-                .bg(rgb(fluid::RULE))
-                .when(compact, |line| line.w(px(24.)))
-                .when(!compact, |line| line.w_full()),
-        )
 }
 
 #[cfg(feature = "capture")]

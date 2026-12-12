@@ -144,6 +144,11 @@ pub(in super::super) fn seed_artists(profile: &Path) -> gpui::Result<()> {
                     Vec::new()
                 },
                 "release_is_single": {},
+                "release_metadata": if case.name == CASES[0].name {
+                    super::album::SHORT_RELEASES.iter().map(|release| release.metadata()).collect::<serde_json::Map<_, _>>()
+                } else {
+                    serde_json::Map::new()
+                },
             },
         });
         transaction.execute(
@@ -217,12 +222,12 @@ pub(super) async fn verify(
                 && node_label(&tree, HEADING) == Some(TITLE)
                 && node_label(&tree, PLAY) == Some("Слушать")
                 && node_label(&tree, PORTRAIT)
-                    == artwork.as_ref().map(|_| {
-                        if case.panorama {
-                            "Панорамная фотография исполнителя"
-                        } else {
-                            "Портрет исполнителя"
-                        }
+                    == Some(if artwork.is_none() {
+                        "Обложка исполнителя"
+                    } else if case.panorama {
+                        "Панорамная фотография исполнителя"
+                    } else {
+                        "Портрет исполнителя"
                     })
                 && (!automatic_palette || palette.is_some() == artwork.is_some()))
             .then_some(palette))
@@ -243,8 +248,7 @@ pub(super) async fn verify(
         require(
             node(&tree, HEADING).is_some_and(|element| element["aria"]["role"] == "Heading")
                 && node(&tree, PLAY).is_some_and(|element| element["aria"]["role"] == "Button")
-                && node(&tree, PORTRAIT).is_some_and(|element| element["aria"]["role"] == "Image")
-                    == artwork.is_some(),
+                && node(&tree, PORTRAIT).is_some_and(|element| element["aria"]["role"] == "Image"),
             &format!("Роли заголовка, действия и фото в состоянии {}.", case.name),
         )?;
         focus(raw, &focus_id, cx)?;
@@ -276,7 +280,7 @@ pub(super) async fn verify(
                 node_label(&tree, "artist-section-tracks") == Some("Треки")
                     && node(&tree, "artist-section-releases").is_none()
                     && node(&tree, "artist-section-related").is_none()
-                    && node(&tree, "artist-section-biography").is_none(),
+                    && node(&tree, "artist-section-information").is_none(),
                 "Навигация показывает только разделы, для которых есть данные.",
             )?;
             None
@@ -330,26 +334,36 @@ fn verify_sections(
     let overview = snapshot(raw, cx)?;
     require(
         node(&overview, "artist-section-navigation")
-            .is_some_and(|nav| nav["aria"]["role"] == "Navigation"),
-        "Список разделов артиста должен иметь роль навигации.",
+            .is_some_and(|nav| nav["aria"]["role"] == "TabList")
+            && node(&overview, "artist-section-overview-content").is_some()
+            && node(&overview, "artist-section-related").is_none()
+            && node(&overview, "music-artist-biography-text").is_none(),
+        "На обзоре доступны вкладки и короткие подборки, а биография находится в информации.",
     )?;
+    focus(raw, &named("artist-section-overview"), cx)?;
+    key(raw, "right", cx)?;
     let mut visits = Vec::new();
-    for section in ["tracks", "related", "releases", "biography"] {
-        press(raw, &named(&format!("artist-section-{section}")), cx)?;
-        let target = named(&format!("artist-section-{section}-content"));
-        let tree = frame(raw, scene, output, &format!("artist-section-{section}"), cx)?;
+    for section in ["tracks", "releases", "information"] {
+        let tab = format!("artist-section-{section}");
+        if section != "tracks" {
+            press(raw, &named(&tab), cx)?;
+        }
+        let target = format!("{tab}-content");
+        let tree = frame(raw, scene, output, &tab, cx)?;
         let offset = window.update(cx, |view, _, _| -view.home_scroll_offset_for_capture())?;
         require(
-            focused(&tree) == Some(&target)
+            focused(&tree) == Some(named(&tab).as_str())
+                && node(&tree, &tab).is_some_and(|tab| tab["aria"]["selected"] == true)
+                && node(&tree, &target).is_some_and(|panel| panel["aria"]["role"] == "TabPanel")
+                && node(&tree, "artist-section-overview-content").is_none()
                 && node_label(&tree, "player-track") == Some(TRACK)
-                && (scene.height > 400. || offset > 0.),
+                && offset.abs() < 1.
+                && (section != "information" || node(&tree, "music-related-artists").is_some()),
             &format!(
-                "Переход к разделу {section} должен перенести фокус и сохранить трек. Смещение {offset} DIP, фокус {:?}.",
-                focused(&tree)
+                "Вкладка {section} должна сохранить фокус и воспроизводимый трек. Смещение {offset} DIP."
             ),
         )?;
-        visits.push(json!({"section": section, "focus": target, "scroll_offset_dip": offset}));
-        press(raw, &named("music-object-title-top"), cx)?;
+        visits.push(json!({"section": section, "focus": tab, "scroll_offset_dip": offset}));
     }
     press(raw, &named("artist-section-overview"), cx)?;
     let offset = window.update(cx, |view, _, _| view.home_scroll_offset_for_capture())?;

@@ -66,7 +66,7 @@ use panel::RightPanel;
 use player::{
     EntityRequested, FavoriteRequested, ListeningChanged, ListeningCheckpoints, ListeningRequested,
     LyricsRequested, PlayerBar, QueueRequested, SharedRoomUserAction, Snapshot, TrackMenuRequested,
-    TrackRequested, mini::MiniPlayerWindow,
+    mini::MiniPlayerWindow,
 };
 use playlist::PlaylistUi;
 use theme::primary;
@@ -404,7 +404,6 @@ pub struct MainView {
     _player_subscription: Subscription,
     _favorite_subscription: Subscription,
     _queue_subscription: Subscription,
-    _track_subscription: Subscription,
     _lyrics_subscription: Subscription,
     _lyrics_observer: Subscription,
     _fullscreen_lyrics_subscription: Subscription,
@@ -521,13 +520,6 @@ impl MainView {
             window,
             |view, _, _: &LyricsRequested, window, cx| {
                 view.toggle_lyrics_panel(window, cx);
-            },
-        );
-        let track_subscription = cx.subscribe_in(
-            &player,
-            window,
-            |view, _, _: &TrackRequested, window, cx| {
-                view.toggle_playing_track_panel(window, cx);
             },
         );
         let fullscreen_lyrics_subscription = cx.subscribe_in(
@@ -680,7 +672,6 @@ impl MainView {
             _player_subscription: player_subscription,
             _favorite_subscription: favorite_subscription,
             _queue_subscription: queue_subscription,
-            _track_subscription: track_subscription,
             _lyrics_subscription: lyrics_subscription,
             _lyrics_observer: lyrics_observer,
             _fullscreen_lyrics_subscription: fullscreen_lyrics_subscription,
@@ -825,10 +816,15 @@ impl MainView {
 
     fn load_track_display(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |view, cx| {
-            let (density, columns) = crate::runtime::database()
+            let ((density, columns), playlist_widths) = crate::runtime::database()
                 .spawn(|| {
                     crate::storage::Store::open_default()
-                        .and_then(|store| store.track_display())
+                        .map(|store| {
+                            (
+                                store.track_display().unwrap_or_default(),
+                                store.playlist_column_widths().unwrap_or_default(),
+                            )
+                        })
                         .unwrap_or_default()
                 })
                 .await;
@@ -839,6 +835,7 @@ impl MainView {
                 if !view.appearance_writes.changed_columns {
                     view.track_column_visibility = columns;
                 }
+                view.playlist.restore_column_widths(playlist_widths);
                 cx.notify();
             });
         })

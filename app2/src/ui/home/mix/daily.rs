@@ -133,11 +133,10 @@ impl MainView {
         {
             return None;
         }
-        if !self
-            .state
-            .home_view()
-            .is_some_and(|(home, _)| self.home_mode(home) == HomeMode::ForYou)
-        {
+        if !self.state.home_view().is_some_and(|(home, _)| {
+            let mode = self.home_mode(home);
+            mode == HomeMode::ForYou || self.home.space.is_all() && mode == HomeMode::Overview
+        }) {
             return None;
         }
         let space = if self.home.space.is_local() {

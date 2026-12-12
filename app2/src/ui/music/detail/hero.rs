@@ -33,9 +33,8 @@ impl Hero {
             ObjectKind::Album | ObjectKind::Artist | ObjectKind::Playlist | ObjectKind::Collection
         );
         let size = match kind {
-            ObjectKind::Album | ObjectKind::Artist | ObjectKind::Playlist => {
-                HeroSize::catalog(content_width, compact)
-            }
+            ObjectKind::Artist => HeroSize::artist(content_width, compact),
+            ObjectKind::Album | ObjectKind::Playlist => HeroSize::catalog(content_width, compact),
             ObjectKind::Track | ObjectKind::Station => HeroSize::detail(content_width, compact),
             ObjectKind::Collection => HeroSize::fluid(content_width, compact, false),
         };

@@ -30,7 +30,8 @@ mod tests;
 pub(crate) use index::source_entries;
 pub(crate) use index::{
     Entry, EntryAction, EntryId, EntryKey, LIBRARY_PAGE_SIZE, LibraryGeneration, LibraryGroup,
-    LibraryIndex, LibraryResults, LibraryRow, LibrarySort, Scope, SmartProjection,
+    LibraryIndex, LibraryResults, LibraryRow, LibrarySort, Scope, SmartProjection, TrackAdded,
+    TrackEncoding, TrackEncodings, TrackFilters, TrackVersion, inspect_track_encodings,
 };
 pub(super) use local::like_change as local_like_change;
 pub(crate) use local::playlist_entry;

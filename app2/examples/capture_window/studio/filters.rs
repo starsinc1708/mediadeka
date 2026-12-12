@@ -24,6 +24,7 @@ pub(super) fn verify(
         "Меню треков должно показать текущую сортировку и формат.",
     )?;
     key(raw, "home", cx)?;
+    key(raw, "down", cx)?;
     key(raw, "enter", cx)?;
     let selected = snapshot(raw, cx)?;
     require(
@@ -32,7 +33,7 @@ pub(super) fn verify(
         "Меню должно выбрать сортировку и вернуть фокус.",
     )?;
     press(raw, &named(SORT), cx)?;
-    key(raw, "down", cx)?;
+    key(raw, "home", cx)?;
     key(raw, "enter", cx)?;
     press(raw, &named(SEARCH), cx)?;
     let search = frame(raw, scene, output, "tracks-search-open", cx)?;

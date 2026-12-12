@@ -297,7 +297,15 @@ pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> gpui::Result<()> 
         )?)
     };
     // The capture process owns the isolated profile before GPUI starts its workers.
-    unsafe { std::env::set_var("MEDIADEKA_PROFILE_DIR", profile.path()) };
+    unsafe {
+        std::env::set_var("MEDIADEKA_PROFILE_DIR", profile.path());
+        if matches!(scope, Scope::SearchEmpty | Scope::SearchError) {
+            std::env::set_var("HTTPS_PROXY", "http://127.0.0.1:9");
+            std::env::set_var("HTTP_PROXY", "http://127.0.0.1:9");
+            std::env::remove_var("NO_PROXY");
+            std::env::remove_var("MEDIADEKA_DEEZER_CATALOG_APPROVED");
+        }
+    }
     mediadeka::application().run(move |cx| {
         let anchor = scope
             .open_window(
@@ -748,6 +756,7 @@ async fn capture_empty_search(
             break;
         }
         if Instant::now() >= deadline {
+            std::fs::write(directory.join("search-empty-timeout-a11y.json"), tree)?;
             return Err(io::Error::other(format!(
                 "{}: запрос qzzq не показал итог поиска без результатов.",
                 scene.name
@@ -785,7 +794,8 @@ fn completed_empty_search(tree: &serde_json::Value) -> bool {
     node(tree, "music-search-empty").is_some_and(|empty| {
         empty["aria"]["role"] == "Status"
             && empty["aria"]["label"]
-                == "В медиатеке ничего не найдено. Подключите площадку для поиска в её каталоге."
+                == "В доступных источниках совпадений не найдено. Не все каталоги вернули результат."
+            && node(tree, "public-catalog-status").is_some()
     }) && node(tree, "home-search").is_some_and(|field| field["aria"]["value"] == "qzzq")
         && node(tree, "music-search-prompt").is_none()
         && node(tree, "music-search-loading").is_none()

@@ -115,7 +115,16 @@ pub(super) async fn verify(
                 "При открытии панели сетка должна адаптироваться к доступной ширине.",
             )?;
             key(raw, "escape", cx)?;
-            snapshot(raw, cx)?;
+            super::settle_panel(raw, scene, cx).await?;
+            wait(
+                cx,
+                "сетка вернулась к исходной ширине",
+                |cx| {
+                    snapshot(raw, cx)?;
+                    Ok(((cover_edge(window, cx)?.0 - initial.0).abs() < 0.5).then_some(()))
+                },
+            )
+            .await?;
         }
 
         let sample = |ms, cx: &mut AsyncApp| {
@@ -134,10 +143,10 @@ pub(super) async fn verify(
                 BEGIN SELECT RAISE(ABORT, 'capture pin rejection'); END;",
             )?;
             let before = toggle_pin_during_lock(&mut database, raw, "True", cx)?;
-            wait_for_pin(raw, "False", cx).await?;
+            wait_for_pin(raw, "True", cx).await?;
             require(
                 pin_count(&database)? == before,
-                "После отказа SQLite закрепления должны откатиться.",
+                "После отказа SQLite состав записанных закреплений должен сохраниться.",
             )?;
             let failed = frame(raw, scene, output, "playlist-pin-rollback", cx)?;
             require(
@@ -151,8 +160,14 @@ pub(super) async fn verify(
                 "Отказ SQLite должен быть виден пользователю.",
             )?;
             database.execute_batch("DROP TRIGGER capture_reject_pin;")?;
+            press(raw, &named(PIN), cx)?;
+            wait_for_pin(raw, "False", cx).await?;
+            require(
+                pin_count(&database)? == before,
+                "Отмена несохранённого закрепления не должна добавлять запись.",
+            )?;
             println!(
-                "{} playlist pin rolled back after a real SQLite rejection",
+                "{} unsaved playlist pin cancelled after a real SQLite rejection",
                 scene.name
             );
             for expected in ["True", "False"] {
@@ -210,10 +225,25 @@ pub(super) async fn verify(
         }
 
         for mode in ["list", "compact"] {
-            let before = cover_edge(window, cx)?;
-            sample(Some(0), cx)?;
             enter_format_row(raw, cx)?;
             key(raw, "left", cx)?;
+            let before = wait(
+                cx,
+                "исходный кадр перед сменой формата",
+                |cx| {
+                    snapshot(raw, cx)?;
+                    let settled = window.update(cx, |view, _, _| {
+                        view.collection_reflow_settled_for_capture()
+                    })?;
+                    if settled {
+                        cover_edge(window, cx).map(Some)
+                    } else {
+                        Ok(None)
+                    }
+                },
+            )
+            .await?;
+            sample(Some(0), cx)?;
             key(raw, "enter", cx)?;
             let mut frames = Vec::new();
             for ms in [0, 70, 140, 210, 280] {
@@ -229,7 +259,10 @@ pub(super) async fn verify(
                     (before.0 - frames[0]).abs() < 0.5
                         && frames.windows(2).all(|pair| pair[0] > pair[1])
                 },
-                &format!("Переход в {mode} должен вести ту же обложку по кадрам: {frames:?}."),
+                &format!(
+                    "Переход в {mode} должен вести ту же обложку: исходная сторона {:.2} DIP, кадры {frames:?}.",
+                    before.0
+                ),
             )?;
             frame(raw, scene, output, &format!("{collection}-{mode}"), cx)?;
             press(raw, &named(FILTERS), cx)?;
@@ -276,6 +309,45 @@ pub(super) async fn verify(
             "columns": columns, "docked_columns": docked_columns,
             "persisted_modes": ["grid", "list", "compact"] }),
         );
+    }
+    if scene.width == 1920. {
+        let rail = |cx: &mut AsyncApp| {
+            window.update(cx, |view, window, _| {
+                view.workspace_layout_for_capture(window).0
+            })
+        };
+        let original = rail(cx)?;
+        press(raw, &named("navigation-toggle"), cx)?;
+        let collapsed = frame(raw, scene, output, "navigation-collapsed", cx)?;
+        require(
+            rail(cx)? == 72. && node(&collapsed, "home-downloads").is_some(),
+            "Свернутая навигация должна сохранить загрузки.",
+        )?;
+        press(raw, &named("navigation-toggle"), cx)?;
+        key(raw, "right", cx)?;
+        frame(raw, scene, output, "navigation-resized", cx)?;
+        require(
+            rail(cx)? == original + 16.,
+            "Стрелка должна увеличить ширину меню.",
+        )?;
+        key(raw, "home", cx)?;
+        require(
+            rail(cx)? == original,
+            "Home должна восстановить автоматическую ширину меню.",
+        )?;
+        press(raw, &named("home-downloads"), cx)?;
+        wait(
+            cx,
+            "переход к очереди загрузок",
+            |cx| {
+                Ok(
+                    (focused(&snapshot(raw, cx)?) == Some(named("acq-download-heading").as_str()))
+                        .then_some(()),
+                )
+            },
+        )
+        .await?;
+        frame(raw, scene, output, "navigation-downloads", cx)?;
     }
     fs::write(
         output.join("collection-views.json"),

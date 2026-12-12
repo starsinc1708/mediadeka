@@ -1,8 +1,10 @@
+mod filters;
+
 use std::cell::Cell;
 
 use gpui::{
-    Animation, AnimationExt, Context, CursorStyle, Div, DragMoveEvent, KeyDownEvent, Role, Window,
-    div, prelude::*, px,
+    Animation, AnimationExt, Context, CursorStyle, Div, DragMoveEvent, FocusHandle, KeyDownEvent,
+    Role, Window, div, prelude::*, px,
 };
 use guise::{Icon, IconName};
 
@@ -109,15 +111,23 @@ pub(super) struct ResizeColumn {
 pub(in crate::ui::music) struct TrackTable {
     widths: [f32; 4],
     compact: Option<bool>,
+    filters_open: bool,
+    filters_anchor: overlay::TriggerBounds,
+    filters_trigger: FocusHandle,
+    filters_first: FocusHandle,
     #[cfg(feature = "capture")]
     search_bounds: overlay::TriggerBounds,
 }
 
-impl Default for TrackTable {
-    fn default() -> Self {
+impl TrackTable {
+    pub(in crate::ui::music) fn new(cx: &Context<MainView>) -> Self {
         Self {
             widths: [220., 205., 104., 52.],
             compact: None,
+            filters_open: false,
+            filters_anchor: overlay::TriggerBounds::default(),
+            filters_trigger: cx.focus_handle().tab_index(32).tab_stop(true),
+            filters_first: cx.focus_handle().tab_index(33).tab_stop(true),
             #[cfg(feature = "capture")]
             search_bounds: overlay::TriggerBounds::default(),
         }
@@ -364,11 +374,14 @@ impl MainView {
             .w_full()
             .min_w_0()
             .items_center()
-            .gap(px(tokens::space::SM))
-            .children(self.library_jump_control(29, cx))
+            .gap(px(tokens::space::XS))
+            .when(self.music.collections.row_len() > 0, |row| {
+                row.child(self.track_library_play_actions(cx))
+            })
+            .children(self.library_jump_control(31, cx))
             .child(track_search)
-            .child(self.track_source_filters(cx))
-            .child(self.library_download_filter(true, 40, cx))
+            .child(self.track_filters_trigger(window, cx))
+            .child(div().flex_1().min_w_0())
             .child(
                 div()
                     .flex_none()
@@ -430,7 +443,7 @@ impl MainView {
                         let icon = scope_mark(&scope, 15., !active);
                         ControlVariant::GhostIcon
                             .paint(
-                                button(format!("liked-source-{key}"), label, 32 + index as isize)
+                                button(format!("liked-source-{key}"), label, 48 + index as isize)
                                     .size(px(tokens::size::XS))
                                     .flex_none()
                                     .justify_center()
@@ -529,18 +542,73 @@ impl MainView {
     }
 }
 
-pub(super) fn liked_marks(scopes: &[Scope], index: usize) -> Div {
+pub(super) fn track_platform_marks(
+    row: &LibraryRow,
+    liked: &[Scope],
+    index: usize,
+    width: f32,
+) -> gpui::Stateful<Div> {
+    let scopes = liked
+        .iter()
+        .chain(row.scopes())
+        .fold(Vec::new(), |mut scopes, scope| {
+            if !scopes
+                .iter()
+                .any(|other: &&Scope| other.provider() == scope.provider())
+            {
+                scopes.push(scope);
+            }
+            scopes
+        });
+    let count = (width / 18.).floor() as usize;
+    let visible = if scopes.len() <= count {
+        scopes.len()
+    } else {
+        count.saturating_sub(1).max(1)
+    };
+    let hidden = scopes.len() - visible;
+    let tooltip = scopes
+        .iter()
+        .map(|scope| scope.label())
+        .collect::<Vec<_>>()
+        .join(", ");
     div()
+        .id(("library-track-platforms", index))
         .flex()
+        .flex_none()
+        .w(px(width))
         .items_center()
-        .gap(px(4.))
-        .children(scopes.iter().enumerate().map(|(mark, scope)| {
-            div()
-                .id(("library-liked-platform", index * 8 + mark))
-                .flex_none()
-                .tooltip(guise::tooltip(scope.label()))
-                .child(scope_mark(scope, 14., false))
-        }))
+        .gap(px(3.))
+        .tooltip(guise::tooltip(tooltip))
+        .children(
+            scopes
+                .into_iter()
+                .take(visible)
+                .enumerate()
+                .map(|(mark, scope)| {
+                    let marked = liked.iter().any(|like| like.provider() == scope.provider());
+                    div()
+                        .id((
+                            if marked {
+                                "library-liked-platform"
+                            } else {
+                                "library-available-platform"
+                            },
+                            index * 16 + mark,
+                        ))
+                        .flex_none()
+                        .tooltip(guise::tooltip(scope.label()))
+                        .child(scope_mark(scope, 14., !marked))
+                }),
+        )
+        .when(hidden > 0, |marks| {
+            marks.child(
+                div()
+                    .text_size(px(10.))
+                    .text_color(secondary())
+                    .child(format!("+{hidden}")),
+            )
+        })
 }
 
 fn scope_mark(scope: &Scope, edge: f32, monochrome: bool) -> impl IntoElement {
@@ -559,7 +627,7 @@ impl gpui::Render for ColumnDrag {
     }
 }
 impl MainView {
-    pub(super) fn track_library_play_actions(&self, cx: &Context<Self>) -> Div {
+    fn track_library_play_actions(&self, cx: &Context<Self>) -> Div {
         use crate::{
             playback::{Playback, Status},
             ui::{
@@ -581,14 +649,13 @@ impl MainView {
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(6.))
-            .px(px(4.))
+            .gap(px(4.))
             .child(
                 icons::hero_play_icon(
                     "tracks-play-all",
                     label,
                     playing,
-                    40.,
+                    32.,
                     28,
                     GlyphState::Rest,
                     cx,

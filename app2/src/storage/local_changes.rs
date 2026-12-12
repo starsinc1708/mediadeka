@@ -4,7 +4,9 @@ use rusqlite::{Connection, ErrorCode, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    appearance::{GlassPalette, LyricsTypography, TrackColumnVisibility, TrackDensity},
+    appearance::{
+        GlassPalette, LyricsTypography, PlaylistColumnWidths, TrackColumnVisibility, TrackDensity,
+    },
     integrations::Preferences,
     localization::Locale,
     model::ProviderId,
@@ -51,6 +53,7 @@ pub(crate) enum LocalChange {
     InterfaceLanguage(Locale),
     TrackDensity(TrackDensity),
     TrackColumns(u8),
+    PlaylistColumnWidths(PlaylistColumnWidths),
     LikeDefaults(Vec<Option<ProviderId>>),
     SoundDownload(ProviderId, bool),
     ListeningPreferences(Preferences),
@@ -79,6 +82,9 @@ impl LocalChange {
                 Err(StoreError::InvalidData)
             }
             Self::TrackColumns(bits) if TrackColumnVisibility::parse(*bits).is_none() => {
+                Err(StoreError::InvalidData)
+            }
+            Self::PlaylistColumnWidths(widths) if !widths.is_valid() => {
                 Err(StoreError::InvalidData)
             }
             Self::LikeDefaults(defaults)
@@ -171,6 +177,9 @@ impl LocalChange {
                 Store::set_interface_language_in(connection, locale)?
             }
             Self::TrackDensity(density) => Store::save_track_density_in(connection, density)?,
+            Self::PlaylistColumnWidths(widths) => {
+                Store::save_playlist_column_widths_in(connection, widths)?;
+            }
             Self::TrackColumns(bits) => Store::save_track_columns_in(
                 connection,
                 TrackColumnVisibility::parse(bits).ok_or(StoreError::InvalidData)?,

@@ -13,7 +13,7 @@ use crate::{
     playback::{CollectionKey, can_resolve},
     playlist::{Media, PlaylistKey},
     providers::ProviderId,
-    storage::{CollectionRecord, Store},
+    storage::{CollectionRecord, PinnedObject, Store},
     ui::{
         assets::provider_mark,
         components::{
@@ -55,18 +55,23 @@ impl MainView {
             .filter(|record| record.progress.resumable() && in_scope(record.key.connected_source()))
             .take(layout.quick_columns)
             .collect();
+        let recent_count = if layout.editorial {
+            layout.columns.min(6)
+        } else {
+            layout.quick_columns
+        };
         let mut additional = unfinished.iter().copied().enumerate().peekable();
         let featured_collection = additional.next();
         let mut spotlight = featured_collection
             .map(|(index, record)| self.continue_tile(index, record, layout, true, cx));
         let continuation = (additional.peek().is_some()).then(|| {
-            let stacked = layout.continuation_rail() && spotlight.is_some();
-            let title = if stacked {
+            let stacked = !layout.editorial && layout.continuation_rail() && spotlight.is_some();
+            let title = if stacked || layout.editorial {
                 crate::tr!("home.resume-more")
             } else {
                 crate::tr!("home.resume")
             };
-            section("home-continue", crate::tr!("home.resume"))
+            section("home-continue", title)
                 .child(section_title(title))
                 .child(tiles().when(stacked, |rail| rail.flex_col()).children(
                     additional.map(|(index, record)| {
@@ -91,13 +96,26 @@ impl MainView {
                 seen.push(identity);
                 true
             })
-            .take(layout.quick_columns + usize::from(spotlight.is_none()))
+            .take(recent_count + usize::from(spotlight.is_none() && !layout.editorial))
             .peekable();
-        if spotlight.is_none() {
+        if spotlight.is_none() && !layout.editorial {
             spotlight = recent
                 .next()
                 .map(|row| self.recent_track_tile(row, layout, true, cx));
         }
+        let spotlight = spotlight.map(|tile| {
+            if layout.editorial {
+                let title = crate::tr!("home.resume");
+                section("home-continue-featured", title)
+                    .child(fluid::section_heading(
+                        "home-continue-featured-title",
+                        title,
+                    ))
+                    .child(tile)
+            } else {
+                tile
+            }
+        });
         let recent = recent.collect::<Vec<_>>();
         let mut collections = self
             .history
@@ -109,7 +127,7 @@ impl MainView {
                         .iter()
                         .any(|displayed| displayed.key == record.key)
             })
-            .take(layout.quick_columns.saturating_sub(recent.len()))
+            .take(recent_count.saturating_sub(recent.len()))
             .enumerate()
             .peekable();
         if !recent.is_empty() || collections.peek().is_some() {
@@ -139,17 +157,18 @@ impl MainView {
                                 let visibility =
                                     self.prefetch_visibility_probe(target.iter().cloned());
                                 let open = target.clone();
-                                let control = tile(
-                                    id.clone(),
-                                    crate::trf!("home.open-item", title = record.title),
-                                    layout,
-                                    collection_tile(record, layout),
-                                )
-                                .relative()
-                                .children(visibility)
-                                .on_activate(cx.listener(move |view, _, window, cx| {
-                                    view.open_recent_collection(&key, open.clone(), window, cx);
-                                }));
+                                let label = crate::trf!("home.open-item", title = record.title);
+                                let content = collection_tile(record);
+                                let control = if layout.editorial {
+                                    artwork_tile(id.clone(), label, layout, content)
+                                } else {
+                                    tile(id.clone(), label, layout, content)
+                                };
+                                let control = control.relative().children(visibility).on_activate(
+                                    cx.listener(move |view, _, window, cx| {
+                                        view.open_recent_collection(&key, open.clone(), window, cx);
+                                    }),
+                                );
                                 entity_link::hint(control, &id, 38, target, cx)
                             })),
                     ),
@@ -179,18 +198,16 @@ impl MainView {
             }))
     }
 
-    pub(super) fn home_pins(
-        &self,
-        visible: &[&FeedSource],
+    pub(super) fn home_pinned_objects<'a>(
+        &'a self,
+        visible: &'a [&FeedSource],
         layout: Layout,
-        cx: &Context<Self>,
-    ) -> Option<Stateful<Div>> {
+    ) -> impl Iterator<Item = &'a PinnedObject> {
         let local = self.home.space.is_all() || self.home.space.is_local();
-        let mut items = self
-            .pins
+        self.pins
             .items()
             .iter()
-            .filter(|pin| {
+            .filter(move |pin| {
                 let profile = (!pin.id.profile.is_empty()).then_some(pin.id.profile.as_str());
                 source_visible(
                     pin.id.provider.map(|provider| (provider, profile)),
@@ -198,34 +215,62 @@ impl MainView {
                     local,
                 )
             })
-            .take(layout.quick_columns)
-            .peekable();
+            .take(if layout.editorial {
+                if layout.short { 1 } else { 2 }
+            } else {
+                layout.quick_columns
+            })
+    }
+
+    pub(super) fn home_pins(
+        &self,
+        visible: &[&FeedSource],
+        layout: Layout,
+        cx: &Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        let mut items = self.home_pinned_objects(visible, layout).peekable();
         items.peek()?;
         let title = crate::tr!("navigation.pinned");
         Some(
             section("home-pinned-shelf", title)
-                .child(section_title(title))
-                .child(tiles().children(items.map(|pin| {
-                    let id = pin.id.clone();
-                    let mut identity = DefaultHasher::new();
-                    id.hash(&mut identity);
-                    tile(
-                        format!("home-pinned-card-{:x}", identity.finish()),
-                        crate::trf!("home.open-item", title = pin.title),
-                        layout,
-                        Tile {
-                            title: &pin.title,
-                            detail: pins::kind_label(pin.id.kind),
-                            artwork: pin.artwork.as_deref(),
-                            fallback: None,
-                            provider: pin.id.provider,
-                            label_elements: None,
-                        },
-                    )
-                    .on_activate(cx.listener(move |view, _, window, cx| {
-                        view.open_pinned(id.clone(), window, cx);
-                    }))
-                }))),
+                .when(layout.editorial, |shelf| {
+                    shelf.child(fluid::section_heading("home-pinned-title", title))
+                })
+                .when(!layout.editorial, |shelf| shelf.child(section_title(title)))
+                .child(
+                    tiles()
+                        .when(layout.editorial, |row| row.flex_col().gap(px(4.)))
+                        .children(items.map(|pin| {
+                            let id = pin.id.clone();
+                            let mut identity = DefaultHasher::new();
+                            id.hash(&mut identity);
+                            tile(
+                                format!("home-pinned-card-{:x}", identity.finish()),
+                                crate::trf!("home.open-item", title = pin.title),
+                                layout,
+                                Tile {
+                                    title: &pin.title,
+                                    detail: pins::kind_label(pin.id.kind),
+                                    artwork: pin.artwork.as_deref(),
+                                    fallback: pin
+                                        .id
+                                        .provider
+                                        .is_none()
+                                        .then(|| pin.id.object_id.parse::<i64>().ok())
+                                        .flatten()
+                                        .map(Seed::playlist),
+                                    provider: pin.id.provider,
+                                    label_elements: None,
+                                },
+                            )
+                            .when(layout.editorial, |pin| pin.w_full())
+                            .on_activate(cx.listener(
+                                move |view, _, window, cx| {
+                                    view.open_pinned(id.clone(), window, cx);
+                                },
+                            ))
+                        })),
+                ),
         )
     }
 
@@ -273,6 +318,8 @@ impl MainView {
                 None,
                 false,
             )
+        } else if layout.editorial {
+            artwork_tile(id, label, layout, content)
         } else {
             tile(id, label, layout, content)
         };
@@ -306,29 +353,24 @@ impl MainView {
             .resume
             .as_ref()
             .is_some_and(|(requested, _)| requested == &key);
-        let mut content = collection_tile(record, layout);
+        let mut content = collection_tile(record);
+        let credit = match &key {
+            CollectionKey::LocalAlbum { artist, .. } => Some(artist.as_str()),
+            CollectionKey::Playlist(_) => None,
+        }
+        .filter(|artist| !artist.trim().is_empty())
+        .unwrap_or(content.detail);
         let detail = if pending {
             crate::tr!("home.restoring-position").to_owned()
         } else if featured {
             let track = record.progress.index + 1;
-            match &key {
-                CollectionKey::LocalAlbum { artist, .. } if !artist.is_empty() => {
-                    crate::trf!(
-                        "home.listening-track-detail",
-                        detail = artist,
-                        track = track,
-                        position = position,
-                        progress = progress
-                    )
-                }
-                _ => crate::trf!(
-                    "home.listening-track-detail",
-                    detail = content.detail,
-                    track = track,
-                    position = position,
-                    progress = progress
-                ),
-            }
+            crate::trf!(
+                "home.listening-track-detail",
+                detail = credit,
+                track = track,
+                position = position,
+                progress = progress
+            )
         } else {
             format!("{} · {progress}", content.detail)
         };
@@ -374,10 +416,12 @@ impl MainView {
             .aria_min_numeric_value(0.)
             .aria_max_numeric_value(100.)
             .aria_numeric_value(f64::from(fraction) * 100.)
-            .when(!featured, |bar| {
+            .when(!featured || layout.editorial, |bar| {
                 bar.absolute().bottom(px(5.)).left(px(52.)).right(px(9.))
             })
-            .when(featured, |bar| bar.w_full().max_w(px(240.)))
+            .when(featured && !layout.editorial, |bar| {
+                bar.w_full().max_w(px(240.))
+            })
             .h(px(3.))
             .rounded_full()
             .bg(surface_border())
@@ -388,7 +432,7 @@ impl MainView {
                     .rounded_full()
                     .bg(color),
             );
-        let control = if featured {
+        let control = if featured && !layout.editorial {
             fluid::spotlight(
                 button(id, label, 38),
                 layout,
@@ -399,7 +443,19 @@ impl MainView {
                 pending,
             )
         } else {
-            tile(id, label, layout, content).relative().child(meter)
+            tile(id, label, layout, content)
+                .relative()
+                .when(featured, |tile| {
+                    tile.w_full().child(
+                        guise::Icon::new(if pending {
+                            guise::IconName::LoaderCircle
+                        } else {
+                            guise::IconName::Play
+                        })
+                        .pixel_size(px(15.)),
+                    )
+                })
+                .child(meter)
         };
         control
             .relative()
@@ -590,7 +646,7 @@ fn collection_destination(record: &CollectionRecord) -> Option<Destination> {
     }))
 }
 
-fn collection_tile(record: &CollectionRecord, _layout: Layout) -> Tile<'_> {
+fn collection_tile(record: &CollectionRecord) -> Tile<'_> {
     Tile {
         title: &record.title,
         detail: if record.key.is_album() {
@@ -664,6 +720,89 @@ pub(super) fn tile(
 ) -> Stateful<Div> {
     let tile = tile_base(id, label, layout, content);
     layout.glass.paint(tile, Tone::Quiet)
+}
+
+pub(super) fn artwork_tile(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    layout: Layout,
+    content: Tile<'_>,
+) -> Stateful<Div> {
+    cover_card(id, label, layout, content, layout.card_width.min(145.))
+}
+
+pub(super) fn cover_card(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    layout: Layout,
+    mut content: Tile<'_>,
+    edge: f32,
+) -> Stateful<Div> {
+    let (title, detail) = content.labels();
+    let label: SharedString = label.into();
+    let label = if let Some(provider) = content.provider {
+        crate::trf!(
+            "home.item-with-provider",
+            item = label,
+            provider = provider.display_name()
+        )
+        .into()
+    } else {
+        label
+    };
+    let control = button(id, label, 38)
+        .w(px(edge))
+        .flex_none()
+        .min_w_0()
+        .flex_col()
+        .items_start()
+        .gap(px(6.))
+        .rounded(px(8.))
+        .p(px(4.))
+        .child(fluid_cover(
+            content.artwork,
+            content.fallback,
+            (edge - 8.).max(1.),
+            6.,
+        ))
+        .child(
+            div()
+                .w_full()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(4.))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_size(px(tokens::text::BODY))
+                                .child(title),
+                        )
+                        .children(
+                            content
+                                .provider
+                                .map(|provider| provider_mark(provider, 14.)),
+                        ),
+                )
+                .when(!content.detail.is_empty(), |row| {
+                    row.child(
+                        div()
+                            .truncate()
+                            .text_size(px(tokens::text::CAPTION))
+                            .text_color(secondary())
+                            .child(detail),
+                    )
+                }),
+        );
+    layout.glass.paint(control, Tone::Quiet)
 }
 
 pub(super) fn tile_base(

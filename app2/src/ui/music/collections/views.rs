@@ -14,17 +14,19 @@ use crate::{
 #[derive(Default)]
 pub(in crate::ui::music) struct CollectionViews {
     albums: Option<CollectionDisplay>,
+    artists: Option<CollectionDisplay>,
     playlists: Option<CollectionDisplay>,
     error: Option<String>,
-    loading: [bool; 2],
-    saving: [bool; 2],
-    pending: [[Option<CollectionDisplayChange>; 2]; 2],
+    loading: [bool; 3],
+    saving: [bool; 3],
+    pending: [[Option<CollectionDisplayChange>; 2]; 3],
 }
 
 fn slot_index(kind: CollectionKind) -> usize {
     match kind {
         CollectionKind::Albums => 0,
         CollectionKind::Playlists => 1,
+        CollectionKind::Artists => 2,
     }
 }
 
@@ -40,7 +42,8 @@ impl LibraryTab {
         match self {
             Self::Albums => Some(CollectionKind::Albums),
             Self::Playlists => Some(CollectionKind::Playlists),
-            Self::Tracks | Self::Artists => None,
+            Self::Tracks => None,
+            Self::Artists => Some(CollectionKind::Artists),
         }
     }
 }
@@ -58,6 +61,7 @@ impl CollectionViews {
     fn saved(&self, kind: CollectionKind) -> Option<CollectionDisplay> {
         match kind {
             CollectionKind::Albums => self.albums,
+            CollectionKind::Artists => self.artists,
             CollectionKind::Playlists => self.playlists,
         }
     }
@@ -69,6 +73,7 @@ impl CollectionViews {
     fn slot(&mut self, kind: CollectionKind) -> &mut Option<CollectionDisplay> {
         match kind {
             CollectionKind::Albums => &mut self.albums,
+            CollectionKind::Artists => &mut self.artists,
             CollectionKind::Playlists => &mut self.playlists,
         }
     }
@@ -669,6 +674,10 @@ mod tests {
         window
             .update(&mut cx, |view, _, cx| {
                 show_guest_workspace(view, cx);
+                view.music.collection_views.artists = Some(crate::storage::CollectionDisplay {
+                    view: CollectionView::List,
+                    ..Default::default()
+                });
                 view.workspace
                     .routes
                     .push(Route::Library(LibraryTab::Artists));

@@ -1,8 +1,10 @@
-use crate::{tr, trf};
+use std::{cell::Cell, time::Duration};
+
+use crate::{appearance::PlaylistColumn, storage::LocalChange, tr, trf};
 
 use gpui::{
-    AccessibleAction, AnyElement, ClickEvent, Context, Div, FontWeight, IntoElement, Role, Window,
-    div, prelude::*, px,
+    AccessibleAction, AnyElement, ClickEvent, Context, CursorStyle, Div, DragMoveEvent, FontWeight,
+    IntoElement, KeyDownEvent, KeyboardButton, Role, Window, div, prelude::*, px,
 };
 use guise::{Icon, IconName};
 
@@ -33,6 +35,22 @@ use super::{
     popup::MenuKind,
 };
 
+const COLUMN_SAVE_DELAY: Duration = Duration::from_millis(250);
+
+pub(super) struct ResizeColumn {
+    column: PlaylistColumn,
+    width: f32,
+    start: Cell<f32>,
+}
+
+struct ResizeCursor;
+
+impl gpui::Render for ResizeCursor {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().cursor(CursorStyle::ResizeLeftRight)
+    }
+}
+
 const SOURCE_WIDTH: f32 = 26.;
 const ACTION_WIDTH: f32 = metrics::CONTROL_SMALL * 2. + metrics::GAP_SMALL;
 
@@ -45,6 +63,7 @@ impl MainView {
     ) -> impl IntoElement {
         let controls = self.glass_controls(cx);
         let ink = Ink::new(true, self.fluid_high_contrast(cx));
+        let selected = !self.playlist.selection.is_empty();
         let search = SearchInput::new(
             "playlist-search",
             self.playlist.search.clone(),
@@ -75,7 +94,7 @@ impl MainView {
                             .min_w_0()
                             .child(search),
                     )
-                    .when(!layout.compact, |row| row.child(div().min_w_0().flex_1()))
+                    .child(div().min_w_0().flex_1())
                     .child(
                         div().w(px(24.)).flex_none().children(
                             self.playlist
@@ -95,22 +114,31 @@ impl MainView {
                                 }),
                         ),
                     )
-                    .child(div().flex_none().child(self.playlist_sort_select(
-                        layout.compact,
-                        window,
-                        cx,
-                    )))
-                    .child(self.playlist_menu_trigger(
-                        "playlist-columns",
-                        tr!("playlist.display-settings"),
-                        IconName::SlidersHorizontal,
-                        37,
-                        MenuKind::Columns {
-                            album: layout.album_available,
-                            date: layout.date_available,
-                        },
-                        cx,
-                    )),
+                    .when(selected, |row| {
+                        row.child(self.playlist_selection_actions(cx))
+                    })
+                    .when(!selected, |row| {
+                        row.child(div().flex_none().child(self.playlist_sort_select(
+                            layout.compact,
+                            window,
+                            cx,
+                        )))
+                        .child(self.playlist_menu_trigger(
+                            "playlist-columns",
+                            tr!("playlist.display-settings"),
+                            if self.playlist.playable_only {
+                                IconName::ListFilter
+                            } else {
+                                IconName::SlidersHorizontal
+                            },
+                            37,
+                            MenuKind::Columns {
+                                album: layout.album_available,
+                                date: layout.date_available,
+                            },
+                            cx,
+                        ))
+                    }),
             )
             .child(
                 layout
@@ -137,24 +165,38 @@ impl MainView {
                             .child(tr!("playlist.column.title")),
                     )
                     .children(
-                        layout
-                            .artist
-                            .map(|width| fixed(width).child(tr!("playlist.column.artist"))),
-                    )
-                    .children(
-                        layout
-                            .album
-                            .map(|width| fixed(width).child(tr!("playlist.column.album"))),
-                    )
-                    .children(
-                        layout
-                            .added
-                            .map(|width| fixed(width).child(tr!("playlist.column.date-added"))),
-                    )
-                    .child(
-                        fixed(layout.duration)
-                            .text_right()
-                            .child(tr!("playlist.column.time")),
+                        [
+                            (
+                                PlaylistColumn::Artist,
+                                layout.artist,
+                                tr!("playlist.column.artist"),
+                            ),
+                            (
+                                PlaylistColumn::Album,
+                                layout.album,
+                                tr!("playlist.column.album"),
+                            ),
+                            (
+                                PlaylistColumn::Date,
+                                layout.added,
+                                tr!("playlist.column.date-added"),
+                            ),
+                            (
+                                PlaylistColumn::Duration,
+                                Some(layout.duration),
+                                tr!("playlist.column.time"),
+                            ),
+                        ]
+                        .into_iter()
+                        .filter_map(|(column, width, label)| {
+                            Some(self.playlist_column_header(
+                                column,
+                                width?,
+                                label,
+                                !layout.compact,
+                                cx,
+                            ))
+                        }),
                     )
                     .child(
                         fixed(SOURCE_WIDTH).flex().justify_center().child(
@@ -168,6 +210,111 @@ impl MainView {
                     )
                     .child(fixed(ACTION_WIDTH)),
             )
+    }
+
+    fn playlist_column_header(
+        &self,
+        column: PlaylistColumn,
+        width: f32,
+        label: &'static str,
+        resize: bool,
+        cx: &Context<Self>,
+    ) -> Div {
+        let header = fixed(width)
+            .relative()
+            .h_full()
+            .flex()
+            .items_center()
+            .child(
+                div()
+                    .w_full()
+                    .truncate()
+                    .when(column == PlaylistColumn::Duration, |label| {
+                        label.text_right()
+                    })
+                    .child(label),
+            );
+        header.when(resize, |header| {
+            let name = trf!("library.resize-column", label);
+            header.child(
+                button(
+                    ("playlist-column-grip", column as usize),
+                    name.clone(),
+                    60 + column as isize,
+                )
+                .absolute()
+                .left(px(-8.))
+                .top_0()
+                .bottom_0()
+                .w(px(10.))
+                .justify_center()
+                .cursor(CursorStyle::ResizeLeftRight)
+                .tooltip(guise::tooltip(name))
+                .hover(|control| control.bg(crate::ui::theme::surface_border()))
+                .focus_visible(|control| control.bg(crate::ui::theme::surface_border()))
+                .on_drag(
+                    ResizeColumn {
+                        column,
+                        width,
+                        start: Cell::new(0.),
+                    },
+                    |value, _, window, cx| {
+                        value.start.set(f32::from(window.mouse_position().x));
+                        cx.new(|_| ResizeCursor)
+                    },
+                )
+                .on_key_down(cx.listener(move |view, event: &KeyDownEvent, window, cx| {
+                    let delta = match event.keystroke.key.as_str() {
+                        "left" => 12.,
+                        "right" => -12.,
+                        _ => return,
+                    };
+                    view.resize_playlist_column(column, width + delta, cx);
+                    window.refresh();
+                    cx.stop_propagation();
+                }))
+                .child(
+                    div()
+                        .w(px(1.))
+                        .h(px(10.))
+                        .bg(crate::ui::theme::surface_border()),
+                ),
+            )
+        })
+    }
+
+    pub(super) fn move_playlist_column(
+        &mut self,
+        event: &DragMoveEvent<ResizeColumn>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let drag = event.drag(cx);
+        let x = f32::from(event.event.position.x);
+        self.resize_playlist_column(drag.column, drag.width - (x - drag.start.get()), cx);
+        window.refresh();
+    }
+
+    fn resize_playlist_column(
+        &mut self,
+        column: PlaylistColumn,
+        width: f32,
+        cx: &mut Context<Self>,
+    ) {
+        let previous = self.playlist.column_widths;
+        self.playlist.column_widths.set(column, width);
+        let widths = self.playlist.column_widths;
+        if widths != previous {
+            self.playlist.column_widths_changed = true;
+            self.playlist.column_save = Some(cx.spawn(async move |view, cx| {
+                cx.background_executor().timer(COLUMN_SAVE_DELAY).await;
+                let _ = view.update(cx, |view, cx| {
+                    view.playlist.column_save = None;
+                    view.persist_appearance(LocalChange::PlaylistColumnWidths(widths), cx);
+                });
+            }));
+            cx.notify();
+        }
     }
 
     fn playlist_sort_select(&self, compact: bool, window: &Window, cx: &Context<Self>) -> Div {
@@ -282,13 +429,13 @@ impl MainView {
             .w_full()
             .h(px(layout.row_height))
             .relative()
-            .when(available, |row| row.group(track_row::HOVER_GROUP))
+            .group(track_row::HOVER_GROUP)
             .children(self.prefetch_visibility_probe(related))
             .px(px(metrics::PAD - 1.))
             .gap(px(layout.cell_gap))
             .justify_start()
             .border_color(gpui::transparent_black())
-            .when(!selected, |row| {
+            .when(high_contrast && !selected, |row| {
                 row.child(
                     div()
                         .absolute()
@@ -296,10 +443,18 @@ impl MainView {
                         .right_0()
                         .bottom_0()
                         .h(px(1.))
-                        .bg(ink.rule.opacity(if !high_contrast { 0.40 } else { 1. })),
+                        .bg(ink.rule),
                 )
             })
             .on_click(cx.listener(move |view, event: &ClickEvent, window, cx| {
+                let modifiers = event.modifiers();
+                let toggle = modifiers.control || modifiers.platform
+                    || matches!(event, ClickEvent::Keyboard(event) if event.button == KeyboardButton::Space);
+                if toggle || modifiers.shift {
+                    view.playlist_selection_click(index, toggle, modifiers.shift, cx);
+                    cx.stop_propagation();
+                    return;
+                }
                 view.select_track(index, window, cx);
                 if available
                     && (matches!(event, ClickEvent::Keyboard(_)) || event.click_count() > 1)
@@ -483,20 +638,32 @@ impl MainView {
                         )
                         .debug_selector(|| format!("playlist-like-{index}")),
                     )
-                    .child(self.playlist_menu_trigger(
-                        ("playlist-row-menu", index),
-                        tr!("playlist.track-actions"),
-                        IconName::Ellipsis,
-                        102 + index as isize * 3,
-                        MenuKind::Track(index),
-                        cx,
-                    )),
+                    .child(quiet_row_action(div().id(("playlist-row-action", index)), high_contrast)
+                        .child(self.playlist_menu_trigger(
+                            ("playlist-row-menu", index),
+                            tr!("playlist.track-actions"),
+                            IconName::Ellipsis,
+                            102 + index as isize * 3,
+                            MenuKind::Track(index),
+                            cx,
+                        ))),
             );
         let row = row_style
             .surface(row_style.interaction(row), active)
             .when(selected, |row| row_style.selected(row));
         row.into_any_element()
     }
+}
+
+fn quiet_row_action(control: gpui::Stateful<Div>, high_contrast: bool) -> gpui::Stateful<Div> {
+    control.when(!high_contrast, |control| {
+        control
+            .opacity(0.65)
+            .group_hover(track_row::HOVER_GROUP, |control| control.opacity(1.))
+            .focusable()
+            .tab_stop(false)
+            .in_focus(|control| control.opacity(1.))
+    })
 }
 
 fn track_source(index: usize, key: &crate::playlist::PlaylistKey, track: &PlaylistTrack) -> Div {

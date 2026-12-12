@@ -116,13 +116,6 @@ impl SidebarLayout {
         }
     }
 
-    pub(super) fn separator_height(self) -> f32 {
-        match self {
-            Self::Dense | Self::Short => fluid::NAV_SHORT_SEPARATOR,
-            Self::Full => CONTROL_SMALL,
-        }
-    }
-
     pub(super) fn selection_offset(self, page: Page) -> Option<f32> {
         let page = self.current(page);
         let stride = self.row() + self.gap();
@@ -130,7 +123,12 @@ impl SidebarLayout {
             return Some(index as f32 * stride);
         }
         let index = self.library().iter().position(|link| link.page == page)?;
-        Some((PRIMARY.len() + index) as f32 * stride + self.separator_height() + self.gap())
+        let section_gap = if self == Self::Full {
+            CONTROL_SMALL + self.gap()
+        } else {
+            0.
+        };
+        Some((PRIMARY.len() + index) as f32 * stride + section_gap)
     }
 
     pub(super) fn duration(self) -> Duration {

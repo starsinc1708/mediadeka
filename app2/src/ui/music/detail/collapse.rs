@@ -55,6 +55,7 @@ impl MainView {
         }
         let size = match page.reference.kind {
             ObjectKind::Collection => detail_style::HeroSize::fluid(width, compact, false),
+            ObjectKind::Artist => detail_style::HeroSize::artist(width, compact),
             _ => detail_style::HeroSize::catalog(width, compact),
         };
         let offset = scroll_offset(&self.scroll);
@@ -105,25 +106,36 @@ impl MainView {
         };
         let key = playlist_key(data);
         let byline = self.object_header_credits(div(), page, &key, cx);
-        let audience = page
-            .artist_details
-            .as_ref()
-            .filter(|_| profile.is_none())
-            .and_then(detail_style::monthly_audience)
-            .map(|label| {
+        let audience = artist
+            .then(|| {
+                page.artist_details
+                    .as_ref()
+                    .and_then(detail_style::artist_audience)
+            })
+            .flatten()
+            .map(|(exact, visible)| {
+                let exact = format!("{} · {exact}", page.reference.provider.display_name());
                 div()
                     .id("music-artist-audience")
                     .accessibility_id("music-artist-audience")
                     .role(Role::Label)
-                    .aria_label(label.clone())
+                    .aria_label(exact.clone())
+                    .tooltip(guise::tooltip(exact))
                     .min_w_0()
                     .truncate()
-                    .child(label)
+                    .child(visible)
                     .into_any_element()
             });
         let release_facts = (kind == ObjectKind::Album).then(|| ReleaseFacts::from_detail(detail));
         let subtitle = detail_style::catalog_metadata_row()
             .children(release_facts.as_ref().map(|facts| facts.source()))
+            .when(artist, |subtitle| {
+                let provider = page.reference.provider;
+                subtitle
+                    .child(detail_style::source_mark("music-artist-source", provider))
+                    .child(div().truncate().child(provider.display_name()))
+                    .child(div().flex_none().child("·"))
+            })
             .child(audience.unwrap_or_else(|| {
                 let label = div().flex_none().child(kind_label);
                 if kind == ObjectKind::Album {
