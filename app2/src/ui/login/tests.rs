@@ -128,7 +128,7 @@ async fn render_connection_recovery(cx: &mut AsyncApp, evidence: &Path) -> gpui:
             "Войти снова",
         ),
     ] {
-        window.update(cx, |view, _, cx| {
+        window.update(cx, |view, window, cx| {
             let request = view.state.begin(Intent::Startup);
             view.state.finish(
                 &request,
@@ -152,6 +152,7 @@ async fn render_connection_recovery(cx: &mut AsyncApp, evidence: &Path) -> gpui:
                     switch_issue: None,
                 }),
             );
+            view.show_music_page(crate::ui::workspace::Page::Home, window, cx);
             view.filter_active_home_for_capture(cx);
         })?;
         cx.background_executor()
@@ -162,6 +163,7 @@ async fn render_connection_recovery(cx: &mut AsyncApp, evidence: &Path) -> gpui:
             .update(cx, |_, window, _| window.debug_a11y_tree_json())?
             .ok_or_else(|| io::Error::other("Missing GPUI accessibility tree"))?;
         let nodes: serde_json::Value = serde_json::from_str(&tree)?;
+        fs::write(evidence.join(format!("{stem}-a11y.json")), &tree)?;
         assert!(
             nodes["nodes"]
                 .as_object()
@@ -170,7 +172,6 @@ async fn render_connection_recovery(cx: &mut AsyncApp, evidence: &Path) -> gpui:
                 })),
             "Expected {action} in the GPUI accessibility tree"
         );
-        fs::write(evidence.join(format!("{stem}-a11y.json")), tree)?;
     }
     window.update(cx, |view, window, cx| {
         view.show_music_page(crate::ui::workspace::Page::Settings, window, cx);
