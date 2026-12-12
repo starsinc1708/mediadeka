@@ -1,6 +1,6 @@
 use super::{
     choices::{self, Decision},
-    matching::{Links, available, key, rank, take},
+    matching::{Links, MatchMode, available, key, rank, take},
     *,
 };
 use crate::music::normalized;
@@ -72,6 +72,23 @@ impl Engine<'_> {
     }
 
     pub(super) fn preview(&mut self, request: Request, progress: Progress<'_>) -> Result<Plan> {
+        self.preview_with_mode(request, progress, MatchMode::Manual)
+    }
+
+    pub(super) fn preview_for_sync(
+        &mut self,
+        request: Request,
+        progress: Progress<'_>,
+    ) -> Result<Plan> {
+        self.preview_with_mode(request, progress, MatchMode::BackgroundLikes)
+    }
+
+    fn preview_with_mode(
+        &mut self,
+        request: Request,
+        progress: Progress<'_>,
+        mode: MatchMode,
+    ) -> Result<Plan> {
         if (!request.likes && request.playlists.is_empty())
             || (request.direction == Direction::Both && !request.playlists.is_empty())
         {
@@ -81,7 +98,7 @@ impl Engine<'_> {
         let total = sources.iter().map(|s| s.tracks.len()).sum();
         let mut rows = Vec::with_capacity(total);
         let mut groups = Vec::new();
-        let links = Links::load(self)?;
+        let links = Links::load(self, mode)?;
         progress(0, total);
         for Source {
             from,
@@ -134,14 +151,16 @@ impl Engine<'_> {
                     self.resolve(from, &track, local, &links, &version, decision.as_ref())?;
                 if status == Status::Exact
                     && let Some(best) = candidates.first()
-                    && !super::matching::verify_cached_recording(&links, from, &source, best)
+                    && !links.accepts_recording(from, &source, best)
                 {
                     status = Status::Ambiguous;
                 }
                 let skipped = matches!(decision, Some(Decision::Skip));
                 let selected = match &decision {
                     Some(saved @ Decision::Select(_)) => {
-                        let found = saved.selected(&candidates);
+                        let found = saved.selected(&candidates).filter(|&index| {
+                            links.accepts_saved_recording(from, &source, &candidates[index])
+                        });
                         status = match (found, candidates.is_empty()) {
                             (Some(_), _) => Status::Ambiguous,
                             (None, false) => Status::Ambiguous,

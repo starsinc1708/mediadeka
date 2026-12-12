@@ -573,7 +573,7 @@ fn sync_background(
         likes: true,
         playlists: vec![],
     };
-    let result = engine.preview(request.clone(), progress);
+    let result = engine.preview_for_sync(request.clone(), progress);
     let plan = match finish_request(&engine.journal, result) {
         Ok(plan) => plan,
         Err(error) => {
