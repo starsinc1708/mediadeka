@@ -107,15 +107,16 @@ impl TransferUi {
 
     fn cancel(&self) {
         if let Some(work) = &self.working {
-            work.cancel.store(true, Ordering::Relaxed);
+            work.cancel.store(true, Ordering::SeqCst);
         }
     }
 
     pub(in crate::ui) fn shutdown_pending(&self, network_grace_elapsed: bool) -> bool {
-        self.working.as_ref().is_some_and(|job| {
-            job.kind == Kind::SetSync
-                || (!network_grace_elapsed && matches!(job.kind, Kind::Apply | Kind::Sync))
-        })
+        transfer::saving_grant()
+            || self.working.as_ref().is_some_and(|job| {
+                job.kind == Kind::SetSync
+                    || (!network_grace_elapsed && matches!(job.kind, Kind::Apply | Kind::Sync))
+            })
     }
 }
 

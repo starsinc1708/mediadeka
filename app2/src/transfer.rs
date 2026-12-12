@@ -15,7 +15,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{File, OpenOptions},
-    sync::atomic::{AtomicBool, Ordering},
+    sync::atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
 type Result<T> = std::result::Result<T, String>;
@@ -135,6 +135,31 @@ fn accounts(store: &Store) -> Result<Option<[Account; 2]>> {
     }
 }
 
+static ACTIVE_GRANTS: AtomicUsize = AtomicUsize::new(0);
+
+struct GrantGuard;
+
+impl GrantGuard {
+    fn begin(cancel: &AtomicBool) -> Result<Self> {
+        ACTIVE_GRANTS.fetch_add(1, Ordering::SeqCst);
+        let guard = Self;
+        if cancel.load(Ordering::SeqCst) {
+            return Err(crate::tr!("storage.import-canceled").to_owned());
+        }
+        Ok(guard)
+    }
+}
+
+impl Drop for GrantGuard {
+    fn drop(&mut self) {
+        ACTIVE_GRANTS.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+pub(crate) fn saving_grant() -> bool {
+    ACTIVE_GRANTS.load(Ordering::SeqCst) > 0
+}
+
 fn save_renewal(store: &Store, session: &Session, previous: &Account) -> Result<Account> {
     let mut delay = std::time::Duration::from_millis(25);
     loop {
@@ -199,6 +224,7 @@ impl<'a> Engine<'a> {
         ya: &Account,
         cancel: &AtomicBool,
     ) -> Result<([Account; 2], [TransferProvider; 2], Option<u64>)> {
+        let _grant = GrantGuard::begin(cancel)?;
         let (sp, access) = remote_account_access(store, sp, cancel).map_err(message)?;
         let (mut ya, yandex) = remote_account_access(store, ya, cancel).map_err(message)?;
         let mut session = Session {

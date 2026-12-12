@@ -341,12 +341,19 @@ fn additive_union_reconciles_lost_ack_and_restarts_after_partial_failure() {
     };
     let db = rusqlite::Connection::open(store.directory().join("mediadeka.sqlite3")).unwrap();
     db.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let grant = GrantGuard::begin(&cancel).unwrap();
     let release = std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(3300));
+        assert!(saving_grant());
         db.execute_batch("ROLLBACK").unwrap();
     });
     let updated = save_renewal(&store, &rotated, &account).unwrap();
     release.join().unwrap();
+    drop(grant);
+    assert!(!saving_grant());
+    cancel.store(true, Ordering::SeqCst);
+    assert!(GrantGuard::begin(&cancel).is_err());
+    assert!(!saving_grant());
     assert!(store.credentials(&updated).unwrap() == Some(rotated.credentials));
     drop(saved);
     assert!(store.accounts().unwrap().is_empty());
