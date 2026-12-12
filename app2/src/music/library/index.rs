@@ -17,7 +17,7 @@ use crate::{
     playlist::{Media, PlaylistKey, PlaylistTrack},
     providers::{HomeItem, ProviderId, collections::Collection},
     storage::{
-        Store, StoreError,
+        StoreError,
         cache::TrackAvailability,
         library_projection::{LibraryProjection, ProjectionMember, ProjectionSummary},
     },
@@ -591,7 +591,7 @@ impl LibraryGeneration {
         let ordinary_library = matches!(&self.projection, RankedProjection::Standalone(_));
         let cached = self
             .smart_offline_store()
-            .map(Store::cached_recordings)
+            .map(|(store, source)| store.cached_recording_retention(source.account()))
             .transpose()?;
         for start in (0..self.total).step_by(LIBRARY_PAGE_SIZE) {
             if cancelled.load(Ordering::Acquire) {
@@ -614,7 +614,7 @@ impl LibraryGeneration {
                         Some(Media::File(path)) => path.is_file(),
                         _ => entry
                             .identity()
-                            .is_some_and(|identity| cached.contains(&identity)),
+                            .is_some_and(|identity| cached.contains_key(&identity)),
                     };
                     if !still_available {
                         continue;

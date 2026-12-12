@@ -347,6 +347,7 @@ impl MainView {
         cx: &mut Context<Self>,
     ) {
         let selection = self.workspace.routes.selection().0;
+        let original = self.smart_playlists.editor.original.clone();
         self.smart_playlists.issue = None;
         self.smart_playlists.write = Some(cx.spawn_in(window, async move |view, cx| {
             let result = crate::runtime::database()
@@ -357,10 +358,16 @@ impl MainView {
                             .create_smart_playlist(&name, &rules)
                             .map(Mutation::Saved),
                         Edit::Update(id) => store
-                            .update_smart_playlist(id, &name, &rules)
+                            .update_smart_playlist(
+                                original.as_ref().ok_or(StoreError::InvalidData)?,
+                                &name,
+                                &rules,
+                            )
                             .map(|value| value.map_or(Mutation::Deleted(id), Mutation::Saved)),
                         Edit::Delete(id) => store
-                            .delete_smart_playlist(id)
+                            .delete_smart_playlist(
+                                original.as_ref().ok_or(StoreError::InvalidData)?,
+                            )
                             .map(|_| Mutation::Deleted(id)),
                         Edit::Freeze => Err(StoreError::InvalidData),
                     }

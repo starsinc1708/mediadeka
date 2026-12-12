@@ -1,7 +1,7 @@
 use crate::{
     music::library::playlist_entry,
     providers::collections::SavedItem,
-    storage::{LocalPlaylistSummary, library_projection::ProjectionSummary},
+    storage::{LocalPlaylistSummary, Store, library_projection::ProjectionSummary},
 };
 
 use super::*;

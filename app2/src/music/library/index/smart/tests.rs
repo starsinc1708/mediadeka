@@ -65,6 +65,18 @@ fn smart_playlist_reports_unavailable_service_and_follows_active_account_after_r
         .create_smart_playlist("By service", &rules)
         .unwrap()
         .id;
+    let first = store
+        .create_smart_playlist(
+            "By exact account",
+            &SmartPlaylistRules {
+                source: SmartSource::Account {
+                    provider,
+                    profile_id: "first".into(),
+                },
+                ..Default::default()
+            },
+        )
+        .unwrap();
     drop(store);
     let store = Store::open(dir.path()).unwrap();
     let saved = store.smart_playlist(id).unwrap().unwrap();
@@ -73,19 +85,26 @@ fn smart_playlist_reports_unavailable_service_and_follows_active_account_after_r
         remote(provider, "first", "same-id", "First artist"),
         remote(provider, "second", "same-id", "Second artist"),
     ]);
-    let projection = || {
+    let projection = |rules: &SmartPlaylistRules| {
         LibraryGeneration::new_smart(
             &store,
             [entries.clone()],
             &MatchLinks::default(),
             &BTreeMap::new(),
-            &saved.rules,
+            rules,
             "",
             LibrarySort::Title,
         )
         .unwrap()
     };
-    let disconnected = projection();
+    assert_eq!(store.smart_playlist(first.id).unwrap(), Some(first.clone()));
+    let assert_unavailable = |rules: &SmartPlaylistRules| {
+        let disconnected = projection(rules);
+        assert!(disconnected.smart_source_unavailable());
+        assert_eq!(disconnected.total, 0);
+    };
+    assert_unavailable(&first.rules);
+    let disconnected = projection(&saved.rules);
     assert!(disconnected.smart_source_unavailable());
     assert_eq!(disconnected.total, 0);
 
@@ -99,8 +118,8 @@ fn smart_playlist_reports_unavailable_service_and_follows_active_account_after_r
              INSERT INTO account_source VALUES ('spotify', 'first');",
         )
         .unwrap();
-    let assert_profile = |expected: &str| {
-        let current = projection();
+    let assert_profile = |rules, expected: &str| {
+        let current = projection(rules);
         assert!(!current.smart_source_unavailable());
         assert_eq!(current.total, 1);
         assert_eq!(
@@ -111,21 +130,23 @@ fn smart_playlist_reports_unavailable_service_and_follows_active_account_after_r
             }
         );
     };
-    assert_profile("first");
+    assert_profile(&saved.rules, "first");
+    assert_profile(&first.rules, "first");
     connection
         .execute(
             "UPDATE account_source SET profile_id = 'second' WHERE provider = 'spotify'",
             [],
         )
         .unwrap();
-    assert_profile("second");
+    assert_profile(&saved.rules, "second");
+    assert_unavailable(&first.rules);
     connection
         .execute(
             "INSERT INTO music_revoked VALUES ('spotify', 'second', 'stub-2')",
             [],
         )
         .unwrap();
-    let revoked = projection();
+    let revoked = projection(&saved.rules);
     assert!(revoked.smart_source_unavailable());
     assert_eq!(revoked.total, 0);
     connection
@@ -134,7 +155,99 @@ fn smart_playlist_reports_unavailable_service_and_follows_active_account_after_r
             [],
         )
         .unwrap();
-    assert_profile("first");
+    assert_profile(&saved.rules, "first");
+    assert_profile(&first.rules, "first");
+    connection
+        .execute_batch("INSERT INTO music_revoked VALUES ('spotify', 'first', 'stub-1');")
+        .unwrap();
+    assert_unavailable(&first.rules);
+    connection.execute_batch(
+        "DELETE FROM music_revoked WHERE provider = 'spotify' AND profile_id = 'first';
+         UPDATE account SET credential_ref = 'new' WHERE provider = 'spotify' AND profile_id = 'first';",
+    ).unwrap();
+    assert_profile(&first.rules, "first");
+}
+
+#[test]
+fn smart_playlist_exact_offline_cache_requires_the_active_audio_owner() {
+    let profile = tempfile::tempdir().unwrap();
+    let store = Store::open(profile.path()).unwrap();
+    let connection = rusqlite::Connection::open(profile.path().join("mediadeka.sqlite3")).unwrap();
+    connection
+        .execute_batch(
+            "INSERT INTO account (provider, profile_id, display_name, capabilities, credential_ref)
+         VALUES ('spotify', 'first', 'First', '{}', 'stub-1'),
+                ('spotify', 'second', 'Second', '{}', 'stub-2');
+         INSERT INTO account_source VALUES ('spotify', 'first');",
+        )
+        .unwrap();
+    let entry = remote(ProviderId::Spotify, "first", "same-id", "Artist");
+    let identity = serde_json::to_string(&entry.identity().unwrap()).unwrap();
+    let audio = profile.path().join("sound-cache");
+    std::fs::create_dir_all(&audio).unwrap();
+    std::fs::write(audio.join("audio-fixture"), b"cache").unwrap();
+    connection.execute(
+        "INSERT INTO sound_cache (identity, file_name, byte_count, last_played, quality, audio_provider, audio_profile_id)
+         VALUES (?1, 'audio-fixture', 5, 0, '{}', 'spotify', 'second')",
+        [identity],
+    ).unwrap();
+    let entries: Arc<[Entry]> = Arc::from([entry]);
+    let dynamic = SmartPlaylistRules {
+        source: SmartSource::Provider(ProviderId::Spotify),
+        offline_only: true,
+        ..Default::default()
+    };
+    let exact = SmartPlaylistRules {
+        source: SmartSource::Account {
+            provider: ProviderId::Spotify,
+            profile_id: "first".into(),
+        },
+        ..dynamic.clone()
+    };
+    let projection = |rules: &SmartPlaylistRules| {
+        LibraryGeneration::new_smart(
+            &store,
+            [entries.clone()],
+            &MatchLinks::default(),
+            &BTreeMap::new(),
+            rules,
+            "",
+            LibrarySort::Title,
+        )
+        .unwrap()
+    };
+    assert_eq!(projection(&dynamic).total, 1);
+    assert_eq!(projection(&exact).total, 0);
+    connection
+        .execute(
+            "UPDATE sound_cache SET audio_provider = NULL, audio_profile_id = NULL",
+            [],
+        )
+        .unwrap();
+    assert_eq!(projection(&exact).total, 0);
+
+    connection
+        .execute(
+            "UPDATE sound_cache SET audio_provider = 'spotify', audio_profile_id = 'first'",
+            [],
+        )
+        .unwrap();
+    let visible = projection(&exact);
+    assert_eq!(visible.total, 1);
+    let cancelled = AtomicBool::new(false);
+    assert!(visible.track_queue(None, &cancelled).unwrap().is_some());
+
+    connection
+        .execute("UPDATE sound_cache SET audio_profile_id = 'second'", [])
+        .unwrap();
+    assert!(visible.track_queue(None, &cancelled).unwrap().is_none());
+    connection
+        .execute_batch(
+            "UPDATE sound_cache SET audio_profile_id = 'first';
+         UPDATE account_source SET profile_id = 'second' WHERE provider = 'spotify';",
+        )
+        .unwrap();
+    assert!(visible.track_queue(None, &cancelled).unwrap().is_none());
 }
 
 #[test]
@@ -196,7 +309,17 @@ fn smart_playlist_combines_alias_facts_and_keeps_source_artist_on_one_member() {
     apply_rules(&mut index, &rules, &facts, &links);
     assert!(index.rows.is_empty());
 
+    rules.source = SmartSource::Account {
+        provider: spotify,
+        profile_id: "main".into(),
+    };
+    rules.artist = Some("Other".into());
+    let mut index = smart_index([Arc::clone(&entries)], &links, &BTreeMap::new(), &facts);
+    apply_rules(&mut index, &rules, &facts, &links);
+    assert!(index.rows.is_empty());
+
     rules.source = SmartSource::Local;
+    rules.artist = Some("ЕЛКА".into());
     let expired = SmartPlaylistFacts {
         now: seconds + 11,
         ..facts

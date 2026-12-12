@@ -1,6 +1,6 @@
 use crate::{localization, tr, trf};
 
-use gpui::{Context, Div, Entity, FocusHandle, Role, Window, div, prelude::*, px};
+use gpui::{Context, Div, Entity, FocusHandle, Role, SharedString, Window, div, prelude::*, px};
 use guise::{Button, Size, TextInput};
 
 use crate::{
@@ -28,6 +28,7 @@ pub(super) enum Edit {
 
 pub(super) struct Editor {
     pub(super) edit: Option<Edit>,
+    pub(super) original: Option<SmartPlaylist>,
     name: Entity<TextInput>,
     artist: Entity<TextInput>,
     year: Entity<TextInput>,
@@ -47,6 +48,7 @@ impl Editor {
     pub(super) fn new(cx: &mut Context<MainView>) -> Self {
         Self {
             edit: None,
+            original: None,
             name: cx.new(|cx| {
                 TextInput::new(cx)
                     .id("smart-playlist-name")
@@ -87,6 +89,7 @@ impl Editor {
 
     pub(super) fn reset(&mut self) {
         self.edit = None;
+        self.original = None;
         self.source.reset();
         self.history.reset();
         self.liked.reset();
@@ -269,20 +272,30 @@ impl MainView {
         let editor = &mut ui.editor;
         editor.reset();
         editor.edit = Some(edit);
+        editor.original = match edit {
+            Edit::Update(id) | Edit::Delete(id) => ui
+                .current
+                .as_ref()
+                .filter(|playlist| playlist.id == id)
+                .cloned(),
+            _ => None,
+        };
         ui.issue = None;
         if matches!(edit, Edit::Delete(_)) {
             window.focus(&editor.cancel_focus, cx);
         } else {
-            editor.rules = ui
-                .current
+            editor.rules = editor
+                .original
                 .as_ref()
                 .map_or_else(SmartPlaylistRules::default, |playlist| {
                     playlist.rules.clone()
                 });
-            let name = ui
-                .current
-                .as_ref()
-                .map_or("", |playlist| playlist.name.as_str());
+            let name = if edit == Edit::Freeze {
+                ui.current.as_ref()
+            } else {
+                editor.original.as_ref()
+            }
+            .map_or("", |playlist| playlist.name.as_str());
             editor.name.update(cx, |field, cx| {
                 field.set_text(name, cx);
                 field.focus(window, cx);
@@ -368,7 +381,10 @@ impl MainView {
             .rules
             .release_year
             .map(|year| trf!("smart-playlist.year-summary", year));
-        let summary = choice_label(playlist.rules.source, SmartSource::Any, &SOURCE)
+        let source = (playlist.rules.source != SmartSource::Any)
+            .then(|| self.smart_source_label(&playlist.rules.source));
+        let summary = source
+            .as_deref()
             .into_iter()
             .chain(playlist.rules.artist.as_deref())
             .chain(choice_label(
@@ -555,15 +571,16 @@ impl MainView {
                         "smart-playlist-year-help",
                         tr!("smart-playlist.year-help"),
                     ))
-                    .when(
-                        matches!(editor.rules.source, SmartSource::Provider(_)),
-                        |form| {
-                            form.child(super::status(
-                                "smart-playlist-source-help",
-                                tr!("smart-playlist.source-account-help"),
-                            ))
-                        },
-                    )
+                    .when(editor.rules.source.provider().is_some(), |form| {
+                        form.child(super::status(
+                            "smart-playlist-source-help",
+                            if matches!(editor.rules.source, SmartSource::Account { .. }) {
+                                tr!("smart-playlist.source-binding-help")
+                            } else {
+                                tr!("smart-playlist.source-account-help")
+                            },
+                        ))
+                    })
                 })
                 .child(
                     div()
@@ -609,6 +626,76 @@ impl MainView {
         )
     }
 
+    fn smart_source_label(&self, source: &SmartSource) -> String {
+        let accounts = self
+            .state
+            .home_view()
+            .map_or(&[][..], |(home, _)| home.accounts.as_slice());
+        match source {
+            SmartSource::Account {
+                provider,
+                profile_id,
+            } => {
+                let profile = accounts
+                    .iter()
+                    .find(|account| {
+                        account.provider == *provider && account.profile.id == *profile_id
+                    })
+                    .map(|account| account.profile.name.as_str())
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or(profile_id);
+                trf!(
+                    "smart-playlist.source-binding-choice",
+                    service = provider.display_name(),
+                    profile = profile
+                )
+            }
+            _ => {
+                let service = SOURCE
+                    .iter()
+                    .find(|(value, _)| value == source)
+                    .map_or("", |(_, key)| localization::text(key));
+                if let Some(profile) = source.provider().and_then(|provider| {
+                    accounts
+                        .iter()
+                        .find(|account| account.provider == provider)
+                        .map(|account| account.profile.name.as_str())
+                        .filter(|name| !name.is_empty())
+                }) {
+                    trf!(
+                        "smart-playlist.source-selected-profile",
+                        service = service,
+                        profile = profile
+                    )
+                } else {
+                    service.to_owned()
+                }
+            }
+        }
+    }
+
+    fn smart_source_options(&self) -> Vec<SmartSource> {
+        let editor = &self.smart_playlists.editor;
+        let mut options =
+            if editor.original.as_ref().is_some_and(|playlist| {
+                matches!(playlist.rules.source, SmartSource::Account { .. })
+            }) {
+                Vec::new()
+            } else {
+                SOURCE.iter().map(|(source, _)| source.clone()).collect()
+            };
+        if let Some((home, _)) = self.state.home_view() {
+            options.extend(home.accounts.iter().map(|account| SmartSource::Account {
+                provider: account.provider,
+                profile_id: account.profile.id.clone(),
+            }));
+        }
+        if !options.contains(&editor.rules.source) {
+            options.push(editor.rules.source.clone());
+        }
+        options
+    }
+
     fn smart_rule_selector(
         &self,
         rule: Rule,
@@ -617,48 +704,51 @@ impl MainView {
         cx: &Context<Self>,
     ) -> gpui::Stateful<Div> {
         let editor = &self.smart_playlists.editor;
-        let (value, choices, select, state): (_, _, _, fn(&mut Self) -> &mut Select) = match rule {
-            Rule::Source => {
-                let (value, mut choices) = rule.choice(editor.rules.source, &SOURCE);
-                if let Some((home, _)) = self.state.home_view() {
-                    for (choice, &(source, _)) in choices.iter_mut().zip(&SOURCE) {
-                        if let SmartSource::Provider(provider) = source
-                            && let Some(account) =
-                                home.accounts.iter().find(|a| a.provider == provider)
-                            && !account.profile.name.is_empty()
-                        {
-                            choice.label = trf!(
-                                "smart-playlist.source-selected-profile",
-                                service = choice.label,
-                                profile = account.profile.name,
-                            )
-                            .into();
-                        }
-                    }
-                }
-                (value, choices, &editor.source, |view| {
-                    &mut view.smart_playlists.editor.source
-                })
-            }
-            Rule::History => {
-                let (value, choices) = rule.choice(editor.rules.history, &HISTORY);
-                (value, choices, &editor.history, |view| {
-                    &mut view.smart_playlists.editor.history
-                })
-            }
-            Rule::Like => {
-                let (value, choices) = rule.choice(editor.rules.liked, &LIKED);
-                (value, choices, &editor.liked, |view| {
-                    &mut view.smart_playlists.editor.liked
-                })
-            }
-            Rule::Availability => {
-                let (value, choices) = rule.choice(editor.rules.offline_only, &AVAILABILITY);
-                (value, choices, &editor.availability, |view| {
-                    &mut view.smart_playlists.editor.availability
-                })
-            }
+        let options = if matches!(rule, Rule::Source) {
+            self.smart_source_options()
+        } else {
+            Vec::new()
         };
+        let (value, choices, select, state): (SharedString, _, _, fn(&mut Self) -> &mut Select) =
+            match rule {
+                Rule::Source => {
+                    let choices = options
+                        .iter()
+                        .enumerate()
+                        .map(|(index, source)| {
+                            SelectChoice::new(
+                                format!("smart-playlist-source-{index}"),
+                                self.smart_source_label(source),
+                                *source == editor.rules.source,
+                            )
+                        })
+                        .collect();
+                    (
+                        self.smart_source_label(&editor.rules.source).into(),
+                        choices,
+                        &editor.source,
+                        |view| &mut view.smart_playlists.editor.source,
+                    )
+                }
+                Rule::History => {
+                    let (value, choices) = rule.choice(editor.rules.history, &HISTORY);
+                    (value.into(), choices, &editor.history, |view| {
+                        &mut view.smart_playlists.editor.history
+                    })
+                }
+                Rule::Like => {
+                    let (value, choices) = rule.choice(editor.rules.liked, &LIKED);
+                    (value.into(), choices, &editor.liked, |view| {
+                        &mut view.smart_playlists.editor.liked
+                    })
+                }
+                Rule::Availability => {
+                    let (value, choices) = rule.choice(editor.rules.offline_only, &AVAILABILITY);
+                    (value.into(), choices, &editor.availability, |view| {
+                        &mut view.smart_playlists.editor.availability
+                    })
+                }
+            };
         let (trigger, menu) = rule.ids();
         field(
             format!("{trigger}-field"),
@@ -668,7 +758,7 @@ impl MainView {
                     trigger,
                     menu,
                     label: rule.title(),
-                    value: value.into(),
+                    value,
                     display: None,
                     enabled: !busy,
                 },
@@ -677,7 +767,11 @@ impl MainView {
                 move |view, index, _, cx| {
                     let rules = &mut view.smart_playlists.editor.rules;
                     match rule {
-                        Rule::Source => rules.source = SOURCE[index].0,
+                        Rule::Source => {
+                            if let Some(source) = options.get(index) {
+                                rules.source = source.clone();
+                            }
+                        }
                         Rule::History => rules.history = HISTORY[index].0,
                         Rule::Like => rules.liked = LIKED[index].0,
                         Rule::Availability => rules.offline_only = AVAILABILITY[index].0,
