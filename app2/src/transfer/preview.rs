@@ -234,15 +234,9 @@ impl Engine<'_> {
         let verify_choice = decision.filter(|saved| matches!(saved, Decision::Select(_)));
         if !local.is_empty() {
             let (status, hits) = rank(source, local, evidence);
-            let resolved = if let Some(saved) = verify_choice {
+            let resolved = verify_choice.map_or(status == Status::Exact, |saved| {
                 saved.selected(&hits).is_some()
-            } else {
-                status == Status::Exact
-                    && (!links.requires_confirmed_recording()
-                        || hits.first().is_some_and(|best| {
-                            links.accepts_recording(from, &Track::from(source), best)
-                        }))
-            };
+            });
             if resolved {
                 return Ok((status, hits));
             }

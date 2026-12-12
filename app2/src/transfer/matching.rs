@@ -128,7 +128,7 @@ impl Links {
     fn recording_evidence(&self, from: usize, source: &Track, target: &Track) -> RecordingEvidence {
         let source_key = key(from, &source.id);
         let target_key = key(1 - from, &target.id);
-        if self.requires_confirmed_recording()
+        if self.mode == MatchMode::BackgroundLikes
             && (self.conflicting_codes.contains(&source_key)
                 || self.conflicting_codes.contains(&target_key))
         {
@@ -175,10 +175,6 @@ impl Links {
         } else {
             RecordingEvidence::MetadataOnly
         }
-    }
-
-    pub(super) fn requires_confirmed_recording(&self) -> bool {
-        self.mode == MatchMode::BackgroundLikes
     }
 }
 
