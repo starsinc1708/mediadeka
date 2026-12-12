@@ -10,7 +10,8 @@ use guise::IconName;
 
 use crate::{
     music::{
-        ArtistProfile, ArtistRelease, ArtistReleaseSource, ObjectRef, ReleaseKind, normalized,
+        ArtistProfile, ArtistRelease, ArtistReleaseSource, ObjectRef, ReleaseKind, ScopedPage,
+        normalized,
     },
     providers::ProviderId,
     ui::{
@@ -372,55 +373,69 @@ impl MainView {
         &self,
         profile: &ArtistProfile,
         detail: &Detail,
+        active: Option<&ScopedPage>,
         cx: &Context<Self>,
-    ) -> Stateful<Div> {
-        let sources = profile.sources.iter().map(|source| {
-            let provider = source.page.reference.provider;
-            let name = provider.display_name();
-            let audience = source
-                .page
-                .artist_details
-                .as_ref()
-                .and_then(detail_style::artist_audience);
-            let (exact, caption) = audience.map_or_else(
-                || (name.to_owned(), name.to_owned()),
-                |(exact, visible)| (format!("{name} · {exact}"), format!("{name} · {visible}")),
-            );
-            let id = format!("artist-profile-source-{}", provider.as_str());
-            div()
-                .id(id.clone())
-                .accessibility_id(id)
-                .role(Role::Label)
-                .aria_label(exact.clone())
-                .tooltip(guise::tooltip(exact))
-                .flex()
-                .items_center()
-                .gap(px(4.))
-                .text_size(px(12.))
-                .text_color(secondary())
-                .child(provider_mark(provider, 14.))
-                .child(caption)
-        });
-        div()
-            .id("artist-profile-sources")
-            .accessibility_id("artist-profile-sources")
-            .role(Role::Group)
-            .aria_label(crate::tr!("catalog.confirmed-audience"))
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap(px(8.))
-            .children(sources)
-            .when(!detail.links.is_empty(), |row| {
-                row.child(self.playlist_menu_trigger(
-                    "music-platform-menu",
-                    crate::tr!("catalog.link-actions"),
-                    IconName::Ellipsis,
-                    73,
-                    crate::ui::playlist::popup::MenuKind::ObjectLinks { can_search: false },
-                    cx,
-                ))
+    ) -> Option<Stateful<Div>> {
+        let mut sources = profile
+            .sources
+            .iter()
+            .filter(|source| {
+                active.is_none_or(|active| {
+                    source.page.reference != active.page.reference
+                        || source.profile != active.profile
+                })
             })
+            .map(|source| {
+                let provider = source.page.reference.provider;
+                let name = provider.display_name();
+                let audience = source
+                    .page
+                    .artist_details
+                    .as_ref()
+                    .and_then(detail_style::artist_audience);
+                let (exact, caption) = audience.map_or_else(
+                    || (name.to_owned(), name.to_owned()),
+                    |(exact, visible)| (format!("{name} · {exact}"), format!("{name} · {visible}")),
+                );
+                let id = format!("artist-profile-source-{}", provider.as_str());
+                div()
+                    .id(id.clone())
+                    .accessibility_id(id)
+                    .role(Role::Label)
+                    .aria_label(exact.clone())
+                    .tooltip(guise::tooltip(exact))
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .text_size(px(12.))
+                    .text_color(secondary())
+                    .child(provider_mark(provider, 14.))
+                    .child(caption)
+            })
+            .peekable();
+        sources.peek()?;
+        Some(
+            div()
+                .id("artist-profile-sources")
+                .accessibility_id("artist-profile-sources")
+                .role(Role::Group)
+                .aria_label(crate::tr!("catalog.confirmed-audience"))
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(8.))
+                .children(sources)
+                .when(!detail.links.is_empty(), |row| {
+                    row.child(self.playlist_menu_trigger(
+                        "music-platform-menu",
+                        crate::tr!("catalog.link-actions"),
+                        IconName::Ellipsis,
+                        73,
+                        crate::ui::playlist::popup::MenuKind::ObjectLinks { can_search: false },
+                        cx,
+                    ))
+                }),
+        )
     }
 
     pub(super) fn artist_information(&self, profile: &ArtistProfile) -> Option<Div> {

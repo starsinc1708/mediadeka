@@ -114,6 +114,7 @@ impl MainView {
             })
             .flatten()
             .map(|(exact, visible)| {
+                let exact = format!("{} · {exact}", page.reference.provider.display_name());
                 div()
                     .id("music-artist-audience")
                     .accessibility_id("music-artist-audience")

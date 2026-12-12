@@ -633,7 +633,12 @@ impl MainView {
             let columns = self.object_hero_columns_height();
             content = content.child(div().h(collapsing.expanded_height() + columns).flex_none());
             if let Some(profile) = artist {
-                content = content.child(self.artist_sources(profile, detail, cx));
+                content = content.children(self.artist_sources(
+                    profile,
+                    detail,
+                    detail.data.as_ref(),
+                    cx,
+                ));
             } else if !in_release && kind != ObjectKind::Album {
                 content = content.children(self.music_link_actions(detail, title, cx));
             }
@@ -1246,7 +1251,7 @@ impl MainView {
                     !detail.hidden && !in_release && kind != ObjectKind::Album,
                     |body| {
                         if let Some(profile) = artist {
-                            body.child(self.artist_sources(profile, detail, cx))
+                            body.children(self.artist_sources(profile, detail, None, cx))
                         } else {
                             body.children(self.music_link_actions(detail, title, cx))
                         }

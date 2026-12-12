@@ -219,10 +219,25 @@ pub(super) async fn verify(
         }
 
         for mode in ["list", "compact"] {
-            let before = cover_edge(window, cx)?;
-            sample(Some(0), cx)?;
             enter_format_row(raw, cx)?;
             key(raw, "left", cx)?;
+            let before = wait(
+                cx,
+                "исходный кадр перед сменой формата",
+                |cx| {
+                    snapshot(raw, cx)?;
+                    let settled = window.update(cx, |view, _, _| {
+                        view.collection_reflow_settled_for_capture()
+                    })?;
+                    if settled {
+                        cover_edge(window, cx).map(Some)
+                    } else {
+                        Ok(None)
+                    }
+                },
+            )
+            .await?;
+            sample(Some(0), cx)?;
             key(raw, "enter", cx)?;
             let mut frames = Vec::new();
             for ms in [0, 70, 140, 210, 280] {
@@ -238,7 +253,10 @@ pub(super) async fn verify(
                     (before.0 - frames[0]).abs() < 0.5
                         && frames.windows(2).all(|pair| pair[0] > pair[1])
                 },
-                &format!("Переход в {mode} должен вести ту же обложку по кадрам: {frames:?}."),
+                &format!(
+                    "Переход в {mode} должен вести ту же обложку: исходная сторона {:.2} DIP, кадры {frames:?}.",
+                    before.0
+                ),
             )?;
             frame(raw, scene, output, &format!("{collection}-{mode}"), cx)?;
             press(raw, &named(FILTERS), cx)?;

@@ -443,6 +443,18 @@ impl MainView {
             .map_or(1., |hero| hero.hero_light())
     }
 
+    #[cfg(feature = "capture")]
+    pub fn expanded_local_cover_edge_for_capture(
+        &self,
+        window: &gpui::Window,
+        cx: &Context<Self>,
+    ) -> Option<gpui::Pixels> {
+        let width = self.adaptive_content(window).width;
+        let compact = width < WIDE_TABLE || window.viewport_size().height < px(560.);
+        let hero = self.local_group_hero(width, compact, cx)?;
+        (hero.progress() == 0.).then(|| px(hero.artwork_size()))
+    }
+
     pub(super) fn collection_motion(
         &self,
         span: gpui::SpanId,
@@ -465,6 +477,11 @@ impl MainView {
         self.music.collections.list.reflow.sample =
             elapsed_ms.map(std::time::Duration::from_millis);
         cx.notify();
+    }
+
+    #[cfg(feature = "capture")]
+    pub fn collection_reflow_settled_for_capture(&self) -> bool {
+        self.music.collections.list.reflow.settled()
     }
 
     #[cfg(feature = "capture")]
