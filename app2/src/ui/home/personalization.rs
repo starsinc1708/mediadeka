@@ -143,6 +143,11 @@ impl MainView {
         self.run_home_personalization(work, cx);
     }
 
+    pub(super) fn compact_personalization(&self) -> bool {
+        let state = &self.home.personalization;
+        state.enabled() && state.pending.is_none() && state.failed.is_none()
+    }
+
     pub(super) fn home_personalization_panel(
         &self,
         layout: Layout,
@@ -159,7 +164,8 @@ impl MainView {
             .tab_stop(ready && state.failed.is_none())
             .min_h(px(size::SM))
             .gap(px(space::SM))
-            .justify_between()
+            .text_size(px(text::METADATA))
+            .tooltip(guise::tooltip(tr!("home.personalization-description")))
             .child(div().min_w_0().child(label))
             .child(
                 Switch::new("home-personalization-indicator")
@@ -217,10 +223,10 @@ impl MainView {
             .accessibility_id("home-personalization")
             .role(Role::Group)
             .aria_label(label)
-            .w_full()
             .min_w_0()
             .flex()
             .flex_col()
+            .items_start()
             .gap(px(space::XS))
             .child(ControlVariant::TextAction.paint(
                 control,
@@ -230,12 +236,14 @@ impl MainView {
                     ..Default::default()
                 },
             ))
-            .child(
-                div()
-                    .text_size(px(text::CAPTION))
-                    .text_color(secondary())
-                    .child(tr!("home.personalization-description")),
-            )
+            .when(!self.compact_personalization(), |panel| {
+                panel.child(
+                    div()
+                        .text_size(px(text::CAPTION))
+                        .text_color(secondary())
+                        .child(tr!("home.personalization-description")),
+                )
+            })
             .children(message.map(|(message, tone)| {
                 inline_notice("home-personalization-status", message, tone, cx)
             }))

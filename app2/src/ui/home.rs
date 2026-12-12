@@ -93,6 +93,7 @@ struct Layout {
     short: bool,
     editorial: bool,
     content_width: f32,
+    viewport_height: f32,
     columns: usize,
     card_width: f32,
     quick_columns: usize,
@@ -134,6 +135,7 @@ impl Layout {
             short,
             editorial: false,
             content_width,
+            viewport_height: f32::from(height),
             columns,
             card_width: cell_width(columns).min(if short { 112. } else { 186. }),
             quick_columns,
@@ -319,7 +321,21 @@ impl MainView {
         let visible = self.home_visible_sources(&sources);
         let mode = self.home_mode(home);
         let editorial = self.home.space.is_all() && mode == HomeMode::Overview;
+        let inline_switch = mode == HomeMode::ForYou
+            && self.compact_personalization()
+            && layout.content_width >= 640.;
         let heading = fluid::heading(layout, editorial);
+        let heading = if inline_switch {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(crate::ui::fluid_glass::tokens::space::LG))
+                .child(heading)
+                .child(self.home_personalization_panel(layout, cx))
+                .into_any_element()
+        } else {
+            heading.into_any_element()
+        };
         let header = self.home_header(
             sources::HomeHeader {
                 home,
@@ -327,7 +343,9 @@ impl MainView {
                 visible: &visible,
                 mode,
                 refreshing,
-                compact: layout.short || layout.content_width < 620.,
+                compact: layout.short
+                    || layout.content_width < 620.
+                    || inline_switch && layout.content_width < 900.,
             },
             heading,
             window,
@@ -361,7 +379,9 @@ impl MainView {
                 .flex_col()
                 .gap(px(layout.section_gap()))
                 .child(header)
-                .child(self.home_personalization_panel(layout, cx))
+                .when(!inline_switch, |page| {
+                    page.child(self.home_personalization_panel(layout, cx))
+                })
                 .children(for_you)
                 .children(notices)
                 .when(show_loading, |page| {

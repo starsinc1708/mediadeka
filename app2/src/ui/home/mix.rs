@@ -333,6 +333,7 @@ impl MainView {
         active: &FeedSource,
         home: &HomeView,
         refreshing: bool,
+        short: bool,
         cx: &Context<Self>,
     ) -> Option<Div> {
         let options = self.home_mix_options(visible, active, home, refreshing);
@@ -423,14 +424,16 @@ impl MainView {
             .flex_wrap()
             .items_center()
             .gap(px(8.))
-            .children(modes)
             .when(can_mix, |row| {
                 row.child(
                     ControlVariant::PrimaryButton
                         .dialog_button(
                             Button::new("home-build-mix", mix_label)
+                                .left_section(
+                                    guise::Icon::new(guise::IconName::Play).pixel_size(px(15.)),
+                                )
                                 .variant(Variant::Default)
-                                .size(Size::Xs)
+                                .size(Size::Sm)
                                 .tab_order(36)
                                 .disabled(busy),
                             glass,
@@ -444,7 +447,7 @@ impl MainView {
                 row.child(
                     self.home_wave_button(
                         Button::new("home-general-wave", wave_label)
-                            .size(Size::Xs)
+                            .size(Size::Sm)
                             .tab_order(37),
                         options,
                         ControlVariant::SecondaryButton,
@@ -506,7 +509,26 @@ impl MainView {
             div()
                 .flex()
                 .flex_col()
-                .gap(px(4.))
+                .gap(px(if short { 8. } else { 12. }))
+                .when(can_mix || wave || running, |body| {
+                    let heading = if can_mix {
+                        crate::tr!("home.personal-mix")
+                    } else {
+                        crate::tr!("home.wave-editorial")
+                    };
+                    body.child(
+                        div()
+                            .id("home-for-you-title")
+                            .accessibility_id("home-for-you-title")
+                            .role(Role::Heading)
+                            .aria_label(heading)
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_size(px(if short { 26. } else { 34. }))
+                            .line_height(px(if short { 32. } else { 40. }))
+                            .child(heading),
+                    )
+                })
+                .children(modes)
                 .child(actions)
                 .children(wave_balance)
                 .children(activity),

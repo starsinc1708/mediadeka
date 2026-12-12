@@ -839,6 +839,8 @@
   "home.provider-sign-in": "{provider} · Нужен вход",
   "home.queue": "Очередь",
   "home.queue-count": "Очередь · {count}",
+  "home.now-and-next": "Сейчас и далее",
+  "home.up-next": "Далее",
   "home.queue-next": "Далее · {title}",
   "home.quick-select": "Быстрый выбор",
   "home.radio-empty": "Для радио пока нет рекомендаций.",

@@ -839,6 +839,8 @@
   "home.provider-sign-in": "{provider} · Sign-in required",
   "home.queue": "Queue",
   "home.queue-count": "Queue · {count}",
+  "home.now-and-next": "Now and next",
+  "home.up-next": "Up next",
   "home.queue-next": "Next · {title}",
   "home.quick-select": "Quick select",
   "home.radio-empty": "No radio recommendations yet.",

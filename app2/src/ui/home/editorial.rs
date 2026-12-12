@@ -154,8 +154,6 @@ impl MainView {
                 settings,
             ),
         };
-        let accent = materials::accent(cx);
-        let high_contrast = layout.glass.contrast();
         let lead = div()
             .id("home-editorial-wave")
             .accessibility_id("home-editorial-wave")
@@ -170,96 +168,56 @@ impl MainView {
             .overflow_hidden()
             .rounded(px(11.))
             .border_1()
-            .p(px(if layout.short { space::MD } else { space::XL }))
-            .when(!high_contrast, |hero| {
-                let edge = Hsla {
-                    l: 0.49,
-                    s: 0.33,
-                    ..accent
-                };
-                let shadow = Hsla {
-                    l: 0.105,
-                    s: 0.29,
-                    ..accent
-                };
-                let light = Hsla {
-                    l: 0.19,
-                    s: 0.32,
-                    ..accent
-                };
-                hero.border_color(edge.opacity(0.39))
-                    .bg(linear_gradient(
-                        110.,
-                        linear_color_stop(shadow, 0.),
-                        linear_color_stop(light, 1.),
-                    ))
-                    .child(
-                        div()
-                            .absolute()
-                            .top_0()
-                            .bottom_0()
-                            .right_0()
-                            .w(relative(if layout.content_width < 420. {
-                                0.43
-                            } else {
-                                0.58
-                            }))
-                            .child(wave_art(accent)),
-                    )
-            })
-            .child(
-                div()
-                    .relative()
-                    .flex()
-                    .flex_col()
-                    .items_start()
-                    .w_full()
-                    .min_w_0()
-                    .gap(px(if layout.short { space::XS } else { space::SM }))
-                    .child(
-                        div()
-                            .id("home-editorial-wave-title")
-                            .accessibility_id("home-editorial-wave-title")
-                            .role(Role::Heading)
-                            .aria_label(heading)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_size(px(if layout.short { 28. } else { 44. }))
-                            .line_height(px(if layout.short { 33. } else { 49. }))
-                            .child(heading),
-                    )
-                    .child(
-                        div()
-                            .id("home-editorial-wave-detail")
-                            .accessibility_id("home-editorial-wave-detail")
-                            .role(Role::Status)
-                            .aria_label(detail)
-                            .max_w(px(if layout.short { 290. } else { 355. }))
-                            .text_size(px(text::BODY))
-                            .text_color(secondary())
-                            .child(detail.to_owned()),
-                    )
-                    .child(
-                        div()
-                            .mt(px(space::XS))
-                            .flex()
-                            .flex_wrap()
-                            .items_center()
-                            .gap(px(space::SM))
-                            .child(action)
-                            .children(settings),
-                    ),
-            );
+            .p(px(if layout.short { space::MD } else { space::XL }));
+        let lead = wave_surface(lead, layout, layout.content_width, cx).child(
+            div()
+                .relative()
+                .flex()
+                .flex_col()
+                .items_start()
+                .w_full()
+                .min_w_0()
+                .gap(px(if layout.short { space::XS } else { space::SM }))
+                .child(
+                    div()
+                        .id("home-editorial-wave-title")
+                        .accessibility_id("home-editorial-wave-title")
+                        .role(Role::Heading)
+                        .aria_label(heading)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_size(px(if layout.short { 28. } else { 44. }))
+                        .line_height(px(if layout.short { 33. } else { 49. }))
+                        .child(heading),
+                )
+                .child(
+                    div()
+                        .id("home-editorial-wave-detail")
+                        .accessibility_id("home-editorial-wave-detail")
+                        .role(Role::Status)
+                        .aria_label(detail)
+                        .max_w(px(if layout.short { 290. } else { 355. }))
+                        .text_size(px(text::BODY))
+                        .text_color(secondary())
+                        .child(detail.to_owned()),
+                )
+                .child(
+                    div()
+                        .mt(px(space::XS))
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(space::SM))
+                        .child(action)
+                        .children(settings),
+                ),
+        );
         div()
             .w_full()
             .min_w_0()
             .flex()
             .flex_col()
             .gap(px(space::XS))
-            .child(if high_contrast {
-                layout.glass.group(lead)
-            } else {
-                lead
-            })
+            .child(lead)
             .children(status)
     }
 
@@ -364,6 +322,53 @@ fn editorial_card(card: Stateful<Div>, layout: Layout) -> Stateful<Div> {
     layout
         .glass
         .group(card.p(px(space::MD)).rounded(px(8.)).border_1())
+}
+
+pub(super) fn wave_surface(
+    lead: Stateful<Div>,
+    layout: Layout,
+    width: f32,
+    cx: &Context<MainView>,
+) -> Stateful<Div> {
+    let high_contrast = layout.glass.contrast();
+    let accent = materials::accent(cx);
+    let lead = lead.when(!high_contrast, |hero| {
+        let edge = Hsla {
+            l: 0.49,
+            s: 0.33,
+            ..accent
+        };
+        let shadow = Hsla {
+            l: 0.105,
+            s: 0.29,
+            ..accent
+        };
+        let light = Hsla {
+            l: 0.19,
+            s: 0.32,
+            ..accent
+        };
+        hero.border_color(edge.opacity(0.39))
+            .bg(linear_gradient(
+                110.,
+                linear_color_stop(shadow, 0.),
+                linear_color_stop(light, 1.),
+            ))
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .right_0()
+                    .w(relative(if width < 420. { 0.43 } else { 0.58 }))
+                    .child(wave_art(accent)),
+            )
+    });
+    if high_contrast {
+        layout.glass.group(lead)
+    } else {
+        lead
+    }
 }
 
 fn wave_art(accent: Hsla) -> impl IntoElement {

@@ -859,6 +859,47 @@ async fn capture_combined(
     {
         return Err(io::Error::other("Режим «Для вас» не показал персональные карточки.").into());
     }
+    if scene.width >= 1500. {
+        window.update(cx, |view, window, cx| {
+            view.populate_for_you_for_capture(cx);
+            view.show_panel_for_capture("lyrics", window, cx);
+        })?;
+        draw(raw, scene, None, cx)?;
+        cx.background_executor()
+            .timer(Duration::from_millis(450))
+            .await;
+        draw(
+            raw,
+            scene,
+            Some(&output.join("home-for-you-lyrics.png")),
+            cx,
+        )?;
+        let rail = accessibility(raw, &output.join("home-for-you-lyrics.json"), cx)?;
+        if node(&rail, "home-queue-preview").is_none()
+            || node(&rail, "home-for-you-queue")
+                .is_none_or(|button| button["aria"]["label"] != "Очередь · 2")
+            || node(&rail, "home-build-mix").is_none()
+        {
+            return Err(io::Error::other(
+                "На широком экране микс и следующие треки должны быть видны вместе.",
+            )
+            .into());
+        }
+        activate_control(raw, "home-for-you-queue", cx)?;
+        draw(raw, scene, None, cx)?;
+        let expanded = mix::accessibility_tree(raw, cx)?;
+        if node(&expanded, "home-queue-preview").is_some()
+            || !window.update(cx, |view, _, _| view.home_fixture_queue_open())?
+        {
+            return Err(
+                io::Error::other("Открытая очередь должна заменить краткий список.").into(),
+            );
+        }
+        window.update(cx, |view, window, cx| {
+            view.close_right_panel_for_capture(window, cx)
+        })?;
+        draw(raw, scene, None, cx)?;
+    }
     activate_control(raw, MODE, cx)?;
     draw(raw, scene, None, cx)?;
     move_menu_cursor(raw, "up", 1, cx)?;

@@ -726,7 +726,17 @@ pub(super) fn artwork_tile(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     layout: Layout,
+    content: Tile<'_>,
+) -> Stateful<Div> {
+    cover_card(id, label, layout, content, layout.card_width.min(145.))
+}
+
+pub(super) fn cover_card(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    layout: Layout,
     mut content: Tile<'_>,
+    edge: f32,
 ) -> Stateful<Div> {
     let (title, detail) = content.labels();
     let label: SharedString = label.into();
@@ -740,7 +750,6 @@ pub(super) fn artwork_tile(
     } else {
         label
     };
-    let edge = layout.card_width.min(145.);
     let control = button(id, label, 38)
         .w(px(edge))
         .flex_none()
