@@ -7,11 +7,11 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::{music::likes::LikeIdentity, providers::ProviderId};
 
-use super::{Result, Store, parse_provider};
+use super::{ACTIVE_ACCOUNT, Result, Store, parse_provider};
 
 pub(super) const MAX_CACHE_BYTES: i64 = 2 * 1024 * 1024 * 1024;
 
@@ -81,16 +81,28 @@ impl Store {
     }
 
     pub(crate) fn cached_recordings(&self) -> Result<HashSet<LikeIdentity>> {
-        Ok(self.cached_recording_retention()?.into_keys().collect())
+        Ok(self.cached_recording_retention(None)?.into_keys().collect())
     }
 
-    pub(crate) fn cached_recording_retention(&self) -> Result<HashMap<LikeIdentity, bool>> {
+    pub(crate) fn cached_recording_retention(
+        &self,
+        owner: Option<(ProviderId, &str)>,
+    ) -> Result<HashMap<LikeIdentity, bool>> {
         let directory = self.audio_directory();
         let connection = self.connect()?;
-        let mut rows = connection
-            .prepare("SELECT identity, file_name, byte_count, retained FROM sound_cache")?;
+        let (provider, profile_id) = owner
+            .map(|(provider, profile_id)| (Some(provider.as_str()), Some(profile_id)))
+            .unwrap_or_default();
+        let mut rows = connection.prepare(&format!(
+            "SELECT identity, file_name, byte_count, retained FROM sound_cache
+             WHERE ?1 IS NULL OR (
+                 audio_provider = ?1 AND audio_profile_id = ?2 AND EXISTS (
+                     SELECT 1 FROM ({ACTIVE_ACCOUNT}) WHERE provider = ?1 AND profile_id = ?2
+                 )
+             )"
+        ))?;
         let mut recordings = HashMap::new();
-        for row in rows.query_map([], |row| {
+        for row in rows.query_map(params![provider, profile_id], |row| {
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
@@ -100,7 +112,13 @@ impl Store {
         })? {
             let (identity, name, size, retained) = row?;
             if existing_file(&directory, &name, size) {
-                recordings.insert(serde_json::from_str(&identity)?, retained);
+                let identity: LikeIdentity = serde_json::from_str(&identity)?;
+                if owner.is_none_or(|(provider, profile_id)| {
+                    identity.provider == Some(provider)
+                        && identity.profile.as_deref() == Some(profile_id)
+                }) {
+                    recordings.insert(identity, retained);
+                }
             }
         }
         Ok(recordings)

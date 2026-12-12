@@ -29,7 +29,7 @@ pub(crate) struct SmartProjection {
     index: Arc<LibraryIndex>,
     projection: Mutex<LibraryProjection>,
     expires: Option<i64>,
-    offline: Option<Store>,
+    offline: Option<(Store, SmartSource)>,
     source_unavailable: bool,
 }
 
@@ -80,15 +80,15 @@ impl SmartProjection {
                 .is_none_or(|active| !rules.source.matches_account(Some(provider), Some(active)))
         });
         let mut index = smart_index(batches, matches, changes, &facts);
+        let cached = store.cached_recording_retention(rules.source.account())?;
         if rules.offline_only {
-            let cached = store.cached_recording_retention()?;
             for row in &mut index.rows {
                 for member in &mut row.members {
                     member.offline = Some(offline_availability(member.entry(), &cached));
                 }
             }
         } else {
-            index.apply_downloads(&store.cached_recordings()?);
+            index.apply_downloads(&cached.into_keys().collect());
         }
         let expires = apply_rules(&mut index, rules, &facts, matches);
         let projection = Mutex::new(index.library_projection(None)?);
@@ -96,7 +96,9 @@ impl SmartProjection {
             index: Arc::new(index),
             projection,
             expires,
-            offline: rules.offline_only.then(|| store.clone()),
+            offline: rules
+                .offline_only
+                .then(|| (store.clone(), rules.source.clone())),
             source_unavailable,
         }))
     }
@@ -208,8 +210,9 @@ impl LibraryGeneration {
         Ok(files)
     }
 
-    pub(super) fn smart_offline_store(&self) -> Option<&Store> {
-        self.compiled_smart()?.offline.as_ref()
+    pub(super) fn smart_offline_store(&self) -> Option<(&Store, &SmartSource)> {
+        let (store, source) = self.compiled_smart()?.offline.as_ref()?;
+        Some((store, source))
     }
 }
 

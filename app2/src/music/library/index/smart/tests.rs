@@ -169,6 +169,88 @@ fn smart_playlist_reports_unavailable_service_and_follows_active_account_after_r
 }
 
 #[test]
+fn smart_playlist_exact_offline_cache_requires_the_active_audio_owner() {
+    let profile = tempfile::tempdir().unwrap();
+    let store = Store::open(profile.path()).unwrap();
+    let connection = rusqlite::Connection::open(profile.path().join("mediadeka.sqlite3")).unwrap();
+    connection
+        .execute_batch(
+            "INSERT INTO account (provider, profile_id, display_name, capabilities, credential_ref)
+         VALUES ('spotify', 'first', 'First', '{}', 'stub-1'),
+                ('spotify', 'second', 'Second', '{}', 'stub-2');
+         INSERT INTO account_source VALUES ('spotify', 'first');",
+        )
+        .unwrap();
+    let entry = remote(ProviderId::Spotify, "first", "same-id", "Artist");
+    let identity = serde_json::to_string(&entry.identity().unwrap()).unwrap();
+    let audio = profile.path().join("sound-cache");
+    std::fs::create_dir_all(&audio).unwrap();
+    std::fs::write(audio.join("audio-fixture"), b"cache").unwrap();
+    connection.execute(
+        "INSERT INTO sound_cache (identity, file_name, byte_count, last_played, quality, audio_provider, audio_profile_id)
+         VALUES (?1, 'audio-fixture', 5, 0, '{}', 'spotify', 'second')",
+        [identity],
+    ).unwrap();
+    let entries: Arc<[Entry]> = Arc::from([entry]);
+    let dynamic = SmartPlaylistRules {
+        source: SmartSource::Provider(ProviderId::Spotify),
+        offline_only: true,
+        ..Default::default()
+    };
+    let exact = SmartPlaylistRules {
+        source: SmartSource::Account {
+            provider: ProviderId::Spotify,
+            profile_id: "first".into(),
+        },
+        ..dynamic.clone()
+    };
+    let projection = |rules: &SmartPlaylistRules| {
+        LibraryGeneration::new_smart(
+            &store,
+            [entries.clone()],
+            &MatchLinks::default(),
+            &BTreeMap::new(),
+            rules,
+            "",
+            LibrarySort::Title,
+        )
+        .unwrap()
+    };
+    assert_eq!(projection(&dynamic).total, 1);
+    assert_eq!(projection(&exact).total, 0);
+    connection
+        .execute(
+            "UPDATE sound_cache SET audio_provider = NULL, audio_profile_id = NULL",
+            [],
+        )
+        .unwrap();
+    assert_eq!(projection(&exact).total, 0);
+
+    connection
+        .execute(
+            "UPDATE sound_cache SET audio_provider = 'spotify', audio_profile_id = 'first'",
+            [],
+        )
+        .unwrap();
+    let visible = projection(&exact);
+    assert_eq!(visible.total, 1);
+    let cancelled = AtomicBool::new(false);
+    assert!(visible.track_queue(None, &cancelled).unwrap().is_some());
+
+    connection
+        .execute("UPDATE sound_cache SET audio_profile_id = 'second'", [])
+        .unwrap();
+    assert!(visible.track_queue(None, &cancelled).unwrap().is_none());
+    connection
+        .execute_batch(
+            "UPDATE sound_cache SET audio_profile_id = 'first';
+         UPDATE account_source SET profile_id = 'second' WHERE provider = 'spotify';",
+        )
+        .unwrap();
+    assert!(visible.track_queue(None, &cancelled).unwrap().is_none());
+}
+
+#[test]
 fn smart_playlist_combines_alias_facts_and_keeps_source_artist_on_one_member() {
     let spotify = ProviderId::Spotify;
     let jellyfin = ProviderId::Jellyfin;

@@ -137,6 +137,15 @@ pub(crate) fn register_functions(connection: &Connection) -> Result<()> {
     Ok(())
 }
 
+const ACTIVE_ACCOUNT: &str = "
+    SELECT provider, profile_id
+    FROM account_source JOIN account USING (provider, profile_id)
+    WHERE NOT EXISTS (
+        SELECT 1 FROM music_revoked
+        WHERE provider = account.provider AND profile_id = account.profile_id
+          AND credential_ref = account.credential_ref
+    )";
+
 const MIGRATIONS: &[&[&str]] = &[
     &["CREATE TABLE account (
         provider TEXT NOT NULL,

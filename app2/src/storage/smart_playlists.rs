@@ -15,7 +15,7 @@ use crate::{
     providers::ProviderId,
 };
 
-use super::{Result, Store, StoreError, playlist_name, provider_id};
+use super::{ACTIVE_ACCOUNT, Result, Store, StoreError, playlist_name, provider_id};
 
 pub(super) const MIGRATION: &str = "
     CREATE TABLE smart_playlist (
@@ -57,14 +57,6 @@ pub(super) const ACCOUNT_BINDING_MIGRATION: &str = "
 pub(super) const ACCOUNT_BINDING_SCHEMA_VERSION: i64 = 72;
 pub(super) const ACCOUNT_RULES_VERSION: i64 = 2;
 const DYNAMIC_RULES_VERSION: i64 = 1;
-const ACTIVE_ACCOUNT: &str = "
-    SELECT provider, profile_id
-    FROM account_source JOIN account USING (provider, profile_id)
-    WHERE NOT EXISTS (
-        SELECT 1 FROM music_revoked
-        WHERE provider = account.provider AND profile_id = account.profile_id
-          AND credential_ref = account.credential_ref
-    )";
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -134,12 +126,18 @@ impl SmartSource {
         provider: Option<ProviderId>,
         profile: Option<&str>,
     ) -> bool {
+        self.account().is_none_or(|(selected, profile_id)| {
+            provider == Some(selected) && profile == Some(profile_id)
+        })
+    }
+
+    pub(crate) fn account(&self) -> Option<(ProviderId, &str)> {
         match self {
             Self::Account {
-                provider: selected,
+                provider,
                 profile_id,
-            } => provider == Some(*selected) && profile == Some(profile_id.as_str()),
-            _ => true,
+            } => Some((*provider, profile_id)),
+            _ => None,
         }
     }
 }
