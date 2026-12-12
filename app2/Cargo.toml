@@ -99,7 +99,7 @@ required-features = ["capture"]
 debug = 0
 
 [workspace]
-members = [".", "vendor/guise", "xtask"]
+members = [".", "device-sync", "vendor/guise", "xtask"]
 default-members = ["."]
 
 [workspace.dependencies]
