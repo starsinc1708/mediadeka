@@ -276,15 +276,17 @@ Spotify получает страницы `/v1/me/playlists`, `/v1/me/tracks` и
 Для подписанного плейлиста при отказе Web API выдавать содержимое
 используется существующий путь чтения через Soloist. Поиск выполняет
 `/v1/search` с типом `track` и параметром `limit=10`. Создание через
-`POST /v1/me/playlists` передаёт название и описание. Добавление отправляет
-до 100 URI в JSON на `/v1/playlists/{id}/items`, а сохранение лайков
-отправляет до 40 URI параметром `uris` на `PUT /v1/me/library`.
+`POST /v1/me/playlists` передаёт название и описание. Промежуточное имя
+заменяется исходным через `PUT /v1/playlists/{id}`. Добавление отправляет
+до 100 URI и индекс вставки в JSON на `/v1/playlists/{id}/items`, а
+сохранение лайков отправляет до 40 URI параметром `uris` на `PUT /v1/me/library`.
 [Список плейлистов](https://developer.spotify.com/personal/documentation/web-api/reference/get-a-list-of-current-users-playlists) ·
 [Избранные треки](https://developer.spotify.com/personal/documentation/web-api/reference/get-users-saved-tracks) ·
 [Элементы плейлиста](https://developer.spotify.com/personal/documentation/web-api/reference/get-playlists-items) ·
 [Изменения Web API](https://developer.spotify.com/personal/documentation/web-api/references/changes/february-2026) ·
 [Создание](https://developer.spotify.com/business/documentation/web-api/reference/create-playlist) ·
 [Добавление](https://developer.spotify.com/personal/documentation/web-api/reference/add-items-to-playlist) ·
+[Изменение плейлиста](https://developer.spotify.com/personal/documentation/web-api/reference/change-playlist-details) ·
 [Сохранение в библиотеку](https://developer.spotify.com/personal/documentation/web-api/reference/save-library-items).
 
 В Яндекс Музыке `/users/{uid}/playlists/list` возвращает собственные
@@ -297,8 +299,8 @@ Spotify получает страницы `/v1/me/playlists`, `/v1/me/tracks` и
 позиции. Обе площадки представляют недоступную строку без переносимого ID.
 
 Яндекс Музыка создаёт приватный плейлист через `/playlists/create` и
-записывает описание отдельной операцией на `/description`. Приложение
-повторно подтверждает `uid` перед мутацией. Добавление использует
+записывает исходное название на `/name` и описание на `/description`.
+Приложение повторно подтверждает `uid` перед мутацией. Добавление использует
 существующий в Mediadeka `/change-relative` с ревизией прочитанного
 плейлиста и массивом пар `id` / `albumId` на позиции добавления. Лайки
 используют `/likes/tracks/add-multiple` с CSV в поле `track-ids` и проверкой

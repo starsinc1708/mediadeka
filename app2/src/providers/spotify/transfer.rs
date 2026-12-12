@@ -155,10 +155,28 @@ pub(in crate::providers) fn create_playlist(
     playlist_id(&data).ok_or_else(|| invalid_response(PROVIDER))
 }
 
+pub(in crate::providers) fn set_playlist_title(
+    session: &Session,
+    id: &str,
+    title: &str,
+    cancelled: &AtomicBool,
+) -> Result<(), ProviderError> {
+    update_playlist(session, id, json!({"name": title}), cancelled)
+}
+
 pub(in crate::providers) fn set_playlist_description(
     session: &Session,
     id: &str,
     description: &str,
+    cancelled: &AtomicBool,
+) -> Result<(), ProviderError> {
+    update_playlist(session, id, json!({"description": description}), cancelled)
+}
+
+fn update_playlist(
+    session: &Session,
+    id: &str,
+    body: Value,
     cancelled: &AtomicBool,
 ) -> Result<(), ProviderError> {
     validate_playlist(id)?;
@@ -167,7 +185,7 @@ pub(in crate::providers) fn set_playlist_description(
         agent()
             .put(api_url(&format!("/v1/playlists/{id}")))
             .header("Authorization", authorization)
-            .send_json(json!({"description": description}))
+            .send_json(body)
     })?;
     Ok(())
 }
@@ -206,6 +224,7 @@ pub(in crate::providers) fn append(
     session: &Session,
     id: &str,
     tracks: &[String],
+    position: usize,
     cancelled: &AtomicBool,
 ) -> Result<Option<String>, ProviderError> {
     validate_playlist(id)?;
@@ -215,7 +234,7 @@ pub(in crate::providers) fn append(
         agent()
             .post(api_url(&format!("/v1/playlists/{id}/items")))
             .header("Authorization", authorization)
-            .send_json(json!({"uris": uris}))
+            .send_json(json!({"uris": uris, "position": position}))
     })?;
     field(&data, "snapshot_id")
         .map(Some)
