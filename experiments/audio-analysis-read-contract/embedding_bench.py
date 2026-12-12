@@ -163,6 +163,8 @@ def main():
     if provider not in ort.get_available_providers():
         raise RuntimeError(f"unavailable provider: {provider}")
     if args.directml:
+        if args.model == "msd-musicnn-1":
+            options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_DISABLE_ALL
         options.enable_mem_pattern = False
         options.enable_profiling = True
         options.profile_file_prefix = str(Path(tempfile.gettempdir()) / f"md133-{os.getpid()}")
