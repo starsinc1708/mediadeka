@@ -41,6 +41,7 @@ pub(super) async fn capture(
     view.update(cx, |view, _, cx| {
         view.play_playlist_track_for_capture(0, cx)
     })?;
+    let deadline = Instant::now() + Duration::from_secs(15);
     loop {
         let (_, position, playing, _, _, count) =
             view.update(cx, |view, _, cx| view.home_listening_fixture_state(id, cx))?;
@@ -55,6 +56,7 @@ pub(super) async fn capture(
         timer.timer(Duration::from_millis(40)).await;
     }
     view.update(cx, |view, _, cx| view.seek_home_listening_fixture(cx))?;
+    let deadline = Instant::now() + Duration::from_secs(15);
     loop {
         if view.update(cx, |view, _, cx| {
             view.home_listening_fixture_state(id, cx).1
@@ -71,6 +73,7 @@ pub(super) async fn capture(
         view.pause_home_listening_fixture(cx);
         view.return_home_from_listening_fixture(window, cx);
     })?;
+    let deadline = Instant::now() + Duration::from_secs(15);
     let (saved, prior_recent) = loop {
         let (saved, position, playing, fraction, recent, _) =
             view.update(cx, |view, _, cx| view.home_listening_fixture_state(id, cx))?;
@@ -94,9 +97,13 @@ pub(super) async fn capture(
         Some(&output.join(format!("home-{}-listening.png", scene.name))),
         cx,
     )?;
-    // Let an ordinary player position update race with the SQLite read. The
-    // resume must return to the stored position on the same track.
+    accessibility(
+        raw,
+        &output.join(format!("home-{}-listening-a11y.json", scene.name)),
+        cx,
+    )?;
     view.update(cx, |view, _, cx| view.pause_home_listening_fixture(cx))?;
+    let deadline = Instant::now() + Duration::from_secs(15);
     loop {
         if view.update(cx, |view, _, cx| {
             view.home_listening_fixture_state(id, cx).2
@@ -129,11 +136,14 @@ pub(super) async fn capture(
         }
         timer.timer(Duration::from_millis(40)).await;
     };
+    let gpu = raw.update(cx, |_, window, _| {
+        window.gpu_specs().map(|gpu| format!("{gpu:?}"))
+    })?;
     fs::write(
         output.join(format!("home-{}-listening.json", scene.name)),
         serde_json::to_vec_pretty(&serde_json::json!({
             "saved_ms": saved, "resumed_seconds": offset, "progress_fraction": fraction,
-            "recent_history_records": recent, "queue_length": 2,
+            "recent_history_records": recent, "queue_length": 2, "gpu": gpu,
         }))?,
     )?;
     if compact {
@@ -256,7 +266,10 @@ async fn capture_local_for_you(
     )
     .await?;
     let overview = scope_frame(raw, scene, output, "local-overview", cx)?;
-    if node(&overview, "home-for-you").is_some() || node(&overview, "refresh").is_some() {
+    if node_label(&overview, "home-title") != Some("Главная")
+        || node(&overview, "home-for-you").is_some()
+        || node(&overview, "refresh").is_some()
+    {
         return Err(io::Error::other("Локальный обзор смешан с персональной лентой.").into());
     }
     activate_control(raw, MODE, cx)?;
@@ -280,6 +293,7 @@ async fn capture_local_for_you(
     let feeds = view.update(cx, |view, _, _| view.combined_home_semantics_for_capture())?;
     if node_label(&selected, SPACE) != Some("Пространство · На компьютере")
         || node_label(&selected, MODE) != Some("Режим главной · Для вас")
+        || node_label(&selected, "home-title") != Some("Для вас")
         || selected["gpui_focus"]
             .as_str()
             .is_none_or(|id| selected["nodes"][id]["element_id"] != "Name(\"home-mode-select\")")
@@ -300,6 +314,39 @@ async fn capture_local_for_you(
             io::Error::other("В локальном режиме «Для вас» появилась чужая витрина.").into(),
         );
     }
+    wait_until(
+        raw,
+        cx,
+        "Локальные снимки из измеренной истории",
+        |tree, _| {
+            let daily = node(tree, "home-daily-mix-preview-track-0");
+            let recent = node(tree, "home-recent-mix-preview-track-0");
+            let repeat = node_label(tree, "home-repeat-mix-preview-track-0");
+            let forgotten = node_label(tree, "home-forgotten-mix-preview-track-0");
+            (daily.is_some_and(|item| item["aria"]["role"] == "ListItem")
+                && recent.is_some_and(|item| {
+                    item["aria"]["role"] == "ListItem"
+                        && item["aria"]["label"]
+                            .as_str()
+                            .is_some_and(|label| label.contains("Добавлено"))
+                })
+                && repeat.is_some_and(|label| {
+                    label.contains("2 прослушивания") && label.contains("не менее чем наполовину")
+                })
+                && forgotten.is_some_and(|label| {
+                    label.contains("Архивная запись")
+                        && label.contains("Нравится · последнее измеренное прослушивание:")
+                })
+                && node(tree, "home-forgotten-mix-preview-track-1").is_none())
+            .then_some(())
+        },
+    )
+    .await?;
+    let extent = view.update(cx, |view, _, _| view.home_scroll_extent_for_capture())?;
+    view.update(cx, |view, _, cx| {
+        view.set_home_scroll_offset_for_capture(extent * 0.75, cx)
+    })?;
+    scope_frame(raw, scene, output, "local-snapshots", cx)?;
     fs::write(
         output.join(format!("home-{}-local-mode-playback.json", scene.name)),
         serde_json::to_vec_pretty(&serde_json::json!({

@@ -194,9 +194,9 @@ pub(super) fn run(mut arguments: impl Iterator<Item = OsString>) -> gpui::Result
     let temporary_profile = tempfile::tempdir()?;
     if matches!(mode, CaptureMode::Listening(_)) {
         let fixture = fs::canonicalize(profile_path.take().ok_or_else(argument_error)?)?;
-        let id = mediadeka::seed_playlist_capture(
+        let id = mediadeka::MainView::seed_home_listening_for_capture(
             temporary_profile.path(),
-            &[fixture.clone(), fixture],
+            &fixture,
         )?;
         mode = CaptureMode::Listening(id);
     }
@@ -247,7 +247,9 @@ pub(super) fn run(mut arguments: impl Iterator<Item = OsString>) -> gpui::Result
             let scenes = match mode {
                 CaptureMode::Workspace => WORKSPACE_SCENES,
                 CaptureMode::CombinedWide => COMBINED_WIDE_SCENES,
-                CaptureMode::Scroll | CaptureMode::Listening(_) => SCALED_SCENES,
+                CaptureMode::Scroll
+                | CaptureMode::Listening(_)
+                | CaptureMode::SoundCloudPartial => SCALED_SCENES,
                 CaptureMode::ShelfMotion { .. } => SHELF_MOTION_SCENES,
                 _ => SCENES,
             };
@@ -509,7 +511,9 @@ async fn capture(
     }
     let standard_home = matches!(
         mode,
-        CaptureMode::GuestFresh | CaptureMode::Standard("fresh" | "empty")
+        CaptureMode::GuestFresh
+            | CaptureMode::Standard("fresh" | "empty")
+            | CaptureMode::SoundCloudPartial
     );
     if standard_home {
         window.update(cx, |view, window, cx| {
@@ -552,6 +556,13 @@ async fn capture(
                 io::Error::other("GPUI: нет сообщения и повтора на пустой Главной.").into(),
             );
         }
+        if matches!(mode, CaptureMode::SoundCloudPartial)
+            && node("home-partial-notice").is_none_or(|status| status["aria"]["role"] != "Status")
+        {
+            return Err(
+                io::Error::other("GPUI: нет статуса частичной загрузки SoundCloud.").into(),
+            );
+        }
         if matches!(mode, CaptureMode::GuestFresh)
             && (node("home-item-0").is_none_or(|item| item["aria"]["label"] != "Тихие улицы")
                 || node("home-item-1")
@@ -588,6 +599,7 @@ async fn capture(
         draw(raw, scene, None, cx)?;
         let path = output.join(format!("soundcloud-{}-activity-partial.png", scene.name));
         draw(raw, scene, Some(&path), cx)?;
+        home_capture_tree(raw, &path, cx)?;
     }
     if scene.name == "desktop" && actual == "fresh" {
         let shortcut = Keystroke::parse("ctrl-k")?;
@@ -742,7 +754,8 @@ async fn capture_combined(
     )?;
     if node(&collapsed, TOGGLE).is_none_or(|button| {
         button["aria"]["expanded"] != false || button["aria"]["label"] != ALL_LABEL
-    }) || node(&collapsed, ALL).is_some()
+    }) || super::sound::node_label(&collapsed, "home-title") != Some("Главная")
+        || node(&collapsed, ALL).is_some()
         || node(&collapsed, MANAGE).is_some()
         || node(&collapsed, "refresh").is_none()
         || node(&collapsed, "home-add-account").is_none()
@@ -821,6 +834,8 @@ async fn capture_combined(
         cx,
     )?;
     if !switcher_focused(&scoped)
+        || super::sound::node_label(&scoped, "home-title") != Some("Главная")
+        || super::sound::node_label(&scoped, MODE) != Some("Режим главной · Главная площадки")
         || node(&scoped, TOGGLE).is_none_or(|button| {
             button["aria"]["expanded"] != false
                 || !button["aria"]["label"]
@@ -854,6 +869,7 @@ async fn capture_combined(
         cx,
     )?;
     if node(&for_you, MODE).is_none_or(|mode| mode["aria"]["label"] != "Режим главной · Для вас")
+        || super::sound::node_label(&for_you, "home-title") != Some("Для вас")
         || node(&for_you, "home-yandex-wave").is_none()
         || node(&for_you, "home-for-you-queue").is_some()
     {

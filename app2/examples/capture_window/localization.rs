@@ -249,8 +249,16 @@ async fn capture(
     activate_control(raw, "home-page", cx)?;
     capture
         .frame("home", cx, |tree| {
-            node_label(tree, "home-title") == Some(labels.for_you)
+            node_label(tree, "home-title") == Some(labels.home)
                 && node_label(tree, "home-editorial-wave-title") == Some("Mediadeka Wave")
+                && node(tree, "home-open-for-you").is_some()
+        })
+        .await?;
+    activate_control(raw, "home-open-for-you", cx)?;
+    capture
+        .frame("home-for-you", cx, |tree| {
+            node_label(tree, "home-title") == Some(labels.for_you)
+                && node(tree, "home-personalization-toggle").is_some()
         })
         .await?;
 
