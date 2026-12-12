@@ -9,6 +9,71 @@ sources:
 
 # Состояние работы
 
+## Intelligent Playback & Source Resolver · 2026-12-12
+
+Ветка `feature/intelligent-playback` от `5a280f04`. Основной исполнитель
+отвечает за резолвер и интеграцию, Playback Engineer за очередь, GPUI Engineer
+за настройки и индикацию. Linear TIM-70, TIM-92, TIM-73, TIM-189, TIM-170,
+TIM-186, TIM-141. Отдельного GitHub Issue для этого среза нет.
+Изменения [резолвера](media/desktop-sound.md), [очереди](media/audio-pipeline.md#подготовка-следующих-записей)
+и [лимитов](cache/architecture.md) проверены на `ebd9e975` с чистым деревом.
+После исправлений независимое ревью планировщика и резолвера на `8b2e0246`
+и дополнительного изменения состояний и проверки кандидата на `ebd9e975`
+получило APPROVED.
+
+Из `app2` прошли `cargo fmt --all -- --check`,
+`cargo clippy --locked --features capture,embedded-dxbc --all-targets -- -D warnings`
+и `cargo xtask quality --architecture --gui --docs --comments`.
+Целевая выборка библиотеки по playback, music::sound, storage::sound_preferences,
+providers::transport и UI звука, текстов и предзагрузки — 222 passed, 42 ignored.
+Отдельно прошли `queue_transition_measurement`,
+`spotify_queue_uses_confirmed_yandex_audio_once` и
+`windows_uncensored_playback_keeps_queue_and_falls_back` с изолированными
+профилями, libmpv/null и локальным HTTP. Две ссылки получены до первого Next,
+музыкальный поток открывается при переходе. В тесте Spotify → Яндекс
+сохранены исходная запись, плейлист и идентичность лайка. Событие старта
+указывает Яндекс. Проверены отказ, подтверждённая замена и ручной выбор.
+Нативные проверки `capture-window --fluid-glass <каталог> --player-layout`
+и `--uncensored-settings <каталог>` сохраняют PNG и A11y в
+`target/layout-ebd9` и `target/settings-ebd9`. Проверены размеры 1920 × 1080,
+1100 × 700, 800 × 400 при 100% и 800 × 400 при 150% для плеера.
+
+Windows 11 Pro 26200, Ryzen 7 9700X, 32 ГиБ, Rust 1.100.1, debug,
+`capture,embedded-dxbc`. Каталоги под `C:/Users/starsinc/.codex/worktrees/` —
+`intelligent-baseline/mediadeka-open` и `intelligent-playback/mediadeka-open`,
+в каждом собственный `CARGO_TARGET_DIR=target` от корня worktree.
+Бинарь теста `target/debug/build/mediadeka/83887292ff7a7404/out/mediadeka-83887292ff7a7404.exe`.
+SHA-256 итоговой сборки `083E8DB9B230B6F66C08E2DE46C31E3C765EAF9AE0C86DE3117A9276DB6EA361`,
+`target/debug/examples/capture-window.exe` — `265CDD67AE9D45761B4A53D6BC13D93BBEC0B9D799261D21CC70574432D7AC6A`.
+SHA-256 libmpv-2.dll `88C13C8A806195706918FC1C5ECFBCD466E3590A527F567BF479CCD081903DD0`.
+
+### Замер очереди TIM-141
+
+База `5a280f04` с незакоммиченной тестовой инструментализацией
+(`target/measurement.patch`, после замера снята), SHA-256 теста
+`D98A558B34A4FFFA674AB7BD9B7E7704109AEEA88A53ABB1F7566EA1F8EA8D3D`.
+После изменений — чистое дерево `8b2e0246`, SHA-256
+`89BE34299881B7D6C1FD997485B43736A504450C6CC641F149D59D3ACF970891`.
+В каждом worktree `target/measure.ps1` и журналы `target/measure/1.log`–`5.log`.
+Пять новых процессов на вариант, WAV 5 с, затем два FLAC через Yandex
+loopback. Команда Next после 0,8 с позиции. Опрос каждые 20 мс.
+Медиана десяти переходов — среднее пятого и шестого значений после сортировки.
+
+| Показатель | База | После |
+| --- | ---: | ---: |
+| Next до Playing с ненулевой позицией, мс | 131,5 | 131,5 |
+| Внутренний time_to_sound_ms, медиана | 95 | 91,5 |
+| Медиана пика рабочего набора процесса, МиБ | 46,92 | 46,81 |
+| HTTP-запросы за запуск | 6 | 6 |
+| Байты тел HTTP-ответов за запуск | 135 894 | 135 894 |
+
+Различия не доказывают ускорения. Сетевой счётчик исключает заголовки и
+служебный трафик. Выход null не измеряет паузу на физическом устройстве.
+Не проверены живые аккаунты, параллельная синхронизация реальной коллекции,
+серверная статистика и большой каталог. Следующий шаг — проверить эти сценарии
+на изолированных профилях перед интеграцией волны. PR в main и полный CI
+не запускались. Карточки Linear обновлены без закрытия.
+
 ## «Для вас» · 2026-12-12
 
 Дополнение к Editorial Glass по снимку владельца, контекст TIM-124, без
