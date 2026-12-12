@@ -330,21 +330,21 @@ pub(super) async fn check(
             }),
         "Две площадки должны объединять треки без повторов и оставаться выбранными.",
     )?;
-    activate(raw, SPOTIFY, cx)?;
+    choose_filter(view, raw, SPOTIFY, cx)?;
     wait_library_snapshot(view, cx).await?;
     let youtube = view.update(cx, |view, _, _| view.liked_audit_for_capture())?;
     require(
         youtube["tracks"] == 4 && youtube["sources"] == json!(["YouTube Music"]),
         "Повторное нажатие Spotify должно оставить YouTube Music.",
     )?;
-    activate(raw, DOWNLOADED, cx)?;
+    choose_filter(view, raw, DOWNLOADED, cx)?;
     wait_library_snapshot(view, cx).await?;
     let downloads = view.update(cx, |view, _, _| view.liked_audit_for_capture())?;
     require(
         downloads["tracks"] == 0 && downloads["only_downloaded"] == true,
         "Фильтр скачанных должен учитывать выбранную площадку.",
     )?;
-    activate(raw, YOUTUBE, cx)?;
+    choose_filter(view, raw, YOUTUBE, cx)?;
     wait_library_snapshot(view, cx).await?;
     let restored_all = view.update(cx, |view, _, _| view.liked_audit_for_capture())?;
     require(
@@ -353,7 +353,7 @@ pub(super) async fn check(
             && restored_all["only_downloaded"] == false,
         &format!("Пространство «Все» потеряло своё состояние фильтра: {restored_all}"),
     )?;
-    activate(raw, YOUTUBE, cx)?;
+    choose_filter(view, raw, YOUTUBE, cx)?;
     wait_library_snapshot(view, cx).await?;
     let restored_youtube = view.update(cx, |view, _, _| view.liked_audit_for_capture())?;
     require(
@@ -362,9 +362,9 @@ pub(super) async fn check(
             && restored_youtube["only_downloaded"] == true,
         &format!("YouTube Music потерял собственный фильтр скачанных: {restored_youtube}"),
     )?;
-    activate(raw, YOUTUBE, cx)?;
+    choose_filter(view, raw, YOUTUBE, cx)?;
     wait_library_snapshot(view, cx).await?;
-    activate(raw, DOWNLOADED, cx)?;
+    choose_filter(view, raw, DOWNLOADED, cx)?;
     wait_library_snapshot(view, cx).await?;
     let downloads = view.update(cx, |view, _, _| view.liked_audit_for_capture())?;
     require(
@@ -373,18 +373,18 @@ pub(super) async fn check(
             && downloads["only_downloaded"] == true,
         &format!("Фильтр скачанных в пространстве «Все» должен показать два трека: {downloads}"),
     )?;
-    activate(raw, DOWNLOADED, cx)?;
+    choose_filter(view, raw, DOWNLOADED, cx)?;
     wait_library_snapshot(view, cx).await?;
-    activate(raw, YANDEX, cx)?;
+    choose_filter(view, raw, YANDEX, cx)?;
     wait_library_snapshot(view, cx).await?;
-    activate(raw, "track-filter-live", cx)?;
+    choose_filter(view, raw, "track-filter-live", cx)?;
     wait_library_snapshot(view, cx).await?;
     let edition = view.update(cx, |view, _, _| view.liked_audit_for_capture())?;
     require(
         edition["tracks"] == 1,
         "Фильтр версии оставляет концертную запись.",
     )?;
-    activate(raw, "track-filter-live", cx)?;
+    choose_filter(view, raw, "track-filter-live", cx)?;
     wait_library_snapshot(view, cx).await?;
     key(raw, "escape", cx)?;
     let recordings = frame(view, scene, directory, "tracks-recording-platforms", cx)?;
@@ -446,7 +446,13 @@ pub(super) async fn check(
         require(node(&actions, id).is_some(), "Не найдена команда трека.")?;
     }
     require(
-        active_menu_item(&actions, "library-track-next"),
+        active_menu_item(&actions, "track-radio-action"),
+        "Первый пункт меню должен открывать радио.",
+    )?;
+    key(raw, "down", cx)?;
+    let next = accessibility(raw, &directory.join("tracks-menu-next-a11y.json"), cx)?;
+    require(
+        active_menu_item(&next, "library-track-next"),
         "Первое действие с очередью должно ставить трек следующим.",
     )?;
     key(raw, "down", cx)?;
@@ -608,19 +614,17 @@ pub(super) async fn check(
         "Очистка должна снять запрос, сохранить площадку и оставить фокус в поиске.",
     )?;
     key(raw, "escape", cx)?;
+    activate(raw, FILTERS, cx)?;
     activate(raw, LOCAL, cx)?;
     wait_library_snapshot(view, cx).await?;
     let reset = frame(view, scene, directory, "tracks-all-sources", cx)?;
     require(
-        reset["tracks"]
-            .as_u64()
-            .zip(all["tracks"].as_u64())
-            .is_some_and(|(reset, all)| reset + 1 == all)
-            && reset["sources"] == json!([]),
+        reset["tracks"] == all["tracks"] && reset["sources"] == json!([]),
         "Сброс площадки не вернул полный список.",
     )?;
 
     activate(raw, LOCAL, cx)?;
+    key(raw, "escape", cx)?;
     let profile = std::env::var_os("MEDIADEKA_PROFILE_DIR")
         .map(PathBuf::from)
         .ok_or_else(|| io::Error::other("Нет временного профиля проверки медиатеки."))?;
@@ -629,6 +633,11 @@ pub(super) async fn check(
     } else {
         "узкий"
     };
+    view.update(cx, |view, _, cx| view.retry_liked_for_capture(cx))?;
+    wait_library_snapshot(view, cx).await?;
+    MainView::reset_local_library_for_capture()
+        .await
+        .map_err(io::Error::other)?;
     let target_name = format!("Проверочный плейлист · {query}");
     let target_playlist = MainView::create_track_playlist_for_capture(target_name.clone(), vec![])
         .await
@@ -646,6 +655,7 @@ pub(super) async fn check(
     .map_err(io::Error::other)?;
     view.update(cx, |view, _, cx| view.retry_liked_for_capture(cx))?;
     wait_library_snapshot(view, cx).await?;
+    wait_representative_playlist(view, Some(source_playlist), cx).await?;
     let local_for_write = frame(view, scene, directory, "tracks-local-for-write", cx)?;
     require(
         local_for_write["tracks"] == 1 && local_for_write["sources"] == json!(["Mediadeka"]),
@@ -653,7 +663,6 @@ pub(super) async fn check(
             "Не загрузился локальный файл из временного плейлиста-источника: {local_for_write}"
         ),
     )?;
-    wait_representative_playlist(view, Some(source_playlist), cx).await?;
     activate(raw, "library-track-menu-0", cx)?;
     focus_menu_item(raw, "track-playlist-action", cx)?;
     key(raw, "enter", cx)?;
@@ -1025,12 +1034,17 @@ async fn check_like_submenu(
     loop {
         let state = view.update(cx, |view, _, _| view.liked_audit_for_capture())?;
         let tree = accessibility(raw, &directory.join("tracks-like-removed-a11y.json"), cx)?;
-        if state["tracks"] == 1 && node(&tree, "like-destinations-submenu").is_none() {
+        if state["tracks"] == 2
+            && node(&tree, "like-destination-mediadeka")
+                .is_some_and(|item| item["aria"]["toggled"] == "False")
+        {
+            key(raw, "escape", cx)?;
+            key(raw, "escape", cx)?;
             break;
         }
         require(
             Instant::now() < deadline,
-            "Последний лайк Mediadeka не убрал трек из коллекции.",
+            "Снятие лайка должно сохранить оба файла из локального плейлиста.",
         )?;
         cx.background_executor()
             .timer(Duration::from_millis(25))
@@ -1076,6 +1090,18 @@ fn focused(tree: &Value, id: &str) -> bool {
     tree["gpui_focus"]
         .as_str()
         .is_some_and(|focused| tree["nodes"][focused]["element_id"] == format!("Name({id:?})"))
+}
+
+fn choose_filter(
+    view: WindowHandle<MainView>,
+    raw: AnyWindowHandle,
+    id: &str,
+    cx: &mut AsyncApp,
+) -> gpui::Result<()> {
+    view.update(cx, |view, window, cx| {
+        view.reset_player_probe_focus_for_capture(window, cx);
+    })?;
+    activate(raw, id, cx)
 }
 
 fn activate(raw: AnyWindowHandle, id: &str, cx: &mut AsyncApp) -> gpui::Result<()> {

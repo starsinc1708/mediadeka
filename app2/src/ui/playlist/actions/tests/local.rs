@@ -101,7 +101,27 @@ fn check_file_prompt(store: &Store, id: i64, audio: &Path) {
             view.open_local_playlist_for_capture(id, window, cx);
         })
         .unwrap();
-    context.run_until_parked();
+    let settle = |context: &mut TestAppContext, count| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        loop {
+            context.run_until_parked();
+            if window
+                .update(context, |view, _, _| {
+                    !view.playlist.local_busy
+                        && view.playlist_status_for_capture() == Some(Ok(count))
+                })
+                .unwrap()
+            {
+                return;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "file prompt did not settle"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    };
+    settle(&mut context, 0);
     for paths in [None, Some(vec![audio.to_owned()])] {
         let count = usize::from(paths.is_some());
         window
@@ -114,7 +134,7 @@ fn check_file_prompt(store: &Store, id: i64, audio: &Path) {
             assert!(options.files && options.multiple && !options.directories);
             paths
         });
-        context.run_until_parked();
+        settle(&mut context, count);
         assert_eq!(store.local_playlists().unwrap().len(), 1);
         assert_eq!(
             store.local_playlist(id).unwrap().unwrap().tracks.len(),
@@ -142,7 +162,6 @@ async fn check_append_projection(
     let prepared = store.create_local_playlist("Prepare tags for the held writer", &both)?;
     let files = [both[0].clone(), other.clone(), both[0].clone()];
     let prepared_rows = store.local_playlist(prepared)?.unwrap().tracks;
-    assert!(store.delete_local_playlist(prepared)?);
     let expected_titles = [
         prepared_rows[0].title.as_str(),
         prepared_rows[1].title.as_str(),
@@ -161,6 +180,7 @@ async fn check_append_projection(
     })
     .await?;
     window.update(cx, |view, window, cx| view.select_track(0, window, cx))?;
+    wait(window, cx, |view| !view.panel.is_saving()).await?;
     let mut writer = Connection::open(store.directory().join("mediadeka.sqlite3"))?;
     writer.execute_batch(
         "CREATE TRIGGER simulated_track_append_error BEFORE INSERT ON local_playlist_track
@@ -230,6 +250,7 @@ async fn check_append_projection(
     let committed: Value = serde_json::from_str(&frame(window, cx, evidence, "append-committed")?)?;
     assert!(node(&committed, "playlist-import-progress").is_null());
     assert!(store.delete_local_playlist(id)?);
+    assert!(store.delete_local_playlist(prepared)?);
     Ok(())
 }
 

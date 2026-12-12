@@ -152,6 +152,13 @@ async fn capture_library(
     MainView::reset_local_library_for_capture()
         .await
         .map_err(io::Error::other)?;
+    let files = ["Первые шаги.wav", "Тихий вечер.wav"].map(|name| sound.with_file_name(name));
+    for file in &files {
+        fs::copy(sound, file)?;
+    }
+    MainView::create_track_playlist_for_capture("Кассета".into(), files.into())
+        .await
+        .map_err(io::Error::other)?;
     let view = cx.update(|cx| mediadeka::open_capture_window(cx, layout(scene)))?;
     let raw = AnyWindowHandle::from(view);
     raw.update(cx, |_, window, _| native_dpi_change(window, scene))??
