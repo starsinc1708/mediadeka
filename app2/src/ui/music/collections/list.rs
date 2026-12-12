@@ -33,7 +33,7 @@ use crate::{
         music::{PlaybackAction, QUEUE_CONTROL, detail::sticky_hero::scroll_to_hero_top},
         playlist::popup::MenuKind,
         theme::{secondary, surface_border},
-        workspace::{LibraryLocation, LibraryScroll, MusicTarget, Page, Target},
+        workspace::{LibraryLocation, LibraryScroll, LibraryTab, MusicTarget, Page, Target},
     },
 };
 
@@ -556,6 +556,12 @@ impl MainView {
         let display_ready = kind.is_none_or(|kind| views.layout_ready(kind));
         let layout = if let Some(display) = display {
             match display.view {
+                CollectionView::Grid if tab == Some(LibraryTab::Artists) => {
+                    Layout::Grid(Grid::portraits(width))
+                }
+                CollectionView::Grid if tab == Some(LibraryTab::Playlists) => {
+                    Layout::Grid(Grid::playlists(width))
+                }
                 CollectionView::Grid => Layout::Grid(Grid::new(width)),
                 CollectionView::List => Layout::Rows(COLLECTION_LIST_HEIGHT),
                 CollectionView::Compact => Layout::Rows(COLLECTION_COMPACT_HEIGHT),

@@ -318,6 +318,7 @@ impl MainView {
             .when(tab == LibraryTab::Playlists, |header| {
                 header
                     .children(self.local_playlist_feedback(cx))
+                    .children(self.playlist_shortcuts(cx))
                     .child(self.smart_playlist_definitions(&library.location.query, window, cx))
             })
             .children(self.collection_status(tab, presentation, loading, cx))

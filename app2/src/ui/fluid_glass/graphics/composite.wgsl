@@ -144,7 +144,7 @@ fn shade(input: ShaderInput) -> vec4<f32> {
             let feather_right = 1.0 - smoothstep(content_right - 30.0, content_right + 12.0, pixel.x);
             let feather_top = smoothstep(content_top - 22.0, content_top + 28.0, pixel.y);
             let feather_bottom = 1.0 - smoothstep(junction.y - 74.0, junction.y - 16.0, pixel.y);
-            influence = artwork_influence(pixel - origin, size, warp, artwork_placement == PORTRAIT_LIGHT)
+            influence = artwork_influence(pixel - origin, size, artwork_placement == PORTRAIT_LIGHT)
                 * feather_left * feather_right * feather_top * feather_bottom * (hero_light / 255.0);
         }
         let content_gate = smoothstep(content_top - 8.0, content_top + 44.0, pixel.y);
@@ -173,7 +173,8 @@ fn shade(input: ShaderInput) -> vec4<f32> {
         let context_coverage = smoothstep(max(0.36, content_left + 0.10), 0.75, uv.x)
             * smoothstep(content_top - 24.0, content_top + 66.0, pixel.y)
             * (1.0 - smoothstep(junction.y - 80.0, junction.y - 14.0, pixel.y));
-        let coverage = select(context_coverage, min(1.0, 0.22 * context_coverage + 0.80 * influence), hero);
+        let desktop = dims.y > 0.0;
+        let coverage = select(context_coverage, 0.12 * exposure * context_coverage + 0.16 * influence, desktop);
         let upper_light = 1.0 - smoothstep(content_top + 64.0, min(content_top + 390.0, max(content_top + 65.0, junction.y)), pixel.y);
         reading_grade = content_gate * page_left * page_right * page_bottom
             * (1.0 - 0.64 * max(influence, upper_light * exposure));
@@ -181,7 +182,10 @@ fn shade(input: ShaderInput) -> vec4<f32> {
         context = visual_field(input, coverage);
         light = atmosphere_for(input, animated, upper_weight, context);
         light.intensity *= 0.83 + (exposure - LIBRARY_EXPOSURE) * workspace * 0.78;
-        light.intensity *= select(1.0, 0.54 + 0.22 * influence, hero);
+        if desktop {
+            light.canvas = mix(NEUTRAL_CANVAS, light.canvas, 0.08 + 0.32 * influence);
+            light.intensity *= 0.065;
+        }
         if layer_kind != 1u {
             if on_joined_edge {
                 rim = edge_lighting(distance, normal, pixel, uv, junction, right_join, light, input.scale_factor, pulse);
@@ -321,7 +325,7 @@ fn shade(input: ShaderInput) -> vec4<f32> {
             + motif * mix(1.02, 0.76, glass_mask) * reading;
         color = mix(color, tinted, light.context.coverage * 0.92);
     }
-    let spill = (0.060 * light.hot + 0.027 * light.rose) * context.intensity
+    let spill = (0.14 * light.hot + 0.06 * light.rose) * (0.60 + 0.40 * context.intensity)
         * influence * (1.0 - dock_grade) * (0.92 + 0.14 * light.energy);
     color += spill;
     let caustic = junction_caustic(caustic_ray * dimensions, junction, light);

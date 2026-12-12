@@ -268,6 +268,7 @@ const MIGRATIONS: &[&[&str]] = &[
     &[local_search::MIGRATION],
     &[crate::video::MIGRATION],
     &[local_search::METADATA_MIGRATION],
+    &[collection_layout::ARTIST_LAYOUT_MIGRATION],
 ];
 
 #[derive(Clone, Debug)]

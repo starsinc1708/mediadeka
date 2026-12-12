@@ -14,6 +14,15 @@ CREATE TABLE track_density (
     density TEXT NOT NULL CHECK (density IN ('compact', 'standard', 'comfortable'))
 ) STRICT;";
 
+pub(super) const ARTIST_LAYOUT_MIGRATION: &str = "CREATE TABLE expanded_collection_layout (
+    kind TEXT PRIMARY KEY NOT NULL CHECK (kind IN ('albums', 'playlists', 'artists')),
+    view TEXT NOT NULL CHECK (view IN ('grid', 'list', 'compact')),
+    card_edge INTEGER NOT NULL CHECK (card_edge BETWEEN 112 AND 256)
+) STRICT;
+INSERT INTO expanded_collection_layout SELECT kind, view, card_edge FROM collection_layout;
+DROP TABLE collection_layout;
+ALTER TABLE expanded_collection_layout RENAME TO collection_layout;";
+
 pub(super) const TRACK_COLUMNS_MIGRATION: &str = "ALTER TABLE track_density
     ADD COLUMN hidden_columns INTEGER NOT NULL DEFAULT 0 CHECK (hidden_columns BETWEEN 0 AND 15);";
 
@@ -21,6 +30,7 @@ pub(super) const TRACK_COLUMNS_MIGRATION: &str = "ALTER TABLE track_density
 #[serde(rename_all = "kebab-case")]
 pub(crate) enum CollectionKind {
     Albums,
+    Artists,
     Playlists,
 }
 
@@ -28,6 +38,7 @@ impl CollectionKind {
     const fn key(self) -> &'static str {
         match self {
             Self::Albums => "albums",
+            Self::Artists => "artists",
             Self::Playlists => "playlists",
         }
     }
@@ -226,7 +237,12 @@ mod tests {
             view: CollectionView::Compact,
             card_edge: 208,
         };
+        let artists = CollectionDisplay {
+            view: CollectionView::List,
+            card_edge: 180,
+        };
         for (kind, display) in [
+            (CollectionKind::Artists, artists),
             (CollectionKind::Albums, albums),
             (CollectionKind::Playlists, playlists),
         ] {
@@ -244,6 +260,12 @@ mod tests {
         store.save_track_columns(visibility).unwrap();
         store.save_track_density(TrackDensity::Compact).unwrap();
         let reopened = Store::open(directory.path()).unwrap();
+        assert_eq!(
+            reopened
+                .collection_display(CollectionKind::Artists)
+                .unwrap(),
+            artists
+        );
         assert_eq!(
             reopened.collection_display(CollectionKind::Albums).unwrap(),
             albums

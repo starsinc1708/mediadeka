@@ -1,14 +1,14 @@
 pub(in crate::ui) const FONT: &str = "Segoe UI Variable";
 
-pub(in crate::ui) const CANVAS: u32 = 0x0e0d12;
-pub(in crate::ui) const SIDEBAR: u32 = 0x17151d;
-pub(in crate::ui) const SURFACE: u32 = 0x201e26;
-pub(in crate::ui) const ELEVATED: u32 = 0x2b2832;
-pub(in crate::ui) const HOVER: u32 = 0x37333e;
-pub(in crate::ui) const PRIMARY: u32 = 0xf0edf4;
-pub(in crate::ui) const SECONDARY: u32 = 0xb5afbe;
+pub(in crate::ui) const CANVAS: u32 = 0x101116;
+pub(in crate::ui) const SIDEBAR: u32 = 0x16171e;
+pub(in crate::ui) const SURFACE: u32 = 0x1d1e27;
+pub(in crate::ui) const ELEVATED: u32 = 0x292a35;
+pub(in crate::ui) const HOVER: u32 = 0x30323d;
+pub(in crate::ui) const PRIMARY: u32 = 0xf1f0f4;
+pub(in crate::ui) const SECONDARY: u32 = 0xaaa9b5;
 pub(in crate::ui) const MUTED: u32 = 0x9a94a3;
-pub(in crate::ui) const ACCENT: u32 = 0xffb778;
+pub(in crate::ui) const ACCENT: u32 = 0xbeb2d5;
 pub(in crate::ui) const ACTIVE: u32 = 0x393641;
 pub(in crate::ui) const RULE: u32 = 0x3b3642;
 pub(in crate::ui) const ERROR: u32 = 0xff9b9e;
