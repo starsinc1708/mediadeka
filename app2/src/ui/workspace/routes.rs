@@ -227,6 +227,7 @@ pub(in crate::ui) struct LibraryLocation {
     pub(in crate::ui) scroll: LibraryScroll,
     pub(in crate::ui) sort: LibrarySort,
     pub(in crate::ui) downloaded: bool,
+    pub(in crate::ui) track_filters: crate::music::library::TrackFilters,
     pub(in crate::ui) group: Option<LibraryGroup>,
     pub(in crate::ui) ready: bool,
 }

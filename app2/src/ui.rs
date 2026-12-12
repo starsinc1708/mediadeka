@@ -816,10 +816,15 @@ impl MainView {
 
     fn load_track_display(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |view, cx| {
-            let (density, columns) = crate::runtime::database()
+            let ((density, columns), playlist_widths) = crate::runtime::database()
                 .spawn(|| {
                     crate::storage::Store::open_default()
-                        .and_then(|store| store.track_display())
+                        .map(|store| {
+                            (
+                                store.track_display().unwrap_or_default(),
+                                store.playlist_column_widths().unwrap_or_default(),
+                            )
+                        })
                         .unwrap_or_default()
                 })
                 .await;
@@ -830,6 +835,7 @@ impl MainView {
                 if !view.appearance_writes.changed_columns {
                     view.track_column_visibility = columns;
                 }
+                view.playlist.restore_column_widths(playlist_widths);
                 cx.notify();
             });
         })

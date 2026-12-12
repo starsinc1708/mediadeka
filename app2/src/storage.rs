@@ -269,6 +269,7 @@ const MIGRATIONS: &[&[&str]] = &[
     &[crate::video::MIGRATION],
     &[local_search::METADATA_MIGRATION],
     &[collection_layout::ARTIST_LAYOUT_MIGRATION],
+    &[collection_layout::PLAYLIST_COLUMN_WIDTHS_MIGRATION],
 ];
 
 #[derive(Clone, Debug)]

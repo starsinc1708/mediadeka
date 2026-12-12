@@ -1,0 +1,252 @@
+use std::collections::BTreeSet;
+
+use gpui::{Context, Div, Role, div, prelude::*, px};
+use guise::{Icon, IconName};
+
+use crate::{
+    playlist::PlaylistKey,
+    tr, trf,
+    ui::{
+        MainView,
+        components::{Activate, button},
+        design_system::controls::{ControlState, ControlVariant},
+        fluid_glass::tokens::{size, space, text},
+        workspace::Page,
+    },
+};
+
+use super::OpenPlaylist;
+
+#[derive(Default)]
+pub(super) struct Selection {
+    snapshot: Option<(PlaylistKey, Option<u64>)>,
+    rows: BTreeSet<usize>,
+    anchor: Option<usize>,
+}
+
+impl Selection {
+    pub(super) fn sync(&mut self, open: &OpenPlaylist) {
+        let snapshot = open
+            .snapshot()
+            .map(|snapshot| (open.target.key.clone(), snapshot.revision));
+        if self.snapshot != snapshot {
+            self.clear();
+            self.snapshot = snapshot;
+        } else if !self.rows.is_empty() {
+            let visible: BTreeSet<_> = open.visible.iter().copied().collect();
+            self.rows.retain(|row| visible.contains(row));
+            self.anchor = self.anchor.filter(|row| visible.contains(row));
+        }
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.rows.is_empty()
+    }
+
+    pub(super) fn contains(&self, row: usize) -> bool {
+        self.rows.contains(&row)
+    }
+
+    pub(super) fn reset(&mut self, row: usize) {
+        self.rows.clear();
+        self.anchor = Some(row);
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.rows.clear();
+        self.anchor = None;
+    }
+
+    fn click(&mut self, visible: &[usize], row: usize, toggle: bool, range: bool) {
+        if range && let Some(target) = visible.iter().position(|index| *index == row) {
+            let anchor = self
+                .anchor
+                .and_then(|anchor| visible.iter().position(|index| *index == anchor))
+                .unwrap_or(target);
+            self.rows.extend(
+                visible[anchor.min(target)..=anchor.max(target)]
+                    .iter()
+                    .copied(),
+            );
+            self.anchor.get_or_insert(row);
+        } else if toggle {
+            if !self.rows.remove(&row) {
+                self.rows.insert(row);
+            }
+            self.anchor = Some(row);
+        }
+    }
+
+    fn ordered<'a>(&'a self, open: &'a OpenPlaylist) -> impl Iterator<Item = usize> + 'a {
+        open.visible
+            .iter()
+            .copied()
+            .filter(|row| self.contains(*row))
+    }
+}
+
+impl MainView {
+    pub(super) fn playlist_selection_click(
+        &mut self,
+        row: usize,
+        toggle: bool,
+        range: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(open) = &self.playlist.open {
+            self.playlist
+                .selection
+                .click(&open.visible, row, toggle, range);
+            cx.notify();
+        }
+    }
+
+    pub(super) fn dismiss_playlist_selection(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.music_page() != Page::Playlist || self.playlist.selection.is_empty() {
+            return false;
+        }
+        self.playlist.selection.clear();
+        cx.notify();
+        true
+    }
+
+    pub(super) fn playlist_selection_actions(&self, cx: &Context<Self>) -> Div {
+        let count = self.playlist.selection.rows.len();
+        let label = trf!("library.selection-count", count = count);
+        let material = self.glass_controls(cx);
+        let action = |id, label: &'static str, order, icon| {
+            ControlVariant::GhostIcon.paint(
+                button(id, label, order)
+                    .size(px(size::SM))
+                    .flex_none()
+                    .justify_center()
+                    .tooltip(guise::tooltip(label))
+                    .child(Icon::new(icon).pixel_size(px(space::LG))),
+                material,
+                ControlState::default(),
+            )
+        };
+        let playable = self.playlist.open.as_ref().is_some_and(|open| {
+            open.playlist().is_some_and(|playlist| {
+                self.playlist.selection.ordered(open).any(|row| {
+                    playlist
+                        .tracks
+                        .get(row)
+                        .is_some_and(|track| open.can_play_track(track))
+                })
+            })
+        });
+        div()
+            .flex()
+            .min_w_0()
+            .items_center()
+            .gap(px(space::XS))
+            .child(
+                div()
+                    .id("playlist-selection-count")
+                    .role(Role::Status)
+                    .aria_label(label.clone())
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(text::CAPTION))
+                    .child(label),
+            )
+            .when(playable, |bar| {
+                bar.child(
+                    action(
+                        "playlist-selection-queue",
+                        tr!("library.selection-queue"),
+                        36,
+                        IconName::ListMusic,
+                    )
+                    .on_activate(cx.listener(|view, _, _, cx| view.queue_playlist_selection(cx))),
+                )
+            })
+            .when((1..=256).contains(&count), |bar| {
+                bar.child(
+                    action(
+                        "playlist-selection-download",
+                        tr!("acq.bulk-title"),
+                        37,
+                        IconName::Download,
+                    )
+                    .on_activate(cx.listener(|view, _, window, cx| {
+                        if let Some(open) = &view.playlist.open
+                            && let Some(playlist) = open.playlist()
+                        {
+                            let tracks = view
+                                .playlist
+                                .selection
+                                .ordered(open)
+                                .filter_map(|row| playlist.tracks.get(row).cloned())
+                                .collect();
+                            view.open_bulk_acquisition(
+                                tr!("acq.bulk-selection").into(),
+                                tracks,
+                                window,
+                                cx,
+                            );
+                        }
+                    })),
+                )
+            })
+            .child(
+                action(
+                    "playlist-selection-clear",
+                    tr!("library.selection-clear"),
+                    38,
+                    IconName::X,
+                )
+                .on_activate(cx.listener(|view, _, _, cx| {
+                    view.dismiss_playlist_selection(cx);
+                })),
+            )
+    }
+
+    fn queue_playlist_selection(&mut self, cx: &mut Context<Self>) {
+        let Some(open) = &self.playlist.open else {
+            return;
+        };
+        let entries = self
+            .playlist
+            .selection
+            .ordered(open)
+            .filter_map(|row| open.queue_entry(row))
+            .collect::<Vec<_>>();
+        let count = self.playlist.selection.rows.len();
+        let done = entries.len();
+        if done == 0 {
+            return;
+        }
+        if self.player.read(cx).in_shared_room() {
+            self.shared_room_accept_entries(&entries, None, false, cx);
+        } else {
+            self.player.update(cx, |bar, cx| {
+                bar.command(cx, |playback| playback.append(entries));
+            });
+        }
+        let notice = trf!("library.selection-queued", done = done, total = count);
+        self.player
+            .update(cx, |bar, cx| bar.show_notice(notice, cx));
+        self.dismiss_playlist_selection(cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn playlist_selection_extends_in_visible_order_and_keeps_occurrences_distinct() {
+        let mut selection = Selection::default();
+        let visible = [4, 2, 1, 0];
+        selection.click(&visible, 2, true, false);
+        selection.click(&visible, 0, false, true);
+        assert_eq!(selection.rows, BTreeSet::from([0, 1, 2]));
+        selection.click(&visible, 1, true, false);
+        assert_eq!(selection.rows, BTreeSet::from([0, 2]));
+        selection.reset(4);
+        selection.click(&visible, 2, false, true);
+        assert_eq!(selection.rows, BTreeSet::from([2, 4]));
+    }
+}

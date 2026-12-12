@@ -723,6 +723,11 @@ impl MainView {
 
     fn schedule_library_projection(&mut self, view_only: bool, cx: &mut Context<Self>) {
         let rules = self.smart_playlist().map(|playlist| playlist.rules.clone());
+        let track_filters = if self.is_tracks_table() {
+            self.music.collections.location.track_filters
+        } else {
+            Default::default()
+        };
         let library = &mut self.music.collections;
         let Some(pages) = library.library_pages.as_mut() else {
             return;
@@ -758,6 +763,20 @@ impl MainView {
         let token = cancelled.clone();
         let task = cx.spawn(async move |view, cx| {
             let check = token.clone();
+            let encodings = if track_filters.quality.is_some() {
+                let batches = inputs
+                    .as_ref()
+                    .map(|(batches, _, _)| batches.clone())
+                    .unwrap_or_default();
+                let cancelled = check.clone();
+                crate::runtime::disk()
+                    .spawn(move || {
+                        crate::music::library::inspect_track_encodings(&batches, &cancelled)
+                    })
+                    .await
+            } else {
+                Default::default()
+            };
             let result = crate::runtime::database()
                 .spawn(move || {
                     if check.load(Ordering::Acquire) {
@@ -777,6 +796,7 @@ impl MainView {
                     if let Some(downloads) = downloads {
                         index.apply_downloads(&downloads);
                     }
+                    index.filter_tracks(track_filters, &encodings);
                     if check.load(Ordering::Acquire) {
                         return None;
                     }

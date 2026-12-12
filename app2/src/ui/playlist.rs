@@ -13,6 +13,7 @@ pub(super) mod navigation;
 mod page;
 pub(super) mod popup;
 mod scrollbar;
+mod selection;
 mod snapshot;
 mod table;
 pub(super) mod visibility;
@@ -32,6 +33,7 @@ use gpui::{
 use guise::TextInput;
 
 use crate::{
+    appearance::PlaylistColumnWidths,
     playback::{QueueEntry, can_resolve},
     playlist::{Playlist, PlaylistKey, PlaylistTrack},
     providers::ProviderId,
@@ -45,7 +47,7 @@ use super::{
     workspace::{PlaylistLocation, Target},
 };
 
-pub(super) const SORT_TRIGGER_WIDTH: f32 = 168.;
+pub(super) const SORT_TRIGGER_WIDTH: f32 = 132.;
 
 #[derive(Clone, Copy, Default, PartialEq)]
 pub(super) enum Sort {
@@ -178,7 +180,7 @@ impl OpenPlaylist {
         self.complete_snapshot()?.duration
     }
 
-    fn project(&mut self, query: &str, sort: Sort, removed: Option<usize>) {
+    fn project(&mut self, query: &str, playable_only: bool, sort: Sort, removed: Option<usize>) {
         let (Content::Loaded(snapshot) | Content::Partial { snapshot, .. }) = &self.content else {
             return;
         };
@@ -186,9 +188,13 @@ impl OpenPlaylist {
         let tracks = &snapshot.playlist.tracks;
         self.visible.clear();
         let terms = query.split_whitespace().collect::<Vec<_>>();
+        let playable = |track: &PlaylistTrack| {
+            snapshot.folder_online != Some(false) && can_resolve(&self.target.key, track)
+        };
         self.visible
             .extend(tokens.iter().enumerate().filter_map(|(index, text)| {
                 (removed != Some(index)
+                    && (!playable_only || playable(&tracks[index]))
                     && terms.iter().all(|term| {
                         text.title.contains(term)
                             || text.artist.contains(term)
@@ -208,7 +214,7 @@ impl OpenPlaylist {
                 .visible
                 .sort_by(|&a, &b| tracks[b].added.cmp(&tracks[a].added)),
         }
-        self.visible_audio = if terms.is_empty() && removed.is_none() {
+        self.visible_audio = if !playable_only && terms.is_empty() && removed.is_none() {
             snapshot.has_audio
         } else {
             snapshot.has_audio
@@ -239,6 +245,11 @@ pub(super) struct PlaylistUi {
     pending_offset: Option<ListOffset>,
     pending_selection: Option<(usize, String)>,
     sort: Sort,
+    playable_only: bool,
+    selection: selection::Selection,
+    column_widths: PlaylistColumnWidths,
+    column_widths_changed: bool,
+    column_save: Option<Task<()>>,
     pub(in crate::ui) favorites: favorites::Marks,
     pub(in crate::ui) local: Vec<LocalPlaylistSummary>,
     local_task: Option<Task<()>>,
@@ -269,6 +280,12 @@ impl MainView {
 }
 
 impl PlaylistUi {
+    pub(in crate::ui) fn restore_column_widths(&mut self, widths: PlaylistColumnWidths) {
+        if !self.column_widths_changed {
+            self.column_widths = widths;
+        }
+    }
+
     pub(in crate::ui) fn refresh_language(&self, cx: &mut Context<MainView>) {
         self.search.update(cx, |field, cx| {
             let label = tr!("playlist.search");
@@ -281,7 +298,7 @@ impl PlaylistUi {
     }
 
     pub(in crate::ui) fn is_saving(&self) -> bool {
-        self.local_busy || self.track_playlist_writing
+        self.local_busy || self.track_playlist_writing || self.column_save.is_some()
     }
 
     pub(super) fn has_loaded_content(&self, target: &Target) -> bool {
@@ -355,6 +372,11 @@ impl PlaylistUi {
             pending_offset: None,
             pending_selection: None,
             sort: Sort::default(),
+            playable_only: false,
+            selection: Default::default(),
+            column_widths: Default::default(),
+            column_widths_changed: false,
+            column_save: None,
             favorites: favorites::Marks::default(),
             local: Vec::new(),
             local_task: None,
@@ -372,6 +394,17 @@ impl PlaylistUi {
         }
     }
 
+    fn is_filtered(&self) -> bool {
+        !self.query.is_empty() || self.playable_only
+    }
+
+    fn clear_filters(&mut self, cx: &mut Context<MainView>) {
+        self.playable_only = false;
+        self.query.clear();
+        self.search.update(cx, |field, cx| field.set_text("", cx));
+        self.project(true, cx);
+    }
+
     fn project(&mut self, preserve_hero_scroll: bool, cx: &App) {
         let removed = self
             .open
@@ -381,7 +414,8 @@ impl PlaylistUi {
             return;
         };
         let previous = self.list.logical_scroll_top();
-        open.project(&self.query, self.sort, removed);
+        open.project(&self.query, self.playable_only, self.sort, removed);
+        self.selection.sync(open);
         let keys = open
             .playlist()
             .map(|data| {

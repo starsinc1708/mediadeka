@@ -21,6 +21,7 @@ use super::{
 };
 
 const SORT: &str = "tracks-sort-trigger";
+const FILTERS: &str = "tracks-filters-trigger";
 const SEARCH: &str = "tracks-search-trigger";
 const LOCAL: &str = "liked-source-local";
 const SPOTIFY: &str = "liked-source-spotify";
@@ -43,22 +44,27 @@ pub(super) async fn check(
         "Поиск должен открываться из кнопки.",
     )?;
     require(
-        node(&initial, "liked-source-all").is_none()
+        node(&initial, FILTERS).is_some()
+            && node(&initial, "tracks-play-all").is_some()
+            && node(&initial, "tracks-filter-options").is_none(),
+        "Поиск, воспроизведение и раскрытие фильтров должны быть в закреплённой панели.",
+    )?;
+    activate(raw, FILTERS, cx)?;
+    let expanded = accessibility(raw, &directory.join("tracks-filters-open-a11y.json"), cx)?;
+    require(
+        node(&expanded, "tracks-filter-options").is_some()
+            && node(&expanded, "liked-source-all").is_none()
             && all["sources"] == json!([])
             && [LOCAL, SPOTIFY, YANDEX, YOUTUBE].into_iter().all(|id| {
-                node(&initial, id).is_some_and(|node| node["aria"]["toggled"] == "False")
+                node(&expanded, id).is_some_and(|node| node["aria"]["toggled"] == "False")
             }),
-        "Начальное состояние должно показывать все треки без выбранных площадок.",
+        "Начальное состояние фильтров должно показывать все треки без выбранных площадок.",
     )?;
+    key(raw, "escape", cx)?;
+    let collapsed = accessibility(raw, &directory.join("tracks-filters-closed-a11y.json"), cx)?;
     require(
-        node(&initial, "tracks-toolbar").is_some_and(|toolbar| {
-            toolbar["children"].as_array().is_some_and(|children| {
-                children.iter().filter_map(Value::as_str).any(|id| {
-                    initial["nodes"][id]["element_id"] == r#"Name("track-source-filters")"#
-                })
-            })
-        }),
-        "Фильтры площадок должны находиться в панели поиска.",
+        node(&collapsed, "tracks-filter-options").is_none() && focused(&collapsed, FILTERS),
+        "Escape возвращает фокус к кнопке фильтров.",
     )?;
     require(
         node(&initial, "track-column-Альбом").is_some() == (scene.width > 1000.),
@@ -302,6 +308,7 @@ pub(super) async fn check(
         "Формат «Компактный» не уменьшил строку.",
     )?;
 
+    activate(raw, FILTERS, cx)?;
     activate(raw, SPOTIFY, cx)?;
     wait_library_snapshot(view, cx).await?;
     let spotify = view.update(cx, |view, _, _| view.liked_audit_for_capture())?;
@@ -364,6 +371,16 @@ pub(super) async fn check(
     wait_library_snapshot(view, cx).await?;
     activate(raw, YANDEX, cx)?;
     wait_library_snapshot(view, cx).await?;
+    activate(raw, "track-filter-live", cx)?;
+    wait_library_snapshot(view, cx).await?;
+    let edition = view.update(cx, |view, _, _| view.liked_audit_for_capture())?;
+    require(
+        edition["tracks"] == 1,
+        "Фильтр версии оставляет концертную запись.",
+    )?;
+    activate(raw, "track-filter-live", cx)?;
+    wait_library_snapshot(view, cx).await?;
+    key(raw, "escape", cx)?;
     let recordings = frame(view, scene, directory, "tracks-recording-platforms", cx)?;
     let tree = accessibility(
         raw,
@@ -395,10 +412,12 @@ pub(super) async fn check(
                 .any(|label| label.contains("Огни (Live)") && !label.contains("Spotify")),
         "Совпадающий трек должен показать Spotify и Яндекс Музыку, концертная версия остаётся отдельной.",
     )?;
+    activate(raw, FILTERS, cx)?;
     activate(raw, YANDEX, cx)?;
     wait_library_snapshot(view, cx).await?;
     activate(raw, LOCAL, cx)?;
     wait_library_snapshot(view, cx).await?;
+    key(raw, "escape", cx)?;
     let local = frame(view, scene, directory, "tracks-local", cx)?;
     require(
         local["sources"] == json!(["Mediadeka"]) && local["tracks"] == 2,

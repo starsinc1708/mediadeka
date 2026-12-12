@@ -64,6 +64,9 @@ impl MainView {
             cx.notify();
             return true;
         }
+        if self.is_tracks_table() && self.close_track_filters(window, cx) {
+            return true;
+        }
         let library = &mut self.music.collections;
         if !library.filters_open {
             return false;
@@ -255,6 +258,7 @@ impl MainView {
                 } else {
                     location.query.clear();
                     location.downloaded = false;
+                    location.track_filters = Default::default();
                 }
             },
             cx,
@@ -266,7 +270,15 @@ impl MainView {
 
     pub(super) fn library_applied_filters(&self) -> Option<String> {
         let labels = applied_filters(&self.music.collections.location);
-        let result = labels.into_iter().flatten().collect::<Vec<_>>().join(" · ");
+        let advanced = self.music.collections.location.track_filters.count();
+        let advanced = (self.is_tracks_table() && advanced > 0)
+            .then(|| crate::trf!("library.filters-count", count = advanced));
+        let result = labels
+            .into_iter()
+            .flatten()
+            .chain(advanced.as_deref())
+            .collect::<Vec<_>>()
+            .join(" · ");
         (!result.is_empty()).then_some(result)
     }
 
@@ -491,6 +503,7 @@ fn filter_row(label: &'static str) -> Div {
 fn reset_local_filters(location: &mut LibraryLocation) {
     location.query.clear();
     location.downloaded = false;
+    location.track_filters = Default::default();
     location.sort = LibrarySort::default();
 }
 

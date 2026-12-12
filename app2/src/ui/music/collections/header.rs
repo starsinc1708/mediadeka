@@ -132,9 +132,6 @@ impl MainView {
                                 .flex_none(),
                         )
                         .child(div().flex_1().min_w_0())
-                        .when(track_table && count > 0, |row| {
-                            row.child(self.track_library_play_actions(cx))
-                        })
                         .child(refresh_slot(refreshing, &library.sync, cx)),
                 )
             })
@@ -418,7 +415,9 @@ impl MainView {
             "library-empty"
         };
         let library = &self.music.collections;
-        let filtered = !library.location.query.trim().is_empty() || library.location.downloaded;
+        let filtered = !library.location.query.trim().is_empty()
+            || library.location.downloaded
+            || (self.is_tracks_table() && library.location.track_filters.count() > 0);
         if filtered {
             let controls = self.glass_controls(cx);
             let reset = ControlVariant::TextAction

@@ -920,18 +920,17 @@ impl MainView {
         } else {
             Vec::new()
         };
-        let marks = if tracks_table {
-            liked_scopes
-                .iter()
-                .map(|scope| scope.label())
-                .collect::<Vec<_>>()
-                .join(", ")
-        } else {
-            row.scopes()
-                .map(Scope::label)
-                .collect::<Vec<_>>()
-                .join(", ")
-        };
+        let marks = row
+            .scopes()
+            .chain(&liked_scopes)
+            .map(Scope::label)
+            .fold(Vec::new(), |mut labels, label| {
+                if !labels.contains(&label) {
+                    labels.push(label);
+                }
+                labels
+            })
+            .join(", ");
         let album = track
             .and_then(|(_, track)| track.album.as_deref())
             .unwrap_or("");
@@ -1230,12 +1229,11 @@ impl MainView {
                     )
             })
             .children(cols.source.map(|width| {
-                let marks = if tracks_table && !liked_scopes.is_empty() {
-                    super::tracks::liked_marks(&liked_scopes, index)
+                if tracks_table {
+                    super::tracks::track_platform_marks(row, &liked_scopes, index, width).into_any_element()
                 } else {
-                    source_marks(row)
-                };
-                marks.flex_none().w(px(width)).overflow_hidden()
+                    source_marks(row).flex_none().w(px(width)).overflow_hidden().into_any_element()
+                }
             }))
             .when(inline_source, |button| {
                 button.children(track.map(|(key, _)| {
@@ -1381,8 +1379,10 @@ impl MainView {
             .w_full()
             .opacity(row_opacity)
             .max_w(px(table.width))
-            .border_b_1()
-            .border_color(gpui::Hsla::from(rgb(fluid::RULE)).alpha(0.18))
+            .when(!tracks_table || high_contrast, |row| {
+                row.border_b_1()
+                    .border_color(gpui::Hsla::from(rgb(fluid::RULE)).alpha(0.18))
+            })
             .child(row_button)
             .children(likes)
             .children(collection_pin)

@@ -138,7 +138,7 @@ impl MusicUi {
                 .tab_index(collections::LIBRARY_FILTER_ORDER)
                 .tab_stop(true),
             tracks_search_focus: cx.focus_handle().tab_index(30).tab_stop(true),
-            track_table: Default::default(),
+            track_table: collections::TrackTable::new(cx),
             track_lyrics_focus: cx
                 .focus_handle()
                 .tab_index(TRACK_LYRICS_ORDER)

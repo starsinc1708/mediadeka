@@ -14,7 +14,11 @@ use crate::ui::fluid_glass::{ShellGeometry, tokens::space};
 use crate::ui::music::detail::sticky_hero::CollapsingMediaHero;
 use crate::ui::music::detail_style::HeroSize;
 use crate::ui::theme::playlist::{INK_SECONDARY, metrics};
-use crate::{appearance::TrackDensity, playlist::PlaylistKey, storage::LocalChange};
+use crate::{
+    appearance::{PlaylistColumn, TrackDensity},
+    playlist::PlaylistKey,
+    storage::LocalChange,
+};
 use gpui::{
     AnyElement, Context, Div, IntoElement, Pixels, Role, Window, div, list, prelude::*, px, rgb,
 };
@@ -23,7 +27,7 @@ use guise::{Button, IconName, Size, Variant};
 pub(super) const PREFIX_ROWS: usize = 2;
 pub(super) const TOOLBAR_ITEM: usize = 1;
 const COMPACT_HEIGHT: f32 = 560.;
-pub(super) const PINNED_SEARCH_ROW: f32 = 42.;
+pub(super) const PINNED_SEARCH_ROW: f32 = 36.;
 
 fn compact_workspace(window: &Window, adaptive: Option<AdaptiveContent>) -> bool {
     window.viewport_size().height < px(COMPACT_HEIGHT)
@@ -31,7 +35,16 @@ fn compact_workspace(window: &Window, adaptive: Option<AdaptiveContent>) -> bool
 }
 
 pub(super) fn column_header_height(compact: bool) -> f32 {
-    if compact { 25. } else { metrics::HEADER }
+    if compact { 24. } else { 28. }
+}
+
+fn playlist_hero_size(width: f32, compact: bool) -> HeroSize {
+    let mut hero = HeroSize::catalog(width, compact);
+    if !compact {
+        hero.cover = hero.cover.clamp(160., 200.);
+        hero.vertical_inset = space::LG;
+    }
+    hero
 }
 
 fn pinned_toolbar_height(compact: bool) -> Pixels {
@@ -74,18 +87,40 @@ impl Layout {
             columns.map_or(columns_width >= 935., |columns| columns.date.is_some());
         let columns = columns.map(|columns| columns.with_visibility(view.track_column_visibility));
         let narrow = usable_width < 560.;
-        let fluid_hero = adaptive.map(|content| HeroSize::catalog(content.width, compact));
+        let fluid_hero = adaptive.map(|content| playlist_hero_size(content.width, compact));
         let fluid_ledger = !compact && usable_width >= 1280.;
-        let artist = columns.map_or_else(
-            || (columns_width >= 810.).then_some((width * 0.20).clamp(114., 300.)),
-            |columns| columns.artist,
+        let widths = view.playlist.column_widths;
+        let mut room = (usable_width - 330.).max(0.);
+        let duration = if narrow {
+            44.
+        } else {
+            let width = widths
+                .width(PlaylistColumn::Duration)
+                .unwrap_or_else(|| columns.map_or(57., |columns| columns.duration));
+            room -= (width - 44.).max(0.);
+            width
+        };
+        let mut fitted = |column: PlaylistColumn, default: Option<f32>| {
+            let default = default?;
+            let width = widths.width(column).unwrap_or(default).min(room);
+            if width < f32::from(column.width_bounds().0) {
+                return None;
+            }
+            room -= width;
+            Some(width)
+        };
+        let artist = fitted(
+            PlaylistColumn::Artist,
+            columns.and_then(|columns| columns.artist),
         );
-        let album = columns.map_or(Some((width * 0.21).clamp(126., 320.)), |columns| {
-            columns.album
-        });
-        let added = columns.map_or(Some(if width >= 1100. { 140. } else { 112. }), |columns| {
-            columns.date
-        });
+        let album = fitted(
+            PlaylistColumn::Album,
+            columns.and_then(|columns| columns.album),
+        );
+        let added = fitted(
+            PlaylistColumn::Date,
+            columns.and_then(|columns| columns.date),
+        );
         Self {
             margin,
             width,
@@ -96,11 +131,7 @@ impl Layout {
             added: added.filter(|_| date_available),
             album_available,
             date_available,
-            duration: if narrow {
-                44.
-            } else {
-                columns.map_or(57., |columns| columns.duration)
-            },
+            duration,
             index_width: (!narrow).then_some(28.),
             cell_gap: if narrow { space::XS } else { metrics::PAD },
             compact,
@@ -283,7 +314,7 @@ impl MainView {
         let chrome = ScrollChrome::new(window);
         let shell = ShellGeometry::for_workspace(window, self.docked_panel_width(window));
         let mut bottom_padding = shell.scroll_content_padding();
-        if !self.playlist.query.is_empty()
+        if self.playlist.is_filtered()
             && let Some(open) = self.playlist.open.as_ref()
         {
             // A short result set must not pull the hidden hero back above the
@@ -294,6 +325,7 @@ impl MainView {
         }
         with_list_height_hints(div(), state, px(layout.row_height))
             .id("playlist-viewport")
+            .on_drag_move(cx.listener(Self::move_playlist_column))
             .accessibility_id("playlist-viewport")
             .role(Role::List)
             .aria_label(tr!("playlist.tracks-label"))
@@ -398,7 +430,7 @@ impl MainView {
         let adaptive = self.adaptive_content(window);
         let compact = compact_workspace(window, Some(adaptive));
         self.playlist.open.as_ref()?.playlist()?;
-        self.playlist_media_hero(Some(HeroSize::catalog(adaptive.width, compact)), cx)
+        self.playlist_media_hero(Some(playlist_hero_size(adaptive.width, compact)), cx)
     }
 
     #[cfg(feature = "capture")]
@@ -479,7 +511,7 @@ impl MainView {
             if playlist.tracks.len() == 1 && self.playlist.projected_removed_track(open).is_some() {
                 return div().into_any_element();
             }
-            let filtered = !self.playlist.query.is_empty() && !playlist.tracks.is_empty();
+            let filtered = self.playlist.is_filtered() && !playlist.tracks.is_empty();
             let title = if matches!(open.content, Content::Partial { .. }) {
                 tr!("playlist.no-loaded-matches")
             } else if playlist.tracks.is_empty() && snapshot.folder_online == Some(false) {
@@ -512,10 +544,12 @@ impl MainView {
                             self.glass_controls(cx),
                         )
                         .on_click(cx.listener(|view, _, window, cx| {
-                            view.playlist.search.update(cx, |field, cx| {
-                                field.set_text("", cx);
-                                field.focus(window, cx);
-                            });
+                            view.playlist.clear_filters(cx);
+                            view.playlist
+                                .search
+                                .update(cx, |field, cx| field.focus(window, cx));
+                            view.reset_list_prefetch(cx);
+                            cx.notify();
                         })),
                 )
             });
@@ -532,7 +566,11 @@ impl MainView {
             && player.playlist_revision == snapshot.revision;
         let active = matching_recording
             && (!same_snapshot || player.identifies(&open.target.key, snapshot.revision, original));
-        let selected = open.selected == Some(original);
+        let selected = if self.playlist.selection.is_empty() {
+            open.selected == Some(original)
+        } else {
+            self.playlist.selection.contains(original)
+        };
         layout
             .table_inset(self.playlist_row(
                 (original, index - PREFIX_ROWS),

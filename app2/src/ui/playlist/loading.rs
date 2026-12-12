@@ -48,6 +48,8 @@ impl MainView {
             target.name = name.to_owned();
         }
         let ui = &mut self.playlist;
+        ui.selection = Default::default();
+        ui.playable_only = false;
         ui.open = Some(OpenPlaylist {
             target,
             content: Content::Loading,
