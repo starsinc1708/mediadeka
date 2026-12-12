@@ -236,8 +236,11 @@ fn main() -> gpui::Result<()> {
         return liked::run_stage_four(arguments);
     }
     #[cfg(windows)]
-    if output.as_os_str() == "--profile-resilience" {
-        return profile_resilience::run(arguments);
+    if matches!(
+        output.to_str(),
+        Some("--profile-resilience" | "--profile-resilience-desktop")
+    ) {
+        return profile_resilience::run(output.as_os_str(), arguments);
     }
     #[cfg(windows)]
     if output.as_os_str() == "--sync-indicator" {

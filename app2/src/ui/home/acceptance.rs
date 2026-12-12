@@ -1,16 +1,20 @@
 mod mix;
 
+use std::{fs, io, path::Path, sync::atomic::AtomicBool};
+
+use chrono::{Days, Local};
 use gpui::{Context, Window};
 
 use crate::{
-    playback::Status,
+    music::likes::LikeIdentity,
+    playback::{ListeningCheckpoint, Status},
     playlist::PlaylistKey,
     providers::{
         Capabilities, ErrorKind, Home, HomeItem, HomeSection, HomeSectionPage, HomeSectionStyle,
         Profile, ProviderError, ProviderId,
     },
     state::{ActiveSession, HomeContent, HomeView, Intent, Issue, Screen},
-    storage::{AccountSummary, Snapshot},
+    storage::{AccountSummary, Snapshot, Store},
     ui::workspace::{Page, Target},
 };
 
@@ -392,6 +396,42 @@ impl MainView {
                 serde_json::json!({"provider": source.provider.as_str(), "status": feed.status(), "shelves": feed.snapshot().map_or(0, |snapshot| snapshot.home.sections.len()) })
             }).collect::<Vec<_>>();
         serde_json::json!({"active": active.provider.as_str(), "visible": visible})
+    }
+
+    pub fn seed_home_listening_for_capture(profile: &Path, fixture: &Path) -> gpui::Result<i64> {
+        let archived =
+            profile.join("Архивная запись с длинным названием для проверки компактного окна.wav");
+        fs::copy(fixture, &archived)?;
+        let id = crate::ui::seed_playlist_capture(profile, &[fixture.to_owned(), archived])?;
+        let store = Store::open(profile)?;
+        let playlist = PlaylistKey::Local(id);
+        let tracks = store
+            .local_playlist(id)?
+            .ok_or_else(|| io::Error::other("Тестовый плейлист не проиндексирован."))?
+            .tracks;
+        let [repeat, forgotten] = tracks.as_slice() else {
+            return Err(io::Error::other("Ожидались две тестовые записи.").into());
+        };
+        let today = Local::now().date_naive();
+        let checkpoint =
+            |track: &crate::playlist::PlaylistTrack, days, play_id: &str| ListeningCheckpoint {
+                play_id: play_id.to_owned(),
+                day: today - Days::new(days),
+                listened_ms: u64::from(track.duration.unwrap_or_default()) * 750,
+                playlist: playlist.clone(),
+                track: track.clone(),
+                account: None,
+                metadata_account: None,
+            };
+        store.write_listening_stats(&[
+            checkpoint(repeat, 2, "repeat-first"),
+            checkpoint(repeat, 1, "repeat-second"),
+            checkpoint(forgotten, 120, "archive"),
+        ])?;
+        let like = LikeIdentity::from_track(&playlist, forgotten)
+            .ok_or_else(|| io::Error::other("Нет локальной идентичности тестовой записи."))?;
+        store.set_local_like(&like, forgotten, true, &AtomicBool::new(false))?;
+        Ok(id)
     }
 
     pub fn open_home_listening_fixture(
