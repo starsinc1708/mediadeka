@@ -3,7 +3,9 @@ import hashlib
 import json
 import os
 import platform
+import tempfile
 import time
+from collections import Counter
 from pathlib import Path
 
 for variable in ("OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "OMP_NUM_THREADS"):
@@ -131,6 +133,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("directory", type=Path)
     parser.add_argument("model", choices=MODELS)
+    parser.add_argument("--directml", action="store_true")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--triples", type=Path)
     mode.add_argument("--odd-one-out", type=Path)
@@ -156,7 +159,15 @@ def main():
     options = ort.SessionOptions()
     options.intra_op_num_threads = options.inter_op_num_threads = 1
     options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
-    session = ort.InferenceSession(str(model), options, providers=["CPUExecutionProvider"])
+    provider = "DmlExecutionProvider" if args.directml else "CPUExecutionProvider"
+    if provider not in ort.get_available_providers():
+        raise RuntimeError(f"unavailable provider: {provider}")
+    if args.directml:
+        options.enable_mem_pattern = False
+        options.enable_profiling = True
+        options.profile_file_prefix = str(Path(tempfile.gettempdir()) / f"md133-{os.getpid()}")
+    session = ort.InferenceSession(str(model), options, providers=[provider])
+    session.disable_fallback()
 
     def infer(batch):
         values, = session.run(["embeddings"], {"melspectrogram": batch})
@@ -165,6 +176,17 @@ def main():
         return values
 
     controls = np.stack([infer(patches(probe(*p), length)) for p in [(120, 0), (150, 0), (120, 2)]])
+    nodes = Counter()
+    if args.directml:
+        profile = Path(session.end_profiling())
+        try:
+            events = json.loads(profile.read_text(encoding="utf-8"))
+            nodes.update(event["args"]["provider"] for event in events
+                         if event.get("cat") == "Node" and event.get("args", {}).get("provider"))
+        finally:
+            profile.unlink()
+        if not nodes[provider]:
+            raise RuntimeError("no DirectML execution in control probes")
     process = psutil.Process()
     results = []
     for _ in range(3):
@@ -191,7 +213,7 @@ def main():
     print(json.dumps(dict(model=args.model, model_sha256=sha, model_bytes=model.stat().st_size,
                           dimension=dim, windows=WINDOWS, frames=length, platform=platform.platform(),
                           python=platform.python_version(), numpy=np.__version__, scipy=scipy.__version__,
-                          runtime=ort.__version__, providers=session.get_providers(),
+                          runtime=ort.__version__, providers=session.get_providers(), control_nodes=nodes,
                           manifest_sha256=digest(manifest.read_bytes()),
                           triples_sha256=digest(args.triples.read_bytes()) if args.triples else None,
                           results=results), allow_nan=False, indent=2))
