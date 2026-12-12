@@ -14,10 +14,7 @@ use crate::{
     providers::ProviderId,
     ui::{
         MainView,
-        components::{
-            Activate, button, entity_link,
-            music::fluid_cover,
-        },
+        components::{Activate, button, entity_link, music::fluid_cover},
         design_system::{
             controls::{ControlState, ControlVariant},
             icons::{Glyph, animated_glyph},
