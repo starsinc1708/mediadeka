@@ -10,7 +10,9 @@ mod pathfinder;
 mod playlist;
 mod radio;
 mod rate_limit;
+pub(super) mod transfer;
 pub(super) use collection::read_collection;
+pub(super) use rate_limit::quota_exceeded as transfer_quota_exceeded;
 pub(crate) use radio::{artist_radio, track_radio};
 
 use std::{
@@ -85,7 +87,7 @@ fn token_url() -> String {
     TOKEN_URL.to_owned()
 }
 const CALLBACK_LIMIT: u64 = 8192;
-const SCOPES: &str = "streaming user-read-private user-read-email user-library-read user-library-modify user-follow-read playlist-read-private playlist-read-collaborative playlist-modify-private playlist-modify-public user-read-playback-state user-modify-playback-state";
+const SCOPES: &str = "streaming user-read-private user-read-email user-library-read user-library-modify user-follow-read playlist-read-private playlist-read-collaborative playlist-modify-private playlist-modify-public ugc-image-upload user-read-playback-state user-modify-playback-state";
 
 fn authorization_url(client_id: &str, callback: &Url, state: &str, challenge: &str) -> Url {
     let mut authorize = Url::parse("https://accounts.spotify.com/authorize").expect("fixed URL");

@@ -193,7 +193,7 @@ fn has_access(
     }
 }
 
-fn yandex_kind<'a>(user: &str, id: &'a str) -> Option<&'a str> {
+pub(super) fn yandex_kind<'a>(user: &str, id: &'a str) -> Option<&'a str> {
     let (owner, kind) = id.split_once(':')?;
     let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
     (owner == user && digits(owner) && digits(kind) && kind != "3").then_some(kind)
@@ -253,7 +253,7 @@ pub(crate) fn verify_writable(
     allowed.then_some(()).ok_or_else(write_denied)
 }
 
-fn write_denied() -> ProviderError {
+pub(super) fn write_denied() -> ProviderError {
     ProviderError::new(
         ErrorKind::Rejected,
         crate::tr!("provider.playlist.write-forbidden"),

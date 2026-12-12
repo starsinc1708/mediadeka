@@ -1,0 +1,75 @@
+use super::*;
+
+#[test]
+fn pages_preserve_duplicates_and_unavailable_positions() {
+    let id = "1234567890123456789012";
+    let path = "/v1/playlists/id/items";
+    let track = json!({"item": {"type": "track", "id": id, "name": "Live track", "artists": [{"name": "Artist"}], "explicit": false, "duration_ms": 301_012, "external_ids": {"isrc": "USAAA0000001"}}});
+    let mut requests = Vec::new();
+    let tracks = collect_pages(
+        path,
+        |offset| {
+            requests.push(offset);
+            Ok(match offset {
+                0 => json!({"offset": 0, "total": 3, "items": [track], "next": "https://api.spotify.com/v1/playlists/id/items?offset=1&limit=1"}),
+                1 => json!({"offset": 1, "total": 3, "items": [{"item": null}], "next": "https://api.spotify.com/v1/playlists/id/items?offset=2&limit=1"}),
+                2 => json!({"offset": 2, "total": 3, "items": [track], "next": null}),
+                _ => panic!("unexpected offset {offset}"),
+            })
+        },
+        |row| Ok(track_row(&row["item"], false)),
+    ).unwrap();
+    assert_eq!(requests, [0, 1, 2]);
+    assert_eq!(tracks[0].id.as_deref(), Some(id));
+    assert_eq!(tracks[0].duration_ms, Some(301_012));
+    assert_eq!(tracks[0].explicit, Some(false));
+    assert_eq!(tracks[0].isrc.as_deref(), Some("USAAA0000001"));
+    assert_eq!(tracks[1].id, None);
+    assert_eq!(tracks[0], tracks[2]);
+}
+
+#[test]
+fn inconsistent_paging_is_never_returned_as_a_complete_snapshot() {
+    let path = "/v1/me/tracks";
+    for next in [
+        Value::Null,
+        json!("https://api.spotify.com/v1/me/tracks?offset=0"),
+        json!("https://other.invalid/v1/me/playlists?offset=1"),
+    ] {
+        let result = collect_pages(
+            path,
+            |_| Ok(json!({"offset": 0, "total": 5, "items": [null], "next": next})),
+            |_| Ok(()),
+        );
+        assert_eq!(result.unwrap_err().kind, ErrorKind::InvalidResponse);
+    }
+}
+
+#[test]
+fn local_files_and_episodes_can_never_be_used_as_target_track_ids() {
+    let id = "1234567890123456789012";
+    let local = track_row(&json!({"id": id, "type": "track", "name": "Local"}), true);
+    let episode = track_row(
+        &json!({"id": id, "type": "episode", "name": "Episode"}),
+        false,
+    );
+    assert_eq!(local.title, "Local");
+    assert_eq!(local.id, None);
+    assert_eq!(episode.id, None);
+}
+
+#[test]
+fn converts_cover_to_base64_jpeg_within_upload_limit() {
+    let source = image::DynamicImage::new_rgba8(20, 20);
+    let mut encoded = Cursor::new(Vec::new());
+    source
+        .write_to(&mut encoded, image::ImageFormat::Png)
+        .unwrap();
+    let payload = cover_payload(encoded.get_ref()).unwrap();
+    assert!(payload.len() <= MAX_COVER_BYTES);
+    let bytes = STANDARD.decode(payload).unwrap();
+    assert_eq!(
+        image::guess_format(&bytes).unwrap(),
+        image::ImageFormat::Jpeg
+    );
+}
