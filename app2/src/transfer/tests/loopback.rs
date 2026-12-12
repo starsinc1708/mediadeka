@@ -347,10 +347,7 @@ fn additive_union_reconciles_lost_ack_and_restarts_after_partial_failure() {
     });
     let updated = save_renewal(&store, &rotated, &account).unwrap();
     release.join().unwrap();
-    assert_eq!(
-        store.credentials(&updated).unwrap(),
-        Some(rotated.credentials)
-    );
+    assert!(store.credentials(&updated).unwrap() == Some(rotated.credentials));
     drop(saved);
     assert!(store.accounts().unwrap().is_empty());
 }
