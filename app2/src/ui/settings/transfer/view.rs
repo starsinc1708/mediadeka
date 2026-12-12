@@ -790,6 +790,11 @@ impl MainView {
         } else {
             label.to_owned()
         };
+        let label = if let Some(seconds) = job.cooldown.filter(|_| !stopping) {
+            trf!("transfer.spotify-cooldown", seconds)
+        } else {
+            label
+        };
         Some(
             div()
                 .id("transfer-working")

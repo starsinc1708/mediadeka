@@ -73,3 +73,52 @@ fn converts_cover_to_base64_jpeg_within_upload_limit() {
         image::ImageFormat::Jpeg
     );
 }
+
+#[test]
+fn playlist_cooldown_stops_on_cancellation_quota_unknown_write_and_long_delay() {
+    use std::sync::atomic::Ordering;
+    for kind in [
+        ErrorKind::Network,
+        ErrorKind::Rejected,
+        ErrorKind::RateLimited {
+            retry_at: Instant::now() + Duration::from_secs(600),
+        },
+    ] {
+        let mut count = 0;
+        let result = playlist_call(&AtomicBool::new(false), || {
+            count += 1;
+            Err::<(), _>(ProviderError::new(kind, "test"))
+        });
+        assert_eq!(result.unwrap_err().kind, kind);
+        assert_eq!(count, 1);
+    }
+    let cancel = AtomicBool::new(false);
+    let result = playlist_call(&cancel, || {
+        cancel.store(true, Ordering::Release);
+        Err::<(), _>(ProviderError::new(
+            ErrorKind::RateLimited {
+                retry_at: Instant::now() + Duration::from_secs(35),
+            },
+            "test",
+        ))
+    });
+    assert_eq!(result.unwrap_err().kind, ErrorKind::Cancelled);
+}
+#[test]
+fn repeated_playlist_limits_stop_after_two_retries() {
+    let mut count = 0;
+    let result = playlist_call(&AtomicBool::new(false), || {
+        count += 1;
+        Err::<(), _>(ProviderError::new(
+            ErrorKind::RateLimited {
+                retry_at: Instant::now(),
+            },
+            "test",
+        ))
+    });
+    assert!(matches!(
+        result.unwrap_err().kind,
+        ErrorKind::RateLimited { .. }
+    ));
+    assert_eq!(count, 3);
+}

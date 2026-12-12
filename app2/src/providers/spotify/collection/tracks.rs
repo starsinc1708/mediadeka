@@ -65,12 +65,7 @@ static GENERATION: AtomicU64 = AtomicU64::new(0);
 static READ: Flight<Key, Membership> =
     Flight::named(crate::telemetry::diagnostics::spotify_collection());
 
-pub(in crate::providers::spotify) fn contains(
-    credentials: &Credentials,
-    profile: &Profile,
-    id: &str,
-    cancelled: &AtomicBool,
-) -> Result<bool, ProviderError> {
+fn membership_key(credentials: &Credentials, profile: &Profile) -> Result<Key, ProviderError> {
     let Credentials::Spotify {
         librespot: Some(saved),
         ..
@@ -83,13 +78,51 @@ pub(in crate::providers::spotify) fn contains(
         .as_ref()
         .filter(|_| saved.username == profile.id)
         .ok_or_else(super::super::missing_library_profile)?;
+    Ok(Key {
+        scope: binding.collection_key()?,
+        profile: profile.id.clone(),
+        generation: GENERATION.load(Ordering::Acquire),
+    })
+}
+
+fn publish(key: Key, ids: Membership, started: Instant) {
+    let mut slot = SNAPSHOT.lock().unwrap_or_else(PoisonError::into_inner);
+    if GENERATION.load(Ordering::Acquire) == key.generation
+        && slot
+            .as_ref()
+            .is_none_or(|snapshot| snapshot.loaded <= started)
+    {
+        *slot = Some(Snapshot {
+            key,
+            loaded: started,
+            ids,
+        });
+    }
+}
+
+pub(in crate::providers::spotify) fn fresh_likes(
+    credentials: &Credentials,
+    profile: &Profile,
+    cancelled: &AtomicBool,
+) -> Result<Vec<crate::providers::transfer::TransferTrack>, ProviderError> {
+    let key = membership_key(credentials, profile)?;
+    run(credentials, profile, cancelled, async |session| {
+        let started = Instant::now();
+        let ids = ids(session).await?;
+        publish(key, Arc::new(ids.iter().cloned().collect()), started);
+        metadata(session, &ids, true).await
+    })
+}
+
+pub(in crate::providers::spotify) fn contains(
+    credentials: &Credentials,
+    profile: &Profile,
+    id: &str,
+    cancelled: &AtomicBool,
+) -> Result<bool, ProviderError> {
     loop {
         check_cancelled(cancelled)?;
-        let key = Key {
-            scope: binding.collection_key()?,
-            profile: profile.id.clone(),
-            generation: GENERATION.load(Ordering::Acquire),
-        };
+        let key = membership_key(credentials, profile)?;
         let membership = READ.run(&key, Some(cancelled), || {
             if let Some(snapshot) = SNAPSHOT
                 .lock()
@@ -100,19 +133,13 @@ pub(in crate::providers::spotify) fn contains(
             {
                 return Ok(snapshot.ids.clone());
             }
+            let started = Instant::now();
             let set = run(credentials, profile, cancelled, async |session| {
                 Ok(Arc::new(
                     ids(session).await?.into_iter().collect::<HashSet<_>>(),
                 ))
             })?;
-            let mut slot = SNAPSHOT.lock().unwrap_or_else(PoisonError::into_inner);
-            if GENERATION.load(Ordering::Acquire) == key.generation {
-                *slot = Some(Snapshot {
-                    key: key.clone(),
-                    loaded: Instant::now(),
-                    ids: set.clone(),
-                });
-            }
+            publish(key.clone(), set.clone(), started);
             Ok(set)
         })?;
         if GENERATION.load(Ordering::Acquire) == key.generation {

@@ -15,6 +15,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 
+pub(crate) use crate::providers::transfer::spotify_cooldown_seconds;
 pub(crate) use choices::{Choice, save_choice};
 use std::{
     fs::{File, OpenOptions},
@@ -232,6 +233,7 @@ impl<'a> Engine<'a> {
             accounts(&store, expected)?.ok_or_else(|| crate::tr!("transfer.connect").to_owned())?;
         let (accounts, api, renew_at) = Self::prepare(&store, &sp, &ya, cancel)?;
         let journal = Journal::open(&store, accounts.clone()).map_err(message)?;
+        restore_cooldown(&journal)?;
         Ok(Self {
             store,
             accounts,
@@ -326,6 +328,40 @@ impl<'a> Engine<'a> {
     }
 }
 
+fn restore_cooldown(journal: &Journal) -> Result<()> {
+    if let Some(deadline) = journal
+        .get::<i64>("spotify-web-resume", "")
+        .map_err(message)?
+    {
+        let remaining = deadline.saturating_sub(chrono::Utc::now().timestamp());
+        if remaining > 0 && spotify_cooldown_seconds().is_none() {
+            crate::providers::transfer::restore_spotify_cooldown(std::time::Duration::from_secs(
+                remaining as u64,
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn finish_request<T>(journal: &Journal, result: Result<T>) -> Result<T> {
+    if let Some(seconds) = spotify_cooldown_seconds() {
+        let deadline = chrono::Utc::now()
+            .timestamp()
+            .saturating_add(i64::try_from(seconds).unwrap_or(i64::MAX))
+            .saturating_add(1);
+        let previous = journal
+            .get::<i64>("spotify-web-resume", "")
+            .map_err(message)?
+            .unwrap_or_default();
+        if deadline > previous.saturating_add(2) {
+            journal
+                .put("spotify-web-resume", "", &deadline)
+                .map_err(message)?;
+        }
+    }
+    result
+}
+
 pub(crate) fn playlists(
     direction: Direction,
     cancel: &AtomicBool,
@@ -333,7 +369,10 @@ pub(crate) fn playlists(
 ) -> Result<Vec<Playlist>> {
     let engine = Engine::new(Store::open_default().map_err(message)?, cancel, expected)?;
     let source = usize::from(direction == Direction::YandexToSpotify);
-    let lists = engine.api[source].playlists(cancel).map_err(message)?;
+    let lists = finish_request(
+        &engine.journal,
+        engine.api[source].playlists(cancel).map_err(message),
+    )?;
     engine.guard()?;
     Ok(lists
         .into_iter()
@@ -363,7 +402,8 @@ pub(crate) fn preview(
             .put("pending", "", &request)
             .map_err(message)?;
     }
-    engine.preview(request, progress)
+    let result = engine.preview(request, progress);
+    finish_request(&engine.journal, result)
 }
 
 pub(crate) fn apply(plan: &Plan, cancel: &AtomicBool, progress: Progress<'_>) -> Result<Report> {
@@ -377,8 +417,9 @@ pub(crate) fn apply(plan: &Plan, cancel: &AtomicBool, progress: Progress<'_>) ->
     }
     let [spotify, yandex] = plan.profiles.clone();
     let pair = (spotify, yandex);
-    Engine::new(Store::open_default().map_err(message)?, cancel, &pair)?
-        .apply(plan, progress, false)
+    let mut engine = Engine::new(Store::open_default().map_err(message)?, cancel, &pair)?;
+    let result = engine.apply(plan, progress, false);
+    finish_request(&engine.journal, result)
 }
 
 pub(crate) type Expected<'a> = &'a (String, String);
@@ -401,6 +442,7 @@ pub(crate) fn pending(expected: Expected<'_>) -> Result<Option<Request>> {
     let Some(journal) = settings(expected)? else {
         return Ok(None);
     };
+    restore_cooldown(&journal)?;
     Ok(journal
         .get::<Option<Request>>("pending", "")
         .map_err(message)?

@@ -1,4 +1,8 @@
-use std::{io::Cursor, sync::atomic::AtomicBool};
+use std::{
+    io::Cursor,
+    sync::atomic::AtomicBool,
+    time::{Duration, Instant},
+};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use image::{ImageReader, Limits, codecs::jpeg::JpegEncoder, imageops::FilterType};
@@ -24,6 +28,49 @@ const PLAYLIST_FIELDS: &str =
     "id,name,description,images,owner(id),snapshot_id,items(total),tracks(total)";
 const MAX_COVER_BYTES: usize = 256_000;
 
+pub(in crate::providers) fn playlist_call<T>(
+    cancelled: &AtomicBool,
+    mut request: impl FnMut() -> Result<T, ProviderError>,
+) -> Result<T, ProviderError> {
+    let deadline = Instant::now() + Duration::from_secs(120);
+    let mut attempt = 0;
+    loop {
+        check_cancelled(cancelled)?;
+        let result = request();
+        #[cfg(test)]
+        if let Err(ProviderError {
+            kind: ErrorKind::RateLimited { retry_at },
+            ..
+        }) = &result
+        {
+            eprintln!(
+                "Spotify Web API playlist attempt {} cooldown {:?}",
+                attempt + 1,
+                retry_at.saturating_duration_since(Instant::now())
+            );
+        }
+        match result {
+            Err(error) if attempt < 2 => {
+                let ErrorKind::RateLimited { retry_at } = error.kind else {
+                    return Err(error);
+                };
+                let Some(resume) = retry_at.checked_add(Duration::from_millis(500)) else {
+                    return Err(error);
+                };
+                if resume > deadline {
+                    return Err(error);
+                }
+                attempt += 1;
+                crate::providers::transport::wait_for(
+                    Some(cancelled),
+                    resume.saturating_duration_since(Instant::now()),
+                )?;
+            }
+            result => return result,
+        }
+    }
+}
+
 pub(in crate::providers) fn playlists(
     session: &Session,
     cancelled: &AtomicBool,
@@ -38,15 +85,7 @@ pub(in crate::providers) fn likes(
     cancelled: &AtomicBool,
 ) -> Result<Vec<TransferTrack>, ProviderError> {
     if tracks::enabled(&session.credentials) {
-        return tracks::run(
-            &session.credentials,
-            &session.profile,
-            cancelled,
-            async |sp| {
-                let ids = tracks::ids(sp).await?;
-                tracks::metadata(sp, &ids, true).await
-            },
-        );
+        return tracks::fresh_likes(&session.credentials, &session.profile, cancelled);
     }
     pages(session, "/v1/me/tracks", 50, cancelled, |row| {
         Ok(track_row(&row["track"], false))
@@ -66,6 +105,13 @@ pub(in crate::providers) fn playlist(
         return Err(invalid_response(PROVIDER));
     }
     let revision = field(&meta, "snapshot_id").ok_or_else(|| invalid_response(PROVIDER))?;
+    if playlist.track_count == Some(0) {
+        return Ok(PlaylistContent {
+            playlist,
+            tracks: Vec::new(),
+            revision: Some(revision),
+        });
+    }
     let tracks = match pages(session, &format!("{path}/items"), 100, cancelled, |row| {
         let item = row
             .get("item")
@@ -186,11 +232,13 @@ pub(in crate::providers) fn create_playlist(
     if let Some(description) = description {
         body["description"] = json!(description);
     }
-    let data = transfer::write_json(PROVIDER, cancelled, || {
-        agent()
-            .post(api_url("/v1/me/playlists"))
-            .header("Authorization", authorization)
-            .send_json(body)
+    let data = playlist_call(cancelled, || {
+        transfer::write_json(PROVIDER, cancelled, || {
+            agent()
+                .post(api_url("/v1/me/playlists"))
+                .header("Authorization", &authorization)
+                .send_json(&body)
+        })
     })?;
     playlist_id(&data).ok_or_else(|| invalid_response(PROVIDER))
 }
@@ -221,11 +269,13 @@ fn update_playlist(
 ) -> Result<(), ProviderError> {
     validate_playlist(id)?;
     let authorization = authorization(session, cancelled)?;
-    transfer::request(PROVIDER, cancelled, || {
-        agent()
-            .put(api_url(&format!("/v1/playlists/{id}")))
-            .header("Authorization", authorization)
-            .send_json(body)
+    playlist_call(cancelled, || {
+        transfer::request(PROVIDER, cancelled, || {
+            agent()
+                .put(api_url(&format!("/v1/playlists/{id}")))
+                .header("Authorization", &authorization)
+                .send_json(&body)
+        })
     })?;
     Ok(())
 }
@@ -250,12 +300,14 @@ pub(in crate::providers) fn set_playlist_cover(
         .map_err(|error| crate::providers::transport::network(PROVIDER, error))?;
     check_cancelled(cancelled)?;
     let jpeg = cover_payload(&bytes)?;
-    transfer::request(PROVIDER, cancelled, || {
-        agent()
-            .put(api_url(&format!("/v1/playlists/{id}/images")))
-            .header("Authorization", authorization)
-            .header("Content-Type", "image/jpeg")
-            .send(jpeg)
+    playlist_call(cancelled, || {
+        transfer::request(PROVIDER, cancelled, || {
+            agent()
+                .put(api_url(&format!("/v1/playlists/{id}/images")))
+                .header("Authorization", &authorization)
+                .header("Content-Type", "image/jpeg")
+                .send(jpeg.as_str())
+        })
     })?;
     Ok(true)
 }
@@ -270,11 +322,13 @@ pub(in crate::providers) fn append(
     validate_playlist(id)?;
     let uris = track_uris(tracks)?;
     let authorization = authorization(session, cancelled)?;
-    let data = transfer::write_json(PROVIDER, cancelled, || {
-        agent()
-            .post(api_url(&format!("/v1/playlists/{id}/items")))
-            .header("Authorization", authorization)
-            .send_json(json!({"uris": uris, "position": position}))
+    let data = playlist_call(cancelled, || {
+        transfer::write_json(PROVIDER, cancelled, || {
+            agent()
+                .post(api_url(&format!("/v1/playlists/{id}/items")))
+                .header("Authorization", &authorization)
+                .send_json(json!({"uris": uris, "position": position}))
+        })
     })?;
     field(&data, "snapshot_id")
         .map(Some)
@@ -315,12 +369,14 @@ pub(in crate::providers) fn remove_temporary_playlist(
 ) -> Result<(), ProviderError> {
     validate_playlist(id)?;
     let authorization = authorization(session, cancelled)?;
-    transfer::request(PROVIDER, cancelled, || {
-        agent()
-            .delete(api_url("/v1/me/library"))
-            .query("uris", format!("spotify:playlist:{id}"))
-            .header("Authorization", authorization)
-            .call()
+    playlist_call(cancelled, || {
+        transfer::request(PROVIDER, cancelled, || {
+            agent()
+                .delete(api_url("/v1/me/library"))
+                .query("uris", format!("spotify:playlist:{id}"))
+                .header("Authorization", &authorization)
+                .call()
+        })
     })?;
     Ok(())
 }
@@ -332,13 +388,20 @@ fn get(
     cancelled: &AtomicBool,
 ) -> Result<Value, ProviderError> {
     let authorization = authorization(session, cancelled)?;
-    transfer::read_json(PROVIDER, cancelled, || {
-        agent()
-            .get(api_url(path))
-            .query_pairs(query.iter().copied())
-            .header("Authorization", authorization)
-            .call()
-    })
+    let request = || {
+        transfer::read_json(PROVIDER, cancelled, || {
+            agent()
+                .get(api_url(path))
+                .query_pairs(query.iter().copied())
+                .header("Authorization", &authorization)
+                .call()
+        })
+    };
+    if path == "/v1/me/playlists" || path.starts_with("/v1/playlists/") {
+        playlist_call(cancelled, request)
+    } else {
+        request()
+    }
 }
 
 fn pages<T>(

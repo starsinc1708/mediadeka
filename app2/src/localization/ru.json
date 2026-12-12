@@ -1,4 +1,12 @@
 {
+  "transfer.spotify-cooldown": "Spotify ограничил запросы на {seconds} с.",
+  "transfer.read-likes": "Чтение лайков",
+  "transfer.write-likes": "Сохранение лайков",
+  "transfer.list-playlists": "Загрузка списка плейлистов",
+  "transfer.read-playlist": "Чтение плейлиста",
+  "transfer.create-playlist": "Создание плейлиста",
+  "transfer.append-tracks": "Добавление треков",
+  "transfer.waiting-limit": "Запрос не отправлен из-за ограничения сервиса.",
   "transfer.retry-save": "Повторить сохранение выбора",
   "navigation.transfer": "Перенос",
   "transfer.new": "Новый перенос",

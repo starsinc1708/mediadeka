@@ -94,13 +94,15 @@ fn spotify_lists(
     let agent = agent();
     let mut result = Vec::new();
     for page in 0..MAX_PAGES {
-        let data: Value = fetch(provider, Some(cancelled), || {
-            agent
-                .get(spotify::api_url("/v1/me/playlists"))
-                .header("Authorization", format!("Bearer {token}"))
-                .query("limit", "50")
-                .query("offset", (page * 50).to_string())
-                .call()
+        let data = spotify::transfer::playlist_call(cancelled, || {
+            super::transfer::read_json(provider, cancelled, || {
+                agent
+                    .get(spotify::api_url("/v1/me/playlists"))
+                    .header("Authorization", format!("Bearer {token}"))
+                    .query("limit", "50")
+                    .query("offset", (page * 50).to_string())
+                    .call()
+            })
         })?;
         let rows = data["items"]
             .as_array()
@@ -138,12 +140,14 @@ fn spotify_can_write(
     id: &str,
     cancelled: &AtomicBool,
 ) -> Result<bool, ProviderError> {
-    let result: Result<Value, _> = fetch(ProviderId::Spotify, Some(cancelled), || {
-        agent
-            .get(spotify::api_url(&format!("/v1/playlists/{id}")))
-            .header("Authorization", format!("Bearer {token}"))
-            .query("fields", "owner(id),collaborative,items(total)")
-            .call()
+    let result = spotify::transfer::playlist_call(cancelled, || {
+        super::transfer::read_json(ProviderId::Spotify, cancelled, || {
+            agent
+                .get(spotify::api_url(&format!("/v1/playlists/{id}")))
+                .header("Authorization", format!("Bearer {token}"))
+                .query("fields", "owner(id),collaborative,items(total)")
+                .call()
+        })
     });
     match result {
         Ok(data) => Ok(data["owner"]["id"].as_str() == Some(&profile.id)
@@ -300,12 +304,14 @@ pub(crate) fn append_guarded(
             if !spotify_can_write(&agent, token, profile, id, cancelled)? {
                 return Err(write_denied());
             }
-            verify_binding()?;
-            let _: Value = fetch_once(provider, Some(cancelled), || {
-                agent
-                    .post(spotify::api_url(&format!("/v1/playlists/{id}/items")))
-                    .header("Authorization", format!("Bearer {token}"))
-                    .send_json(json!({"uris":[format!("spotify:track:{track}")]}))
+            spotify::transfer::playlist_call(cancelled, || {
+                verify_binding()?;
+                super::transfer::write_json(provider, cancelled, || {
+                    agent
+                        .post(spotify::api_url(&format!("/v1/playlists/{id}/items")))
+                        .header("Authorization", format!("Bearer {token}"))
+                        .send_json(json!({"uris":[format!("spotify:track:{track}")]}))
+                })
             })?;
         }
         (ProviderId::YandexMusic, Credentials::YandexMusic { access_token, .. }) => {

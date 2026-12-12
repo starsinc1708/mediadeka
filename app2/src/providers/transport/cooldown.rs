@@ -144,6 +144,34 @@ impl fmt::Display for Limit {
 
 impl std::error::Error for Limit {}
 
+pub(in crate::providers) fn restore_rate_limit(uri: &Uri, delay: Duration) {
+    let Some(origin) = Origin::from_uri(uri) else {
+        return;
+    };
+    let now = Instant::now();
+    COOLDOWNS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .observe(
+            origin,
+            Limit {
+                observed: now,
+                delay,
+                status: StatusCode::TOO_MANY_REQUESTS,
+            },
+            now,
+        );
+}
+
+pub(in crate::providers) fn rate_limit_remaining(uri: &Uri) -> Option<Duration> {
+    let origin = Origin::from_uri(uri)?;
+    let limit = COOLDOWNS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .active(origin, Instant::now())?;
+    (limit.status == StatusCode::TOO_MANY_REQUESTS).then(|| limit.remaining())
+}
+
 pub(crate) fn http_cooldown(
     request: Request<SendBody>,
     next: MiddlewareNext<'_>,

@@ -46,6 +46,26 @@ pub(crate) struct TransferProvider {
     session: Session,
 }
 
+static ORIGIN: std::sync::LazyLock<ureq::http::Uri> = std::sync::LazyLock::new(|| {
+    spotify::api_url("/")
+        .parse()
+        .expect("Spotify Web API origin")
+});
+pub(crate) fn restore_spotify_cooldown(delay: Duration) {
+    transport::restore_rate_limit(&ORIGIN, delay);
+}
+
+pub(crate) fn spotify_cooldown_seconds() -> Option<u64> {
+    transport::rate_limit_remaining(&ORIGIN).map(|d| d.as_secs() + u64::from(d.subsec_nanos() != 0))
+}
+
+fn operation(label: &'static str) -> impl FnOnce(ProviderError) -> ProviderError {
+    move |mut error| {
+        error.message = format!("{label} · {}", error.message);
+        error
+    }
+}
+
 impl TransferProvider {
     pub(crate) fn new(session: &Session) -> Result<Self, ProviderError> {
         if !matches!(
@@ -68,6 +88,7 @@ impl TransferProvider {
             ProviderId::Spotify => spotify::transfer::playlists(&self.session, cancelled),
             _ => yandex::transfer::playlists(&self.session, cancelled),
         }
+        .map_err(operation(crate::tr!("transfer.list-playlists")))
     }
 
     pub(crate) fn likes(
@@ -78,6 +99,7 @@ impl TransferProvider {
             ProviderId::Spotify => spotify::transfer::likes(&self.session, cancelled),
             _ => yandex::transfer::likes(&self.session, cancelled),
         }
+        .map_err(operation(crate::tr!("transfer.read-likes")))
     }
 
     pub(crate) fn playlist(
@@ -89,6 +111,7 @@ impl TransferProvider {
             ProviderId::Spotify => spotify::transfer::playlist(&self.session, id, cancelled),
             _ => yandex::transfer::playlist(&self.session, id, cancelled),
         }
+        .map_err(operation(crate::tr!("transfer.read-playlist")))
     }
 
     pub(crate) fn search(
@@ -117,6 +140,7 @@ impl TransferProvider {
             }
             _ => yandex::transfer::create_playlist(&self.session, title, cancelled),
         }
+        .map_err(operation(crate::tr!("transfer.create-playlist")))
     }
 
     pub(crate) fn set_playlist_title(
@@ -190,6 +214,7 @@ impl TransferProvider {
             }
             _ => yandex::transfer::append(&self.session, id, tracks, revision, position, cancelled),
         }
+        .map_err(operation(crate::tr!("transfer.append-tracks")))
     }
 
     pub(crate) fn save_likes(
@@ -204,6 +229,7 @@ impl TransferProvider {
             ProviderId::Spotify => spotify::transfer::save_likes(&self.session, tracks, cancelled),
             _ => yandex::transfer::save_likes(&self.session, tracks, cancelled),
         }
+        .map_err(operation(crate::tr!("transfer.write-likes")))
     }
 
     #[cfg(test)]
@@ -292,6 +318,8 @@ pub(super) fn request(
             let retry_at = transport::request_rate_limit(&cause);
             let mut error = transport::network(provider, cause);
             if let Some(retry_at) = retry_at {
+                error.message =
+                    format!("{} {}", crate::tr!("transfer.waiting-limit"), error.message);
                 error.kind = ErrorKind::RateLimited { retry_at };
             }
             Err(error)

@@ -173,3 +173,70 @@ fn check(db: &Connection, accounts: &[Account; 2]) -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn transfer_upgrade_preserves_main_layout_and_reopens_pending_work() {
+    for version in [68, 69, 70] {
+        let dir = tempfile::tempdir().unwrap();
+        let old = Store::versioned_fixture(dir.path(), version).unwrap();
+        let db = old.connect().unwrap();
+        db.execute(
+            "INSERT INTO collection_layout VALUES('albums','compact',149)",
+            [],
+        )
+        .unwrap();
+        if version >= 69 {
+            db.execute(
+                "INSERT INTO collection_layout VALUES('artists','grid',198)",
+                [],
+            )
+            .unwrap();
+        }
+        if version >= 70 {
+            db.execute("INSERT INTO track_density(id,density,playlist_widths) VALUES(1,'compact','[123,234]')",[]).unwrap();
+        }
+        drop(db);
+        drop(old);
+        let db = Store::open(dir.path()).unwrap().connect().unwrap();
+        let edge = |kind: &str| {
+            db.query_row(
+                "SELECT card_edge FROM collection_layout WHERE kind=?1",
+                [kind],
+                |r| r.get::<_, i64>(0),
+            )
+            .unwrap()
+        };
+        assert_eq!(edge("albums"), 149);
+        if version >= 69 {
+            assert_eq!(edge("artists"), 198);
+        }
+        if version >= 70 {
+            assert_eq!(
+                db.query_row(
+                    "SELECT playlist_widths FROM track_density WHERE id=1",
+                    [],
+                    |r| r.get::<_, String>(0)
+                )
+                .unwrap(),
+                "[123,234]"
+            );
+        }
+        db.execute(
+            "INSERT INTO transfer_journal VALUES('s','y','pending','','{}',1)",
+            [],
+        )
+        .unwrap();
+        drop(db);
+        let reopened = Store::open(dir.path()).unwrap().connect().unwrap();
+        assert_eq!(
+            reopened
+                .query_row(
+                    "SELECT COUNT(*) FROM transfer_journal WHERE kind='pending'",
+                    [],
+                    |r| r.get::<_, i64>(0)
+                )
+                .unwrap(),
+            1
+        );
+    }
+}

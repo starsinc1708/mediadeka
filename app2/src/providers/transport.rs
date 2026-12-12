@@ -26,9 +26,9 @@ pub(crate) use budget::{Priority, Service, current_priority};
 #[cfg(test)]
 pub(super) use cooldown::DEFAULT_DELAY;
 use cooldown::Limit;
-pub(super) use cooldown::display_delay;
 pub(crate) use cooldown::header_retry_after;
 pub(crate) use cooldown::retry_delay;
+pub(super) use cooldown::{display_delay, rate_limit_remaining, restore_rate_limit};
 pub(crate) use cooldown::{http_cooldown, http_cooldown_for};
 pub(crate) use flight::Flight;
 pub(crate) use retry::{

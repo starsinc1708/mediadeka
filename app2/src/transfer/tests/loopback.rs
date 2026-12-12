@@ -23,6 +23,9 @@ struct State {
     searches: usize,
     playlist: Vec<String>,
     created: bool,
+    limited: std::collections::HashMap<String, std::time::Instant>,
+    reverse: Vec<String>,
+    revision: usize,
     batches: Vec<usize>,
 }
 
@@ -37,7 +40,62 @@ fn yandex(id: u32, title: &str) -> Value {
 impl State {
     fn respond(&mut self, method: &str, url: &str, body: &str) -> (u16, Value) {
         let path = url.split('?').next().unwrap();
+        if method == "POST"
+            && matches!(
+                path,
+                "/v1/me/playlists" | "/v1/playlists/3333333333333333333333/items"
+            )
+        {
+            let start = self.limited.entry(path.to_owned());
+            match start {
+                std::collections::hash_map::Entry::Vacant(slot) => {
+                    slot.insert(std::time::Instant::now());
+                    return (429, json!({"error":{"status":429}}));
+                }
+                std::collections::hash_map::Entry::Occupied(slot) => {
+                    assert!(slot.get().elapsed() >= Duration::from_secs(1))
+                }
+            }
+        }
         let data = match (method, path) {
+            ("POST", "/users/42/playlists/create") => {
+                assert_eq!(self.revision, 0);
+                assert!(body.contains("visibility=private"));
+                self.revision = 1;
+                json!({"result":{"uid":42,"kind":1001,"title":"Temporary"}})
+            }
+            ("POST", "/users/42/playlists/1001/name") => {
+                json!({"result":{"kind":1001,"title":"Source"}})
+            }
+            ("GET", "/users/42/playlists/1001") => {
+                let tracks = self
+                    .reverse
+                    .iter()
+                    .map(|t| {
+                        if t == "10" {
+                            yandex(10, "Night")
+                        } else {
+                            yandex(11, "Day")
+                        }
+                    })
+                    .collect::<Vec<_>>();
+                json!({"result":{"uid":42,"kind":1001,"title":"Source","trackCount":tracks.len(),"revision":self.revision,"tracks":tracks}})
+            }
+            ("POST", "/users/42/playlists/1001/change-relative") => {
+                let fields = url::form_urlencoded::parse(body.as_bytes())
+                    .collect::<std::collections::HashMap<_, _>>();
+                assert_eq!(fields["revision"], self.revision.to_string());
+                let diff: Value = serde_json::from_str(&fields["diff"]).unwrap();
+                assert_eq!(diff[0]["at"], self.reverse.len());
+                let rows = diff[0]["tracks"].as_array().unwrap();
+                assert!(rows.len() <= 50);
+                self.reverse.extend(
+                    rows.iter()
+                        .map(|row| row["id"].as_str().unwrap().to_owned()),
+                );
+                self.revision += 1;
+                json!({"result":{"revision":self.revision}})
+            }
             ("GET", "/v1/me/tracks") => {
                 let mut items = vec![json!({"track":spotify(SONG,"Night")})];
                 if self.spotify {
@@ -55,7 +113,7 @@ impl State {
             ("GET", "/account/status") => json!({"result":{"account":{"uid":42}}}),
             ("GET", "/search") => {
                 self.searches += 1;
-                json!({"result":{"tracks":{"results":[yandex(10,"Night")]}}})
+                json!({"result":{"tracks":{"results":[yandex(10,"Night"),yandex(11,"Day")]}}})
             }
             ("GET", "/v1/search") => {
                 self.searches += 1;
@@ -177,7 +235,12 @@ fn server(listener: TcpListener, state: Arc<Mutex<State>>) {
                 .unwrap()
                 .respond(method, url, std::str::from_utf8(&body).unwrap());
         let reply = json.to_string();
-        write!(stream,"HTTP/1.1 {status} Test\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",reply.len()).unwrap();
+        let retry = if status == 429 {
+            "Retry-After: 1\r\n"
+        } else {
+            ""
+        };
+        write!(stream,"HTTP/1.1 {status} Test\r\n{retry}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",reply.len()).unwrap();
     }
 }
 
@@ -388,7 +451,29 @@ fn additive_union_reconciles_lost_ack_and_restarts_after_partial_failure() {
             .enumerate()
             .all(|(i, id)| id == if i % 2 == 0 { SONG } else { OTHER })
     );
+    assert_eq!(snapshot.limited.len(), 2);
     drop(snapshot);
+    let backwards = Request {
+        direction: Direction::SpotifyToYandex,
+        likes: false,
+        playlists: vec!["3333333333333333333333".into()],
+    };
+    let reverse = preview(backwards.clone(), &pair, &cancel, &|_, _| {}).unwrap();
+    let result = apply(&reverse, &cancel, &|_, _| {}).unwrap();
+    assert_eq!(result.added, 101, "{:?}", result.errors);
+    let repeated = preview(backwards, &pair, &cancel, &|_, _| {}).unwrap();
+    assert_eq!(apply(&repeated, &cancel, &|_, _| {}).unwrap().added, 0);
+    {
+        let s = state.lock().unwrap();
+        assert_eq!(s.revision, 4);
+        assert_eq!(s.reverse.len(), 101);
+        assert!(
+            s.reverse
+                .iter()
+                .enumerate()
+                .all(|(i, id)| id == if i % 2 == 0 { "10" } else { "11" })
+        );
+    }
     let journal = settings(&pair).unwrap().unwrap();
     let item = "1:3333333333333333333333";
     journal
@@ -402,6 +487,16 @@ fn additive_union_reconciles_lost_ack_and_restarts_after_partial_failure() {
             .any(|e| e.contains(crate::tr!("transfer.awaiting")))
     );
     assert_eq!(state.lock().unwrap().batches, [100, 1]);
+    let deadline = chrono::Utc::now().timestamp() + 86400;
+    journal.put("spotify-web-resume", "", &deadline).unwrap();
+    assert!(spotify_cooldown_seconds().is_none());
+    let refused = playlists(Direction::SpotifyToYandex, &cancel, &pair).unwrap_err();
+    assert!(refused.contains(crate::tr!("transfer.waiting-limit")));
+    assert!(spotify_cooldown_seconds().unwrap() > 86000);
+    assert_eq!(
+        journal.get::<i64>("spotify-web-resume", "").unwrap(),
+        Some(deadline)
+    );
     let account = store.preferred_account(YA).unwrap().unwrap();
     let rotated = Session {
         provider: YA,

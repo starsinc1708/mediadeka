@@ -260,10 +260,6 @@ enum Kind {
 }
 
 impl Kind {
-    fn progress(self) -> bool {
-        matches!(self, Self::Preview | Self::Apply | Self::Sync)
-    }
-
     fn cancellable(self) -> bool {
         matches!(
             self,
@@ -346,6 +342,7 @@ enum Outcome {
 struct Working {
     kind: Kind,
     count: (usize, usize),
+    cooldown: Option<u64>,
     started: std::time::Instant,
     cancel: Arc<AtomicBool>,
     _task: Task<()>,
@@ -468,14 +465,16 @@ impl MainView {
                 tokio::select! {
                     biased;
                     result = &mut work => break result,
-                    _ = cx.background_executor().timer(PROGRESS_INTERVAL), if kind.progress() => {
+                    _ = cx.background_executor().timer(PROGRESS_INTERVAL), if kind.cancellable() => {
+                        let cooldown = transfer::spotify_cooldown_seconds();
                         let current = *count.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                         if entity.update(cx, |view, cx| {
                             if let Some(job) = &mut view.transfer.working
                                 && view.transfer.generation == generation
-                                && job.count != current
+                                && (job.count != current || job.cooldown != cooldown)
                             {
                                 job.count = current;
+                                job.cooldown = cooldown;
                                 cx.notify();
                             }
                         }).is_err() {
@@ -491,6 +490,7 @@ impl MainView {
         self.transfer.working = Some(Working {
             kind,
             count: (0, 0),
+            cooldown: None,
             started: std::time::Instant::now(),
             cancel,
             _task: task,

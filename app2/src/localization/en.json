@@ -1,4 +1,12 @@
 {
+  "transfer.spotify-cooldown": "Spotify rate limit · {seconds}s remaining",
+  "transfer.read-likes": "Read liked tracks",
+  "transfer.write-likes": "Save liked tracks",
+  "transfer.list-playlists": "List playlists",
+  "transfer.read-playlist": "Read playlist",
+  "transfer.create-playlist": "Create playlist",
+  "transfer.append-tracks": "Add playlist tracks",
+  "transfer.waiting-limit": "Request held by the service cooldown.",
   "transfer.retry-save": "Retry saving choices",
   "navigation.transfer": "Transfer",
   "transfer.new": "New transfer",

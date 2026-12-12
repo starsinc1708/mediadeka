@@ -252,13 +252,23 @@ fn live_temporary_playlists() {
     let cancel = AtomicBool::new(false);
     let mut failures = vec![];
     for (i, api) in clients.iter().enumerate() {
+        if i == 1 && std::env::var("MEDIADEKA_SPOTIFY_PLAYLIST_ONLY").as_deref() == Ok("1") {
+            continue;
+        }
         let run = || -> Result<()> {
-            let hits = api.search("Mozart", &cancel).map_err(message)?;
-            let selected = hits
-                .into_iter()
-                .filter_map(|t| t.id)
-                .take(2)
-                .collect::<Vec<_>>();
+            let selected = if i == 0 {
+                vec![
+                    "4uLU6hMCjMI75M1A2tKUQC".to_owned(),
+                    "11dFghVXANMlKmJXsNCbNl".to_owned(),
+                ]
+            } else {
+                api.search("Mozart", &cancel)
+                    .map_err(message)?
+                    .into_iter()
+                    .filter_map(|t| t.id)
+                    .take(2)
+                    .collect::<Vec<_>>()
+            };
             if selected.len() != 2 {
                 return Err("target search".into());
             }
@@ -271,6 +281,7 @@ fn live_temporary_playlists() {
             let created = api
                 .create_playlist(&title, Some("Mediadeka test"), &cancel)
                 .map_err(message)?;
+            eprintln!("source {i}: private playlist created");
             let verify = || -> Result<()> {
                 let before = api.playlist(&created, &cancel).map_err(message)?;
                 if before.playlist.title != title
@@ -294,6 +305,7 @@ fn live_temporary_playlists() {
                     &cancel,
                 )
                 .map_err(message)?;
+                eprintln!("source {i}: first append acknowledged");
                 let intermediate = api.playlist(&created, &cancel).map_err(message)?;
                 api.append(
                     &created,
