@@ -9,6 +9,60 @@ sources:
 
 # Состояние работы
 
+## Активная волна · 13 декабря 2026
+
+MAIN LEAD, `codex/TIM-153-active-wave`, `C:/git/mediadeka-open`.
+База main `119bbc70ff35348d5a5563a6cd2af700fe7d9377` ([PR #128](https://github.com/starsinc1708/mediadeka/pull/128)).
+Отдельные worktree в `C:/Users/starsinc/.codex/worktrees/sol-<номер>-1213/mediadeka-open`.
+Проверять текущие ветки и SHA перед продолжением. Для этой группы используются
+Linear и PR, отдельных открытых технических Issues в проверенных карточках нет.
+В работе workflow, docs-sync, quality-review, architecture-review, Rust, GPUI,
+visual-acceptance, technology-research, profiling и defect-diagnosis.
+
+- **Done +1, TIM-185**. Исследование `1a4178b6` вошло в [PR #123](https://github.com/starsinc1708/mediadeka/pull/123).
+  На main проверены [источники и прогоны](research/local-first-acquisition.md),
+  деревья `f423e980` и `8d192e66` совпадают, Windows/Linux/macOS успешны.
+  Sol №3 APPROVED. Приёмка TIM-186 продолжается.
+- **TIM-61 → TIM-102**. [PR #129](https://github.com/starsinc1708/mediadeka/pull/129)
+  вошёл в волну на `c0f44159c341518741f77a3b900d45eda3532551` с деревом
+  `3d3cac25`. [ADR-019](decisions/ADR-019-device-sync.md) принят после
+  APPROVED Sol №2 и №3 на `16e06b6e`. На чистом `de076251` Windows x64
+  `app2/target`, capture,embedded-dxbc, sync_protocol_proof и
+  sync_local_transport 10/10, restart_proof.py 2/2 включая аварийный выход.
+  SHA-256 тестовых EXE в `debug/build/mediadeka/*/out` соответственно
+  `114B56BE305BC4DCF98F09B8AD2873DA8E3A4F40C99DA44CB8486E41DABE9D2C`,
+  `2DBF6A04B6D29321183A3B31E7FCE6B6DE9372C2B92F5C5668078AB0D0B8E8CC`.
+  Следующий шаг — векторы и проверка библиотек. Обмена двух устройств пока нет.
+- **TIM-133**. [PR #132](https://github.com/starsinc1708/mediadeka/pull/132)
+  вошёл на `da456901c84197f0b9f68f713b3b361f7ebde7f8`. Sol №1 APPROVED
+  `5a6f8e4d`. [Методика и команды](media/audio-analysis.md#локальное-сравнение-onnx),
+  чистый `05ce77b7`, артефакты `D:/md-1213/tim133`, Python EXE
+  `C0E7F4802C2A2E06C5357D3CD0834717A0E859E9AAF18112E379DB4D79BA3709`.
+  Оба выхода стабильны в трёх проходах. Разметка субъективного сходства,
+  GPU и платформы кроме Windows остаются открыты. Веса и корпус только локально.
+- **TIM-186 / TIM-100**. [PR #134](https://github.com/starsinc1708/mediadeka/pull/134)
+  вошёл на `18e16b544c225fa6ea9542750b2f1e29c7b24d93`. Sol №3 APPROVED,
+  чистый `796f03e2f9818726c0ff1bc596d4d555d2cbaf9f`, Windows x64,
+  `app2/target/debug/build/mediadeka/e815b4ba3aa41dea/out/mediadeka-e815b4ba3aa41dea.exe`
+  SHA-256 `5C66BD37DBAE8279C8E0BCF155E7BCFBA97D1BCE241225B3A287D675BEC4936E`,
+  capture,embedded-dxbc. Четыре нативные проверки PCM прошли, журнал
+  `D:/md-1213/lead-pcm`. fmt, Clippy всех целей с -D warnings,
+  architecture/docs/comments успешны. [PR #133](https://github.com/starsinc1708/mediadeka/pull/133)
+  Sol №3 исправляет восстановление публикации, target `D:/md-1213/sol186`.
+  Постоянный импорт из HTTP-каталога не подтверждён.
+- **TIM-67 → TIM-153 / TIM-116**. [PR #130](https://github.com/starsinc1708/mediadeka/pull/130)
+  Sol №1, `D:/md-1213/sol153`, проверить принадлежность офлайн-кэша,
+  миграцию и старый клиент. Владелец одобрил барьер версии и откат из
+  предварительной полной копии. [PR #131](https://github.com/starsinc1708/mediadeka/pull/131)
+  Sol №2, `D:/md-1213/sol116/acceptance/d760e7b3`, подтверждён нативный
+  переход A → B с поздним ответом и перезапуском. Довести компактный
+  сценарий, восстановление позиции из подборок и локализацию.
+
+Дальше сверить финальные SHA, результаты ревью и актуальные зависимости.
+Полный CI один раз при интеграции волны в main. Не повторять принятые
+прогоны для неизменённого кода. Затем Spotify, перенос и идентичность,
+начиная с TIM-182, TIM-73 и зависимостей TIM-70.
+
 ## 0.3.2 Preview · Spotify Native · 12 декабря 2026
 
 База main 8205e50f, передача 5928c9ac. Состав выпуска в
