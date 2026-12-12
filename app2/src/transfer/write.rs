@@ -1,21 +1,13 @@
 use super::{
-    matching::{Link, available, key, take},
+    matching::{available, key, take},
     preview::list_key,
     *,
 };
 use crate::{
-    music::{CatalogId, likes::LikeIdentity},
+    music::CatalogId,
     providers::{ErrorKind, ProviderError},
 };
-use std::collections::{HashMap, HashSet};
-
-fn identity(a: &Account, t: &Track) -> LikeIdentity {
-    LikeIdentity {
-        provider: Some(a.provider),
-        profile: Some(a.profile.id.clone()),
-        id: t.id.clone(),
-    }
-}
+use std::collections::HashSet;
 
 fn catalog() -> Result<CatalogId> {
     let mut raw = [0; 16];
@@ -103,63 +95,6 @@ struct Destination {
 }
 
 impl Engine<'_> {
-    fn remember(&mut self, plan: &Plan) -> Result<()> {
-        let mut links = HashMap::<String, Link>::new();
-        let mut conflicts = HashSet::new();
-        for group in &plan.groups {
-            let from = group.from;
-            for row in &plan.rows[group.rows.clone()] {
-                let Some(target) = row.choice() else { continue };
-                let source = &row.source;
-                let item = key(from, &source.id);
-                if row.status == Status::Ambiguous {
-                    let a = &self.accounts[from];
-                    let b = &self.accounts[1 - from];
-                    let source = identity(a, source);
-                    let target = identity(b, target);
-                    let account = b.clone();
-                    crate::music::likes::database(&self.store, move |store| {
-                        store.remember_track_confirmation(&source, &target, &account)
-                    })
-                    .map_err(message)?;
-                }
-                let reverse = key(1 - from, &target.id);
-                let current = self.journal.get::<Link>("match", &item).map_err(message)?;
-                if current
-                    .as_ref()
-                    .is_some_and(|link| link.target.id == target.id)
-                {
-                    continue;
-                }
-                let catalog = match links.get(&reverse) {
-                    Some(link) => link.catalog.clone(),
-                    None => catalog()?,
-                };
-                for (id, a, b) in [(item, source, target), (reverse, target, source)] {
-                    if links.get(&id).is_some_and(|link| link.target.id != b.id) {
-                        conflicts.insert(id);
-                    } else {
-                        links.insert(
-                            id,
-                            Link {
-                                catalog: catalog.clone(),
-                                source: a.clone(),
-                                target: b.clone(),
-                            },
-                        );
-                    }
-                }
-            }
-        }
-        let values = links
-            .iter()
-            .filter(|(k, _)| !conflicts.contains(*k))
-            .map(|(k, v)| serde_json::to_string(v).map(|s| (k.as_str(), s)))
-            .collect::<std::result::Result<Vec<_>, _>>()
-            .map_err(message)?;
-        self.journal.save("match", values).map_err(message)
-    }
-
     fn destination(&self, to: usize, id: Option<&str>) -> Result<Destination> {
         let api = &self.api[to];
         match id {
@@ -314,20 +249,54 @@ impl Engine<'_> {
         if self.profiles() != plan.profiles {
             return Err(crate::tr!("playlist-backend.account-changed").into());
         }
+        let mut report = Report::default();
+        let result = self.execute(plan, progress, automatic, &mut report);
+        if let Err(error) = &result {
+            report.errors.push(error.clone());
+        }
+        let clear_pending = !automatic && result.is_ok() && report.errors.is_empty();
+        self.record_history(&plan.request, &report, automatic, clear_pending)?;
+        result.map(|()| report)
+    }
+
+    pub(super) fn record_history(
+        &self,
+        request: &Request,
+        report: &Report,
+        automatic: bool,
+        clear_pending: bool,
+    ) -> Result<()> {
+        let now = chrono::Utc::now();
+        let item = format!("{:020}:{}", now.timestamp_micros(), catalog()?);
+        let entry = HistoryEntry {
+            request: request.clone(),
+            report: report.clone(),
+            timestamp: now.timestamp(),
+            automatic,
+        };
+        self.journal
+            .record_history(&item, &entry, clear_pending)
+            .map_err(message)
+    }
+
+    fn execute(
+        &mut self,
+        plan: &Plan,
+        progress: Progress<'_>,
+        automatic: bool,
+        report: &mut Report,
+    ) -> Result<()> {
         self.ensure_sync(plan, automatic)?;
         if !automatic {
             self.journal
                 .put("pending", "", &plan.request)
-                .map_err(message)?
+                .map_err(message)?;
         }
-        self.remember(plan)?;
-        let mut report = Report::default();
         progress(0, plan.rows.len());
         for group in &plan.groups {
             self.refresh_access()?;
             self.ensure_sync(plan, automatic)?;
-            let result = self.send_group(plan, group, progress, automatic, &mut report);
-            if let Err(error) = result {
+            if let Err(error) = self.send_group(plan, group, progress, automatic, report) {
                 check(self.cancel)?;
                 report.errors.push(format!(
                     "{} · {error}",
@@ -339,12 +308,7 @@ impl Engine<'_> {
                 break;
             }
         }
-        if !automatic && report.errors.is_empty() {
-            self.journal
-                .put("pending", "", &None::<Request>)
-                .map_err(message)?
-        }
-        Ok(report)
+        Ok(())
     }
 
     fn send_group(
