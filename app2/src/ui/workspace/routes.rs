@@ -1267,6 +1267,7 @@ mod tests {
     fn a_space_view_round_trips_without_sources_or_scroll() {
         let location = LibraryLocation {
             query: "найденное".into(),
+            track_filters: Default::default(),
             sources: vec![Scope::Local],
             sort: LibrarySort::Album,
             downloaded: true,

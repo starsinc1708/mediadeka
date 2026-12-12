@@ -128,33 +128,42 @@ fn inspect_encoding(path: &Path) -> Option<TrackEncoding> {
 }
 
 impl LibraryIndex {
-    pub(crate) fn filter_tracks(&mut self, filters: TrackFilters, encodings: &TrackEncodings) {
+    pub(crate) fn filter_tracks(
+        &mut self,
+        filters: TrackFilters,
+        encodings: Option<&TrackEncodings>,
+        scopes: &[super::Scope],
+    ) {
         if filters.count() == 0 {
             return;
         }
         let now = chrono::Utc::now().timestamp();
         let today = now - now.rem_euclid(86_400);
         self.rows
-            .retain(|row| matches(row, filters, encodings, today));
+            .retain(|row| matches(row, filters, encodings, scopes, today));
     }
 }
 
 fn matches(
     row: &LibraryRow,
     filters: TrackFilters,
-    encodings: &TrackEncodings,
+    encodings: Option<&TrackEncodings>,
+    scopes: &[super::Scope],
     today: i64,
 ) -> bool {
     filters
         .added
         .is_none_or(|filter| filter.matches(row.added, today))
         && row.entries().any(|entry| {
+            if !scopes.is_empty() && !scopes.contains(&entry.key.0) {
+                return false;
+            }
             let EntryAction::Track(_, track) = &entry.action else {
                 return false;
             };
             let encoding = match &track.media {
                 Some(Media::File(path)) => encodings
-                    .get(path)
+                    .and_then(|encodings| encodings.get(path))
                     .copied()
                     .unwrap_or(TrackEncoding::Unknown),
                 _ => TrackEncoding::Unknown,
@@ -219,7 +228,7 @@ mod tests {
         let matched = index
             .rows
             .iter()
-            .filter(|row| matches(row, filters, &encodings, today))
+            .filter(|row| matches(row, filters, Some(&encodings), &[], today))
             .map(|row| row.entries().next().unwrap().key.clone())
             .collect::<Vec<_>>();
         assert_eq!(

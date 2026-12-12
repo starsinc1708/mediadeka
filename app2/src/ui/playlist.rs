@@ -180,7 +180,14 @@ impl OpenPlaylist {
         self.complete_snapshot()?.duration
     }
 
-    fn project(&mut self, query: &str, playable_only: bool, sort: Sort, removed: Option<usize>) {
+    fn project(
+        &mut self,
+        query: &str,
+        playable_only: bool,
+        sort: Sort,
+        removed: Option<usize>,
+        unavailable: &[bool],
+    ) {
         let (Content::Loaded(snapshot) | Content::Partial { snapshot, .. }) = &self.content else {
             return;
         };
@@ -194,7 +201,9 @@ impl OpenPlaylist {
         self.visible
             .extend(tokens.iter().enumerate().filter_map(|(index, text)| {
                 (removed != Some(index)
-                    && (!playable_only || playable(&tracks[index]))
+                    && (!playable_only
+                        || (playable(&tracks[index])
+                            && !unavailable.get(index).copied().unwrap_or(false)))
                     && terms.iter().all(|term| {
                         text.title.contains(term)
                             || text.artist.contains(term)
@@ -226,6 +235,12 @@ impl OpenPlaylist {
     }
 }
 
+struct FileFilter {
+    snapshot: std::sync::Weak<snapshot::Snapshot>,
+    unavailable: Vec<bool>,
+    _task: Task<()>,
+}
+
 pub(super) struct PlaylistUi {
     pub(super) search: Entity<TextInput>,
     editor: Entity<TextInput>,
@@ -246,6 +261,7 @@ pub(super) struct PlaylistUi {
     pending_selection: Option<(usize, String)>,
     sort: Sort,
     playable_only: bool,
+    file_filter: Option<FileFilter>,
     selection: selection::Selection,
     column_widths: PlaylistColumnWidths,
     column_widths_changed: bool,
@@ -373,6 +389,7 @@ impl PlaylistUi {
             pending_selection: None,
             sort: Sort::default(),
             playable_only: false,
+            file_filter: None,
             selection: Default::default(),
             column_widths: Default::default(),
             column_widths_changed: false,
@@ -405,7 +422,52 @@ impl PlaylistUi {
         self.project(true, cx);
     }
 
-    fn project(&mut self, preserve_hero_scroll: bool, cx: &App) {
+    fn refresh_file_filter(&mut self, cx: &mut Context<MainView>) {
+        let local = self
+            .open
+            .as_ref()
+            .filter(|open| self.playable_only && matches!(open.target.key, PlaylistKey::Local(_)));
+        let Some(snapshot) = local.and_then(OpenPlaylist::snapshot) else {
+            self.file_filter = None;
+            return;
+        };
+        let source = Arc::downgrade(snapshot);
+        if self
+            .file_filter
+            .as_ref()
+            .is_some_and(|filter| filter.snapshot.ptr_eq(&source))
+        {
+            return;
+        }
+        let snapshot = snapshot.clone();
+        let requested = source.clone();
+        let task = cx.spawn(async move |view, cx| {
+            let unavailable = crate::runtime::disk()
+                .spawn(move || snapshot.unavailable_files())
+                .await;
+            let _ = view.update(cx, |view, cx| {
+                if let Some(filter) = view
+                    .playlist
+                    .file_filter
+                    .as_mut()
+                    .filter(|filter| filter.snapshot.ptr_eq(&requested))
+                {
+                    filter.unavailable = unavailable;
+                    view.playlist.project(true, cx);
+                    view.reset_list_prefetch(cx);
+                    cx.notify();
+                }
+            });
+        });
+        self.file_filter = Some(FileFilter {
+            snapshot: source,
+            unavailable: Vec::new(),
+            _task: task,
+        });
+    }
+
+    fn project(&mut self, preserve_hero_scroll: bool, cx: &mut Context<MainView>) {
+        self.refresh_file_filter(cx);
         let removed = self
             .open
             .as_ref()
@@ -414,7 +476,17 @@ impl PlaylistUi {
             return;
         };
         let previous = self.list.logical_scroll_top();
-        open.project(&self.query, self.playable_only, self.sort, removed);
+        let unavailable = self
+            .file_filter
+            .as_ref()
+            .map_or(&[][..], |filter| filter.unavailable.as_slice());
+        open.project(
+            &self.query,
+            self.playable_only,
+            self.sort,
+            removed,
+            unavailable,
+        );
         self.selection.sync(open);
         let keys = open
             .playlist()

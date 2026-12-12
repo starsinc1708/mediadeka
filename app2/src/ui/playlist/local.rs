@@ -170,7 +170,11 @@ impl PlaylistUi {
         .then_some(*index)
     }
 
-    pub(super) fn undo_local_edit_preview(&mut self, pending: PendingEdit, cx: &gpui::App) {
+    pub(super) fn undo_local_edit_preview(
+        &mut self,
+        pending: PendingEdit,
+        cx: &mut Context<MainView>,
+    ) {
         match pending {
             PendingEdit::Rename { id, saved, .. } => {
                 self.set_local_name(id, &saved);

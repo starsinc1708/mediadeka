@@ -126,8 +126,8 @@ impl TrackTable {
             compact: None,
             filters_open: false,
             filters_anchor: overlay::TriggerBounds::default(),
-            filters_trigger: cx.focus_handle(),
-            filters_first: cx.focus_handle(),
+            filters_trigger: cx.focus_handle().tab_index(32).tab_stop(true),
+            filters_first: cx.focus_handle().tab_index(33).tab_stop(true),
             #[cfg(feature = "capture")]
             search_bounds: overlay::TriggerBounds::default(),
         }

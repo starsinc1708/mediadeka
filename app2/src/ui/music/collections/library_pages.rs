@@ -56,6 +56,7 @@ pub(super) struct LibraryPages {
     current: Option<Arc<LibraryGeneration>>,
     candidate: Option<Arc<LibraryGeneration>>,
     compiled_smart: Option<Arc<SmartProjection>>,
+    encodings: Arc<std::sync::OnceLock<crate::music::library::TrackEncodings>>,
     actions: Arc<()>,
     build: Option<Job>,
     read: Option<Job>,
@@ -744,6 +745,10 @@ impl MainView {
         {
             pages.compiled_smart = None;
         }
+        if !view_only {
+            pages.encodings = Default::default();
+        }
+        let cached_encodings = pages.encodings.clone();
         let compiled = pages.compiled_smart.clone();
         let inputs = compiled.is_none().then(|| {
             let batches = std::iter::once(library.local.clone())
@@ -763,20 +768,22 @@ impl MainView {
         let token = cancelled.clone();
         let task = cx.spawn(async move |view, cx| {
             let check = token.clone();
-            let encodings = if track_filters.quality.is_some() {
+            if track_filters.quality.is_some() && cached_encodings.get().is_none() {
                 let batches = inputs
                     .as_ref()
                     .map(|(batches, _, _)| batches.clone())
                     .unwrap_or_default();
                 let cancelled = check.clone();
-                crate::runtime::disk()
+                let encodings = crate::runtime::disk()
                     .spawn(move || {
                         crate::music::library::inspect_track_encodings(&batches, &cancelled)
                     })
-                    .await
-            } else {
-                Default::default()
-            };
+                    .await;
+                if check.load(Ordering::Acquire) {
+                    return;
+                }
+                let _ = cached_encodings.set(encodings);
+            }
             let result = crate::runtime::database()
                 .spawn(move || {
                     if check.load(Ordering::Acquire) {
@@ -796,7 +803,7 @@ impl MainView {
                     if let Some(downloads) = downloads {
                         index.apply_downloads(&downloads);
                     }
-                    index.filter_tracks(track_filters, &encodings);
+                    index.filter_tracks(track_filters, cached_encodings.get(), &location.sources);
                     if check.load(Ordering::Acquire) {
                         return None;
                     }

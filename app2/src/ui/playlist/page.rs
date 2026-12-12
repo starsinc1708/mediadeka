@@ -90,7 +90,7 @@ impl Layout {
         let fluid_hero = adaptive.map(|content| playlist_hero_size(content.width, compact));
         let fluid_ledger = !compact && usable_width >= 1280.;
         let widths = view.playlist.column_widths;
-        let mut room = (usable_width - 330.).max(0.);
+        let mut room = (table_width.unwrap_or(usable_width) - 330.).max(0.);
         let duration = if narrow {
             44.
         } else {

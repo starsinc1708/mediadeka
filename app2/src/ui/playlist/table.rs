@@ -455,7 +455,6 @@ impl MainView {
                     cx.stop_propagation();
                     return;
                 }
-                view.playlist.selection.reset(index);
                 view.select_track(index, window, cx);
                 if available
                     && (matches!(event, ClickEvent::Keyboard(_)) || event.click_count() > 1)

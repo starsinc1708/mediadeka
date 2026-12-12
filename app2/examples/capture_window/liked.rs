@@ -200,6 +200,9 @@ async fn capture_library(
     }
     capture_selection(view, scene, &directory, cx).await?;
     capture_current_track(view, scene, &directory, cx).await?;
+    view.update(cx, |view, window, cx| {
+        view.reset_player_probe_focus_for_capture(window, cx);
+    })?;
     let evidence = filters::check(view, scene, &directory, all, cx).await?;
     fs::write(
         directory.join("semantics.json"),

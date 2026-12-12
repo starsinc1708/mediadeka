@@ -28,7 +28,7 @@ use super::MatchLinks;
 mod filters;
 mod smart;
 pub(crate) use filters::{
-    TrackAdded, TrackEncoding, TrackFilters, TrackVersion, inspect_track_encodings,
+    TrackAdded, TrackEncoding, TrackEncodings, TrackFilters, TrackVersion, inspect_track_encodings,
 };
 pub(crate) use smart::SmartProjection;
 #[cfg(test)]

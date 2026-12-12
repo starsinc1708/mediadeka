@@ -50,6 +50,7 @@ impl MainView {
         let ui = &mut self.playlist;
         ui.selection = Default::default();
         ui.playable_only = false;
+        ui.file_filter = None;
         ui.open = Some(OpenPlaylist {
             target,
             content: Content::Loading,
