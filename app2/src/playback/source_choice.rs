@@ -27,6 +27,7 @@ pub(crate) enum SourcePreference {
     Priority(SourcePriority),
     Ranked {
         original: bool,
+        uncensored: bool,
         settings: PlaybackPreferences,
     },
     ProfilePriority(ProviderId, Option<String>),
@@ -67,12 +68,7 @@ impl SourcePreference {
     pub(super) fn uses_direct_local_file(&self) -> bool {
         !matches!(
             self,
-            Self::StrictProfile(..)
-                | Self::Only(_)
-                | Self::Ranked {
-                    original: false,
-                    ..
-                }
+            Self::StrictProfile(..) | Self::Only(_) | Self::Ranked { .. }
         )
     }
 

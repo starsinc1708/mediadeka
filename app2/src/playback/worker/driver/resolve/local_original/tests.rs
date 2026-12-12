@@ -231,7 +231,7 @@ fn legacy_track_confirmation_requires_manual_selection_for_acquired_audio() {
         std::slice::from_ref(&local_path)
     );
     assert!(automatic.matching_selection(&store, &entry).is_none());
-    let request = Resolve {
+    let mut request = Resolve {
         generation: 1,
         entry,
         room_account: None,
@@ -252,6 +252,28 @@ fn legacy_track_confirmation_requires_manual_selection_for_acquired_audio() {
         Ok(Route::Ready(source)) if source.source == SoundSource::LocalFile
     ));
 
+    let mut settings = crate::playback::PlaybackPreferences {
+        fallback: false,
+        ..Default::default()
+    };
+    settings.order.swap(0, 3);
+    let explicit = std::mem::replace(
+        &mut request.preference,
+        SourcePreference::Ranked {
+            original: false,
+            uncensored: false,
+            settings,
+        },
+    );
+    assert!(
+        resolve(
+            &request,
+            || Ok(store.clone()),
+            || panic!("network not expected")
+        )
+        .is_err()
+    );
+    request.preference = explicit;
     let mut changed = fs::read(&path).unwrap();
     *changed.last_mut().unwrap() ^= 1;
     fs::write(&path, changed).unwrap();

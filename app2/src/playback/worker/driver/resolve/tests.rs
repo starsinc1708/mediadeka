@@ -195,6 +195,7 @@ fn spotify_sources_keep_local_cache_and_provider_identity_exact() {
     settings.order.swap(0, 1);
     settings.fallback = false;
     request.preference = SourcePreference::Ranked {
+        uncensored: false,
         original: false,
         settings: settings.clone(),
     };
@@ -202,6 +203,7 @@ fn spotify_sources_keep_local_cache_and_provider_identity_exact() {
     settings.order.swap(1, 2);
     settings.fallback = true;
     request.preference = SourcePreference::Ranked {
+        uncensored: false,
         original: false,
         settings: settings.clone(),
     };
@@ -209,6 +211,7 @@ fn spotify_sources_keep_local_cache_and_provider_identity_exact() {
         matches!(resolve(&request), Ok(Route::Ready(input)) if input.candidate == Candidate::MatchedFile(exact.clone()))
     );
     request.preference = SourcePreference::Ranked {
+        uncensored: false,
         original: true,
         settings,
     };

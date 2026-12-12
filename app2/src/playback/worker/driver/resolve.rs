@@ -433,13 +433,17 @@ fn resolve(
     }
     decision.check_cancelled()?;
     let store = open_store();
-    if let SourcePreference::Ranked { original, settings } = &request.preference {
+    if matches!(request.preference, SourcePreference::Ranked { .. }) {
         let store = store.map_err(|error| crate::trf!("playback.source-profile-error", error))?;
         let prepared = request.prefetched.as_ref().and_then(Ticket::ready);
-        if let Some(input) =
-            decision.ranked(&store, &request.entry, *original, settings, prepared)?
-        {
-            return Ok(Route::Ready(Box::new(decision.accept(input))));
+        if let Some(route) = decision.ranked(
+            &store,
+            &request.entry,
+            &request.preference,
+            prepared,
+            download_started,
+        )? {
+            return Ok(route);
         }
         return decision.no_source();
     }
@@ -514,7 +518,7 @@ fn resolve(
     }
     if request.prefer_uncensored
         && let Ok(store) = &store
-        && let Some(stream) = decision.uncensored(store, &request.entry)?
+        && let Some(stream) = decision.uncensored(store, &request.entry, &mut None)?
     {
         return Ok(Route::Ready(Box::new(decision.accept(stream))));
     }
@@ -958,6 +962,7 @@ impl<'a> Decision<'a> {
         &mut self,
         store: &Store,
         entry: &QueueEntry,
+        prepared: &mut Option<Resolved>,
     ) -> Result<Option<Resolved>, Failure> {
         self.check_cancelled()?;
         let Some(recording) = sound::recording(&entry.playlist, &entry.track)
@@ -975,7 +980,7 @@ impl<'a> Decision<'a> {
                         id: id.into(),
                     },
                     crate::tr!("playback.source-original-stream"),
-                    &mut None,
+                    prepared,
                 )?,
                 _ => None,
             },

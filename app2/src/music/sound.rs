@@ -372,6 +372,21 @@ fn isrc_matches(track: &PlaylistTrack, wanted: &str, page: &MusicPage) -> bool {
             .is_none_or(|(seconds, ms)| seconds.abs_diff(ms / 1000) <= DURATION_TOLERANCE_SECS)
 }
 
+pub(crate) fn same_managed_edition(track: &PlaylistTrack, local: &PlaylistTrack) -> bool {
+    use super::identity::{VersionMarker, version_markers};
+    let markers = version_markers(&track.title);
+    matching_album_track(track, local)
+        && markers == version_markers(&local.title)
+        && (markers.contains(&VersionMarker::Clean) ^ markers.contains(&VersionMarker::Explicit))
+        && track
+            .album
+            .as_deref()
+            .zip(local.album.as_deref())
+            .is_some_and(|(left, right)| {
+                !normalized(left).is_empty() && normalized(left) == normalized(right)
+            })
+}
+
 fn same_known_album(left: Option<&str>, right: Option<&str>) -> bool {
     left.filter(|name| !name.trim().is_empty())
         .zip(right.filter(|name| !name.trim().is_empty()))
@@ -444,6 +459,12 @@ mod tests {
         assert!(isrc_matches(&track, "USABC2400123", &page));
         page.duration = Some(200_000);
         assert!(!isrc_matches(&track, "USABC2400123", &page));
+        assert!(!same_managed_edition(&track, &track));
+        track.title = "Song (Explicit)".into();
+        assert!(same_managed_edition(&track, &track));
+        let mut clean = track.clone();
+        clean.title = "Song (Clean)".into();
+        assert!(!same_managed_edition(&track, &clean));
         track.title = "Трек недоступен".into();
         track.artist.clear();
         track.duration = None;

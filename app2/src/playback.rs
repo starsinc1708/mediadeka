@@ -410,7 +410,13 @@ impl Playback {
     }
 
     pub(crate) fn preparation(&self) -> &[UpcomingPreparation] {
-        if self.frame.preparation_revision == self.preparation_revision() {
+        if self.frame.preparation_revision == self.preparation_revision()
+            && self.upcoming().take(self.prefetch_count()).eq(self
+                .frame
+                .preparation
+                .iter()
+                .map(|item| &item.entry))
+        {
             &self.frame.preparation
         } else {
             &[]
@@ -1456,6 +1462,7 @@ impl Playback {
             SourcePriority::Automatic => SourcePreference::Automatic,
             SourcePriority::Original | SourcePriority::Ordered => SourcePreference::Ranked {
                 original: self.source_priority == SourcePriority::Original,
+                uncensored: self.prefer_uncensored,
                 settings: self.playback.clone(),
             },
             SourcePriority::PreferProvider(provider) if !self.playback.fallback => {
@@ -1581,7 +1588,12 @@ impl Playback {
             return None;
         }
         let source_preference = self.profile_source_preference();
-        if !source_preference.uses_direct_local_file() {
+        if !source_preference.uses_direct_local_file()
+            || (self.prefer_uncensored
+                && source_preference == SourcePreference::Automatic
+                && crate::music::sound::recording(&next.playlist, &next.track)
+                    .is_some_and(|track| track.provider == ProviderId::YandexMusic))
+        {
             return None;
         }
         Some(TransitionPlan {

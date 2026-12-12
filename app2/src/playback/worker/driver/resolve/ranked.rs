@@ -1,5 +1,5 @@
 use super::*;
-use crate::playback::{AudioSource, PlaybackPreferences};
+use crate::playback::AudioSource;
 
 impl Decision<'_> {
     pub(super) fn prepare(
@@ -10,8 +10,11 @@ impl Decision<'_> {
     ) -> Result<Option<Resolved>, Failure> {
         self.check_cancelled()?;
         match preference {
-            SourcePreference::Ranked { original, settings } => {
-                return self.ranked(store, entry, *original, settings, None);
+            SourcePreference::Ranked { .. } => {
+                return Ok(match self.ranked(store, entry, preference, None, || {})? {
+                    Some(Route::Ready(input)) => Some(*input),
+                    _ => None,
+                });
             }
             SourcePreference::Only(_) => return Ok(None),
             SourcePreference::StrictProfile(provider, profile)
@@ -81,10 +84,19 @@ impl Decision<'_> {
         &mut self,
         store: &Store,
         entry: &QueueEntry,
-        original: bool,
-        settings: &PlaybackPreferences,
+        preference: &SourcePreference,
         mut prepared: Option<Resolved>,
-    ) -> Result<Option<Resolved>, Failure> {
+        download_started: impl FnOnce(),
+    ) -> Result<Option<Route>, Failure> {
+        let SourcePreference::Ranked {
+            original,
+            ref settings,
+            uncensored,
+        } = *preference
+        else {
+            return Ok(None);
+        };
+        let mut notify = Some(download_started);
         self.check_cancelled()?;
         let recording = sound::recording(&entry.playlist, &entry.track);
         let origin = recording.as_ref().map(|track| track.provider);
@@ -99,7 +111,7 @@ impl Decision<'_> {
             if matches!(entry.track.media, Some(Media::Url(_))) {
                 let link = self.link(entry, Some(store));
                 if link.is_some() || !settings.fallback {
-                    return Ok(link);
+                    return Ok(link.map(|input| self.ready_route(input)));
                 }
             }
             origin.map(AudioSource::Provider).or_else(|| {
@@ -154,13 +166,25 @@ impl Decision<'_> {
                             continue;
                         }
                         self.check_cancelled()?;
+                        if managed
+                            && candidate != Candidate::File
+                            && !store
+                                .acquired_playlist_track(path)
+                                .ok()
+                                .flatten()
+                                .is_some_and(|(_, _, local)| {
+                                    sound::same_managed_edition(&entry.track, &local)
+                                })
+                        {
+                            continue;
+                        }
                         let result = if managed {
                             local_original::select(store, entry, path, candidate, self.cancelled)
                         } else {
                             local_selection(entry, path, candidate, Some(store))
                         };
                         match result {
-                            Ok(file) => return Ok(Some(file)),
+                            Ok(file) => return Ok(Some(self.ready_route(file))),
                             Err(error) => self.note(error),
                         }
                     }
@@ -169,12 +193,19 @@ impl Decision<'_> {
                     if origin == Some(ProviderId::OpenSubsonic) && origin != Some(provider) {
                         continue;
                     }
+                    if uncensored
+                        && provider == ProviderId::YandexMusic
+                        && origin == Some(provider)
+                        && let Some(input) = self.uncensored(store, entry, &mut prepared)?
+                    {
+                        return Ok(Some(self.ready_route(input)));
+                    }
                     if let Some(hit) = cache.take_if(|hit| {
                         hit.account
                             .as_ref()
                             .is_some_and(|owner| owner.provider == provider)
                     }) {
-                        return Ok(Some(hit));
+                        return Ok(Some(self.ready_route(hit)));
                     }
                     let known = candidates.get_or_insert_with(|| known_sources(store, entry, self));
                     let mut found = false;
@@ -187,7 +218,7 @@ impl Decision<'_> {
                         if let Some(input) =
                             self.direct(store, entry, candidate.clone(), evidence, &mut prepared)?
                         {
-                            return Ok(Some(input));
+                            return Ok(Some(self.ready_route(input)));
                         }
                     }
                     if !found
@@ -235,17 +266,33 @@ impl Decision<'_> {
                         if let Some(input) =
                             self.direct(store, entry, candidate, "ISRC", &mut prepared)?
                         {
-                            return Ok(Some(input));
+                            return Ok(Some(self.ready_route(input)));
                         }
+                    }
+                    if matches!(self.preparation, Preparation::Playback)
+                        && !self.downloads.is_empty()
+                        && let Some(route) = album::ranked_original(store, entry, self, || {
+                            if let Some(notify) = notify.take() {
+                                notify();
+                            }
+                        })?
+                    {
+                        return Ok(Some(route));
                     }
                 }
             }
         }
         self.check_cancelled()?;
         Ok(if settings.fallback {
-            cache.or_else(|| self.link(entry, Some(store)))
+            cache
+                .or_else(|| self.link(entry, Some(store)))
+                .map(|input| self.ready_route(input))
         } else {
             None
         })
+    }
+
+    fn ready_route(&self, input: Resolved) -> Route {
+        Route::Ready(Box::new(self.accept(input)))
     }
 }

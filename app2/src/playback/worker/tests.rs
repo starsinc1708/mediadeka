@@ -86,6 +86,22 @@ fn preparation_commands_follow_repeat_shuffle_and_the_configured_window() {
     assert!(next_window().is_empty());
     playback.play_shuffled((4..8).map(make).collect());
     assert_eq!(next_window(), [playback.queued(1).unwrap().1.index]);
+    playback.frame.preparation_revision = playback.preparation_revision();
+    playback.frame.preparation = vec![super::super::UpcomingPreparation {
+        entry: playback.queued(1).unwrap().1.clone(),
+        status: super::super::PreparationStatus::SourceReady,
+    }]
+    .into();
+    assert_eq!(playback.preparation().len(), 1);
+    let id = playback.queued(1).unwrap().0;
+    assert!(playback.remove_upcoming(playback.queue_revision(), id, 1));
+    assert!(playback.preparation().is_empty());
+    assert_eq!(next_window(), [playback.queued(1).unwrap().1.index]);
+    playback.set_playback_preferences(super::super::PlaybackPreferences {
+        prefetch_count: 0,
+        ..Default::default()
+    });
+    assert!(next_window().is_empty());
 }
 
 #[test]
