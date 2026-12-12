@@ -213,6 +213,7 @@ pub(in crate::providers) fn playlist(
         owner: field(row, "owner").map(PlaylistOwner::Named),
         artwork: None,
         link: None,
+        source_revision: None,
         tracks: tracks(row, "entry")?,
     };
     check_cancelled(cancelled)?;

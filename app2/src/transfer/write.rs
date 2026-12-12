@@ -149,7 +149,7 @@ impl Engine<'_> {
                     .playlists(self.cancel)
                     .map_err(message)?
                     .into_iter()
-                    .filter(|p| p.owned && p.title == token && p.private == Some(true));
+                    .filter(|p| p.owned && p.title == token && p.private != Some(false));
                 let Some(created) = found.next() else {
                     return Err(crate::tr!("transfer.uncertain").into());
                 };

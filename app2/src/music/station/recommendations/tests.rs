@@ -105,6 +105,7 @@ fn cached_station_keeps_provenance_and_stops_after_revocation_or_cancellation() 
         owner: None,
         artwork: None,
         link: None,
+        source_revision: None,
         tracks: vec![PlaylistTrack {
             id: "456".into(),
             title: "Трек".into(),

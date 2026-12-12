@@ -21,6 +21,10 @@ pub(super) enum Request<'a> {
         path: &'a str,
         payload: Option<&'a [u8]>,
     },
+    Permission {
+        id: &'a str,
+        payload: Option<&'a [u8]>,
+    },
     Image(&'a [u8]),
 }
 
@@ -51,6 +55,20 @@ pub(super) async fn request(
     };
     let sp = session.spclient();
     let (method, url, content_type, accept, payload) = match request {
+        Request::Permission { id, payload } => (
+            if payload.is_some() {
+                Method::POST
+            } else {
+                Method::GET
+            },
+            format!(
+                "{}/playlist-permission/v1/playlist/{id}/permission/base",
+                sp.base_url().await.map_err(service_error)?
+            ),
+            "application/json",
+            "application/json",
+            payload.unwrap_or_default(),
+        ),
         Request::Image(jpeg) => (
             Method::POST,
             "https://image-upload.spotify.com/v4/playlist".to_owned(),

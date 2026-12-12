@@ -530,6 +530,7 @@ impl Store {
                 owner: None,
                 artwork: None,
                 link: None,
+                source_revision: None,
                 tracks,
             },
             revision: (revision != 0).then_some(revision as u64),

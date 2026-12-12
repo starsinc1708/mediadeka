@@ -3,7 +3,7 @@ use std::{fmt, sync::atomic::AtomicBool};
 use crate::{
     model::{ObjectKind, scoped_key},
     music::spotify_access::{self, AccessError},
-    playlist::PlaylistTrack,
+    playlist::{Playlist, PlaylistTrack},
     providers::{
         ErrorKind, ProviderError, ProviderId, SpotifyPlaylistAdapter, transfer::TransferPlaylist,
     },
@@ -64,23 +64,33 @@ pub(crate) struct Preview {
 pub(crate) fn preview(
     profile: &str,
     id: Option<&str>,
-    rows: Option<&[PlaylistTrack]>,
+    displayed: Option<&Playlist>,
     cancelled: &AtomicBool,
 ) -> Result<Preview, Error> {
     crate::providers::check_cancelled(cancelled)?;
+    let displayed = displayed
+        .map(|playlist| {
+            let revision = playlist
+                .source_revision
+                .as_deref()
+                .filter(|revision| !revision.is_empty())
+                .ok_or(Error::ChangedOrder)?;
+            Ok::<_, Error>((revision, playlist.tracks.as_slice()))
+        })
+        .transpose()?;
     let store = Store::open_default()?;
     let account = bound_account(&store, profile, None)?;
     let (account, credentials) = spotify_access::playlist_access(&store, &account, cancelled)?;
     let (playlist, revision) = if let Some(id) = id {
         let adapter = SpotifyPlaylistAdapter::new(&credentials, &account.profile, cancelled);
-        if rows.is_some() && !SpotifyPlaylistAdapter::native(&credentials) {
+        if displayed.is_some() && !SpotifyPlaylistAdapter::native(&credentials) {
             return Err(ProviderError {
                 kind: ErrorKind::Unavailable,
                 message: tr!("playlist.spotify.reconnect-to-edit").into(),
             }
             .into());
         }
-        let (content, order) = adapter.inspect(id, rows.is_some())?;
+        let (content, order) = adapter.inspect(id, displayed.is_some())?;
         if content.playlist.id != id || !content.playlist.owned {
             return Err(ProviderError {
                 kind: ErrorKind::Rejected,
@@ -88,13 +98,8 @@ pub(crate) fn preview(
             }
             .into());
         }
-        let revision = rows
-            .map(|rows| {
-                content
-                    .revision
-                    .filter(|revision| !revision.is_empty() && same_order(rows, &order))
-                    .ok_or(Error::ChangedOrder)
-            })
+        let revision = displayed
+            .map(|(revision, rows)| verify_order(revision, content.revision, rows, &order))
             .transpose()?;
         (Some(content.playlist), revision)
     } else {
@@ -106,6 +111,17 @@ pub(crate) fn preview(
         playlist,
         revision,
     })
+}
+
+fn verify_order(
+    displayed: &str,
+    current: Option<String>,
+    rows: &[PlaylistTrack],
+    order: &[(String, Option<String>)],
+) -> Result<String, Error> {
+    current
+        .filter(|revision| revision == displayed && same_order(rows, order))
+        .ok_or(Error::ChangedOrder)
 }
 
 fn same_order(rows: &[PlaylistTrack], order: &[(String, Option<String>)]) -> bool {
@@ -318,6 +334,26 @@ mod tests {
         });
         assert!(same_order(&rows, &order));
         assert!(!same_order(&rows[..3], &order));
+        let repeated_rows = [rows[0].clone(), rows[0].clone()];
+        let repeated_order = [order[0].clone(), order[0].clone()];
+        assert!(
+            verify_order(
+                "displayed",
+                Some("displayed".into()),
+                &repeated_rows,
+                &repeated_order
+            )
+            .is_ok()
+        );
+        assert!(matches!(
+            verify_order(
+                "displayed",
+                Some("changed".into()),
+                &repeated_rows,
+                &repeated_order
+            ),
+            Err(Error::ChangedOrder)
+        ));
         let mut reordered = order;
         reordered.swap(0, 2);
         assert!(!same_order(&rows, &reordered));

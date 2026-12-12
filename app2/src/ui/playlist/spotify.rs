@@ -286,7 +286,7 @@ impl MainView {
             return;
         };
         let id = key.as_ref().and_then(playlist_id).map(str::to_owned);
-        let rows = order.as_ref().and_then(Weak::upgrade);
+        let displayed = order.as_ref().and_then(Weak::upgrade);
         self.dismiss_local_editor(window, cx);
         self.dismiss_spotify_editor(window, cx);
         self.playlist.notice = None;
@@ -301,8 +301,7 @@ impl MainView {
                     spotify_playlists::preview(
                         &expected,
                         id.as_deref(),
-                        rows.as_ref()
-                            .map(|snapshot| snapshot.playlist.tracks.as_slice()),
+                        displayed.as_ref().map(|snapshot| &snapshot.playlist),
                         &work_cancelled,
                     )
                 })

@@ -62,6 +62,7 @@ fn verified_playlist_owner_uses_native_route() {
             owner: Some(owner),
             artwork: None,
             link: None,
+            source_revision: None,
             tracks: Vec::new(),
         };
         assert!(

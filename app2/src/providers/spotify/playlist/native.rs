@@ -1,7 +1,6 @@
 use super::super::client::{self, Request};
 use super::*;
 use crate::providers::{playlist_edit::write_denied, transfer::invalid_input};
-use base64::{Engine as _, engine::general_purpose::STANDARD};
 use librespot_protocol::playlist4_external::Op;
 
 pub(super) fn uncertain() -> ProviderError {
@@ -28,7 +27,7 @@ async fn commit(
     path: &str,
     revision: &[u8],
     ops: Vec<Op>,
-) -> Result<(), ProviderError> {
+) -> Result<Option<Vec<u8>>, ProviderError> {
     let payload = changes::edit(revision, ops)?;
     let bytes = post(session, &format!("{path}/changes"), &payload).await?;
     if !bytes.is_empty() {
@@ -36,6 +35,73 @@ async fn commit(
         if result.multiple_heads() {
             return Err(uncertain());
         }
+        if let [revision] = result.resulting_revisions.as_slice()
+            && !revision.is_empty()
+        {
+            return Ok(Some(revision.clone()));
+        }
+    }
+    Ok(None)
+}
+
+fn confirm_revision(expected: Option<&[u8]>, observed: &[u8]) -> Result<(), ProviderError> {
+    if observed.is_empty() || expected != Some(observed) {
+        return Err(uncertain());
+    }
+    Ok(())
+}
+
+async fn permission(session: &Session, id: &str) -> Result<serde_json::Value, ProviderError> {
+    let bytes = timeout(
+        PAGE_TIMEOUT,
+        client::request(session, Request::Permission { id, payload: None }),
+    )
+    .await
+    .map_err(|_| timed_out())??;
+    let value: serde_json::Value =
+        serde_json::from_slice(&bytes).map_err(|_| invalid_response(PROVIDER))?;
+    if !value.is_object() {
+        return Err(invalid_response(PROVIDER));
+    }
+    Ok(value)
+}
+
+fn restriction(permission: &serde_json::Value) -> Option<bool> {
+    match permission["permissionLevel"].as_str()? {
+        "BLOCKED" => Some(true),
+        "VIEWER" | "CONTRIBUTOR" => Some(false),
+        _ => None,
+    }
+}
+
+pub(super) async fn private(session: &Session, id: &str) -> Result<Option<bool>, ProviderError> {
+    Ok(restriction(&permission(session, id).await?))
+}
+
+async fn set_access(session: &Session, id: &str, public: bool) -> Result<(), ProviderError> {
+    let mut current = permission(session, id).await?;
+    if restriction(&current) == Some(!public) {
+        return Ok(());
+    }
+    if restriction(&current).is_none() {
+        return Err(write_denied());
+    }
+    current["permissionLevel"] = if public { "VIEWER" } else { "BLOCKED" }.into();
+    let body = serde_json::to_vec(&current).map_err(|_| invalid_response(PROVIDER))?;
+    timeout(
+        PAGE_TIMEOUT,
+        client::request(
+            session,
+            Request::Permission {
+                id,
+                payload: Some(&body),
+            },
+        ),
+    )
+    .await
+    .map_err(|_| uncertain())??;
+    if private(session, id).await.map_err(|_| uncertain())? != Some(!public) {
+        return Err(uncertain());
     }
     Ok(())
 }
@@ -51,14 +117,18 @@ pub(super) async fn create(
     let id = if let Some(id) = allocated {
         validate_playlist(id).map_err(|_| uncertain())?;
         if let Some(entry) = before.find(id) {
-            if entry.card.owned && entry.card.private == Some(true) && entry.card.title == title {
+            if entry.card.owned
+                && !entry.published
+                && entry.card.title == title
+                && private(session, id).await? == Some(true)
+            {
                 return Ok(id.to_owned());
             }
             return Err(uncertain());
         }
         id.to_owned()
     } else {
-        let body = changes::create(title, description)?;
+        let body = changes::create("Mediadeka", None)?;
         checkpoint("")?;
         let bytes = post(session, "/playlist/v2/playlist", &body).await?;
         let id = changes::created_id(&bytes)?;
@@ -74,10 +144,12 @@ pub(super) async fn create(
         || list.length != Some(0)
         || (allocated.is_some()
             && !list.attributes.name().is_empty()
+            && list.attributes.name() != "Mediadeka"
             && list.attributes.name() != title)
     {
         return Err(uncertain());
     }
+    set_access(session, &id, false).await?;
     if list.attributes.name() != title
         || description.is_some_and(|d| list.attributes.description() != d)
     {
@@ -93,7 +165,11 @@ pub(super) async fn create(
     .await?;
     let after = root(session, None).await.map_err(|_| uncertain())?;
     let entry = after.find(&id).ok_or_else(uncertain)?;
-    if !entry.card.owned || entry.card.private != Some(true) || entry.card.title != title {
+    if !entry.card.owned
+        || entry.published
+        || entry.card.title != title
+        || private(session, &id).await? != Some(true)
+    {
         return Err(uncertain());
     }
     Ok(id)
@@ -163,14 +239,21 @@ pub(super) async fn change_root(
         .filter(|e| e.card.owned)
         .ok_or_else(write_denied)?;
     let op = match public {
-        Some(value) => changes::visibility(entry.position, value),
+        Some(value) => {
+            set_access(session, id, value).await?;
+            changes::visibility(entry.position, value)
+        }
         None => changes::remove(entry.position),
     };
     commit(session, &root_path(session), &before.revision, vec![op]).await?;
     let after = root(session, None).await.map_err(|_| uncertain())?;
     match (public, after.find(id)) {
         (None, None) => Ok(()),
-        (Some(value), Some(entry)) if entry.card.private == Some(!value) => Ok(()),
+        (Some(value), Some(entry))
+            if entry.published == value && private(session, id).await? == Some(!value) =>
+        {
+            Ok(())
+        }
         _ => Err(uncertain()),
     }
 }
@@ -263,12 +346,12 @@ pub(super) async fn insert(
         changes::insert(uris, position as i32)
     };
     let playlist_id = SpotifyId::from_base62(id).map_err(|_| invalid_input(PROVIDER))?;
-    commit(session, &path(id), list.revision(), vec![op]).await?;
+    let expected = commit(session, &path(id), list.revision(), vec![op]).await?;
     let after = page(session, &playlist_id, position)
         .await
         .map_err(|_| uncertain())?;
-    if after.revision().is_empty()
-        || after.revision() == list.revision()
+    confirm_revision(expected.as_deref(), after.revision())?;
+    if after.revision() == list.revision()
         || after.changes_require_resync()
         || after.multiple_heads()
         || usize::try_from(after.length()) != Ok(length + uris.len())
@@ -386,6 +469,14 @@ pub(super) async fn apply(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn insert_never_advances_to_another_clients_revision() {
+        assert!(confirm_revision(Some(&[1, 2]), &[1, 2]).is_ok());
+        assert_eq!(confirm_revision(Some(&[1, 2]), &[1, 3]), Err(uncertain()));
+        assert_eq!(confirm_revision(None, &[1, 3]), Err(uncertain()));
+        assert_eq!(confirm_revision(Some(&[]), &[]), Err(uncertain()));
+    }
+
     #[test]
     fn descending_removal_and_moves_preserve_other_occurrences() {
         let mut order = ["a", "b", "a", "c"].map(str::to_owned).to_vec();

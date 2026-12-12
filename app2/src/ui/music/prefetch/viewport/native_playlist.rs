@@ -135,6 +135,7 @@ fn native_playlist_prefetch_uses_the_rendered_rows() {
                 owner: None,
                 artwork: Some(PLAYLIST_COVER.into()),
                 link: None,
+                source_revision: None,
                 tracks
             })
             .unwrap()

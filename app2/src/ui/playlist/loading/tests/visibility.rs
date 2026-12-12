@@ -86,6 +86,7 @@ fn native_yandex_playlist_visibility_menu() {
             owner: None,
             artwork: None,
             link: Some(format!("https://example.invalid/{id}")),
+            source_revision: None,
             tracks: Vec::new(),
         };
         assert!(

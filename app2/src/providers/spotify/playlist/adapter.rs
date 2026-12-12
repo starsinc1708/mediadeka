@@ -402,6 +402,52 @@ impl<'a> PlaylistAdapter<'a> {
 }
 
 #[cfg(all(test, windows))]
+fn guest_playlist(id: &str) -> Result<bool, ProviderError> {
+    let url = format!("https://open.spotify.com/embed/playlist/{id}");
+    let client = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .timeout_global(Some(std::time::Duration::from_secs(15)))
+        .build()
+        .new_agent();
+    let mut response = client
+        .get(&url)
+        .call()
+        .map_err(|err| transport::network(PROVIDER, err))?;
+    let status = response.status().as_u16();
+    let body = response
+        .body_mut()
+        .with_config()
+        .limit(2 * 1024 * 1024)
+        .read_to_string()
+        .map_err(|err| transport::network(PROVIDER, err))?;
+    let entity = body
+        .split_once("<script id=\"__NEXT_DATA__\" type=\"application/json\">")
+        .and_then(|(_, tail)| tail.split_once("</script>"))
+        .and_then(|(json, _)| serde_json::from_str::<serde_json::Value>(json).ok());
+    let visible = entity
+        .as_ref()
+        .and_then(|root| root.pointer("/props/pageProps/state/data/entity/id"))
+        .and_then(serde_json::Value::as_str);
+    let page_status = entity
+        .as_ref()
+        .and_then(|root| root.pointer("/props/pageProps/status"))
+        .and_then(serde_json::Value::as_u64);
+    eprintln!(
+        "guest embed HTTP {status}, page {page_status:?}, visible={}",
+        visible == Some(id)
+    );
+    if status == 404
+        || (status == 200 && visible.is_none() && matches!(page_status, Some(403 | 404)))
+    {
+        return Ok(false);
+    }
+    if status != 200 || visible != Some(id) {
+        return Err(transport::invalid_response(PROVIDER));
+    }
+    Ok(true)
+}
+
+#[cfg(all(test, windows))]
 #[test]
 #[ignore = "uses a private disposable playlist on a signed-in Spotify account"]
 fn live_native_playlist() -> Result<(), String> {
@@ -461,6 +507,10 @@ fn live_native_playlist() -> Result<(), String> {
             interrupted == Err(native::uncertain()) && &id == allocated,
             "same ID after interrupted create",
         )?;
+        check(
+            guest_playlist("37i9dQZF1DXcBWIGoYBM5M")? && !guest_playlist(&id)?,
+            "independent public control and hidden QA",
+        )?;
         let list = transfer.editable_playlist(&id, &cancel)?;
         check(
             list.playlist.private == Some(true)
@@ -487,11 +537,12 @@ fn live_native_playlist() -> Result<(), String> {
         let opened = crate::providers::read_playlist(PROVIDER, Some(&credentials), &id, &cancel)?;
         let (before, order) = adapter.inspect(&id, true)?;
         check(
-            opened
-                .tracks
-                .iter()
-                .map(|t| (&t.id, &t.added))
-                .eq(order.iter().map(|(id, added)| (id, added))),
+            opened.source_revision == before.revision
+                && opened
+                    .tracks
+                    .iter()
+                    .map(|t| (&t.id, &t.added))
+                    .eq(order.iter().map(|(id, added)| (id, added))),
             "same order on playlist page",
         )?;
         check(keys(order) == batch, "context and repeated batch")?;

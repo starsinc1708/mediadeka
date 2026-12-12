@@ -2,7 +2,6 @@ use super::*;
 use crate::providers::transfer::{
     PlaylistContent, TransferPlaylist, TransferTrack, unavailable_title,
 };
-use base64::{Engine as _, engine::general_purpose::STANDARD};
 
 pub(super) fn validate_root(
     list: &SelectedListContent,
@@ -63,10 +62,7 @@ pub(super) async fn read(
     let first = page(session, &playlist_id, 0).await?;
     let owned = first.owner_username() == session.username();
     let private = if owned {
-        root(session, None)
-            .await?
-            .find(id)
-            .and_then(|e| e.card.private)
+        native::private(session, id).await?
     } else {
         None
     };

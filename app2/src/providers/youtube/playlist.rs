@@ -89,6 +89,7 @@ fn load_playlist(
         owner: owner(header),
         artwork: artwork(header),
         link: Some(format!("{MUSIC_ORIGIN}/playlist?list={id}")),
+        source_revision: None,
         tracks: Vec::new(),
     };
     playlist.tracks = load_track_pages(

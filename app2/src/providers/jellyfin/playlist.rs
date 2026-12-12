@@ -49,6 +49,7 @@ pub(crate) fn playlist(
         owner: None,
         artwork: None,
         link: Some(link(&server, id)),
+        source_revision: None,
         tracks: Vec::new(),
     };
     let mut expected_total = None;

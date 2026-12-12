@@ -15,6 +15,7 @@ fn playlist(order: &[&str]) -> Playlist {
         owner: None,
         artwork: None,
         link: None,
+        source_revision: None,
         tracks: order
             .iter()
             .map(|id| PlaylistTrack {

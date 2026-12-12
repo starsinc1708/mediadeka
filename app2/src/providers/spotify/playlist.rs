@@ -5,6 +5,7 @@ use std::{
 
 use crate::model::reference::{valid_id, valid_playlist_id};
 use crate::providers::transfer::{self, TransferPlaylist};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use image::{ImageReader, Limits, codecs::jpeg::JpegEncoder, imageops::FilterType};
 use librespot_core::{Error, Session, SpotifyId, SpotifyUri};
 use librespot_protocol::{
@@ -108,6 +109,7 @@ struct RootEntry {
     card: TransferPlaylist,
     position: i32,
     editable: bool,
+    published: bool,
 }
 
 struct Root {
@@ -164,6 +166,7 @@ async fn root(session: &Session, limit: Option<usize>) -> Result<Root, ProviderE
             let owned = meta.owner_username() == username;
             entries.push(RootEntry {
                 position: i32::try_from(offset + index).map_err(|_| invalid_response(PROVIDER))?,
+                published: entry.attributes.public(),
                 editable: meta.capabilities.can_edit_items.unwrap_or(owned),
                 card: TransferPlaylist {
                     id: id.to_base62(),
@@ -171,7 +174,7 @@ async fn root(session: &Session, limit: Option<usize>) -> Result<Root, ProviderE
                     description: nonempty(meta.attributes.description()),
                     artwork: playlist_artwork(&meta.attributes),
                     track_count: meta.length.and_then(|n| usize::try_from(n).ok()),
-                    private: Some(!entry.attributes.public()),
+                    private: None,
                     owned,
                 },
             });
@@ -238,6 +241,8 @@ impl adapter::PlaylistAdapter<'_> {
             owner: nonempty(first.owner_username()).map(PlaylistOwner::Named),
             artwork: playlist_artwork(&first.attributes),
             link: Some(format!("https://open.spotify.com/playlist/{id}")),
+            source_revision: (!first.revision().is_empty())
+                .then(|| STANDARD.encode(first.revision())),
             tracks: Vec::new(),
         };
         let mut metadata = HashMap::new();

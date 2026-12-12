@@ -1013,6 +1013,7 @@ fn collections_playlists_and_music_pages_survive_restart_within_their_scope() {
         owner: None,
         artwork: None,
         link: None,
+        source_revision: None,
         tracks: vec![track.clone()],
     };
     let mut page = MusicPage::new(recording(), track.title.clone());

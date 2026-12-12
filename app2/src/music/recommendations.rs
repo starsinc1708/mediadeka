@@ -456,6 +456,7 @@ fn load_source(
                         owner: data.owner.clone(),
                         artwork: data.artwork.clone(),
                         link: data.link.clone(),
+                        source_revision: None,
                         tracks: data
                             .tracks
                             .iter()

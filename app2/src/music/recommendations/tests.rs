@@ -80,6 +80,7 @@ fn list(provider: ProviderId, id: &str, title: &str, ids: &[(&str, &str)]) -> Lo
             owner: None,
             artwork: None,
             link: None,
+            source_revision: None,
             tracks: ids
                 .iter()
                 .map(|&(id, title)| PlaylistTrack {
