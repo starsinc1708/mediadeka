@@ -94,6 +94,7 @@ flowchart TD
     fingerprintCandidates[decision.local-fingerprint-candidates]
     musicscopeComposition[research.musicscope-composition]
     providerExtensions[research.provider-extensions]
+    extensionBoundaries[decision.provider-extension-boundaries]
     deviceSync[research.device-sync]
     deviceSyncResolution[research.device-sync-resolution]
     advancedTechnologyHandoff[research.advanced-technology-handoff]
@@ -437,6 +438,9 @@ flowchart TD
     musicscopeComposition --> identity
     musicscopeComposition -.-> librarySourcePresets
     providerExtensions --> provider
+    extensionBoundaries --> providerExtensions
+    extensionBoundaries --> provider
+    extensionBoundaries --> credentials
     providerExtensions --> auth
     providerExtensions --> http
     providerExtensions --> credentials
