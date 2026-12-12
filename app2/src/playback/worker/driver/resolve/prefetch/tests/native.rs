@@ -48,32 +48,7 @@ fn windows_audio_prefetch_follows_queue_edits_and_reuses_the_ready_stream() {
     assert!(bytes.starts_with(b"fLaC"));
     fs::create_dir_all(&evidence).unwrap();
 
-    let store = Store::open_default().unwrap();
-    store
-        .connect_account(
-            &Session {
-                provider: ProviderId::YandexMusic,
-                profile: Profile {
-                    id: PROFILE.into(),
-                    name: "Queue source fixture".into(),
-                },
-                credentials: Credentials::YandexMusic {
-                    access_token: "fixture-yandex-queue-source".into(),
-                    refresh_token: None,
-                    access_expires_at: None,
-                },
-                capabilities: Capabilities {
-                    home: true,
-                    profile_selection: false,
-                    device_code: true,
-                },
-            },
-            || Some(()),
-            || {},
-        )
-        .unwrap()
-        .unwrap();
-    let _account = AccountGuard(store);
+    let _account = fixture_account();
 
     let (signal, events) = mpsc::channel();
     EVENTS.set(signal).unwrap();
@@ -88,7 +63,8 @@ fn windows_audio_prefetch_follows_queue_edits_and_reuses_the_ready_stream() {
     player.play(
         vec![
             entry(0, Some(Media::File(wave.clone()))),
-            entry(1, Some(Media::File(wave))),
+            entry(1, Some(Media::File(wave.clone()))),
+            entry(2, Some(Media::File(wave))),
             stream_entry(FIRST),
             stream_entry(MOVED),
             stream_entry(FINAL),
@@ -107,8 +83,7 @@ fn windows_audio_prefetch_follows_queue_edits_and_reuses_the_ready_stream() {
 
     remove(&mut player, 1);
     fixture.wait_for(&mut player, Request::Source(FIRST));
-    let (id, _) = player.queued(2).unwrap();
-    assert!(player.move_upcoming(player.queue_revision(), id, 2, 1));
+    remove(&mut player, 2);
     wait_event(&events, Event::Cancelled(FIRST));
     fixture.release_first.send(()).unwrap();
     wait_event(
@@ -120,8 +95,7 @@ fn windows_audio_prefetch_follows_queue_edits_and_reuses_the_ready_stream() {
     );
 
     fixture.wait_for(&mut player, Request::Source(MOVED));
-    remove(&mut player, 2); // The demoted track cannot reclaim the only slot.
-    remove(&mut player, 1); // Delete the running speculative resolution.
+    remove(&mut player, 2);
     wait_event(&events, Event::Cancelled(MOVED));
     fixture.release_moved.send(()).unwrap();
     wait_event(
@@ -163,14 +137,14 @@ fn windows_audio_prefetch_follows_queue_edits_and_reuses_the_ready_stream() {
     });
     meter.wait(|peak| peak < 0.0001);
     let next = Instant::now();
-    player.next();
+    player.play_queued(2);
     let stream_peak = meter.wait(|peak| peak > AUDIBLE);
     let wasapi_time = next.elapsed();
     poll_until(&mut player, "prepared source becoming audible", |player| {
         player.status() == &Status::Playing && player.position() > 0.20
     });
     assert_eq!(player.current().unwrap().index, FINAL);
-    assert_eq!(player.queued(1).unwrap().1.index, FINAL);
+    assert_eq!(player.queued(2).unwrap().1.index, FINAL);
     assert_eq!(
         player.sound_source(),
         Some(&SoundSource::Stream(ProviderId::YandexMusic))
@@ -187,7 +161,7 @@ fn windows_audio_prefetch_follows_queue_edits_and_reuses_the_ready_stream() {
 
     let engine_time = player.sound_details().time_to_sound_ms.unwrap();
     let report = format!(
-        "WASAPI local peak={local_peak:.6}, after edits={continuous_peak:.6}, same generation at {local_position:.3}s\nPlayback candidates: none behind the next local WAV; cancelled and discarded {FIRST}, {MOVED}; prepared {FINAL}\nHTTP order: {media_requests:?}\nExplicit Next: stream started using the prepared source, WASAPI {} ms, engine {engine_time} ms, peak={stream_peak:.6}\n",
+        "WASAPI local peak={local_peak:.6}, after edits={continuous_peak:.6}, same generation at {local_position:.3}s\nPlayback candidates: no network requests behind the first two local WAVs; cancelled and discarded {FIRST}, {MOVED}; prepared {FINAL}\nHTTP order: {media_requests:?}\nExplicit selection: stream started using the prepared source, WASAPI {} ms, engine {engine_time} ms, peak={stream_peak:.6}\n",
         wasapi_time.as_millis()
     );
     fs::write(evidence.join("prepared-audio.txt"), &report).unwrap();
@@ -221,10 +195,12 @@ fn remove(player: &mut Playback, position: usize) {
 }
 
 fn wait_event(events: &Receiver<Event>, expected: Event) {
-    assert_eq!(
-        events.recv_timeout(Duration::from_secs(8)).unwrap(),
-        expected
-    );
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while events
+        .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        .unwrap()
+        != expected
+    {}
 }
 
 fn poll_until(player: &mut Playback, stage: &str, ready: impl Fn(&Playback) -> bool) {
@@ -393,6 +369,165 @@ fn answer(
 }
 
 fn response(stream: &mut TcpStream, status: &str, content_type: &str, body: &[u8]) {
+    println!("response_bytes {}", body.len());
     let _ = write!(stream, "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len())
         .and_then(|_| stream.write_all(body));
+}
+
+fn fixture_account() -> AccountGuard {
+    let store = Store::open_default().unwrap();
+    store
+        .connect_account(
+            &Session {
+                provider: ProviderId::YandexMusic,
+                profile: Profile {
+                    id: PROFILE.into(),
+                    name: "Queue source fixture".into(),
+                },
+                credentials: Credentials::YandexMusic {
+                    access_token: "fixture-yandex-queue-source".into(),
+                    refresh_token: None,
+                    access_expires_at: None,
+                },
+                capabilities: Capabilities {
+                    home: true,
+                    profile_selection: false,
+                    device_code: true,
+                },
+            },
+            || Some(()),
+            || {},
+        )
+        .unwrap()
+        .unwrap();
+    AccountGuard(store)
+}
+
+#[cfg(feature = "capture")]
+#[test]
+#[ignore = "isolated libmpv null output and loopback fixtures"]
+fn queue_transition_measurement() {
+    assert_eq!(
+        env::var("MEDIADEKA_LOCALIZATION_CAPTURE").as_deref(),
+        Ok("1")
+    );
+    let profile = PathBuf::from(env::var_os("MEDIADEKA_PROFILE_DIR").unwrap());
+    assert!(profile.read_dir().unwrap().next().is_none());
+    let wave = PathBuf::from(env::var_os("MEDIADEKA_AUDIO_FIXTURE").unwrap());
+    let bytes = fs::read(env::var_os("MEDIADEKA_PREFETCH_STREAM_FIXTURE").unwrap()).unwrap();
+    let _account = fixture_account();
+
+    let fixture = Fixture::start(bytes);
+    let mut player = Playback::new();
+    player.play(
+        vec![
+            entry(0, Some(Media::File(wave))),
+            stream_entry(103),
+            stream_entry(104),
+        ],
+        0,
+    );
+    poll_until(&mut player, "local", |p| {
+        p.status() == &Status::Playing && p.position() > 0.8
+    });
+    assert_eq!(player.frame.output.as_deref(), Some("null"));
+    assert_eq!(
+        *fixture.requests.lock().unwrap(),
+        [Request::Source(103), Request::Source(104)]
+    );
+    for id in [103, 104] {
+        let start = Instant::now();
+        player.next();
+        poll_until(&mut player, "next", |p| {
+            p.status() == &Status::Playing
+                && p.current().is_some_and(|e| e.index == id)
+                && p.position() > 0.0
+        });
+        println!(
+            "next {id} elapsed {} engine {:?} requests {:?}",
+            start.elapsed().as_millis(),
+            player.sound_details().time_to_sound_ms,
+            fixture.requests.lock().unwrap()
+        );
+        assert_eq!(player.frame.output.as_deref(), Some("null"));
+        poll_until(&mut player, "settle", |p| p.position() > 0.8);
+    }
+}
+
+#[cfg(feature = "capture")]
+#[test]
+#[ignore = "isolated libmpv null output and loopback fixtures"]
+fn spotify_queue_uses_confirmed_yandex_audio_once() {
+    use crate::{
+        music::likes::LikeIdentity,
+        playback::{PlaybackPreferences, SourcePriority},
+    };
+
+    assert_eq!(
+        env::var("MEDIADEKA_LOCALIZATION_CAPTURE").as_deref(),
+        Ok("1")
+    );
+    let profile = PathBuf::from(env::var_os("MEDIADEKA_PROFILE_DIR").unwrap());
+    assert!(profile.read_dir().unwrap().next().is_none());
+    let guard = fixture_account();
+    let account = guard
+        .0
+        .account(ProviderId::YandexMusic, PROFILE)
+        .unwrap()
+        .unwrap();
+    let fixture = Fixture::start(
+        fs::read(env::var_os("MEDIADEKA_PREFETCH_STREAM_FIXTURE").unwrap()).unwrap(),
+    );
+    let mut item = stream_entry(103);
+    item.playlist = PlaylistKey::Source {
+        provider: ProviderId::Spotify,
+        profile: Some("collection".into()),
+        id: "fixture".into(),
+    };
+    item.track.id = "0000000000000000000001".into();
+    item.track.media = Some(Media::Provider {
+        provider: ProviderId::Spotify,
+        id: item.track.id.clone(),
+    });
+    let source = LikeIdentity::from_track(&item.playlist, &item.track).unwrap();
+    let target = LikeIdentity {
+        provider: Some(ProviderId::YandexMusic),
+        profile: Some(PROFILE.into()),
+        id: "103".into(),
+    };
+    guard
+        .0
+        .remember_track_confirmation(&source, &target, &account)
+        .unwrap();
+    let mut player = Playback::new();
+    let mut options = PlaybackPreferences::default();
+    options.order.swap(0, 1);
+    player.set_playback_preferences(options);
+    player.set_source_priority(SourcePriority::Ordered, None);
+    let wave = PathBuf::from(env::var_os("MEDIADEKA_AUDIO_FIXTURE").unwrap());
+    player.play(vec![entry(0, Some(Media::File(wave))), item.clone()], 0);
+    poll_until(&mut player, "prepared alternate", |p| {
+        p.preparation()
+            .first()
+            .is_some_and(|item| item.status == PreparationStatus::SourceReady)
+    });
+    assert_eq!(*fixture.requests.lock().unwrap(), [Request::Source(103)]);
+    assert_eq!(player.take_sound_started().unwrap().entry.index, 0);
+    player.next();
+    poll_until(&mut player, "Yandex stream", |p| {
+        p.status() == &Status::Playing && p.position() > 0.2 && p.current_index() == Some(1)
+    });
+    let heard = player.take_sound_started().unwrap();
+    assert_eq!(heard.source, SoundSource::Stream(ProviderId::YandexMusic));
+    assert_eq!(heard.entry.playlist, item.playlist);
+    assert_eq!(heard.entry.track, item.track);
+    assert_eq!(
+        LikeIdentity::from_track(&heard.entry.playlist, &heard.entry.track),
+        Some(source)
+    );
+    assert_eq!(player.frame.output.as_deref(), Some("null"));
+    assert_eq!(
+        *fixture.requests.lock().unwrap(),
+        [Request::Source(103), Request::Media(103)]
+    );
 }

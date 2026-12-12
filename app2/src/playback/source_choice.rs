@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::providers::ProviderId;
 
-use super::{AudioQuality, SoundSource};
+use super::{AudioQuality, PlaybackPreferences, SoundSource};
 use crate::storage::Account;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -25,6 +25,10 @@ pub(crate) enum SourcePreference {
     #[default]
     Automatic,
     Priority(SourcePriority),
+    Ranked {
+        original: bool,
+        settings: PlaybackPreferences,
+    },
     ProfilePriority(ProviderId, Option<String>),
     StrictProfile(ProviderId, Option<String>),
     Only(SourceKey),
@@ -61,11 +65,15 @@ impl SourcePreference {
     }
 
     pub(super) fn uses_direct_local_file(&self) -> bool {
-        !matches!(self, Self::StrictProfile(..) | Self::Only(_))
-    }
-
-    pub(super) fn strict_provider(&self) -> Option<ProviderId> {
-        self.strict_target().map(|(provider, _)| provider)
+        !matches!(
+            self,
+            Self::StrictProfile(..)
+                | Self::Only(_)
+                | Self::Ranked {
+                    original: false,
+                    ..
+                }
+        )
     }
 
     pub(super) fn strict_target(&self) -> Option<(ProviderId, Option<&str>)> {
@@ -76,7 +84,7 @@ impl SourcePreference {
     }
 
     pub(super) fn allows_prefetch(&self) -> bool {
-        self.strict_provider().is_none()
+        !matches!(self, Self::Only(_))
     }
 }
 
@@ -85,6 +93,8 @@ impl SourcePreference {
 pub(crate) enum SourcePriority {
     #[default]
     Automatic,
+    Original,
+    Ordered,
     PreferInternal,
     PreferQuality,
     PreferLocal,

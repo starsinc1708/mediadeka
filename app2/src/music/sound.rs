@@ -156,6 +156,44 @@ pub(crate) fn confirmed_streams(
     let region = region();
     let known = cached_links(store, &region, &source).map_err(|error| error.to_string())?;
     let mut candidates = Vec::new();
+    if let Some(identity) = LikeIdentity::from_track(playlist, track) {
+        for (left, right) in store
+            .confirmed_track_pairs_for(&identity)
+            .map_err(|e| e.to_string())?
+        {
+            let other = if same_recording_identity(&identity, &left) {
+                right
+            } else if same_recording_identity(&identity, &right) {
+                left
+            } else {
+                continue;
+            };
+            let Some(reference) = other.reference().filter(|r| {
+                r.provider != source.provider && STREAM_PROVIDERS.contains(&r.provider)
+            }) else {
+                continue;
+            };
+            let Some(account) = store
+                .preferred_account(reference.provider)
+                .map_err(|e| e.to_string())?
+            else {
+                continue;
+            };
+            if other
+                .profile
+                .as_ref()
+                .is_some_and(|id| id != &account.profile.id)
+            {
+                continue;
+            }
+            candidates.push(AlternateStream {
+                provider: reference.provider,
+                profile: account.profile.id,
+                id: reference.id,
+                evidence: "Подтверждённое соответствие записи",
+            });
+        }
+    }
     for link in known {
         let Some(reference) = ObjectRef::from_url(&link.url)
             .filter(|item| item.kind == ObjectKind::Track && item.provider != source.provider)
@@ -188,6 +226,29 @@ pub(crate) fn confirmed_streams(
             evidence: "Подтверждённая музыкальная ссылка",
         });
     }
+    candidates.retain(|candidate| {
+        let reference = ObjectRef {
+            provider: candidate.provider,
+            kind: ObjectKind::Track,
+            id: candidate.id.clone(),
+        };
+        let Ok(query) = PageQuery::resolve(store, &reference, Some(&candidate.profile), &region)
+        else {
+            return false;
+        };
+        match query.cached() {
+            Ok(Some(page)) => {
+                recording_title(&page.data) == normalized(&track.title)
+                    && same_known_album(track.album.as_deref(), page.data.album.as_deref())
+                    && track
+                        .duration
+                        .zip(page.data.duration)
+                        .is_none_or(|(a, b)| a.abs_diff(b / 1000) <= DURATION_TOLERANCE_SECS)
+            }
+            Ok(None) => true,
+            Err(_) => false,
+        }
+    });
     Ok(candidates)
 }
 
@@ -230,7 +291,7 @@ pub(crate) fn alternate_streams(
     Ok(candidates)
 }
 
-fn find_isrc(
+pub(crate) fn find_isrc(
     store: &Store,
     account: Account,
     track: &PlaylistTrack,
@@ -368,6 +429,11 @@ mod tests {
         assert!(!isrc_matches(&track, "USABC2400123", &page));
         page.isrc = Some("us-abc-24-00123".into());
         assert!(isrc_matches(&track, "USABC2400123", &page));
+        for version in ["Live", "Remix", "Clean", "Explicit"] {
+            page.version = Some(version.into());
+            assert!(!isrc_matches(&track, "USABC2400123", &page));
+        }
+        page.version = None;
         page.title = "Song (Remastered)".into();
         assert!(!isrc_matches(&track, "USABC2400123", &page));
         page.title = "Song".into();
