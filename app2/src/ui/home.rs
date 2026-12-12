@@ -167,6 +167,7 @@ pub(super) struct HomeUi {
     resume: Option<(crate::playback::CollectionKey, gpui::Task<()>)>,
     mix: mix::MixUi,
     personalization: personalization::Personalization,
+    personalization_focus: FocusHandle,
     shelf_origins: [Rc<Cell<f32>>; 2],
     pub(super) queue_focus: FocusHandle,
     #[cfg(feature = "capture")]
@@ -257,6 +258,7 @@ impl HomeUi {
             resume: None,
             mix: mix::MixUi::default(),
             personalization: personalization::Personalization::default(),
+            personalization_focus: cx.focus_handle().tab_index(personalization::TOGGLE_ORDER),
             shelf_origins: Default::default(),
             queue_focus: cx
                 .focus_handle()

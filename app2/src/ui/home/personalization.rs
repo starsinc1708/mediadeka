@@ -25,6 +25,7 @@ use crate::{
 
 use super::{HomeMode, Layout};
 
+pub(super) const TOGGLE_ORDER: isize = 23;
 const FILE: &str = "home-personalization.json";
 const VERSION: u8 = 1;
 
@@ -157,11 +158,16 @@ impl MainView {
         let ready = state.pending.is_none();
         let enabled = state.enabled();
         let label = tr!("home.personalization");
-        let control = button("home-personalization-toggle", label, 23)
+        let focus = self
+            .home
+            .personalization_focus
+            .clone()
+            .tab_stop(ready && state.failed.is_none());
+        let control = button("home-personalization-toggle", label, TOGGLE_ORDER)
+            .track_focus(&focus)
             .role(Role::Switch)
             .aria_description(tr!("home.personalization-description"))
             .aria_toggled(Toggled::from(enabled))
-            .tab_stop(ready && state.failed.is_none())
             .min_h(px(size::SM))
             .gap(px(space::SM))
             .text_size(px(text::METADATA))

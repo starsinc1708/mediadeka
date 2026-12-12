@@ -899,6 +899,35 @@ async fn capture_combined(
             view.close_right_panel_for_capture(window, cx)
         })?;
         draw(raw, scene, None, cx)?;
+        activate_control(raw, "home-personalization-toggle", cx)?;
+        for expected in ["False", "True"] {
+            let deadline = Instant::now() + Duration::from_secs(3);
+            loop {
+                draw(raw, scene, None, cx)?;
+                let tree = mix::accessibility_tree(raw, cx)?;
+                if tree["gpui_focus"].as_str().is_none_or(|id| {
+                    tree["nodes"][id]["element_id"] != "Name(\"home-personalization-toggle\")"
+                }) {
+                    return Err(
+                        io::Error::other("Переключатель персонализации потерял фокус.").into(),
+                    );
+                }
+                if node(&tree, "home-personalization-toggle").is_some_and(|control| {
+                    control["aria"]["toggled"] == expected && control["aria"]["disabled"] != true
+                }) {
+                    break;
+                }
+                if Instant::now() >= deadline {
+                    return Err(io::Error::other("Персонализация не обновилась.").into());
+                }
+                cx.background_executor()
+                    .timer(Duration::from_millis(20))
+                    .await;
+            }
+            if expected == "False" {
+                mix::press_enter(raw, cx)?;
+            }
+        }
     }
     activate_control(raw, MODE, cx)?;
     draw(raw, scene, None, cx)?;
