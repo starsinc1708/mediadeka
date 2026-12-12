@@ -11,6 +11,20 @@ sources:
 
 ## TIM-154 · Spotify Collection v2 · 12 декабря 2026
 
+Код 47d52c300a785514aaec3b680b9074d35af7d953, чистое дерево, Windows,
+--locked --features capture,embedded-dxbc, C:/git/mediadeka-open/app2/target/library-sync.
+После тайм-аута первого чтения на 00ca4780 ограничили ожидание client-token
+и добавили одну повторную попытку только при тайм-ауте страницы.
+На 47d52c30 live_roundtrip прошёл за 11,19 с. Оба изменения HTTP 200,
+статус обновился после каждой записи, исходный список 123 ID восстановлен,
+метаданные 123, поиск 10. Логи round.log, spotify-tests.log, cl.log, build.log.
+SHA-256 относительно app2/target, время UTC+4:
+
+- debug/build/mediadeka/555ffc29b4075517/out/mediadeka-555ffc29b4075517.exe 18:56:43
+  68C7C529EAAA55C6F99B1FB23BB984673BD3E659B648FF608C06C806CBE25875
+- library-sync/debug/mediadeka.exe 18:57:13
+  EE4CAA7D9014F42C0A5EBF9685A0C9C92CB1FC3682C89B3726060216D664674A
+
 База feature/library-sync 23996cdb. Ветка codex/TIM-154-spotify-quota.
 Кнопка лайка, массовая отправка и сверка сохранённого профиля используют
 [Collection v2](integrations/http-transport.md#массовый-перенос-spotify-и-яндекс-музыки).
