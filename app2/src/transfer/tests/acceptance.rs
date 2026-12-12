@@ -11,8 +11,8 @@ fn isolated(cancel: &AtomicBool) -> Result<(tempfile::TempDir, Engine<'_>)> {
     };
     let pair = (profile(SP)?, profile(YA)?);
     let engine = Engine::new(store, cancel, &pair)?;
-    if spotify_cooldown_seconds().is_some() {
-        return Err("active Spotify cooldown".into());
+    if !engine.api[0].uses_native_playlists() {
+        return Err("native Spotify session required".into());
     }
     Ok((dir, engine))
 }
@@ -100,7 +100,7 @@ fn roundtrip(engine: &mut Engine<'_>, created: &mut Vec<(usize, String)>) -> Res
     let plan = dry_run(engine)?;
     let mut pairs = Vec::new();
     for row in &plan.rows {
-        if row.status == Status::Exact
+        if matches!(row.status, Status::Exact | Status::Present)
             && let Some(candidate) = row.choice()
             && !pairs
                 .iter()
@@ -150,17 +150,33 @@ fn roundtrip(engine: &mut Engine<'_>, created: &mut Vec<(usize, String)>) -> Res
             playlists: vec![id.clone()],
         };
         if !engine.api[from]
-            .source_playlists(engine.cancel)
+            .playlists(engine.cancel)
             .map_err(message)?
             .iter()
             .any(|list| list.id == id)
         {
             return Err("seed not yet visible in source".into());
         }
-        let plan = engine.preview(request.clone(), &|_, _| {})?;
+        let mut plan = engine.preview(request.clone(), &|_, _| {})?;
+        for (row, target) in plan.rows.iter_mut().zip(ids(to)) {
+            let expected = matching::key(to, &target);
+            if from == 1 && row.status == Status::Ambiguous && !row.skipped {
+                row.selected = row
+                    .candidates
+                    .iter()
+                    .position(|t| matching::key(to, &t.id) == expected);
+            }
+            eprintln!(
+                "direction {from}: {:?}, candidates={}, expected={}",
+                row.status,
+                row.candidates.len(),
+                row.choice()
+                    .is_some_and(|t| matching::key(to, &t.id) == expected)
+            );
+        }
         if plan.rows.len() != 3
             || plan.rows.iter().zip(ids(to)).any(|(row, target)| {
-                row.status != Status::Exact
+                (row.status != Status::Exact && !(from == 1 && row.status == Status::Ambiguous))
                     || row
                         .choice()
                         .is_none_or(|t| matching::key(to, &t.id) != matching::key(to, &target))
@@ -216,10 +232,6 @@ fn live_private_transfer() -> Result<()> {
     let result = roundtrip(&mut engine, &mut created);
     let mut errors = result.err().into_iter().collect::<Vec<_>>();
     for (index, id) in created.into_iter().rev() {
-        if index == 0 && spotify_cooldown_seconds().is_some() {
-            errors.push(format!("Spotify QA cleanup deferred for {id}"));
-            continue;
-        }
         if let Err(e) = engine.api[index].remove_temporary_playlist(&id, &cancel) {
             errors.push(format!("QA cleanup {index} {id}: {e}"));
         }

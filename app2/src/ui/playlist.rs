@@ -15,6 +15,7 @@ pub(super) mod popup;
 mod scrollbar;
 mod selection;
 mod snapshot;
+mod spotify;
 mod table;
 pub(super) mod visibility;
 
@@ -278,6 +279,7 @@ pub(super) struct PlaylistUi {
     edit_return_focus: Option<FocusHandle>,
     local_busy: bool,
     track_playlist_writing: bool,
+    spotify: spotify::Edits,
     notice: Option<String>,
     folder_notice: Option<String>,
     _search_subscription: Subscription,
@@ -312,10 +314,14 @@ impl PlaylistUi {
             let label = tr!("playlist.name");
             field.set_labels(label, label, label, cx);
         });
+        self.spotify.refresh_language(cx);
     }
 
     pub(in crate::ui) fn is_saving(&self) -> bool {
-        self.local_busy || self.track_playlist_writing || self.column_save.is_some()
+        self.local_busy
+            || self.track_playlist_writing
+            || self.column_save.is_some()
+            || self.spotify.writing()
     }
 
     pub(super) fn has_loaded_content(&self, target: &Target) -> bool {
@@ -406,6 +412,7 @@ impl PlaylistUi {
             edit_return_focus: None,
             local_busy: false,
             track_playlist_writing: false,
+            spotify: spotify::Edits::new(cx),
             notice: None,
             folder_notice: None,
             _search_subscription: subscription,

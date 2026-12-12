@@ -97,7 +97,10 @@ async fn home_with_library(session: &Session) -> Result<Home, ProviderError> {
         timeout(HOME_TIMEOUT, super::pathfinder::home(session)),
         timeout(
             LIBRARY_TIMEOUT,
-            super::playlist::library_cards(session, Some(crate::providers::transport::HOME_LIMIT))
+            super::PlaylistAdapter::library_cards(
+                session,
+                Some(crate::providers::transport::HOME_LIMIT)
+            )
         ),
     );
     let recommendations = recommendations.unwrap_or_else(|_| {
@@ -136,7 +139,7 @@ pub(super) fn playlist(
     progress: &mut crate::providers::playlists::PlaylistProgress<'_>,
 ) -> Result<crate::model::Playlist, ProviderError> {
     with_session(client_id, saved, cancelled, async |session| {
-        super::playlist::load_with_progress(session, id, progress).await
+        super::PlaylistAdapter::load_with_progress(session, id, progress).await
     })
 }
 

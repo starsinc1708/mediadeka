@@ -305,6 +305,8 @@ fn additive_union_reconciles_lost_ack_and_restarts_after_partial_failure() {
         assert!(spotify_cooldown_seconds().is_none());
         crate::providers::transfer::restore_spotify_cooldown(Duration::from_secs(2));
         pending(&pair).unwrap();
+        let (remaining, quota) = native_cooldown(&pair.0).unwrap();
+        assert!(quota && remaining.as_secs() > 0 && remaining.as_secs() <= 1800);
         assert!(spotify_cooldown_seconds().unwrap() > 86000);
         let error =
             playlists(Direction::SpotifyToYandex, &AtomicBool::new(false), &pair).unwrap_err();
@@ -385,6 +387,50 @@ fn additive_union_reconciles_lost_ack_and_restarts_after_partial_failure() {
     assert_eq!(pending(&pair).unwrap(), Some(request.clone()));
     let reopened = Store::open(store.directory()).unwrap();
     let mut engine = Engine::new(reopened, &cancel, &pair).unwrap();
+    let account = &engine.accounts[0];
+    store
+        .save_spotify_creation(account, "form", Some(""))
+        .unwrap();
+    assert_eq!(
+        engine
+            .store
+            .spotify_creation(account, "form")
+            .unwrap()
+            .as_deref(),
+        Some("")
+    );
+    store
+        .save_spotify_creation(account, "form", Some("allocated-id"))
+        .unwrap();
+    assert_eq!(
+        engine
+            .store
+            .spotify_creation(account, "form")
+            .unwrap()
+            .as_deref(),
+        Some("allocated-id")
+    );
+    store.save_spotify_creation(account, "form", None).unwrap();
+    assert!(
+        engine
+            .store
+            .spotify_creation(account, "form")
+            .unwrap()
+            .is_none()
+    );
+    let deadline = chrono::Utc::now().timestamp_millis() + 1_800_000;
+    engine
+        .journal
+        .save(
+            NATIVE_RESUME,
+            [("", deadline.to_string()), ("quota", deadline.to_string())],
+        )
+        .unwrap();
+    engine.journal.put(NATIVE_RESUME, "", &0_i64).unwrap();
+    assert_eq!(
+        engine.journal.get::<i64>(NATIVE_RESUME, "").unwrap(),
+        Some(deadline)
+    );
     let retry = engine.preview(request, &|_, _| {}).unwrap();
     let finished = engine.apply(&retry, &|_, _| {}, false).unwrap();
     assert!(finished.errors.is_empty());

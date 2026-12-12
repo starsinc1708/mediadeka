@@ -20,6 +20,8 @@ mod service;
 pub(crate) mod shared_reads;
 pub(crate) mod sound;
 pub(crate) mod spotify_access;
+mod spotify_creation;
+pub(crate) mod spotify_playlists;
 pub(crate) mod station;
 #[cfg(test)]
 mod tests;

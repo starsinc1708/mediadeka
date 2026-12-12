@@ -203,7 +203,7 @@ fn live_read() {
     let cancel = AtomicBool::new(false);
     let mut errors = vec![];
     for (i, client) in clients.iter().enumerate() {
-        let lists = client.source_playlists(&cancel);
+        let lists = client.playlists(&cancel);
         let likes = client.likes(&cancel);
         eprintln!(
             "source {i}: playlists {:?}, likes {:?}",
@@ -215,7 +215,7 @@ fn live_read() {
                 .iter()
                 .find(|p| p.owned && p.track_count.unwrap_or_default() > 0)
         {
-            let read = client.source_playlist(&p.id, &cancel);
+            let read = client.playlist(&p.id, &cancel);
             eprintln!("playlist read {:?}", read.as_ref().map(|p| p.tracks.len()));
             if let Err(e) = read {
                 errors.push(e)
@@ -250,6 +250,7 @@ fn live_temporary_playlists() {
     );
     let (_dir, clients) = live_clients();
     let cancel = AtomicBool::new(false);
+    assert!(clients[0].uses_native_playlists());
     let mut failures = vec![];
     for (i, api) in clients.iter().enumerate() {
         if i == 1 && std::env::var("MEDIADEKA_SPOTIFY_PLAYLIST_ONLY").as_deref() == Ok("1") {
@@ -284,7 +285,8 @@ fn live_temporary_playlists() {
             eprintln!("source {i}: private playlist created");
             let verify = || -> Result<()> {
                 let before = api.playlist(&created, &cancel).map_err(message)?;
-                if before.playlist.title != title
+                if before.playlist.private != Some(true)
+                    || before.playlist.title != title
                     || !before.playlist.owned
                     || !before.tracks.is_empty()
                 {

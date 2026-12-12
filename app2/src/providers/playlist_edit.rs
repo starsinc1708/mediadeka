@@ -9,7 +9,7 @@ use crate::model::{
 
 use super::{
     Credentials, ErrorKind, Profile, ProviderError, ProviderId,
-    collections::{self, Collection, CollectionKind, MAX_PAGES},
+    collections::{self, Collection, CollectionKind},
     jellyfin, spotify,
     transport::{
         Idempotency, agent, check_cancelled, fetch, fetch_once, http_error, invalid_response,
@@ -37,7 +37,17 @@ pub(crate) fn writable(
         return Ok(Vec::new());
     }
     if provider == ProviderId::Spotify {
-        return spotify_lists(credentials, profile, cancelled);
+        return spotify::PlaylistAdapter::new(credentials, profile, cancelled)
+            .writable()
+            .map(|cards| {
+                cards
+                    .into_iter()
+                    .map(|card| Playlist {
+                        id: card.id,
+                        title: card.title,
+                    })
+                    .collect()
+            });
     }
     let session = if provider == ProviderId::YouTubeMusic {
         Some(youtube::restore(
@@ -82,86 +92,6 @@ pub(crate) fn writable(
         }
     }
     Ok(result)
-}
-
-fn spotify_lists(
-    credentials: &Credentials,
-    profile: &Profile,
-    cancelled: &AtomicBool,
-) -> Result<Vec<Playlist>, ProviderError> {
-    let provider = ProviderId::Spotify;
-    let token = spotify::library_access_token(credentials, profile, cancelled)?;
-    let agent = agent();
-    let mut result = Vec::new();
-    for page in 0..MAX_PAGES {
-        let data = spotify::transfer::playlist_call(cancelled, || {
-            super::transfer::read_json(provider, cancelled, || {
-                agent
-                    .get(spotify::api_url("/v1/me/playlists"))
-                    .header("Authorization", format!("Bearer {token}"))
-                    .query("limit", "50")
-                    .query("offset", (page * 50).to_string())
-                    .call()
-            })
-        })?;
-        let rows = data["items"]
-            .as_array()
-            .ok_or_else(|| invalid_response(provider))?;
-        for row in rows {
-            let (Some(id), Some(title)) = (
-                row["id"]
-                    .as_str()
-                    .filter(|id| valid_playlist_id(provider, id)),
-                row["name"].as_str(),
-            ) else {
-                continue;
-            };
-            let writable = spotify::playlist_write_scope(credentials, row["public"].as_bool())
-                && (row["owner"]["id"].as_str() == Some(&profile.id)
-                    || (row["collaborative"] == true
-                        && spotify_can_write(&agent, token, credentials, profile, id, cancelled)?));
-            if writable {
-                result.push(Playlist {
-                    id: id.into(),
-                    title: title.into(),
-                });
-            }
-        }
-        if rows.is_empty() || data["next"].is_null() {
-            return Ok(result);
-        }
-    }
-    Err(invalid_response(provider))
-}
-
-fn spotify_can_write(
-    agent: &ureq::Agent,
-    token: &str,
-    credentials: &Credentials,
-    profile: &Profile,
-    id: &str,
-    cancelled: &AtomicBool,
-) -> Result<bool, ProviderError> {
-    let result = spotify::transfer::playlist_call(cancelled, || {
-        super::transfer::read_json(ProviderId::Spotify, cancelled, || {
-            agent
-                .get(spotify::api_url(&format!("/v1/playlists/{id}")))
-                .header("Authorization", format!("Bearer {token}"))
-                .query("fields", "owner(id),public,collaborative,items(total)")
-                .call()
-        })
-    });
-    match result {
-        Ok(data) => Ok(
-            spotify::playlist_write_scope(credentials, data["public"].as_bool())
-                && (data["owner"]["id"].as_str() == Some(&profile.id)
-                    || (data["collaborative"] == true && data["items"]["total"].is_u64())),
-        ),
-        Err(error) if matches!(error.kind, ErrorKind::Rejected | ErrorKind::Unavailable) => {
-            Ok(false)
-        }
-        Err(error) => Err(error),
-    }
 }
 
 fn has_access(
@@ -211,9 +141,15 @@ pub(super) fn yandex_kind<'a>(user: &str, id: &'a str) -> Option<&'a str> {
 pub(crate) fn present(
     provider: ProviderId,
     credentials: &Credentials,
+    profile: &Profile,
     id: &str,
     cancelled: &AtomicBool,
 ) -> Result<std::collections::BTreeSet<String>, ProviderError> {
+    if provider == ProviderId::Spotify && !spotify::PlaylistAdapter::native(credentials) {
+        return spotify::PlaylistAdapter::new(credentials, profile, cancelled)
+            .read(id)
+            .map(|list| list.tracks.into_iter().filter_map(|row| row.id).collect());
+    }
     let playlist = super::playlists::read_playlist(provider, Some(credentials), id, cancelled)?;
     Ok(playlist
         .tracks
@@ -250,8 +186,8 @@ pub(crate) fn verify_writable(
     check_cancelled(cancelled)?;
     let allowed = match provider {
         ProviderId::Spotify => {
-            let token = spotify::library_access_token(credentials, profile, cancelled)?;
-            spotify_can_write(&agent(), token, credentials, profile, id, cancelled)?
+            return spotify::PlaylistAdapter::new(credentials, profile, cancelled)
+                .verify_writable(id);
         }
         ProviderId::YouTubeMusic => {
             let session = youtube::restore(&mut credentials.clone(), profile, cancelled)?;
@@ -305,19 +241,11 @@ pub(crate) fn append_guarded(
     let agent = agent();
     match (provider, credentials) {
         (ProviderId::Spotify, Credentials::Spotify { .. }) => {
-            let token = spotify::library_access_token(credentials, profile, cancelled)?;
-            if !spotify_can_write(&agent, token, credentials, profile, id, cancelled)? {
-                return Err(write_denied());
-            }
-            spotify::transfer::playlist_call(cancelled, || {
-                verify_binding()?;
-                super::transfer::write_json(provider, cancelled, || {
-                    agent
-                        .post(spotify::api_url(&format!("/v1/playlists/{id}/items")))
-                        .header("Authorization", format!("Bearer {token}"))
-                        .send_json(json!({"uris":[format!("spotify:track:{track}")]}))
-                })
-            })?;
+            return spotify::PlaylistAdapter::new(credentials, profile, cancelled).append_missing(
+                id,
+                &[track.to_owned()],
+                verify_binding,
+            );
         }
         (ProviderId::YandexMusic, Credentials::YandexMusic { access_token, .. }) => {
             let kind = yandex_kind(&profile.id, id).ok_or_else(write_denied)?;

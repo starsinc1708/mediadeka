@@ -15,7 +15,7 @@ use crate::{
     },
 };
 
-use super::OpenPlaylist;
+use super::{OpenPlaylist, spotify::Action as SpotifyAction};
 
 #[derive(Default)]
 pub(super) struct Selection {
@@ -79,7 +79,10 @@ impl Selection {
         }
     }
 
-    fn ordered<'a>(&'a self, open: &'a OpenPlaylist) -> impl Iterator<Item = usize> + 'a {
+    pub(super) fn ordered<'a>(
+        &'a self,
+        open: &'a OpenPlaylist,
+    ) -> impl Iterator<Item = usize> + 'a {
         open.visible
             .iter()
             .copied()
@@ -138,6 +141,10 @@ impl MainView {
                 })
             })
         });
+        let remove = self
+            .spotify_owned_playlist()
+            .and_then(OpenPlaylist::complete_snapshot)
+            .is_some();
         div()
             .flex()
             .min_w_0()
@@ -192,11 +199,29 @@ impl MainView {
                     })),
                 )
             })
+            .when(remove, |bar| {
+                bar.child(
+                    action(
+                        "playlist-selection-remove-spotify",
+                        tr!("playlist.spotify.remove-selected"),
+                        38,
+                        IconName::Trash,
+                    )
+                    .on_activate(cx.listener(|view, _, window, cx| {
+                        let rows = view.playlist.selection.rows.iter().copied().collect();
+                        if let Some(command) =
+                            view.spotify_edit_command(SpotifyAction::Remove(rows))
+                        {
+                            view.open_spotify_editor(command, window, cx);
+                        }
+                    })),
+                )
+            })
             .child(
                 action(
                     "playlist-selection-clear",
                     tr!("library.selection-clear"),
-                    38,
+                    if remove { 39 } else { 38 },
                     IconName::X,
                 )
                 .on_activate(cx.listener(|view, _, _, cx| {

@@ -1,5 +1,6 @@
 pub(super) mod catalog;
 pub(crate) mod catalog_session;
+mod client;
 mod collection;
 pub(crate) mod connect;
 mod librespot;
@@ -8,12 +9,14 @@ pub(super) mod lyrics;
 mod metadata;
 mod pathfinder;
 mod playlist;
+pub(crate) use playlist::adapter::PlaylistAdapter;
 mod radio;
 mod rate_limit;
 pub(super) mod transfer;
 pub(super) use collection::read_collection;
 pub(crate) use radio::{artist_radio, track_radio};
 pub(super) use rate_limit::quota_exceeded as transfer_quota_exceeded;
+pub(crate) use rate_limit::{native_cooldown, restore_native_cooldown};
 
 use std::{
     io::{Read, Write},

@@ -1,5 +1,6 @@
 use std::{
-    sync::{Mutex, PoisonError, atomic::AtomicBool},
+    collections::BTreeMap,
+    sync::{Arc, Mutex, PoisonError, atomic::AtomicBool},
     time::{Duration, Instant, SystemTime},
 };
 
@@ -22,8 +23,36 @@ const ERROR_BODY_LIMIT: u64 = 64 * 1024;
 
 pub(super) static ACCOUNTS: Cooldown = Cooldown::new();
 pub(super) static FEED: Cooldown = Cooldown::new();
-pub(super) static COLLECTION: Cooldown = Cooldown::new();
 pub(super) static LIBRARY: Cooldown = Cooldown::new();
+static NATIVE: Mutex<BTreeMap<String, Arc<Cooldown>>> = Mutex::new(BTreeMap::new());
+
+pub(super) fn native(profile: &str) -> Arc<Cooldown> {
+    let mut profiles = NATIVE.lock().unwrap_or_else(PoisonError::into_inner);
+    profiles.retain(|_, cooldown| Arc::strong_count(cooldown) > 1 || cooldown.active().is_some());
+    profiles
+        .entry(profile.to_owned())
+        .or_insert_with(|| Arc::new(Cooldown::new()))
+        .clone()
+}
+
+pub(crate) fn native_cooldown(profile: &str) -> Option<(Duration, bool)> {
+    let profiles = NATIVE.lock().unwrap_or_else(PoisonError::into_inner);
+    let limit = profiles.get(profile)?.active()?;
+    (limit.status == StatusCode::TOO_MANY_REQUESTS)
+        .then(|| (limit.remaining(), limit.quota_exceeded))
+}
+
+pub(crate) fn restore_native_cooldown(profile: &str, delay: Duration, quota_exceeded: bool) {
+    if !delay.is_zero() {
+        native(profile).merge(Limit {
+            step: Step::Library,
+            status: StatusCode::TOO_MANY_REQUESTS,
+            observed: Instant::now(),
+            delay,
+            quota_exceeded,
+        });
+    }
+}
 
 #[derive(Clone, Copy)]
 pub(super) enum Step {
@@ -100,7 +129,7 @@ pub(super) struct LoginRetry<'a> {
 pub(super) struct Cooldown(Mutex<Option<Limit>>);
 
 #[derive(Clone, Copy)]
-struct Limit {
+pub(super) struct Limit {
     step: Step,
     status: StatusCode,
     observed: Instant,
@@ -109,6 +138,21 @@ struct Limit {
 }
 
 impl Limit {
+    fn from_headers(
+        step: Step,
+        status: StatusCode,
+        headers: &HeaderMap,
+        quota_exceeded: bool,
+    ) -> Option<Self> {
+        Some(Self {
+            step,
+            status,
+            observed: Instant::now(),
+            delay: retry_delay(status, headers, SystemTime::now())?,
+            quota_exceeded,
+        })
+    }
+
     fn remaining(&self) -> Duration {
         self.delay.saturating_sub(self.observed.elapsed())
     }
@@ -121,6 +165,18 @@ impl Limit {
             );
         }
         self.step.error(self.status, self.remaining())
+    }
+
+    fn native_error(&self) -> ProviderError {
+        let mut error = self.error();
+        if self.quota_exceeded {
+            error.kind = ErrorKind::QuotaExceeded;
+        } else if self.status == StatusCode::TOO_MANY_REQUESTS
+            && let Some(retry_at) = self.observed.checked_add(self.delay)
+        {
+            error.kind = ErrorKind::RateLimited { retry_at };
+        }
+        error
     }
 }
 
@@ -147,40 +203,52 @@ impl Cooldown {
         headers: &HeaderMap,
         quota_exceeded: bool,
     ) -> Option<Limit> {
-        let delay = retry_delay(status, headers, SystemTime::now())?;
-        let mut current = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let quota_exceeded = quota_exceeded
-            || current
-                .as_ref()
-                .is_some_and(|limit| limit.quota_exceeded && !limit.remaining().is_zero());
-        if current
-            .as_ref()
-            .is_none_or(|limit| delay >= limit.remaining())
-        {
-            *current = Some(Limit {
-                step,
-                status,
-                observed: Instant::now(),
-                delay,
-                quota_exceeded,
-            });
-        } else if let Some(limit) = current.as_mut() {
-            limit.quota_exceeded = quota_exceeded;
-        }
-        *current
+        let limit = Limit::from_headers(step, status, headers, quota_exceeded)?;
+        Some(self.merge(limit))
     }
 
-    pub(super) fn check_collection(&self) -> Result<(), ProviderError> {
-        let Some(limit) = self.active() else {
-            return Ok(());
-        };
-        let mut error = limit.error();
-        if limit.status == StatusCode::TOO_MANY_REQUESTS
-            && let Some(retry_at) = limit.observed.checked_add(limit.delay)
+    fn merge(&self, mut candidate: Limit) -> Limit {
+        let mut slot = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(current) = slot.as_mut()
+            && current.remaining() > candidate.remaining()
         {
-            error.kind = ErrorKind::RateLimited { retry_at };
+            current.quota_exceeded |= candidate.quota_exceeded;
+            return *current;
         }
-        Err(error)
+        candidate.quota_exceeded |= slot
+            .as_ref()
+            .is_some_and(|limit| limit.quota_exceeded && !limit.remaining().is_zero());
+        *slot = Some(candidate);
+        candidate
+    }
+
+    pub(super) fn check_native(&self) -> Result<(), ProviderError> {
+        if let Some(limit) = self.active() {
+            return Err(limit.native_error());
+        }
+        Ok(())
+    }
+
+    pub(super) fn record_native_headers(
+        &self,
+        step: Step,
+        status: StatusCode,
+        headers: &HeaderMap,
+    ) -> Option<Limit> {
+        let limit = Limit::from_headers(step, status, headers, false)?;
+        self.merge(limit);
+        Some(limit)
+    }
+
+    pub(super) fn finish_native_limit(&self, mut limit: Limit, quota: bool) -> ProviderError {
+        if quota {
+            limit.quota_exceeded = true;
+            if !limit.remaining().is_zero() {
+                self.merge(limit);
+            }
+            return limit.native_error();
+        }
+        self.active().unwrap_or(limit).native_error()
     }
 
     pub(super) fn check(&self) -> Result<(), ProviderError> {
@@ -449,14 +517,54 @@ mod tests {
         limit
             .limited(Step::Library, StatusCode::TOO_MANY_REQUESTS, &headers)
             .unwrap();
-        let ErrorKind::RateLimited { retry_at } = limit.check_collection().unwrap_err().kind else {
+        let ErrorKind::RateLimited { retry_at } = limit.check_native().unwrap_err().kind else {
             panic!()
         };
         assert!(retry_at.saturating_duration_since(Instant::now()) >= Duration::from_secs(60));
         assert_eq!(
-            limit.check_collection().unwrap_err().kind,
+            limit.check_native().unwrap_err().kind,
             ErrorKind::RateLimited { retry_at }
         );
+    }
+
+    #[test]
+    fn native_headers_block_before_body_and_quota_does_not_extend_deadline() {
+        let cooldown = Cooldown::new();
+        let response = reply(StatusCode::TOO_MANY_REQUESTS, "63");
+        let limit = cooldown
+            .record_native_headers(Step::Library, response.status(), response.headers())
+            .unwrap();
+        let ErrorKind::RateLimited { retry_at } = cooldown.check_native().unwrap_err().kind else {
+            panic!("expected a timed limit before the quota body was read");
+        };
+        assert_eq!(limit.observed + limit.delay, retry_at);
+        let error = cooldown.finish_native_limit(limit, true);
+        assert_eq!(error.kind, ErrorKind::QuotaExceeded);
+        assert_eq!(
+            cooldown.check_native().unwrap_err().kind,
+            ErrorKind::QuotaExceeded
+        );
+        let stored = cooldown.active().unwrap();
+        assert_eq!(stored.observed + stored.delay, retry_at);
+    }
+
+    #[test]
+    fn restored_native_limit_stays_on_its_spotify_profile() {
+        const PROFILE: &str = "native-cooldown-persisted-profile";
+        const OTHER: &str = "native-cooldown-other-profile";
+        restore_native_cooldown(PROFILE, Duration::from_secs(60), true);
+        let first = native(PROFILE);
+        assert!(Arc::ptr_eq(&first, &native(PROFILE)));
+        assert_eq!(
+            first.check_native().unwrap_err().kind,
+            ErrorKind::QuotaExceeded
+        );
+        restore_native_cooldown(PROFILE, Duration::from_secs(1), false);
+        let (remaining, quota) = native_cooldown(PROFILE).unwrap();
+        assert!(remaining > Duration::from_secs(55));
+        assert!(quota);
+        assert!(native(OTHER).check_native().is_ok());
+        assert!(native_cooldown(OTHER).is_none());
     }
 
     #[test]

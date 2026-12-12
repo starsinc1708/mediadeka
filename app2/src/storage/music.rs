@@ -284,6 +284,32 @@ impl Store {
         Ok(removed)
     }
 
+    pub(crate) fn remove_catalog_snapshot_version(
+        &self,
+        account: &Account,
+        region: &str,
+        slot: &str,
+        saved_at_ms: u64,
+        generation: i64,
+    ) -> Result<bool> {
+        Ok(self.connect()?.execute(
+            "DELETE FROM music_snapshot WHERE provider=?1 AND profile_id=?2
+             AND region=?3 AND slot=?4 AND saved_at_ms=?5
+             AND EXISTS (SELECT 1 FROM catalog_cache_generation WHERE singleton=1 AND generation=?6)
+             AND EXISTS (SELECT 1 FROM account_source JOIN account USING(provider, profile_id)
+                         WHERE provider=?1 AND profile_id=?2 AND credential_ref=?7)",
+            params![
+                account.provider.as_str(),
+                account.profile.id,
+                region,
+                slot,
+                timestamp(saved_at_ms),
+                generation,
+                account.credential_ref,
+            ],
+        )? != 0)
+    }
+
     pub(crate) fn claim_catalog_discovery(
         &self,
         account: &Account,

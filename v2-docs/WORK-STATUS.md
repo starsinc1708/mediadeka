@@ -9,6 +9,32 @@ sources:
 
 # Состояние работы
 
+## Spotify Native Integration · 12 декабря 2026
+
+Ветка feature/spotify-native-integration от main 8205e50f (0.3.1, #127).
+[TIM-154](https://linear.app/timofey-argus/issue/TIM-154),
+[TIM-155](https://linear.app/timofey-argus/issue/TIM-155),
+[TIM-119](https://linear.app/timofey-argus/issue/TIM-119),
+[TIM-122](https://linear.app/timofey-argus/issue/TIM-122).
+[Контракт](integrations/provider-contract.md#единый-адаптер-плейлистов-spotify)
+объединяет библиотеку, экран, меню, пакетные операции и перенос.
+[Транспорт](integrations/http-transport.md#spotify-playlist-v2) использует
+существующий вход. Журналы Web API и Playlist v2 разделяют сроки ожидания.
+
+На рабочем дереве проверены 19 списков Spotify, 125 лайков, приватное
+создание и удаление, повтор добавления, перестановка, конфликт, удаление
+выбранных вхождений, атрибуты, JPEG. Исправлены обработка
+changes_require_resync, ошибочное удаление дублей по URI и перекрытие
+действий плеером в 800×400. В обоих направлениях Spotify ↔ Яндекс Музыка
+приватная копия из трёх позиций сохранила повтор, следующая отправка
+добавила ноль. Для одного неоднозначного совпадения обратная проверка
+выбрала известный ID исходной записи. Публичный показ и изменение лайков
+не выполнялись. До фиксации ревизии прошли 1507 тестов библиотеки,
+Clippy и шесть групп xtask quality. Журналы вне Git в
+C:/git/spotify-native-acceptance, target этого checkout — app2/target.
+Следом сверяются чистая ревизия, независимое ревью, ZIP и приёмка.
+Полный CI и слияние в main отложены.
+
 ## 0.3.1 Preview · TIM-119, TIM-141, TIM-154, TIM-155
 
 [PR #127](https://github.com/starsinc1708/mediadeka/pull/127), feature/library-sync,

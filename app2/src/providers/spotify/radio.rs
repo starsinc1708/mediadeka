@@ -9,7 +9,7 @@ use crate::{
     providers::{Credentials, ErrorKind, ProviderError, transport::invalid_response},
 };
 
-use super::{PROVIDER, librespot, playlist, rate_limit};
+use super::{PROVIDER, PlaylistAdapter, librespot, rate_limit};
 
 const RADIO_TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -73,7 +73,7 @@ async fn load(session: &Session, seed: SpotifyUri) -> Result<Playlist, ProviderE
         .await
         .map_err(radio_error)?;
     let id = radio_playlist(&body)?;
-    playlist::load(session, &id).await
+    PlaylistAdapter::load_with_progress(session, &id, &mut |_| Ok(())).await
 }
 
 #[derive(Deserialize)]

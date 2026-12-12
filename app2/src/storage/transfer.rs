@@ -21,6 +21,48 @@ BEGIN
       (OLD.provider='yandex-music' AND yandex=OLD.profile_id);
 END;";
 
+impl Store {
+    pub(crate) fn spotify_creation(&self, account: &Account, item: &str) -> Result<Option<String>> {
+        let db = self.connect()?;
+        if !music::account_binding_is_current(&db, account)? {
+            return Err(StoreError::LocalChangeRejected);
+        }
+        Ok(db
+            .query_row(
+                "SELECT json_extract(payload,'$') FROM transfer_journal
+             WHERE spotify=?1 AND yandex='' AND kind='spotify-create' AND item=?2",
+                params![account.profile.id, item],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    pub(crate) fn save_spotify_creation(
+        &self,
+        account: &Account,
+        item: &str,
+        id: Option<&str>,
+    ) -> Result<()> {
+        let mut db = self.connect()?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if !music::account_binding_is_current(&tx, account)? {
+            return Err(StoreError::LocalChangeRejected);
+        }
+        if let Some(id) = id {
+            tx.execute(
+                "INSERT INTO transfer_journal VALUES(?1,'','spotify-create',?2,json_quote(?3),unixepoch())
+                 ON CONFLICT(spotify,yandex,kind,item) DO UPDATE SET payload=excluded.payload,updated=excluded.updated",
+                params![account.profile.id, item, id]
+            )?;
+        } else {
+            tx.execute("DELETE FROM transfer_journal WHERE spotify=?1 AND yandex='' AND kind='spotify-create' AND item=?2",
+                params![account.profile.id, item])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+}
+
 pub(crate) struct Journal {
     db: Connection,
     store: Store,
@@ -163,7 +205,7 @@ impl Journal {
                 let mut upsert=tx.prepare(
                     "INSERT INTO transfer_journal VALUES(?1,?2,?3,?4,?5,unixepoch())
                      ON CONFLICT(spotify,yandex,kind,item) DO UPDATE SET payload=excluded.payload,updated=excluded.updated
-                     WHERE excluded.kind!='spotify-web-resume' OR CAST(excluded.payload AS INTEGER)>CAST(transfer_journal.payload AS INTEGER)")?;
+                     WHERE excluded.kind NOT IN ('spotify-web-resume','spotify-native-resume') OR CAST(excluded.payload AS INTEGER)>CAST(transfer_journal.payload AS INTEGER)")?;
                 for (item, value) in values {
                     if let Some(payload) = value {
                         upsert.execute(params![a.profile.id, b.profile.id, kind, item, payload])?;

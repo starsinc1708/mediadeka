@@ -42,6 +42,7 @@
 ## Интеграции и безопасность
 
 - [Контракт провайдеров](integrations/provider-contract.md) — DTO, восстановление, ошибки.
+- [Единый адаптер плейлистов Spotify](integrations/provider-contract.md#единый-адаптер-плейлистов-spotify) — Playlist v2, rootlist, управление и восстановление.
 - [Перенос и синхронизация](integrations/provider-contract.md#перенос-и-синхронизация) — плейлисты и лайки Spotify ↔ Яндекс Музыка.
 - [Авторизация](integrations/authentication.md) — восстановление привязки и ротация refresh-токенов.
 - [HTTP-транспорт](integrations/http-transport.md) — таймауты, rate limiting.

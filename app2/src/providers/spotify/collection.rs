@@ -8,7 +8,6 @@ use chrono::Datelike;
 use librespot_core::Session;
 use protobuf::{CodedInputStream, CodedOutputStream, rt::skip_field_for_tag};
 use tokio::time::timeout;
-use ureq::http::header::{ACCEPT, CONTENT_TYPE};
 
 use crate::{
     model::PlaylistTrack,
@@ -20,16 +19,16 @@ use crate::{
 };
 
 use super::{
-    PROVIDER,
+    PROVIDER, PlaylistAdapter,
     librespot::with_session,
-    playlist::{library_cards, metadata_for_page, track_id, unavailable_recording},
+    playlist::{metadata_for_page, track_id, unavailable_recording},
 };
 
 mod saved;
 pub(super) mod tracks;
 
 const COLLECTION_PATH: &str = "/collection/v2/paging";
-const CONTENT: &str = "application/vnd.collection-v2.spotify.proto";
+pub(super) const CONTENT: &str = "application/vnd.collection-v2.spotify.proto";
 const COLLECTION_SET: &str = "collection";
 const ARTIST_SET: &str = "artist";
 const PAGE_SIZE: i32 = 300;
@@ -64,7 +63,7 @@ pub(in crate::providers) fn read_collection(
         CollectionKind::Liked => liked(session).await.map(Collection::Liked),
         CollectionKind::Albums => saved::albums(session).await.map(Collection::Albums),
         CollectionKind::Artists => saved::artists(session).await.map(Collection::Artists),
-        CollectionKind::Playlists => library_cards(session, None)
+        CollectionKind::Playlists => PlaylistAdapter::library_cards(session, None)
             .await
             .map(Collection::Playlists),
     })
@@ -156,95 +155,15 @@ fn timed_out() -> ProviderError {
 }
 
 async fn post(session: &Session, path: &str, payload: &[u8]) -> Result<Vec<u8>, ProviderError> {
-    use super::rate_limit::{COLLECTION, Step};
-    use http_body_util::{BodyExt, Limited};
-    use ureq::http::{Request, header};
-    COLLECTION.check_collection()?;
-    let write = path != COLLECTION_PATH;
-    let service_error = |e| {
-        super::service_error(
-            e,
-            super::ServiceFailure {
-                unavailable: if write {
-                    crate::tr!("provider.spotify.like-write-rejected")
-                } else {
-                    crate::tr!("provider.spotify.collection-unavailable")
-                },
-                limited: crate::tr!("provider.spotify.collection-rate-limited"),
-                other: crate::tr!("provider.spotify.collection-read-error"),
-            },
-        )
-    };
-
-    let sp = session.spclient();
-    let base = sp.base_url().await.map_err(service_error)?;
-    let token = session.login5().auth_token().await.map_err(service_error)?;
-    let client = timeout(Duration::from_secs(4), sp.client_token())
-        .await
-        .ok()
-        .and_then(Result::ok);
-    let request = Request::post(format!("{base}{path}"))
-        .header(CONTENT_TYPE, CONTENT)
-        .header(ACCEPT, CONTENT)
-        .header(
-            header::AUTHORIZATION,
-            format!("{} {}", token.token_type, token.access_token),
-        );
-    let request = if let Some(token) = client {
-        request.header(librespot_core::spclient::CLIENT_TOKEN, token)
-    } else {
-        request
-    };
-    let request = request
-        .body(payload.to_vec().into())
-        .map_err(|_| invalid_response(PROVIDER))?;
-    COLLECTION.check_collection()?;
-    let response = session
-        .http_client()
-        .request_fut(request)
-        .map_err(service_error)?
-        .await
-        .map_err(|e| service_error(e.into()))?;
-    let status = response.status();
-    #[cfg(test)]
-    eprintln!(
-        "collection {path} {status} {:?}",
-        response.headers().get("Retry-After")
-    );
-    if let Some(e) = COLLECTION.limited(
-        if write {
-            Step::LikeWrite
-        } else {
-            Step::Library
+    super::client::request(
+        session,
+        super::client::Request::Collection {
+            path,
+            payload,
+            write: path != COLLECTION_PATH,
         },
-        status,
-        response.headers(),
-    ) {
-        COLLECTION.check_collection()?;
-        return Err(e);
-    }
-    if !status.is_success() {
-        return Err(match status.as_u16() {
-            401 => ProviderError::new(ErrorKind::Expired, crate::tr!("provider.spotify.reconnect")),
-            403 | 404 => ProviderError::new(
-                ErrorKind::Rejected,
-                crate::tr!("provider.spotify.collection-unavailable"),
-            ),
-            _ => ProviderError::new(
-                ErrorKind::Network,
-                crate::tr!("provider.spotify.collection-read-error"),
-            ),
-        });
-    }
-    if write {
-        return Ok(Vec::new());
-    }
-    let bytes = Limited::new(response.into_body(), 4 * 1024 * 1024)
-        .collect()
-        .await
-        .map_err(|_| invalid_response(PROVIDER))?
-        .to_bytes();
-    Ok(bytes.to_vec())
+    )
+    .await
 }
 
 // The pinned librespot contains collection2v2.proto but does not generate its Rust module.

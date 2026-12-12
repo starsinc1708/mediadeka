@@ -34,6 +34,7 @@ use super::{
     actions::{Edit, ImportPaths, QueueAction},
     membership::{PlaylistMembershipMenu, RemoteWrite, local_path, local_recording},
     navigation::{self, Destination, track_links},
+    spotify::{Action as SpotifyAction, EditCommand as SpotifyEdit},
     visibility::{VisibilityMenu, visibility_action, visibility_label},
 };
 use crate::ui::components::{Activate, button};
@@ -140,6 +141,7 @@ enum Command {
     ExportLocalPlaylist(i64),
     Import(ImportPaths),
     Edit(Edit),
+    Spotify(SpotifyEdit),
 }
 
 fn original_track_item(track: &PlaylistTrack) -> Option<Item> {
@@ -398,7 +400,9 @@ impl MainView {
             cx.notify();
             true
         } else {
-            self.dismiss_local_editor(window, cx) || self.dismiss_playlist_selection(cx)
+            self.dismiss_local_editor(window, cx)
+                || self.dismiss_spotify_editor(window, cx)
+                || self.dismiss_playlist_selection(cx)
         }
     }
 
@@ -741,6 +745,7 @@ impl MainView {
                             }
                             (_, Command::Import(ImportPaths::M3u)) => "playlist-import-m3u".into(),
                             (_, Command::ExportLocalPlaylist(_)) => "playlist-export-m3u8".into(),
+                            (_, Command::Spotify(command)) => command.id().into(),
                             (_, Command::Density(density)) => {
                                 format!("playlist-density-{}", density.as_str()).into()
                             }
@@ -1177,6 +1182,49 @@ impl MainView {
                             Command::RemoveLocalTrack(index),
                         ));
                     }
+                    if let Some(index) = row
+                        && self.spotify_owned_playlist().is_some()
+                    {
+                        let positions = if ui.selection.contains(index) {
+                            ui.selection.ordered(open).collect::<Vec<_>>()
+                        } else {
+                            vec![index]
+                        };
+                        let label = if positions.len() > 1 {
+                            tr!("playlist.spotify.remove-selected")
+                        } else {
+                            tr!("playlist.remove-track")
+                        };
+                        if let Some(command) =
+                            self.spotify_edit_command(SpotifyAction::Remove(positions))
+                        {
+                            items.push(Item::new(
+                                label,
+                                IconName::Trash,
+                                Command::Spotify(command),
+                            ));
+                        }
+                        let moves = [
+                            (
+                                index.checked_sub(1),
+                                tr!("playlist.spotify.move-up"),
+                                IconName::ArrowUp,
+                            ),
+                            (
+                                index.checked_add(1),
+                                tr!("playlist.spotify.move-down"),
+                                IconName::ArrowDown,
+                            ),
+                        ];
+                        for (to, label, icon) in moves {
+                            if let Some(to) = to
+                                && let Some(command) = self
+                                    .spotify_edit_command(SpotifyAction::Move { from: index, to })
+                            {
+                                items.push(Item::new(label, icon, Command::Spotify(command)));
+                            }
+                        }
+                    }
                 } else if row.is_none() {
                     let mut remove = None;
                     if matches!(open.content, super::Content::Loaded(_))
@@ -1276,6 +1324,32 @@ impl MainView {
                         };
                     if let Some((title, command)) = visibility {
                         items.push(Item::new(title, IconName::Info, command));
+                    }
+                    for (action, label, icon) in [
+                        (
+                            SpotifyAction::Metadata,
+                            tr!("playlist.spotify.edit-details"),
+                            IconName::Pencil,
+                        ),
+                        (
+                            SpotifyAction::Visibility,
+                            tr!("playlist.spotify.visibility"),
+                            IconName::Eye,
+                        ),
+                        (
+                            SpotifyAction::Cover,
+                            tr!("playlist.spotify.cover"),
+                            IconName::Image,
+                        ),
+                        (
+                            SpotifyAction::Delete,
+                            tr!("playlist.spotify.delete"),
+                            IconName::Trash,
+                        ),
+                    ] {
+                        if let Some(command) = self.spotify_edit_command(action) {
+                            items.push(Item::new(label, icon, Command::Spotify(command)));
+                        }
                     }
                     items.extend(remove);
                 }
@@ -1474,6 +1548,7 @@ impl MainView {
             Command::ExportLocalPlaylist(id) => self.export_local_playlist(id, cx),
             Command::Import(kind) => self.choose_playlist_paths(kind, cx),
             Command::Edit(edit) => self.edit_local_playlist(edit, window, cx),
+            Command::Spotify(command) => self.open_spotify_editor(command, window, cx),
             Command::Density(density) => self.choose_track_density(density, cx),
             Command::PlayableOnly => {
                 self.playlist.playable_only = !self.playlist.playable_only;
