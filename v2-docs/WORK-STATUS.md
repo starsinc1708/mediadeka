@@ -9,6 +9,26 @@ sources:
 
 # Состояние работы
 
+## TIM-154 · Spotify Collection v2 · 12 декабря 2026
+
+База feature/library-sync 23996cdb. Ветка codex/TIM-154-spotify-quota.
+Кнопка лайка, массовая отправка и сверка сохранённого профиля используют
+[Collection v2](integrations/http-transport.md#массовый-перенос-spotify-и-яндекс-музыки).
+Временная отметка через адаптер переноса и снятие через адаптер кнопки
+прошли на промежуточной сборке. После очистки 123 ID совпали в том же порядке.
+Целевая выборка после добавления кэша 49 passed, 6 ignored. Clippy all-targets
+-D warnings и повторное независимое ревью пройдены. Плейлисты ещё зависят
+от Web API.
+
+Spotify Desktop 1.3.13.2972. REA CLI 3.2.1, статический анализ модуля
+pip-mini-player-snapshot.js, ev_7b10d8077fc0e42dd6e0f623c940acee6de835286b4d093dbf41d0c97d0faf28.
+В JS есть ссылка на LibraryAPI. Общий анализ бандла не дал читаемого
+результата, нативный провайдер REA недоступен. Отдельный статический поиск
+в Spotify.dll (SHA-256 00647D73D379D6945B9E76200ABAAD6C39D49635235C889D8B7CECE22116E8B5)
+обнаружил collection/v2/write и spotify.collection.proto.v2.WriteRequest.
+Поля сверены с collection2v2.proto из закреплённого 24495faf.
+Сеть проверена из Mediadeka. Вызовы самого Spotify Desktop не перехватывались.
+
 ## Перенос и синхронизация · 12 декабря 2026
 
 [TIM-154](https://linear.app/timofey-argus/issue/TIM-154), TIM-155, TIM-91, TIM-70, TIM-73, TIM-190 и TIM-119 в In Review.

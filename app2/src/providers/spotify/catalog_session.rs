@@ -45,6 +45,11 @@ impl Binding {
         }
     }
 
+    pub(super) fn collection_key(&self) -> Result<(PathBuf, [u8; 32]), ProviderError> {
+        self.current()?;
+        Ok((self.directory.clone(), self.revision))
+    }
+
     fn current(&self) -> Result<(), ProviderError> {
         match (self.validate)() {
             Some(true) => Ok(()),

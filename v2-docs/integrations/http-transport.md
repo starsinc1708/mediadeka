@@ -270,16 +270,35 @@ librespot/Soloist или WebView. Общий middleware `ureq` не читает
 
 ## Массовый перенос Spotify и Яндекс Музыки
 
-Spotify получает страницы `/v1/me/playlists`, `/v1/me/tracks` и
+Для сохранённой привязки Spotify приложение использует сессию Soloist и
+Collection v2. OAuth PKCE и Client ID остаются прежними. Чтение лайков
+использует POST /collection/v2/paging, изменение — POST /collection/v2/write.
+Сообщение WriteRequest содержит имя текущего пользователя, набор collection,
+уникальный client_update_id и до 40 CollectionItem с URI, временем и признаком
+is_removed. Размер пакета выбран приложением. Ответ 2xx завершает запись
+даже при последующей отмене. Чтение и запись делят паузу Retry-After.
+Один вызов отправляет один запрос без автоматического повтора после 429.
+Срок передаётся очереди как RateLimited. Переключения транспорта при ошибке нет.
+
+Для значков лайка параллельные проверки разделяют снимок ID на 15 секунд.
+Ключ учитывает каталог профиля, аккаунт, ревизию подключения и поколение
+записи. После попытки изменения снимок сбрасывается. Предпросмотр и проверка
+после ошибки читают свежую коллекцию. Метаданные TRACK_V4 загружаются по 30,
+с ISRC, explicit и длительностью в миллисекундах. Поиск через Pathfinder
+отбирает до десяти вариантов и отбрасывает невоспроизводимые кандидаты.
+Для сеанса без сохранённой привязки остаются Web API /v1/me/tracks,
+проверка /v1/me/library/contains и изменение /v1/me/library.
+
+Spotify получает страницы `/v1/me/playlists` и
 `/v1/playlists/{id}/items` до конца выдачи. Адаптер проверяет смещения и
 ожидаемое число строк, а у плейлистов сверяет `snapshot_id` после чтения.
 Для подписанного плейлиста при отказе Web API выдавать содержимое
-используется существующий путь чтения через Soloist. Поиск выполняет
+используется существующий путь чтения через Soloist. Поиск без привязки использует
 `/v1/search` с типом `track` и параметром `limit=10`. Создание через
 `POST /v1/me/playlists` создаёт приватный список с временным именем.
 Исходное название и описание сохраняются отдельными запросами через `PUT /v1/playlists/{id}`. Добавление отправляет
 до 100 URI и индекс вставки в JSON на `/v1/playlists/{id}/items`, а
-сохранение лайков отправляет до 40 URI параметром `uris` на `PUT /v1/me/library`.
+сохранение лайков без привязки отправляет до 40 URI параметром `uris` на `PUT /v1/me/library`.
 [Список плейлистов](https://developer.spotify.com/personal/documentation/web-api/reference/get-a-list-of-current-users-playlists) ·
 [Избранные треки](https://developer.spotify.com/personal/documentation/web-api/reference/get-users-saved-tracks) ·
 [Элементы плейлиста](https://developer.spotify.com/personal/documentation/web-api/reference/get-playlists-items) ·

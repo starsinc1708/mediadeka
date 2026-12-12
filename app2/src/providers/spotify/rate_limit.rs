@@ -22,6 +22,7 @@ const ERROR_BODY_LIMIT: u64 = 64 * 1024;
 
 pub(super) static ACCOUNTS: Cooldown = Cooldown::new();
 pub(super) static FEED: Cooldown = Cooldown::new();
+pub(super) static COLLECTION: Cooldown = Cooldown::new();
 pub(super) static LIBRARY: Cooldown = Cooldown::new();
 
 #[derive(Clone, Copy)]
@@ -167,6 +168,19 @@ impl Cooldown {
             limit.quota_exceeded = quota_exceeded;
         }
         *current
+    }
+
+    pub(super) fn check_collection(&self) -> Result<(), ProviderError> {
+        let Some(limit) = self.active() else {
+            return Ok(());
+        };
+        let mut error = limit.error();
+        if limit.status == StatusCode::TOO_MANY_REQUESTS
+            && let Some(retry_at) = limit.observed.checked_add(limit.delay)
+        {
+            error.kind = ErrorKind::RateLimited { retry_at };
+        }
+        Err(error)
     }
 
     pub(super) fn check(&self) -> Result<(), ProviderError> {
@@ -425,6 +439,24 @@ mod tests {
         assert!(error.message.contains("HTTP 503"));
         assert!(error.message.contains("2 мин."));
         assert_eq!(feed.check().unwrap_err(), error);
+    }
+
+    #[test]
+    fn collection_shares_retry_deadline_across_read_and_write() {
+        let limit = Cooldown::new();
+        let mut headers = HeaderMap::new();
+        headers.insert(RETRY_AFTER, "63".parse().unwrap());
+        limit
+            .limited(Step::Library, StatusCode::TOO_MANY_REQUESTS, &headers)
+            .unwrap();
+        let ErrorKind::RateLimited { retry_at } = limit.check_collection().unwrap_err().kind else {
+            panic!()
+        };
+        assert!(retry_at.saturating_duration_since(Instant::now()) >= Duration::from_secs(60));
+        assert_eq!(
+            limit.check_collection().unwrap_err().kind,
+            ErrorKind::RateLimited { retry_at }
+        );
     }
 
     #[test]

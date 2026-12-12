@@ -215,7 +215,7 @@ History=YouTube Music базовый переход отдавал A; тепер
 | Медиатека | Реализовано | `providers/spotify/collection.rs::read_collection` | spclient `/collection/v2/paging`; избранное, альбомы, исполнители, плейлисты. Нужен librespot. |
 | Радио | Реализовано | `providers/spotify/radio.rs`, `music/recommendations/radio.rs` | spclient `get_radio_for_track` для трека и исполнителя; подключение проверяется через `has_track_radio`. |
 | Рекомендации | Реализовано | `providers/spotify/pathfinder/feed.rs`, `providers.rs::personal_mix` | Только персональные полки главной и «Made for you»; без librespot рекомендации недоступны. |
-| Лайки | Реализовано | `providers/spotify/likes.rs` | Внутренний `/v1/me/library`, не публичный [Save Tracks for Current User](https://developer.spotify.com/documentation/web-api/reference/save-tracks-user); намерение лайка переживает сбой сети. |
+| Лайки | Реализовано | `providers/spotify/likes.rs` | Collection v2 через Soloist, Web API для сеанса без сохранённой привязки; намерение лайка переживает сбой сети. |
 | История площадки | Нет | — | Официальный [Get Recently Played Tracks](https://developer.spotify.com/documentation/web-api/reference/get-recently-played) существует, но не вызывается. Воспроизведение попадает только в локальный журнал. |
 
 Spotify — полноценный основной сервис, а не экспериментальная интеграция.

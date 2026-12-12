@@ -18,7 +18,7 @@ use crate::{
     },
 };
 
-use super::{PROVIDER, api_url, library_access_token};
+use super::{PROVIDER, api_url, collection::tracks, library_access_token};
 
 const PLAYLIST_FIELDS: &str =
     "id,name,description,images,owner(id),snapshot_id,items(total),tracks(total)";
@@ -37,6 +37,17 @@ pub(in crate::providers) fn likes(
     session: &Session,
     cancelled: &AtomicBool,
 ) -> Result<Vec<TransferTrack>, ProviderError> {
+    if tracks::enabled(&session.credentials) {
+        return tracks::run(
+            &session.credentials,
+            &session.profile,
+            cancelled,
+            async |sp| {
+                let ids = tracks::ids(sp).await?;
+                tracks::metadata(sp, &ids, true).await
+            },
+        );
+    }
     pages(session, "/v1/me/tracks", 50, cancelled, |row| {
         Ok(track_row(&row["track"], false))
     })
@@ -119,6 +130,35 @@ pub(in crate::providers) fn search(
     query: &str,
     cancelled: &AtomicBool,
 ) -> Result<Vec<TransferTrack>, ProviderError> {
+    if tracks::enabled(&session.credentials) {
+        return tracks::run(
+            &session.credentials,
+            &session.profile,
+            cancelled,
+            async |sp| {
+                let result = super::pathfinder::search(sp, query).await?;
+                let items = result["searchV2"]["tracksV2"]["items"]
+                    .as_array()
+                    .ok_or_else(|| invalid_response(PROVIDER))?;
+                let mut ids = Vec::new();
+                for entry in items {
+                    if let Some(id) = entry
+                        .pointer("/item/data/uri")
+                        .or_else(|| entry.pointer("/data/uri"))
+                        .and_then(Value::as_str)
+                        .and_then(super::playlist::track_id)
+                        && !ids.contains(&id)
+                    {
+                        ids.push(id)
+                    }
+                    if ids.len() == 10 {
+                        break;
+                    }
+                }
+                tracks::metadata(sp, &ids, false).await
+            },
+        );
+    }
     let data = get(
         session,
         "/v1/search",
@@ -246,6 +286,15 @@ pub(in crate::providers) fn save_likes(
     tracks: &[String],
     cancelled: &AtomicBool,
 ) -> Result<(), ProviderError> {
+    if tracks::enabled(&session.credentials) {
+        return tracks::change(
+            &session.credentials,
+            &session.profile,
+            tracks,
+            true,
+            cancelled,
+        );
+    }
     let uris = track_uris(tracks)?.join(",");
     let authorization = authorization(session, cancelled)?;
     transfer::request(PROVIDER, cancelled, || {
