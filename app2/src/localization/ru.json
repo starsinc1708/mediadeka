@@ -1395,6 +1395,7 @@
   "playlist.kind.track": "Трек",
   "playlist.linked-folder": "Подключённая папка",
   "playlist.loaded": "Загружено {loaded}",
+  "playlist.checking-files": "Проверяем доступность файлов…",
   "playlist.loading": "Загружаем плейлист…",
   "playlist.loading-progress": "{loaded} из {total}",
   "playlist.local-files": "Локальные файлы",

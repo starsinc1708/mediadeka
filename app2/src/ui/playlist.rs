@@ -186,7 +186,7 @@ impl OpenPlaylist {
         playable_only: bool,
         sort: Sort,
         removed: Option<usize>,
-        unavailable: &[bool],
+        unavailable: Option<&[bool]>,
     ) {
         let (Content::Loaded(snapshot) | Content::Partial { snapshot, .. }) = &self.content else {
             return;
@@ -203,7 +203,8 @@ impl OpenPlaylist {
                 (removed != Some(index)
                     && (!playable_only
                         || (playable(&tracks[index])
-                            && !unavailable.get(index).copied().unwrap_or(false)))
+                            && unavailable
+                                .is_none_or(|missing| missing.get(index) == Some(&false))))
                     && terms.iter().all(|term| {
                         text.title.contains(term)
                             || text.artist.contains(term)
@@ -237,7 +238,7 @@ impl OpenPlaylist {
 
 struct FileFilter {
     snapshot: std::sync::Weak<snapshot::Snapshot>,
-    unavailable: Vec<bool>,
+    unavailable: Option<Vec<bool>>,
     _task: Task<()>,
 }
 
@@ -452,7 +453,7 @@ impl PlaylistUi {
                     .as_mut()
                     .filter(|filter| filter.snapshot.ptr_eq(&requested))
                 {
-                    filter.unavailable = unavailable;
+                    filter.unavailable = Some(unavailable);
                     view.playlist.project(true, cx);
                     view.reset_list_prefetch(cx);
                     cx.notify();
@@ -461,7 +462,7 @@ impl PlaylistUi {
         });
         self.file_filter = Some(FileFilter {
             snapshot: source,
-            unavailable: Vec::new(),
+            unavailable: None,
             _task: task,
         });
     }
@@ -479,7 +480,7 @@ impl PlaylistUi {
         let unavailable = self
             .file_filter
             .as_ref()
-            .map_or(&[][..], |filter| filter.unavailable.as_slice());
+            .map(|filter| filter.unavailable.as_deref().unwrap_or_default());
         open.project(
             &self.query,
             self.playable_only,

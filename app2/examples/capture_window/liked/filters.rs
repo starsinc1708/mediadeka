@@ -182,7 +182,7 @@ pub(super) async fn check(
     let item_height = if scene.height < 500. { 32. } else { 34. };
     let hover_option = point(
         panel.right() - px(36.),
-        panel.top() + px(7. + item_height * 1.5),
+        panel.top() + px(7. + item_height * 2.5),
     );
     inputs(
         raw,

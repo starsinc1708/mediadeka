@@ -512,7 +512,14 @@ impl MainView {
                 return div().into_any_element();
             }
             let filtered = self.playlist.is_filtered() && !playlist.tracks.is_empty();
-            let title = if matches!(open.content, Content::Partial { .. }) {
+            let title = if self
+                .playlist
+                .file_filter
+                .as_ref()
+                .is_some_and(|filter| filter.unavailable.is_none())
+            {
+                tr!("playlist.checking-files")
+            } else if matches!(open.content, Content::Partial { .. }) {
                 tr!("playlist.no-loaded-matches")
             } else if playlist.tracks.is_empty() && snapshot.folder_online == Some(false) {
                 tr!("playlist.folder.connect-drive")

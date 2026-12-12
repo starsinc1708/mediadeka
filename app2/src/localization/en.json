@@ -1395,6 +1395,7 @@
   "playlist.kind.track": "Track",
   "playlist.linked-folder": "Connected folder",
   "playlist.loaded": "Loaded {loaded}",
+  "playlist.checking-files": "Checking file availability…",
   "playlist.loading": "Loading playlist…",
   "playlist.loading-progress": "{loaded} of {total}",
   "playlist.local-files": "Local files",
