@@ -109,7 +109,7 @@ impl Stage {
         match self {
             Self::Russian | Self::ReopenRussian => Labels {
                 guest: "Гостевой вход",
-                jellyfin_error: "Укажите адрес Jellyfin с http:// или https://.",
+                jellyfin_error: "Проверьте данные подключения и повторите попытку.",
                 home: "Главная",
                 for_you: "Для вас",
                 library: "Медиатека",
@@ -125,7 +125,7 @@ impl Stage {
             },
             Self::English => Labels {
                 guest: "Continue as guest",
-                jellyfin_error: "Enter a Jellyfin server address starting with http:// or https://.",
+                jellyfin_error: "Check the connection details and try again.",
                 home: "Home",
                 for_you: "For you",
                 library: "Library",
@@ -227,7 +227,7 @@ async fn capture(
     capture
         .frame("jellyfin-error", cx, |tree| {
             node(tree, "login-error").is_some_and(|error| {
-                error["aria"]["role"] == "Label" && error["aria"]["value"] == labels.jellyfin_error
+                error["aria"]["role"] == "Alert" && error["aria"]["label"] == labels.jellyfin_error
             })
         })
         .await?;

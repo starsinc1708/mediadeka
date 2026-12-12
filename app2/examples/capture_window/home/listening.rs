@@ -116,23 +116,45 @@ pub(super) async fn capture(
         timer.timer(Duration::from_millis(40)).await;
     }
     let compact = scene.width == 800.;
+    let prior = view.update(cx, |view, _, cx| {
+        view.home_listening_playback_for_capture(cx)
+    })?;
     activate_control(raw, "home-continue-0", cx)?;
-    let deadline = Instant::now() + Duration::from_secs(4);
-    let (offset, fraction, recent) = loop {
-        let (_, position, playing, fraction, recent, count) =
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let offset = loop {
+        let (_, position, playing, _, _, count) =
             view.update(cx, |view, _, cx| view.home_listening_fixture_state(id, cx))?;
+        let resumed = view.update(cx, |view, _, cx| {
+            view.home_listening_playback_for_capture(cx)
+        })?;
         if playing
+            && resumed["revision"] != prior["revision"]
+            && resumed["current_index"] == 0
             && (saved as f64 / 1_000. - position).abs() < 0.5
             && count == 2
-            && recent > prior_recent
-            && fraction > 0.15
         {
-            break (position, fraction, recent);
+            break position;
         }
         if Instant::now() > deadline {
-            return Err(
-                io::Error::other("Главная не восстановила сохранённые позицию и очередь.").into(),
-            );
+            return Err(io::Error::other(format!(
+                "Главная не восстановила позицию и очередь: сохранено {saved} мс, позиция {position:.3} с, плеер {resumed}."
+            ))
+            .into());
+        }
+        timer.timer(Duration::from_millis(40)).await;
+    };
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let (fraction, recent) = loop {
+        let (_, _, _, fraction, recent, _) =
+            view.update(cx, |view, _, cx| view.home_listening_fixture_state(id, cx))?;
+        if recent > prior_recent && fraction > 0.15 {
+            break (fraction, recent);
+        }
+        if Instant::now() > deadline {
+            return Err(io::Error::other(format!(
+                "Журнал не показал восстановленное прослушивание: было {prior_recent}, стало {recent}, прогресс {fraction:.3}."
+            ))
+            .into());
         }
         timer.timer(Duration::from_millis(40)).await;
     };

@@ -1,6 +1,6 @@
 use std::{
     env,
-    ffi::OsString,
+    ffi::{OsStr, OsString},
     fs, io,
     path::{Path, PathBuf},
     process::Command,
@@ -32,10 +32,18 @@ const SCENE: Scene = Scene {
     dpi: 96,
     reduced: true,
 };
+const DESKTOP: Scene = Scene {
+    name: "profile-resilience-1920x1080",
+    width: 1920.,
+    height: 1080.,
+    ..SCENE
+};
 const READY: Duration = Duration::from_secs(20);
 const POLL: Duration = Duration::from_millis(25);
 
-pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> gpui::Result<()> {
+pub(super) fn run(case: &OsStr, mut args: impl Iterator<Item = OsString>) -> gpui::Result<()> {
+    let desktop = case == "--profile-resilience-desktop";
+    let scene = if desktop { DESKTOP } else { SCENE };
     let output = args
         .next()
         .map(PathBuf::from)
@@ -53,9 +61,9 @@ pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> gpui::Result<()> 
         {
             return Err(io::Error::other("Missing isolated resilience profile").into());
         }
-        return with_window(move |view, mut cx| async move {
+        return with_window(scene, move |view, mut cx| async move {
             let raw = AnyWindowHandle::from(view);
-            raw.update(&mut cx, |_, window, _| native_dpi_change(window, SCENE))??
+            raw.update(&mut cx, |_, window, _| native_dpi_change(window, scene))??
                 .apply();
             activate_accessibility(raw, &mut cx)?;
             let state = await_state(view, &mut cx, "restored profile", |state| {
@@ -85,7 +93,7 @@ pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> gpui::Result<()> 
                 "Restart lost the committed playback position",
                 &json!({ "before_close": position(&saved), "persisted_ms": checkpoint_ms, "restored": position(&state) }),
             )?;
-            checkpoint(view, &output, "reopened", &state, &mut cx)?;
+            checkpoint(view, scene, &output, "reopened", &state, &mut cx)?;
             require(
                 persisted["space_selection"]["kind"] == "profile"
                     && persisted["space_selection"]["provider"] == "jellyfin"
@@ -107,7 +115,14 @@ pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> gpui::Result<()> 
                 &mut cx,
             )?;
             require_track_markers(&tree, "Профиль B")?;
-            checkpoint(view, &output, "reopened-account-scope", &scope, &mut cx)
+            checkpoint(
+                view,
+                scene,
+                &output,
+                "reopened-account-scope",
+                &scope,
+                &mut cx,
+            )
         });
     }
 
@@ -135,10 +150,18 @@ pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> gpui::Result<()> 
     stand.release(usize::MAX);
     let loopback = Arc::clone(&stand);
     let stages = output.clone();
-    let exercise_result = with_window(move |view, mut cx| async move {
-        exercise(view, &mut cx, &stages, &loopback, playlist, folder, &disk).await
+    let exercise_result = with_window(scene, move |view, mut cx| async move {
+        exercise(
+            view,
+            scene,
+            &mut cx,
+            &stages,
+            &loopback,
+            (playlist, folder, &disk),
+        )
+        .await
     })
-    .and_then(|()| restart(&output, profile.path(), &stand));
+    .and_then(|()| restart(case, &output, profile.path(), &stand));
     let server = stand.server();
     let cleanup = MainView::clean_resilience_accounts_for_capture(
         profile.path(),
@@ -155,12 +178,12 @@ pub(super) fn run(mut args: impl Iterator<Item = OsString>) -> gpui::Result<()> 
     exercise_result.and(cleanup)
 }
 
-fn restart(output: &Path, profile: &Path, stand: &Stand) -> gpui::Result<()> {
+fn restart(case: &OsStr, output: &Path, profile: &Path, stand: &Stand) -> gpui::Result<()> {
     let checkpoint = integrity(profile)?;
     write(output, "sqlite-after-close", &checkpoint)?;
     stand.release(usize::MAX);
     let restarted = Command::new(env::current_exe()?)
-        .arg("--profile-resilience")
+        .arg(case)
         .arg(output)
         .arg("reopen")
         .arg(profile)
@@ -176,7 +199,7 @@ fn restart(output: &Path, profile: &Path, stand: &Stand) -> gpui::Result<()> {
     Ok(())
 }
 
-fn with_window<F, Fut>(check: F) -> gpui::Result<()>
+fn with_window<F, Fut>(scene: Scene, check: F) -> gpui::Result<()>
 where
     F: FnOnce(WindowHandle<MainView>, AsyncApp) -> Fut + 'static,
     Fut: Future<Output = gpui::Result<()>> + 'static,
@@ -189,9 +212,9 @@ where
             let view = mediadeka::open_capture_window_visible(
                 cx,
                 CaptureLayout {
-                    width: SCENE.width,
-                    height: SCENE.height,
-                    reduced_motion: SCENE.reduced,
+                    width: scene.width,
+                    height: scene.height,
+                    reduced_motion: scene.reduced,
                 },
             )
             .unwrap_or_else(|error| super::fail(error));
@@ -210,15 +233,15 @@ where
 
 async fn exercise(
     view: WindowHandle<MainView>,
+    scene: Scene,
     cx: &mut AsyncApp,
     output: &Path,
     stand: &Stand,
-    playlist: i64,
-    folder: i64,
-    disk: &Path,
+    fixture: (i64, i64, &Path),
 ) -> gpui::Result<()> {
+    let (playlist, folder, disk) = fixture;
     let raw = AnyWindowHandle::from(view);
-    raw.update(cx, |_, window, _| native_dpi_change(window, SCENE))??
+    raw.update(cx, |_, window, _| native_dpi_change(window, scene))??
         .apply();
     activate_accessibility(raw, cx)?;
     await_state(view, cx, "guest startup", |state| state["ready"] == true).await?;
@@ -289,6 +312,7 @@ async fn exercise(
     )?;
     checkpoint(
         view,
+        scene,
         output,
         "fast-filter",
         &json!({ "collection": filtered, "requests_before": filters_requests, "requests_after": queries_after }),
@@ -321,7 +345,7 @@ async fn exercise(
             && state["position_seconds"].as_f64().unwrap_or_default() > 0.1
     })
     .await?;
-    checkpoint(view, output, "local-playback", &playing, cx)?;
+    checkpoint(view, scene, output, "local-playback", &playing, cx)?;
     click(raw, "player-play", cx)?;
     let paused_player = await_state(view, cx, "pause local playback", |state| {
         state["paused"] == true
@@ -358,7 +382,7 @@ async fn exercise(
 
     click(raw, "home-settings", cx)?;
     click(raw, "settings-appearance-shortcut", cx)?;
-    draw(raw, SCENE, None, cx)?;
+    draw(raw, scene, None, cx)?;
     view.update(cx, |view, window, cx| {
         view.reveal_lyrics_typography_for_capture(window, cx)
     })?;
@@ -388,7 +412,7 @@ async fn exercise(
         "Partial failure discarded the healthy provider collection",
         &partial,
     )?;
-    checkpoint(view, output, "partial", &partial, cx)?;
+    checkpoint(view, scene, output, "partial", &partial, cx)?;
     let tree: Value = serde_json::from_slice(&fs::read(output.join("partial-a11y.json"))?)?;
     let healthy_album = tree["nodes"].as_object().is_some_and(|nodes| {
         nodes
@@ -415,7 +439,7 @@ async fn exercise(
         "Offline refresh lost cached rows",
         &offline,
     )?;
-    checkpoint(view, output, "offline", &offline, cx)?;
+    checkpoint(view, scene, output, "offline", &offline, cx)?;
     stand.set_offline(false);
     refresh(view, cx)?;
     let recovered = await_sync(view, cx, "network recovery", |state| {
@@ -424,7 +448,7 @@ async fn exercise(
             && state["rows"].as_u64().unwrap_or(0) > 0
     })
     .await?;
-    checkpoint(view, output, "recovered", &recovered, cx)?;
+    checkpoint(view, scene, output, "recovered", &recovered, cx)?;
 
     click(raw, "library-source-select", cx)?;
     choose_scope(raw, "library-space-jellyfin", cx)?;
@@ -501,6 +525,7 @@ async fn exercise(
     require_track_markers(&tree, "Профиль B")?;
     checkpoint(
         view,
+        scene,
         output,
         "account-switched",
         &json!({
@@ -546,7 +571,7 @@ async fn exercise(
         "No durable queue, settings and pin to check after close",
         &saved,
     )?;
-    checkpoint(view, output, "before-close", &saved, cx)?;
+    checkpoint(view, scene, output, "before-close", &saved, cx)?;
     let handle = raw.update(cx, |_, window, _| hwnd(window))??;
     if unsafe { PostMessageW(handle, WM_CLOSE, 0, 0) } == 0 {
         return Err(io::Error::last_os_error().into());
@@ -713,13 +738,14 @@ async fn wait_for(
 
 fn checkpoint(
     view: WindowHandle<MainView>,
+    scene: Scene,
     output: &Path,
     name: &str,
     state: &Value,
     cx: &mut AsyncApp,
 ) -> gpui::Result<()> {
     let raw = AnyWindowHandle::from(view);
-    draw(raw, SCENE, Some(&output.join(format!("{name}.png"))), cx)?;
+    draw(raw, scene, Some(&output.join(format!("{name}.png"))), cx)?;
     accessibility(raw, &output.join(format!("{name}-a11y.json")), cx)?;
     write(output, name, state)
 }
