@@ -267,7 +267,12 @@ impl Command {
         }
     }
 
-    fn run(self, expected:&Accounts,cancel: &AtomicBool, progress: &dyn Fn(usize, usize)) -> Result<Outcome, String> {
+    fn run(
+        self,
+        expected: &Accounts,
+        cancel: &AtomicBool,
+        progress: &dyn Fn(usize, usize),
+    ) -> Result<Outcome, String> {
         if cancel.load(Ordering::Relaxed) {
             return Err(crate::tr!("transfer.paused").to_owned());
         }
@@ -280,7 +285,7 @@ impl Command {
                 transfer::playlists(direction, cancel, expected).map(Outcome::Playlists)
             }
             Self::Preview(request) => {
-                transfer::preview(request, expected,cancel, progress).map(Outcome::Preview)
+                transfer::preview(request, expected, cancel, progress).map(Outcome::Preview)
             }
             Self::Apply(plan) => {
                 let report = transfer::apply(&plan, cancel, progress);
@@ -288,9 +293,9 @@ impl Command {
                 Ok(Outcome::Applied { report, pending })
             }
             Self::SetSync(direction) => {
-                transfer::set_sync(direction,expected).map(|()| Outcome::SyncSetting(direction))
+                transfer::set_sync(direction, expected).map(|()| Outcome::SyncSetting(direction))
             }
-            Self::Sync => Ok(Outcome::Sync(transfer::sync(cancel,expected))),
+            Self::Sync => Ok(Outcome::Sync(transfer::sync(cancel, expected))),
         }
     }
 }
@@ -417,15 +422,23 @@ impl MainView {
                 if !fixture && !transfer_account_matches(expected.as_ref())? {
                     return Err(crate::tr!("transfer.accounts-changed").to_owned());
                 }
+                let progress = |done, total| {
+                    *published.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+                        (done, total);
+                };
                 #[cfg(feature = "capture")]
                 if fixture && matches!(command, Command::Preview(_)) {
+                    for done in 0..4 {
+                        progress(done, 4);
+                        std::thread::sleep(Duration::from_millis(240));
+                        if running.load(Ordering::Relaxed) {
+                            return Err(crate::tr!("transfer.paused").to_owned());
+                        }
+                    }
                     return Ok(Outcome::Preview(transfer::fixture()));
                 }
                 let expected=expected.as_ref().ok_or_else(||crate::tr!("transfer.accounts-changed").to_owned())?;
-                command.run(expected,&running, &|done, total| {
-                    *published.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
-                        (done, total);
-                })
+                command.run(expected,&running,&progress)
             });
             tokio::pin!(work);
             let result = loop {
@@ -571,5 +584,21 @@ mod tests {
         assert_eq!(request.direction, FORWARD);
         assert!(!request.likes);
         assert_eq!(request.playlists, ["source-first", "source-last"]);
+    }
+
+    #[test]
+    fn ambiguous_rows_block_confirmation_until_chosen_or_skipped() {
+        let mut preview = Preview::new(transfer::fixture());
+        let index = preview.row_index(0);
+        assert_eq!(preview.plan.rows[index].status, Status::Ambiguous);
+        assert!(!preview.can_confirm());
+        preview.decide(index, Some(99));
+        assert!(!preview.can_confirm());
+        preview.decide(index, Some(1));
+        assert!(preview.can_confirm());
+        assert_eq!(preview.plan.rows[index].selected, Some(1));
+        preview.decide(index, None);
+        assert!(preview.can_confirm());
+        assert_eq!(preview.plan.rows[index].selected, None);
     }
 }
