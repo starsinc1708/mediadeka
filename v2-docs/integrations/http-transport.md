@@ -358,6 +358,24 @@ Spotify получает страницы `/v1/me/playlists` и
 ListChanges и CreateListReply в protobuf не подтверждает доступ на запись.
 При отказе Spotify транспорт и идентификатор приложения не меняются.
 
+### Проверка Spotify Desktop 1.3.13.2972 · 12 декабря 2026
+
+Статический анализ REA 3.2.1 на Windows. SHA-256 Apps/xpui.spa
+AA67BB431C483A5FEE8D4E5E66B06B0F37D87399EE2EAFA6F927A4A13A7F06EB.
+Результаты в app2/target/library-sync, без перехвата сети или доступа к токенам.
+
+- rea-playlist.json, ev_b37f9544819ab84ee29f6aa39b96ff747667a0ba89c936a4a2bc387ec20aac7e.
+  Семь модулей интерфейса. Видны createPlaylist, createPlaylistFromTracks
+  и операции перемещения позиций.
+- rea-create.json, ev_dd23cb722ebded404682c8a31f6d8862382e3dea9c6c60a867d868fae7b451ed.
+  Маршрут создания вызывает функцию из импортированного объекта в эффекте.
+- rea-feature.json, ev_2a6f302cbacb52d42c761c164dae1892f79bf7f4d5834398227b4a49b8df8a44,
+  и rea-sem-out.json, ev_7faa743e885182bbb93dc9d6142e6eb0673fc65469ea41be5252fc5444da40db.
+  Обратная трассировка остановилась с ambiguous-target. Доступный код
+  не подтверждает сетевой протокол изменения, разрешения приложения
+  или отсутствие лимитов. Нативная запись не используется как запасной
+  путь при отказе Web API. [Квоты и временные ограничения Spotify](https://developer.spotify.com/personal/documentation/web-api/concepts/rate-limits-personal).
+
 ## Локальная диагностика сети
 
 В настройках «Медиатека и хранилище» пользователь запускает запись на 15

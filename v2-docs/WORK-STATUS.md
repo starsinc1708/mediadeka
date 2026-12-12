@@ -9,6 +9,48 @@ sources:
 
 # Состояние работы
 
+## TIM-154, TIM-155, TIM-119 · Интеграционный кандидат · 12 декабря 2026
+
+Ветка feature/library-sync, исходная ревизия 20f8004d, main 5a280f04,
+merge f5db345e. Сохранены Editorial Glass, маршрут переноса, схема 71 и
+цепочка 00ca4780 → 47d52c30 → bddd63d4. Последний коммит этой цепочки
+фиксирует живую проверку. Владелец исключил субагентов, полный CI и
+слияние в main. Дополнительного независимого ревью этой интеграции нет.
+
+Код fc4652c42dafabb3d0261f4773df7f8ae4885630. Перед сборкой git status
+--porcelain пуст. Windows x64 dev, --locked, --features capture,embedded-dxbc,
+CARGO_TARGET_DIR C:/git/mediadeka-open/app2/target/library-sync,
+build-dir C:/git/mediadeka-open/app2/target. Время UTC+4 и SHA-256:
+
+- debug/mediadeka.exe 20:00:05
+  8D3770B125D7016A2F388E8929807CB1CC3A22C930A47568A5E0C67CC558B9ED
+- debug/examples/capture-window.exe 20:00:16
+  E78A71FF8AB79EBA0DA58904E483D3FCCDD7A62F034926ED8B00DE7927B57701
+- build-dir/debug/build/mediadeka/818bd2947b1686d3/out/mediadeka-818bd2947b1686d3.exe 19:58:43
+  CC1B578639EB815E64BCF64710BF9B4E189E387BF57048D3C2E903D87CDD29B7
+- Downloads/Mediadeka-Windows-x64-library-sync-fc4652c4.zip 20:02:05
+  59741D6479E476659D1000FB262E1804179BA6A0739EF02E6CBDC0635A4EE1A3
+
+161 тест прошёл, 7 проигнорированы. Loopback проверяет 101 позицию туда
+и обратно, 429 при создании и вставке, потерю ответа, ревизии, защиту от
+повторной записи, восстановление паузы на сутки. SQLite обновлена с 68,
+69 и 70 на 71 в изолированных профилях. Пройдены fmt, clippy --all-targets
+-D warnings и xtask quality --docs --comments --architecture --gui. GPUI
+workspace11/transfer и transfer-150 (800 × 400 DIP), workspace12/transfer
+(1280 × 800 DIP) прошли с 2 050 строками.
+
+Отдельные живые проверки на промежуточных ревизиях, включая рабочее дерево,
+использовали копии профиля. Реальные лайки не менялись. В merged-read.log
+Collection v2 вернул 125 лайков Spotify, Яндекс Музыка 439. Список плейлистов
+Spotify получил 429 с паузой 22 с. В merged-temp.log создание получило 429
+с паузой 35 с, приватный список Яндекса проверен и удалён. Два запуска с
+поиском прервались до создания из-за тайм-аутов Spotify. В retry-create.log
+изолированный POST создания после ожидания 40 с получил QUOTA_EXCEEDED
+с паузой на сутки. До живой вставки в Spotify не дошли. Пауза тестового
+процесса не записывалась в личный профиль. Не проверять Spotify Web API до
+13 декабря 2026 19:56 UTC+4. Затем проверить создание, вставку и очистку
+на приватной коллекции. [Срок и остаток проверки](USER-ACTIONS.md#перенос-и-синхронизация-tim-154).
+
 ## TIM-154, TIM-155, TIM-119 · Рабочая область переноса · 12 декабря 2026
 
 Ветка `feature/library-sync`, база `bddd63d4`. Интегрированы отдельный маршрут,
