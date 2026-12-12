@@ -25,7 +25,10 @@ use crate::{
             tokens::{space, text},
         },
         labels::play_count,
-        playlist::{navigation::Destination, popup::MenuKind},
+        playlist::{
+            navigation::{Destination, credits},
+            popup::MenuKind,
+        },
         theme::{ACTIVE, SURFACE, secondary},
         workspace::MusicTarget,
     },
@@ -61,8 +64,9 @@ struct TrackRow<'a> {
     key: &'a PlaylistKey,
     track: &'a PlaylistTrack,
     compact: bool,
-    artwork: bool,
     artist_presentation: bool,
+    album_row: bool,
+    show_credit: bool,
     animate_artist_mark: bool,
     playable: bool,
     active: bool,
@@ -71,26 +75,20 @@ struct TrackRow<'a> {
 
 #[derive(Clone, Copy)]
 struct TrackTable {
-    columns: Option<TrackColumns>,
-    row_height: Option<f32>,
+    columns: TrackColumns,
+    row_height: f32,
     artist_inline: bool,
+    artwork: bool,
 }
 
 impl TrackTable {
     fn artist_column(self) -> Option<Div> {
         let column = div().flex_none().min_w_0();
-        match self.columns {
-            Some(columns) => columns.artist.map(|width| column.w(px(width))),
-            None if !self.artist_inline => Some(column.w_1_4()),
-            None => None,
-        }
+        self.columns.artist.map(|width| column.w(px(width)))
     }
 
     fn time_column(self) -> Div {
-        div()
-            .w(px(self.columns.map_or(56., |columns| columns.duration)))
-            .flex_none()
-            .text_right()
+        div().w(px(self.columns.duration)).flex_none().text_right()
     }
 }
 
@@ -121,11 +119,7 @@ impl MainView {
                 .tracks
                 .iter()
                 .any(|track| can_resolve(&key, track));
-        let table = TrackTable {
-            columns: Some(TrackColumns::playlist(width, self.track_column_visibility)),
-            row_height: None,
-            artist_inline: false,
-        };
+        let table = self.object_track_table(&data.page, width, false);
         Some(
             div().child(
                 div()
@@ -140,6 +134,21 @@ impl MainView {
                     )),
             ),
         )
+    }
+
+    fn object_track_table(&self, page: &MusicPage, width: f32, compact: bool) -> TrackTable {
+        let album = page.reference.kind == ObjectKind::Album;
+        let mut columns = TrackColumns::playlist(width, self.track_column_visibility);
+        if album {
+            columns.artist = None;
+        }
+        TrackTable {
+            artist_inline: (album || compact && columns.artist.is_none())
+                && self.track_column_visibility.shows(TrackColumn::Artist),
+            columns,
+            row_height: self.track_density.row_height(),
+            artwork: !album,
+        }
     }
 
     pub(super) fn object_tracks(
@@ -162,14 +171,8 @@ impl MainView {
         let pinned_columns = pinned_header.is_some();
         let release_selection = self.selected_release_index();
         let artist_presentation = artist;
-        let columns = Some(TrackColumns::playlist(width, self.track_column_visibility));
-        let table = TrackTable {
-            columns,
-            row_height: Some(self.track_density.row_height()),
-            artist_inline: compact
-                && columns.and_then(|columns| columns.artist).is_none()
-                && self.track_column_visibility.shows(TrackColumn::Artist),
-        };
+        let album = page.reference.kind == ObjectKind::Album;
+        let table = self.object_track_table(page, width, compact);
         let high_contrast = self.fluid_high_contrast(cx);
         let ink = Ink::new(true, high_contrast);
         let row_style = track_row::Style::new(cx, high_contrast);
@@ -222,7 +225,8 @@ impl MainView {
                                 key,
                                 track,
                                 compact,
-                                artwork: artist,
+                                album_row: album,
+                                show_credit: !album || !repeats_album_artist(&data.page, track),
                                 artist_presentation,
                                 animate_artist_mark,
                                 playable,
@@ -317,7 +321,11 @@ impl MainView {
                 .flex_col()
                 .gap(px(if compact { 4. } else { 9. }))
                 .when(artist_presentation, |list| {
-                    list.w_full().max_w(px(ARTIST_CONTENT_WIDTH))
+                    list.w_full().max_w(px(if overview {
+                        width
+                    } else {
+                        ARTIST_CONTENT_WIDTH
+                    }))
                 })
                 .when(!pinned_columns || artist, |list| {
                     list.child(
@@ -329,7 +337,7 @@ impl MainView {
                             .child(
                                 heading(
                                     "music-object-tracks",
-                                    if has_more_tracks || !artist && page.artist_details.is_some() {
+                                    if overview || !artist && page.artist_details.is_some() {
                                         crate::tr!("catalog.popular")
                                     } else {
                                         crate::tr!("library.tracks")
@@ -358,7 +366,7 @@ impl MainView {
                         .border_color(ink.rule)
                         .when(artist_presentation && !compact, |list| list.gap(px(3.)))
                         .when(
-                            !pinned_columns && !artist_presentation && !compact,
+                            !pinned_columns && !artist_presentation && (!compact || album),
                             |list| list.child(object_columns(table, radio_column, ink)),
                         )
                         .children(track_sections),
@@ -378,8 +386,9 @@ impl MainView {
             key,
             track,
             compact,
-            artwork,
             artist_presentation,
+            album_row,
+            show_credit,
             playable,
             active,
             ..
@@ -406,36 +415,34 @@ impl MainView {
                 view.play_object(Some(index), PlaybackAction::Play, cx)
             });
         };
-        let cover = {
+        let cover = table.artwork.then(|| {
             let edge = if artist_presentation {
                 if compact { 32. } else { 42. }
             } else {
                 TABLE_COVER
             };
-            Some(
-                fluid_cover(
-                    track.artwork.as_deref(),
-                    Seed::track(track),
-                    edge,
-                    if artist_presentation { 4. } else { 5. },
-                )
-                .when(playable, |cover| {
-                    cover.child(
-                        row_style
-                            .cover_play_button(
-                                format!("music-track-cover-play-{index}"),
-                                crate::trf!("queue.play-title", title = track.title),
-                                order,
-                                edge,
-                            )
-                            .on_activate_at(cx.listener(move |view, origin, window, cx| {
-                                cx.stop_propagation();
-                                play(view, origin, window, cx);
-                            })),
-                    )
-                }),
+            fluid_cover(
+                track.artwork.as_deref(),
+                Seed::track(track),
+                edge,
+                if artist_presentation { 4. } else { 5. },
             )
-        };
+            .when(playable, |cover| {
+                cover.child(
+                    row_style
+                        .cover_play_button(
+                            format!("music-track-cover-play-{index}"),
+                            crate::trf!("queue.play-title", title = track.title),
+                            order,
+                            edge,
+                        )
+                        .on_activate_at(cx.listener(move |view, origin, window, cx| {
+                            cx.stop_propagation();
+                            play(view, origin, window, cx);
+                        })),
+                )
+            })
+        });
         let body = if artist_presentation {
             artist_track::body(
                 &row,
@@ -447,7 +454,12 @@ impl MainView {
                 cx,
             )
         } else {
-            let credits = (table.artist_inline && !track.artist.is_empty()).then(|| {
+            let credits = (table.artist_inline
+                && show_credit
+                && (!track.artist.is_empty()
+                    || !track.artists.is_empty()
+                    || !track.artist_credits.is_empty()))
+            .then(|| {
                 self.object_track_credits(
                     div().text_color(ink.secondary).text_size(px(12.)),
                     &artist_id,
@@ -458,19 +470,38 @@ impl MainView {
                 )
             });
             track_columns()
-                .h(px(table.row_height.unwrap_or(if artwork || compact {
-                    39.
-                } else {
-                    43.
-                })))
+                .h(px(table.row_height))
                 .child(
                     div()
                         .w(px(28.))
+                        .h(px(28.))
                         .flex_none()
+                        .relative()
+                        .flex()
+                        .items_center()
                         .text_color(ink.secondary)
                         .text_size(px(12.))
                         .when(!active, |cell| cell.child((index + 1).to_string()))
-                        .when(active, |cell| cell.child(row_style.playback_marker(status))),
+                        .when(active, |cell| cell.child(row_style.playback_marker(status)))
+                        .when(album_row && playable, |cell| {
+                            cell.child(
+                                div().absolute().left(px(-5.)).top(px(-7.)).child(
+                                    row_style
+                                        .cover_play_button(
+                                            format!("music-track-number-play-{index}"),
+                                            crate::trf!("queue.play-title", title = track.title),
+                                            order,
+                                            28.,
+                                        )
+                                        .on_activate_at(cx.listener(
+                                            move |view, origin, window, cx| {
+                                                cx.stop_propagation();
+                                                play(view, origin, window, cx);
+                                            },
+                                        )),
+                                ),
+                            )
+                        }),
                 )
                 .children(cover)
                 .child(
@@ -845,7 +876,7 @@ impl MainView {
                                 "artist-show-related",
                                 crate::tr!("catalog.all-related-artists"),
                                 super::detail::artist_sections::RELATED_TAB_ORDER - 1,
-                                ArtistTab::Related,
+                                ArtistTab::Information,
                                 cx,
                             ))
                         }),
@@ -983,15 +1014,39 @@ impl MainView {
     }
 }
 
+fn repeats_album_artist(page: &MusicPage, track: &PlaylistTrack) -> bool {
+    let album = credits(&page.artists, "", &page.artist_credits);
+    let track = credits(&track.artists, &track.artist, &track.artist_credits);
+    same_single_artist(album, track)
+}
+
+fn same_single_artist<'a>(
+    mut album: impl Iterator<Item = (&'a str, Option<&'a ObjectRef>)>,
+    mut track: impl Iterator<Item = (&'a str, Option<&'a ObjectRef>)>,
+) -> bool {
+    let (Some((album_name, album_id)), Some((track_name, track_id))) = (album.next(), track.next())
+    else {
+        return false;
+    };
+    if album_name.trim().is_empty() || album.next().is_some() || track.next().is_some() {
+        return false;
+    }
+    if let (Some(album_id), Some(track_id)) = (album_id, track_id) {
+        return album_id == track_id;
+    }
+    let album_name = crate::model::normalized(album_name);
+    !album_name.is_empty() && album_name == crate::model::normalized(track_name)
+}
+
 fn track_caption(row: &TrackRow<'_>, credits: Option<Div>, ink: Ink) -> Option<Div> {
     let Some((count, provider)) = row.play_count else {
         return credits;
     };
     let mut label = play_count(count);
-    let mut visible = if row.compact {
-        crate::localization::format_count(crate::localization::active(), count, "count.play-short")
+    let mut visible = if row.compact || row.album_row {
+        detail_style::editorial_count(count, "count.play-short")
     } else {
-        label.clone()
+        detail_style::editorial_count(count, "count.play")
     };
     if let Some(provider) = provider {
         let source = format!(" · {}", provider.display_name());
@@ -1048,7 +1103,9 @@ fn object_columns(table: TrackTable, radio: bool, ink: Ink) -> Div {
             div()
                 .flex_1()
                 .min_w_0()
-                .pl(px(TABLE_COVER + TABLE_GAP))
+                .when(table.artwork, |column| {
+                    column.pl(px(TABLE_COVER + TABLE_GAP))
+                })
                 .child(crate::tr!("library.title-column")),
         )
         .children(
@@ -1070,4 +1127,42 @@ fn track_columns() -> Div {
         .items_center()
         .gap(px(TABLE_GAP))
         .px(px(TRACK_COLUMN_PADDING))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn album_rows_keep_guests_various_artists_and_distinct_native_credits() {
+        let page_credit = [("Main Name", None)];
+        assert!(same_single_artist(
+            page_credit.into_iter(),
+            [("main name", None)].into_iter()
+        ));
+        assert!(!same_single_artist(
+            page_credit.into_iter(),
+            [("main name", None), ("Guest", None)].into_iter()
+        ));
+        assert!(!same_single_artist(
+            [("Various Artists", None)].into_iter(),
+            page_credit.into_iter()
+        ));
+        assert!(!same_single_artist(
+            [("", None)].into_iter(),
+            [("", None)].into_iter()
+        ));
+        let same =
+            ObjectRef::native(ProviderId::YandexMusic, ObjectKind::Artist, "101".into()).unwrap();
+        let other =
+            ObjectRef::native(ProviderId::YandexMusic, ObjectKind::Artist, "102".into()).unwrap();
+        assert!(!same_single_artist(
+            [("Main Name", Some(&same))].into_iter(),
+            [("Main Name", Some(&other))].into_iter()
+        ));
+        assert!(same_single_artist(
+            [("Main Name", Some(&same))].into_iter(),
+            [("Alternate spelling", Some(&same))].into_iter()
+        ));
+    }
 }

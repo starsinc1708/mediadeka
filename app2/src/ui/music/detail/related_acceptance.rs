@@ -165,7 +165,7 @@ async fn verify(
     assert!(portrait.contains(details.monthly_listeners_caption.as_deref().unwrap()));
     assert!(portrait.contains("music-object-artwork"));
     assert!(!portrait.contains(LEGACY_CURRENT) && !portrait.contains(LEGACY_DUPLICATE));
-    unified_artist::press(window, "artist-section-related", cx)?;
+    unified_artist::press(window, "artist-section-information", cx)?;
     let target = ObjectRef::from_item(PROVIDER, &details.related[1]).unwrap();
     let destination_title = &details.related[1].title;
     let before_count = window.update(cx, |view, _, _| view.player_snapshot.queue_len)?;
@@ -180,7 +180,10 @@ async fn verify(
         cx.notify();
     })?;
     let tree = tab_to(window, destination_title, cx)?;
-    assert!(unified_artist::active_tab(&tree, "artist-section-related"));
+    assert!(unified_artist::active_tab(
+        &tree,
+        "artist-section-information"
+    ));
     if compact {
         assert_eq!(tree["frame"]["scale_factor"], 1.5);
     }
@@ -192,7 +195,7 @@ async fn verify(
     assert!(cover.is_some_and(|bounds| {
         bounds.size.width == bounds.size.height
             && bounds.size.width >= px(44.)
-            && bounds.size.width <= px(144.)
+            && bounds.size.width <= px(216.)
     }));
     let scroll = window.update(cx, |view, _, _| view.scroll.offset())?;
     let enter = Keystroke::parse("enter")?;
@@ -222,7 +225,7 @@ async fn verify(
     let returned = serde_json::from_str::<Value>(&draw(window, mode, "returned", cx)?)?;
     assert!(unified_artist::active_tab(
         &returned,
-        "artist-section-related"
+        "artist-section-information"
     ));
     let resumed = window.update(cx, |view, _, cx| {
         assert!(matches!(view.player_snapshot.status, Status::Playing));

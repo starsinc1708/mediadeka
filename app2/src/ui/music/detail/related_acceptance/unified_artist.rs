@@ -303,6 +303,21 @@ async fn verify_window(
     }
     let overview = capture(window, scene, "from-search", cx)?;
     assert!(active_tab(&overview, "artist-section-overview"));
+    let wide_overview = scene.name == "wide";
+    assert_eq!(
+        node(&overview, "artist-overview-columns").is_some(),
+        wide_overview
+    );
+    for id in [
+        "artist-featured-release-open",
+        "artist-overview-discography",
+        "artist-overview-albums",
+        "artist-overview-eps",
+        "artist-overview-singles",
+    ] {
+        assert_eq!(node(&overview, id).is_some(), wide_overview, "{id}");
+    }
+    assert!(node(&overview, "artist-section-related").is_none());
     assert!(node(&overview, "music-artist-show-tracks").is_none());
     assert!(node(&overview, "artist-filter-types").is_none());
     assert!(!nodes(&overview).any(|item| item["aria"]["label"] == format!("Spotify · {MAIN_BIO}")));

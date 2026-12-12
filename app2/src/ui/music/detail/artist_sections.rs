@@ -18,6 +18,18 @@ use super::{Detail, TrackListLayout, detail_style, identity_facts};
 const NAV_ORDER: isize = 80;
 pub(in crate::ui::music) const RELATED_TAB_ORDER: isize = 32_000;
 pub(in crate::ui::music) const ARTIST_CONTENT_WIDTH: f32 = 800.;
+const OVERVIEW_MIN_WIDTH: f32 = 1000.;
+const OVERVIEW_MAX_WIDTH: f32 = 1240.;
+const OVERVIEW_TRACK_SHARE: f32 = 0.70;
+
+pub(in crate::ui::music) fn split_overview(compact: bool, width: f32) -> Option<(f32, f32)> {
+    if compact || width < OVERVIEW_MIN_WIDTH {
+        return None;
+    }
+    let columns = width.min(OVERVIEW_MAX_WIDTH) - space::XL;
+    let tracks = (columns * OVERVIEW_TRACK_SHARE).round();
+    Some((tracks, columns - tracks))
+}
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(in crate::ui::music) enum ArtistTab {
@@ -26,25 +38,22 @@ pub(in crate::ui::music) enum ArtistTab {
     Tracks,
     Releases,
     Information,
-    Related,
 }
 
 impl ArtistTab {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 4] = [
         Self::Overview,
         Self::Tracks,
         Self::Releases,
         Self::Information,
-        Self::Related,
     ];
 
     fn label(self) -> &'static str {
         match self {
             Self::Overview => crate::tr!("catalog.overview"),
             Self::Tracks => crate::tr!("library.tracks"),
-            Self::Releases => crate::tr!("catalog.releases"),
+            Self::Releases => crate::tr!("catalog.discography"),
             Self::Information => crate::tr!("catalog.artist-information"),
-            Self::Related => crate::tr!("catalog.related-artists"),
         }
     }
 
@@ -54,7 +63,6 @@ impl ArtistTab {
             Self::Tracks => "artist-section-tracks",
             Self::Releases => "artist-section-releases",
             Self::Information => "artist-section-information",
-            Self::Related => "artist-section-related",
         }
     }
 
@@ -64,7 +72,6 @@ impl ArtistTab {
             Self::Tracks => "artist-section-tracks-content",
             Self::Releases => "artist-section-releases-content",
             Self::Information => "artist-section-information-content",
-            Self::Related => "artist-section-related-content",
         }
     }
 
@@ -121,8 +128,7 @@ impl MainView {
             true,
             !data.page.tracks.is_empty(),
             releases || self.has_artist_release_cards(data),
-            information.is_some() || identity.is_some(),
-            !related.is_empty(),
+            information.is_some() || identity.is_some() || !related.is_empty(),
         ];
         if self.music_request_pending() {
             available[detail.artist_tab as usize] = true;
@@ -139,27 +145,78 @@ impl MainView {
         let content = div().flex().flex_col().gap(px(space::LG));
         let panel = match active {
             ArtistTab::Overview => {
-                let width = width.min(ARTIST_CONTENT_WIDTH);
-                let releases = self
-                    .artist_release_preview(detail, compact, width, clearance, cx)
-                    .or_else(|| self.object_releases(detail, data, compact, Some(width), cx));
-                content
-                    .w_full()
-                    .max_w(px(ARTIST_CONTENT_WIDTH))
-                    .children(self.object_tracks(
-                        detail,
-                        &data.page,
-                        key,
-                        TrackListLayout {
-                            compact,
-                            width,
-                            overview: true,
-                        },
-                        pinned_header,
-                        cx,
-                    ))
-                    .children(releases)
-                    .children(self.related_artists(data, related, width, true, cx))
+                let split = (!data.page.tracks.is_empty() && releases)
+                    .then(|| split_overview(compact, width))
+                    .flatten();
+                let track_width =
+                    split.map_or(width.min(ARTIST_CONTENT_WIDTH), |(tracks, _)| tracks);
+                let tracks = self.object_tracks(
+                    detail,
+                    &data.page,
+                    key,
+                    TrackListLayout {
+                        compact,
+                        width: track_width,
+                        overview: true,
+                    },
+                    pinned_header,
+                    cx,
+                );
+                if let Some((track_width, side_width)) = split {
+                    content
+                        .w_full()
+                        .max_w(px(OVERVIEW_MAX_WIDTH))
+                        .child(
+                            div()
+                                .id("artist-overview-columns")
+                                .accessibility_id("artist-overview-columns")
+                                .role(Role::Group)
+                                .flex()
+                                .items_start()
+                                .gap(px(space::XL))
+                                .child(
+                                    div()
+                                        .w(px(track_width))
+                                        .min_w_0()
+                                        .flex_none()
+                                        .children(tracks),
+                                )
+                                .child(
+                                    div()
+                                        .w(px(side_width))
+                                        .min_w_0()
+                                        .flex_none()
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(space::LG))
+                                        .children(
+                                            self.artist_featured_release(detail, clearance, cx),
+                                        )
+                                        .children(
+                                            self.related_artists(
+                                                data, related, side_width, true, cx,
+                                            ),
+                                        ),
+                                ),
+                        )
+                        .children(self.artist_overview_discography(
+                            detail,
+                            width.min(OVERVIEW_MAX_WIDTH),
+                            clearance,
+                            cx,
+                        ))
+                } else {
+                    let width = width.min(ARTIST_CONTENT_WIDTH);
+                    let releases = self
+                        .artist_release_preview(detail, compact, width, clearance, cx)
+                        .or_else(|| self.object_releases(detail, data, compact, Some(width), cx));
+                    content
+                        .w_full()
+                        .max_w(px(ARTIST_CONTENT_WIDTH))
+                        .children(tracks)
+                        .children(releases)
+                        .children(self.related_artists(data, related, width, true, cx))
+                }
             }
             ArtistTab::Tracks => content.children(self.object_tracks(
                 detail,
@@ -179,11 +236,9 @@ impl MainView {
             ),
             ArtistTab::Information => content
                 .max_w(px(760.))
+                .children(self.related_artists(data, related, width.min(760.), false, cx))
                 .children(information)
                 .children(identity),
-            ArtistTab::Related => {
-                content.children(self.related_artists(data, related, width, false, cx))
-            }
         };
         div()
             .min_w_0()
@@ -320,4 +375,20 @@ impl MainView {
 
 pub(in crate::ui::music) fn shelf_count(width: f32, card_width: f32, gap: f32) -> usize {
     ((width + gap) / (card_width + gap)).floor().clamp(1., 5.) as usize
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn artist_overview_reserves_most_of_the_wide_page_for_popular_tracks() {
+        assert!(split_overview(false, 999.).is_none());
+        assert!(split_overview(true, 1400.).is_none());
+        for width in [1000., 1150., 1400.] {
+            let (tracks, aside) = split_overview(false, width).unwrap();
+            assert!((0.65..=0.75).contains(&(tracks / (tracks + aside))));
+            assert_eq!(tracks + aside + space::XL, width.min(OVERVIEW_MAX_WIDTH));
+        }
+    }
 }

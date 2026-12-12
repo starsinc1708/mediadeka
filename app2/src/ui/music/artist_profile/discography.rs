@@ -5,7 +5,7 @@ use gpui::{
 use guise::{Icon, IconName};
 
 use crate::{
-    music::{ArtistRelease, ArtistReleaseSource, ReleaseKind},
+    music::{ArtistProfile, ArtistRelease, ArtistReleaseSource, ReleaseKind},
     providers::ProviderId,
     ui::{
         MainView,
@@ -41,6 +41,19 @@ pub(super) fn preview_layout(compact: bool, width: f32) -> (f32, usize) {
         gap,
         shelf_count(width.min(ARTIST_CONTENT_WIDTH), card_width, gap),
     )
+}
+
+pub(super) const FEATURED_RELEASE_ID: &str = "artist-featured-release-open";
+
+pub(super) fn featured_release(
+    profile: &ArtistProfile,
+) -> Option<(&ArtistRelease, &ArtistReleaseSource)> {
+    let releases = &profile.releases;
+    let release = releases
+        .iter()
+        .find(|release| release.kind == Some(ReleaseKind::Album))
+        .or_else(|| releases.first())?;
+    Some((release, release.variants.first()?))
 }
 
 #[derive(Clone, Copy)]
@@ -106,27 +119,14 @@ impl MainView {
             )
         }));
         let type_controls = [
-            (
-                "artist-type-album",
-                crate::tr!("library.albums"),
-                ReleaseType::Album,
-            ),
-            ("artist-type-ep", "EP", ReleaseType::Ep),
-            (
-                "artist-type-single",
-                crate::tr!("catalog.singles"),
-                ReleaseType::Single,
-            ),
-            (
-                "artist-type-other",
-                crate::tr!("catalog.other-release-types"),
-                ReleaseType::Other,
-            ),
+            ("artist-type-album", ReleaseType::Album),
+            ("artist-type-ep", ReleaseType::Ep),
+            ("artist-type-single", ReleaseType::Single),
+            ("artist-type-other", ReleaseType::Other),
         ];
         let show_types = filters.kind != ReleaseType::All
             || detail.discography.kinds.into_iter().any(|kind| kind);
-        let releases = detail.discography.indices.clone();
-        let release_count = releases.len();
+        let release_count = detail.discography.indices.len();
         let controls = div()
             .flex()
             .flex_col()
@@ -154,13 +154,13 @@ impl MainView {
                 let types = type_controls
                     .into_iter()
                     .enumerate()
-                    .filter(|(_, (_, _, kind))| {
+                    .filter(|(_, (_, kind))| {
                         detail.discography.kinds[*kind as usize] || filters.kind == *kind
                     })
-                    .map(|(index, (id, name, kind))| {
+                    .map(|(index, (id, kind))| {
                         self.artist_filter(
                             id,
-                            name,
+                            kind.group_title(),
                             Filter::Kind(kind),
                             383 + index as isize,
                             filters,
@@ -205,92 +205,7 @@ impl MainView {
                     cx,
                 )))
             });
-        let gap = if compact { 8. } else { 12. };
-        let render_card = move |view: &MainView,
-                                detail: &Detail,
-                                position,
-                                index: usize,
-                                cx: &Context<MainView>| {
-            let release = detail.artist.as_ref()?.releases.get(index)?;
-            let mut variants = release
-                .variants
-                .iter()
-                .filter(|source| detail.release_filters.accepts_source(source));
-            let first = variants.next()?;
-            Some(view.artist_release_card(
-                detail,
-                release,
-                first,
-                variants,
-                compact,
-                top_clearance,
-                400 + position as isize * 8,
-                cx,
-            ))
-        };
-        let cards =
-            if release_count > LARGE_SECTION {
-                let edge = if compact { 112. } else { 144. };
-                let columns = ((width + gap) / (edge + 12. + gap)).floor().max(1.) as usize;
-                let controls_per_line = ((edge + 2.) / 27.).floor() as usize;
-                let controls_height =
-                    27. * detail.discography.max_actions.div_ceil(controls_per_line) as f32;
-                let caption = if detail.discography.has_caption {
-                    21.
-                } else {
-                    0.
-                };
-                let stride = px(edge + 54. + caption + controls_height + gap);
-                let restore = detail
-                    .artist_restore
-                    .as_ref()
-                    .and_then(|focus| {
-                        releases.iter().position(|&i| {
-                            profile.releases[i]
-                                .variants
-                                .iter()
-                                .any(|source| focus.source.targets(source))
-                        })
-                    })
-                    .map(|i| i / columns);
-                let view = cx.weak_entity();
-                virtual_rows(
-                    "artist-release-rows",
-                    release_count.div_ceil(columns),
-                    stride,
-                    px(gap),
-                    restore,
-                    move |row, cx| {
-                        view.update(cx, |view, cx| {
-                            let start = row * columns;
-                            let Some(detail) = view.displayed_music_object() else {
-                                return div().into_any_element();
-                            };
-                            let children = releases[start..(start + columns).min(release_count)]
-                                .iter()
-                                .enumerate()
-                                .filter_map(|(offset, &index)| {
-                                    render_card(view, detail, start + offset, index, cx)
-                                });
-                            div()
-                                .flex()
-                                .gap(px(gap))
-                                .children(children)
-                                .into_any_element()
-                        })
-                        .unwrap_or_else(|_| div().into_any_element())
-                    },
-                )
-            } else {
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap(px(gap))
-                    .children(releases.iter().copied().enumerate().filter_map(
-                        |(position, index)| render_card(self, detail, position, index, cx),
-                    ))
-                    .into_any_element()
-            };
+        let cards = self.artist_release_grid(detail, compact, width, top_clearance, None, cx)?;
         Some(
             div().child(
                 div()
@@ -336,6 +251,255 @@ impl MainView {
                     ),
             ),
         )
+    }
+
+    pub(in crate::ui::music) fn artist_featured_release(
+        &self,
+        detail: &Detail,
+        top_clearance: Pixels,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
+        let (release, source) = featured_release(detail.artist.as_ref()?)?;
+        let title = source.display_title();
+        let provider = source.object.provider;
+        let caption = release.date.as_deref().and_then(|date| date.get(..4));
+        let action = self
+            .artist_release_action(
+                detail,
+                source,
+                FEATURED_RELEASE_ID.into(),
+                title.clone(),
+                371,
+                false,
+                cx,
+            )
+            .w_full()
+            .min_w_0()
+            .gap(px(space::SM))
+            .child(
+                fluid_cover(
+                    source.item.artwork.as_deref(),
+                    Some(Seed::object(&source.object)),
+                    64.,
+                    6.,
+                )
+                .flex_none(),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(space::XS))
+                    .child(
+                        div()
+                            .line_clamp(2)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(px(text::CAPTION))
+                            .text_color(secondary())
+                            .child(caption.map_or_else(
+                                || provider.display_name().to_owned(),
+                                |year| format!("{year} · {}", provider.display_name()),
+                            )),
+                    ),
+            );
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(space::SM))
+                .child(
+                    super::heading(
+                        "artist-featured-release",
+                        crate::tr!("catalog.featured-release"),
+                    )
+                    .text_size(px(text::SECTION_TITLE)),
+                )
+                .child(RevealFocusedItem {
+                    id: "artist-featured-release-focus".into(),
+                    item: action.into_any_element(),
+                    scroll: self.scroll.clone(),
+                    top_clearance,
+                    #[cfg(all(test, windows, feature = "capture"))]
+                    capture: Some(self.music.artist_release_focus_bounds.clone()),
+                }),
+        )
+    }
+
+    pub(in crate::ui::music) fn artist_overview_discography(
+        &self,
+        detail: &Detail,
+        width: f32,
+        top_clearance: Pixels,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
+        let profile = detail.artist.as_ref()?;
+        if profile.releases.is_empty() {
+            return None;
+        }
+        let groups = ReleaseType::GROUPS
+            .into_iter()
+            .filter(|kind| !detail.discography.groups[*kind as usize].is_empty())
+            .filter_map(|kind| {
+                let cards =
+                    self.artist_release_grid(detail, false, width, top_clearance, Some(kind), cx)?;
+                Some(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(space::SM))
+                        .child(
+                            div()
+                                .id(kind.heading_id())
+                                .accessibility_id(kind.heading_id())
+                                .role(Role::Heading)
+                                .aria_label(kind.group_title())
+                                .text_size(px(text::BODY))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(kind.group_title()),
+                        )
+                        .child(cards),
+                )
+            });
+        Some(
+            div()
+                .id("artist-overview-discography")
+                .accessibility_id("artist-overview-discography")
+                .role(Role::Group)
+                .aria_label(crate::tr!("catalog.discography"))
+                .flex()
+                .flex_col()
+                .gap(px(space::LG))
+                .child(self.artist_release_heading(crate::tr!("catalog.discography"), true, cx))
+                .children(groups),
+        )
+    }
+
+    fn artist_release_grid(
+        &self,
+        detail: &Detail,
+        compact: bool,
+        width: f32,
+        top_clearance: Pixels,
+        group: Option<ReleaseType>,
+        cx: &Context<Self>,
+    ) -> Option<gpui::AnyElement> {
+        let profile = detail.artist.as_ref()?;
+        let (releases, first_order, grid_id) = if let Some(kind) = group {
+            let first = ReleaseType::GROUPS
+                .into_iter()
+                .take_while(|candidate| *candidate != kind)
+                .map(|candidate| detail.discography.groups[candidate as usize].len())
+                .sum::<usize>();
+            (
+                detail.discography.groups[kind as usize].clone(),
+                400 + first as isize * 8,
+                kind.grid_id(),
+            )
+        } else {
+            (
+                detail.discography.indices.clone(),
+                400,
+                ReleaseType::All.grid_id(),
+            )
+        };
+        let release_count = releases.len();
+        let gap = if compact { 8. } else { 12. };
+        let render_card = move |view: &MainView,
+                                detail: &Detail,
+                                position,
+                                index: usize,
+                                cx: &Context<MainView>| {
+            let release = detail.artist.as_ref()?.releases.get(index)?;
+            let mut variants = release
+                .variants
+                .iter()
+                .filter(|source| group.is_some() || detail.release_filters.accepts_source(source));
+            let first = variants.next()?;
+            Some(view.artist_release_card(
+                detail,
+                release,
+                first,
+                variants,
+                compact,
+                top_clearance,
+                first_order + position as isize * 8,
+                cx,
+            ))
+        };
+        let cards =
+            if release_count > LARGE_SECTION {
+                let edge = if compact { 112. } else { 144. };
+                let columns = ((width + gap) / (edge + 12. + gap)).floor().max(1.) as usize;
+                let controls_per_line = ((edge + 2.) / 27.).floor() as usize;
+                let max_actions = if group.is_some() {
+                    detail.discography.overview_max_actions
+                } else {
+                    detail.discography.max_actions
+                };
+                let controls_height = 27. * max_actions.div_ceil(controls_per_line) as f32;
+                let caption = if group.is_some() || detail.discography.has_caption {
+                    21.
+                } else {
+                    0.
+                };
+                let stride = px(edge + 54. + caption + controls_height + gap);
+                let restore = detail
+                    .artist_restore
+                    .as_ref()
+                    .and_then(|focus| {
+                        releases.iter().position(|&i| {
+                            profile.releases[i]
+                                .variants
+                                .iter()
+                                .any(|source| focus.source.targets(source))
+                        })
+                    })
+                    .map(|i| i / columns);
+                let view = cx.weak_entity();
+                virtual_rows(
+                    grid_id,
+                    release_count.div_ceil(columns),
+                    stride,
+                    px(gap),
+                    restore,
+                    move |row, cx| {
+                        view.update(cx, |view, cx| {
+                            let start = row * columns;
+                            let Some(detail) = view.displayed_music_object() else {
+                                return div().into_any_element();
+                            };
+                            let children = releases[start..(start + columns).min(release_count)]
+                                .iter()
+                                .enumerate()
+                                .filter_map(|(offset, &index)| {
+                                    render_card(view, detail, start + offset, index, cx)
+                                });
+                            div()
+                                .flex()
+                                .gap(px(gap))
+                                .children(children)
+                                .into_any_element()
+                        })
+                        .unwrap_or_else(|_| div().into_any_element())
+                    },
+                )
+            } else {
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(gap))
+                    .children(releases.iter().copied().enumerate().filter_map(
+                        |(position, index)| render_card(self, detail, position, index, cx),
+                    ))
+                    .into_any_element()
+            };
+        Some(cards)
     }
 
     pub(in crate::ui::music) fn artist_release_preview(

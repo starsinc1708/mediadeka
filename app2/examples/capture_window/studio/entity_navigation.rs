@@ -321,6 +321,11 @@ pub(super) async fn verify(
     wait_for_title(raw, ALBUM, cx).await?;
     let cold_ms = started.elapsed().as_millis();
     let album_tree = frame(raw, scene, output, "release-links", cx)?;
+    require(
+        node(&album_tree, "music-track-artist-0-0").is_some()
+            && node(&album_tree, "music-track-artist-0-1").is_some(),
+        "Совместная запись в альбоме сохраняет ссылки на обоих исполнителей.",
+    )?;
     for (index, (_, name)) in ARTISTS.into_iter().enumerate() {
         let id = format!("music-object-artist-{index}");
         require(
@@ -646,8 +651,8 @@ async fn check_queue_and_inspector(
     cx: &mut AsyncApp,
 ) -> gpui::Result<Value> {
     let raw = AnyWindowHandle::from(view);
-    focus(raw, &named("music-track-cover-play-0"), cx)?;
-    frame(raw, scene, output, "album-cover-focus", cx)?;
+    focus(raw, &named("music-track-number-play-0"), cx)?;
+    frame(raw, scene, output, "album-number-focus", cx)?;
     key(raw, "enter", cx)?;
     let before = sound(view, TRACK, cx).await?;
     focus(raw, &named("player-track"), cx)?;

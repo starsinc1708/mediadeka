@@ -21,7 +21,10 @@ use crate::{
 };
 
 use super::{
-    detail::{Detail, artist_sections::ArtistTab},
+    detail::{
+        Detail,
+        artist_sections::{ArtistTab, split_overview},
+    },
     detail_style, heading,
 };
 use discography::{open_id, play_id, source_id};
@@ -58,12 +61,44 @@ enum ReleaseType {
 }
 
 impl ReleaseType {
+    const GROUPS: [Self; 4] = [Self::Album, Self::Ep, Self::Single, Self::Other];
+
+    fn group_title(self) -> &'static str {
+        match self {
+            Self::All => crate::tr!("catalog.discography"),
+            Self::Album => crate::tr!("library.albums"),
+            Self::Ep => "EP",
+            Self::Single => crate::tr!("catalog.singles"),
+            Self::Other => crate::tr!("catalog.other-release-types"),
+        }
+    }
+
+    fn grid_id(self) -> &'static str {
+        match self {
+            Self::All => "artist-release-rows",
+            Self::Album => "artist-overview-album-rows",
+            Self::Ep => "artist-overview-ep-rows",
+            Self::Single => "artist-overview-single-rows",
+            Self::Other => "artist-overview-other-rows",
+        }
+    }
+
     fn of(kind: Option<ReleaseKind>) -> Self {
         match kind {
             Some(ReleaseKind::Album) => Self::Album,
             Some(ReleaseKind::Ep) => Self::Ep,
             Some(ReleaseKind::Single) => Self::Single,
             None => Self::Other,
+        }
+    }
+
+    fn heading_id(self) -> &'static str {
+        match self {
+            Self::All => "artist-discography-heading",
+            Self::Album => "artist-overview-albums",
+            Self::Ep => "artist-overview-eps",
+            Self::Single => "artist-overview-singles",
+            Self::Other => "artist-overview-other",
         }
     }
 
@@ -137,6 +172,8 @@ impl FocusRestore {
 #[derive(Default)]
 pub(super) struct Discography {
     indices: std::rc::Rc<[usize]>,
+    groups: [std::rc::Rc<[usize]>; 5],
+    overview_max_actions: usize,
     sources: BTreeSet<ProviderId>,
     kinds: [bool; 5],
     max_actions: usize,
@@ -209,16 +246,26 @@ impl Detail {
             .any(|&i| profile.releases[i].date.is_some() || profile.releases[i].kind.is_some());
         let mut sources = BTreeSet::new();
         let mut kinds = [false; 5];
-        for release in &profile.releases {
+        let mut groups: [Vec<usize>; 5] = Default::default();
+        for (index, release) in profile.releases.iter().enumerate() {
             sources.extend(
                 release
                     .variants
                     .iter()
                     .map(|variant| variant.object.provider),
             );
-            kinds[ReleaseType::of(release.kind) as usize] = true;
+            let kind = ReleaseType::of(release.kind) as usize;
+            kinds[kind] = true;
+            groups[kind].push(index);
         }
         self.discography = Discography {
+            groups: groups.map(Into::into),
+            overview_max_actions: profile
+                .releases
+                .iter()
+                .map(|release| release.variants.len() + 1)
+                .max()
+                .unwrap_or(1),
             sources,
             kinds,
             has_caption,
@@ -297,7 +344,21 @@ impl MainView {
             ArtistTab::Overview => {
                 let content = self.adaptive_content(window);
                 let compact = content.compact() || window.viewport_size().height < px(560.);
-                let (_, limit) = discography::preview_layout(compact, content.width);
+                let wide = split_overview(compact, content.width).is_some()
+                    && detail
+                        .data
+                        .as_ref()
+                        .is_some_and(|data| !data.page.tracks.is_empty());
+                if restore.source.control == discography::FEATURED_RELEASE_ID {
+                    return wide
+                        && discography::featured_release(profile)
+                            .is_some_and(|(_, source)| restore.source.targets(source));
+                }
+                let limit = if wide {
+                    profile.releases.len()
+                } else {
+                    discography::preview_layout(compact, content.width).1
+                };
                 restore.available(profile, &ReleaseFilters::default(), limit)
             }
             ArtistTab::Releases => {
@@ -316,26 +377,22 @@ impl MainView {
         let sources = profile.sources.iter().map(|source| {
             let provider = source.page.reference.provider;
             let name = provider.display_name();
-            let details = source.page.artist_details.as_ref();
-            let audience = details
-                .and_then(detail_style::monthly_audience)
-                .or_else(|| {
-                    details?.followers.map(|count| {
-                        crate::localization::format_count(
-                            crate::localization::active(),
-                            count,
-                            "count.follower",
-                        )
-                    })
-                });
-            let caption =
-                audience.map_or_else(|| name.to_owned(), |value| format!("{name} · {value}"));
+            let audience = source
+                .page
+                .artist_details
+                .as_ref()
+                .and_then(detail_style::artist_audience);
+            let (exact, caption) = audience.map_or_else(
+                || (name.to_owned(), name.to_owned()),
+                |(exact, visible)| (format!("{name} · {exact}"), format!("{name} · {visible}")),
+            );
             let id = format!("artist-profile-source-{}", provider.as_str());
             div()
                 .id(id.clone())
                 .accessibility_id(id)
                 .role(Role::Label)
-                .aria_label(caption.clone())
+                .aria_label(exact.clone())
+                .tooltip(guise::tooltip(exact))
                 .flex()
                 .items_center()
                 .gap(px(4.))

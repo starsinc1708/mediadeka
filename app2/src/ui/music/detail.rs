@@ -620,7 +620,10 @@ impl MainView {
         });
         let hero = Hero::new(kind, content_width, compact);
         let feature = hero.is_feature();
-        content = content.when(feature, |content| content.gap(px(22.)));
+        content = content.when(feature, |content| content.gap(px(22.))).when(
+            kind == ObjectKind::Album && collapsing.is_some(),
+            |content| content.gap(px(tokens::space::SM)),
+        );
         let kind_label = match kind {
             ObjectKind::Artist => crate::tr!("library.artist-column"),
             ObjectKind::Album => detail.release_kind_label(),
@@ -631,7 +634,7 @@ impl MainView {
             content = content.child(div().h(collapsing.expanded_height() + columns).flex_none());
             if let Some(profile) = artist {
                 content = content.child(self.artist_sources(profile, detail, cx));
-            } else if !in_release {
+            } else if !in_release && kind != ObjectKind::Album {
                 content = content.children(self.music_link_actions(detail, title, cx));
             }
             if kind == ObjectKind::Album && !collapsing.has_room_for_metadata() {
@@ -1239,13 +1242,16 @@ impl MainView {
                         )
                     },
                 )
-                .when(!detail.hidden && !in_release, |body| {
-                    if let Some(profile) = artist {
-                        body.child(self.artist_sources(profile, detail, cx))
-                    } else {
-                        body.children(self.music_link_actions(detail, title, cx))
-                    }
-                });
+                .when(
+                    !detail.hidden && !in_release && kind != ObjectKind::Album,
+                    |body| {
+                        if let Some(profile) = artist {
+                            body.child(self.artist_sources(profile, detail, cx))
+                        } else {
+                            body.children(self.music_link_actions(detail, title, cx))
+                        }
+                    },
+                );
             let hero_frame = hero.frame(
                 HeroArtwork {
                     image: artwork,
@@ -1410,6 +1416,11 @@ impl MainView {
                 ));
         }
         content
+            .children(
+                standalone_release
+                    .then(|| self.music_link_actions(detail, title, cx))
+                    .flatten(),
+            )
             .children(
                 standalone_release
                     .then(|| self.release_information(detail))

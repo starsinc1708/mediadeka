@@ -336,13 +336,14 @@ fn verify_sections(
         node(&overview, "artist-section-navigation")
             .is_some_and(|nav| nav["aria"]["role"] == "TabList")
             && node(&overview, "artist-section-overview-content").is_some()
+            && node(&overview, "artist-section-related").is_none()
             && node(&overview, "music-artist-biography-text").is_none(),
         "На обзоре доступны вкладки и короткие подборки, а биография находится в информации.",
     )?;
     focus(raw, &named("artist-section-overview"), cx)?;
     key(raw, "right", cx)?;
     let mut visits = Vec::new();
-    for section in ["tracks", "releases", "information", "related"] {
+    for section in ["tracks", "releases", "information"] {
         let tab = format!("artist-section-{section}");
         if section != "tracks" {
             press(raw, &named(&tab), cx)?;
@@ -356,7 +357,8 @@ fn verify_sections(
                 && node(&tree, &target).is_some_and(|panel| panel["aria"]["role"] == "TabPanel")
                 && node(&tree, "artist-section-overview-content").is_none()
                 && node_label(&tree, "player-track") == Some(TRACK)
-                && offset.abs() < 1.,
+                && offset.abs() < 1.
+                && (section != "information" || node(&tree, "music-related-artists").is_some()),
             &format!(
                 "Вкладка {section} должна сохранить фокус и воспроизводимый трек. Смещение {offset} DIP."
             ),
