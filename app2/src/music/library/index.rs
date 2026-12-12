@@ -17,7 +17,7 @@ use crate::{
     playlist::{Media, PlaylistKey, PlaylistTrack},
     providers::{HomeItem, ProviderId, collections::Collection},
     storage::{
-        Store, StoreError,
+        StoreError,
         cache::TrackAvailability,
         library_projection::{LibraryProjection, ProjectionMember, ProjectionSummary},
     },
