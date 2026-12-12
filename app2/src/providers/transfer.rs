@@ -261,6 +261,10 @@ pub(super) fn request(
         Ok(response) if response.status().is_success() => Ok(response),
         Ok(mut response) => {
             let mut error = transport::http_error(provider, &response);
+            if matches!(response.status().as_u16(), 400 | 413 | 414 | 415 | 422) {
+                error.kind = ErrorKind::InvalidInput;
+                return Err(error);
+            }
             if provider == ProviderId::Spotify
                 && response.status() == StatusCode::TOO_MANY_REQUESTS
                 && spotify::transfer_quota_exceeded(&mut response)
@@ -269,16 +273,17 @@ pub(super) fn request(
                 return Err(error);
             }
             if response.status() == StatusCode::TOO_MANY_REQUESTS {
-                let delay = transport::retry_delay(
-                    response.status(),
-                    response.headers(),
-                    SystemTime::now(),
-                )
-                .unwrap_or(Duration::from_secs(30));
-                let now = Instant::now();
-                let retry_at = now
-                    .checked_add(delay)
-                    .unwrap_or(now + Duration::from_secs(3600));
+                let retry_at = transport::response_rate_limit(&response).unwrap_or_else(|| {
+                    let delay = transport::retry_delay(
+                        response.status(),
+                        response.headers(),
+                        SystemTime::now(),
+                    )
+                    .unwrap_or(Duration::from_secs(30));
+                    let now = Instant::now();
+                    now.checked_add(delay)
+                        .unwrap_or(now + Duration::from_secs(3600))
+                });
                 error.kind = ErrorKind::RateLimited { retry_at };
             }
             Err(error)
@@ -325,6 +330,52 @@ mod tests {
     use super::*;
 
     #[test]
+    fn definite_input_rejection_is_distinct_from_an_ambiguous_service_failure() {
+        let cancelled = AtomicBool::new(false);
+        for (status, kind) in [
+            (400, ErrorKind::InvalidInput),
+            (413, ErrorKind::InvalidInput),
+            (414, ErrorKind::InvalidInput),
+            (415, ErrorKind::InvalidInput),
+            (422, ErrorKind::InvalidInput),
+            (503, ErrorKind::Network),
+        ] {
+            let error = request(ProviderId::YandexMusic, &cancelled, || {
+                Ok(reply(status, &[]))
+            })
+            .unwrap_err();
+            assert_eq!(error.kind, kind, "HTTP {status}");
+        }
+    }
+
+    #[test]
+    fn spotify_quota_is_not_timed_and_other_429s_use_the_default_delay() {
+        let cancelled = AtomicBool::new(false);
+        let quota = request(ProviderId::Spotify, &cancelled, || {
+            Ok(reply(429, br#"{"error":{"reason":"QUOTA_EXCEEDED"}}"#))
+        })
+        .unwrap_err();
+        assert_eq!(quota.kind, ErrorKind::Network);
+        assert!(quota.message.contains("QUOTA_EXCEEDED"));
+
+        let ordinary =
+            request(ProviderId::Spotify, &cancelled, || Ok(reply(429, &[]))).unwrap_err();
+        let ErrorKind::RateLimited { retry_at } = ordinary.kind else {
+            panic!("expected a timed rate limit");
+        };
+        let remaining = retry_at.saturating_duration_since(Instant::now());
+        assert!(remaining <= Duration::from_secs(30));
+        assert!(remaining > Duration::from_secs(25));
+    }
+
+    fn reply(status: u16, body: &[u8]) -> Response<Body> {
+        Response::builder()
+            .status(status)
+            .body(Body::builder().data(body.to_vec()))
+            .unwrap()
+    }
+
+    #[test]
     fn writes_surface_retry_after_without_replaying_and_share_the_origin_cooldown() {
         let server = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let url = format!("http://{}/library", server.local_addr().unwrap());
@@ -348,6 +399,7 @@ mod tests {
             };
             let first = attempt().unwrap_err();
             let second = attempt().unwrap_err();
+            assert_eq!(first.kind, second.kind);
             for error in [first, second] {
                 let ErrorKind::RateLimited { retry_at } = error.kind else {
                     panic!("expected a typed rate limit");
