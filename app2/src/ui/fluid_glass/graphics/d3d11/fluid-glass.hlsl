@@ -1702,7 +1702,7 @@ float4 shade(ShaderInput input_5)
         float _e462 = dims_2.y;
         bool desktop = (_e462 > 0.0);
         float _e468 = influence;
-        float coverage_3 = (desktop ? (((0.12 * exposure) * context_coverage) + (0.16 * _e468)) : context_coverage);
+        float coverage_3 = (desktop ? (((0.02 * exposure) * context_coverage) + (0.16 * _e468)) : context_coverage);
         float _e480 = junction_7.y;
         float _e484 = pixel_11.y;
         float upper_light = (1.0 - smoothstep((content_top + 64.0), min((content_top + 390.0), max((content_top + 65.0), _e480)), _e484));

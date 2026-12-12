@@ -331,6 +331,9 @@ impl MainView {
     pub(in crate::ui) fn show_downloads(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.show_music_page(crate::ui::workspace::Page::Settings, window, cx);
         if self.workspace.on_settings() && !self.is_settings_login() {
+            if self.panel_replaces_page(window) {
+                self.leave_panel_page(cx);
+            }
             self.acquisition.jump = false;
             self.acquisition.selection_jump = false;
             self.acquisition.queue_jump = true;

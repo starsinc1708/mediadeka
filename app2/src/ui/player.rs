@@ -147,6 +147,7 @@ pub(super) struct PlayerBar {
     skip_focus: [FocusHandle; 2],
     rail_width: Option<f32>,
     queue_active: bool,
+    compact_suspended: bool,
     lyrics_active: bool,
     current_cover: Option<String>,
     cover_transition: Option<CoverTransition>,
@@ -226,6 +227,7 @@ impl PlayerBar {
             skip_focus: [602, 604].map(|order| cx.focus_handle().tab_index(order).tab_stop(true)),
             rail_width: None,
             queue_active: false,
+            compact_suspended: false,
             lyrics_active: false,
             current_cover: None,
             cover_transition: None,
@@ -730,8 +732,20 @@ impl PlayerBar {
         cx.notify();
     }
 
-    pub(super) fn set_panel_activity(&mut self, queue: bool, lyrics: bool, cx: &mut Context<Self>) {
-        if (self.queue_active, self.lyrics_active) != (queue, lyrics) {
+    pub(super) fn set_panel_activity(
+        &mut self,
+        queue: bool,
+        suspended: bool,
+        lyrics: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if (
+            self.queue_active,
+            self.compact_suspended,
+            self.lyrics_active,
+        ) != (queue, suspended, lyrics)
+        {
+            self.compact_suspended = suspended;
             self.queue_active = queue;
             self.lyrics_active = lyrics;
             cx.notify();
@@ -1468,8 +1482,11 @@ impl PlayerBar {
         compact: bool,
         layout: Layout,
         listening_tool: bool,
+        window: &Window,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
+        let active_panel =
+            self.queue_active && (!self.compact_suspended || super::panel::inline(window));
         let volume = self.playback.volume();
         let audio_available = self.playback.can_set_volume();
         let icon_size = if compact {
@@ -1523,9 +1540,9 @@ impl PlayerBar {
             IconName::ListMusic,
             610,
             true,
-            self.queue_active,
+            active_panel,
         )
-        .toggled(self.queue_active)
+        .toggled(active_panel)
         .track_focus(&self.queue_focus)
         .on_click(cx.listener(|_, _, _, cx| cx.emit(QueueRequested)));
         let lyrics = compact_control(
@@ -1596,9 +1613,9 @@ impl PlayerBar {
                     .mr(px(if layout.tight { 0. } else { fluid::space::XS })),
             )
             .child(style(
-                glyph(queue, "player-queue", Glyph::Queue, self.queue_active),
-                !self.queue_active,
-                self.queue_active,
+                glyph(queue, "player-queue", Glyph::Queue, active_panel),
+                !active_panel,
+                active_panel,
             ))
             .when(self.listening_presentation, |dock| {
                 dock.child(style(
@@ -1650,7 +1667,7 @@ impl Render for PlayerBar {
             .child(self.track_details(compact, geometry, layout, listening_tool, window, cx))
             .child(self.transport_section(compact, layout, cx))
             .child(
-                self.tools(compact, layout, listening_tool, cx)
+                self.tools(compact, layout, listening_tool, window, cx)
                     .when(!self.listening_presentation && !layout.tight, |tools| {
                         tools.flex_basis(px(geometry.rail()))
                     })

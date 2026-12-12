@@ -131,7 +131,7 @@ impl MainView {
             return;
         }
         self.workspace.nav_width = width;
-        if let Some(width) = width.filter(|width| *width > fluid::RAIL_COMPACT) {
+        if width != Some(fluid::RAIL_COMPACT) {
             self.workspace.nav_expanded = width;
         }
         self.music.library_source_select.set_rail_width(width);
@@ -147,8 +147,7 @@ impl MainView {
         cx: &Context<Self>,
     ) -> Option<Stateful<Div>> {
         let geometry = self.workspace_geometry(window);
-        let limit =
-            crate::ui::fluid_glass::Geometry::rail_limit(window.viewport_size().width.into());
+        let limit = geometry.rail_limit(window.viewport_size().width.into());
         if limit < fluid::RAIL_LABEL_WIDTH {
             return None;
         }

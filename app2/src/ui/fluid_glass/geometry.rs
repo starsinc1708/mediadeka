@@ -22,7 +22,7 @@ impl Geometry {
 
     pub(in crate::ui) fn with_rail(mut self, width: f32, preference: Option<f32>) -> Self {
         if let Some(preferred) = preference {
-            let maximum = Self::rail_limit(width);
+            let maximum = self.rail_limit(width);
             self.rail =
                 if preferred < tokens::RAIL_LABEL_WIDTH || maximum < tokens::RAIL_LABEL_WIDTH {
                     tokens::RAIL_COMPACT
@@ -33,8 +33,8 @@ impl Geometry {
         self
     }
 
-    pub(in crate::ui) fn rail_limit(width: f32) -> f32 {
-        (width - 840.).clamp(tokens::RAIL_COMPACT, 320.)
+    pub(in crate::ui) fn rail_limit(self, width: f32) -> f32 {
+        (width - 840. - 2. * self.inset).clamp(tokens::RAIL_COMPACT, 320.)
     }
 
     pub(in crate::ui) fn preview() -> Self {
@@ -252,7 +252,7 @@ mod tests {
                 .rail()
         };
         assert_eq!(rail(800., Some(320.)), 72.);
-        assert_eq!(rail(1080., Some(288.)), 240.);
+        assert_eq!(rail(1080., Some(288.)), 200.);
         assert_eq!(rail(1440., Some(288.)), 288.);
         assert_eq!(rail(1440., Some(72.)), 72.);
         assert_eq!(rail(1440., None), 248.);

@@ -61,8 +61,7 @@ impl MainView {
             .pl(px(margin))
             .gap(px(gap))
             .when(
-                Geometry::rail_limit(window.viewport_size().width.into())
-                    >= fluid::RAIL_LABEL_WIDTH,
+                geometry.rail_limit(window.viewport_size().width.into()) >= fluid::RAIL_LABEL_WIDTH,
                 |toolbar| {
                     let (label, icon) = if compact {
                         (crate::tr!("navigation.expand"), IconName::PanelLeftOpen)
@@ -86,7 +85,7 @@ impl MainView {
                             .on_key_down(cx.listener(
                                 move |view, event: &gpui::KeyDownEvent, window, cx| {
                                     let limit =
-                                        Geometry::rail_limit(window.viewport_size().width.into());
+                                        geometry.rail_limit(window.viewport_size().width.into());
                                     let width = layout.sidebar_width;
                                     let next = match event.keystroke.key.as_str() {
                                         "left" if width - 16. < fluid::RAIL_LABEL_WIDTH => {
@@ -105,11 +104,13 @@ impl MainView {
                             ))
                             .on_activate(cx.listener(move |view, _, _, cx| {
                                 let next = if compact {
-                                    view.workspace.nav_expanded
+                                    view.workspace.nav_expanded.or_else(|| {
+                                        geometry.compact().then_some(fluid::RAIL_LABEL_WIDTH)
+                                    })
                                 } else {
-                                    fluid::RAIL_COMPACT
+                                    Some(fluid::RAIL_COMPACT)
                                 };
-                                view.set_sidebar_width(Some(next), cx);
+                                view.set_sidebar_width(next, cx);
                             })),
                     )
                 },

@@ -195,7 +195,8 @@ impl Capture<'_> {
                 collection_empty(tree, title)
                     && button(tree, "library-empty-import", "Перейти к импорту")
                     && node(tree, "music-filter").is_none()
-                    && (node(tree, "library-filters").is_some() == (tab == "library-tab-albums"))
+                    && (node(tree, "library-filters").is_some()
+                        == matches!(tab, "library-tab-albums" | "library-tab-artists"))
                     && if use_rail {
                         node(tree, rail).is_some_and(|link| link["aria"]["toggled"] == "True")
                     } else {

@@ -202,7 +202,11 @@ impl RightPanel {
             #[cfg(feature = "capture")]
             dock_sample: None,
             focus: cx.focus_handle(),
-            tab_focus: std::array::from_fn(|_| cx.focus_handle()),
+            tab_focus: std::array::from_fn(|index| {
+                cx.focus_handle()
+                    .tab_index(TAB_GROUP + 1 + index as isize)
+                    .tab_stop(true)
+            }),
             return_focus: None,
             load: None,
             save: None,
@@ -290,6 +294,7 @@ impl MainView {
                 self.panel.room.dismiss(cx);
             }
             self.panel.compact_suspended = true;
+            self.sync_panel_buttons(cx);
             self.panel.return_focus = None;
             self.focus_workspace_page();
             cx.notify();
@@ -375,6 +380,7 @@ impl MainView {
         } else {
             self.dismiss_playlist_overlay(window, cx);
             self.open_panel(PanelTab::Queue, true, window, cx);
+            window.focus(&self.panel.tab_focus[0], cx);
             self.panel.return_focus =
                 Some(return_focus.unwrap_or_else(|| self.player.read(cx).queue_focus().clone()));
         }
@@ -597,7 +603,7 @@ impl MainView {
             None => panel_lyrics,
         };
         self.player.update(cx, |bar, cx| {
-            bar.set_panel_activity(queue, lyrics_active, cx);
+            bar.set_panel_activity(queue, self.panel.compact_suspended, lyrics_active, cx);
         });
         let lyrics_visible = self.listening.lyrics_requested() || panel_lyrics;
         self.lyrics.update(cx, |view, cx| {

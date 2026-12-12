@@ -143,10 +143,10 @@ pub(super) async fn verify(
                 BEGIN SELECT RAISE(ABORT, 'capture pin rejection'); END;",
             )?;
             let before = toggle_pin_during_lock(&mut database, raw, "True", cx)?;
-            wait_for_pin(raw, "False", cx).await?;
+            wait_for_pin(raw, "True", cx).await?;
             require(
                 pin_count(&database)? == before,
-                "После отказа SQLite закрепления должны откатиться.",
+                "После отказа SQLite состав записанных закреплений должен сохраниться.",
             )?;
             let failed = frame(raw, scene, output, "playlist-pin-rollback", cx)?;
             require(
@@ -160,8 +160,14 @@ pub(super) async fn verify(
                 "Отказ SQLite должен быть виден пользователю.",
             )?;
             database.execute_batch("DROP TRIGGER capture_reject_pin;")?;
+            press(raw, &named(PIN), cx)?;
+            wait_for_pin(raw, "False", cx).await?;
+            require(
+                pin_count(&database)? == before,
+                "Отмена несохранённого закрепления не должна добавлять запись.",
+            )?;
             println!(
-                "{} playlist pin rolled back after a real SQLite rejection",
+                "{} unsaved playlist pin cancelled after a real SQLite rejection",
                 scene.name
             );
             for expected in ["True", "False"] {

@@ -174,7 +174,7 @@ fn shade(input: ShaderInput) -> vec4<f32> {
             * smoothstep(content_top - 24.0, content_top + 66.0, pixel.y)
             * (1.0 - smoothstep(junction.y - 80.0, junction.y - 14.0, pixel.y));
         let desktop = dims.y > 0.0;
-        let coverage = select(context_coverage, 0.12 * exposure * context_coverage + 0.16 * influence, desktop);
+        let coverage = select(context_coverage, 0.02 * exposure * context_coverage + 0.16 * influence, desktop);
         let upper_light = 1.0 - smoothstep(content_top + 64.0, min(content_top + 390.0, max(content_top + 65.0, junction.y)), pixel.y);
         reading_grade = content_gate * page_left * page_right * page_bottom
             * (1.0 - 0.64 * max(influence, upper_light * exposure));
