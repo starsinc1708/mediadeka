@@ -38,7 +38,7 @@ pub(in crate::acquisition) struct Grant {
     download: bool,
     valid_from_unix: u64,
     expires_unix: u64,
-    recording: String,
+    pub(in crate::acquisition) recording: String,
     pub(in crate::acquisition) title: String,
     pub(in crate::acquisition) artist: String,
     pub(in crate::acquisition) edition: String,
@@ -206,7 +206,7 @@ impl Reviewed {
         tx.commit().map_err(err)?;
         Ok(SavedCatalog {
             pin: self.pin.clone(),
-            label: self.grant.grant_id.clone(),
+            label: grant_label(&self.grant.owner, &self.grant.grant_id),
         })
     }
 
@@ -355,13 +355,13 @@ pub(in crate::acquisition) fn list(profile: &Path) -> Result<Vec<SavedCatalog>, 
         return Ok(Vec::new());
     };
     let mut statement = db
-        .prepare("SELECT pin, grant_id FROM owned_http_grants WHERE manifest IS NOT NULL ORDER BY grant_id, pin")
+        .prepare("SELECT pin, owner, grant_id FROM owned_http_grants WHERE manifest IS NOT NULL ORDER BY owner, grant_id, pin")
         .map_err(err)?;
     statement
         .query_map([], |row| {
             Ok(SavedCatalog {
                 pin: row.get(0)?,
-                label: row.get(1)?,
+                label: grant_label(&row.get::<_, String>(1)?, &row.get::<_, String>(2)?),
             })
         })
         .map_err(err)?
@@ -380,6 +380,10 @@ pub(in crate::acquisition) fn revoke(profile: &Path, pin: &str) -> Result<bool, 
         )
         .map_err(err)?
         > 0)
+}
+
+fn grant_label(owner: &str, grant_id: &str) -> String {
+    format!("HTTP · {owner} · {grant_id}")
 }
 
 fn valid_text(value: &str, limit: usize) -> bool {

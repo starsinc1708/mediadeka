@@ -63,15 +63,21 @@ pub(crate) use sources::{TorrentSearchHit, TorrentSearchQuery, search_authorized
 #[derive(Clone)]
 pub(crate) struct Preview {
     origin: PreviewOrigin,
-    owned_http: bool,
+    pub owned_http: Option<OwnedHttpOrigin>,
     pub catalog_digest: String,
     pub sources: Vec<PreviewSource>,
 }
 
 impl Preview {
-    pub(crate) fn is_owned_http(&self) -> bool {
-        self.owned_http
+    fn is_owned_http(&self) -> bool {
+        self.owned_http.is_some()
     }
+}
+
+#[derive(Clone)]
+pub(crate) struct OwnedHttpOrigin {
+    pub recording: String,
+    pub url: String,
 }
 
 #[derive(Clone)]
@@ -247,7 +253,10 @@ fn owned_http_preview(reviewed: &owned_http::Reviewed, origin: PreviewOrigin) ->
     let grant = &reviewed.grant;
     Preview {
         origin,
-        owned_http: true,
+        owned_http: Some(OwnedHttpOrigin {
+            recording: grant.recording.clone(),
+            url: grant.url.clone(),
+        }),
         catalog_digest: reviewed.pin.clone(),
         sources: vec![PreviewSource {
             id: grant.grant_id.clone(),
@@ -256,7 +265,7 @@ fn owned_http_preview(reviewed: &owned_http::Reviewed, origin: PreviewOrigin) ->
             album: None,
             edition: Some(grant.edition.clone()),
             year: None,
-            authority: format!("{} · {} · {}", grant.owner, grant.reference, grant.url),
+            authority: format!("{} · {}", grant.owner, grant.reference),
             allows_participation: reviewed.check_grant().is_ok(),
             files: vec![PreviewFile {
                 index: 0,
@@ -311,7 +320,7 @@ fn catalog_preview(catalog: &SourceCatalog, origin: PreviewOrigin) -> Preview {
         .collect();
     Preview {
         origin,
-        owned_http: false,
+        owned_http: None,
         catalog_digest: catalog.digest().to_owned(),
         sources,
     }

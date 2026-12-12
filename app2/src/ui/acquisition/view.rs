@@ -387,8 +387,28 @@ impl MainView {
                 crate::trf!("acq.rights", authority = &source.authority),
                 cx,
             ))
+            .when_some(preview.owned_http.as_ref(), |section, origin| {
+                section
+                    .child(presentation::note(
+                        crate::trf!(
+                            "acq.http-origin",
+                            recording = &origin.recording,
+                            edition = source.edition.as_deref().unwrap_or_default(),
+                            url = &origin.url
+                        ),
+                        cx,
+                    ))
+                    .when(!source.allows_participation, |section| {
+                        section.child(presentation::state(
+                            "acq-http-unavailable",
+                            crate::tr!("acq.http-unavailable"),
+                            Tone::Caution,
+                            cx,
+                        ))
+                    })
+            })
             .child(presentation::note(
-                if preview.is_owned_http() {
+                if preview.owned_http.is_some() {
                     crate::tr!("acq.http-consent-note")
                 } else if !manual {
                     crate::tr!("acq.music-consent-note")
@@ -404,7 +424,7 @@ impl MainView {
                     .child(
                         Chip::new(
                             "acq-consent",
-                            if preview.is_owned_http() {
+                            if preview.owned_http.is_some() {
                                 crate::tr!("acq.http-consent")
                             } else if manual {
                                 crate::tr!("acq.consent")

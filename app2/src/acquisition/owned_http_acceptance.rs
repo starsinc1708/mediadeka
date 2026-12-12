@@ -169,12 +169,24 @@ fn http_original_denies_unpinned_expired_or_missing_rights_without_a_connection(
     assert!(submit(profile.path(), &approved).is_err());
     let mut denied = current.clone();
     denied["download"] = json!(false);
-    assert!(submit(profile.path(), &load_preview(&manifest, &denied)).is_err());
+    let denied = load_preview(&manifest, &denied);
+    assert!(!denied.sources[0].allows_participation);
+    assert!(
+        submit(profile.path(), &denied)
+            .unwrap_err()
+            .contains("download rights")
+    );
 
     let mut expired = current.clone();
     expired["valid_from_unix"] = json!(1);
     expired["expires_unix"] = json!(2);
-    assert!(submit(profile.path(), &load_preview(&manifest, &expired)).is_err());
+    let expired = load_preview(&manifest, &expired);
+    assert!(!expired.sources[0].allows_participation);
+    assert!(
+        submit(profile.path(), &expired)
+            .unwrap_err()
+            .contains("currently valid")
+    );
     let mut external = current.clone();
     external["url"] = json!("http://192.0.2.1/original");
     fs::write(&manifest, serde_json::to_vec(&external).unwrap()).unwrap();
@@ -292,6 +304,30 @@ fn http_original_retries_in_a_fresh_process_and_imports_exactly_once() {
     if env::var_os(CHILD).is_some() {
         let profile = env::current_dir().unwrap();
         assert_eq!(fs::read(profile.join(MARKER)).unwrap(), b"private");
+        assert!(!profile.join("approved.json").exists());
+        let saved = list_catalogs(&profile).unwrap();
+        let [saved] = saved.as_slice() else {
+            panic!("Expected one saved HTTP source");
+        };
+        assert_eq!(
+            saved.label,
+            "HTTP · Mediadeka fixture author · generated-original"
+        );
+        let preview = load_catalog(&profile, &saved.pin).unwrap();
+        let origin = preview.owned_http.as_ref().unwrap();
+        assert_eq!(
+            origin.url,
+            env::var("MEDIADEKA_TEST_OWNED_HTTP_URL").unwrap()
+        );
+        assert_eq!(origin.recording, "fixture-two");
+        assert_eq!(
+            preview.sources[0].edition.as_deref(),
+            Some("Authored loopback recordings")
+        );
+        assert_eq!(
+            preview.sources[0].files[0].declared_format,
+            Some(DeclaredAudioFormat::Flac)
+        );
         let jobs = snapshot(&profile).unwrap();
         let [job] = jobs.as_slice() else {
             panic!("Expected one persisted HTTP job");
@@ -323,10 +359,15 @@ fn http_original_retries_in_a_fresh_process_and_imports_exactly_once() {
     let id = ids[0];
     wait_for(profile.path(), id, JobState::Failed);
     assert!(playable(profile.path(), id).is_err());
+    fs::remove_file(manifest).unwrap();
     let test = thread::current().name().unwrap().to_owned();
     let child = Command::new(env::current_exe().unwrap())
         .args(["--ignored", "--exact", &test])
         .env(CHILD, "1")
+        .env(
+            "MEDIADEKA_TEST_OWNED_HTTP_URL",
+            &reviewed.owned_http.as_ref().unwrap().url,
+        )
         .current_dir(profile.path())
         .output()
         .unwrap();
@@ -345,7 +386,8 @@ fn http_original_retries_in_a_fresh_process_and_imports_exactly_once() {
     assert_eq!(quality.sample_rate_hz, 44_100);
     assert_eq!(quality.bit_depth, Some(16));
     assert_eq!(quality.version.as_deref(), Some("unknown"));
-    assert_eq!(submit(profile.path(), &reviewed).unwrap(), ids);
+    let reopened = load_catalog(profile.path(), &reviewed.catalog_digest).unwrap();
+    assert_eq!(submit(profile.path(), &reopened).unwrap(), ids);
     assert_eq!(snapshot(profile.path()).unwrap().len(), 1);
     assert_eq!(
         Store::open(profile.path())
@@ -355,5 +397,8 @@ fn http_original_retries_in_a_fresh_process_and_imports_exactly_once() {
             .len(),
         1
     );
+    revoke_catalog(profile.path(), &reviewed.catalog_digest).unwrap();
+    assert!(list_catalogs(profile.path()).unwrap().is_empty());
+    assert!(playable(profile.path(), id).is_ok());
     assert_idle(&listener);
 }
