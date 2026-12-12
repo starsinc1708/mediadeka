@@ -283,48 +283,7 @@ impl Drop for Accounts {
     }
 }
 
-#[test]
-fn additive_union_reconciles_lost_ack_and_restarts_after_partial_failure() {
-    if std::env::var_os(CHILD).is_none() {
-        let profile = tempfile::tempdir().unwrap();
-        let child=std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact","transfer::tests::loopback::additive_union_reconciles_lost_ack_and_restarts_after_partial_failure","--nocapture"])
-            .env(CHILD,"1").env(crate::profile::OVERRIDE,profile.path()).output().unwrap();
-        assert!(
-            child.status.success() && String::from_utf8_lossy(&child.stdout).contains("1 passed"),
-            "{}",
-            String::from_utf8_lossy(&child.stderr)
-        );
-        return;
-    }
-    if std::env::var(CHILD).as_deref() == Ok("restore") {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        use_spotify_loopback_for_test(format!("http://{}", listener.local_addr().unwrap()));
-        listener.set_nonblocking(true).unwrap();
-        let pair = ("fixture".to_owned(), "42".to_owned());
-        assert!(spotify_cooldown_seconds().is_none());
-        crate::providers::transfer::restore_spotify_cooldown(Duration::from_secs(2));
-        pending(&pair).unwrap();
-        let (remaining, quota) = native_cooldown(&pair.0).unwrap();
-        assert!(quota && remaining.as_secs() > 0 && remaining.as_secs() <= 1800);
-        assert!(spotify_cooldown_seconds().unwrap() > 86000);
-        let error =
-            playlists(Direction::SpotifyToYandex, &AtomicBool::new(false), &pair).unwrap_err();
-        assert!(
-            error.contains(crate::tr!("transfer.waiting-limit")),
-            "{error}"
-        );
-        assert!(listener.accept().is_err());
-        return;
-    }
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = listener.local_addr().unwrap();
-    use_spotify_loopback_for_test(format!("http://{address}"));
-    test_server::use_loopback(address);
-    let state = Arc::new(Mutex::new(State::default()));
-    let wire = state.clone();
-    std::thread::spawn(move || server(listener, wire));
-    let store = Store::open_default().unwrap();
+fn test_accounts(store: &Store) -> (Accounts, (String, String)) {
     let pair = ("fixture".to_owned(), "42".to_owned());
     let saved = Accounts(store.clone());
     for (provider, id, credentials) in [
@@ -369,6 +328,112 @@ fn additive_union_reconciles_lost_ack_and_restarts_after_partial_failure() {
         };
         assert!(store.use_account(&session, || Some(()), || {}).unwrap());
     }
+    (saved, pair)
+}
+
+#[test]
+fn unavailable_native_session_before_create_does_not_leave_an_uncertain_write() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::open(directory.path()).unwrap();
+    let (_saved, pair) = test_accounts(&store);
+    let cancel = AtomicBool::new(false);
+    let mut engine = Engine::new(store.clone(), &cancel, &pair).unwrap();
+    let account = &engine.accounts[0];
+    let mut credentials = store.credentials(account).unwrap().unwrap();
+    let Credentials::Spotify {
+        librespot: Some(saved),
+        ..
+    } = &mut credentials
+    else {
+        panic!()
+    };
+    saved.binding = Some(Arc::new(crate::providers::SpotifyCatalogBinding::new(
+        directory.path().into(),
+        pair.0.clone(),
+        [1; 32],
+        || None,
+    )));
+    engine.api[0] = TransferProvider::new(&Session {
+        provider: SP,
+        profile: account.profile.clone(),
+        credentials,
+        capabilities: account.capabilities,
+    })
+    .unwrap();
+    assert!(engine.api[0].uses_native_playlists());
+    let mut plan = fixture();
+    plan.profiles = engine.profiles();
+    plan.request = Request {
+        direction: Direction::YandexToSpotify,
+        likes: false,
+        playlists: vec!["42:1000".into()],
+    };
+    plan.groups.push(Group {
+        from: 1,
+        playlist: Some(TransferPlaylist {
+            id: "42:1000".into(),
+            title: "Test".into(),
+            ..Default::default()
+        }),
+        rows: 0..1,
+    });
+    let report = engine.apply(&plan, &|_, _| {}, false).unwrap();
+    assert_eq!(report.errors.len(), 1);
+    assert!(report.errors[0].contains(crate::tr!("provider.spotify.start-failed")));
+    drop(engine);
+    let reopened = Engine::new(Store::open(directory.path()).unwrap(), &cancel, &pair).unwrap();
+    assert!(
+        reopened
+            .journal
+            .get::<String>("creating", "1:42:1000")
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn additive_union_reconciles_lost_ack_and_restarts_after_partial_failure() {
+    if std::env::var_os(CHILD).is_none() {
+        let profile = tempfile::tempdir().unwrap();
+        let child=std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact","transfer::tests::loopback::additive_union_reconciles_lost_ack_and_restarts_after_partial_failure","--nocapture"])
+            .env(CHILD,"1").env(crate::profile::OVERRIDE,profile.path()).output().unwrap();
+        assert!(
+            child.status.success() && String::from_utf8_lossy(&child.stdout).contains("1 passed"),
+            "{}",
+            String::from_utf8_lossy(&child.stderr)
+        );
+        return;
+    }
+    if std::env::var(CHILD).as_deref() == Ok("restore") {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        use_spotify_loopback_for_test(format!("http://{}", listener.local_addr().unwrap()));
+        listener.set_nonblocking(true).unwrap();
+        let pair = ("fixture".to_owned(), "42".to_owned());
+        assert!(spotify_cooldown_seconds().is_none());
+        crate::providers::transfer::restore_spotify_cooldown(Duration::from_secs(2));
+        pending(&pair).unwrap();
+        let (remaining, quota) = native_cooldown(&pair.0).unwrap();
+        assert!(quota && remaining.as_secs() > 0 && remaining.as_secs() <= 1800);
+        assert!(spotify_cooldown_seconds().unwrap() > 86000);
+        let error =
+            playlists(Direction::SpotifyToYandex, &AtomicBool::new(false), &pair).unwrap_err();
+        assert!(
+            error.contains(crate::tr!("transfer.waiting-limit")),
+            "{error}"
+        );
+        assert!(listener.accept().is_err());
+        return;
+    }
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    use_spotify_loopback_for_test(format!("http://{address}"));
+    test_server::use_loopback(address);
+    let state = Arc::new(Mutex::new(State::default()));
+    let wire = state.clone();
+    std::thread::spawn(move || server(listener, wire));
+    let store = Store::open_default().unwrap();
+    let (saved, pair) = test_accounts(&store);
     let cancel = AtomicBool::new(false);
     assert!(sync(&cancel, &pair, &|_, _| {}).unwrap().is_none());
     assert!(set_sync(Some(Direction::Both), &("wrong".into(), pair.1.clone())).is_err());

@@ -164,19 +164,18 @@ impl Engine<'_> {
                     None => return Err(crate::tr!("transfer.uncertain").into()),
                 };
                 check(self.cancel)?;
-                self.journal
-                    .put("creating", &item, &token)
-                    .map_err(message)?;
                 let description = list
                     .description
                     .as_deref()
                     .filter(|s| from == 1 && !s.is_empty() && s.chars().count() <= 300);
                 let checkpoint = |id: &str| {
-                    if id.is_empty() {
-                        return Ok(());
-                    }
+                    let (stage, value) = if id.is_empty() {
+                        ("creating", token.as_str())
+                    } else {
+                        ("allocated", id)
+                    };
                     self.journal
-                        .put("allocated", &item, id)
+                        .put(stage, &item, value)
                         .map_err(|_| ProviderError {
                             kind: ErrorKind::InvalidResponse,
                             message: crate::tr!("transfer.uncertain").into(),

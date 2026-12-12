@@ -206,7 +206,10 @@ impl TransferProvider {
                 self.spotify(cancelled)
                     .create(title, description, allocated, checkpoint)
             }
-            _ => yandex::transfer::create_playlist(&self.session, title, cancelled),
+            _ => {
+                checkpoint("")?;
+                yandex::transfer::create_playlist(&self.session, title, cancelled)
+            }
         }
         .map_err(operation(crate::tr!("transfer.create-playlist")))
     }
