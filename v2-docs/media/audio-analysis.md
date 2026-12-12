@@ -400,6 +400,35 @@ MusiCNN даёт 40/50 и 66,5 %, EffNet — 39/50 и 73,5 %. Для обеих 
 Linux/macOS, исполнение на GPU, совместимость с tract/Candle и пороги
 дескрипторов Stage 0 не проверены. Модели не встроены в Mediadeka.
 
+### Проверка сходства по голосам слушателей
+
+Используется [MagnaTagATune](https://mirg.city.ac.uk/codeapps/the-magnatagatune-dataset)
+(Law, West, Mandel, Bay, Downie, ISMIR 2009). В игре слушатели выбирали
+[наименее похожую запись из трёх](https://ismir2012.ismir.net/event/papers/103_ISMIR_2012.pdf).
+До вычисления эмбеддингов пройти `comparisons_final.csv` в порядке файла.
+Оставить строки с минимум пятью голосами, где один фрагмент получил
+не менее 75 %. По `clip_id` в `clip_info_final.csv` проверить, что все
+три значения `artist` различны и не встречались в уже принятых строках.
+В выборке 18 троек из 533. Порядок фрагментов внутри каждой сохраняется.
+
+Декодировать только соответствующие MP3 в `<clip_id>.wav` через FFmpeg 9.0.2
+с `-f mp3 -i INPUT -ac 1 -ar 22050 -c:a pcm_s16le -map_metadata -1 -bitexact`.
+В каталоге WAV сохранить `odd.json` как JSON-массив из 54 объектов
+с полями `file`, `sha256` от байтов WAV и `votes` из столбца
+`clipN_numvotes` в виде целого числа. Сериализация Python
+`json.dumps(records, indent=2).encode()`. Данные остаются вне Git.
+
+```sh
+python experiments/audio-analysis-read-contract/embedding_bench.py CORPUS msd-musicnn-1 --odd-one-out CORPUS/magna/odd.json
+python experiments/audio-analysis-read-contract/embedding_bench.py CORPUS discogs-effnet-bsdynamic-1 --odd-one-out CORPUS/magna/odd.json
+```
+
+Для выбранной слушателями пары A и B и оставшегося C сравниваются
+cosine(A, B) с cosine(A, C) и cosine(B, C). Засчитывается каждое строгое
+превышение и отдельно доля троек, где выполнены оба условия. Два направления
+одной тройки взаимозависимы. Высокое согласие голосующих ограничивает
+переносимость выводов на неоднозначные примеры.
+
 ### Корпус
 
 | Группа | Состав | Назначение |
