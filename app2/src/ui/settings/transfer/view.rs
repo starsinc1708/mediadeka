@@ -409,44 +409,47 @@ impl MainView {
             }
         }
         section.child(
-            presentation::actions()
-                .child(self.transfer_button(
-                    "transfer-preview",
-                    tr!("transfer.preview-action"),
-                    32,
-                    enabled && can_preview,
-                    Action::Preview,
-                    cx,
-                ))
-                .when(
-                    transfer.pending.is_some() || transfer.retry.is_some(),
-                    |row| {
-                        row.child(self.transfer_button(
-                            "transfer-resume",
-                            if transfer.paused
-                                || transfer.pending.is_some() && transfer.outcome.is_none()
-                            {
-                                tr!("transfer.resume")
-                            } else {
-                                tr!("transfer.retry")
-                            },
-                            33,
-                            enabled,
-                            Action::Resume,
-                            cx,
-                        ))
-                    },
-                )
-                .when(!transfer.sync_loaded, |row| {
-                    row.child(self.transfer_button(
-                        "transfer-reload",
-                        tr!("transfer.reload-status"),
-                        34,
-                        enabled,
-                        Action::Reload,
+            self.reveal_transfer_control(
+                "transfer-setup-actions-reveal",
+                presentation::actions()
+                    .child(self.transfer_button(
+                        "transfer-preview",
+                        tr!("transfer.preview-action"),
+                        32,
+                        enabled && can_preview,
+                        Action::Preview,
                         cx,
                     ))
-                }),
+                    .when(
+                        transfer.pending.is_some() || transfer.retry.is_some(),
+                        |row| {
+                            row.child(self.transfer_button(
+                                "transfer-resume",
+                                if transfer.paused
+                                    || transfer.pending.is_some() && transfer.outcome.is_none()
+                                {
+                                    tr!("transfer.resume")
+                                } else {
+                                    tr!("transfer.retry")
+                                },
+                                33,
+                                enabled,
+                                Action::Resume,
+                                cx,
+                            ))
+                        },
+                    )
+                    .when(!transfer.sync_loaded, |row| {
+                        row.child(self.transfer_button(
+                            "transfer-reload",
+                            tr!("transfer.reload-status"),
+                            34,
+                            enabled,
+                            Action::Reload,
+                            cx,
+                        ))
+                    }),
+            ),
         )
     }
 
@@ -506,7 +509,7 @@ impl MainView {
                 cx,
             ))
             .child(presentation::note(preview.plan.accounts.clone(), cx))
-            .child(controls)
+            .child(self.reveal_transfer_control("transfer-preview-actions-reveal", controls))
             .when(!preview.unresolved.is_empty(), |section| {
                 section.child(presentation::state(
                     "transfer-unresolved",
@@ -518,7 +521,7 @@ impl MainView {
                     cx,
                 ))
             })
-            .child(filters)
+            .child(self.reveal_transfer_control("transfer-match-filters-reveal", filters))
             .children(self.transfer_pager(
                 List::Preview,
                 preview.page,
@@ -670,7 +673,7 @@ impl MainView {
                 section.child(presentation::note(
                     trf!(
                         "transfer.confirm-playlists",
-                        names = preview.plan.playlist_names.join(" · ")
+                        names = preview.plan.playlist_names.join(" В· ")
                     ),
                     cx,
                 ))

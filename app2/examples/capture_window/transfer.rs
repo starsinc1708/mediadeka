@@ -73,7 +73,7 @@ async fn exercise(
     capture
         .wait("preview", cx, |tree| {
             node(tree, "transfer-unresolved").is_some()
-                && node(tree, REVIEW).is_some_and(|control| control["aria"]["disabled"] == true)
+                && node(tree, REVIEW).is_some_and(|control| !can_activate(control))
                 && node(tree, CANDIDATE)
                     .is_some_and(|control| control["aria"]["role"] == "RadioButton")
                 && node(tree, APPLY).is_none()
@@ -90,7 +90,7 @@ async fn exercise(
     activate_control(raw, REVIEW, cx)?;
     capture
         .wait("confirmation", cx, |tree| {
-            node(tree, APPLY).is_some_and(|control| control["aria"]["disabled"] != true)
+            node(tree, APPLY).is_some_and(can_activate)
                 && focused(tree, "transfer-step")
                 && node(tree, PARTIAL).is_none()
         })
@@ -121,7 +121,7 @@ async fn exercise(
             node(tree, "transfer-progress").is_some_and(|progress| {
                 progress["aria"]["label"]
                     .as_str()
-                    .is_some_and(|label| label.contains(" из 4"))
+                    .is_some_and(|label| label.contains(" РёР· 4"))
             })
         })
         .await?;
@@ -195,6 +195,12 @@ impl Capture<'_> {
                 .await;
         }
     }
+}
+
+fn can_activate(control: &Value) -> bool {
+    control["aria"]["on_action"]
+        .as_array()
+        .is_some_and(|actions| actions.iter().any(|action| action == "Click"))
 }
 
 fn selected(tree: &Value) -> bool {
