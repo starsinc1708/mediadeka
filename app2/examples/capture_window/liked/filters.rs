@@ -215,15 +215,21 @@ pub(super) async fn check(
     )?;
     key(raw, "escape", cx)?;
     let closed = accessibility(raw, &directory.join("tracks-sort-closed-a11y.json"), cx)?;
-    let exiting = view.update(cx, |view, window, _| {
-        view.glass_menu_bounds_for_capture("tracks-sort-menu", window)
-            .is_some()
+    let (exiting, animate) = view.update(cx, |view, window, cx| {
+        (
+            view.glass_menu_bounds_for_capture("tracks-sort-menu", window)
+                .is_some(),
+            !scene.reduced
+                && !cx.reduce_motion()
+                && window.is_window_active()
+                && window.is_visible(),
+        )
     })?;
     require(
-        node(&closed, "tracks-sort-menu").is_none()
-            && focused(&closed, SORT)
-            && exiting != scene.reduced,
-        "При закрытии меню должно вернуть фокус, оставив только визуальный переход.",
+        node(&closed, "tracks-sort-menu").is_none() && focused(&closed, SORT) && exiting == animate,
+        &format!(
+            "При закрытии меню должно вернуть фокус, оставив только визуальный переход. Видимый переход {exiting}, ожидается {animate}."
+        ),
     )?;
     if !scene.reduced {
         cx.background_executor()
