@@ -16,7 +16,7 @@ use crate::{
         self, ErrorKind, LoginInput, LoginPrompt, ProviderError, ProviderId, YouTubeChoices,
     },
     state::{Failure, Intent, Issue, Request, Screen},
-    storage::Store,
+    storage::{Store, StoreError},
     telemetry::{self, CatalogInvalidation},
 };
 
@@ -768,7 +768,7 @@ impl MainView {
             }
             Screen::Failed(fail) => self.outcome_panel(
                 crate::tr!("account.could-not-continue"),
-                Some(connection_issue_text(&fail.issue).to_owned()),
+                Some(connection_issue_text(&fail.issue)),
                 fail.intent,
                 cx,
             ),
@@ -948,7 +948,7 @@ async fn run_login(
     Some(work.finish_login_async(&store, result).await)
 }
 
-fn connection_issue_text(issue: &Issue) -> &'static str {
+fn connection_issue_text(issue: &Issue) -> String {
     match issue {
         Issue::Provider(error) => match error.kind {
             ErrorKind::Network => crate::tr!("account.problem-offline"),
@@ -962,8 +962,12 @@ fn connection_issue_text(issue: &Issue) -> &'static str {
             ErrorKind::Cancelled => crate::tr!("account.cancelled-action"),
             ErrorKind::InvalidResponse => crate::tr!("account.problem-response"),
         },
+        Issue::Storage(error @ (StoreError::ProfileBusy | StoreError::NewerVersion(_))) => {
+            return error.to_string();
+        }
         Issue::Storage(_) => crate::tr!("account.problem-profile"),
     }
+    .to_owned()
 }
 
 fn pending_title(intent: Intent) -> &'static str {
