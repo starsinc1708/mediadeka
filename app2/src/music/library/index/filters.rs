@@ -9,7 +9,12 @@ use std::{
     },
 };
 
-use lofty::{file::FileType, probe::Probe};
+use lofty::{
+    config::ParseOptions,
+    file::{AudioFile, FileType},
+    iff::wav::{WavFile, WavFormat},
+    probe::Probe,
+};
 
 use crate::{
     music::{artist::edition_title_markers, identity::VersionMarker},
@@ -117,6 +122,15 @@ fn inspect_encoding(path: &Path) -> Option<TrackEncoding> {
     let probe = Probe::new(reader).guess_file_type().ok()?;
     match probe.file_type()? {
         FileType::Flac | FileType::Ape => Some(TrackEncoding::Lossless),
+        FileType::Wav => {
+            let options = ParseOptions::new().read_tags(false).read_cover_art(false);
+            let wav = WavFile::read_from(&mut probe.into_inner(), options).ok()?;
+            matches!(
+                wav.properties().format(),
+                WavFormat::PCM | WavFormat::IEEE_FLOAT
+            )
+            .then_some(TrackEncoding::Lossless)
+        }
         FileType::Mpeg
         | FileType::Aac
         | FileType::Opus
@@ -192,6 +206,18 @@ mod tests {
         let mut entry = Entry::track(Scope::Local, PlaylistKey::Local(1), track, false);
         entry.added = added;
         entry
+    }
+
+    #[test]
+    fn library_filters_recognize_pcm_from_the_wave_header() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("track.wav");
+        let mut bytes = b"RIFF&\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x80\x3e\0\0\x02\0\x10\0data\x02\0\0\0\0\0".to_vec();
+        std::fs::write(&path, &bytes).unwrap();
+        assert_eq!(inspect_encoding(&path), Some(TrackEncoding::Lossless));
+        bytes[20] = 7;
+        std::fs::write(&path, bytes).unwrap();
+        assert_eq!(inspect_encoding(&path), None);
     }
 
     #[test]

@@ -36,6 +36,8 @@ impl Selection {
             let visible: BTreeSet<_> = open.visible.iter().copied().collect();
             self.rows.retain(|row| visible.contains(row));
             self.anchor = self.anchor.filter(|row| visible.contains(row));
+        } else if self.anchor.is_some_and(|row| !open.visible.contains(&row)) {
+            self.anchor = None;
         }
     }
 
@@ -68,7 +70,7 @@ impl Selection {
                     .iter()
                     .copied(),
             );
-            self.anchor.get_or_insert(row);
+            self.anchor = Some(visible[anchor]);
         } else if toggle {
             if !self.rows.remove(&row) {
                 self.rows.insert(row);
@@ -235,6 +237,16 @@ impl MainView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn playlist_selection_reanchors_after_filtering() {
+        let mut selection = Selection::default();
+        selection.reset(0);
+        let visible = [3, 1, 2];
+        selection.click(&visible, 3, false, true);
+        selection.click(&visible, 2, false, true);
+        assert_eq!(selection.rows, BTreeSet::from([1, 2, 3]));
+    }
 
     #[test]
     fn playlist_selection_extends_in_visible_order_and_keeps_occurrences_distinct() {
