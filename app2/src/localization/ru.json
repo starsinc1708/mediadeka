@@ -757,6 +757,7 @@
   "home.forgotten-mix-track-count": "Из локальных отметок «Нравится» · треков: {count}",
   "home.guest-feed": "Гостевая витрина",
   "home.hide-recommendation": "Скрыть",
+  "home.item-with-provider": "{item} · {provider}",
   "home.jellyfin-playlists": "Плейлисты Jellyfin",
   "home.jellyfin-recent": "Недавно добавленная музыка",
   "home.listening-progress": "Прогресс прослушивания",

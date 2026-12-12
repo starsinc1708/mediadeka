@@ -13,7 +13,7 @@ use crate::{
     playback::{CollectionKey, can_resolve},
     playlist::{Media, PlaylistKey},
     providers::ProviderId,
-    storage::{CollectionRecord, Store},
+    storage::{CollectionRecord, PinnedObject, Store},
     ui::{
         assets::provider_mark,
         components::{
@@ -198,18 +198,16 @@ impl MainView {
             }))
     }
 
-    pub(super) fn home_pins(
-        &self,
-        visible: &[&FeedSource],
+    pub(super) fn home_pinned_objects<'a>(
+        &'a self,
+        visible: &'a [&FeedSource],
         layout: Layout,
-        cx: &Context<Self>,
-    ) -> Option<Stateful<Div>> {
+    ) -> impl Iterator<Item = &'a PinnedObject> {
         let local = self.home.space.is_all() || self.home.space.is_local();
-        let mut items = self
-            .pins
+        self.pins
             .items()
             .iter()
-            .filter(|pin| {
+            .filter(move |pin| {
                 let profile = (!pin.id.profile.is_empty()).then_some(pin.id.profile.as_str());
                 source_visible(
                     pin.id.provider.map(|provider| (provider, profile)),
@@ -222,7 +220,15 @@ impl MainView {
             } else {
                 layout.quick_columns
             })
-            .peekable();
+    }
+
+    pub(super) fn home_pins(
+        &self,
+        visible: &[&FeedSource],
+        layout: Layout,
+        cx: &Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        let mut items = self.home_pinned_objects(visible, layout).peekable();
         items.peek()?;
         let title = crate::tr!("navigation.pinned");
         Some(
@@ -729,6 +735,17 @@ pub(super) fn artwork_tile(
     mut content: Tile<'_>,
 ) -> Stateful<Div> {
     let (title, detail) = content.labels();
+    let label: SharedString = label.into();
+    let label = if let Some(provider) = content.provider {
+        crate::trf!(
+            "home.item-with-provider",
+            item = label,
+            provider = provider.display_name()
+        )
+        .into()
+    } else {
+        label
+    };
     let edge = layout.card_width.min(145.);
     let control = button(id, label, 38)
         .w(px(edge))
@@ -754,10 +771,23 @@ pub(super) fn artwork_tile(
                 .gap(px(2.))
                 .child(
                     div()
-                        .truncate()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_size(px(tokens::text::BODY))
-                        .child(title),
+                        .flex()
+                        .items_center()
+                        .gap(px(4.))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_size(px(tokens::text::BODY))
+                                .child(title),
+                        )
+                        .children(
+                            content
+                                .provider
+                                .map(|provider| provider_mark(provider, 14.)),
+                        ),
                 )
                 .when(!content.detail.is_empty(), |row| {
                     row.child(

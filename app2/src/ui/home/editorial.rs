@@ -73,7 +73,7 @@ impl MainView {
         let wave = self.home_wave_lead(&feed, layout, cx);
         let recommendations = self.home_editorial_recommendations(layout, cx);
         let favorite_artists = self.home_editorial_mix(Category::FavoriteArtists, layout, cx);
-        let playlists = self.home_editorial_playlists(layout, cx);
+        let playlists = self.home_editorial_playlists(feed.visible, layout, cx);
         let discovery = self.home_editorial_mix(Category::WeeklyDiscoveries, layout, cx);
         div()
             .w_full()
@@ -138,23 +138,21 @@ impl MainView {
         let wave =
             self.home_editorial_wave(feed.visible, feed.active, feed.home, feed.refreshing, cx);
         let enabled = self.home_personalization_enabled();
-        let personalize = (!enabled)
-            .then(|| self.home_discovery_entry(layout, 34, cx))
-            .flatten();
+        let settings = self.home_discovery_entry(layout, if enabled { 36 } else { 34 }, cx);
         let status = enabled.then(|| self.home.mix.status(cx)).flatten();
         let heading = crate::tr!("home.wave-editorial");
-        let (action, detail): (AnyElement, &str) = if let Some((action, detail)) = wave {
-            (action.into_any_element(), detail)
-        } else if let Some(personalize) = personalize {
-            (
-                personalize.into_any_element(),
+        let (action, detail, settings) = match (wave, settings) {
+            (Some((action, detail)), settings) => (action.into_any_element(), detail, settings),
+            (None, Some(settings)) if !enabled => (
+                settings.into_any_element(),
                 crate::tr!("home.wave-editorial-off"),
-            )
-        } else {
-            (
+                None,
+            ),
+            (None, settings) => (
                 self.home_library_action(layout, cx).into_any_element(),
                 crate::tr!("home.wave-editorial-empty"),
-            )
+                settings,
+            ),
         };
         let accent = materials::accent(cx);
         let high_contrast = layout.glass.contrast();
@@ -240,7 +238,16 @@ impl MainView {
                             .text_color(secondary())
                             .child(detail.to_owned()),
                     )
-                    .child(div().mt(px(space::XS)).child(action)),
+                    .child(
+                        div()
+                            .mt(px(space::XS))
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(px(space::SM))
+                            .child(action)
+                            .children(settings),
+                    ),
             );
         div()
             .w_full()
@@ -256,11 +263,7 @@ impl MainView {
             .children(status)
     }
 
-    fn home_editorial_recommendations(
-        &self,
-        layout: Layout,
-        cx: &Context<Self>,
-    ) -> Option<Stateful<Div>> {
+    fn home_editorial_recommendations(&self, layout: Layout, cx: &Context<Self>) -> Option<Div> {
         let categories = [
             Category::Daily,
             Category::OnRepeat,
@@ -272,43 +275,31 @@ impl MainView {
             .filter_map(|category| self.home_editorial_mix(category, layout, cx))
             .peekable();
         let save = self.home_save_mix(cx);
-        let settings = self
-            .home_personalization_enabled()
-            .then(|| self.home_discovery_entry(layout, 43, cx))
-            .flatten();
-        if mixes.peek().is_none() && save.is_none() && settings.is_none() {
-            return None;
+        if mixes.peek().is_none() {
+            return save;
         }
         let title = crate::tr!("home.mediadeka-picks");
+        let card_width = if layout.content_width < 570. {
+            layout.content_width
+        } else {
+            ((layout.content_width - space::SM) / 2.).min(420.)
+        };
         Some(
-            section("home-mediadeka-picks", title)
-                .child(
-                    div()
-                        .w_full()
-                        .min_w_0()
-                        .flex()
-                        .flex_wrap()
-                        .justify_between()
-                        .items_center()
-                        .gap(px(space::XS))
-                        .child(fluid::section_heading("home-mediadeka-picks-title", title))
-                        .children(settings),
-                )
-                .child(
-                    div()
-                        .w_full()
-                        .flex()
-                        .flex_wrap()
-                        .gap(px(space::SM))
-                        .children(mixes.map(|shelf| {
-                            editorial_card(shelf, layout).w(px(if layout.content_width < 570. {
-                                layout.content_width
-                            } else {
-                                ((layout.content_width - space::SM) / 2.).min(420.)
-                            }))
-                        })),
-                )
-                .children(save),
+            div().child(
+                section("home-mediadeka-picks", title)
+                    .child(fluid::section_heading("home-mediadeka-picks-title", title))
+                    .child(
+                        div()
+                            .w_full()
+                            .flex()
+                            .flex_wrap()
+                            .gap(px(space::SM))
+                            .children(
+                                mixes.map(|shelf| editorial_card(shelf, layout).w(px(card_width))),
+                            ),
+                    )
+                    .children(save),
+            ),
         )
     }
 
@@ -324,18 +315,20 @@ impl MainView {
 
     fn home_editorial_playlists(
         &self,
+        visible: &[&FeedSource],
         layout: Layout,
         cx: &Context<Self>,
     ) -> Option<Stateful<Div>> {
+        let pinned = self
+            .home_pinned_objects(visible, layout)
+            .filter(|pin| pin.id.provider.is_none())
+            .filter_map(|pin| pin.id.object_id.parse::<i64>().ok())
+            .collect::<Vec<_>>();
         let mut playlists = self
             .playlist
             .local
             .iter()
-            .filter(|playlist| {
-                !self.pins.items().iter().any(|pin| {
-                    pin.id.provider.is_none() && pin.id.object_id.parse::<i64>() == Ok(playlist.id)
-                })
-            })
+            .filter(|playlist| !pinned.contains(&playlist.id))
             .take(if layout.content_width >= 760. { 2 } else { 3 })
             .peekable();
         playlists.peek()?;
@@ -397,9 +390,15 @@ fn wave_art(accent: Hsla) -> impl IntoElement {
                         path.line_to(position);
                     }
                 }
-                path.build()
-                    .ok()
-                    .map(|path| (path, accent.opacity(0.10 + highlight * 0.40)))
+                let color = accent.opacity(0.10 + highlight * 0.40);
+                path.build().ok().map(|path| {
+                    let fade = linear_gradient(
+                        90.,
+                        linear_color_stop(color.opacity(0.), 0.),
+                        linear_color_stop(color, 0.28),
+                    );
+                    (path, fade)
+                })
             };
             for (path, color) in (0..20).filter_map(paint_wave) {
                 window.paint_path(path, color);

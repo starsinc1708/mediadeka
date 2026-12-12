@@ -757,6 +757,7 @@
   "home.forgotten-mix-track-count": "From local likes · tracks: {count}",
   "home.guest-feed": "Guest feed",
   "home.hide-recommendation": "Hide",
+  "home.item-with-provider": "{item} · {provider}",
   "home.jellyfin-playlists": "Jellyfin playlists",
   "home.jellyfin-recent": "Recently added music",
   "home.listening-progress": "Listening progress",

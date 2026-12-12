@@ -258,29 +258,23 @@ impl MainView {
         if !options.wave_visible() {
             return None;
         }
-        let (label, detail) = if options.starting == Some(Start::Wave) {
-            (
-                crate::tr!("action.listen"),
-                crate::tr!("home.wave-editorial-loading"),
-            )
-        } else if options.running {
-            (
-                crate::tr!("home.wave-stop"),
-                if self.local_wave_running() {
-                    crate::tr!("home.wave-local-active")
-                } else {
-                    crate::tr!("home.wave-active")
-                },
-            )
+        let label = if options.running {
+            crate::tr!("home.wave-stop")
         } else {
-            (
-                crate::tr!("action.listen"),
-                if options.provider_wave {
-                    crate::tr!("home.wave-editorial-connected")
-                } else {
-                    crate::tr!("home.wave-editorial-local")
-                },
-            )
+            crate::tr!("action.listen")
+        };
+        let detail = if options.starting == Some(Start::Wave) {
+            crate::tr!("home.wave-editorial-loading")
+        } else if options.running {
+            if self.local_wave_running() {
+                crate::tr!("home.wave-local-active")
+            } else {
+                crate::tr!("home.wave-active")
+            }
+        } else if options.provider_wave {
+            crate::tr!("home.wave-editorial-connected")
+        } else {
+            crate::tr!("home.wave-editorial-local")
         };
         let action = self.home_wave_button(
             Button::new("home-general-wave", label)
@@ -321,8 +315,11 @@ impl MainView {
         } else {
             variant.text_button(button, glass)
         };
-        button.on_click(cx.listener(|view, _, window, cx| {
-            if view.recommendation_wave_running() {
+        button.on_click(cx.listener(move |view, _, window, cx| {
+            if view.recommendation_wave_running() != options.running {
+                return;
+            }
+            if options.running {
                 view.stop_recommendation_wave(cx);
             } else {
                 view.start_home_mix(Start::Wave, window, cx);
