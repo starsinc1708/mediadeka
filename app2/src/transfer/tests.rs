@@ -259,3 +259,6 @@ fn live_temporary_playlists() {
     }
     assert!(failures.is_empty(), "{failures:?}");
 }
+
+#[cfg(all(windows, feature = "capture"))]
+mod loopback;

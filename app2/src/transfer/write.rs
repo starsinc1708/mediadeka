@@ -75,6 +75,28 @@ pub(super) fn insertions(
     result
 }
 
+#[derive(Serialize, Deserialize)]
+struct Sending {
+    revision: Option<String>,
+    position: usize,
+    ids: Vec<String>,
+}
+
+impl Sending {
+    fn visible(&self, list: &Destination, to: usize) -> bool {
+        list.tracks
+            .get(self.position..self.position.saturating_add(self.ids.len()))
+            .is_some_and(|slice| {
+                slice.iter().zip(&self.ids).all(|(track, id)| {
+                    track
+                        .id
+                        .as_deref()
+                        .is_some_and(|actual| key(to, actual) == key(to, id))
+                })
+            })
+    }
+}
+
 struct Destination {
     id: Option<String>,
     tracks: Vec<TransferTrack>,
@@ -184,6 +206,9 @@ impl Engine<'_> {
                     .into_iter()
                     .filter(|p| p.owned && p.title == token);
                 let Some(created) = found.next() else {
+                    if !self.journal.recent("creating", &item).map_err(message)? {
+                        self.journal.remove("creating", &item).map_err(message)?;
+                    }
                     return Err(crate::tr!("transfer.uncertain").into());
                 };
                 if found.next().is_some() {
@@ -195,7 +220,7 @@ impl Engine<'_> {
                 self.journal
                     .put("creating", &item, &token)
                     .map_err(message)?;
-                match api.create_playlist(&token, list.description.as_deref(), self.cancel) {
+                match api.create_playlist(&token, None, self.cancel) {
                     Ok(id) => id,
                     Err(error) => {
                         if matches!(
@@ -227,8 +252,7 @@ impl Engine<'_> {
                 .map_err(message)?;
             self.journal.remove("creating", &item).map_err(message)?;
         }
-        if from == 0
-            && let Some(description) = list.description.as_deref().filter(|s| !s.is_empty())
+        if let Some(description) = list.description.as_deref().filter(|s| !s.is_empty())
             && self
                 .journal
                 .get::<bool>("description", &item)
@@ -297,6 +321,7 @@ impl Engine<'_> {
         let mut report = Report::default();
         progress(0, plan.rows.len());
         for group in &plan.groups {
+            self.refresh_access()?;
             self.ensure_sync(plan, automatic)?;
             let result = self.send_group(plan, group, progress, automatic, &mut report);
             if let Err(error) = result {
@@ -348,12 +373,35 @@ impl Engine<'_> {
         report.skipped += done;
         progress(group.rows.start + done, plan.rows.len());
         let item = list_key(group.from, id.as_deref().unwrap_or(""));
+        if let Some(sent) = self
+            .journal
+            .get::<Sending>("sending", &item)
+            .map_err(message)?
+        {
+            if id.is_some()
+                && !sent.visible(&destination, to)
+                && destination.revision == sent.revision
+                && self.journal.recent("sending", &item).map_err(message)?
+            {
+                return Err(crate::tr!("transfer.awaiting").to_owned());
+            }
+            self.journal.remove("sending", &item).map_err(message)?;
+        }
         for (position, batch) in batches {
+            self.refresh_access()?;
             self.ensure_sync(plan, automatic)?;
             self.journal
-                .put("sending", &item, &batch)
+                .put(
+                    "sending",
+                    &item,
+                    &Sending {
+                        revision: destination.revision.clone(),
+                        position,
+                        ids: batch.clone(),
+                    },
+                )
                 .map_err(message)?;
-            let result = send(api, &destination, &batch, position, self.cancel);
+            let result = send(&self.api[to], &destination, &batch, position, self.cancel);
             match result {
                 Ok(revision) => destination.revision = revision,
                 Err(error) => {
@@ -364,7 +412,9 @@ impl Engine<'_> {
                             | ErrorKind::Expired
                             | ErrorKind::Revoked
                             | ErrorKind::Rejected
+                            | ErrorKind::InvalidInput
                     ) {
+                        self.journal.remove("sending", &item).map_err(message)?;
                         return Err(message(error));
                     }
                     let actual = self.destination(to, id.as_deref())?;

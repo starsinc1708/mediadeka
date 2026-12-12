@@ -142,6 +142,7 @@ struct Engine<'a> {
     journal: Journal,
     cancel: &'a AtomicBool,
     _lock: File,
+    renew_at: Option<u64>,
 }
 
 impl<'a> Engine<'a> {
@@ -157,8 +158,27 @@ impl<'a> Engine<'a> {
             .map_err(|_| crate::tr!("transfer.busy").to_owned())?;
         let [sp, ya] =
             accounts(&store)?.ok_or_else(|| crate::tr!("transfer.connect").to_owned())?;
-        let (sp, access) = remote_account_access(&store, &sp, cancel).map_err(message)?;
-        let (mut ya, yandex) = remote_account_access(&store, &ya, cancel).map_err(message)?;
+        let (accounts, api, renew_at) = Self::prepare(&store, &sp, &ya, cancel)?;
+        let journal = Journal::open(&store, accounts.clone()).map_err(message)?;
+        Ok(Self {
+            store,
+            accounts,
+            api,
+            journal,
+            cancel,
+            _lock: lock,
+            renew_at,
+        })
+    }
+
+    fn prepare(
+        store: &Store,
+        sp: &Account,
+        ya: &Account,
+        cancel: &AtomicBool,
+    ) -> Result<([Account; 2], [TransferProvider; 2], Option<u64>)> {
+        let (sp, access) = remote_account_access(store, sp, cancel).map_err(message)?;
+        let (mut ya, yandex) = remote_account_access(store, ya, cancel).map_err(message)?;
         let mut session = Session {
             provider: YA,
             profile: ya.profile.clone(),
@@ -178,13 +198,23 @@ impl<'a> Engine<'a> {
             if !store.account_binding_is_current(&ya).map_err(message)? {
                 return Err(crate::tr!("playlist-backend.account-changed").into());
             }
-            crate::providers::renew(&mut session, cancel).map_err(message)?;
-            ya = store
-                .update_account_with_receipt(&session, &ya, || Some(()))
-                .map_err(message)?
-                .ok_or_else(|| crate::tr!("playlist-backend.account-changed").to_owned())?;
+            let original = session.credentials.clone();
+            let renewal = crate::providers::renew(&mut session, cancel);
+            if session.credentials != original {
+                ya = store
+                    .update_account_with_receipt(&session, &ya, || Some(()))
+                    .map_err(message)?
+                    .ok_or_else(|| crate::tr!("playlist-backend.account-changed").to_owned())?;
+            }
+            renewal.map_err(message)?;
         }
         let yandex = session.credentials;
+        let renew_at = access
+            .renewal_deadline()
+            .into_iter()
+            .chain(yandex.renewal_deadline())
+            .min()
+            .map(|expiration| expiration.saturating_sub(25));
         let client = |account: &Account, credentials| {
             TransferProvider::new(&Session {
                 provider: account.provider,
@@ -196,15 +226,24 @@ impl<'a> Engine<'a> {
         };
         let api = [client(&sp, access)?, client(&ya, yandex)?];
         let accounts = [sp, ya];
-        let journal = Journal::open(&store, accounts.clone()).map_err(message)?;
-        Ok(Self {
-            store,
-            accounts,
-            api,
-            journal,
-            cancel,
-            _lock: lock,
-        })
+        Ok((accounts, api, renew_at))
+    }
+
+    fn refresh_access(&mut self) -> Result<()> {
+        if self
+            .renew_at
+            .zip(crate::providers::epoch_seconds())
+            .is_some_and(|(expiry, now)| now >= expiry)
+        {
+            self.guard()?;
+            let [sp, ya] = &self.accounts;
+            let (pair, api, renew_at) = Self::prepare(&self.store, sp, ya, self.cancel)?;
+            self.journal = Journal::open(&self.store, pair.clone()).map_err(message)?;
+            self.accounts = pair;
+            self.api = api;
+            self.renew_at = renew_at;
+        }
+        Ok(())
     }
 
     fn profiles(&self) -> [String; 2] {
@@ -378,7 +417,7 @@ pub(crate) fn fixture() -> Plan {
             likes: true,
             playlists: vec![],
         },
-        accounts: "Spotify ↔ Яндекс Музыка".into(),
+        accounts: "Spotify · Demo A ↔ Яндекс Музыка · Demo B".into(),
         playlist_names: Vec::new(),
         profiles: Default::default(),
         groups: vec![],

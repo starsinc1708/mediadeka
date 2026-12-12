@@ -47,6 +47,16 @@ impl Journal {
         Ok(raw.map(|v| serde_json::from_str(&v)).transpose()?)
     }
 
+    pub fn recent(&self, kind: &str, item: &str) -> Result<bool> {
+        let [a, b] = &self.accounts;
+        Ok(self.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM transfer_journal
+             WHERE spotify=?1 AND yandex=?2 AND kind=?3 AND item=?4 AND updated>unixepoch()-60)",
+            params![a.profile.id, b.profile.id, kind, item],
+            |row| row.get(0),
+        )?)
+    }
+
     pub fn remove(&mut self, kind: &str, item: &str) -> Result<()> {
         let tx = self
             .db

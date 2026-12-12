@@ -17,7 +17,7 @@ pub(super) fn list_key(from: usize, id: &str) -> String {
 }
 
 impl Engine<'_> {
-    fn sources(&self, request: &Request) -> Result<Vec<Source>> {
+    fn sources(&mut self, request: &Request) -> Result<Vec<Source>> {
         let mut sources = vec![];
         let from = usize::from(request.direction == Direction::YandexToSpotify);
         if request.likes {
@@ -40,6 +40,7 @@ impl Engine<'_> {
         }
         let mut selected = HashSet::new();
         for id in &request.playlists {
+            self.refresh_access()?;
             self.guard()?;
             if !selected.insert(id) {
                 continue;
@@ -192,6 +193,7 @@ impl Engine<'_> {
         {
             Some(hits) => hits,
             None => {
+                self.refresh_access()?;
                 self.guard()?;
                 let query = format!("{} {}", source.artists.join(" "), source.title);
                 let hits = self.api[1 - from]

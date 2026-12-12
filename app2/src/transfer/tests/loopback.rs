@@ -1,0 +1,320 @@
+use super::*;
+use crate::providers::{
+    Capabilities, Credentials, Profile, SpotifySessionCredentials, use_spotify_loopback_for_test,
+    yandex::test_server,
+};
+use serde_json::{Value, json};
+use std::{
+    io::{BufRead, BufReader, Read, Write},
+    net::TcpListener,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+const SONG: &str = "1234567890123456789012";
+const OTHER: &str = "2234567890123456789012";
+const CHILD: &str = "MEDIADEKA_TRANSFER_CHILD";
+
+#[derive(Default)]
+struct State {
+    spotify: bool,
+    yandex: bool,
+    writes: usize,
+    searches: usize,
+    playlist: Vec<String>,
+    created: bool,
+    batches: Vec<usize>,
+}
+
+fn spotify(id: &str, title: &str) -> Value {
+    json!({"id":id,"name":title,"artists":[{"name":"Ensemble"}],"duration_ms":181000,"explicit":false})
+}
+
+fn yandex(id: u32, title: &str) -> Value {
+    json!({"id":id,"title":title,"artists":[{"id":30,"name":"Ensemble"}],"albums":[{"id":20}],"durationMs":181000,"explicit":false})
+}
+
+impl State {
+    fn respond(&mut self, method: &str, url: &str, body: &str) -> (u16, Value) {
+        let path = url.split('?').next().unwrap();
+        let data = match (method, path) {
+            ("GET", "/v1/me/tracks") => {
+                let mut items = vec![json!({"track":spotify(SONG,"Night")})];
+                if self.spotify {
+                    items.push(json!({"track":spotify(OTHER,"Day")}))
+                }
+                json!({"items":items,"next":null,"offset":0,"total":items.len()})
+            }
+            ("GET", "/users/42/likes/tracks") => {
+                let mut tracks = vec![yandex(11, "Day")];
+                if self.yandex {
+                    tracks.push(yandex(10, "Night"))
+                }
+                json!({"result":{"library":{"tracks":tracks}}})
+            }
+            ("GET", "/account/status") => json!({"result":{"account":{"uid":42}}}),
+            ("GET", "/search") => {
+                self.searches += 1;
+                json!({"result":{"tracks":{"results":[yandex(10,"Night")]}}})
+            }
+            ("GET", "/v1/search") => {
+                self.searches += 1;
+                json!({"tracks":{"items":[spotify(OTHER,"Day")]}})
+            }
+            ("PUT", "/v1/me/library") => {
+                assert!(url.contains(OTHER));
+                self.writes += 1;
+                assert!(!self.spotify);
+                self.spotify = true;
+                return (500, json!({"error":"lost acknowledgement"}));
+            }
+            ("POST", "/users/42/likes/tracks/add-multiple") => {
+                assert!(body.contains("track-ids=10"), "{body}");
+                self.writes += 1;
+                assert!(!self.yandex);
+                if self.writes == 2 {
+                    return (500, json!({"error":"unavailable"}));
+                }
+                self.yandex = true;
+                json!({"result":{"revision":2}})
+            }
+            ("GET", "/users/42/playlists/1000") => {
+                let tracks = (0..101)
+                    .map(|i| {
+                        if i % 2 == 0 {
+                            yandex(10, "Night")
+                        } else {
+                            yandex(11, "Day")
+                        }
+                    })
+                    .collect::<Vec<_>>();
+                json!({"result":{"uid":42,"kind":1000,"title":"Source","trackCount":101,"revision":7,"tracks":tracks}})
+            }
+            ("POST", "/v1/me/playlists") => {
+                assert!(!self.created);
+                let payload: Value = serde_json::from_str(body).unwrap();
+                assert_eq!(payload["public"], false);
+                assert!(payload["name"].as_str().unwrap().starts_with("Mediadeka"));
+                self.created = true;
+                json!({"id":"3333333333333333333333"})
+            }
+            ("PUT", "/v1/playlists/3333333333333333333333") => {
+                assert!(body.contains("Source"));
+                json!({})
+            }
+            ("GET", "/v1/playlists/3333333333333333333333") => {
+                json!({"id":"3333333333333333333333","name":"Source","owner":{"id":"fixture"},"snapshot_id":format!("v{}",self.playlist.len()),"items":{"total":self.playlist.len()}})
+            }
+            ("GET", "/v1/playlists/3333333333333333333333/items") => {
+                let offset = if url.contains("offset=100") { 100 } else { 0 };
+                let items = self
+                    .playlist
+                    .iter()
+                    .skip(offset)
+                    .take(100)
+                    .map(|id| json!({"item":spotify(id,if id==SONG{"Night"}else{"Day"})}))
+                    .collect::<Vec<_>>();
+                let next = (offset + items.len() < self.playlist.len()).then_some(
+                    "https://api.spotify.com/v1/playlists/3333333333333333333333/items?offset=100",
+                );
+                json!({"items":items,"total":self.playlist.len(),"offset":offset,"next":next})
+            }
+            ("POST", "/v1/playlists/3333333333333333333333/items") => {
+                let payload: Value = serde_json::from_str(body).unwrap();
+                assert_eq!(payload["position"], self.playlist.len());
+                let tracks = payload["uris"].as_array().unwrap();
+                self.batches.push(tracks.len());
+                self.playlist.extend(tracks.iter().map(|uri| {
+                    uri.as_str()
+                        .unwrap()
+                        .strip_prefix("spotify:track:")
+                        .unwrap()
+                        .to_owned()
+                }));
+                if self.playlist.len() == 100 {
+                    return (500, json!({"error":"lost"}));
+                }
+                json!({"snapshot_id":"v101"})
+            }
+            _ => panic!("{method} {url}"),
+        };
+        (200, data)
+    }
+}
+
+fn server(listener: TcpListener, state: Arc<Mutex<State>>) {
+    for connection in listener.incoming() {
+        let mut stream = connection.unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(8)))
+            .unwrap();
+        let mut reader = BufReader::new(&mut stream);
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        let mut parts = line.split_whitespace();
+        let method = parts.next().unwrap();
+        let url = parts.next().unwrap();
+        let mut size = 0;
+        loop {
+            let mut header = String::new();
+            if reader.read_line(&mut header).unwrap() == 0 || header == "\r\n" {
+                break;
+            }
+            if let Some(value) = header.to_ascii_lowercase().strip_prefix("content-length:") {
+                size = value.trim().parse::<usize>().unwrap();
+            }
+        }
+        let mut body = vec![0; size];
+        reader.read_exact(&mut body).unwrap();
+        let (status, json) =
+            state
+                .lock()
+                .unwrap()
+                .respond(method, url, std::str::from_utf8(&body).unwrap());
+        let reply = json.to_string();
+        write!(stream,"HTTP/1.1 {status} Test\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",reply.len()).unwrap();
+    }
+}
+
+struct Accounts(Store);
+impl Drop for Accounts {
+    fn drop(&mut self) {
+        for (provider, id) in [(SP, "fixture"), (YA, "42")] {
+            self.0
+                .disconnect_account(provider, id, || Some(()))
+                .unwrap();
+        }
+    }
+}
+
+#[test]
+fn additive_union_reconciles_lost_ack_and_restarts_after_partial_failure() {
+    if std::env::var_os(CHILD).is_none() {
+        let profile = tempfile::tempdir().unwrap();
+        let child=std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact","transfer::tests::loopback::additive_union_reconciles_lost_ack_and_restarts_after_partial_failure","--nocapture"])
+            .env(CHILD,"1").env(crate::profile::OVERRIDE,profile.path()).output().unwrap();
+        assert!(
+            child.status.success() && String::from_utf8_lossy(&child.stdout).contains("1 passed"),
+            "{}",
+            String::from_utf8_lossy(&child.stderr)
+        );
+        return;
+    }
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    use_spotify_loopback_for_test(format!("http://{address}"));
+    test_server::use_loopback(address);
+    let state = Arc::new(Mutex::new(State::default()));
+    let wire = state.clone();
+    std::thread::spawn(move || server(listener, wire));
+    let store = Store::open_default().unwrap();
+    let pair = ("fixture".to_owned(), "42".to_owned());
+    let saved = Accounts(store.clone());
+    for (provider, id, credentials) in [
+        (
+            SP,
+            &pair.0,
+            Credentials::Spotify {
+                client_id: "client".into(),
+                access_token: "token".into(),
+                refresh_token: "refresh".into(),
+                access_expires_at: Some(u64::MAX),
+                librespot: Some(SpotifySessionCredentials {
+                    username: pair.0.clone(),
+                    auth_data: vec![1],
+                    binding: None,
+                }),
+            },
+        ),
+        (
+            YA,
+            &pair.1,
+            Credentials::YandexMusic {
+                access_token: "token".into(),
+                refresh_token: None,
+                access_expires_at: None,
+            },
+        ),
+    ] {
+        let session = Session {
+            provider,
+            profile: Profile {
+                id: id.clone(),
+                name: "Test".into(),
+            },
+            credentials,
+            capabilities: Capabilities {
+                home: true,
+                profile_selection: false,
+                device_code: false,
+            },
+        };
+        assert!(store.use_account(&session, || Some(()), || {}).unwrap());
+    }
+    let cancel = AtomicBool::new(false);
+    assert!(sync(&cancel, &pair).unwrap().is_none());
+    assert!(set_sync(Some(Direction::Both), &("wrong".into(), pair.1.clone())).is_err());
+    let request = Request {
+        direction: Direction::Both,
+        likes: true,
+        playlists: vec![],
+    };
+    let plan = preview(request.clone(), &pair, &cancel, &|_, _| {}).unwrap();
+    assert_eq!(plan.rows.len(), 2);
+    assert!(plan.rows.iter().all(|row| row.status == Status::Exact));
+    assert_eq!(state.lock().unwrap().writes, 0);
+    let partial = apply(&plan, &cancel, &|_, _| {}).unwrap();
+    assert_eq!(partial.added, 1);
+    assert_eq!(partial.errors.len(), 1);
+    assert_eq!(pending(&pair).unwrap(), Some(request.clone()));
+    let reopened = Store::open(store.directory()).unwrap();
+    let mut engine = Engine::new(reopened, &cancel).unwrap();
+    let retry = engine.preview(request, &|_, _| {}).unwrap();
+    let finished = engine.apply(&retry, &|_, _| {}, false).unwrap();
+    assert!(finished.errors.is_empty());
+    assert_eq!(finished.added, 1);
+    drop(engine);
+    assert!(pending(&pair).unwrap().is_none());
+    set_sync(Some(Direction::Both), &pair).unwrap();
+    assert_eq!(sync(&cancel, &pair).unwrap().unwrap().added, 0);
+    assert_eq!(state.lock().unwrap().writes, 3);
+    assert_eq!(state.lock().unwrap().searches, 2);
+    let copy = Request {
+        direction: Direction::YandexToSpotify,
+        likes: false,
+        playlists: vec!["42:1000".into()],
+    };
+    let plan = preview(copy.clone(), &pair, &cancel, &|_, _| {}).unwrap();
+    assert_eq!(plan.rows.len(), 101);
+    let partial = apply(&plan, &cancel, &|_, _| {}).unwrap();
+    assert_eq!(partial.added, 100, "{:?}", partial.errors);
+    assert!(!partial.errors.is_empty());
+    assert_eq!(pending(&pair).unwrap(), Some(copy.clone()));
+    let retry = preview(copy.clone(), &pair, &cancel, &|_, _| {}).unwrap();
+    assert_eq!(
+        retry
+            .rows
+            .iter()
+            .filter(|r| r.status == Status::Present)
+            .count(),
+        100
+    );
+    let complete = apply(&retry, &cancel, &|_, _| {}).unwrap();
+    assert_eq!(complete.added, 1, "{:?}", complete.errors);
+    let final_plan = preview(copy, &pair, &cancel, &|_, _| {}).unwrap();
+    assert!(final_plan.rows.iter().all(|r| r.status == Status::Present));
+    assert_eq!(apply(&final_plan, &cancel, &|_, _| {}).unwrap().added, 0);
+    let snapshot = state.lock().unwrap();
+    assert_eq!(snapshot.batches, [100, 1]);
+    assert!(
+        snapshot
+            .playlist
+            .iter()
+            .enumerate()
+            .all(|(i, id)| id == if i % 2 == 0 { SONG } else { OTHER })
+    );
+    drop(snapshot);
+    drop(saved);
+    assert!(store.accounts().unwrap().is_empty());
+}

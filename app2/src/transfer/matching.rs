@@ -134,6 +134,7 @@ pub(super) fn rank(
             .duration_ms
             .zip(candidate.duration_ms)
             .is_some_and(|(a, b)| a > 0 && b > 0 && a.abs_diff(b) <= 2000)
+            && source.explicit.is_some()
             && source.explicit == candidate.explicit
             && identity::version_markers(&source.title)
                 == identity::version_markers(&candidate.title)

@@ -1,4 +1,5 @@
 {
+  "transfer.awaiting": "The service has not confirmed the write yet. Check again in one minute.",
   "transfer.busy": "A transfer is already running.",
   "transfer.connect": "Connect Spotify and Yandex Music.",
   "transfer.invalid": "Check your selection and playlist access.",

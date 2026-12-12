@@ -487,6 +487,8 @@ impl MainView {
             return;
         };
         let stopped = work.cancel.load(Ordering::Relaxed);
+        let changed = transfer.generation == generation
+            && matches!(&result, Ok(Outcome::Applied{report:Ok(report),..})|Ok(Outcome::Sync(Ok(Some(report)))) if report.added>0);
         if transfer.generation == generation {
             transfer.lookup_done |= kind == Kind::Load;
             if stopped && kind != Kind::Sync {
@@ -531,6 +533,9 @@ impl MainView {
             }
         }
         drop(work);
+        if changed {
+            self.refresh_library(cx);
+        }
         self.continue_transfer(cx);
         self.finish_shutdown(cx);
         cx.notify();
