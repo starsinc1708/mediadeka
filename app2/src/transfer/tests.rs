@@ -203,7 +203,7 @@ fn live_read() {
     let cancel = AtomicBool::new(false);
     let mut errors = vec![];
     for (i, client) in clients.iter().enumerate() {
-        let lists = client.playlists(&cancel);
+        let lists = client.source_playlists(&cancel);
         let likes = client.likes(&cancel);
         eprintln!(
             "source {i}: playlists {:?}, likes {:?}",
@@ -215,7 +215,7 @@ fn live_read() {
                 .iter()
                 .find(|p| p.owned && p.track_count.unwrap_or_default() > 0)
         {
-            let read = client.playlist(&p.id, &cancel);
+            let read = client.source_playlist(&p.id, &cancel);
             eprintln!("playlist read {:?}", read.as_ref().map(|p| p.tracks.len()));
             if let Err(e) = read {
                 errors.push(e)

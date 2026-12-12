@@ -158,8 +158,19 @@ impl Engine<'_> {
                 self.journal
                     .put("creating", &item, &token)
                     .map_err(message)?;
-                match api.create_playlist(&token, None, self.cancel) {
-                    Ok(id) => id,
+                let description = list
+                    .description
+                    .as_deref()
+                    .filter(|s| from == 1 && !s.is_empty() && s.chars().count() <= 300);
+                match api.create_playlist(&token, description, self.cancel) {
+                    Ok(id) => {
+                        if description.is_some() {
+                            self.journal
+                                .put("description", &item, &true)
+                                .map_err(message)?;
+                        }
+                        id
+                    }
                     Err(error) => {
                         if matches!(
                             error.kind,

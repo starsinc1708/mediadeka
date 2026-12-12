@@ -371,7 +371,7 @@ pub(crate) fn playlists(
     let source = usize::from(direction == Direction::YandexToSpotify);
     let lists = finish_request(
         &engine.journal,
-        engine.api[source].playlists(cancel).map_err(message),
+        engine.api[source].source_playlists(cancel).map_err(message),
     )?;
     engine.guard()?;
     Ok(lists

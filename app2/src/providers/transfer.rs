@@ -80,6 +80,31 @@ impl TransferProvider {
         })
     }
 
+    pub(crate) fn source_playlists(
+        &self,
+        cancelled: &AtomicBool,
+    ) -> Result<Vec<TransferPlaylist>, ProviderError> {
+        if self.session.provider == ProviderId::Spotify {
+            spotify::transfer::source_playlists(&self.session, cancelled)
+                .map_err(operation(crate::tr!("transfer.list-playlists")))
+        } else {
+            self.playlists(cancelled)
+        }
+    }
+
+    pub(crate) fn source_playlist(
+        &self,
+        id: &str,
+        cancelled: &AtomicBool,
+    ) -> Result<PlaylistContent, ProviderError> {
+        if self.session.provider == ProviderId::Spotify {
+            spotify::transfer::source_playlist(&self.session, id, cancelled)
+                .map_err(operation(crate::tr!("transfer.read-playlist")))
+        } else {
+            self.playlist(id, cancelled)
+        }
+    }
+
     pub(crate) fn playlists(
         &self,
         cancelled: &AtomicBool,

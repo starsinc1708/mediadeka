@@ -151,12 +151,13 @@ impl State {
                         }
                     })
                     .collect::<Vec<_>>();
-                json!({"result":{"uid":42,"kind":1000,"title":"Source","trackCount":101,"revision":7,"tracks":tracks}})
+                json!({"result":{"uid":42,"kind":1000,"title":"Source","description":"Example","trackCount":101,"revision":7,"tracks":tracks}})
             }
             ("POST", "/v1/me/playlists") => {
                 assert!(!self.created);
                 let payload: Value = serde_json::from_str(body).unwrap();
                 assert_eq!(payload["public"], false);
+                assert_eq!(payload["description"], "Example");
                 assert!(payload["name"].as_str().unwrap().starts_with("Mediadeka"));
                 self.created = true;
                 json!({"id":"3333333333333333333333"})

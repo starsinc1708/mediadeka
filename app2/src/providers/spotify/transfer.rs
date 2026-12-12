@@ -71,6 +71,59 @@ pub(in crate::providers) fn playlist_call<T>(
     }
 }
 
+fn check_source(cancelled: &AtomicBool) -> Result<(), ProviderError> {
+    check_cancelled(cancelled)?;
+    super::rate_limit::COLLECTION.check_collection()?;
+    if let Some(seconds) = transfer::spotify_cooldown_seconds() {
+        let retry_at = Instant::now() + Duration::from_secs(seconds);
+        return Err(ProviderError::new(
+            ErrorKind::RateLimited { retry_at },
+            crate::trf!("transfer.spotify-cooldown", seconds),
+        ));
+    }
+    Ok(())
+}
+
+pub(in crate::providers) fn source_playlists(
+    session: &Session,
+    cancelled: &AtomicBool,
+) -> Result<Vec<TransferPlaylist>, ProviderError> {
+    if !tracks::enabled(&session.credentials) {
+        return playlists(session, cancelled);
+    }
+    check_source(cancelled)?;
+    tracks::run(
+        &session.credentials,
+        &session.profile,
+        cancelled,
+        async |sp| {
+            check_source(cancelled)?;
+            super::playlist::root_cards(sp, None, true).await
+        },
+    )
+}
+
+pub(in crate::providers) fn source_playlist(
+    session: &Session,
+    id: &str,
+    cancelled: &AtomicBool,
+) -> Result<PlaylistContent, ProviderError> {
+    if !tracks::enabled(&session.credentials) {
+        return playlist(session, id, cancelled);
+    }
+    validate_playlist(id)?;
+    check_source(cancelled)?;
+    tracks::run(
+        &session.credentials,
+        &session.profile,
+        cancelled,
+        async |sp| {
+            check_source(cancelled)?;
+            super::playlist::source::read(sp, id).await
+        },
+    )
+}
+
 pub(in crate::providers) fn playlists(
     session: &Session,
     cancelled: &AtomicBool,
