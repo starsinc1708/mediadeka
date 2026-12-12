@@ -12,11 +12,13 @@ use crate::{
     ui::{
         Escape,
         components::{
-            Activate, button, focus_reveal::RevealFocusedItem, glass_control::Tone, music::cover,
+            Activate, button,
+            focus_reveal::RevealFocusedItem,
+            glass_control::Tone,
+            music::{cover, time_label},
             scrollbar::set_handle_offset,
         },
         fluid_glass::tokens::{radius, size, space, text},
-        music::detail_style::duration_label,
         workspace::Page,
     },
 };
@@ -87,7 +89,7 @@ impl MainView {
     ) -> Stateful<Div> {
         let transfer = &self.transfer;
         let scroll = self.scroll.clone();
-        let jump = transfer.jump.then(|| cx.weak_entity());
+        let jump = (transfer.jump || transfer.step_jump).then(|| cx.weak_entity());
         let opener = self
             .transfer_button(
                 "transfer-open",
@@ -125,12 +127,14 @@ impl MainView {
                             let offset = bounds.top() - scroll.bounds().top() - scroll.offset().y;
                             window.defer(cx, move |window, cx| {
                                 let _ = view.update(cx, |view, cx| {
-                                    if view.workspace.on_settings()
-                                        && std::mem::take(&mut view.transfer.jump)
-                                    {
+                                    let opener = std::mem::take(&mut view.transfer.jump);
+                                    let step = std::mem::take(&mut view.transfer.step_jump);
+                                    if view.workspace.on_settings() && (opener || step) {
                                         view.stop_workspace_scrolling();
                                         set_handle_offset(&view.scroll, offset);
-                                        view.transfer.opener.focus(window, cx);
+                                        if opener {
+                                            view.transfer.opener.focus(window, cx);
+                                        }
                                         cx.notify();
                                     }
                                 });
@@ -673,7 +677,7 @@ impl MainView {
                 section.child(presentation::note(
                     trf!(
                         "transfer.confirm-playlists",
-                        names = preview.plan.playlist_names.join(" В· ")
+                        names = preview.plan.playlist_names.join(" \u{b7} ")
                     ),
                     cx,
                 ))
@@ -1204,7 +1208,7 @@ fn track_detail(track: &Track, provider: ProviderId, cx: &Context<MainView>) -> 
 
 fn track_metadata(track: &Track, provider: ProviderId) -> String {
     let duration = if track.duration_ms > 0 {
-        duration_label(track.duration_ms / 1000)
+        time_label(track.duration_ms as f64 / 1000.)
     } else {
         tr!("transfer.unknown-duration").to_owned()
     };

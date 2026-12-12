@@ -27,6 +27,7 @@ type Accounts = (String, String);
 pub(in crate::ui) struct TransferUi {
     expanded: bool,
     jump: bool,
+    step_jump: bool,
     #[cfg(feature = "capture")]
     fixture: bool,
     accounts: Option<Accounts>,
@@ -56,6 +57,7 @@ impl TransferUi {
         Self {
             expanded: false,
             jump: false,
+            step_jump: false,
             #[cfg(feature = "capture")]
             fixture: false,
             accounts: None,
@@ -530,7 +532,8 @@ impl MainView {
         cx.notify();
     }
 
-    fn focus_transfer_step(&self, window: &mut Window, cx: &mut Context<Self>) {
+    fn focus_transfer_step(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.transfer.step_jump = true;
         self.transfer.step.focus(window, cx);
         cx.notify();
     }

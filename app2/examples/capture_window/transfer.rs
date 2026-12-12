@@ -104,6 +104,11 @@ async fn exercise(
         .await?;
 
     activate_control(raw, REVIEW, cx)?;
+    capture
+        .wait("confirmation-second", cx, |tree| {
+            node(tree, APPLY).is_some_and(can_activate)
+        })
+        .await?;
     activate_control(raw, APPLY, cx)?;
     capture
         .wait("partial", cx, |tree| {
@@ -121,7 +126,7 @@ async fn exercise(
             node(tree, "transfer-progress").is_some_and(|progress| {
                 progress["aria"]["label"]
                     .as_str()
-                    .is_some_and(|label| label.contains(" РёР· 4"))
+                    .is_some_and(|label| label.ends_with(" \u{438}\u{437} 4"))
             })
         })
         .await?;
@@ -147,6 +152,13 @@ async fn exercise(
         .await?;
 
     key(raw, "escape", cx)?;
+    capture
+        .wait("retry-back", cx, |tree| {
+            node(tree, "transfer-preview").is_some()
+                && node(tree, CANDIDATE).is_none()
+                && focused(tree, "transfer-step")
+        })
+        .await?;
     key(raw, "escape", cx)?;
     capture
         .wait("focus-return", cx, |tree| {
