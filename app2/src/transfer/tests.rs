@@ -17,11 +17,11 @@ fn matching_keeps_editions_separate_and_requires_evidence() {
     let mut source = track("1");
     let other = track("2");
     assert_eq!(
-        rank(&source, &[other.clone(), track("3")], None).0,
+        rank(&source, &[other.clone(), track("3")], Default::default()).0,
         Status::Ambiguous
     );
     assert_eq!(
-        rank(&source, std::slice::from_ref(&other), None).0,
+        rank(&source, std::slice::from_ref(&other), Default::default()).0,
         Status::Exact
     );
     for changed in [
@@ -50,19 +50,25 @@ fn matching_keeps_editions_separate_and_requires_evidence() {
             ..other.clone()
         },
     ] {
-        assert_eq!(rank(&source, &[changed], None).0, Status::Ambiguous);
+        assert_eq!(
+            rank(&source, &[changed], Default::default()).0,
+            Status::Ambiguous
+        );
     }
     source.isrc = Some("USABC2412345".into());
     let conflict = TransferTrack {
         isrc: Some("USABC2412346".into()),
         ..other.clone()
     };
-    assert_eq!(rank(&source, &[conflict], None).0, Status::Ambiguous);
+    assert_eq!(
+        rank(&source, &[conflict], Default::default()).0,
+        Status::Ambiguous
+    );
     let canonical = TransferTrack {
         isrc: source.isrc.clone(),
         ..other
     };
-    let (status, hits) = rank(&source, &[track("3"), canonical], None);
+    let (status, hits) = rank(&source, &[track("3"), canonical], Default::default());
     assert_eq!(status, Status::Exact);
     assert_eq!(hits[0].id, "2");
 }
@@ -98,14 +104,14 @@ fn arc_raiders_candidates_keep_recordings_separate_in_a_large_catalog() {
         sequel.clone(),
         theme.clone(),
     ]);
-    let (status, hits) = rank(&theme, &catalog, None);
+    let (status, hits) = rank(&theme, &catalog, Default::default());
     assert_eq!(status, Status::Exact);
     assert_eq!(
         hits.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
         ["theme", "wrong-length", "live"]
     );
     assert_eq!(hits[0].duration_ms, 142_000);
-    let (status, hits) = rank(&sequel, &catalog, None);
+    let (status, hits) = rank(&sequel, &catalog, Default::default());
     assert_eq!(status, Status::Exact);
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].duration_ms, 170_000);
@@ -211,7 +217,7 @@ fn live_read() {
                 clients[1 - i].search(&format!("{} {}", t.artists.join(" "), t.title), &cancel);
             eprintln!(
                 "cross-service search {:?}",
-                search.as_ref().map(|c| rank(t, c, None).0)
+                search.as_ref().map(|c| rank(t, c, Default::default()).0)
             );
             if let Err(e) = search {
                 errors.push(e)

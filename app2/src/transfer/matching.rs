@@ -3,6 +3,8 @@ use crate::{
     music::{
         self, ObjectKind,
         identity::{self, IdentitySubject},
+        library::playlist_destinations::confirmation_key,
+        likes::LikeIdentity,
         normalized,
     },
     playlist::PlaylistTrack,
@@ -14,35 +16,75 @@ pub(super) fn key(from: usize, id: &str) -> String {
     format!("{from}:{}", membership_id([SP, YA][from], id))
 }
 
-pub(super) struct Links(HashMap<String, HashSet<String>>);
+pub(super) struct Links {
+    canonical: HashMap<String, HashSet<String>>,
+    preferred: HashMap<String, HashSet<String>>,
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct Evidence<'a> {
+    canonical: Option<&'a HashSet<String>>,
+    preferred: Option<&'a HashSet<String>>,
+}
 
 impl Links {
     pub fn load(engine: &Engine<'_>) -> Result<Self> {
-        let mut pairs = HashMap::<String, HashSet<String>>::new();
-        let mut add = |provider, id: &str, other, target: &str| {
-            let from = usize::from(provider == YA);
-            if [SP, YA][from] == provider && [YA, SP][from] == other {
-                pairs
-                    .entry(key(from, id))
-                    .or_default()
-                    .insert(target.to_owned());
-                pairs
-                    .entry(key(1 - from, target))
-                    .or_default()
-                    .insert(id.to_owned());
-            }
-        };
+        let mut canonical = HashMap::new();
+        let mut preferred = HashMap::new();
         for (a, b) in
             music::confirmed_music_pairs(&engine.store, &music::region(), ObjectKind::Track)
                 .map_err(message)?
         {
-            add(a.provider, &a.id, b.provider, &b.id);
+            add_link(&mut canonical, a.provider, &a.id, b.provider, &b.id);
         }
-        Ok(Self(pairs))
+        let active = |identity: &LikeIdentity| {
+            let (provider, _, id) = confirmation_key(identity);
+            let account = engine
+                .accounts
+                .iter()
+                .find(|a| Some(a.provider) == provider)?;
+            identity
+                .profile
+                .as_ref()
+                .is_none_or(|p| p == &account.profile.id)
+                .then_some((account.provider, id))
+        };
+        for (a, b) in engine.store.confirmed_track_pairs().map_err(message)? {
+            if let (Some((a, id)), Some((b, target))) = (active(&a), active(&b)) {
+                add_link(&mut preferred, a, &id, b, &target);
+            }
+        }
+        Ok(Self {
+            canonical,
+            preferred,
+        })
     }
 
-    pub fn confirmed(&self, source: &str) -> Option<&HashSet<String>> {
-        self.0.get(source)
+    pub fn evidence(&self, source: &str) -> Evidence<'_> {
+        Evidence {
+            canonical: self.canonical.get(source),
+            preferred: self.preferred.get(source),
+        }
+    }
+}
+
+fn add_link(
+    links: &mut HashMap<String, HashSet<String>>,
+    provider: ProviderId,
+    id: &str,
+    other: ProviderId,
+    target: &str,
+) {
+    let from = usize::from(provider == YA);
+    if [SP, YA][from] == provider && [YA, SP][from] == other {
+        links
+            .entry(key(from, id))
+            .or_default()
+            .insert(membership_id(other, target));
+        links
+            .entry(key(1 - from, target))
+            .or_default()
+            .insert(membership_id(provider, id));
     }
 }
 
@@ -71,7 +113,7 @@ fn subject(track: &TransferTrack) -> IdentitySubject {
 pub(super) fn rank(
     source: &TransferTrack,
     candidates: &[TransferTrack],
-    confirmed: Option<&HashSet<String>>,
+    evidence: Evidence<'_>,
 ) -> (Status, Vec<Track>) {
     let mut hits = Vec::new();
     let mut seen = HashSet::new();
@@ -89,7 +131,12 @@ pub(super) fn rank(
         let same_title = !title.is_empty() && title == other_title;
         let other = artists(candidate);
         let same_artists = !credits.is_empty() && credits == other;
-        let known = confirmed.is_some_and(|ids| ids.contains(id));
+        let recording_id = id
+            .split_once(':')
+            .map_or(id.as_str(), |(recording, _)| recording);
+        let known = evidence
+            .canonical
+            .is_some_and(|ids| ids.contains(recording_id));
         let right = subject(candidate);
         let canonical = identity::assess(&left, &right).link_created;
         if !same_title
@@ -137,10 +184,17 @@ pub(super) fn rank(
                     .as_deref()
                     .is_some_and(|value| normalized(value) == *album)
             });
+        let previously_preferred = same_title
+            && same_artists
+            && compatible
+            && evidence
+                .preferred
+                .is_some_and(|ids| ids.contains(recording_id));
         let score = (
             confidence,
             same_title,
             same_artists,
+            previously_preferred,
             same_album,
             std::cmp::Reverse(drift),
         );
@@ -152,7 +206,9 @@ pub(super) fn rank(
         [(best, _), rest @ ..]
             if best.0 > 0
                 && rest.first().is_none_or(|(next, _)| next.0 < best.0)
-                && confirmed.is_none_or(|ids| ids.len() == 1 && best.0 == 3) =>
+                && evidence
+                    .canonical
+                    .is_none_or(|ids| ids.len() == 1 && best.0 == 3) =>
         {
             Status::Exact
         }
@@ -218,4 +274,40 @@ pub(super) fn take(counts: &mut HashMap<String, usize>, to: usize, id: &str) -> 
         return true;
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legacy_confirmation_orders_equivalent_candidates_without_choosing_for_the_user() {
+        let track = |id: &str, title: &str| TransferTrack {
+            id: Some(id.into()),
+            title: title.into(),
+            artists: vec!["Artist".into()],
+            duration_ms: Some(142_000),
+            explicit: Some(false),
+            ..Default::default()
+        };
+        let preferred = HashSet::from(["old-choice".to_owned(), "sequel".to_owned()]);
+        let candidates = [
+            track("new", "Theme"),
+            track("old-choice", "Theme"),
+            track("sequel", "Theme (II)"),
+        ];
+        let (status, hits) = rank(
+            &track("source", "Theme"),
+            &candidates,
+            Evidence {
+                preferred: Some(&preferred),
+                ..Default::default()
+            },
+        );
+        assert_eq!(status, Status::Ambiguous);
+        assert_eq!(
+            hits.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
+            ["old-choice", "new"]
+        );
+    }
 }

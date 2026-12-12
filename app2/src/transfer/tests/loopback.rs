@@ -59,7 +59,12 @@ impl State {
             }
             ("GET", "/v1/search") => {
                 self.searches += 1;
-                json!({"tracks":{"items":[spotify(OTHER,"Day")]}})
+                let recording = if url.contains("Night") {
+                    spotify(SONG, "Night")
+                } else {
+                    spotify(OTHER, "Day")
+                };
+                json!({"tracks":{"items":[recording]}})
             }
             ("PUT", "/v1/me/library") => {
                 assert!(url.contains(OTHER));
@@ -300,6 +305,7 @@ fn additive_union_reconciles_lost_ack_and_restarts_after_partial_failure() {
     save_choice(manual.choice(0).unwrap(), &pair).unwrap();
     let mut resumed = preview(past[2].request.clone(), &pair, &cancel, &|_, _| {}).unwrap();
     assert!(resumed.rows[0].skipped);
+    assert_eq!(resumed.rows[0].status, Status::Ambiguous);
     assert_eq!(resumed.rows[0].selected, None);
     resumed.rows[0].selected = Some(0);
     resumed.rows[0].skipped = false;
@@ -308,6 +314,33 @@ fn additive_union_reconciles_lost_ack_and_restarts_after_partial_failure() {
     assert!(!selected.rows[0].skipped);
     assert_eq!(selected.rows[0].status, Status::Present);
     assert!(selected.rows[0].selected.is_some());
+    let source_night = selected
+        .groups
+        .iter()
+        .find(|group| group.from == 0)
+        .unwrap()
+        .rows
+        .clone()
+        .find(|&index| selected.rows[index].source.title == "Night")
+        .unwrap();
+    save_choice(selected.choice(source_night).unwrap(), &pair).unwrap();
+    state.lock().unwrap().yandex = false;
+    let restored = preview(past[2].request.clone(), &pair, &cancel, &|_, _| {}).unwrap();
+    let restored = restored
+        .rows
+        .iter()
+        .find(|row| row.status == Status::Ambiguous && row.source.title == "Night")
+        .unwrap();
+    assert!(restored.selected.is_some());
+    let progress = std::cell::Cell::new(0);
+    let report = sync(&cancel, &pair, &|done, _| {
+        progress.set(progress.get().max(done))
+    })
+    .unwrap()
+    .unwrap();
+    assert_eq!(report.added, 1);
+    assert!(progress.get() >= 2);
+    assert!(state.lock().unwrap().yandex);
 
     let copy = Request {
         direction: Direction::YandexToSpotify,

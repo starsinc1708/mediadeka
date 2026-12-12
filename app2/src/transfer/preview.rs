@@ -137,13 +137,18 @@ impl Engine<'_> {
                     Some(saved @ Decision::Select(_)) => {
                         let found = saved.selected(&candidates);
                         status = match (found, candidates.is_empty()) {
-                            (Some(_), _) => Status::Exact,
+                            (Some(_), _) => Status::Ambiguous,
                             (None, false) => Status::Ambiguous,
                             (None, true) => Status::Missing,
                         };
                         found
                     }
-                    Some(Decision::Skip) => None,
+                    Some(Decision::Skip) => {
+                        if status == Status::Exact {
+                            status = Status::Ambiguous;
+                        }
+                        None
+                    }
                     None => (status == Status::Exact).then_some(0),
                 };
                 if let Some(i) = selected
@@ -200,10 +205,10 @@ impl Engine<'_> {
             return Ok((Status::Missing, vec![]));
         };
         let item = key(from, id);
-        let confirmed = links.confirmed(&item);
+        let evidence = links.evidence(&item);
         let verify_choice = decision.filter(|saved| matches!(saved, Decision::Select(_)));
         if !local.is_empty() {
-            let (status, hits) = rank(source, local, confirmed);
+            let (status, hits) = rank(source, local, evidence);
             let resolved = verify_choice.map_or(status == Status::Exact, |saved| {
                 saved.selected(&hits).is_some()
             });
@@ -237,6 +242,6 @@ impl Engine<'_> {
             }
         };
         candidates.extend_from_slice(local);
-        Ok(rank(source, &candidates, confirmed))
+        Ok(rank(source, &candidates, evidence))
     }
 }
