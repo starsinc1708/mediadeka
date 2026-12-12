@@ -56,6 +56,19 @@ impl Journal {
         Ok(raw.map(|v| serde_json::from_str(&v)).transpose()?)
     }
 
+    pub fn records<T: DeserializeOwned>(&self, kind: &str) -> Result<Vec<T>> {
+        self.check()?;
+        let [a, b] = &self.accounts;
+        let mut query = self.db.prepare_cached(
+            "SELECT payload FROM transfer_journal WHERE spotify=?1 AND yandex=?2 AND kind=?3
+             ORDER BY updated DESC, item DESC",
+        )?;
+        let rows = query.query_map(params![a.profile.id, b.profile.id, kind], |row| {
+            row.get::<_, String>(0)
+        })?;
+        rows.map(|row| Ok(serde_json::from_str(&row?)?)).collect()
+    }
+
     pub fn recent(&self, kind: &str, item: &str) -> Result<bool> {
         let [a, b] = &self.accounts;
         Ok(self.db.query_row(
@@ -67,7 +80,7 @@ impl Journal {
     }
 
     pub fn remove(&self, kind: &'static str, item: &str) -> Result<()> {
-        self.write(kind, vec![(item.to_owned(), None)])
+        self.write(kind, vec![(item.to_owned(), None)], false)
     }
 
     pub fn put<T: Serialize + ?Sized>(
@@ -90,10 +103,29 @@ impl Journal {
                 .into_iter()
                 .map(|(item, payload)| (item.to_owned(), Some(payload)))
                 .collect(),
+            false,
         )
     }
 
-    fn write(&self, kind: &'static str, values: Vec<(String, Option<String>)>) -> Result<()> {
+    pub fn record_history<T: Serialize>(
+        &self,
+        item: &str,
+        record: &T,
+        clear_pending: bool,
+    ) -> Result<()> {
+        self.write(
+            "history",
+            vec![(item.to_owned(), Some(serde_json::to_string(record)?))],
+            clear_pending,
+        )
+    }
+
+    fn write(
+        &self,
+        kind: &'static str,
+        values: Vec<(String, Option<String>)>,
+        clear_pending: bool,
+    ) -> Result<()> {
         if values.is_empty() {
             return Ok(());
         }
@@ -116,10 +148,16 @@ impl Journal {
                     }
                 }
             }
+            if clear_pending {
+                tx.execute(
+                    "DELETE FROM transfer_journal WHERE spotify=?1 AND yandex=?2 AND kind='pending' AND item=''",
+                    params![a.profile.id, b.profile.id],
+                )?;
+            }
             tx.commit()?;
             Ok(())
         };
-        if kind == "sync" {
+        if matches!(kind, "sync" | "choice") {
             save()
         } else {
             crate::runtime::wait(crate::runtime::database().spawn(save))

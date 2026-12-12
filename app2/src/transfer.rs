@@ -1,3 +1,4 @@
+mod choices;
 mod matching;
 mod preview;
 #[cfg(test)]
@@ -13,6 +14,8 @@ use crate::{
     storage::{Account, Store, transfer::Journal},
 };
 use serde::{Deserialize, Serialize};
+
+pub(crate) use choices::{Choice, save_choice};
 use std::{
     fs::{File, OpenOptions},
     sync::atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -48,9 +51,15 @@ pub(crate) struct Track {
     pub id: String,
     pub title: String,
     pub artist: String,
+    #[serde(default)]
+    pub album: Option<String>,
     pub duration_ms: u64,
     pub cover: Option<String>,
     pub explicit: Option<bool>,
+    #[serde(default)]
+    isrc: Option<String>,
+    #[serde(default)]
+    mbid: Option<String>,
 }
 
 impl From<&TransferTrack> for Track {
@@ -59,9 +68,12 @@ impl From<&TransferTrack> for Track {
             id: t.id.clone().unwrap_or_default(),
             title: t.title.clone(),
             artist: t.artists.join(", "),
+            album: t.album.clone(),
             duration_ms: t.duration_ms.unwrap_or_default(),
             cover: t.artwork.clone(),
             explicit: t.explicit,
+            isrc: t.isrc.clone(),
+            mbid: t.mbid.clone(),
         }
     }
 }
@@ -81,10 +93,15 @@ pub(crate) struct Row {
     pub candidates: Vec<Track>,
     pub status: Status,
     pub selected: Option<usize>,
+    pub skipped: bool,
+    context: String,
 }
 
 impl Row {
     fn choice(&self) -> Option<&Track> {
+        if self.skipped {
+            return None;
+        }
         self.candidates.get(self.selected?)
     }
 }
@@ -106,11 +123,19 @@ pub(crate) struct Plan {
     groups: Vec<Group>,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Report {
     pub added: usize,
     pub skipped: usize,
     pub errors: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct HistoryEntry {
+    pub request: Request,
+    pub report: Report,
+    pub timestamp: i64,
+    pub automatic: bool,
 }
 
 fn message(error: impl std::fmt::Display) -> String {
@@ -125,10 +150,10 @@ fn check(cancel: &AtomicBool) -> Result<()> {
     }
 }
 
-fn accounts(store: &Store) -> Result<Option<[Account; 2]>> {
+fn accounts(store: &Store, expected: Expected<'_>) -> Result<Option<[Account; 2]>> {
     match (
-        store.preferred_account(SP).map_err(message)?,
-        store.preferred_account(YA).map_err(message)?,
+        store.account(SP, &expected.0).map_err(message)?,
+        store.account(YA, &expected.1).map_err(message)?,
     ) {
         (Some(sp), Some(ya)) => Ok(Some([sp, ya])),
         _ => Ok(None),
@@ -193,7 +218,7 @@ struct Engine<'a> {
 }
 
 impl<'a> Engine<'a> {
-    fn new(store: Store, cancel: &'a AtomicBool) -> Result<Self> {
+    fn new(store: Store, cancel: &'a AtomicBool, expected: Expected<'_>) -> Result<Self> {
         check(cancel)?;
         let lock = OpenOptions::new()
             .create(true)
@@ -204,7 +229,7 @@ impl<'a> Engine<'a> {
         lock.try_lock()
             .map_err(|_| crate::tr!("transfer.busy").to_owned())?;
         let [sp, ya] =
-            accounts(&store)?.ok_or_else(|| crate::tr!("transfer.connect").to_owned())?;
+            accounts(&store, expected)?.ok_or_else(|| crate::tr!("transfer.connect").to_owned())?;
         let (accounts, api, renew_at) = Self::prepare(&store, &sp, &ya, cancel)?;
         let journal = Journal::open(&store, accounts.clone()).map_err(message)?;
         Ok(Self {
@@ -306,8 +331,7 @@ pub(crate) fn playlists(
     cancel: &AtomicBool,
     expected: Expected<'_>,
 ) -> Result<Vec<Playlist>> {
-    let engine = Engine::new(Store::open_default().map_err(message)?, cancel)?;
-    verify(&engine.accounts, expected)?;
+    let engine = Engine::new(Store::open_default().map_err(message)?, cancel, expected)?;
     let source = usize::from(direction == Direction::YandexToSpotify);
     let lists = engine.api[source].playlists(cancel).map_err(message)?;
     engine.guard()?;
@@ -326,8 +350,7 @@ pub(crate) fn preview(
     cancel: &AtomicBool,
     progress: Progress<'_>,
 ) -> Result<Plan> {
-    let mut engine = Engine::new(Store::open_default().map_err(message)?, cancel)?;
-    verify(&engine.accounts, expected)?;
+    let mut engine = Engine::new(Store::open_default().map_err(message)?, cancel, expected)?;
     if engine
         .journal
         .get::<Option<Request>>("pending", "")
@@ -352,25 +375,26 @@ pub(crate) fn apply(plan: &Plan, cancel: &AtomicBool, progress: Progress<'_>) ->
             errors: vec![crate::tr!("transfer.incomplete").into()],
         });
     }
-    Engine::new(Store::open_default().map_err(message)?, cancel)?.apply(plan, progress, false)
+    let [spotify, yandex] = plan.profiles.clone();
+    let pair = (spotify, yandex);
+    Engine::new(Store::open_default().map_err(message)?, cancel, &pair)?
+        .apply(plan, progress, false)
 }
 
-type Expected<'a> = &'a (String, String);
-fn verify(pair: &[Account; 2], expected: Expected<'_>) -> Result<()> {
-    if pair[0].profile.id != expected.0 || pair[1].profile.id != expected.1 {
-        return Err(crate::tr!("playlist-backend.account-changed").into());
-    }
-    Ok(())
-}
+pub(crate) type Expected<'a> = &'a (String, String);
 
 fn settings(expected: Expected<'_>) -> Result<Option<Journal>> {
     let store = Store::open_default().map_err(message)?;
-    accounts(&store)?
-        .map(|pair| {
-            verify(&pair, expected)?;
-            Journal::open(&store, pair).map_err(message)
-        })
+    accounts(&store, expected)?
+        .map(|pair| Journal::open(&store, pair).map_err(message))
         .transpose()
+}
+
+pub(crate) fn history(expected: Expected<'_>) -> Result<Vec<HistoryEntry>> {
+    let Some(journal) = settings(expected)? else {
+        return Ok(Vec::new());
+    };
+    journal.records("history").map_err(message)
 }
 
 pub(crate) fn pending(expected: Expected<'_>) -> Result<Option<Request>> {
@@ -400,12 +424,15 @@ pub(crate) fn set_sync(direction: Option<Direction>, expected: Expected<'_>) -> 
         .map_err(message)
 }
 
-pub(crate) fn sync(cancel: &AtomicBool, expected: Expected<'_>) -> Result<Option<Report>> {
+pub(crate) fn sync(
+    cancel: &AtomicBool,
+    expected: Expected<'_>,
+    progress: Progress<'_>,
+) -> Result<Option<Report>> {
     if sync_setting(expected)?.is_none() {
         return Ok(None);
     }
-    let mut engine = Engine::new(Store::open_default().map_err(message)?, cancel)?;
-    verify(&engine.accounts, expected)?;
+    let mut engine = Engine::new(Store::open_default().map_err(message)?, cancel, expected)?;
     let Some(direction) = engine
         .journal
         .get::<Option<Direction>>("sync", "")
@@ -414,15 +441,23 @@ pub(crate) fn sync(cancel: &AtomicBool, expected: Expected<'_>) -> Result<Option
     else {
         return Ok(None);
     };
-    let plan = engine.preview(
-        Request {
-            direction,
-            likes: true,
-            playlists: vec![],
-        },
-        &|_, _| {},
-    )?;
-    engine.apply(&plan, &|_, _| {}, true).map(Some)
+    let request = Request {
+        direction,
+        likes: true,
+        playlists: vec![],
+    };
+    let plan = match engine.preview(request.clone(), progress) {
+        Ok(plan) => plan,
+        Err(error) => {
+            let report = Report {
+                errors: vec![error.clone()],
+                ..Report::default()
+            };
+            engine.record_history(&request, &report, true, false)?;
+            return Err(error);
+        }
+    };
+    engine.apply(&plan, progress, true).map(Some)
 }
 
 #[cfg(any(test, feature = "capture"))]
@@ -431,9 +466,12 @@ pub(crate) fn fixture() -> Plan {
         id: index.to_string(),
         title: format!("Northern Lights {index}"),
         artist: "Test Ensemble".into(),
+        album: Some("Northern Lights".into()),
         duration_ms: 194000,
         cover: None,
         explicit: Some(false),
+        isrc: None,
+        mbid: None,
     };
     let rows = [
         Status::Exact,
@@ -453,6 +491,8 @@ pub(crate) fn fixture() -> Plan {
         },
         status,
         selected: matches!(status, Status::Exact | Status::Present).then_some(0),
+        skipped: false,
+        context: format!("fixture:{i}"),
     })
     .collect();
     Plan {

@@ -1,5 +1,6 @@
 use super::{
-    matching::{Link, Links, available, key, rank, take},
+    choices::{self, Decision},
+    matching::{Links, available, key, rank, take},
     *,
 };
 use crate::music::normalized;
@@ -109,6 +110,7 @@ impl Engine<'_> {
                         self.accounts[to].provider.display_name()
                     )
                 });
+            let mut occurrences = HashMap::new();
             for track in tracks {
                 check(self.cancel)?;
                 let source = Track::from(&track);
@@ -116,8 +118,34 @@ impl Engine<'_> {
                     .get(&normalized(&track.title))
                     .map(Vec::as_slice)
                     .unwrap_or_default();
-                let (mut status, candidates) = self.resolve(from, &track, local, &links)?;
-                let selected = (status == Status::Exact).then_some(0);
+                let version = choices::search_key(from, &track)?;
+                let ordinal = occurrences.entry(version.clone()).or_insert(0);
+                let context = choices::context(
+                    &version,
+                    playlist.as_ref().map(|list| list.id.as_str()),
+                    *ordinal,
+                )?;
+                *ordinal += 1;
+                let decision = self
+                    .journal
+                    .get::<Decision>("choice", &context)
+                    .map_err(message)?;
+                let (mut status, candidates) =
+                    self.resolve(from, &track, local, &links, &version, decision.as_ref())?;
+                let skipped = matches!(decision, Some(Decision::Skip));
+                let selected = match &decision {
+                    Some(saved @ Decision::Select(_)) => {
+                        let found = saved.selected(&candidates);
+                        status = match (found, candidates.is_empty()) {
+                            (Some(_), _) => Status::Exact,
+                            (None, false) => Status::Ambiguous,
+                            (None, true) => Status::Missing,
+                        };
+                        found
+                    }
+                    Some(Decision::Skip) => None,
+                    None => (status == Status::Exact).then_some(0),
+                };
                 if let Some(i) = selected
                     && take(&mut counts, to, &candidates[i].id)
                 {
@@ -129,6 +157,8 @@ impl Engine<'_> {
                     candidates,
                     status,
                     selected,
+                    skipped,
+                    context,
                 });
                 progress(rows.len(), total);
             }
@@ -163,34 +193,35 @@ impl Engine<'_> {
         source: &TransferTrack,
         local: &[TransferTrack],
         links: &Links,
+        version: &str,
+        decision: Option<&Decision>,
     ) -> Result<(Status, Vec<Track>)> {
         let Some(id) = source.id.as_deref().filter(|id| !id.is_empty()) else {
             return Ok((Status::Missing, vec![]));
         };
         let item = key(from, id);
-        if let Some(link) = self.journal.get::<Link>("match", &item).map_err(message)?
-            && link.source.title == source.title
-            && link.source.artist == source.artists.join(", ")
-            && link.source.explicit == source.explicit
-            && link.source.duration_ms == source.duration_ms.unwrap_or_default()
-        {
-            return Ok((Status::Exact, vec![link.target]));
-        }
         let confirmed = links.confirmed(&item);
+        let verify_choice = decision.filter(|saved| matches!(saved, Decision::Select(_)));
         if !local.is_empty() {
             let (status, hits) = rank(source, local, confirmed);
-            if status == Status::Exact {
+            let resolved = verify_choice.map_or(status == Status::Exact, |saved| {
+                saved.selected(&hits).is_some()
+            });
+            if resolved {
                 return Ok((status, hits));
             }
         }
         if source.title.trim().is_empty() {
             return Ok((Status::Missing, vec![]));
         }
-        let mut candidates = match self
-            .journal
-            .get::<Vec<TransferTrack>>("search", &item)
-            .map_err(message)?
-        {
+        let cached = if verify_choice.is_some() {
+            None
+        } else {
+            self.journal
+                .get::<Vec<TransferTrack>>("search", version)
+                .map_err(message)?
+        };
+        let mut candidates = match cached {
             Some(hits) => hits,
             None => {
                 self.refresh_access()?;
@@ -199,7 +230,9 @@ impl Engine<'_> {
                 let hits = self.api[1 - from]
                     .search(query.trim(), self.cancel)
                     .map_err(message)?;
-                self.journal.put("search", &item, &hits).map_err(message)?;
+                self.journal
+                    .put("search", version, &hits)
+                    .map_err(message)?;
                 hits
             }
         };

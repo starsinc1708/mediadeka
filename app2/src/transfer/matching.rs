@@ -1,10 +1,8 @@
 use super::*;
 use crate::{
     music::{
-        self, CatalogId, ObjectKind,
+        self, ObjectKind,
         identity::{self, IdentitySubject},
-        library::playlist_destinations::confirmation_key,
-        likes::LikeIdentity,
         normalized,
     },
     playlist::PlaylistTrack,
@@ -14,13 +12,6 @@ use std::collections::{HashMap, HashSet};
 
 pub(super) fn key(from: usize, id: &str) -> String {
     format!("{from}:{}", membership_id([SP, YA][from], id))
-}
-
-#[derive(Serialize, Deserialize)]
-pub(super) struct Link {
-    pub catalog: CatalogId,
-    pub source: Track,
-    pub target: Track,
 }
 
 pub(super) struct Links(HashMap<String, HashSet<String>>);
@@ -46,23 +37,6 @@ impl Links {
                 .map_err(message)?
         {
             add(a.provider, &a.id, b.provider, &b.id);
-        }
-        let active = |identity: &LikeIdentity| {
-            let (provider, _, id) = confirmation_key(identity);
-            let account = engine
-                .accounts
-                .iter()
-                .find(|a| Some(a.provider) == provider)?;
-            identity
-                .profile
-                .as_ref()
-                .is_none_or(|p| p == &account.profile.id)
-                .then_some((account.provider, id))
-        };
-        for (a, b) in engine.store.confirmed_track_pairs().map_err(message)? {
-            if let (Some((a, id)), Some((b, target))) = (active(&a), active(&b)) {
-                add(a, &id, b, &target);
-            }
         }
         Ok(Self(pairs))
     }
@@ -102,49 +76,48 @@ pub(super) fn rank(
     let mut hits = Vec::new();
     let mut seen = HashSet::new();
     let left = subject(source);
-    let artists = |t: &TransferTrack| {
-        let mut names: Vec<_> = t
-            .artists
-            .iter()
-            .map(|name| normalized(name))
-            .filter(|name| !name.is_empty())
-            .collect();
-        names.sort();
-        names
-    };
+    let title = normalized(&source.title);
+    let family = recording_title(&source.title);
+    let versions = identity::version_markers(&source.title);
     let credits = artists(source);
+    let album = source.album.as_deref().map(normalized);
     for candidate in candidates {
-        let Some(id) = candidate
-            .id
-            .as_ref()
-            .filter(|id| !id.is_empty() && seen.insert(*id))
-        else {
+        let Some(id) = candidate.id.as_ref().filter(|id| !id.is_empty()) else {
             continue;
         };
+        let other_title = normalized(&candidate.title);
+        let same_title = !title.is_empty() && title == other_title;
+        let other = artists(candidate);
+        let same_artists = !credits.is_empty() && credits == other;
+        let known = confirmed.is_some_and(|ids| ids.contains(id));
         let right = subject(candidate);
         let canonical = identity::assess(&left, &right).link_created;
-        let known = confirmed.is_some_and(|ids| ids.contains(id));
-        let title = normalized(&source.title);
-        let same_title = !title.is_empty() && title == normalized(&candidate.title);
-        let other = artists(candidate);
-        if !canonical && !known && !same_title && !credits.iter().any(|a| other.contains(a)) {
+        if !same_title
+            && !known
+            && !canonical
+            && (!same_artists || family.is_empty() || family != recording_title(&candidate.title))
+        {
             continue;
         }
-        let compatible = source
+        if other_title.is_empty() || !seen.insert(id) {
+            continue;
+        }
+        let drift = source
             .duration_ms
             .zip(candidate.duration_ms)
-            .is_some_and(|(a, b)| a > 0 && b > 0 && a.abs_diff(b) <= 2000)
+            .filter(|(left, right)| *left > 0 && *right > 0)
+            .map_or(u64::MAX, |(left, right)| left.abs_diff(right));
+        let compatible = drift <= 2000
             && source.explicit.is_some()
             && source.explicit == candidate.explicit
-            && identity::version_markers(&source.title)
-                == identity::version_markers(&candidate.title)
+            && versions == identity::version_markers(&candidate.title)
             && !conflicts(&left.isrc, &right.isrc, identity::normalize_isrc)
             && !conflicts(
                 &left.recording_mbid,
                 &right.recording_mbid,
                 identity::normalize_mbid,
             );
-        let score = if compatible && same_title && !credits.is_empty() && credits == other {
+        let confidence = if compatible && same_title && same_artists {
             if known {
                 3
             } else if canonical {
@@ -155,21 +128,67 @@ pub(super) fn rank(
         } else {
             0
         };
+        let same_album = album
+            .as_ref()
+            .filter(|value| !value.is_empty())
+            .is_some_and(|album| {
+                candidate
+                    .album
+                    .as_deref()
+                    .is_some_and(|value| normalized(value) == *album)
+            });
+        let score = (
+            confidence,
+            same_title,
+            same_artists,
+            same_album,
+            std::cmp::Reverse(drift),
+        );
         hits.push((score, Track::from(candidate)));
     }
     hits.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
     let status = match hits.as_slice() {
         [] => Status::Missing,
         [(best, _), rest @ ..]
-            if *best > 0
-                && rest.first().is_none_or(|(next, _)| next < best)
-                && confirmed.is_none_or(|ids| ids.len() == 1 && *best == 3) =>
+            if best.0 > 0
+                && rest.first().is_none_or(|(next, _)| next.0 < best.0)
+                && confirmed.is_none_or(|ids| ids.len() == 1 && best.0 == 3) =>
         {
             Status::Exact
         }
         _ => Status::Ambiguous,
     };
     (status, hits.into_iter().map(|(_, track)| track).collect())
+}
+
+fn artists(track: &TransferTrack) -> Vec<String> {
+    let mut names = track
+        .artists
+        .iter()
+        .map(|name| normalized(name))
+        .filter(|name| !name.is_empty())
+        .collect::<Vec<_>>();
+    names.sort();
+    names
+}
+
+fn recording_title(title: &str) -> String {
+    let title = title.trim();
+    let suffix = title
+        .strip_suffix(')')
+        .and_then(|value| value.rsplit_once('('))
+        .or_else(|| {
+            title
+                .strip_suffix(']')
+                .and_then(|value| value.rsplit_once('['))
+        })
+        .or_else(|| title.rsplit_once(" - "));
+    if let Some((base, label)) = suffix
+        && !identity::version_markers(label).is_empty()
+    {
+        return normalized(base);
+    }
+    normalized(title)
 }
 
 fn conflicts(

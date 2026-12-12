@@ -68,6 +68,50 @@ fn matching_keeps_editions_separate_and_requires_evidence() {
 }
 
 #[test]
+fn arc_raiders_candidates_keep_recordings_separate_in_a_large_catalog() {
+    let recording = |id: &str, title: &str, duration_ms| TransferTrack {
+        id: Some(id.into()),
+        title: title.into(),
+        album: Some("ARC Raiders (Original Game Soundtrack)".into()),
+        artists: vec!["Patrik Andrén".into()],
+        duration_ms: Some(duration_ms),
+        explicit: Some(false),
+        ..Default::default()
+    };
+    let theme = recording("theme", "ARC Raiders", 142_000);
+    let sequel = recording("sequel", "ARC Raiders (II)", 170_000);
+    let mut catalog = (0..2050)
+        .map(|index| {
+            recording(
+                &format!("other-{index}"),
+                &format!("Other piece {index}"),
+                142_000,
+            )
+        })
+        .collect::<Vec<_>>();
+    catalog.extend([
+        recording("invasion", "ARC Invasion", 142_000),
+        recording("speranza", "Speranza", 142_000),
+        recording("rust", "The Rust Belt", 142_000),
+        recording("live", "ARC Raiders (Live)", 152_000),
+        recording("wrong-length", "ARC Raiders", 170_000),
+        sequel.clone(),
+        theme.clone(),
+    ]);
+    let (status, hits) = rank(&theme, &catalog, None);
+    assert_eq!(status, Status::Exact);
+    assert_eq!(
+        hits.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
+        ["theme", "wrong-length", "live"]
+    );
+    assert_eq!(hits[0].duration_ms, 142_000);
+    let (status, hits) = rank(&sequel, &catalog, None);
+    assert_eq!(status, Status::Exact);
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].duration_ms, 170_000);
+}
+
+#[test]
 fn both_directions_preserve_repeated_occurrences_on_restart() {
     for to in [0, 1] {
         let tracks = (0..10001)
@@ -82,6 +126,8 @@ fn both_directions_preserve_repeated_occurrences_on_restart() {
                 source,
                 status: Status::Exact,
                 selected: Some(0),
+                skipped: false,
+                context: String::new(),
             });
         }
         let remaining = missing(&rows, to, &tracks[..3743], false);
@@ -113,7 +159,12 @@ fn conflicting_choice_requires_a_user() {
 #[cfg(windows)]
 fn live_clients() -> (tempfile::TempDir, [TransferProvider; 2]) {
     let (dir, store) = crate::storage::test_support::copy_profile();
-    let pair = accounts(&store).unwrap().expect("two connected accounts");
+    let pair = [SP, YA].map(|provider| {
+        store
+            .preferred_account(provider)
+            .unwrap()
+            .expect("connected account")
+    });
     let clients = pair.map(|a| {
         let credentials = store.credentials(&a).unwrap().expect("saved credentials");
         TransferProvider::new(&Session {

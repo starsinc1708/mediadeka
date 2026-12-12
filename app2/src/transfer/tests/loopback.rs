@@ -253,7 +253,7 @@ fn additive_union_reconciles_lost_ack_and_restarts_after_partial_failure() {
         assert!(store.use_account(&session, || Some(()), || {}).unwrap());
     }
     let cancel = AtomicBool::new(false);
-    assert!(sync(&cancel, &pair).unwrap().is_none());
+    assert!(sync(&cancel, &pair, &|_, _| {}).unwrap().is_none());
     assert!(set_sync(Some(Direction::Both), &("wrong".into(), pair.1.clone())).is_err());
     let request = Request {
         direction: Direction::Both,
@@ -269,7 +269,7 @@ fn additive_union_reconciles_lost_ack_and_restarts_after_partial_failure() {
     assert_eq!(partial.errors.len(), 1);
     assert_eq!(pending(&pair).unwrap(), Some(request.clone()));
     let reopened = Store::open(store.directory()).unwrap();
-    let mut engine = Engine::new(reopened, &cancel).unwrap();
+    let mut engine = Engine::new(reopened, &cancel, &pair).unwrap();
     let retry = engine.preview(request, &|_, _| {}).unwrap();
     let finished = engine.apply(&retry, &|_, _| {}, false).unwrap();
     assert!(finished.errors.is_empty());
@@ -277,9 +277,38 @@ fn additive_union_reconciles_lost_ack_and_restarts_after_partial_failure() {
     drop(engine);
     assert!(pending(&pair).unwrap().is_none());
     set_sync(Some(Direction::Both), &pair).unwrap();
-    assert_eq!(sync(&cancel, &pair).unwrap().unwrap().added, 0);
+    assert_eq!(sync(&cancel, &pair, &|_, _| {}).unwrap().unwrap().added, 0);
     assert_eq!(state.lock().unwrap().writes, 3);
     assert_eq!(state.lock().unwrap().searches, 2);
+
+    let past = history(&pair).unwrap();
+    assert_eq!(past.len(), 3);
+    assert!(past[0].automatic);
+    assert_eq!(past[1].report.added, 1);
+    assert!(past[1].report.errors.is_empty());
+    assert_eq!(past[2].report.errors.len(), 1);
+    assert!(past.iter().all(|entry| entry.timestamp > 0));
+    assert!(
+        history(&("wrong".into(), pair.1.clone()))
+            .unwrap()
+            .is_empty()
+    );
+    let mut manual = preview(past[2].request.clone(), &pair, &cancel, &|_, _| {}).unwrap();
+    manual.rows[0].selected = None;
+    manual.rows[0].skipped = true;
+    assert!(save_choice(manual.choice(0).unwrap(), &("wrong".into(), pair.1.clone())).is_err());
+    save_choice(manual.choice(0).unwrap(), &pair).unwrap();
+    let mut resumed = preview(past[2].request.clone(), &pair, &cancel, &|_, _| {}).unwrap();
+    assert!(resumed.rows[0].skipped);
+    assert_eq!(resumed.rows[0].selected, None);
+    resumed.rows[0].selected = Some(0);
+    resumed.rows[0].skipped = false;
+    save_choice(resumed.choice(0).unwrap(), &pair).unwrap();
+    let selected = preview(past[2].request.clone(), &pair, &cancel, &|_, _| {}).unwrap();
+    assert!(!selected.rows[0].skipped);
+    assert_eq!(selected.rows[0].status, Status::Present);
+    assert!(selected.rows[0].selected.is_some());
+
     let copy = Request {
         direction: Direction::YandexToSpotify,
         likes: false,
