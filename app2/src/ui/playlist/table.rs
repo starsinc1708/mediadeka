@@ -117,7 +117,7 @@ impl MainView {
                     .when(selected, |row| {
                         row.child(self.playlist_selection_actions(cx))
                     })
-                    .when(high_contrast && !selected, |row| {
+                    .when(!selected, |row| {
                         row.child(div().flex_none().child(self.playlist_sort_select(
                             layout.compact,
                             window,
@@ -435,7 +435,7 @@ impl MainView {
             .gap(px(layout.cell_gap))
             .justify_start()
             .border_color(gpui::transparent_black())
-            .when(!selected, |row| {
+            .when(high_contrast && !selected, |row| {
                 row.child(
                     div()
                         .absolute()
@@ -443,7 +443,7 @@ impl MainView {
                         .right_0()
                         .bottom_0()
                         .h(px(1.))
-                        .bg(ink.rule.opacity(if !high_contrast { 0.40 } else { 1. })),
+                        .bg(ink.rule),
                 )
             })
             .on_click(cx.listener(move |view, event: &ClickEvent, window, cx| {

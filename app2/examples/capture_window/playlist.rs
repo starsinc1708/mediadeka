@@ -522,8 +522,8 @@ fn check_drag(
         window.update(cx, |view, _, _| view.playlist_geometry_for_capture(0))?;
     let content_height = extent + (bottom - top);
     require(
-        (420_000. ..=420_600.).contains(&content_height) && thumb_height <= 27.,
-        format!("Масштаб для 10 000 строк по 42 DIP: {content_height}, бегунок {thumb_height} DIP"),
+        (480_000. ..=480_600.).contains(&content_height) && thumb_height <= 27.,
+        format!("Масштаб для 10 000 строк по 48 DIP: {content_height}, бегунок {thumb_height} DIP"),
     )?;
     let x = track.center().x;
     let start = point(x, thumb_y);

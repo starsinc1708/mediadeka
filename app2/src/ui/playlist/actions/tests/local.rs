@@ -338,7 +338,7 @@ async fn check_local_controls(
     .await?;
     let filled: Value = serde_json::from_str(&frame(window, cx, evidence, "with-track")?)?;
     assert_eq!(node(&filled, "playlist-play")["aria"]["label"], "Слушать");
-    assert_eq!(!node(&filled, "playlist-columns").is_null(), width == 1920.);
+    assert!(!node(&filled, "playlist-columns").is_null());
     assert_eq!(store.local_playlists()?.len(), 1);
     assert_eq!(store.local_playlist(id)?.unwrap().tracks.len(), 1);
 
