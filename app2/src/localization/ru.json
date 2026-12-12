@@ -1289,6 +1289,7 @@
   "player.preparation-running": "Подготовка",
   "player.preparation-source-ready": "Источник готов",
   "player.preparation-summary": "{status} · {track}",
+  "player.preparation-waiting": "Ожидает",
   "player.preparation-unavailable": "Подготовка недоступна",
   "player.signal-format": "{rate} · {format} · {channels} кан.",
   "player.signal-processing": "Обработка сигнала",

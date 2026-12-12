@@ -420,6 +420,7 @@ impl PlayerBar {
             })
             .when_some(upcoming, |trigger, item| {
                 let icon = match item.status {
+                    PreparationStatus::Waiting => IconName::Clock,
                     PreparationStatus::Preparing => IconName::LoaderCircle,
                     PreparationStatus::SourceReady => IconName::Link,
                     PreparationStatus::AudioReady => IconName::Check,
@@ -841,6 +842,7 @@ fn engine_label(mode: PlaybackMode) -> &'static str {
 
 fn preparation_summary(item: &UpcomingPreparation) -> String {
     let status = match item.status {
+        PreparationStatus::Waiting => crate::tr!("player.preparation-waiting"),
         PreparationStatus::Preparing => crate::tr!("player.preparation-running"),
         PreparationStatus::SourceReady => crate::tr!("player.preparation-source-ready"),
         PreparationStatus::AudioReady => crate::tr!("player.preparation-audio-ready"),

@@ -60,7 +60,9 @@ fn failure_backs_off_without_blocking_the_second_occurrence_and_retries_are_boun
         SourcePreference::Automatic,
     );
     let first = start_pending(&prefetch);
+    assert_eq!(first.ticket.snapshot(), PreparationStatus::Preparing);
     first.ticket.finish(None);
+    assert_eq!(first.ticket.snapshot(), PreparationStatus::Waiting);
     assert!(!first.ticket.needs_work(Instant::now()));
     assert_eq!(start_pending(&prefetch).entry.index, 2);
 
@@ -171,7 +173,7 @@ fn warms_file_bytes_and_drops_expired_audio() {
     assert_eq!(ticket.snapshot(), PreparationStatus::AudioReady);
     ticket.state().value.as_mut().unwrap().expires = Instant::now();
     assert!(ticket.ready().is_none());
-    assert_eq!(ticket.snapshot(), PreparationStatus::Unavailable);
+    assert_eq!(ticket.snapshot(), PreparationStatus::Waiting);
     assert!(ticket.state().value.is_none());
 }
 

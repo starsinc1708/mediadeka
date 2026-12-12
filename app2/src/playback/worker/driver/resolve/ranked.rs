@@ -228,9 +228,9 @@ impl Decision<'_> {
                         && let Ok(Some(account)) = store.preferred_account(provider)
                     {
                         let ready = prepared.as_ref().filter(|item| {
-                            item.account
-                                .as_ref()
-                                .is_some_and(|owner| owner.same_binding(&account))
+                            matches!(&item.candidate, Candidate::Provider {provider: target, profile, ..}
+                                if *target == provider && *profile == account.profile.id)
+                                && item.account.as_ref().is_some_and(|owner| owner.same_binding(&account))
                         });
                         let candidate = if let Some(ready) = ready {
                             ready.candidate.clone()

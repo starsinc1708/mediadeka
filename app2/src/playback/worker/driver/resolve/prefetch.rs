@@ -41,6 +41,7 @@ struct TicketState {
     last_attempt: Option<Instant>,
     running: bool,
     completed: bool,
+    expired: bool,
 }
 
 #[derive(Clone)]
@@ -103,11 +104,14 @@ impl Ticket {
                 return prepared.status;
             }
             state.value = None;
+            state.expired = true;
         }
-        if state.completed {
+        if state.running {
+            PreparationStatus::Preparing
+        } else if state.completed && !state.expired {
             PreparationStatus::Unavailable
         } else {
-            PreparationStatus::Preparing
+            PreparationStatus::Waiting
         }
     }
 

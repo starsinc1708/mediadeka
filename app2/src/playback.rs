@@ -77,6 +77,7 @@ pub(crate) struct QueueEntry {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum PreparationStatus {
+    Waiting,
     Preparing,
     SourceReady,
     AudioReady,

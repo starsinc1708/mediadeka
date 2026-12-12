@@ -1289,6 +1289,7 @@
   "player.preparation-running": "Preparing",
   "player.preparation-source-ready": "Source ready",
   "player.preparation-summary": "{status} · {track}",
+  "player.preparation-waiting": "Waiting",
   "player.preparation-unavailable": "Preparation unavailable",
   "player.signal-format": "{rate} · {format} · {channels} ch",
   "player.signal-processing": "Signal processing",
