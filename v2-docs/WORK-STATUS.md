@@ -9,6 +9,28 @@ sources:
 
 # Состояние работы
 
+## 0.3.1 Preview · TIM-119, TIM-141, TIM-154, TIM-155
+
+[PR #127](https://github.com/starsinc1708/mediadeka/pull/127), feature/library-sync,
+база main 5a280f04. Дизайн через #126, playback 0d2e243a через 300689b9,
+перенос 2f7f598d. Исправление ae47163c возвращает видимость пунктов при Tab
+в 800×400. Исходный тест падал до исправления и прошёл после него.
+
+12 декабря, Windows x64, дерево до коммита с версией 0.3.1.
+Из app2 с target/library-sync и build-dir target, capture,embedded-dxbc,
+cargo test --locked --lib дал 1497 успешных, 191 пропущенный, xtask 4/4.
+fmt, Clippy --all-targets -D warnings и quality --legacy --architecture
+--security --gui --docs --comments прошли с предупреждениями cargo audit.
+SHA-256 target/debug/build/mediadeka/f42464bd7b6bc955/out/mediadeka-f42464bd7b6bc955.exe
+473D517CF84F03254B36558E674DE31E5EA1AA835D0B36BF0F619469B3F5C715.
+На копии тестовой БД v70 с синтетическими аккаунтом, настройками и очередью
+SQL миграции v71 сохранил 86 таблиц, integrity_check и foreign_key_check прошли.
+Логи C:/git/release031. Live Spotify отложен по [USER-ACTIONS](USER-ACTIONS.md).
+Отдельного ревьюера в этом выпуске нет по распоряжению владельца.
+В PR проверить все три платформы, включая повторную проверку блокировки
+журнала загрузок на Linux. После merge сверить дерево и собрать пакеты
+из main через paired на Windows и package_only на Linux и macOS.
+
 ## TIM-154, TIM-155, TIM-119, TIM-141 · Подготовка к живой приёмке
 
 Код db3416aeb5de4f0bdf7f61fa6e002c2767d57db6, рабочее дерево перед
