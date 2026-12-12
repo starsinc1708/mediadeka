@@ -457,6 +457,7 @@ impl MainView {
     fn submit_spotify_change(
         &mut self,
         generation: Arc<()>,
+        publish: bool,
         window: &Window,
         cx: &mut Context<Self>,
     ) {
@@ -515,14 +516,15 @@ impl MainView {
                 }
             }
             Action::Visibility => {
-                let Some(private) = preview
+                if preview
                     .playlist
                     .as_ref()
-                    .and_then(|playlist| playlist.private)
-                else {
+                    .and_then(|list| list.private)
+                    .is_none()
+                {
                     return;
-                };
-                Submission::Change(Change::Visibility(private))
+                }
+                Submission::Change(Change::Visibility(publish))
             }
             Action::Delete => Submission::Change(Change::Delete),
             Action::Remove(positions) => {
@@ -745,7 +747,7 @@ impl MainView {
                 Action::Visibility => match playlist.and_then(|playlist| playlist.private) {
                     Some(true) => (
                         Some(trf!("playlist.spotify.hidden", name)),
-                        Some(tr!("playlist.spotify.show")),
+                        Some(tr!("playlist.spotify.hide")),
                     ),
                     Some(false) => (
                         Some(trf!("playlist.spotify.shown", name)),
@@ -853,6 +855,17 @@ impl MainView {
                         .child(description),
                 );
             }
+            if confirm.is_some() && matches!(draft.action, Action::Visibility) {
+                let generation = draft.generation.clone();
+                controls = controls.child(
+                    Button::new("spotify-playlist-publish", tr!("playlist.spotify.show"))
+                        .size(button_size)
+                        .tab_order(27)
+                        .on_click(cx.listener(move |view, _, window, cx| {
+                            view.submit_spotify_change(generation.clone(), true, window, cx);
+                        })),
+                );
+            }
             if let Some(confirm) = confirm {
                 let glass = self.glass_controls(cx);
                 let confirm = Button::new("spotify-playlist-confirm", confirm).size(button_size);
@@ -864,7 +877,7 @@ impl MainView {
                 let generation = draft.generation.clone();
                 controls = controls.child(confirm.tab_order(28).on_click(cx.listener(
                     move |view, _, window, cx| {
-                        view.submit_spotify_change(generation.clone(), window, cx);
+                        view.submit_spotify_change(generation.clone(), false, window, cx);
                     },
                 )));
             }

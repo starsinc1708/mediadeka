@@ -245,7 +245,17 @@ pub(super) async fn change_root(
         }
         None => changes::remove(entry.position),
     };
-    commit(session, &root_path(session), &before.revision, vec![op]).await?;
+    if public != Some(entry.published) {
+        commit(session, &root_path(session), &before.revision, vec![op])
+            .await
+            .map_err(|mut error| {
+                if public.is_some() {
+                    error.message =
+                        crate::trf!("playlist.spotify.profile-incomplete", error = error.message);
+                }
+                error
+            })?;
+    }
     let after = root(session, None).await.map_err(|_| uncertain())?;
     match (public, after.find(id)) {
         (None, None) => Ok(()),
@@ -469,6 +479,22 @@ pub(super) async fn apply(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn access_is_independent_of_publication_and_unknown_levels_are_not_private() {
+        for (level, expected) in [
+            ("BLOCKED", Some(true)),
+            ("VIEWER", Some(false)),
+            ("CONTRIBUTOR", Some(false)),
+            ("UNKNOWN", None),
+        ] {
+            assert_eq!(
+                restriction(&serde_json::json!({"permissionLevel":level})),
+                expected
+            );
+        }
+        assert_eq!(restriction(&serde_json::json!({"public":false})), None);
+    }
+
     #[test]
     fn insert_never_advances_to_another_clients_revision() {
         assert!(confirm_revision(Some(&[1, 2]), &[1, 2]).is_ok());
