@@ -138,12 +138,18 @@ impl Engine<'_> {
                 .journal
                 .get::<String>("creating", &item)
                 .map_err(message)?;
-            let id = if let Some(token) = staged {
+            let allocated = self
+                .journal
+                .get::<String>("allocated", &item)
+                .map_err(message)?;
+            let id = if let Some(token) = staged.as_deref()
+                && allocated.is_none()
+            {
                 let mut found = api
                     .playlists(self.cancel)
                     .map_err(message)?
                     .into_iter()
-                    .filter(|p| p.owned && p.title == token);
+                    .filter(|p| p.owned && p.title == token && p.private != Some(false));
                 let Some(created) = found.next() else {
                     return Err(crate::tr!("transfer.uncertain").into());
                 };
@@ -152,16 +158,36 @@ impl Engine<'_> {
                 }
                 created.id
             } else {
-                let token = format!("Mediadeka · {}", catalog()?);
+                let token = match staged {
+                    Some(token) => token,
+                    None if allocated.is_none() => format!("Mediadeka · {}", catalog()?),
+                    None => return Err(crate::tr!("transfer.uncertain").into()),
+                };
                 check(self.cancel)?;
-                self.journal
-                    .put("creating", &item, &token)
-                    .map_err(message)?;
                 let description = list
                     .description
                     .as_deref()
                     .filter(|s| from == 1 && !s.is_empty() && s.chars().count() <= 300);
-                match api.create_playlist(&token, description, self.cancel) {
+                let checkpoint = |id: &str| {
+                    let (stage, value) = if id.is_empty() {
+                        ("creating", token.as_str())
+                    } else {
+                        ("allocated", id)
+                    };
+                    self.journal
+                        .put(stage, &item, value)
+                        .map_err(|_| ProviderError {
+                            kind: ErrorKind::InvalidResponse,
+                            message: crate::tr!("transfer.uncertain").into(),
+                        })
+                };
+                match api.create_tracked(
+                    &token,
+                    description,
+                    self.cancel,
+                    allocated.as_deref(),
+                    checkpoint,
+                ) {
                     Ok(id) => {
                         if description.is_some() {
                             self.journal
@@ -171,15 +197,21 @@ impl Engine<'_> {
                         id
                     }
                     Err(error) => {
-                        if matches!(
-                            error.kind,
-                            ErrorKind::Rejected
-                                | ErrorKind::Expired
-                                | ErrorKind::InvalidInput
-                                | ErrorKind::RateLimited { .. }
-                                | ErrorKind::QuotaExceeded
-                                | ErrorKind::Revoked
-                        ) {
+                        if self
+                            .journal
+                            .get::<String>("allocated", &item)
+                            .map_err(message)?
+                            .is_none()
+                            && matches!(
+                                error.kind,
+                                ErrorKind::Rejected
+                                    | ErrorKind::Expired
+                                    | ErrorKind::InvalidInput
+                                    | ErrorKind::RateLimited { .. }
+                                    | ErrorKind::QuotaExceeded
+                                    | ErrorKind::Revoked
+                            )
+                        {
                             self.journal.remove("creating", &item).map_err(message)?;
                         }
                         return Err(message(error));
@@ -198,12 +230,15 @@ impl Engine<'_> {
         {
             self.guard()?;
             let created = api.editable_playlist(&id, self.cancel).map_err(message)?;
-            if created.playlist.private == Some(false) {
+            if created.playlist.private == Some(false)
+                || (api.uses_native_playlists() && created.playlist.private != Some(true))
+            {
                 return Err(crate::tr!("transfer.uncertain").into());
             }
             verified = true;
             api.set_playlist_title(&id, &list.title, self.cancel)
                 .map_err(message)?;
+            self.journal.remove("allocated", &item).map_err(message)?;
             self.journal.remove("creating", &item).map_err(message)?;
         }
         if let Some(description) = list.description.as_deref().filter(|s| !s.is_empty())

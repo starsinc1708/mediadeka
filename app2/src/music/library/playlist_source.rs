@@ -341,6 +341,7 @@ impl PlaylistScope {
                             owner: page.playlist.owner.clone(),
                             artwork: page.playlist.artwork.clone(),
                             link: page.playlist.link.clone(),
+                            source_revision: page.playlist.source_revision.clone(),
                             tracks: page.tracks.to_vec(),
                         }),
                         offset: page.offset,

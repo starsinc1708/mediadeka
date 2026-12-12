@@ -15,6 +15,14 @@ use serde::{Deserialize, Serialize};
 
 const NAVIGATION_HISTORY_LIMIT: usize = 256;
 
+fn same_playlist(key: &PlaylistKey, target: &PlaylistKey) -> bool {
+    key == target
+        || matches!((key, target), (
+        PlaylistKey::Source { provider: ProviderId::Spotify, profile: Some(_), id },
+        PlaylistKey::Source { provider: ProviderId::Spotify, profile: None, id: other },
+    ) if id == other)
+}
+
 #[derive(Clone, Copy, Default, Eq, PartialEq)]
 pub(in crate::ui) enum Page {
     #[default]
@@ -669,9 +677,13 @@ impl Routes {
     }
 
     pub(in crate::ui) fn remove_local(&mut self, id: i64) {
-        self.remove_playlist_routes(|entry| {
-            matches!(&entry.route, Route::Playlist(target) if target.key == PlaylistKey::Local(id))
-        });
+        self.remove_playlist(&PlaylistKey::Local(id));
+    }
+
+    pub(in crate::ui) fn remove_playlist(&mut self, key: &PlaylistKey) {
+        self.remove_playlist_routes(
+            |entry| matches!(&entry.route, Route::Playlist(target) if same_playlist(key, &target.key)),
+        );
     }
 
     pub(in crate::ui) fn remove_smart(&mut self, id: i64) {
@@ -703,9 +715,13 @@ impl Routes {
     }
 
     pub(in crate::ui) fn rename_local(&mut self, id: i64, name: &str) {
+        self.rename_playlist(&PlaylistKey::Local(id), name);
+    }
+
+    pub(in crate::ui) fn rename_playlist(&mut self, key: &PlaylistKey, name: &str) {
         for entry in &mut self.history {
             if let Route::Playlist(target) = &mut entry.route
-                && target.key == PlaylistKey::Local(id)
+                && same_playlist(key, &target.key)
             {
                 target.name = name.to_owned();
             }

@@ -53,12 +53,28 @@ static ORIGIN: std::sync::LazyLock<ureq::http::Uri> = std::sync::LazyLock::new(|
         .parse()
         .expect("Spotify Web API origin")
 });
+pub(crate) use spotify::{native_cooldown, restore_native_cooldown};
+
 pub(crate) fn restore_spotify_cooldown(delay: Duration) {
     transport::restore_rate_limit(&ORIGIN, delay);
 }
 
 pub(crate) fn spotify_cooldown_seconds() -> Option<u64> {
-    transport::rate_limit_remaining(&ORIGIN).map(|d| d.as_secs() + u64::from(d.subsec_nanos() != 0))
+    transport::rate_limit_remaining(&ORIGIN).map(cooldown_seconds)
+}
+
+pub(crate) fn cooldown_seconds(delay: Duration) -> u64 {
+    delay
+        .as_secs()
+        .saturating_add(u64::from(delay.subsec_nanos() != 0))
+}
+
+impl TransferProvider {
+    pub(crate) fn native_spotify_cooldown_profile(&self) -> Option<&str> {
+        (self.session.provider == ProviderId::Spotify
+            && spotify::PlaylistAdapter::native(&self.session.credentials))
+        .then_some(self.session.profile.id.as_str())
+    }
 }
 
 fn operation(label: &'static str) -> impl FnOnce(ProviderError) -> ProviderError {
@@ -82,29 +98,13 @@ impl TransferProvider {
         })
     }
 
-    pub(crate) fn source_playlists(
-        &self,
-        cancelled: &AtomicBool,
-    ) -> Result<Vec<TransferPlaylist>, ProviderError> {
-        if self.session.provider == ProviderId::Spotify {
-            spotify::transfer::source_playlists(&self.session, cancelled)
-                .map_err(operation(crate::tr!("transfer.list-playlists")))
-        } else {
-            self.playlists(cancelled)
-        }
+    pub(crate) fn uses_native_playlists(&self) -> bool {
+        self.session.provider == ProviderId::Spotify
+            && spotify::PlaylistAdapter::native(&self.session.credentials)
     }
 
-    pub(crate) fn source_playlist(
-        &self,
-        id: &str,
-        cancelled: &AtomicBool,
-    ) -> Result<PlaylistContent, ProviderError> {
-        if self.session.provider == ProviderId::Spotify {
-            spotify::transfer::source_playlist(&self.session, id, cancelled)
-                .map_err(operation(crate::tr!("transfer.read-playlist")))
-        } else {
-            self.playlist(id, cancelled)
-        }
+    fn spotify<'a>(&'a self, cancelled: &'a AtomicBool) -> spotify::PlaylistAdapter<'a> {
+        spotify::PlaylistAdapter::new(&self.session.credentials, &self.session.profile, cancelled)
     }
 
     pub(crate) fn playlists(
@@ -112,7 +112,7 @@ impl TransferProvider {
         cancelled: &AtomicBool,
     ) -> Result<Vec<TransferPlaylist>, ProviderError> {
         match self.session.provider {
-            ProviderId::Spotify => spotify::transfer::playlists(&self.session, cancelled),
+            ProviderId::Spotify => self.spotify(cancelled).list(),
             _ => yandex::transfer::playlists(&self.session, cancelled),
         }
         .map_err(operation(crate::tr!("transfer.list-playlists")))
@@ -135,7 +135,7 @@ impl TransferProvider {
         cancelled: &AtomicBool,
     ) -> Result<PlaylistContent, ProviderError> {
         match self.session.provider {
-            ProviderId::Spotify => spotify::transfer::playlist(&self.session, id, cancelled),
+            ProviderId::Spotify => self.spotify(cancelled).read(id),
             _ => yandex::transfer::playlist(&self.session, id, cancelled),
         }
         .map_err(operation(crate::tr!("transfer.read-playlist")))
@@ -148,6 +148,7 @@ impl TransferProvider {
     ) -> Result<PlaylistContent, ProviderError> {
         let content = self.playlist(id, cancelled)?;
         if self.session.provider == ProviderId::Spotify
+            && !spotify::PlaylistAdapter::native(&self.session.credentials)
             && !spotify::playlist_write_scope(
                 &self.session.credentials,
                 content.playlist.private.map(|private| !private),
@@ -175,11 +176,23 @@ impl TransferProvider {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn create_playlist(
         &self,
         title: &str,
         description: Option<&str>,
         cancelled: &AtomicBool,
+    ) -> Result<String, ProviderError> {
+        self.create_tracked(title, description, cancelled, None, |_| Ok(()))
+    }
+
+    pub(crate) fn create_tracked(
+        &self,
+        title: &str,
+        description: Option<&str>,
+        cancelled: &AtomicBool,
+        allocated: Option<&str>,
+        checkpoint: impl Fn(&str) -> Result<(), ProviderError>,
     ) -> Result<String, ProviderError> {
         transport::check_cancelled(cancelled)?;
         if self.session.profile.id.trim().is_empty()
@@ -190,9 +203,13 @@ impl TransferProvider {
         }
         match self.session.provider {
             ProviderId::Spotify => {
-                spotify::transfer::create_playlist(&self.session, title, description, cancelled)
+                self.spotify(cancelled)
+                    .create(title, description, allocated, checkpoint)
             }
-            _ => yandex::transfer::create_playlist(&self.session, title, cancelled),
+            _ => {
+                checkpoint("")?;
+                yandex::transfer::create_playlist(&self.session, title, cancelled)
+            }
         }
         .map_err(operation(crate::tr!("transfer.create-playlist")))
     }
@@ -207,9 +224,7 @@ impl TransferProvider {
             return Err(invalid_input(self.session.provider));
         }
         match self.session.provider {
-            ProviderId::Spotify => {
-                spotify::transfer::set_playlist_title(&self.session, id, title, cancelled)
-            }
+            ProviderId::Spotify => self.spotify(cancelled).update(id, Some(title), None),
             _ => yandex::transfer::set_playlist_title(&self.session, id, title, cancelled),
         }
     }
@@ -221,12 +236,7 @@ impl TransferProvider {
         cancelled: &AtomicBool,
     ) -> Result<(), ProviderError> {
         match self.session.provider {
-            ProviderId::Spotify => spotify::transfer::set_playlist_description(
-                &self.session,
-                id,
-                description,
-                cancelled,
-            ),
+            ProviderId::Spotify => self.spotify(cancelled).update(id, None, Some(description)),
             _ => yandex::transfer::set_playlist_description(
                 &self.session,
                 id,
@@ -244,9 +254,7 @@ impl TransferProvider {
     ) -> Result<bool, ProviderError> {
         transport::check_cancelled(cancelled)?;
         match self.session.provider {
-            ProviderId::Spotify => {
-                spotify::transfer::set_playlist_cover(&self.session, id, url, cancelled)
-            }
+            ProviderId::Spotify => self.spotify(cancelled).cover_url(id, url),
             _ => Ok(false),
         }
     }
@@ -263,9 +271,9 @@ impl TransferProvider {
             return Err(invalid_input(self.session.provider));
         }
         match self.session.provider {
-            ProviderId::Spotify => {
-                spotify::transfer::append(&self.session, id, tracks, position, cancelled)
-            }
+            ProviderId::Spotify => self
+                .spotify(cancelled)
+                .insert(id, tracks, revision, position),
             _ => yandex::transfer::append(&self.session, id, tracks, revision, position, cancelled),
         }
         .map_err(operation(crate::tr!("transfer.append-tracks")))
@@ -293,9 +301,7 @@ impl TransferProvider {
         cancelled: &AtomicBool,
     ) -> Result<(), ProviderError> {
         match self.session.provider {
-            ProviderId::Spotify => {
-                spotify::transfer::remove_temporary_playlist(&self.session, id, cancelled)
-            }
+            ProviderId::Spotify => self.spotify(cancelled).delete(id),
             _ => yandex::transfer::remove_temporary_playlist(&self.session, id, cancelled),
         }
     }

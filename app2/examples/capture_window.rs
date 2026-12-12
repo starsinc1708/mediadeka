@@ -83,6 +83,9 @@ mod soloist;
 #[path = "capture_window/sound.rs"]
 mod sound;
 #[cfg(windows)]
+#[path = "capture_window/spotify_playlist_editor.rs"]
+mod spotify_playlist_editor;
+#[cfg(windows)]
 #[path = "capture_window/stand.rs"]
 mod stand;
 #[cfg(windows)]
@@ -290,6 +293,10 @@ fn main() -> gpui::Result<()> {
     #[cfg(windows)]
     if output.as_os_str() == "--playlist-source" {
         return playlist::source(arguments);
+    }
+    #[cfg(windows)]
+    if output.as_os_str() == "--spotify-playlist-editor" {
+        return spotify_playlist_editor::run(arguments);
     }
     #[cfg(windows)]
     if output.as_os_str() == "--diagnostics" {

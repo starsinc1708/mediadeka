@@ -236,6 +236,7 @@ fn hydrate(
         owner: owner(value),
         artwork: card.artwork,
         link: card.url,
+        source_revision: None,
         tracks: Vec::with_capacity(entries.len()),
     };
     let mut batches = TrackBatches::default();

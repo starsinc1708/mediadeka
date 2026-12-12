@@ -1,4 +1,6 @@
+use super::super::{MAX_COVER_BYTES, cover_payload};
 use super::*;
+use std::io::Cursor;
 
 #[test]
 fn pages_preserve_duplicates_and_unavailable_positions() {
@@ -65,7 +67,7 @@ fn converts_cover_to_base64_jpeg_within_upload_limit() {
     source
         .write_to(&mut encoded, image::ImageFormat::Png)
         .unwrap();
-    let payload = cover_payload(encoded.get_ref()).unwrap();
+    let payload = STANDARD.encode(cover_payload(encoded.get_ref()).unwrap());
     assert!(payload.len() <= MAX_COVER_BYTES);
     let bytes = STANDARD.decode(payload).unwrap();
     assert_eq!(
@@ -129,21 +131,24 @@ fn private_grants_are_profile_specific_and_missing_scope_is_legacy() {
         json!({"provider":"spotify","client_id":"c","access_token":"a","refresh_token":"r"}),
     )
     .unwrap();
-    assert!(super::super::playlist_write_scope(
+    assert!(super::super::super::playlist_write_scope(
         &credentials,
         Some(false)
     ));
     if let crate::providers::Credentials::Spotify { scope, .. } = &mut credentials {
-        *scope = Some(super::super::playlist_grants(
+        *scope = Some(super::super::super::playlist_grants(
             "playlist-modify-public playlist-read-private",
         ));
     }
-    assert!(super::super::playlist_write_scope(&credentials, Some(true)));
-    assert!(!super::super::playlist_write_scope(
+    assert!(super::super::super::playlist_write_scope(
+        &credentials,
+        Some(true)
+    ));
+    assert!(!super::super::super::playlist_write_scope(
         &credentials,
         Some(false)
     ));
-    assert!(!super::super::granted(&credentials, |s| s.upload_image));
+    assert!(!super::super::super::granted(&credentials, |s| s.upload_image));
 }
 
 #[test]

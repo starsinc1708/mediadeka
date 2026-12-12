@@ -282,6 +282,10 @@ impl MainView {
                 .flex_1()
                 .min_w_0()
                 .min_h_0()
+                .children(
+                    self.spotify_playlist_editor(window, cx)
+                        .map(|editor| layout.inset(editor)),
+                )
                 .when(collapsing, |column| {
                     column.children(self.local_editor(cx).map(|editor| editor.pb(px(12.))))
                 })

@@ -45,6 +45,8 @@ impl Command {
             | Self::Refresh
             | Self::ExportLocalPlaylist(_) => Group::Information,
             Self::RemoveLocalTrack(_) | Self::Edit(Edit::Delete(_)) => Group::Destructive,
+            Self::Spotify(command) if command.destructive() => Group::Destructive,
+            Self::Spotify(_) => Group::Collection,
         }
     }
 

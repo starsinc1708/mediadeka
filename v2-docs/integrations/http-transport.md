@@ -11,6 +11,13 @@ sources:
   - app2/src/providers/spotify/rate_limit.rs
   - app2/src/providers/transfer.rs
   - app2/src/providers/spotify/transfer.rs
+  - app2/src/providers/spotify/client.rs
+  - app2/src/providers/spotify/playlist.rs
+  - app2/src/providers/spotify/playlist/adapter.rs
+  - app2/src/providers/spotify/playlist/changes.rs
+  - app2/src/providers/spotify/playlist/native.rs
+  - app2/src/providers/spotify/playlist/source.rs
+  - app2/src/providers/spotify/playlist/web.rs
   - app2/src/providers/yandex/transfer.rs
   - app2/src/providers/yandex/likes.rs
   - app2/src/providers/yandex/likes/tests.rs
@@ -293,11 +300,11 @@ is_removed. Размер пакета выбран приложением. От�
 Для сеанса без сохранённой привязки остаются Web API /v1/me/tracks,
 проверка /v1/me/library/contains и изменение /v1/me/library.
 
-Spotify получает страницы `/v1/me/playlists` и
+При наличии проверенной пары OAuth и профиля без привязки каталога резервный адаптер получает страницы `/v1/me/playlists` и
 `/v1/playlists/{id}/items` до конца выдачи. Адаптер проверяет смещения и
 ожидаемое число строк, а у плейлистов сверяет `snapshot_id` после чтения.
 Для подписанного плейлиста при отказе Web API выдавать содержимое
-используется существующий путь чтения через Soloist. Поиск без привязки использует
+используется существующий путь чтения через Playlist v2. Поиск без привязки использует
 `/v1/search` с типом `track` и параметром `limit=10`. Создание через
 `POST /v1/me/playlists` создаёт приватный список с временным именем.
 Исходное название и описание сохраняются отдельными запросами через `PUT /v1/playlists/{id}`. Добавление отправляет
@@ -336,14 +343,12 @@ Spotify получает страницы `/v1/me/playlists` и
 [Клиент плейлистов](https://github.com/MarshalX/yandex-music-api/blob/v3.2.0/yandex_music/_client/playlists.py).
 
 Сетевой запрос адаптера берёт общий бюджет и проверяет отмену после
-очереди. Каждая попытка записи сохраняет подтверждённый ответ
-при поздней отмене. HTTP 400, 413–415 и 422 считаются отклонённым вводом.
+очереди. При отмене после отправки следующая попытка требует сверки. HTTP 400, 413–415 и 422 считаются отклонённым вводом.
 Ошибки 5xx сохраняют сетевой статус для сверки с площадкой. HTTP 429
 возвращает `RateLimited` с тем же дедлайном, который использует общая пауза
 по origin. При отсутствии корректного `Retry-After` пауза составляет 30 с.
 Для Spotify `QUOTA_EXCEEDED` сообщается как ошибка квоты без автоматического
-ожидания. Чтение и редактирование плейлистов Spotify в playlist_edit и при
-переносе используют общий обработчик временного лимита. После явного 429
+ожидания. Для резервного Web API используется общий обработчик временного лимита. После явного 429
 или локальной блокировки допускаются две дополнительные попытки за 120 с
 с запасом 500 мс после Retry-After. Ожидание прерывается по отмене и
 не занимает сетевой слот. Тайм-аут, 5xx и неопределённый результат записи
@@ -359,14 +364,11 @@ Pathfinder при переносе занимает слот Spotify, натив
 ограничитель фоновых чтений с предзагрузкой. Снятие приоритета происходит
 также при возврате ошибки. Ожидание допускает отмену и ограничено 20 секундами.
 
-Перенос и автоматическая сверка сохраняют срок паузы Web API в журнале
+Перенос и автоматическая сверка раздельно сохраняют сроки пауз Web API и нативного транспорта в журнале
 пары профилей также при неудачном предпросмотре. Запись SQLite атомарно
 выбирает больший срок. Ошибка QuotaExceeded не допускает автоповтор. При открытии переноса и перед выполнением задания действующая
 пауза восстанавливается в общем ограничителе HTTP. Истечение паузы разрешает
-следующую проверку и не гарантирует восстановление квоты. Встроенный клиент
-24495faf предоставляет get_rootlist и get_playlist. Наличие сообщений
-ListChanges и CreateListReply в protobuf не подтверждает доступ на запись.
-При отказе Spotify транспорт и идентификатор приложения не меняются.
+следующую проверку и не гарантирует восстановление квоты. Смена маршрута или Client ID из-за ошибки, паузы или исчерпания квоты исключена.
 
 ### Проверка Spotify Desktop 1.3.13.2972 · 12 декабря 2026
 
@@ -386,30 +388,69 @@ AA67BB431C483A5FEE8D4E5E66B06B0F37D87399EE2EAFA6F927A4A13A7F06EB.
   или отсутствие лимитов. Нативная запись не используется как запасной
   путь при отказе Web API. [Квоты и временные ограничения Spotify](https://developer.spotify.com/personal/documentation/web-api/concepts/rate-limits-personal).
 
-### Чтение источника Spotify при переносе
+### Spotify Playlist v2
 
-В привязанном профиле выбор коллекций читает rootlist через текущую сессию
-каталога. Предпросмотр использует общий с экраном плейлиста обход страниц
-и пакетное чтение метаданных треков. Проверяются профиль, смещения, длина,
-согласованность ревизий и соответствие карточек элементам rootlist.
-Повторные ID запрашиваются один раз на плейлист. Недоступные записи
-занимают свои позиции. До запуска учитываются паузы Web API и коллекции.
-Без привязки клиент заранее выбирает Web API. Ошибка чтения завершает
-попытку без переключения транспорта. Восстановление создания по временному
-имени, проверка назначения и запись остаются на Web API.
+У настольного клиента остаётся [вход с PKCE](https://developer.spotify.com/documentation/web-api/tutorials/code-pkce-flow).
+Для Web API действуют [права аккаунта](https://developer.spotify.com/documentation/web-api/concepts/scopes)
+и [ограничения запросов](https://developer.spotify.com/documentation/web-api/concepts/rate-limits).
+Проверка клиентских маршрутов в привязанной сессии подтверждает технический
+доступ к конкретным операциям. Она не устанавливает для них гарантий
+публичного Web API. При отказе сервиса, ограничении или потере ответа
+адаптер не переключает запись на другой маршрут.
 
-Сравнение с Sonora на 4d21c72b. [Операции с плейлистами](https://github.com/sonorahq/sonora/blob/4d21c72b718ab13afd9214fccc2d3de1510687b5/crates/spotify/src/playlists.rs#L31-L137)
-отдельно создают объект, задают имя и добавляют ссылку в rootlist.
-Видимость меняется отдельно. [Позиционные изменения](https://github.com/sonorahq/sonora/blob/4d21c72b718ab13afd9214fccc2d3de1510687b5/crates/spotify/src/playlists.rs#L600-L666)
-используют ревизию и индексы из одного снимка. Наличие собственной
-реализации spotifyapis в Sonora не подтверждает доступ на запись для
-сессии Mediadeka или отсутствие серверных квот.
+Для привязанного профиля PlaylistAdapter использует общую с Collection v2
+сессию каталога. Сверяются профиль, binding и имя пользователя в сессии.
+Сохраняются OAuth PKCE, Soloist, поиск Pathfinder и кэш каталога. Клиент
+получает адрес через spclient и токен существующей сессии через login5.
+При наличии передаёт client-token, при изменениях плейлиста также
+x-spotify-connection-id. Запрос и ответ используют application/x-protobuf.
+Collection v2, Playlist v2 и загрузка изображений учитывают общий срок 429
+по аккаунту уже при получении заголовков. Проверка тела на QUOTA_EXCEEDED
+ограничена двумя секундами и 64 КиБ. Пауза Web API относится к другому маршруту.
 
-В [HTTP-клиенте Sonora](https://github.com/sonorahq/sonora/blob/4d21c72b718ab13afd9214fccc2d3de1510687b5/crates/spotifyapis/src/http.rs#L181-L221)
-при HTTP 429 чтение повторяется один раз после двух секунд.
-[Запись плейлистов](https://github.com/sonorahq/sonora/blob/4d21c72b718ab13afd9214fccc2d3de1510687b5/crates/spotifyapis/src/proto/playlist_v2.rs#L458-L472)
-использует post_proto и send без этого повтора. Mediadeka сохраняет
-приоритет Retry-After.
+- GET /playlist/v2/user/{username}/rootlist и /playlist/v2/playlist/{id}
+  читают страницы по 100. Проверяются позиции, длина и ревизии, у rootlist
+  выравнивание items и meta_items. Папки и строки без названия сохраняют
+  абсолютные позиции. Метаданные TRACK_V4 загружаются пакетно только для
+  содержимого. Повторы и недоступные треки занимают исходные позиции.
+- POST /playlist/v2/playlist возвращает CreateListReply. Клиент сохраняет ID,
+  проверяет владельца и пустой состав. До подтверждения закрытого доступа
+  используется нейтральное имя без пользовательских данных. Затем задаются
+  имя и описание и добавляется URI в rootlist с явным public=false.
+- Доступ по ссылке проверяется независимо от ItemAttributes.public.
+  GET /playlist-permission/v1/playlist/{id}/permission/base возвращает права
+  и их ревизию. Для изменения POST передаёт полученный JSON с новым
+  permissionLevel. BLOCKED закрывает доступ, VIEWER даёт право просмотра.
+  Результат проверяется через GET. Неизвестный уровень останавливает запись.
+  Для изменения видимости в профиле используется отдельная правка rootlist.
+  После частичного отказа пользователь может повторить выбранный режим.
+  Адаптер сверяет оба состояния и пропускает уже выполненные изменения.
+  Удаление снимает запись из rootlist, уничтожение объекта не гарантируется.
+  Метод сверялся с модулем 70114 [клиента Spotify](https://open.spotifycdn.com/cdn/build/web-player/web-player.630c22ed.js)
+  и [моделью прав](https://developer.spotify.com/personal/documentation/web-api/concepts/playlists).
+- POST на /changes передаёт ListChanges с base_revision и упорядоченными
+  операциями. При конфликте 409/412 требуется свежий снимок. Ответ с
+  changes_require_resync требует повторного чтения. Проверяются полученная
+  ревизия, длина и изменённый участок либо весь порядок с ID вхождений.
+  Для следующего пакета ревизия GET должна совпасть с единственной
+  resulting_revisions отправленного изменения. Чужая ревизия останавливает
+  план даже при совпадающем участке. При multiple_heads или неопределённом
+  результате запись не повторяется.
+  После тайм-аута GET допускается один повтор со свежим адресом.
+- Обложка преобразуется в квадратный JPEG. После POST на
+  https://image-upload.spotify.com/v4/playlist токен передаётся в
+  /playlist/v2/playlist/{id}/register-image. В атрибутах фиксируется
+  полученный ID изображения и проверяется повторным чтением.
+
+12 декабря 2026 сопоставлены [операции Sonora](https://github.com/sonorahq/sonora/blob/5d6cffd53a1495da91bbcd2c56da2884e5c122a8/crates/spotify/src/playlists.rs#L31-L152),
+[маршруты spotifyapis](https://github.com/sonorahq/sonora/blob/5d6cffd53a1495da91bbcd2c56da2884e5c122a8/crates/spotifyapis/src/proto/playlist_v2.rs#L407),
+[загрузка JPEG](https://github.com/sonorahq/sonora/blob/5d6cffd53a1495da91bbcd2c56da2884e5c122a8/crates/spotifyapis/src/image_upload.rs),
+[чтение в librespot](https://github.com/librespot-org/librespot/blob/15e02e86c72d96dd39d548e3749f00abe39ffdde/core/src/spclient.rs#L927) и
+[схема сообщений](https://github.com/librespot-org/librespot/blob/15e02e86c72d96dd39d548e3749f00abe39ffdde/protocol/proto/playlist4_external.proto).
+В Mediadeka остаётся закреплённый librespot 24495faf. В живой проверке
+удаление по URI при повторах дало неверную последовательность. Используются
+индексы в порядке убывания, длина и ревизия одного снимка. Заявления upstream
+о лицензиях Sonora (GPL-3.0-or-later) и librespot (MIT) не проверялись.
 
 ## Локальная диагностика сети
 

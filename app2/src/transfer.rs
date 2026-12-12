@@ -9,23 +9,33 @@ use crate::{
     music::likes::remote_account_access,
     providers::{
         ProviderId, Session,
-        transfer::{TransferPlaylist, TransferProvider, TransferTrack},
+        transfer::{
+            TransferPlaylist, TransferProvider, TransferTrack, cooldown_seconds, native_cooldown,
+            restore_native_cooldown, restore_spotify_cooldown,
+            spotify_cooldown_seconds as web_cooldown_seconds,
+        },
     },
     storage::{Account, Store, transfer::Journal},
 };
 use serde::{Deserialize, Serialize};
 
-pub(crate) use crate::providers::transfer::spotify_cooldown_seconds;
 pub(crate) use choices::{Choice, save_choice};
 use std::{
     fs::{File, OpenOptions},
-    sync::atomic::{AtomicBool, AtomicUsize, Ordering},
+    sync::{
+        Mutex, PoisonError,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
+    time::Duration,
 };
 
 type Result<T> = std::result::Result<T, String>;
 type Progress<'a> = &'a dyn Fn(usize, usize);
 const SP: ProviderId = ProviderId::Spotify;
 const YA: ProviderId = ProviderId::YandexMusic;
+const NATIVE_RESUME: &str = "spotify-native-resume";
+const WEB_RESUME: &str = "spotify-web-resume";
+static TRANSFER_NATIVE_SPOTIFY_PROFILE: Mutex<Option<String>> = Mutex::new(None);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub(crate) enum Direction {
@@ -214,6 +224,7 @@ struct Engine<'a> {
     api: [TransferProvider; 2],
     journal: Journal,
     cancel: &'a AtomicBool,
+    _cooldown_origin: ActiveSpotifyCooldown,
     _lock: File,
     renew_at: Option<u64>,
 }
@@ -233,13 +244,15 @@ impl<'a> Engine<'a> {
             accounts(&store, expected)?.ok_or_else(|| crate::tr!("transfer.connect").to_owned())?;
         let (accounts, api, renew_at) = Self::prepare(&store, &sp, &ya, cancel)?;
         let journal = Journal::open(&store, accounts.clone()).map_err(message)?;
-        restore_cooldown(&journal)?;
+        restore_cooldown(&journal, &accounts[0].profile.id)?;
+        let cooldown_origin = ActiveSpotifyCooldown::new(&api[0]);
         Ok(Self {
             store,
             accounts,
             api,
             journal,
             cancel,
+            _cooldown_origin: cooldown_origin,
             _lock: lock,
             renew_at,
         })
@@ -252,7 +265,8 @@ impl<'a> Engine<'a> {
         cancel: &AtomicBool,
     ) -> Result<([Account; 2], [TransferProvider; 2], Option<u64>)> {
         let _grant = GrantGuard::begin(cancel)?;
-        let (sp, access) = remote_account_access(store, sp, cancel).map_err(message)?;
+        let (sp, access) =
+            crate::music::spotify_access::playlist_access(store, sp, cancel).map_err(message)?;
         let (mut ya, yandex) = remote_account_access(store, ya, cancel).map_err(message)?;
         let mut session = Session {
             provider: YA,
@@ -283,6 +297,7 @@ impl<'a> Engine<'a> {
         let yandex = session.credentials;
         let renew_at = access
             .renewal_deadline()
+            .filter(|_| !crate::providers::SpotifyPlaylistAdapter::native(&access))
             .into_iter()
             .chain(yandex.renewal_deadline())
             .min()
@@ -311,6 +326,7 @@ impl<'a> Engine<'a> {
             let [sp, ya] = &self.accounts;
             let (pair, api, renew_at) = Self::prepare(&self.store, sp, ya, self.cancel)?;
             self.journal = Journal::open(&self.store, pair.clone()).map_err(message)?;
+            ActiveSpotifyCooldown::select(&api[0]);
             self.accounts = pair;
             self.api = api;
             self.renew_at = renew_at;
@@ -329,35 +345,94 @@ impl<'a> Engine<'a> {
     }
 }
 
-fn restore_cooldown(journal: &Journal) -> Result<()> {
-    if let Some(deadline) = journal
-        .get::<i64>("spotify-web-resume", "")
-        .map_err(message)?
-    {
+struct ActiveSpotifyCooldown;
+
+impl ActiveSpotifyCooldown {
+    fn new(api: &TransferProvider) -> Self {
+        Self::select(api);
+        Self
+    }
+
+    fn select(api: &TransferProvider) {
+        *TRANSFER_NATIVE_SPOTIFY_PROFILE
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) =
+            api.native_spotify_cooldown_profile().map(str::to_owned);
+    }
+}
+
+impl Drop for ActiveSpotifyCooldown {
+    fn drop(&mut self) {
+        *TRANSFER_NATIVE_SPOTIFY_PROFILE
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = None;
+    }
+}
+
+pub(crate) fn spotify_cooldown_seconds() -> Option<u64> {
+    match active_native_cooldown() {
+        Some(limit) => limit.map(|(remaining, _)| cooldown_seconds(remaining)),
+        None => web_cooldown_seconds(),
+    }
+}
+
+fn active_native_cooldown() -> Option<Option<(Duration, bool)>> {
+    TRANSFER_NATIVE_SPOTIFY_PROFILE
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_deref()
+        .map(native_cooldown)
+}
+
+fn restore_cooldown(journal: &Journal, spotify_profile: &str) -> Result<()> {
+    if let Some(deadline) = journal.get::<i64>(WEB_RESUME, "").map_err(message)? {
         let remaining = deadline.saturating_sub(chrono::Utc::now().timestamp());
-        if remaining > 0 && spotify_cooldown_seconds().unwrap_or_default() < remaining as u64 {
-            crate::providers::transfer::restore_spotify_cooldown(std::time::Duration::from_secs(
-                remaining as u64,
-            ));
+        if remaining > 0 && web_cooldown_seconds().unwrap_or_default() < remaining as u64 {
+            restore_spotify_cooldown(Duration::from_secs(remaining as u64));
+        }
+    }
+    if let Some(deadline) = journal.get::<i64>(NATIVE_RESUME, "").map_err(message)? {
+        let now = chrono::Utc::now().timestamp_millis();
+        let remaining = deadline.saturating_sub(now);
+        if remaining > 0 {
+            let quota = journal
+                .get::<i64>(NATIVE_RESUME, "quota")
+                .map_err(message)?
+                .is_some_and(|deadline| deadline > now);
+            restore_native_cooldown(
+                spotify_profile,
+                Duration::from_millis(remaining as u64),
+                quota,
+            );
         }
     }
     Ok(())
 }
 
 fn finish_request<T>(journal: &Journal, result: Result<T>) -> Result<T> {
-    if let Some(seconds) = spotify_cooldown_seconds() {
+    if let Some(native) = active_native_cooldown() {
+        if let Some((remaining, quota)) = native {
+            let deadline = chrono::Utc::now()
+                .timestamp_millis()
+                .saturating_add(i64::try_from(remaining.as_millis()).unwrap_or(i64::MAX))
+                .saturating_add(1);
+            let mut values = vec![("", deadline.to_string())];
+            if quota {
+                values.push(("quota", deadline.to_string()));
+            }
+            journal.save(NATIVE_RESUME, values).map_err(message)?;
+        }
+    } else if let Some(seconds) = web_cooldown_seconds() {
         let deadline = chrono::Utc::now()
             .timestamp()
             .saturating_add(i64::try_from(seconds).unwrap_or(i64::MAX))
             .saturating_add(1);
         let previous = journal
-            .get::<i64>("spotify-web-resume", "")
+            .get::<i64>(WEB_RESUME, "")
             .map_err(message)?
             .unwrap_or_default();
         if deadline > previous.saturating_add(2) {
-            journal
-                .put("spotify-web-resume", "", &deadline)
-                .map_err(message)?;
+            journal.put(WEB_RESUME, "", &deadline).map_err(message)?;
         }
     }
     result
@@ -372,7 +447,7 @@ pub(crate) fn playlists(
     let source = usize::from(direction == Direction::YandexToSpotify);
     let lists = finish_request(
         &engine.journal,
-        engine.api[source].source_playlists(cancel).map_err(message),
+        engine.api[source].playlists(cancel).map_err(message),
     )?;
     engine.guard()?;
     Ok(lists
@@ -443,7 +518,7 @@ pub(crate) fn pending(expected: Expected<'_>) -> Result<Option<Request>> {
     let Some(journal) = settings(expected)? else {
         return Ok(None);
     };
-    restore_cooldown(&journal)?;
+    restore_cooldown(&journal, &expected.0)?;
     Ok(journal
         .get::<Option<Request>>("pending", "")
         .map_err(message)?

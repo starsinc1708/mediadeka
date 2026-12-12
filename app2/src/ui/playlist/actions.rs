@@ -60,6 +60,7 @@ impl MainView {
             ui.menu = None;
             ui.edit = None;
             ui.edit_return_focus = None;
+            ui.spotify.clear();
             ui.notice = None;
             ui.open = None;
             ui.pending_offset = None;
@@ -260,6 +261,7 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.dismiss_spotify_editor(window, cx);
         let ui = &mut self.playlist;
         if ui.local_busy {
             return;

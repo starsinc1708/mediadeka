@@ -28,6 +28,7 @@ pub(crate) use spotify::track_radio as spotify_track_radio;
 #[cfg(all(test, windows, feature = "capture"))]
 pub(crate) use spotify::use_loopback_for_test as use_spotify_loopback_for_test;
 mod spotify;
+pub(crate) use spotify::PlaylistAdapter as SpotifyPlaylistAdapter;
 pub(crate) use spotify::connect as spotify_connect;
 mod streams;
 pub(crate) mod torrserver;

@@ -632,6 +632,53 @@ fn recording() -> ObjectRef {
 }
 
 #[test]
+fn removing_playlist_snapshot_preserves_a_newer_identical_copy_and_other_binding() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::open(directory.path()).unwrap();
+    let account = connect(&store, "owned");
+    let slot = "playlist:owned:12";
+    let generation = store.catalog_generation().unwrap();
+    let write = || match store
+        .save_catalog_snapshot(PROVIDER, Some(&account), REGION, slot, &"same", generation)
+        .unwrap()
+    {
+        CatalogSave::Stored { saved_at_ms, .. } => saved_at_ms,
+        _ => panic!("expected a stored playlist"),
+    };
+    let before = write();
+    let newer = write();
+    assert!(newer > before);
+    assert!(
+        !store
+            .remove_catalog_snapshot_version(&account, REGION, slot, before, generation)
+            .unwrap()
+    );
+    let successor = connect(&store, "owned");
+    assert!(
+        !store
+            .remove_catalog_snapshot_version(&account, REGION, slot, newer, generation)
+            .unwrap()
+    );
+    assert!(
+        !store
+            .remove_catalog_snapshot_version(&successor, REGION, slot, newer, generation + 1)
+            .unwrap()
+    );
+    assert_eq!(
+        store
+            .music_snapshot::<String>(PROVIDER, Some(&successor), REGION, slot)
+            .unwrap()
+            .as_deref(),
+        Some("same")
+    );
+    assert!(
+        store
+            .remove_catalog_snapshot_version(&successor, REGION, slot, newer, generation)
+            .unwrap()
+    );
+}
+
+#[test]
 fn previous_snapshot_survives_the_freshness_migration() {
     let directory = tempfile::tempdir().unwrap();
     let previous = super::super::MIGRATIONS
@@ -966,6 +1013,7 @@ fn collections_playlists_and_music_pages_survive_restart_within_their_scope() {
         owner: None,
         artwork: None,
         link: None,
+        source_revision: None,
         tracks: vec![track.clone()],
     };
     let mut page = MusicPage::new(recording(), track.title.clone());

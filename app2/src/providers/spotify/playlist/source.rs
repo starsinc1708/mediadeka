@@ -2,7 +2,6 @@ use super::*;
 use crate::providers::transfer::{
     PlaylistContent, TransferPlaylist, TransferTrack, unavailable_title,
 };
-use base64::{Engine as _, engine::general_purpose::STANDARD};
 
 pub(super) fn validate_root(
     list: &SelectedListContent,
@@ -17,20 +16,19 @@ pub(super) fn validate_root(
         .contents
         .as_ref()
         .ok_or_else(|| invalid_response(PROVIDER))?;
-    if usize::try_from(content.pos()) != Ok(offset)
+    if list.multiple_heads()
+        || list.changes_require_resync()
+        || list.revision().is_empty()
+        || usize::try_from(content.pos()) != Ok(offset)
         || offset + content.items.len() > total
         || content.items.len() != content.meta_items.len()
-        || content
-            .items
-            .iter()
-            .zip(&content.meta_items)
-            .any(|(item, meta)| {
-                item.uri().starts_with("spotify:playlist:")
-                    && (!matches!(
-                        SpotifyUri::from_uri(item.uri()),
-                        Ok(SpotifyUri::Playlist { .. })
-                    ) || nonempty(meta.attributes.name()).is_none())
-            })
+        || content.items.iter().any(|item| {
+            item.uri().starts_with("spotify:playlist:")
+                && !matches!(
+                    SpotifyUri::from_uri(item.uri()),
+                    Ok(SpotifyUri::Playlist { .. })
+                )
+        })
     {
         return Err(invalid_response(PROVIDER));
     }
@@ -47,20 +45,36 @@ pub(super) fn validate_root(
     Ok(())
 }
 
-pub(in crate::providers::spotify) async fn read(
+pub(crate) type Occurrence = (String, Option<String>);
+
+pub(super) enum Read {
+    Header,
+    Order,
+    Tracks,
+}
+
+pub(super) async fn read(
     session: &Session,
     id: &str,
-) -> Result<PlaylistContent, ProviderError> {
+    mode: Read,
+) -> Result<(PlaylistContent, Vec<Occurrence>), ProviderError> {
     let playlist_id = SpotifyId::from_base62(id).map_err(|_| invalid_response(PROVIDER))?;
     let first = page(session, &playlist_id, 0).await?;
+    let owned = first.owner_username() == session.username();
+    let private = if owned {
+        native::private(session, id).await?
+    } else {
+        None
+    };
+    let mut positions_seen = Vec::new();
     let mut result = PlaylistContent {
         playlist: TransferPlaylist {
             id: id.to_owned(),
             title: nonempty(first.attributes.name()).ok_or_else(|| invalid_response(PROVIDER))?,
             description: nonempty(first.attributes.description()),
             artwork: playlist_artwork(&first.attributes),
-            private: None,
-            owned: first.owner_username() == session.username(),
+            private,
+            owned,
             track_count: Some(
                 first
                     .length
@@ -71,12 +85,23 @@ pub(in crate::providers::spotify) async fn read(
         revision: (!first.revision().is_empty()).then(|| STANDARD.encode(first.revision())),
         tracks: vec![],
     };
+    if matches!(mode, Read::Header) {
+        return Ok((result, positions_seen));
+    }
     let mut cache = HashMap::new();
     walk(session, &playlist_id, first, async |items, _, _, _| {
         let ids = items
             .iter()
             .map(|item| track_id(item.uri()))
             .collect::<Vec<_>>();
+        if matches!(mode, Read::Order) {
+            positions_seen.extend(
+                items.iter().zip(ids).map(|(item, id)| {
+                    (id.unwrap_or_else(|| item.uri().to_owned()), added_at(item))
+                }),
+            );
+            return Ok(());
+        }
         let mut missing = Vec::new();
         for id in ids.iter().flatten() {
             if let std::collections::hash_map::Entry::Vacant(slot) = cache.entry(id.clone()) {
@@ -93,7 +118,7 @@ pub(in crate::providers::spotify) async fn read(
         Ok(())
     })
     .await?;
-    Ok(result)
+    Ok((result, positions_seen))
 }
 
 fn positions(

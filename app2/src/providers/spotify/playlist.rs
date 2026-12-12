@@ -3,6 +3,10 @@ use std::{
     time::Duration,
 };
 
+use crate::model::reference::{valid_id, valid_playlist_id};
+use crate::providers::transfer::{self, TransferPlaylist};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use image::{ImageReader, Limits, codecs::jpeg::JpegEncoder, imageops::FilterType};
 use librespot_core::{Error, Session, SpotifyId, SpotifyUri};
 use librespot_protocol::{
     extension_kind::ExtensionKind,
@@ -10,8 +14,8 @@ use librespot_protocol::{
     playlist4_external::{Item, ListAttributes, SelectedListContent},
 };
 use protobuf::Message;
+use std::io::Cursor;
 use tokio::time::timeout;
-use ureq::http::Method;
 
 use crate::model::{Media, ObjectKind, ObjectRef, Playlist, PlaylistOwner, PlaylistTrack};
 use crate::providers::{
@@ -27,86 +31,166 @@ use super::{
     metadata,
 };
 
-pub(super) mod source;
+pub(super) mod adapter;
+mod changes;
+mod native;
+mod source;
+pub(super) mod web;
+
+const MAX_COVER_BYTES: usize = 256_000;
+
+fn validate_playlist(id: &str) -> Result<(), ProviderError> {
+    valid_playlist_id(PROVIDER, id)
+        .then_some(())
+        .ok_or_else(|| transfer::invalid_input(PROVIDER))
+}
+
+pub(super) fn track_uris(tracks: &[String]) -> Result<Vec<String>, ProviderError> {
+    tracks
+        .iter()
+        .map(|id| {
+            if !valid_id(PROVIDER, ObjectKind::Track, id) {
+                return Err(transfer::invalid_input(PROVIDER));
+            }
+            Ok(format!("spotify:track:{id}"))
+        })
+        .collect()
+}
+
+fn cover_payload(bytes: &[u8]) -> Result<Vec<u8>, ProviderError> {
+    let mut reader = ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(|_| invalid_response(PROVIDER))?;
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(4096);
+    limits.max_image_height = Some(4096);
+    limits.max_alloc = Some(80 * 1024 * 1024);
+    reader.limits(limits);
+    let image = reader.decode().map_err(|_| invalid_response(PROVIDER))?;
+    for (size, quality) in [(640, 85), (480, 75), (320, 70)] {
+        let resized = image
+            .resize_to_fill(size, size, FilterType::Triangle)
+            .into_rgb8();
+        let mut bytes = Vec::new();
+        JpegEncoder::new_with_quality(&mut bytes, quality)
+            .encode_image(&resized)
+            .map_err(|_| invalid_response(PROVIDER))?;
+        if bytes.len().div_ceil(3) * 4 <= MAX_COVER_BYTES {
+            return Ok(bytes);
+        }
+    }
+    Err(invalid_response(PROVIDER))
+}
 
 const PAGE_SIZE: usize = 100;
 const PAGE_TIMEOUT: Duration = Duration::from_secs(15);
 
-pub(super) async fn library_cards(
-    session: &Session,
-    limit: Option<usize>,
-) -> Result<Vec<HomeItem>, ProviderError> {
-    Ok(root_cards(session, limit, false)
-        .await?
-        .into_iter()
-        .map(|entry| HomeItem {
-            id: format!("spotify:playlist:{}", entry.id),
-            title: entry.title,
-            subtitle: String::new(),
-            url: Some(format!("https://open.spotify.com/playlist/{}", entry.id)),
-            artwork: entry.artwork,
-        })
-        .collect())
+impl adapter::PlaylistAdapter<'_> {
+    pub(super) async fn library_cards(
+        session: &Session,
+        limit: Option<usize>,
+    ) -> Result<Vec<HomeItem>, ProviderError> {
+        Ok(root(session, limit)
+            .await?
+            .cards()
+            .into_iter()
+            .map(|entry| HomeItem {
+                id: format!("spotify:playlist:{}", entry.id),
+                title: entry.title,
+                subtitle: String::new(),
+                url: Some(format!("https://open.spotify.com/playlist/{}", entry.id)),
+                artwork: entry.artwork,
+            })
+            .collect())
+    }
 }
 
-pub(super) async fn root_cards(
-    session: &Session,
-    limit: Option<usize>,
-    strict: bool,
-) -> Result<Vec<crate::providers::transfer::TransferPlaylist>, ProviderError> {
+struct RootEntry {
+    card: TransferPlaylist,
+    position: i32,
+    editable: bool,
+    published: bool,
+}
+
+struct Root {
+    entries: Vec<RootEntry>,
+    revision: Vec<u8>,
+}
+
+impl Root {
+    fn cards(self) -> Vec<TransferPlaylist> {
+        let mut seen = HashSet::new();
+        self.entries
+            .into_iter()
+            .map(|e| e.card)
+            .filter(|card| seen.insert(card.id.clone()))
+            .collect()
+    }
+
+    fn find(&self, id: &str) -> Option<&RootEntry> {
+        self.entries.iter().find(|row| row.card.id == id)
+    }
+}
+
+fn root_path(session: &Session) -> String {
+    let name: String =
+        url::form_urlencoded::byte_serialize(session.username().as_bytes()).collect();
+    format!("/playlist/v2/user/{name}/rootlist")
+}
+
+async fn root(session: &Session, limit: Option<usize>) -> Result<Root, ProviderError> {
     let username = session.username();
     let mut snapshot = None;
     let mut entries = Vec::new();
     let mut offset = 0;
-    let mut seen = HashSet::new();
-    for _ in 0..crate::providers::collections::MAX_PAGES {
-        let bytes = timeout(
-            PAGE_TIMEOUT,
-            session.spclient().get_rootlist(offset, Some(PAGE_SIZE)),
-        )
-        .await
-        .map_err(|_| timed_out())?
-        .map_err(service_error)?;
-        let list = SelectedListContent::parse_from_bytes(&bytes)
-            .map_err(|_| invalid_response(PROVIDER))?;
-        if strict {
-            source::validate_root(&list, offset, &mut snapshot)?;
-        }
-        let playlist_cards = list
+    for _ in 0..MAX_PAGES {
+        let path = format!(
+            "{}?decorate=revision,attributes,length,owner,capabilities,status_code&from={offset}&length={PAGE_SIZE}",
+            root_path(session)
+        );
+        let list = get(session, &path).await?;
+        source::validate_root(&list, offset, &mut snapshot)?;
+        for (index, (entry, meta)) in list
             .contents
             .items
             .iter()
             .zip(&list.contents.meta_items)
-            .filter_map(|(entry, meta)| {
-                let SpotifyUri::Playlist { id, .. } = SpotifyUri::from_uri(entry.uri()).ok()?
-                else {
-                    return None;
-                };
-                let id = id.to_base62();
-                let title = nonempty(meta.attributes.name())?;
-                Some(crate::providers::transfer::TransferPlaylist {
-                    id,
+            .enumerate()
+        {
+            let Ok(SpotifyUri::Playlist { id, .. }) = SpotifyUri::from_uri(entry.uri()) else {
+                continue;
+            };
+            let Some(title) = nonempty(meta.attributes.name()) else {
+                continue;
+            };
+            let owned = meta.owner_username() == username;
+            entries.push(RootEntry {
+                position: i32::try_from(offset + index).map_err(|_| invalid_response(PROVIDER))?,
+                published: entry.attributes.public(),
+                editable: meta.capabilities.can_edit_items.unwrap_or(owned),
+                card: TransferPlaylist {
+                    id: id.to_base62(),
                     title,
                     description: nonempty(meta.attributes.description()),
                     artwork: playlist_artwork(&meta.attributes),
                     track_count: meta.length.and_then(|n| usize::try_from(n).ok()),
                     private: None,
-                    owned: meta.owner_username() == username,
-                })
+                    owned,
+                },
             });
-        let remaining = limit.map_or(usize::MAX, |limit| limit.saturating_sub(entries.len()));
-        entries.extend(
-            playlist_cards
-                .filter(|card| seen.insert(card.id.clone()))
-                .take(remaining),
-        );
+            if limit == Some(entries.len()) {
+                break;
+            }
+        }
         let count = list.contents.items.len();
         offset += count;
         if limit == Some(entries.len())
-            || (!list.contents.truncated()
-                && usize::try_from(list.length()).is_ok_and(|length| offset >= length))
+            || (!list.contents.truncated() && usize::try_from(list.length()) == Ok(offset))
         {
-            return Ok(entries);
+            return Ok(Root {
+                entries,
+                revision: list.revision().to_vec(),
+            });
         }
         if count == 0 {
             return Err(invalid_response(PROVIDER));
@@ -115,46 +199,75 @@ pub(super) async fn root_cards(
     Err(invalid_response(PROVIDER))
 }
 
-pub(super) async fn load(session: &Session, id: &str) -> Result<Playlist, ProviderError> {
-    load_with_progress(session, id, &mut |_| Ok(())).await
+pub(super) fn conflict() -> ProviderError {
+    ProviderError::new(
+        ErrorKind::Rejected,
+        crate::tr!("provider.spotify.playlist-changed"),
+    )
 }
 
-pub(super) async fn load_with_progress(
-    session: &Session,
-    id: &str,
-    progress: &mut PlaylistProgress<'_>,
-) -> Result<Playlist, ProviderError> {
-    let playlist_id = SpotifyId::from_base62(id).map_err(|_| invalid_response(PROVIDER))?;
-    let first = page(session, &playlist_id, 0).await?;
-    let mut list = Playlist {
-        name: nonempty(first.attributes.name()).ok_or_else(|| invalid_response(PROVIDER))?,
-        owner: nonempty(first.owner_username()).map(PlaylistOwner::Named),
-        artwork: playlist_artwork(&first.attributes),
-        link: Some(format!("https://open.spotify.com/playlist/{id}")),
-        tracks: Vec::new(),
+async fn get(session: &Session, path: &str) -> Result<SelectedListContent, ProviderError> {
+    let read = || {
+        super::client::request(
+            session,
+            super::client::Request::Playlist {
+                path,
+                payload: None,
+            },
+        )
     };
-    let mut metadata = HashMap::new();
-    walk(
-        session,
-        &playlist_id,
-        first,
-        async |items, offset, total, last| {
-            metadata_for_page(session, items.iter().map(Item::uri), &mut metadata).await?;
-            list.tracks
-                .extend(items.iter().map(|entry| playlist_track(entry, &metadata)));
-            if !last && list.tracks.len() < total {
-                progress(PlaylistPage {
-                    playlist: &list,
-                    tracks: &list.tracks[offset..],
-                    offset,
-                    total: Some(total),
-                })?;
-            }
-            Ok(())
-        },
-    )
-    .await?;
-    Ok(list)
+    let bytes = match timeout(PAGE_TIMEOUT, read()).await {
+        Ok(result) => result?,
+        Err(_) => {
+            session.spclient().flush_accesspoint().await;
+            timeout(PAGE_TIMEOUT, read())
+                .await
+                .map_err(|_| timed_out())??
+        }
+    };
+    SelectedListContent::parse_from_bytes(&bytes).map_err(|_| invalid_response(PROVIDER))
+}
+
+impl adapter::PlaylistAdapter<'_> {
+    pub(super) async fn load_with_progress(
+        session: &Session,
+        id: &str,
+        progress: &mut PlaylistProgress<'_>,
+    ) -> Result<Playlist, ProviderError> {
+        let playlist_id = SpotifyId::from_base62(id).map_err(|_| invalid_response(PROVIDER))?;
+        let first = page(session, &playlist_id, 0).await?;
+        let mut list = Playlist {
+            name: nonempty(first.attributes.name()).ok_or_else(|| invalid_response(PROVIDER))?,
+            owner: nonempty(first.owner_username()).map(PlaylistOwner::Named),
+            artwork: playlist_artwork(&first.attributes),
+            link: Some(format!("https://open.spotify.com/playlist/{id}")),
+            source_revision: (!first.revision().is_empty())
+                .then(|| STANDARD.encode(first.revision())),
+            tracks: Vec::new(),
+        };
+        let mut metadata = HashMap::new();
+        walk(
+            session,
+            &playlist_id,
+            first,
+            async |items, offset, total, last| {
+                metadata_for_page(session, items.iter().map(Item::uri), &mut metadata).await?;
+                list.tracks
+                    .extend(items.iter().map(|entry| playlist_track(entry, &metadata)));
+                if !last && list.tracks.len() < total {
+                    progress(PlaylistPage {
+                        playlist: &list,
+                        tracks: &list.tracks[offset..],
+                        offset,
+                        total: Some(total),
+                    })?;
+                }
+                Ok(())
+            },
+        )
+        .await?;
+        Ok(list)
+    }
 }
 
 async fn walk(
@@ -164,6 +277,7 @@ async fn walk(
     mut visit: impl AsyncFnMut(Vec<Item>, usize, usize, bool) -> Result<(), ProviderError>,
 ) -> Result<(), ProviderError> {
     let revision = first.revision().to_vec();
+    let expected_length = first.length.ok_or_else(|| invalid_response(PROVIDER))?;
     let mut offset = 0;
     let mut pages = 0usize;
     loop {
@@ -181,9 +295,11 @@ async fn walk(
             .take()
             .ok_or_else(|| invalid_response(PROVIDER))?;
         let next = offset + content.items.len();
-        if content
-            .pos
-            .is_some_and(|p| usize::try_from(p) != Ok(offset))
+        if first.multiple_heads()
+            || first.changes_require_resync()
+            || content
+                .pos
+                .is_some_and(|p| usize::try_from(p) != Ok(offset))
             || next > total
             || (next == offset && (content.truncated() || next < total))
         {
@@ -198,7 +314,7 @@ async fn walk(
         first = page(session, playlist_id, next).await?;
         if revision.is_empty()
             || first.revision() != revision
-            || usize::try_from(first.length()) != Ok(total)
+            || first.length != Some(expected_length)
         {
             return Err(ProviderError::new(
                 ErrorKind::InvalidResponse,
@@ -214,19 +330,10 @@ async fn page(
     offset: usize,
 ) -> Result<SelectedListContent, ProviderError> {
     let endpoint = format!(
-        "/playlist/v2/playlist/{}?decorate=revision,attributes,length,owner&from={offset}&length={PAGE_SIZE}",
+        "/playlist/v2/playlist/{}?decorate=revision,attributes,length,owner,capabilities&from={offset}&length={PAGE_SIZE}",
         id.to_base62()
     );
-    let bytes = timeout(
-        PAGE_TIMEOUT,
-        session
-            .spclient()
-            .request(&Method::GET, &endpoint, None, None),
-    )
-    .await
-    .map_err(|_| timed_out())?
-    .map_err(service_error)?;
-    SelectedListContent::parse_from_bytes(&bytes).map_err(|_| invalid_response(PROVIDER))
+    get(session, &endpoint).await
 }
 
 pub(super) async fn metadata_for_page<'a>(
@@ -256,13 +363,17 @@ pub(super) async fn metadata_for_page<'a>(
     Ok(())
 }
 
+fn added_at(entry: &Item) -> Option<String> {
+    chrono::DateTime::from_timestamp_millis(entry.attributes.timestamp())
+        .filter(|_| entry.attributes.timestamp() > 0)
+        .map(|date| date.to_rfc3339())
+}
+
 fn playlist_track(
     entry: &Item,
     metadata: &HashMap<String, Option<PlaylistTrack>>,
 ) -> PlaylistTrack {
-    let added = chrono::DateTime::from_timestamp_millis(entry.attributes.timestamp())
-        .filter(|_| entry.attributes.timestamp() > 0)
-        .map(|date| date.to_rfc3339());
+    let added = added_at(entry);
     let track = metadata
         .get(entry.uri())
         .and_then(Option::as_ref)

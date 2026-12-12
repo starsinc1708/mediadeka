@@ -46,9 +46,7 @@ impl Engine<'_> {
             if !selected.insert(id) {
                 continue;
             }
-            let mut list = self.api[from]
-                .source_playlist(id, self.cancel)
-                .map_err(message)?;
+            let mut list = self.api[from].playlist(id, self.cancel).map_err(message)?;
             list.playlist.id = id.clone();
             let target = self
                 .journal

@@ -332,9 +332,11 @@ fn append_bound(
         id: playlist.clone(),
     };
     let already_present = if verify_membership {
-        let tracks = playlist_edit::present(provider, credentials, playlist, cancelled).map_err(
-            |error| WriteError::Retryable(trf!("playlist.membership.check-failed", error = error)),
-        )?;
+        let tracks =
+            playlist_edit::present(provider, credentials, &active.profile, playlist, cancelled)
+                .map_err(|error| {
+                    WriteError::Retryable(trf!("playlist.membership.check-failed", error = error))
+                })?;
         verify()?;
         is_present(&tracks, track, aliases, |id| {
             playlist_edit::membership_id(provider, id)
@@ -470,9 +472,14 @@ fn apply_batch(target: &BatchTarget) -> Result<(usize, Option<String>), String> 
     let store = Store::open_default().map_err(message)?;
     let cancelled = AtomicBool::new(false);
     let (active, credentials) = access(&store, &target.account, &cancelled).map_err(message)?;
-    let present =
-        playlist_edit::present(active.provider, &credentials, &target.playlist, &cancelled)
-            .map_err(|error| trf!("playlist.membership.check-failed", error = error))?;
+    let present = playlist_edit::present(
+        active.provider,
+        &credentials,
+        &active.profile,
+        &target.playlist,
+        &cancelled,
+    )
+    .map_err(|error| trf!("playlist.membership.check-failed", error = error))?;
     current_binding(&store, &active)?;
     playlist_edit::verify_writable(
         active.provider,
@@ -482,6 +489,54 @@ fn apply_batch(target: &BatchTarget) -> Result<(usize, Option<String>), String> 
         &cancelled,
     )
     .map_err(message)?;
+    if active.provider == ProviderId::Spotify {
+        let _lock = store
+            .lock_connection(active.provider, &cancelled)
+            .map_err(message)?
+            .ok_or_else(|| tr!("playlist-backend.account-busy").to_owned())?;
+        let missing: Vec<_> = target
+            .tracks
+            .iter()
+            .filter(|(track, aliases)| !is_present(&present, track, aliases, str::to_owned))
+            .map(|(track, _)| track.clone())
+            .collect();
+        let mut done = target.tracks.len() - missing.len();
+        let adapter = crate::providers::SpotifyPlaylistAdapter::new(
+            &credentials,
+            &active.profile,
+            &cancelled,
+        );
+        let cached = super::PlaylistScope::for_source(
+            &store,
+            active.provider,
+            Some(active.clone()),
+            &target.playlist,
+            &crate::music::region(),
+        )
+        .ok()
+        .and_then(|scope| scope.cached().ok().flatten().map(|value| (scope, value)));
+        let mut failure = None;
+        for batch in missing.chunks(100) {
+            let result = adapter.append_missing(&target.playlist, batch, || {
+                current_binding(&store, &active).map_err(|message| {
+                    crate::providers::ProviderError {
+                        kind: crate::providers::ErrorKind::InvalidInput,
+                        message,
+                    }
+                })
+            });
+            if let Err(error) = result {
+                failure = Some(message(error));
+                break;
+            }
+            done += batch.len();
+        }
+        if let Some((scope, previous)) = cached {
+            let _ = scope.remove_snapshot(&previous);
+        }
+        current_binding(&store, &active)?;
+        return Ok((done, failure));
+    }
     let mut done = 0;
     let mut error = None;
     for (track, aliases) in &target.tracks {
@@ -542,12 +597,12 @@ fn access(
 ) -> Result<(Account, Credentials), WriteError> {
     current_binding(store, account).map_err(WriteError::Unavailable)?;
     if account.provider == ProviderId::Spotify {
-        return spotify_access::prepare_for_account(store, account, cancelled, None).map_err(
-            |error| match error {
+        return spotify_access::playlist_access(store, account, cancelled).map_err(|error| {
+            match error {
                 spotify_access::AccessError::Provider(error) => WriteError::Provider(error),
                 spotify_access::AccessError::Store(error) => WriteError::Retryable(message(error)),
-            },
-        );
+            }
+        });
     }
     let credentials = store
         .credentials(account)

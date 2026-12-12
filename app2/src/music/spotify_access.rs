@@ -32,6 +32,23 @@ impl fmt::Display for AccessError {
     }
 }
 
+pub(crate) fn playlist_access(
+    store: &Store,
+    account: &Account,
+    cancelled: &AtomicBool,
+) -> Result<(Account, Credentials), AccessError> {
+    check_cancelled(cancelled)?;
+    let (active, credentials) = current_access(store, &account.profile.id)?;
+    if !active.same_binding(account) {
+        return Err(changed_connection());
+    }
+    if crate::providers::SpotifyPlaylistAdapter::native(&credentials) {
+        Ok((active, credentials))
+    } else {
+        prepare_for_account(store, account, cancelled, None)
+    }
+}
+
 pub(crate) fn prepare_for_account(
     store: &Store,
     account: &Account,

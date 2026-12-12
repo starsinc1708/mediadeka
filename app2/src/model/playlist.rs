@@ -10,6 +10,8 @@ pub struct Playlist {
     pub owner: Option<PlaylistOwner>,
     pub artwork: Option<String>,
     pub link: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_revision: Option<String>,
     pub tracks: Vec<PlaylistTrack>,
 }
 
@@ -126,6 +128,13 @@ mod tests {
             "name": "Saved playlist", "owner": "Saved author", "tracks": [],
         }))
         .unwrap();
+        assert_eq!(playlist.source_revision, None);
+        assert!(
+            serde_json::to_value(&playlist)
+                .unwrap()
+                .get("source_revision")
+                .is_none()
+        );
         let legacy = playlist.owner.take().unwrap();
         assert_eq!(legacy.name(), "Saved author");
         assert!(legacy.reference().is_none());
@@ -135,6 +144,7 @@ mod tests {
             reference: ObjectRef::native(ProviderId::SoundCloud, ObjectKind::Artist, "42".into())
                 .unwrap(),
         });
+        playlist.source_revision = Some("AQI=".into());
         let encoded = serde_json::to_vec(&playlist).unwrap();
         assert_eq!(
             serde_json::from_slice::<Playlist>(&encoded).unwrap(),

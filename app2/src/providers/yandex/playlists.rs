@@ -62,6 +62,7 @@ fn parse(value: &Value, id: &str) -> Result<Playlist, ProviderError> {
             .map(crate::model::PlaylistOwner::Named),
         link,
         artwork: cover(value),
+        source_revision: None,
         tracks: rows
             .iter()
             .enumerate()

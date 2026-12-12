@@ -50,6 +50,14 @@ impl MainView {
             .library_tab()
             .unwrap_or(LibraryTab::Tracks);
         let tracks = tab == LibraryTab::Tracks;
+        let editor = (tab == LibraryTab::Playlists)
+            .then(|| self.spotify_playlist_editor(window, cx))
+            .flatten();
+        let (compact_editor, editor) = if short {
+            (editor, None)
+        } else {
+            (None, editor)
+        };
         let collection = tab.collection_kind();
         let list = self.shows_library_rows();
         let track_table = self.is_tracks_table();
@@ -221,6 +229,7 @@ impl MainView {
                         }),
                 )
             })
+            .children(compact_editor)
             .when(
                 !track_table
                     && local_group.is_none()
@@ -235,6 +244,7 @@ impl MainView {
                             .gap(px(space::SM))
                             .when(tab == LibraryTab::Playlists, |row| {
                                 row.child(self.local_playlist_toolbar(cx))
+                                    .children(self.spotify_playlist_create_button(cx))
                                     .child(self.smart_playlist_commands(cx))
                             })
                             .when(filter_controls, |row| {
@@ -315,6 +325,7 @@ impl MainView {
             .when(tab == LibraryTab::Playlists, |header| {
                 header
                     .children(self.local_playlist_feedback(cx))
+                    .children(editor)
                     .children(self.playlist_shortcuts(cx))
                     .child(self.smart_playlist_definitions(&library.location.query, window, cx))
             })

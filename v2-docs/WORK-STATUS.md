@@ -9,6 +9,88 @@ sources:
 
 # Состояние работы
 
+## 0.3.2 Preview · Spotify Native · 12 декабря 2026
+
+База main 8205e50f, передача 5928c9ac. Состав выпуска в
+[сравнении с 0.3.1](https://github.com/starsinc1708/mediadeka/compare/v0.3.1...v0.3.2).
+TIM-154, TIM-155, TIM-119, TIM-122, TIM-91, TIM-141, TIM-126.
+В 32362a56 исправлена ложная отметка создания при сбое до отправки.
+После восстановления из SQLite незавершённая команда сохраняется только с
+момента начала записи. [Контракт](integrations/provider-contract.md#перенос-и-синхронизация)
+и [доступ к Spotify](integrations/http-transport.md#spotify-playlist-v2).
+
+Локальная проверка дерева до коммита версии, Windows x64, app2/target,
+capture,embedded-dxbc, журнал C:/git/release032. В тестах библиотеки 1510
+успешных и 192 специальных пропущены по умолчанию. Все 1497 успешных
+проверок 0.3.1 сохранены с учётом перемещения восьми тестов в playlist/web.
+SHA-256 тестового EXE E9897000A1623DB9E0131B03080C44F2A8899C72F41D880AF262F1FDE4882A96.
+Пройдены fmt, Clippy всех целей с -D warnings и шесть групп xtask quality.
+В cargo audit 13 разрешённых предупреждений. Живая приёмка 9c683fdb ниже
+относится к RC 1. Повторных действий с личными коллекциями для выпуска нет.
+
+Итоговые проверки Windows x64, Linux x64 и macOS ARM64 выполняются в PR
+ветки feature/spotify-native-integration в main. После сверки дерева слияния
+для [пакетов выпуска](https://github.com/starsinc1708/mediadeka/releases/tag/v0.3.2)
+нужны Windows paired с torrent-worker и libmpv, Linux/macOS package_only с
+проверкой запуска. [Происхождение](quality/artifact-provenance.md) подтверждают
+манифесты, SHA256SUMS.txt и запуски Actions для SHA слияния. Долгая сверка
+лайков и публикация в открытый профиль не входят в подтверждённые сценарии.
+
+## Spotify Native Integration · 12 декабря 2026
+
+Ветка feature/spotify-native-integration от main 8205e50f (0.3.1, #127).
+[TIM-154](https://linear.app/timofey-argus/issue/TIM-154),
+[TIM-155](https://linear.app/timofey-argus/issue/TIM-155),
+[TIM-119](https://linear.app/timofey-argus/issue/TIM-119),
+[TIM-122](https://linear.app/timofey-argus/issue/TIM-122).
+[Контракт](integrations/provider-contract.md#единый-адаптер-плейлистов-spotify)
+объединяет библиотеку, экран, меню, пакетные операции и перенос.
+[Транспорт](integrations/http-transport.md#spotify-playlist-v2) использует
+существующий вход. Сроки пауз Web API и Playlist v2 в SQLite независимы.
+
+### [Spotify Native RC 1 для Windows x64](https://github.com/starsinc1708/mediadeka/releases/tag/v0.3.1-spotify-native-rc.1)
+
+Код и ZIP — 9c683fdbe67e28f80eac4f56c5e7babc4352a30f.
+Сборка и приёмка с чистым git status --porcelain, target
+C:/git/mediadeka-open/app2/target. Сборка Build-Release.ps1 -RequireClean,
+x86_64-pc-windows-msvc/release/mediadeka.exe, embedded-dxbc, без torrent-worker.
+Локальная копия — Downloads/Mediadeka-0.3.1-spotify-native-rc.1-windows-x64.zip.
+Сверены build-info, DLL, Cargo.lock, исполняемый файл и SHA-256 актива GitHub.
+При запуске из распакованного ZIP экспорт изолированного профиля guest прошёл.
+
+| Артефакт | SHA-256 |
+| --- | --- |
+| ZIP | 31b2099c8ae8adc8d3dd0d78f1fe03751cc5b3e9054dc97687610ad32412f468 |
+| mediadeka.exe | 47b561d94a4a48dd0792f8ab1b555e64ce70f67493ce7fc6b4db1b33f1317659 |
+| Тесты библиотеки | 3543e7e9c5f5b1fec9953a4870f5d1d2d5dad08a94ecffcdf02a669a0f6db331 |
+| capture-window.exe | 4a0a1a4511786eeecd86d4e9ed74788c380fe6a6bb87eee34edb3c0b8214a8d9 |
+
+Журналы и .provenance вне Git в C:/git/spotify-native-acceptance.
+Тесты и capture с capture,embedded-dxbc. Пройдены 1509 тестов библиотеки,
+192 специальных пропущены по умолчанию. Отдельно выполнены live_native_playlist,
+live_private_transfer и live_read (rc3native, rc3rt и rc3read).
+Пройдены fmt, Clippy всех целей с -D warnings, xtask quality для legacy,
+architecture, security, gui, docs, comments. У cargo audit 13 разрешённых
+предупреждений, у release 6 предупреждений компилятора в существующем коде.
+Снимки и деревья доступности uirc3-ru и uirc3-en, 800×400 DIP при 96/144 DPI,
+AMD Radeon RX 6600M. Исправлены перекрытие плеером и фокус отмены.
+
+При первом исследовании 5193a288 скрытие из rootlist оставляло чтение
+по ссылке. Это подтверждено гостем на пустом тестовом объекте. Прежние
+списки убраны из библиотеки. Эти прогоны не засчитываются как приватные.
+На 6e4c40b8 добавлены проверка BLOCKED до заполнения, сверка ревизии
+отображённого снимка и resulting_revisions. На 9c683fdb исправлено
+возобновление частичной смены видимости. Независимое ревью подтвердило
+исправления. В RC 1 публичный контроль виден гостю, тестовый список
+возвращает 404 в данных embed. Проверены продолжение с прежним ID,
+совпадение страницы и меню, повтор добавления, две страницы из 102
+позиций, перестановка с повтором, конфликт, удаление 100 вхождений,
+имя, описание, JPEG и очистка. Приватный перенос в обоих направлениях
+Spotify ↔ Яндекс Музыка сохранил три позиции с повтором, повторная запись
+добавила ноль. Один неоднозначный вариант выбран по исходному ID.
+Повторное чтение подтвердило исходные размеры библиотек. Публичный режим
+и запись лайков в RC не проверялись. Полный CI перенесён на PR версии 0.3.2.
+
 ## 0.3.1 Preview · TIM-119, TIM-141, TIM-154, TIM-155
 
 [PR #127](https://github.com/starsinc1708/mediadeka/pull/127), feature/library-sync,

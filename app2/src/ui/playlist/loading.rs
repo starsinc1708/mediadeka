@@ -339,6 +339,9 @@ impl MainView {
         self.invalidate_listening_stats(cx);
         self.invalidate_smart_account(provider, profile, cx);
         let ui = &mut self.playlist;
+        if provider == ProviderId::Spotify {
+            ui.spotify.forget_account();
+        }
         ui.snapshots.forget_account(provider, profile);
         if let Some(open) = &mut ui.open
             && super::matches_playlist_account(&open.target.key, provider, profile)
