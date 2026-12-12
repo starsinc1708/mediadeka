@@ -1,6 +1,6 @@
 use super::{
     choices::{self, Decision},
-    matching::{Links, available, key, rank, take},
+    matching::{Links, MatchMode, available, key, rank, take},
     *,
 };
 use crate::music::normalized;
@@ -72,6 +72,23 @@ impl Engine<'_> {
     }
 
     pub(super) fn preview(&mut self, request: Request, progress: Progress<'_>) -> Result<Plan> {
+        self.preview_with_mode(request, progress, MatchMode::Manual)
+    }
+
+    pub(super) fn preview_for_sync(
+        &mut self,
+        request: Request,
+        progress: Progress<'_>,
+    ) -> Result<Plan> {
+        self.preview_with_mode(request, progress, MatchMode::BackgroundLikes)
+    }
+
+    fn preview_with_mode(
+        &mut self,
+        request: Request,
+        progress: Progress<'_>,
+        mode: MatchMode,
+    ) -> Result<Plan> {
         if (!request.likes && request.playlists.is_empty())
             || (request.direction == Direction::Both && !request.playlists.is_empty())
         {
@@ -81,7 +98,7 @@ impl Engine<'_> {
         let total = sources.iter().map(|s| s.tracks.len()).sum();
         let mut rows = Vec::with_capacity(total);
         let mut groups = Vec::new();
-        let links = Links::load(self)?;
+        let links = Links::load(self, mode)?;
         progress(0, total);
         for Source {
             from,
@@ -134,7 +151,7 @@ impl Engine<'_> {
                     self.resolve(from, &track, local, &links, &version, decision.as_ref())?;
                 if status == Status::Exact
                     && let Some(best) = candidates.first()
-                    && !super::matching::verify_cached_recording(&links, from, &source, best)
+                    && !links.accepts_recording(from, &source, best)
                 {
                     status = Status::Ambiguous;
                 }
@@ -215,9 +232,15 @@ impl Engine<'_> {
         let verify_choice = decision.filter(|saved| matches!(saved, Decision::Select(_)));
         if !local.is_empty() {
             let (status, hits) = rank(source, local, evidence);
-            let resolved = verify_choice.map_or(status == Status::Exact, |saved| {
+            let resolved = if let Some(saved) = verify_choice {
                 saved.selected(&hits).is_some()
-            });
+            } else {
+                status == Status::Exact
+                    && (!links.requires_confirmed_recording()
+                        || hits.first().is_some_and(|best| {
+                            links.accepts_recording(from, &Track::from(source), best)
+                        }))
+            };
             if resolved {
                 return Ok((status, hits));
             }

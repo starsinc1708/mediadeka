@@ -20,6 +20,13 @@ pub(super) struct Links {
     codes: HashMap<String, String>,
     canonical: HashMap<String, HashSet<String>>,
     preferred: HashMap<String, HashSet<String>>,
+    mode: MatchMode,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum MatchMode {
+    Manual,
+    BackgroundLikes,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -29,7 +36,7 @@ pub(super) struct Evidence<'a> {
 }
 
 impl Links {
-    pub fn load(engine: &Engine<'_>) -> Result<Self> {
+    pub fn load(engine: &Engine<'_>, mode: MatchMode) -> Result<Self> {
         let mut canonical = HashMap::new();
         let mut preferred = HashMap::new();
         for (a, b) in
@@ -68,6 +75,7 @@ impl Links {
             codes,
             canonical,
             preferred,
+            mode,
         })
     }
 
@@ -76,6 +84,56 @@ impl Links {
             canonical: self.canonical.get(source),
             preferred: self.preferred.get(source),
         }
+    }
+
+    pub(super) fn accepts_recording(&self, from: usize, source: &Track, target: &Track) -> bool {
+        let source_key = key(from, &source.id);
+        let target_key = key(1 - from, &target.id);
+        let source_isrc = source.isrc.as_deref().and_then(identity::normalize_isrc);
+        let target_isrc = target.isrc.as_deref().and_then(identity::normalize_isrc);
+        let source_cached = self.codes.get(&source_key);
+        let target_cached = self.codes.get(&target_key);
+        let mut codes = [
+            source_isrc.as_ref(),
+            target_isrc.as_ref(),
+            source_cached,
+            target_cached,
+        ]
+        .into_iter()
+        .flatten();
+        if codes
+            .next()
+            .is_some_and(|first| codes.any(|value| value != first))
+        {
+            return false;
+        }
+        if self.mode == MatchMode::Manual {
+            return true;
+        }
+        let mbids = source
+            .mbid
+            .as_deref()
+            .and_then(identity::normalize_mbid)
+            .zip(target.mbid.as_deref().and_then(identity::normalize_mbid));
+        if mbids
+            .as_ref()
+            .is_some_and(|(source, target)| source != target)
+        {
+            return false;
+        }
+        if (source_isrc.is_some() || source_cached.is_some())
+            && (target_isrc.is_some() || target_cached.is_some())
+        {
+            return true;
+        }
+        mbids.is_some()
+            || self.canonical.get(&source_key).is_some_and(|ids| {
+                ids.len() == 1 && ids.contains(&membership_id([SP, YA][1 - from], &target.id))
+            })
+    }
+
+    pub(super) fn requires_confirmed_recording(&self) -> bool {
+        self.mode == MatchMode::BackgroundLikes
     }
 }
 
@@ -271,26 +329,6 @@ fn conflicts(
         .is_some_and(|(a, b)| a != b)
 }
 
-pub(super) fn verify_cached_recording(
-    links: &Links,
-    from: usize,
-    source: &Track,
-    target: &Track,
-) -> bool {
-    let source_code = source.isrc.as_deref().and_then(identity::normalize_isrc);
-    let target_code = target.isrc.as_deref().and_then(identity::normalize_isrc);
-    let codes = [
-        source_code.as_ref(),
-        target_code.as_ref(),
-        links.codes.get(&key(from, &source.id)),
-        links.codes.get(&key(1 - from, &target.id)),
-    ];
-    let mut valid = codes.into_iter().flatten();
-    valid
-        .next()
-        .is_none_or(|first| valid.all(|value| value == first))
-}
-
 pub(super) fn available(tracks: &[TransferTrack], to: usize) -> HashMap<String, usize> {
     let mut counts = HashMap::new();
     for id in tracks.iter().filter_map(|t| t.id.as_deref()) {
@@ -328,13 +366,60 @@ mod tests {
                 (key(0, "s"), "USABC1234567".into()),
                 (key(1, "42"), "USABC1234568".into()),
             ]),
+            mode: MatchMode::Manual,
         };
         let source = track("s");
         let target = track("42:9");
-        assert!(!verify_cached_recording(&links, 0, &source, &target));
-        assert!(!verify_cached_recording(&links, 1, &target, &source));
+        assert!(!links.accepts_recording(0, &source, &target));
+        assert!(!links.accepts_recording(1, &target, &source));
         links.codes.insert(key(1, "42"), "USABC1234567".into());
-        assert!(verify_cached_recording(&links, 0, &source, &target));
+        assert!(links.accepts_recording(0, &source, &target));
+    }
+
+    #[test]
+    fn background_matching_requires_two_sides_to_confirm_the_same_recording() {
+        let track = |id: &str| {
+            Track::from(&TransferTrack {
+                id: Some(id.into()),
+                ..Default::default()
+            })
+        };
+        let mut source = track("s");
+        let mut target = track("42:9");
+        let mut links = Links {
+            canonical: HashMap::new(),
+            preferred: HashMap::from([(key(0, "s"), HashSet::from(["42".into()]))]),
+            codes: HashMap::new(),
+            mode: MatchMode::BackgroundLikes,
+        };
+        assert!(!links.accepts_recording(0, &source, &target));
+        source.isrc = Some("USABC1234567".into());
+        assert!(!links.accepts_recording(0, &source, &target));
+        links.codes.insert(key(1, "42"), "USABC1234567".into());
+        assert!(links.accepts_recording(0, &source, &target));
+        links.codes.insert(key(1, "42"), "USABC1234568".into());
+        assert!(!links.accepts_recording(0, &source, &target));
+        links.codes.clear();
+
+        source.mbid = Some("106248da-2075-42ec-aec5-17b06965c022".into());
+        target.mbid = source.mbid.clone();
+        assert!(links.accepts_recording(0, &source, &target));
+        target.mbid = Some("106248da-2075-42ec-aec5-17b06965c023".into());
+        target.isrc = source.isrc.clone();
+        assert!(!links.accepts_recording(0, &source, &target));
+        target.isrc = None;
+        target.mbid = None;
+
+        links
+            .canonical
+            .insert(key(0, "s"), HashSet::from(["42".into()]));
+        assert!(links.accepts_recording(0, &source, &target));
+        links
+            .canonical
+            .get_mut(&key(0, "s"))
+            .unwrap()
+            .insert("43".into());
+        assert!(!links.accepts_recording(0, &source, &target));
     }
 
     #[test]
