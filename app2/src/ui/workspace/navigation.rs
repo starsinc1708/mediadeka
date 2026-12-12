@@ -400,14 +400,15 @@ impl MainView {
                                 "home-accounts",
                                 self.accounts_card(home, compact, cx),
                             )))
-                        }),
+                        })
+                        .child(self.reveal_sidebar_focus(
+                            TRANSFER.id,
+                            self.music_nav_link(TRANSFER, 20, compact, sidebar, cx),
+                        )),
                 )
             })
             .child(div().h(px(GAP)).flex_none())
-            .when(!video, |rail| {
-                rail.child(self.music_nav_link(TRANSFER, 18, compact, sidebar, cx))
-            })
-            .child(self.music_nav_link(SETTINGS, 19, compact, sidebar, cx))
+            .child(self.music_nav_link(SETTINGS, 21, compact, sidebar, cx))
             .pb(px(if dense { GAP } else { outer_inset }))
     }
 
