@@ -117,8 +117,8 @@ async fn check_independent_startup(cx: &mut AsyncApp) -> gpui::Result<()> {
         open_capture_window(
             cx,
             CaptureLayout {
-                width: 900,
-                height: 600,
+                width: 900.0,
+                height: 600.0,
                 reduced_motion: true,
             },
         )

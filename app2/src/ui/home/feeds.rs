@@ -252,9 +252,9 @@ impl MainView {
         let Some((home, busy)) = self.state.home_view() else {
             return;
         };
-        let active = FeedSource::active(home);
+        let active = FeedSource::active_feed(home);
         self.home.feeds.0.retain(|source, entry| {
-            if source.is_active(&active, home) {
+            if active.as_ref() == Some(source) {
                 if busy {
                     return true;
                 }
