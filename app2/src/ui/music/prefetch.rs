@@ -462,6 +462,12 @@ impl CatalogPrefetch {
                     _ => None,
                 };
                 scheduler.efficiency.finished(epoch, bytes, receipt);
+                let recheck_at = result.recheck_at(Instant::now());
+                if matches!(result, WarmResult::RateLimited(_)) {
+                    scheduler
+                        .backoff
+                        .rate_limited(active_key.object.provider, recheck_at);
+                }
                 if scheduler
                     .retiring
                     .as_ref()
@@ -474,7 +480,6 @@ impl CatalogPrefetch {
                 let cancelled = stopped.load(Ordering::Relaxed);
                 scheduler.active = None;
                 if !cancelled {
-                    let recheck_at = result.recheck_at(Instant::now());
                     let loaded = matches!(&result, WarmResult::Ready { .. });
                     let network_failed = matches!(&result, WarmResult::FailedNetwork);
                     scheduler
@@ -487,10 +492,7 @@ impl CatalogPrefetch {
                     {
                         artwork::prefetch(&cover, ArtworkPrefetch::Hero, 1., cx);
                     }
-                    scheduler.recent.push_back((active_key, recheck_at));
-                    if scheduler.recent.len() > RECENT_LIMIT {
-                        scheduler.recent.pop_front();
-                    }
+                    scheduler.remember(active_key, recheck_at);
                 }
                 scheduler.drive(cx);
             });
@@ -501,6 +503,18 @@ impl CatalogPrefetch {
             cancelled,
             _task: task,
         });
+    }
+
+    fn remember(&mut self, key: Key, until: Instant) {
+        self.recent.push_back((key, until));
+        if self.recent.len() > RECENT_LIMIT {
+            self.recent.pop_front();
+        }
+    }
+
+    fn reset_recency(&mut self) {
+        self.recent.clear();
+        self.backoff.reset_failures();
     }
 
     fn observe(&mut self, receipt: Receipt) {
@@ -727,8 +741,7 @@ impl MainView {
         scheduler.nearby.clear();
         scheduler.queue.clear();
         scheduler.maintenance.clear();
-        scheduler.recent.clear();
-        scheduler.backoff = Default::default();
+        scheduler.reset_recency();
         scheduler.efficiency.invalidate();
         scheduler.cancel_obsolete();
     }
@@ -832,9 +845,10 @@ mod tests {
     }
 
     #[test]
-    fn rate_limited_target_keeps_the_transport_deadline_and_other_targets_can_run() {
+    fn retry_after_survives_target_eviction_and_cache_reset() {
         let limited = key("limited");
-        let other = key("other");
+        let mut other = key("other");
+        other.object.provider = ProviderId::YandexMusic;
         let now = Instant::now();
         let deadline = now + Duration::from_secs(8 * 60);
         let result = WarmResult::failed(ErrorKind::RateLimited { retry_at: deadline });
@@ -849,13 +863,24 @@ mod tests {
                     priority: Priority::Nearby,
                 },
             ],
-            recent: [(limited.clone(), result.recheck_at(now))].into(),
             ..Default::default()
         };
+        scheduler.remember(limited.clone(), result.recheck_at(now));
+        scheduler
+            .backoff
+            .rate_limited(limited.object.provider, result.recheck_at(now));
+        for index in 0..=RECENT_LIMIT {
+            scheduler.remember(key(&index.to_string()), now + RECHECK_DELAY);
+        }
+        assert!(scheduler.recent.iter().all(|(item, _)| item != &limited));
         let (next, wake) = scheduler.next(now);
         assert!(next.is_some_and(|item| item.key == other));
         assert_eq!(wake, Some(deadline));
         scheduler.queue.pop();
+        scheduler.reset_recency();
+        scheduler
+            .backoff
+            .finish(limited.object.provider, true, false);
         assert!(
             scheduler
                 .next(deadline - Duration::from_secs(1))
