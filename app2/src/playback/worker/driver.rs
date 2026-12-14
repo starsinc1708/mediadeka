@@ -1259,7 +1259,7 @@ fn rapid_plays_keep_both_final_checkpoints_before_the_player_reads_them() {
     let file = tempfile::NamedTempFile::new().unwrap();
     let second = entry(1, Some(Media::File(file.path().to_path_buf())));
     let source = resolve::local_file(&second).unwrap().unwrap();
-    driver.transition_source(second, source);
+    driver.transition_source(second, source, None);
     driver.opening = None;
     driver.update_status(false, false);
     driver.frame.position = 0.75;
