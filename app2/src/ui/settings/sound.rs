@@ -195,6 +195,13 @@ fn source_profile_label(provider: ProviderId, profile: &str) -> String {
 }
 
 impl MainView {
+    pub(super) fn ensure_sound_settings(&mut self, cx: &mut Context<Self>) {
+        let sound = &self.sound_settings;
+        if sound.preferences.is_none() && sound.task.is_none() && sound.pending.is_none() {
+            self.load_sound_settings(cx);
+        }
+    }
+
     pub(in crate::ui) fn load_sound_settings(&mut self, cx: &mut Context<Self>) {
         self.run_sound_settings(Work::Load, cx);
         self.refresh_sound_source_accounts(cx);

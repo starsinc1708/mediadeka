@@ -189,6 +189,9 @@ impl MainView {
         self.show_music_page(super::workspace::Page::Settings, window, cx);
         if self.workspace.on_settings() && !self.is_settings_login() && !self.soloist.is_open() {
             self.settings_direct_entry |= direct;
+            if section == Section::Playback {
+                self.ensure_sound_settings(cx);
+            }
             if self.settings_section != Some(section) || self.settings_advanced {
                 self.settings_section = Some(section);
                 self.settings_advanced = false;
