@@ -107,8 +107,8 @@ fn album_audio_uses_the_exact_cached_occurrence_and_rejects_ambiguous_or_revoked
         id: format!("album:{}", source.reference.id),
     };
     let streams = |track, index| album_streams(&store, &key, track, index).unwrap();
-    assert_eq!(streams(&source.tracks[0], 0)[0].id, "102");
-    assert_eq!(streams(&source.tracks[2], 2)[0].id, "104");
+    assert_eq!(streams(&source.tracks[0], 0)[0].id, "102:17");
+    assert_eq!(streams(&source.tracks[2], 2)[0].id, "104:17");
     assert!(streams(&source.tracks[2], 1).is_empty());
     let mut changed = source.tracks[2].clone();
     changed.duration = Some(55);

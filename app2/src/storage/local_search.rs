@@ -388,7 +388,7 @@ impl Store {
                 );
                 if let Some(score) = query.fuzzy_score(&text) {
                     let id = row.get::<_, i64>(6)?;
-                    let ordinal = row.get::<_, i64>(7)?;
+                    let ordinal = row.get::<_, i64>("ordinal")?;
                     scored.push((score, ordinal, id, track));
                 }
             }
