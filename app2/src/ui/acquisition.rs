@@ -328,8 +328,12 @@ fn profile() -> Result<PathBuf, String> {
 }
 
 impl MainView {
+    pub(in crate::ui) fn set_acquisition_details(&mut self, visible: bool) {
+        self.acquisition.technical_details = visible;
+    }
+
     pub(in crate::ui) fn show_downloads(&mut self, window: &Window, cx: &mut Context<Self>) {
-        self.show_music_page(crate::ui::workspace::Page::Settings, window, cx);
+        self.open_settings_section(super::settings::Section::Downloads, window, cx);
         if self.workspace.on_settings() && !self.is_settings_login() {
             if self.panel_replaces_page(window) {
                 self.leave_panel_page(cx);
@@ -347,7 +351,7 @@ impl MainView {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        self.show_music_page(crate::ui::workspace::Page::Settings, window, cx);
+        self.open_settings_section(super::settings::Section::Downloads, window, cx);
         if self.workspace.on_settings() {
             self.acquisition.bulk.clear();
             self.acquisition.discovery.reset();

@@ -25,6 +25,7 @@ mod music;
 mod panel;
 mod pins;
 mod playlists;
+mod profile_preferences;
 mod queue_resume;
 mod recommendations;
 mod smart_playlists;
@@ -58,6 +59,8 @@ use rusqlite::{
 };
 
 use crate::providers::{Capabilities, Credentials, Profile, ProviderId, Session};
+
+pub(crate) use profile_preferences::{ProfilePreferenceChange, ProfilePreferences};
 
 pub(crate) use antislop::AntislopTrack;
 pub(crate) use backup::cli as run_backup_cli;
@@ -282,6 +285,7 @@ const MIGRATIONS: &[&[&str]] = &[
     &[collection_layout::PLAYLIST_COLUMN_WIDTHS_MIGRATION],
     &[transfer::MIGRATION],
     &[smart_playlists::ACCOUNT_BINDING_MIGRATION],
+    &[profile_preferences::MIGRATION],
 ];
 
 #[derive(Clone, Debug)]

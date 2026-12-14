@@ -1101,7 +1101,7 @@ impl MainView {
                                         controls,
                                     )
                                     .on_click(cx.listener(|view, _, window, cx| {
-                                        view.show_music_page(Page::Settings, window, cx);
+                                        view.show_connections_settings(window, cx);
                                     })),
                             ),
                     )

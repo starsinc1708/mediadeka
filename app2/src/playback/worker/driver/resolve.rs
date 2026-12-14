@@ -1236,7 +1236,18 @@ impl<'a> Decision<'a> {
                     self.cancelled,
                 )
             } else {
-                providers::direct_stream(provider, Some(&credentials), id, self.cancelled)
+                let economical =
+                    matches!(provider, ProviderId::YandexMusic | ProviderId::SoundCloud)
+                        && store
+                            .sound_preferences()
+                            .is_ok_and(|settings| settings.playback.economical_streaming);
+                providers::direct_stream(
+                    provider,
+                    Some(&credentials),
+                    id,
+                    economical,
+                    self.cancelled,
+                )
             }
             .map_err(|error| error.to_string())?;
             match offer {

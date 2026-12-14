@@ -192,7 +192,7 @@ impl MainView {
                     .flex_none()
                     .gap(px(NAV_LABEL_GAP))
                     .rounded(px(radius::CONTROL))
-                    .text_size(px(text::NAVIGATION))
+                    .text_size(crate::ui::theme::interface_px(text::NAVIGATION, cx))
                     .when(compact, |button| {
                         button.justify_center().tooltip(guise::tooltip(label))
                     })
@@ -464,7 +464,7 @@ impl MainView {
                             .min_h_0()
                             .justify_center()
                             .gap(px(space::SM))
-                            .text_size(px(text::NAVIGATION))
+                            .text_size(crate::ui::theme::interface_px(text::NAVIGATION, cx))
                             .when(compact, |tab| tab.w_full().tooltip(guise::tooltip(label)))
                             .when(!compact, |tab| tab.h_full()),
                         material,
@@ -598,7 +598,7 @@ impl MainView {
             } else {
                 gpui::Hsla::from(rgb(fluid::SECONDARY))
             })
-            .text_size(px(text::NAVIGATION))
+            .text_size(crate::ui::theme::interface_px(text::NAVIGATION, cx))
             .font_weight(if selected {
                 FontWeight::SEMIBOLD
             } else {

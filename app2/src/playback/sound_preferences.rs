@@ -40,6 +40,7 @@ pub(crate) enum AudioSource {
 pub(crate) struct PlaybackPreferences {
     pub prefetch_count: u8,
     pub fallback: bool,
+    pub economical_streaming: bool,
     pub order: Vec<AudioSource>,
 }
 
@@ -49,6 +50,7 @@ impl Default for PlaybackPreferences {
         Self {
             prefetch_count: 2,
             fallback: true,
+            economical_streaming: false,
             order: vec![
                 Provider(ProviderId::Spotify),
                 Provider(ProviderId::YandexMusic),

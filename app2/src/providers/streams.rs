@@ -22,15 +22,16 @@ pub(crate) fn direct_stream(
     provider: ProviderId,
     credentials: Option<&Credentials>,
     id: &str,
+    economical: bool,
     cancelled: &AtomicBool,
 ) -> Result<StreamOffer, ProviderError> {
     check_cancelled(cancelled)?;
     let result = match (provider, credentials) {
         (ProviderId::YandexMusic, Some(Credentials::YandexMusic { access_token, .. })) => {
-            yandex::direct_stream(access_token, id, cancelled)
+            yandex::direct_stream(access_token, id, economical, cancelled)
         }
         (ProviderId::SoundCloud, Some(Credentials::SoundCloud { token, client_id })) => {
-            soundcloud::direct_stream(token, client_id, id, cancelled)
+            soundcloud::direct_stream(token, client_id, id, economical, cancelled)
         }
         (
             ProviderId::Jellyfin,

@@ -166,6 +166,8 @@ struct Sections {
 struct SettingsSection {
     appearance: Option<AppearanceRow>,
     interface_language: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    local_preferences: Option<LocalPreferencesRow>,
     workspace_route: Option<String>,
     panel: Option<PanelRow>,
     collection_layout: Vec<CollectionLayoutRow>,
@@ -178,7 +180,14 @@ struct SettingsSection {
     antislop: Option<AntislopRow>,
 }
 
-impl SettingsSection {}
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+struct LocalPreferencesRow {
+    display_name: String,
+    auto_refresh: bool,
+    download_mib_per_second: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    interface_size: Option<u8>,
+}
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 struct AppearanceRow {
@@ -884,6 +893,19 @@ fn read_settings(connection: &Connection) -> Result<SettingsSection> {
     Ok(SettingsSection {
         appearance,
         interface_language,
+        local_preferences: Store::profile_preferences_in(connection)?
+            .filter(|profile| {
+                !profile.display_name.is_empty()
+                    || !profile.auto_refresh
+                    || profile.download_mib_per_second != 0
+                    || profile.interface_size != 100
+            })
+            .map(|profile| LocalPreferencesRow {
+                display_name: profile.display_name,
+                auto_refresh: profile.auto_refresh,
+                download_mib_per_second: profile.download_mib_per_second,
+                interface_size: (profile.interface_size != 100).then_some(profile.interface_size),
+            }),
         workspace_route,
         panel,
         collection_layout,
@@ -1172,6 +1194,9 @@ fn clear_profile_data(transaction: &Transaction<'_>) -> Result<()> {
          DELETE FROM recommendation_reaction;
          DELETE FROM appearance;
          DELETE FROM interface_language;
+         UPDATE profile_preferences
+         SET display_name = '', auto_refresh = 1, download_mib_per_second = 0, interface_size = 100
+         WHERE id = 1;
          DELETE FROM workspace_route;
          DELETE FROM right_panel;
          DELETE FROM collection_layout;
@@ -1471,6 +1496,24 @@ fn import_settings(
                      ON CONFLICT (singleton) DO UPDATE SET language_tag = excluded.language_tag",
                     [language],
                 )?;
+                inserted += 1;
+            }
+        }
+    }
+    if let Some(profile) = &section.local_preferences {
+        use super::ProfilePreferenceChange;
+        match (&existing.local_preferences, replace) {
+            (Some(current), false) if current == profile => duplicates += 1,
+            (Some(_), false) => conflicts += 1,
+            _ => {
+                for change in [
+                    ProfilePreferenceChange::DisplayName(profile.display_name.clone()),
+                    ProfilePreferenceChange::AutoRefresh(profile.auto_refresh),
+                    ProfilePreferenceChange::DownloadSpeed(profile.download_mib_per_second),
+                    ProfilePreferenceChange::InterfaceSize(profile.interface_size.unwrap_or(100)),
+                ] {
+                    Store::save_profile_preference_in(transaction, change)?;
+                }
                 inserted += 1;
             }
         }
@@ -2564,6 +2607,15 @@ impl SettingsSection {
         {
             return Err(StoreError::BackupInvalid);
         }
+        if let Some(profile) = &self.local_preferences
+            && (!super::profile_preferences::valid_name(&profile.display_name)
+                || !matches!(profile.download_mib_per_second, 0 | 1 | 4)
+                || profile
+                    .interface_size
+                    .is_some_and(|size| !matches!(size, 90 | 100 | 115)))
+        {
+            return Err(StoreError::BackupInvalid);
+        }
         if let Some(panel) = &self.panel {
             if !matches!(panel.tab.as_str(), "queue" | "track" | "lyrics") {
                 return Err(StoreError::BackupInvalid);
@@ -2857,6 +2909,11 @@ fn compare_settings(
         incoming.interface_language.is_some(),
         incoming.interface_language == existing.interface_language,
         existing.interface_language.is_some(),
+    );
+    compare(
+        incoming.local_preferences.is_some(),
+        incoming.local_preferences == existing.local_preferences,
+        existing.local_preferences.is_some(),
     );
     compare(
         incoming.panel.is_some(),
@@ -3735,19 +3792,40 @@ mod tests {
 
     #[test]
     fn export_then_replace_restores_the_whole_user_profile() {
+        use super::super::ProfilePreferenceChange;
+
         let directory = tempfile::tempdir().unwrap();
         let source = Store::open(directory.path().join("source")).unwrap();
         let track = directory.path().join("first.flac");
         fs::write(&track, b"audio").unwrap();
         sample_profile(&source, &track);
+        let source_folder = directory.path().join("source-downloads");
+        let target_folder = directory.path().join("target-downloads");
+        fs::create_dir(&source_folder).unwrap();
+        fs::create_dir(&target_folder).unwrap();
+        for change in [
+            ProfilePreferenceChange::DisplayName("Моя музыка".into()),
+            ProfilePreferenceChange::AutoRefresh(false),
+            ProfilePreferenceChange::DownloadSpeed(4),
+            ProfilePreferenceChange::InterfaceSize(115),
+            ProfilePreferenceChange::DownloadFolder(Some(source_folder)),
+        ] {
+            source.save_profile_preference(change).unwrap();
+        }
         let bytes = source.export_profile_backup().unwrap();
         let text = String::from_utf8(bytes.clone()).unwrap();
         assert!(!text.contains("SECRET-REF"));
         assert!(!text.contains("SECRET-OLD-REF"));
         assert!(!text.contains("credential_ref"));
         assert!(!text.contains("liked_remote_change"));
+        assert!(!text.contains("source-downloads"));
 
         let target = Store::open(directory.path().join("target")).unwrap();
+        target
+            .save_profile_preference(ProfilePreferenceChange::DownloadFolder(Some(
+                target_folder.clone(),
+            )))
+            .unwrap();
         let preview = target.preview_profile_backup(&bytes).unwrap();
         assert_eq!(preview.conflicts(), 0);
         assert_eq!(preview.duplicates(), 0);
@@ -3761,6 +3839,10 @@ mod tests {
         let restored = read_sections(&target.connect().unwrap()).unwrap();
         let original = read_sections(&source.connect().unwrap()).unwrap();
         assert_eq!(restored, original);
+        assert_eq!(
+            target.profile_preferences().unwrap().download_folder,
+            Some(target_folder.canonicalize().unwrap()),
+        );
         let accounts: i64 = target
             .connect()
             .unwrap()

@@ -88,7 +88,7 @@ fn live_stage5_soundcloud_original_candidates() {
             continue;
         };
         let id = id.to_string();
-        let stream = match direct_stream(PROVIDER, Some(&credentials), &id, &cancelled) {
+        let stream = match direct_stream(PROVIDER, Some(&credentials), &id, false, &cancelled) {
             Ok(StreamOffer::Full(stream)) => {
                 format!("full {:?} {:?}", stream.codec, stream.bitrate_kbps)
             }

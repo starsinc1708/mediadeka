@@ -134,6 +134,39 @@ fn wait_for(profile: &Path, id: i64, expected: JobState) {
 }
 
 #[test]
+fn http_original_copies_verified_audio_to_the_profile_download_folder() {
+    let profile = tempfile::tempdir().unwrap();
+    let downloads = tempfile::tempdir().unwrap();
+    let store = Store::open(profile.path()).unwrap();
+    store
+        .save_profile_preference(crate::storage::ProfilePreferenceChange::DownloadFolder(
+            Some(downloads.path().to_owned()),
+        ))
+        .unwrap();
+    store
+        .save_profile_preference(crate::storage::ProfilePreferenceChange::DownloadSpeed(1))
+        .unwrap();
+    let listener = witness();
+    let reviewed = load_preview(&profile.path().join("approved.json"), &grant(&listener, 1));
+    let id = submit(profile.path(), &reviewed).unwrap()[0];
+
+    let mut stream = request(&listener);
+    let started = Instant::now();
+    send_header(&mut stream);
+    stream.write_all(FLAC).unwrap();
+    drop(stream);
+    wait_for(profile.path(), id, JobState::Imported);
+    assert!(started.elapsed() >= Duration::from_secs_f64(FLAC.len() as f64 / (1024.0 * 1024.0)));
+    let names = fs::read_dir(downloads.path())
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(names.len(), 1);
+    assert_eq!(fs::read(names[0].path()).unwrap(), FLAC);
+    assert!(playable(profile.path(), id).is_ok());
+}
+
+#[test]
 fn http_original_denies_unpinned_expired_or_missing_rights_without_a_connection() {
     let profile = tempfile::tempdir().unwrap();
     let other_profile = tempfile::tempdir().unwrap();

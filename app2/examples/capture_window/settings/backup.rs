@@ -78,7 +78,7 @@ async fn capture(scene: Scene, output: &Path, cx: &mut AsyncApp) -> gpui::Result
     fs::create_dir_all(&directory)?;
     let window = open_settings(scene, false, false, cx).await?;
     let raw = AnyWindowHandle::from(window);
-    activate_control(raw, "settings-backup-shortcut", cx)?;
+    super::open_section(raw, "settings-backup-shortcut", cx)?;
     settle_scroll(window, cx).await?;
     align_panel(window, raw, scene, false, cx).await?;
 

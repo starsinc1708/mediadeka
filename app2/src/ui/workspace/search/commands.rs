@@ -286,7 +286,7 @@ impl MainView {
             Run::Settings => self.show_music_page(Page::Settings, window, cx),
             Run::Equalizer => {
                 if let Some(focus) = self.equalizer_palette_focus() {
-                    self.show_music_page(Page::Settings, window, cx);
+                    self.open_settings_section(crate::ui::settings::Section::Playback, window, cx);
                     if self.workspace.on_settings() {
                         self.request_workspace_focus(focus);
                     }

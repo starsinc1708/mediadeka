@@ -82,7 +82,7 @@ pub(super) async fn verify(
             .then_some(()))
     })
     .await?;
-    super::press(raw, &named("settings-appearance-shortcut"), cx)?;
+    super::super::settings::open_section(raw, "settings-appearance-shortcut", cx)?;
     draw(
         raw,
         scene,
@@ -141,7 +141,7 @@ pub(super) async fn verify(
         window.update(cx, |view, _, cx| {
             view.set_home_scroll_offset_for_capture(0., cx)
         })?;
-        press(raw, &named("settings-appearance-shortcut"), cx)?;
+        super::super::settings::open_section(raw, "settings-appearance-shortcut", cx)?;
     }
     focus(raw, &named("appearance-palette-auto"), cx)?;
     key(raw, "enter", cx)?;
@@ -290,7 +290,7 @@ async fn verify_menus_only(
             .then_some(()))
     })
     .await?;
-    super::press(raw, &named("settings-appearance-shortcut"), cx)?;
+    super::super::settings::open_section(raw, "settings-appearance-shortcut", cx)?;
     window.update(cx, |view, _, cx| {
         view.set_home_scroll_offset_for_capture(100_000., cx)
     })?;

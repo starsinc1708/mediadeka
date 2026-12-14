@@ -881,11 +881,15 @@ fn transfer_owned_http(
         return store.reuse_published_checked(lease, &hash, &path, check_registration);
     }
     store.progress(lease, 0)?;
+    let rate = Store::open(directory)
+        .and_then(|store| store.profile_preferences())
+        .map_err(err)?
+        .download_mib_per_second;
     let checked_at = Cell::new(None::<Instant>);
     let check_lease = || check_transfer_lease(store, lease, &checked_at, &check_registration);
     let on_progress = download_progress(store, lease, stopped, job.expected_bytes);
     let mut staged = lease.data.try_clone().map_err(err)?;
-    reviewed.download(&mut staged, stopped, check_lease, on_progress)?;
+    reviewed.download(&mut staged, stopped, rate, check_lease, on_progress)?;
     publish_download(
         store,
         job,
@@ -1076,6 +1080,10 @@ fn import_verified_job(
         || check_registration().map_err(|_| crate::storage::StoreError::LocalChangeRejected),
     )
     .map_err(err)?;
+    let preferences = database.profile_preferences().map_err(err)?;
+    if let Some(folder) = preferences.download_folder {
+        store.copy_verified_download(job.id, &folder, check_registration)?;
+    }
     store.mark_imported(job.id)
 }
 
