@@ -762,8 +762,9 @@ impl MainView {
         if self.shared_room_accept_entries(&entries, None, next, cx) {
             return None;
         }
-        self.ensure_playlist_favorites(&entries[0].playlist, cx);
-        self.player.update(cx, |bar, cx| {
+        let playlist = entries[0].playlist.clone();
+        let added = self.player.update(cx, |bar, cx| {
+            let before = bar.queue_len();
             bar.command(cx, |playback| {
                 if next {
                     playback.insert_next(entries);
@@ -771,7 +772,12 @@ impl MainView {
                     playback.append(entries);
                 }
             });
+            bar.queue_len().saturating_sub(before)
         });
-        Some(count)
+        if added == 0 {
+            return None;
+        }
+        self.ensure_playlist_favorites(&playlist, cx);
+        Some(added)
     }
 }

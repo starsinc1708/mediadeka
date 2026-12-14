@@ -86,15 +86,6 @@ impl MainView {
     }
 
     #[cfg(feature = "capture")]
-    pub fn append_playing_track_to_queue_for_capture(&self, cx: &mut Context<Self>) {
-        self.player.update(cx, |bar, cx| {
-            if let Some(entry) = bar.current().cloned() {
-                bar.command(cx, |playback| playback.insert_next(vec![entry]));
-            }
-        });
-    }
-
-    #[cfg(feature = "capture")]
     pub fn queue_appearance_for_capture(&self, id: usize) -> f32 {
         let motion = self.panel.queue_motion.borrow();
         motion.appearance(id, motion.now(), self.reduced_motion)

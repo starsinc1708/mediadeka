@@ -212,12 +212,21 @@ impl MainView {
                     })),
                 )
             })
+            .child(
+                action(
+                    "playlist-selection-favorite",
+                    tr!("library.selection-favorite"),
+                    38,
+                    IconName::Heart,
+                )
+                .on_activate(cx.listener(|view, _, _, cx| view.save_playlist_selection(cx))),
+            )
             .when(remove, |bar| {
                 bar.child(
                     action(
                         "playlist-selection-remove-spotify",
                         tr!("playlist.spotify.remove-selected"),
-                        38,
+                        39,
                         IconName::Trash,
                     )
                     .on_activate(cx.listener(|view, _, window, cx| {
@@ -234,7 +243,7 @@ impl MainView {
                 action(
                     "playlist-selection-clear",
                     tr!("library.selection-clear"),
-                    if remove { 39 } else { 38 },
+                    if remove { 40 } else { 39 },
                     IconName::X,
                 )
                 .on_activate(cx.listener(|view, _, _, cx| {
@@ -258,8 +267,28 @@ impl MainView {
             let notice = trf!("library.selection-queued", done = done, total = count);
             self.player
                 .update(cx, |bar, cx| bar.show_notice(notice, cx));
+            if done > 0 {
+                self.dismiss_playlist_selection(cx);
+            }
         }
-        self.dismiss_playlist_selection(cx);
+    }
+
+    fn save_playlist_selection(&mut self, cx: &mut Context<Self>) {
+        let Some(open) = &self.playlist.open else {
+            return;
+        };
+        let Some(playlist) = open.playlist() else {
+            return;
+        };
+        let selected = self
+            .playlist
+            .selection
+            .ordered(open)
+            .filter_map(|index| playlist.tracks.get(index))
+            .filter_map(|track| crate::music::likes::Subject::new(&open.target.key, track))
+            .map(|subject| (subject, Vec::new()))
+            .collect();
+        self.save_selected_favorites(selected, self.playlist.selection.rows.len(), cx);
     }
 }
 

@@ -1094,7 +1094,7 @@ impl MainView {
                     node,
                     &format!("library-track-album-{index}"),
                     name,
-                    Some(target),
+                    (!self.destination_is_current(&target)).then_some(target),
                     order,
                     cx,
                 )

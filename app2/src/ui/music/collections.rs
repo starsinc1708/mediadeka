@@ -728,6 +728,12 @@ impl MainView {
         true
     }
 
+    pub(in crate::ui) fn current_library_group(&self) -> Option<&LibraryGroup> {
+        (self.music_page() == Page::Tracks)
+            .then_some(self.music.collections.location.group.as_ref())
+            .flatten()
+    }
+
     pub(in crate::ui) fn open_library_group(
         &mut self,
         group: LibraryGroup,

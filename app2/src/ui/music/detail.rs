@@ -22,7 +22,7 @@ use guise::{Button, Icon, IconName, Size, Variant};
 
 use crate::{
     music::{
-        ArtistProfile, ConfirmedLink, ObjectKind, PageSpace, PageUpdate, ScopedPage,
+        ArtistProfile, ConfirmedLink, ObjectKind, ObjectRef, PageSpace, PageUpdate, ScopedPage,
         load_catalog_page, load_spaced_page,
     },
     playback::{CollectionPlan, QueueEntry, can_resolve},

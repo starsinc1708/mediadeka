@@ -142,11 +142,27 @@ impl MainView {
                 IconName::Radio,
                 Command::LibraryRadioMenu,
             ));
-        } else if menu.radio.is_some() {
+        } else if let Some(entry) = &menu.radio {
+            let local = self.local_track_wave_balance(entry).is_some();
             items.push(Item::new(
-                tr!("playlist.track-radio"),
+                if local {
+                    tr!("home.wave-local")
+                } else {
+                    tr!("playlist.track-radio")
+                },
                 IconName::Radio,
-                Command::TrackRadio,
+                if local {
+                    Command::LocalTrackWave
+                } else {
+                    Command::TrackRadio
+                },
+            ));
+        }
+        if menu.radio.is_some() {
+            items.push(Item::new(
+                tr!("playlist.similar-tracks"),
+                IconName::Search,
+                Command::SimilarTracks,
             ));
         }
         if Subject::new(&recording.playlist, &recording.track).is_some() {
@@ -173,6 +189,13 @@ impl MainView {
                     Item::new(link.label, link.glyph, command)
                 }),
         );
+        if menu.download.as_ref().is_some_and(|check| check.ready) {
+            items.push(Item::new(
+                tr!("acq.music-download"),
+                IconName::Download,
+                Command::DownloadTrack,
+            ));
+        }
         items.extend(original_track_item(&recording.track));
         if matches!(
             menu.kind,
