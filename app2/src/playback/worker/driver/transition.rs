@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
 
-use crate::storage::AudioStaging;
+use crate::{model::ContentVersion, storage::AudioStaging};
 
 use super::super::super::transitions::{TransitionHandoff, TransitionPlan, TransitionPreferences};
 use super::resolve::{Input, Resolved};
@@ -43,6 +43,21 @@ struct Incoming {
     stage: Stage,
     user_paused: bool,
     overlap_start: OverlapStart,
+    confirmed_output: Option<BlendOutput>,
+}
+
+struct BlendOutput {
+    backend: String,
+    channels: String,
+}
+
+impl BlendOutput {
+    fn read(mpv: &Mpv) -> Option<Self> {
+        Some(Self {
+            backend: mpv.playback_output()?,
+            channels: mpv.string(c"audio-out-params/channels")?,
+        })
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -53,6 +68,25 @@ enum OverlapStart {
 }
 
 impl Incoming {
+    fn confirm_output(&mut self, outgoing: Option<&Mpv>) -> Result<(), String> {
+        let output = BlendOutput::read(&self.mpv)
+            .ok_or("Следующий трек не подтвердил параметры звукового выхода.")?;
+        let observed = outgoing.and_then(BlendOutput::read);
+        let reference = observed.as_ref().or_else(|| {
+            outgoing
+                .filter(|mpv| mpv.double(c"time-pos").is_none())
+                .and(self.confirmed_output.as_ref())
+        });
+        let Some(reference) = reference.filter(|current| current.backend == output.backend) else {
+            return Err("Следующий трек не подтвердил тот же звуковой выход.".into());
+        };
+        if reference.channels != output.channels {
+            return Err("Не подтверждена одинаковая схема каналов для сведения.".into());
+        }
+        self.confirmed_output = Some(output);
+        Ok(())
+    }
+
     fn advanced_after_gain(&mut self, gain: f64) -> bool {
         match self.overlap_start {
             OverlapStart::Muted if gain > 0. => {
@@ -248,7 +282,8 @@ impl Driver {
         let Some(plan) = self.transition.plan.as_deref() else {
             return;
         };
-        if !plan.source_preference.uses_direct_local_file() {
+        let prepared_only = plan.source_preference.requires_prepared_transition_file();
+        if !prepared_only && !plan.source_preference.uses_direct_local_file() {
             return;
         }
         let remaining = duration - self.frame.position;
@@ -263,19 +298,35 @@ impl Driver {
         let local = self.frame.source == Some(super::super::super::SoundSource::LocalFile);
         let cached = self.frame.source == Some(super::super::super::SoundSource::Cached);
         let prefer_crossfade = !plan.preserve_boundary && fade_secs > 0.;
-        let sequential =
-            local && !prefer_crossfade && (0. ..=SEQUENTIAL_PREPARE_SECS).contains(&remaining);
+        let sequential = (local || (prepared_only && cached))
+            && !prefer_crossfade
+            && (0. ..=SEQUENTIAL_PREPARE_SECS).contains(&remaining);
         let crossfade = prefer_crossfade
             && (local || cached)
             && (MIN_FADE_SECS..=fade_secs + INCOMING_TIMEOUT.as_secs_f64()).contains(&remaining);
         if !sequential && !crossfade {
             return;
         }
-        let source = resolve::local_file(&plan.entry).ok().flatten().or_else(|| {
-            (crossfade && plan.source_preference.allows_prepared_cache())
-                .then(|| self.prefetch.as_ref()?.ready_matching(&plan.entry))
-                .flatten()
-        });
+        let prepared_file = || {
+            self.prefetch
+                .as_ref()?
+                .ready_file(&plan.entry, &plan.source_preference)
+        };
+        let source = if prepared_only {
+            prepared_file().filter(|source| {
+                !plan.source_preference.prefers_explicit()
+                    || source.content_version == ContentVersion::Explicit
+            })
+        } else {
+            resolve::local_file(&plan.entry).ok().flatten().or_else(|| {
+                if crossfade && plan.source_preference.allows_prepared_cache() {
+                    prepared_file()
+                        .filter(|source| source.source == super::super::super::SoundSource::Cached)
+                } else {
+                    None
+                }
+            })
+        };
         let Some(source) = source else {
             return;
         };
@@ -359,6 +410,7 @@ impl Driver {
         };
         if let Some(mpv) = &self.mpv {
             mpv.end_gapless_prefetch();
+            mpv.retain_staged_audio(source.lease.clone());
             if let Some(outgoing) = &self.file
                 && outgoing.id != id
                 && mpv.current_playlist_id() == Some(id)
@@ -432,6 +484,7 @@ impl Driver {
             stage: Stage::Warming(Instant::now()),
             user_paused: false,
             overlap_start: OverlapStart::Muted,
+            confirmed_output: None,
         })
     }
 
@@ -442,11 +495,11 @@ impl Driver {
     }
 
     pub(super) fn transition_audio_changed(&mut self) {
-        let Some(Prepared::Crossfade { incoming, .. }) = &self.transition.prepared else {
+        let Some(Prepared::Crossfade { incoming, .. }) = &mut self.transition.prepared else {
             return;
         };
         if !matches!(incoming.stage, Stage::Warming(_))
-            && let Err(error) = confirm_blend_output(self.mpv.as_ref(), &incoming.mpv)
+            && let Err(error) = incoming.confirm_output(self.mpv.as_ref())
         {
             self.cancel_failed_incoming(error);
         }
@@ -466,7 +519,7 @@ impl Driver {
                 Event::Restarted
                     if incoming.file.loaded && matches!(incoming.stage, Stage::Warming(_)) =>
                 {
-                    confirm_blend_output(self.mpv.as_ref(), &incoming.mpv)?;
+                    incoming.confirm_output(self.mpv.as_ref())?;
                     incoming.stage = Stage::Ready;
                     audio_changed = false;
                 }
@@ -485,7 +538,7 @@ impl Driver {
             self.cancel_transition();
             self.transition.attempted = true;
         } else if audio_changed && !matches!(incoming.stage, Stage::Warming(_)) {
-            confirm_blend_output(self.mpv.as_ref(), &incoming.mpv)?;
+            incoming.confirm_output(self.mpv.as_ref())?;
         }
         Ok(())
     }
@@ -643,22 +696,8 @@ impl Driver {
         self.frame.sound = Default::default();
         file.quality_hint.clone_from(&source.quality);
         self.file = Some(file);
-        self.transition_source(plan.entry, source, published_start);
+        self.transition_source(plan.entry, source, published_start, plan.source_preference);
     }
-}
-
-fn confirm_blend_output(outgoing: Option<&Mpv>, incoming: &Mpv) -> Result<(), String> {
-    let output = incoming.playback_output();
-    if output.is_none() || output != outgoing.and_then(Mpv::playback_output) {
-        return Err("Следующий трек не подтвердил тот же звуковой выход.".into());
-    }
-    let channels = incoming.string(c"audio-out-params/channels");
-    if channels.is_none()
-        || channels != outgoing.and_then(|mpv| mpv.string(c"audio-out-params/channels"))
-    {
-        return Err("Не подтверждена одинаковая схема каналов для сведения.".into());
-    }
-    Ok(())
 }
 
 #[cfg(test)]

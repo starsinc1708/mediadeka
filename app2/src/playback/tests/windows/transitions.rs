@@ -180,13 +180,90 @@ fn windows_crossfade_records_the_overlap_once_on_promotion_and_cancellation() {
             assert_eq!(playback.generation, outgoing);
             assert_eq!(playback.current_index(), Some(0));
         } else {
+            wait_until(&mut playback, START_DEADLINE, |p| p.generation != outgoing);
+            assert_eq!(
+                playback.automatic_start_from,
+                None,
+                "crossfade fell back after the incoming decoder started: {:?}",
+                playback.error(),
+            );
             wait_until(&mut playback, START_DEADLINE, |p| {
                 p.current_index() == Some(1) && p.status() == &Status::Playing
             });
-            assert!(playback.position() > 0.5);
+            assert!(
+                playback.position() > 0.5,
+                "the handoff restarted at {:.3}s",
+                playback.position(),
+            );
             assert_eq!(playback.frame.sound_started_at, Some(overlap.started_at));
         }
         assert!(playback.take_listening_starts().is_empty());
+    }
+}
+
+#[cfg(feature = "capture")]
+#[test]
+#[ignore = "requires libmpv null output, a fresh profile and explicit local FLAC fixtures"]
+fn windows_verified_file_handoff_obeys_preparation_policy() {
+    use std::{env, path::PathBuf};
+
+    use crate::playback::{
+        AudioSource, PlaybackPreferences, PreparationStatus, SourcePriority, tests::entry,
+    };
+
+    assert_eq!(
+        env::var("MEDIADEKA_LOCALIZATION_CAPTURE").as_deref(),
+        Ok("1")
+    );
+    let profile = PathBuf::from(env::var_os("MEDIADEKA_PROFILE_DIR").unwrap());
+    assert!(profile.read_dir().unwrap().next().is_none());
+    let path = |name| PathBuf::from(env::var_os(name).unwrap());
+    let entries = vec![
+        entry(0, Some(Media::File(path("MEDIADEKA_EXPLICIT_OUTGOING")))),
+        entry(1, Some(Media::File(path("MEDIADEKA_EXPLICIT_INCOMING")))),
+    ];
+
+    for (priority, prefer_explicit, preload) in [
+        (SourcePriority::Automatic, true, true),
+        (SourcePriority::Ordered, false, true),
+        (SourcePriority::Automatic, true, false),
+    ] {
+        let mut playback = Playback::new();
+        let mut settings = PlaybackPreferences {
+            prefetch_count: u8::from(preload),
+            ..PlaybackPreferences::default()
+        };
+        let local = settings
+            .order
+            .iter()
+            .position(|source| *source == AudioSource::Local)
+            .unwrap();
+        settings.order.swap(0, local);
+        playback.set_playback_preferences(settings);
+        playback.set_source_priority(priority, None);
+        playback.set_prefer_uncensored(prefer_explicit);
+        playback.play(entries.clone(), 0);
+        let outgoing = playback.generation;
+        if preload {
+            wait_until(&mut playback, START_DEADLINE, |p| {
+                p.preparation()
+                    .first()
+                    .is_some_and(|item| item.status == PreparationStatus::AudioReady)
+            });
+        }
+        wait_until(&mut playback, START_DEADLINE, |p| p.generation != outgoing);
+        assert_eq!(
+            playback.automatic_start_from.is_none(),
+            preload,
+            "{priority:?}"
+        );
+        wait_until(&mut playback, START_DEADLINE, |p| {
+            p.current_index() == Some(1) && p.status() == &Status::Playing
+        });
+        assert_eq!(playback.sound_source(), Some(&SoundSource::LocalFile));
+        if prefer_explicit {
+            assert!(playback.is_uncensored());
+        }
     }
 }
 

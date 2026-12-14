@@ -91,6 +91,10 @@ impl SourcePreference {
         )
     }
 
+    pub(super) fn requires_prepared_transition_file(&self) -> bool {
+        matches!(self, Self::PreferExplicit(_) | Self::Ranked { .. })
+    }
+
     pub(super) fn strict_target(&self) -> Option<(ProviderId, Option<&str>)> {
         match self.without_version() {
             Self::StrictProfile(provider, profile) => Some((*provider, profile.as_deref())),

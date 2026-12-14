@@ -1620,7 +1620,9 @@ impl Playback {
             return None;
         }
         let source_preference = self.profile_source_preference();
-        if !source_preference.prefers_explicit() && !source_preference.uses_direct_local_file() {
+        if !source_preference.requires_prepared_transition_file()
+            && !source_preference.uses_direct_local_file()
+        {
             return None;
         }
         Some(TransitionPlan {
