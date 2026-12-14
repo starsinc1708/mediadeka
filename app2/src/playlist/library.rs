@@ -1,7 +1,7 @@
 use std::{fmt, path::PathBuf, sync::atomic::AtomicBool};
 
 use crate::{
-    music::library::{PlaylistReceipt, PlaylistScope},
+    music::library::{PlaylistScope, SavedPlaylist},
     providers::{self, Credentials, ErrorKind, ProviderError, ProviderId},
     storage::{
         ImportProgress, LocalPlaylistSnapshot, LocalPlaylistSummary, Store, StoreError,
@@ -67,8 +67,8 @@ pub(crate) fn read_playlist(
 pub(crate) fn prefetch_playlist(
     key: &PlaylistKey,
     cancelled: &AtomicBool,
-) -> Result<Option<PlaylistReceipt>, ReadError> {
-    Ok(PlaylistScope::open(key)?.refresh(false, cancelled)?.receipt)
+) -> Result<SavedPlaylist, ReadError> {
+    PlaylistScope::open(key)?.refresh(false, cancelled)
 }
 
 fn local_playlist(store: &Store, id: i64) -> Result<Playlist, ReadError> {

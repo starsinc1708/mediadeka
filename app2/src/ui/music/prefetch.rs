@@ -74,7 +74,26 @@ enum WarmResult {
         cover: Option<String>,
     },
     FailedNetwork,
+    RateLimited(Instant),
     Unavailable,
+}
+
+impl WarmResult {
+    fn failed(kind: ErrorKind) -> Self {
+        match kind {
+            ErrorKind::Network => Self::FailedNetwork,
+            ErrorKind::RateLimited { retry_at } => Self::RateLimited(retry_at),
+            _ => Self::Unavailable,
+        }
+    }
+
+    fn recheck_at(&self, now: Instant) -> Instant {
+        match self {
+            Self::FailedNetwork => now + RETRY_DELAY,
+            Self::RateLimited(retry_at) => (*retry_at).max(now + RETRY_DELAY),
+            Self::Ready { .. } | Self::Unavailable => now + RECHECK_DELAY,
+        }
+    }
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -139,14 +158,16 @@ impl Key {
                 cancelled,
             );
             match result {
-                Ok(Some(receipt)) => WarmResult::Ready {
-                    receipt: Receipt::Playlist(Arc::new(receipt)),
-                    cover: None,
-                },
-                Err(ReadError::Provider(error)) if error.kind == ErrorKind::Network => {
-                    WarmResult::FailedNetwork
+                Ok(saved) => {
+                    saved
+                        .receipt
+                        .map_or(WarmResult::Unavailable, |receipt| WarmResult::Ready {
+                            receipt: Receipt::Playlist(Arc::new(receipt)),
+                            cover: saved.playlist.artwork.clone(),
+                        })
                 }
-                Ok(None) | Err(_) => WarmResult::Unavailable,
+                Err(ReadError::Provider(error)) => WarmResult::failed(error.kind),
+                Err(_) => WarmResult::Unavailable,
             }
         } else {
             match prefetch_page(&self.object, self.profile.as_deref(), cancelled) {
@@ -158,7 +179,7 @@ impl Key {
                     receipt: Receipt::Page(receipt),
                     cover: page.artwork.clone(),
                 },
-                Err(error) if error.kind == ErrorKind::Network => WarmResult::FailedNetwork,
+                Err(error) => WarmResult::failed(error.kind),
                 _ => WarmResult::Unavailable,
             }
         }
@@ -438,7 +459,7 @@ impl CatalogPrefetch {
                 let scheduler = &mut view.music.prefetch;
                 let receipt = match &result {
                     WarmResult::Ready { receipt, .. } => Some(receipt.clone()),
-                    WarmResult::FailedNetwork | WarmResult::Unavailable => None,
+                    _ => None,
                 };
                 scheduler.efficiency.finished(epoch, bytes, receipt);
                 if scheduler
@@ -453,6 +474,7 @@ impl CatalogPrefetch {
                 let cancelled = stopped.load(Ordering::Relaxed);
                 scheduler.active = None;
                 if !cancelled {
+                    let recheck_at = result.recheck_at(Instant::now());
                     let loaded = matches!(&result, WarmResult::Ready { .. });
                     let network_failed = matches!(&result, WarmResult::FailedNetwork);
                     scheduler
@@ -465,14 +487,7 @@ impl CatalogPrefetch {
                     {
                         artwork::prefetch(&cover, ArtworkPrefetch::Hero, 1., cx);
                     }
-                    let delay = if network_failed {
-                        RETRY_DELAY
-                    } else {
-                        RECHECK_DELAY
-                    };
-                    scheduler
-                        .recent
-                        .push_back((active_key, Instant::now() + delay));
+                    scheduler.recent.push_back((active_key, recheck_at));
                     if scheduler.recent.len() > RECENT_LIMIT {
                         scheduler.recent.pop_front();
                     }
@@ -800,7 +815,11 @@ mod tests {
                 key: key.clone(),
                 priority: Priority::Critical,
             }],
-            recent: [(key.clone(), deadline)].into(),
+            recent: [(
+                key.clone(),
+                WarmResult::failed(ErrorKind::Network).recheck_at(now),
+            )]
+            .into(),
             ..Default::default()
         };
         scheduler.backoff.finish(key.object.provider, false, true);
@@ -810,5 +829,44 @@ mod tests {
         let (next, wake) = scheduler.next(deadline);
         assert!(next.is_some_and(|item| item.key == key));
         assert!(wake.is_none());
+    }
+
+    #[test]
+    fn rate_limited_target_keeps_the_transport_deadline_and_other_targets_can_run() {
+        let limited = key("limited");
+        let other = key("other");
+        let now = Instant::now();
+        let deadline = now + Duration::from_secs(8 * 60);
+        let result = WarmResult::failed(ErrorKind::RateLimited { retry_at: deadline });
+        let mut scheduler = CatalogPrefetch {
+            queue: vec![
+                Candidate {
+                    key: limited.clone(),
+                    priority: Priority::Critical,
+                },
+                Candidate {
+                    key: other.clone(),
+                    priority: Priority::Nearby,
+                },
+            ],
+            recent: [(limited.clone(), result.recheck_at(now))].into(),
+            ..Default::default()
+        };
+        let (next, wake) = scheduler.next(now);
+        assert!(next.is_some_and(|item| item.key == other));
+        assert_eq!(wake, Some(deadline));
+        scheduler.queue.pop();
+        assert!(
+            scheduler
+                .next(deadline - Duration::from_secs(1))
+                .0
+                .is_none()
+        );
+        assert!(
+            scheduler
+                .next(deadline)
+                .0
+                .is_some_and(|item| item.key == limited)
+        );
     }
 }
