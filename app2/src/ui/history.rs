@@ -346,7 +346,7 @@ mod focus_tests {
                             Some(play) if play.outcome == ListeningOutcome::Partial
                         ));
                         view.show_music_page(Page::Albums, window, cx);
-                        assert_eq!(view.music_page(), Page::Albums);
+                        assert!(view.music_page() == Page::Albums);
                         view.record_listening(
                             vec![ListeningEvent::Finished {
                                 id: PLAYBACK_ID.into(),
@@ -364,7 +364,7 @@ mod focus_tests {
                             if view.history.is_writing() {
                                 return false;
                             }
-                            assert_eq!(view.music_page(), Page::Albums);
+                            assert!(view.music_page() == Page::Albums);
                             assert!(matches!(
                                 view.history.rows[0].playback.as_ref(),
                                 Some(play) if play.outcome == ListeningOutcome::Partial
