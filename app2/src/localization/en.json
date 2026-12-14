@@ -87,6 +87,8 @@
   "acq.music-connected-title": "Options from connected catalogs",
   "acq.music-connected-review": "Review download conditions",
   "acq.download-speed": "{size}/s",
+  "acq.torrent-rate-bundled": "The bundled BitTorrent worker leaves local peer speed uncapped. The Rust BitTorrent transport limits each transfer to 8 MiB/s.",
+  "acq.torrent-rate-rust": "BitTorrent transfers are limited to 8 MiB/s each.",
   "acq.download-eta": "{speed} · ~{minutes} min {seconds} s left",
   "acq.music-disc-file": "Disc {disc} · {name}",
   "acq.music-intro": "Choose a version by quality and size. Downloading starts only after you confirm.",

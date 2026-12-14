@@ -87,6 +87,8 @@
   "acq.music-connected-title": "Варианты из подключённых каталогов",
   "acq.music-connected-review": "Проверить условия получения",
   "acq.download-speed": "{size}/с",
+  "acq.torrent-rate-bundled": "Комплектный BitTorrent-воркер не ограничивает скорость локального пира. Rust-транспорт BitTorrent ограничивает каждую передачу до 8 МиБ/с.",
+  "acq.torrent-rate-rust": "Скорость каждой передачи BitTorrent ограничена до 8 МиБ/с.",
   "acq.download-eta": "{speed} · ~{minutes} мин {seconds} с",
   "acq.music-disc-file": "Диск {disc} · {name}",
   "acq.music-intro": "Выберите вариант по качеству и размеру. Загрузка начнётся только после вашего подтверждения.",
