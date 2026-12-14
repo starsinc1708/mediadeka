@@ -175,16 +175,18 @@ fn migrates_populated_v1_profile_and_keeps_route() {
 
 #[test]
 fn migrates_a_populated_current_profile_into_the_new_tables() {
+    for previous in [8, 72, 73] {
+        check_populated_profile_upgrade(previous);
+    }
+}
+
+fn check_populated_profile_upgrade(previous: usize) {
     use crate::playlist::{Media, PlaylistKey, PlaylistTrack};
 
     let directory = tempfile::tempdir().unwrap();
-    let previous = 8;
-    let legacy = Connection::open(directory.path().join(DATABASE)).unwrap();
-    for migration in MIGRATIONS[..previous].iter().flat_map(|version| *version) {
-        legacy.execute_batch(migration).unwrap();
-    }
-    legacy
-        .pragma_update(None, "user_version", previous as i64)
+    let legacy = Store::versioned_fixture(directory.path(), previous)
+        .unwrap()
+        .connect()
         .unwrap();
     legacy
         .execute(
@@ -200,15 +202,36 @@ fn migrates_a_populated_current_profile_into_the_new_tables() {
             [],
         )
         .unwrap();
+    let cover = (previous == 73).then(|| "ab".repeat(32));
+    if let Some(digest) = &cover {
+        legacy
+            .execute(
+                "UPDATE local_playlist_track SET embedded_cover_sha256 = ?1 WHERE playlist_id = 7",
+                [digest],
+            )
+            .unwrap();
+    }
     drop(legacy);
 
     let store = Store::open(directory.path()).unwrap();
-    let version: i64 = store
-        .connect()
-        .unwrap()
+    let connection = store.connect().unwrap();
+    let version: i64 = connection
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
     assert_eq!(version, MIGRATIONS.len() as i64);
+    let migrated_cover: Option<String> = connection
+        .query_row(
+            "SELECT embedded_cover_sha256 FROM local_playlist_track WHERE playlist_id = 7",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(migrated_cover, cover);
+    let preferences = store.profile_preferences().unwrap();
+    assert!(preferences.auto_refresh);
+    assert_eq!(preferences.interface_size, 100);
+    assert!(preferences.download_folder.is_none());
+    assert_eq!(preferences.download_mib_per_second, 0);
     let playlist = store.local_playlist(7).unwrap().expect("local playlist");
     assert_eq!(playlist.name, "Старый");
     assert_eq!(playlist.tracks.len(), 1);
