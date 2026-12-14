@@ -11,7 +11,7 @@ use crate::{
     model::ContentVersion,
     playback::{
         ExternalPlayback, ListeningStart, PlaybackMode, QueueEntry, SoundDetails, SoundSource,
-        SourceStart, relay::Relay,
+        SourcePreference, SourceStart, relay::Relay,
     },
     storage::{Account, Store},
 };
@@ -73,12 +73,18 @@ impl Driver {
         entry: QueueEntry,
         source: Resolved,
         published_start: Option<chrono::DateTime<chrono::Utc>>,
+        preference: SourcePreference,
     ) {
         let started_at = Instant::now();
+        let source_start = SourceStart {
+            preference,
+            paused: false,
+        };
         self.dlna.local_entry = (source.source == SoundSource::LocalFile).then(|| entry.clone());
         self.frame.soloist_setup_required = false;
         self.frame.sound.reason = Some(source.reason);
         self.frame.sound.source_fallback = source.fallback;
+        self.frame.sound.strict_source = source_start.strict_retry();
         self.opening = Some(started_at);
         self.pending = Some(Pending {
             entry,
@@ -100,7 +106,7 @@ impl Driver {
             prefetched: None,
             uncensored_deadline: None,
             downloading: false,
-            source_start: SourceStart::default(),
+            source_start,
         });
     }
 
@@ -395,6 +401,7 @@ impl Driver {
 
     pub(super) fn start_failed(&mut self, error: Failure) {
         if !self.room.active
+            && self.frame.handoff.is_none()
             && self.frame.sound.time_to_sound_ms.is_none()
             && let Some(pending) = &mut self.pending
             && let Some(Selected {
@@ -541,7 +548,7 @@ mod tests {
         let mut driver = Driver::default();
         driver.dlna.local_entry = Some(entry(0, None));
 
-        driver.transition_source(track, source.clone(), None);
+        driver.transition_source(track, source.clone(), None, SourcePreference::default());
         assert_eq!(
             driver.dlna.local_entry.as_ref().map(|entry| entry.index),
             Some(1)
@@ -549,7 +556,7 @@ mod tests {
 
         source.source = SoundSource::Cached;
         source.candidate = Candidate::Cached(file.path().to_path_buf());
-        driver.transition_source(entry(2, None), source, None);
+        driver.transition_source(entry(2, None), source, None, SourcePreference::default());
         assert!(driver.dlna.local_entry.is_none());
     }
 
@@ -583,7 +590,7 @@ mod tests {
         source.statistics_eligible = true;
 
         let mut driver = Driver::default();
-        driver.transition_source(track, source, None);
+        driver.transition_source(track, source, None, SourcePreference::default());
         db.execute("UPDATE account SET credential_ref = 'binding-after'", [])
             .unwrap();
         let rebound = store.account(provider, "one").unwrap().unwrap();
@@ -619,7 +626,7 @@ mod tests {
         source.statistics_eligible = false;
 
         let mut driver = Driver::default();
-        driver.transition_source(track, source, None);
+        driver.transition_source(track, source, None, SourcePreference::default());
         driver.opening = None;
         driver.update_status(false, false);
 
@@ -643,7 +650,12 @@ mod tests {
             let published_start = (index == 3).then(|| {
                 driver.publish_history_start(occurrence.clone(), source.source, Default::default())
             });
-            driver.transition_source(occurrence, source.clone(), published_start);
+            driver.transition_source(
+                occurrence,
+                source.clone(),
+                published_start,
+                SourcePreference::default(),
+            );
             driver.opening = None;
             driver.update_status(true, false);
             assert!(driver.frame.sound_started_at.is_none());

@@ -82,10 +82,13 @@ impl Ticket {
     }
 
     fn with_ready<T>(&self, inspect: impl FnOnce(&Resolved) -> T) -> Option<T> {
+        self.with_prepared(|prepared| inspect(&prepared.stream))
+    }
+
+    fn with_prepared<T>(&self, inspect: impl FnOnce(&Prepared) -> T) -> Option<T> {
         let state = self.state();
         let prepared = state.value.as_ref()?;
-        (prepared.fresh() && !self.0.cancelled.load(Ordering::Acquire))
-            .then(|| inspect(&prepared.stream))
+        (prepared.fresh() && !self.0.cancelled.load(Ordering::Acquire)).then(|| inspect(prepared))
     }
 
     fn expires_before_track_end(&self) -> bool {
@@ -363,19 +366,26 @@ impl Prefetch {
         Some(foreground)
     }
 
-    pub(in crate::playback::worker::driver) fn ready_matching(
+    pub(in crate::playback::worker::driver) fn ready_file(
         &self,
         entry: &QueueEntry,
+        preference: &SourcePreference,
     ) -> Option<Resolved> {
+        if preference != &self.preference {
+            return None;
+        }
         self.upcoming
             .iter()
             .find(|task| task.entry.same_recording(entry))?
             .ticket
-            .ready()
-            .filter(|input| {
-                input.source == SoundSource::Cached
-                    && matches!(&input.input, Input::Mpv { url, .. } if Path::new(url).is_absolute())
-            })
+            .with_prepared(|prepared| {
+                let source = &prepared.stream;
+                (prepared.status == PreparationStatus::AudioReady
+                    && matches!(source.source, SoundSource::LocalFile | SoundSource::Cached)
+                    && matches!(&source.input, Input::Mpv { url, headers }
+                        if headers.is_empty() && Path::new(url).is_absolute()))
+                .then(|| source.clone())
+            })?
     }
 
     pub(in crate::playback::worker::driver) fn publish(
