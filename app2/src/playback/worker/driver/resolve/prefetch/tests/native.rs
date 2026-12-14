@@ -18,6 +18,9 @@ use crate::{
 
 use super::*;
 
+#[cfg(feature = "capture")]
+mod strict;
+
 const CHILD: &str = "MEDIADEKA_AUDIO_PREFETCH_CHILD";
 const TEST: &str = "playback::worker::driver::resolve::prefetch::tests::native::windows_audio_prefetch_follows_queue_edits_and_reuses_the_ready_stream";
 const PROFILE: &str = "74368";
@@ -225,9 +228,12 @@ fn poll_until(player: &mut Playback, stage: &str, ready: impl Fn(&Playback) -> b
 enum Request {
     Source(usize),
     Media(usize),
+    UnavailableJellyfin(usize),
 }
 
 struct Fixture {
+    #[cfg(feature = "capture")]
+    address: SocketAddr,
     requests: Arc<Mutex<Vec<Request>>>,
     release_first: Sender<()>,
     release_moved: Sender<()>,
@@ -259,6 +265,8 @@ impl Fixture {
             }
         });
         Self {
+            #[cfg(feature = "capture")]
+            address,
             requests,
             release_first,
             release_moved,
@@ -313,6 +321,24 @@ fn answer(
         if reader.read_line(&mut line).unwrap() == 0 || line.trim().is_empty() {
             break;
         }
+    }
+    if let Some(id) = url
+        .path()
+        .strip_prefix("/Audio/")
+        .and_then(|path| path.strip_suffix("/stream"))
+        .and_then(|id| id.parse().ok())
+    {
+        requests
+            .lock()
+            .unwrap()
+            .push(Request::UnavailableJellyfin(id));
+        response(
+            &mut stream,
+            "404 Not Found",
+            "text/plain",
+            b"unavailable recording",
+        );
+        return;
     }
     if let Some(id) = url
         .path()
