@@ -1571,8 +1571,8 @@ impl MainView {
         Some(self.playlist_menu_trigger(
             format!("search-track-menu-{index}"),
             crate::trf!("track.actions-title", title = entry.track.title),
-            500 + index as isize,
             IconName::Ellipsis,
+            500 + index as isize,
             MenuKind::SearchTrack(index),
             cx,
         ))
