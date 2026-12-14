@@ -100,6 +100,7 @@ pub(crate) struct ArtistDetails {
 pub(crate) struct ArtistReleaseProgress {
     pub next_page: usize,
     pub total: Option<usize>,
+    pub page_size: Option<usize>,
     pub seen: BTreeSet<u64>,
 }
 
