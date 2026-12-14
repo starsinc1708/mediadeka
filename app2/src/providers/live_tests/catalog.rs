@@ -13,6 +13,7 @@ struct ReleaseSample {
     label: String,
     reference: ObjectRef,
     recordings: Vec<String>,
+    track_count: Option<usize>,
 }
 
 #[test]
@@ -32,7 +33,8 @@ fn live_catalog_release_sample() {
     for case in cases {
         let provider = case.reference.provider;
         assert_eq!(case.reference.kind, ObjectKind::Album);
-        assert!(!case.recordings.is_empty());
+        let expected = case.track_count.unwrap_or(case.recordings.len());
+        assert!(!case.recordings.is_empty() && case.recordings.len() <= expected);
         if stopped.contains(&provider) {
             println!("{} {provider:?} SKIP after source error", case.label);
             failures += 1;
@@ -69,6 +71,7 @@ fn live_catalog_release_sample() {
         let actual = page
             .tracks
             .iter()
+            .take(case.recordings.len())
             .map(|row| row.id.split(':').next().unwrap_or_default());
         let ordered = actual.eq(case.recordings.iter().map(String::as_str));
         let bound = page
@@ -83,13 +86,14 @@ fn live_catalog_release_sample() {
         let passed = page.reference == case.reference
             && ordered
             && bound
-            && count == Some(case.recordings.len());
+            && page.tracks.len() == expected
+            && count == Some(expected);
         failures += usize::from(!passed);
         println!(
-            "{} {provider:?} expected={} loaded={} reported={count:?} ordered={ordered} bound={bound} unavailable={unavailable} elapsed_ms={}",
+            "{} {provider:?} expected={expected} loaded={} reported={count:?} compared_order={} ordered={ordered} bound={bound} unavailable={unavailable} elapsed_ms={}",
             case.label,
-            case.recordings.len(),
             page.tracks.len(),
+            case.recordings.len(),
             started.elapsed().as_millis()
         );
     }
