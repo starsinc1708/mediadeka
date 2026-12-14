@@ -458,6 +458,17 @@ impl MainView {
         self.playlist.menu.is_some()
     }
 
+    #[cfg(feature = "capture")]
+    pub fn track_like_menu_position_for_capture(&self) -> Option<gpui::Point<Pixels>> {
+        let menu = self.playlist.menu.as_ref()?;
+        let index = self
+            .root_menu_items(menu)
+            .iter()
+            .position(|item| matches!(item.command, Command::LibraryLikeDestinations))?;
+        let row = menu.scroll.bounds_for_item(index)?;
+        Some(row.center() + menu.scroll.offset())
+    }
+
     pub(in crate::ui) fn dismiss_library_track_menu(&mut self, cx: &mut Context<Self>) {
         let Some(menu) = self
             .playlist

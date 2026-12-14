@@ -18,7 +18,10 @@ use gpui::{
     Window, div, point, prelude::*, px,
 };
 
-use crate::state::{HomeContent, HomeView, Intent, Screen};
+use crate::{
+    music::ObjectKind,
+    state::{HomeContent, HomeView, Intent, Screen},
+};
 
 use super::{
     MainView,
@@ -566,7 +569,13 @@ impl MainView {
         if self.workspace.startup.loading {
             return;
         }
-        if self.workspace.routes.current().same_destination(&route) {
+        let current = self.workspace.routes.current();
+        if current.same_destination(&route)
+            || matches!(&route, Route::Object(target)
+                if matches!(target.object.kind, ObjectKind::Album | ObjectKind::Artist)
+                    && current.music_target().is_some_and(|here| here.object.kind == target.object.kind)
+                    && self.current_object_matches(target))
+        {
             return;
         }
         self.note_first_workspace_action();

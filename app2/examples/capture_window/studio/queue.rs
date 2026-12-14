@@ -211,6 +211,11 @@ pub(super) async fn verify_drag(
     .await?;
     let wave_sound = sound(window, TITLE, cx).await?;
     frame(raw, scene, output, "queue-local-track-wave", cx)?;
+    let panel = named("right-panel");
+    require(
+        focused(&snapshot(raw, cx)?) == Some(panel.as_str()),
+        "При замене очереди фокус должен остаться на панели очереди.",
+    )?;
     let history = verify_history_action(window, scene, output, &wave, cx).await?;
     fs::write(
         output.join("queue-drag.json"),
