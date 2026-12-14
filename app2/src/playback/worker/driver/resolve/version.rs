@@ -56,15 +56,26 @@ pub(super) fn catalog_version(
 }
 
 pub(super) fn file_version(store: Option<&Store>, path: &Path) -> ContentVersion {
+    probe_file_version(store, path).map_or(ContentVersion::Unknown, |(version, _)| version)
+}
+
+fn probe_file_version(
+    store: Option<&Store>,
+    path: &Path,
+) -> Result<(ContentVersion, Option<PreparedFileGuard>), String> {
+    let guard = local_original::open_guard(path)?;
+    let pinned = local_original::bound_path(path, guard.as_ref())?;
     let declared = store.and_then(|store| {
         crate::acquisition::import::original_evidence(store, path)?.declared_version(store)
     });
-    let tagged = sound::tagged_content_version(path);
-    match declared {
+    let tagged = sound::tagged_content_version(pinned);
+    let version = match declared {
         Some(declared) if tagged.is_unknown() || declared == tagged => declared,
         Some(_) => ContentVersion::Unknown,
         None => tagged,
-    }
+    };
+    local_original::bound_path(path, guard.as_ref())?;
+    Ok((version, guard))
 }
 
 pub(super) fn record(mut input: Resolved, version: ContentVersion) -> Resolved {
@@ -167,9 +178,14 @@ fn select(
         }
     };
     let scope = Scope::new(preference, recording.as_ref(), file.map(local_source));
-    let direct_version = file.map_or(ContentVersion::Unknown, |path| {
-        file_version(Some(store), path)
-    });
+    decision.check_cancelled()?;
+    let mut direct_probe = file
+        .filter(|path| playback || local_source(path) != AudioSource::Torrent)
+        .map(|path| probe_file_version(Some(store), path));
+    let direct_version = direct_probe
+        .as_ref()
+        .and_then(|result| result.as_ref().ok())
+        .map_or(ContentVersion::Unknown, |(version, _)| *version);
     let mut unmarked_file = None;
     let mut explicit_unavailable = false;
     if scope.strict.is_none() {
@@ -219,30 +235,48 @@ fn select(
             } else {
                 Candidate::MatchedFile(path.clone())
             };
-            let version = if direct {
-                direct_version
+            let probe = if direct {
+                direct_probe
+                    .take()
+                    .expect("direct file has already been inspected")
             } else {
-                file_version(Some(store), &path)
+                probe_file_version(Some(store), &path)
+            };
+            let (version, guard) = match probe {
+                Ok(probe) => probe,
+                Err(error) => {
+                    decision.note(error);
+                    continue;
+                }
+            };
+            decision.check_cancelled()?;
+            if !playback && guard.is_none() {
+                continue;
+            }
+            explicit_unavailable |= version == ContentVersion::Explicit;
+            if decision.rejected(&candidate) {
+                continue;
+            }
+            let select_file = || {
+                if source == AudioSource::Torrent {
+                    local_original::select_guarded(
+                        store,
+                        entry,
+                        &path,
+                        candidate,
+                        decision.cancelled,
+                        guard,
+                    )
+                } else {
+                    local_original::bound_path(&path, guard.as_ref())?;
+                    local_selection(entry, &path, candidate, Some(store))
+                        .and_then(|input| local_original::stabilize(input, guard))
+                }
             };
             let selection = match version {
-                ContentVersion::Explicit => {
-                    explicit_unavailable = true;
-                    if decision.rejected(&candidate) {
-                        continue;
-                    }
-                    if source == AudioSource::Torrent {
-                        local_original::select(store, entry, &path, candidate, decision.cancelled)
-                    } else {
-                        local_selection(entry, &path, candidate, Some(store))
-                    }
-                }
-                ContentVersion::Unknown if playback && direct && !decision.rejected(&candidate) => {
-                    unmarked_file = if source == AudioSource::Torrent {
-                        local_original::select(store, entry, &path, candidate, decision.cancelled)
-                            .ok()
-                    } else {
-                        local_selection(entry, &path, candidate, Some(store)).ok()
-                    };
+                ContentVersion::Explicit => select_file(),
+                ContentVersion::Unknown if playback && direct => {
+                    unmarked_file = select_file().ok();
                     continue;
                 }
                 _ => continue,
@@ -253,6 +287,7 @@ fn select(
             }
         }
     }
+    drop(direct_probe);
 
     let origin = recording.as_ref().and_then(|reference| {
         match origin_account(store, entry, reference.provider) {
