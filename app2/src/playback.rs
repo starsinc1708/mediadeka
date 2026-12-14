@@ -1064,6 +1064,14 @@ impl Playback {
         }
     }
 
+    fn automatic_next_index(&self) -> Option<usize> {
+        if self.repeat == Repeat::One {
+            self.queue.current_index()
+        } else {
+            self.queue.next(self.repeat == Repeat::All)
+        }
+    }
+
     fn current_queue_id(&self) -> Option<usize> {
         self.queue
             .current_index()
@@ -1270,9 +1278,8 @@ impl Playback {
         self.record_recommendation_listen();
         self.report_station_end(false);
 
-        let next = self.queue.next(self.repeat == Repeat::All);
+        let next = self.automatic_next_index();
         let valid = !self.video_holds_audio
-            && self.repeat != Repeat::One
             && handoff.source_revision == self.source_revision
             && next
                 .and_then(|index| self.queue.at(index))
@@ -1576,15 +1583,14 @@ impl Playback {
 
     fn transition_plan(&self) -> Option<TransitionPlan> {
         let current = self.current()?;
-        if self.repeat == Repeat::One
-            || self.video_holds_audio
+        if self.video_holds_audio
             || matches!(current.playlist, PlaylistKey::Station { .. })
+            || (self.repeat == Repeat::One
+                && !matches!(current.track.media, Some(crate::playlist::Media::File(_))))
         {
             return None;
         }
-        let (id, next) = self
-            .queue
-            .at(self.queue.next(self.repeat == Repeat::All)?)?;
+        let (id, next) = self.queue.at(self.automatic_next_index()?)?;
         if matches!(next.playlist, PlaylistKey::Station { .. }) {
             return None;
         }
@@ -1600,7 +1606,8 @@ impl Playback {
         Some(TransitionPlan {
             id,
             entry: next.clone(),
-            same_local_album: same_local_album(current, next),
+            preserve_boundary: Some(id) == self.current_queue_id()
+                || same_local_album(current, next),
             source_preference,
             source_revision: self.source_revision,
         })
