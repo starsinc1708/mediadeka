@@ -169,6 +169,10 @@ def profile_state(profile, schema, allow_unset_guest=False):
                     "Migration assigned an unverified embedded cover to a legacy track")
         if schema >= 74:
             verify_profile_preference_defaults(db)
+        if schema >= 75:
+            key = db.execute("SELECT name FROM pragma_table_info('liked_remote_change') WHERE pk > 0 ORDER BY pk")
+            require([row[0] for row in key] == ["provider", "profile_id", "track_id", "state"],
+                    "Pending likes must not replace confirmed likes")
         smart = "smart_playlist" if schema == 71 else "smart_playlist_rule"
         queries = {
             "local_playlist": "SELECT id, name FROM local_playlist ORDER BY id",
@@ -192,7 +196,7 @@ def main():
     parser.add_argument("setup_sha256")
     parser.add_argument("previous_zip", type=Path)
     parser.add_argument("evidence", type=Path)
-    parser.add_argument("--expected-schema", type=int, default=74, help="Expected current SQLite schema (default: 74)")
+    parser.add_argument("--expected-schema", type=int, default=75, help="Expected current SQLite schema (default: 75)")
     parser.add_argument("--headless", action="store_true", help="Check migration via the backup CLI, without testing the desktop")
     parser.add_argument("--legacy-welcome", action="store_true",
                         help="Enter Guest on a packaging-only branch that predates the independent first launch")

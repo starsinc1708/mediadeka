@@ -287,6 +287,7 @@ const MIGRATIONS: &[&[&str]] = &[
     &[smart_playlists::ACCOUNT_BINDING_MIGRATION],
     &[playlists::EMBEDDED_COVER_MIGRATION],
     &[profile_preferences::MIGRATION],
+    &[likes::SEPARATE_PENDING_MIGRATION],
 ];
 
 #[derive(Clone, Debug)]

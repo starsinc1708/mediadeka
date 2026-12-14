@@ -175,7 +175,7 @@ fn migrates_populated_v1_profile_and_keeps_route() {
 
 #[test]
 fn migrates_a_populated_current_profile_into_the_new_tables() {
-    for previous in [8, 72, 73] {
+    for previous in [8, 72, 73, 74] {
         check_populated_profile_upgrade(previous);
     }
 }
@@ -202,7 +202,7 @@ fn check_populated_profile_upgrade(previous: usize) {
             [],
         )
         .unwrap();
-    let cover = (previous == 73).then(|| "ab".repeat(32));
+    let cover = (previous >= 73).then(|| "ab".repeat(32));
     if let Some(digest) = &cover {
         legacy
             .execute(
@@ -1721,7 +1721,7 @@ fn pending_remote_like_survives_restart_and_overlays_only_after_confirmation() {
     use crate::playlist::PlaylistTrack;
 
     let directory = tempfile::tempdir().unwrap();
-    let store = Store::open(directory.path()).unwrap();
+    let store = Store::versioned_fixture(directory.path(), 74).unwrap();
     let provider = ProviderId::SoundCloud;
     let session = Session {
         provider,
@@ -1759,10 +1759,21 @@ fn pending_remote_like_survives_restart_and_overlays_only_after_confirmation() {
         media: None,
     };
 
-    let written = store
-        .record_remote_like_intent(&account, &track("1"), true)
+    store
+        .connect()
+        .unwrap()
+        .execute(
+            "INSERT INTO liked_remote_change(provider,profile_id,track_id,written_at_ms,payload,state)
+             VALUES (?1,?2,'1',11,?3,0),(?1,?2,'2',12,NULL,1)",
+            rusqlite::params![provider.as_str(), account.profile.id, serde_json::to_string(&track("1")).unwrap()],
+        )
         .unwrap();
+    let written = 11;
     let reopened = Store::open(directory.path()).unwrap();
+    assert_eq!(
+        reopened.remote_like_override(&account, "2").unwrap(),
+        Some(false)
+    );
     assert_eq!(reopened.pending_remote_likes(&account).unwrap().len(), 1);
     assert!(
         reopened
@@ -1800,12 +1811,21 @@ fn pending_remote_like_survives_restart_and_overlays_only_after_confirmation() {
     );
 
     let discarded = reopened
-        .record_remote_like_intent(&account, &track("2"), true)
+        .record_remote_like_intent(&account, &track("1"), false)
         .unwrap();
+    let reopened = Store::open(directory.path()).unwrap();
+    assert_eq!(
+        reopened.remote_like_override(&account, "1").unwrap(),
+        Some(true)
+    );
     reopened
-        .discard_remote_like(&account, &track("2").id, discarded)
+        .discard_remote_like(&account, "1", discarded)
         .unwrap();
     assert!(reopened.pending_remote_likes(&account).unwrap().is_empty());
+    assert_eq!(
+        reopened.remote_like_override(&account, "1").unwrap(),
+        Some(true)
+    );
 }
 
 fn pending_like_track() -> crate::playlist::PlaylistTrack {

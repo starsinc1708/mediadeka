@@ -20,6 +20,22 @@ use super::{Account, FavoriteScope, Result, Store, StoreError, provider_id};
 pub(super) const PENDING_MIGRATION: &str =
     "ALTER TABLE liked_remote_change ADD COLUMN state INTEGER NOT NULL DEFAULT 1;";
 
+pub(super) const SEPARATE_PENDING_MIGRATION: &str = "
+CREATE TABLE liked_remote_change_v75 (
+    provider TEXT NOT NULL,
+    profile_id TEXT NOT NULL,
+    track_id TEXT NOT NULL,
+    written_at_ms INTEGER NOT NULL,
+    payload TEXT,
+    state INTEGER NOT NULL DEFAULT 1 CHECK (state IN (0,1)),
+    PRIMARY KEY (provider, profile_id, track_id, state),
+    FOREIGN KEY (provider, profile_id) REFERENCES account (provider, profile_id) ON DELETE CASCADE
+) STRICT;
+INSERT INTO liked_remote_change_v75
+    SELECT provider, profile_id, track_id, written_at_ms, payload, state FROM liked_remote_change;
+DROP TABLE liked_remote_change;
+ALTER TABLE liked_remote_change_v75 RENAME TO liked_remote_change;";
+
 pub(super) const MIGRATION: &str = "
 CREATE TABLE liked_local_record (
     identity TEXT PRIMARY KEY NOT NULL,
@@ -425,12 +441,14 @@ impl Store {
         let payload = liked.then(|| serde_json::to_string(&track)).transpose()?;
         let written = self.connect()?.query_row(
             "INSERT INTO liked_remote_change(provider,profile_id,track_id,written_at_ms,payload,state)
-             SELECT provider,profile_id,?3,?4,?5,0 FROM account_source JOIN account USING(provider,profile_id)
+             SELECT provider,profile_id,?3,max(?4,coalesce((
+                 SELECT max(written_at_ms)+1 FROM liked_remote_change
+                 WHERE provider=?1 AND profile_id=?2 AND track_id=?3),?4)),?5,0
+             FROM account_source JOIN account USING(provider,profile_id)
              WHERE provider=?1 AND profile_id=?2 AND credential_ref=?6 AND NOT EXISTS (
                  SELECT 1 FROM music_revoked WHERE provider=?1 AND profile_id=?2 AND credential_ref=?6)
-             ON CONFLICT(provider,profile_id,track_id) DO UPDATE SET
-                 written_at_ms=max(excluded.written_at_ms, liked_remote_change.written_at_ms + 1),
-                 payload=excluded.payload, state=0
+             ON CONFLICT(provider,profile_id,track_id,state) DO UPDATE SET
+                 written_at_ms=excluded.written_at_ms, payload=excluded.payload
              RETURNING written_at_ms",
             params![account.provider.as_str(), account.profile.id, track.id, written_at_ms, payload, account.credential_ref],
             |row| row.get::<_, i64>(0),
@@ -451,6 +469,8 @@ impl Store {
              JOIN account_source USING(provider,profile_id)
              JOIN account USING(provider,profile_id)
              WHERE provider=?1 AND profile_id=?2 AND track_id=?3 AND written_at_ms=?4
+             AND NOT EXISTS (SELECT 1 FROM liked_remote_change
+                 WHERE provider=?1 AND profile_id=?2 AND track_id=?3 AND written_at_ms>?4)
              AND credential_ref=?5 AND NOT EXISTS (
                  SELECT 1 FROM music_revoked WHERE provider=?1 AND profile_id=?2 AND credential_ref=?5)",
             params![account.provider.as_str(), account.profile.id, track_id, written_at_ms, account.credential_ref],
@@ -489,7 +509,7 @@ impl Store {
         written_at_ms: i64,
     ) -> Result<bool> {
         let changed = self.connect()?.execute(
-            "UPDATE liked_remote_change SET state=1
+            "UPDATE OR REPLACE liked_remote_change SET state=1
              WHERE provider=?1 AND profile_id=?2 AND track_id=?3 AND state=0 AND written_at_ms=?4
              AND EXISTS (SELECT 1 FROM account_source JOIN account USING(provider,profile_id)
                  WHERE provider=?1 AND profile_id=?2 AND credential_ref=?5)
