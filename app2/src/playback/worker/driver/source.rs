@@ -467,6 +467,8 @@ impl Driver {
                 ..
             }) = pending.selected
         {
+            #[cfg(all(test, windows, feature = "capture"))]
+            resolve::tim36_live::observe_start(self.frame.generation, &candidate, content_version);
             self.measured_play = statistics_eligible.then(|| {
                 MeasuredPlay::new(pending.entry, account, metadata_account, Instant::now())
             });
