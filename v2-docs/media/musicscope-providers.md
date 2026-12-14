@@ -13,6 +13,7 @@ sources:
   - app2/src/providers/playlist_edit.rs
   - app2/src/providers/spotify.rs
   - app2/src/providers/spotify/catalog.rs
+  - app2/src/providers/spotify/catalog/tests/live.rs
   - app2/src/providers/spotify/catalog_session.rs
   - app2/src/providers/spotify/catalog_session/flight.rs
   - app2/src/storage.rs
@@ -558,10 +559,12 @@ ID в обходе. Если общего количества нет, посл�
 Mediadeka с числом групп, которое Spotify сообщает для того же артиста
 в каталоге подключённого аккаунта. Для проверки доступности
 `MEDIADEKA_SPOTIFY_ALBUM_REFERENCE` задаёт до четырёх публичных изданий
-с полями `label`, `id` и упорядоченным массивом пар `[id, playable]`
+с полем `id` и упорядоченным массивом пар `[id, playable]`
 в `recordings`. Публичная доступность служит ориентиром, поскольку она
 может отличаться от доступности для страны аккаунта. В отчёте сохраняются
-количество позиций, порядок и номера недоступных дорожек.
+число групп, число уникальных ID изданий, признак частичной дискографии,
+порядок и номера недоступных дорожек. Альбомы обозначаются номерами
+входных примеров.
 
 `live_catalog_release_sample` читает до 16 изданий через сохранённые
 подключения из изолированного снимка профиля. `MEDIADEKA_CATALOG_TEST_PROFILE`
