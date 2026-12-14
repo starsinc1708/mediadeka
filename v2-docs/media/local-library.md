@@ -6,6 +6,8 @@ sources:
   - app2/src/playlist/library/folders.rs
   - app2/src/playlist/library/folders/windows.rs
   - app2/src/storage/playlists.rs
+  - app2/src/storage/history.rs
+  - app2/src/storage/likes.rs
   - app2/src/storage/playlists/folders.rs
   - app2/src/storage/playlists/folders/linux_paths.rs
   - app2/src/storage/playlists/exports.rs

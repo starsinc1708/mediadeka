@@ -19,6 +19,7 @@ sources:
   - app2/src/state/transitions.rs
   - app2/src/state/recovery.rs
   - app2/src/ui/login.rs
+  - app2/src/ui/home.rs
   - app2/src/ui/home/feeds.rs
   - app2/src/ui/home/sources.rs
   - app2/src/ui/workspace/routes.rs
