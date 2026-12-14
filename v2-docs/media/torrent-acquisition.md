@@ -14,6 +14,8 @@ sources:
   - app2/src/acquisition/torrent.rs
   - app2/src/acquisition/torrent/authoring.rs
   - app2/src/acquisition/jobs.rs
+  - app2/src/acquisition/jobs/files.rs
+  - app2/src/acquisition/jobs/offline.rs
   - app2/src/acquisition/jobs/queue.rs
   - app2/src/acquisition/jobs/quota.rs
   - app2/src/acquisition/offline_collection.rs
