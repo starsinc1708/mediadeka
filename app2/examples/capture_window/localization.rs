@@ -323,11 +323,12 @@ async fn capture(
     capture
         .frame("settings", cx, |tree| {
             node_label(tree, "settings-title") == Some(labels.settings)
-                && node_label(tree, "settings-language") == Some(labels.language)
+                && node(tree, "settings-backup-shortcut").is_some()
                 && button(tree, "player-play", labels.pause)
         })
         .await?;
-    activate_control(raw, "settings-appearance-shortcut", cx)?;
+    super::settings::open_section(raw, "settings-appearance-shortcut", cx)?;
+    activate_control(raw, "settings-show-advanced", cx)?;
     capture
         .frame("appearance", cx, |tree| {
             intensity_value(tree, labels.intensity).is_some()
@@ -339,6 +340,7 @@ async fn capture(
     window.update(cx, |view, _, cx| {
         view.set_home_scroll_offset_for_capture(0., cx)
     })?;
+    super::settings::open_section(raw, "settings-backup-shortcut", cx)?;
     let (current, choice, endonym, next) = match stage {
         Stage::Russian => (
             "settings-language-ru",
@@ -356,19 +358,21 @@ async fn capture(
     };
     capture
         .frame("language-choices", cx, |tree| {
-            button(tree, choice, endonym) && selected_language(tree, current)
+            node_label(tree, "settings-language") == Some(labels.language)
+                && button(tree, choice, endonym)
+                && selected_language(tree, current)
         })
         .await?;
     activate_control(raw, choice, cx)?;
     capture
         .frame("language-changed", cx, |tree| {
-            node_label(tree, "settings-title") == Some(next.labels().settings)
-                && selected_language(tree, choice)
+            selected_language(tree, choice)
                 && node(tree, "settings-language-error").is_none()
                 && button(tree, "player-play", next.labels().pause)
         })
         .await?;
-    activate_control(raw, "settings-appearance-shortcut", cx)?;
+    super::settings::open_section(raw, "settings-appearance-shortcut", cx)?;
+    activate_control(raw, "settings-show-advanced", cx)?;
     capture
         .frame("appearance-language-changed", cx, |tree| {
             intensity_value(tree, next.labels().intensity) == Some(intensity)

@@ -6,8 +6,8 @@ use super::registry;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum QualityPreference {
-    #[default]
     Ask,
+    #[default]
     Maximum,
     Lossless,
     SpaceSaver,
@@ -98,7 +98,7 @@ mod tests {
         let other = tempfile::tempdir().unwrap();
         assert_eq!(
             load_quality_preference(owner.path()).unwrap(),
-            QualityPreference::Ask
+            QualityPreference::Maximum
         );
         assert!(registry::connect(owner.path(), false).unwrap().is_none());
         for choice in [
@@ -111,7 +111,7 @@ mod tests {
             assert_eq!(load_quality_preference(owner.path()).unwrap(), choice);
             assert_eq!(
                 load_quality_preference(other.path()).unwrap(),
-                QualityPreference::Ask
+                QualityPreference::Maximum
             );
         }
     }

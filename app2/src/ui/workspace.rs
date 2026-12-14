@@ -396,7 +396,7 @@ impl MainView {
             (Page::Station, _) => self.station_view(cx),
             (Page::Search, _) => self.catalog_search_view(compact, cx).into_any_element(),
             (Page::Settings, Some(home)) => self
-                .connections_settings(home, refreshing, compact, window, cx)
+                .render_settings(home, refreshing, compact, window, cx)
                 .into_any_element(),
             _ => self
                 .home_feed(home, window, refreshing, cx)
@@ -549,11 +549,7 @@ impl MainView {
     }
 
     pub(super) fn show_connections_settings(&mut self, window: &Window, cx: &mut Context<Self>) {
-        self.show_music_page(Page::Settings, window, cx);
-        if self.workspace.on_settings() {
-            self.settings_connections_jump = true;
-            cx.notify();
-        }
+        self.open_settings_section(super::settings::Section::Connections, window, cx);
     }
 
     pub(super) fn navigate(&mut self, route: Route, window: &Window, cx: &mut Context<Self>) {
@@ -605,6 +601,13 @@ impl MainView {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
+        if !forward
+            && !self.is_settings_login()
+            && !self.soloist.is_open()
+            && self.return_to_settings(cx)
+        {
+            return;
+        }
         if !self.workspace.routes.can_step(forward) {
             return;
         }
@@ -717,7 +720,7 @@ impl MainView {
         self.show_route_with(self.reduced_motion, cx);
     }
 
-    fn request_workspace_focus(&mut self, focus: FocusHandle) {
+    pub(super) fn request_workspace_focus(&mut self, focus: FocusHandle) {
         self.workspace.pending_focus = Some(focus);
     }
 
@@ -767,13 +770,15 @@ impl MainView {
         self.transfer_route(page == Page::Transfer, cx);
         self.acquisition_route(page == Page::Settings, cx);
         if page == Page::Settings {
+            self.load_profile_settings(cx);
             self.load_sound_download_settings(cx);
             super::settings::refresh_offline_storage(cx);
             self.load_genius_settings(cx);
             self.load_public_catalog_settings(cx);
             self.load_antislop_settings(cx);
         } else {
-            self.settings_connections_jump = false;
+            self.settings_section = None;
+            self.settings_advanced = false;
             self.close_suppression_settings();
             self.close_antislop_settings();
             self.clear_public_catalog_input(cx);

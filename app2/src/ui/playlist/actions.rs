@@ -469,6 +469,9 @@ impl MainView {
                     }
                     Ok(LocalChanged::ConnectedFolder(_, name)) => {
                         view.playlist.folder_notice = Some(trf!("playlist.folder.connected", name));
+                        if view.workspace.on_settings() {
+                            view.load_profile_settings(cx);
+                        }
                         if view.music_page() == Page::Playlists {
                             view.refresh_local_playlists(cx);
                         } else {

@@ -247,7 +247,8 @@ impl MainView {
     }
 
     pub(super) fn workspace_history_enabled(&self, forward: bool) -> bool {
-        self.workspace.routes.can_step(forward)
+        (self.workspace.routes.can_step(forward)
+            || (!forward && self.workspace.on_settings() && self.settings_section.is_some()))
             && !self.is_settings_login()
             && !self.disconnecting()
     }

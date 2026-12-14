@@ -10,7 +10,7 @@ mod quality_view;
 mod search_view;
 
 use gpui::{Context, Div, div, prelude::*};
-use guise::{Button, Chip, Size, Variant};
+use guise::{Button, Size, Variant};
 
 use super::{
     PAGE, SelectionScope, may_accept,
@@ -72,7 +72,7 @@ impl MainView {
                         }))
                     }),
             )
-            .when(pane.manual_sources || pane.technical_details, |section| {
+            .when(pane.manual_sources, |section| {
                 section.child(self.acquisition_manual_sources(editable, cx))
             })
             .when_some(pane.notice.as_ref(), |section, (message, tone)| {
@@ -91,33 +91,35 @@ impl MainView {
                     .child(self.acquisition_selection_anchor(cx))
                     .child(self.acquisition_selection(preview, editable, cx))
             })
-            .child(
-                Chip::new("acq-technical-details", crate::tr!("acq.music-technical"))
-                    .size(Size::Sm)
-                    .tab_order(707)
-                    .checked(pane.technical_details)
-                    .when(interactive, |chip| {
-                        chip.on_change(cx.listener(|view, _, _, cx| {
-                            let pane = &mut view.acquisition;
-                            pane.technical_details = !pane.technical_details;
-                            cx.notify();
-                        }))
-                    }),
-            )
-            .when(pane.technical_details, |section| {
-                section.child(self.acquisition_advanced(interactive, editable, cx))
-            })
             .child(self.acquisition_queue(editable, cx))
     }
 
-    fn acquisition_advanced(&self, interactive: bool, editable: bool, cx: &Context<Self>) -> Div {
+    pub(in crate::ui) fn acquisition_advanced_settings(
+        &self,
+        interactive: bool,
+        cx: &Context<Self>,
+    ) -> Div {
         let pane = &self.acquisition;
+        let editable = interactive && pane.task.is_none() && !pane.network.approving;
         presentation::subgroup(cx)
             .child(presentation::note(crate::tr!("acq.description"), cx))
+            .when_some(pane.notice.as_ref(), |section, (message, tone)| {
+                section.child(presentation::state(
+                    "acq-notice",
+                    message.clone(),
+                    *tone,
+                    cx,
+                ))
+            })
             .when(pane.request.is_some(), |section| {
                 section.child(self.acquisition_discovery(interactive, cx))
             })
             .child(self.acquisition_network_catalogs(interactive, cx))
+            .child(self.acquisition_manual_sources(editable, cx))
+            .when_some(pane.preview.as_deref(), |section, preview| {
+                section.child(self.acquisition_selection(preview, editable, cx))
+            })
+            .child(self.acquisition_queue(editable, cx))
             .child(
                 action(
                     self.glass_controls(cx),
