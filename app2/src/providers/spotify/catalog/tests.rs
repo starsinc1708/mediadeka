@@ -1,5 +1,8 @@
 use super::*;
 
+#[cfg(windows)]
+mod live;
+
 #[test]
 fn spotify_track_search_exposes_a_playable_row() {
     let entry = serde_json::json!({"item": {"data": {
