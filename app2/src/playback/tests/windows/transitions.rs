@@ -15,6 +15,191 @@ const AUDIBLE: f32 = 0.0001;
 
 #[cfg(feature = "capture")]
 #[test]
+#[ignore = "requires a dedicated test profile with subscribed Yandex Music and libmpv null output"]
+fn windows_live_yandex_transitions_use_null_output() {
+    let store = open_live_transition_profile();
+    let yandex = recording(
+        &store,
+        ProviderId::YandexMusic,
+        "MEDIADEKA_TRANSITION_YANDEX",
+        "10741527:1612097",
+    );
+    let mut entries = vec![yandex.clone(), live_local_fixture(), yandex];
+    if std::env::var_os("MEDIADEKA_TRANSITION_YANDEX_SECOND").is_some() {
+        entries.push(recording(
+            &store,
+            ProviderId::YandexMusic,
+            "MEDIADEKA_TRANSITION_YANDEX_SECOND",
+            "",
+        ));
+    }
+    verify_muted_journal(&store, entries);
+}
+
+#[cfg(feature = "capture")]
+#[test]
+#[ignore = "requires an owned muted Soloist and a dedicated test profile with Spotify and Yandex Music"]
+fn windows_live_muted_spotify_local_yandex_journal() {
+    assert_eq!(
+        std::env::var("MEDIADEKA_MUTED_SOLOIST_TEST").as_deref(),
+        Ok("1")
+    );
+    let store = open_live_transition_profile();
+    let spotify = recording(
+        &store,
+        ProviderId::Spotify,
+        "MEDIADEKA_TRANSITION_SPOTIFY",
+        "2Fxmhks0bxGSBdJ92vM42m",
+    );
+    let yandex = recording(
+        &store,
+        ProviderId::YandexMusic,
+        "MEDIADEKA_TRANSITION_YANDEX",
+        "10741527:1612097",
+    );
+    let local = live_local_fixture();
+    let mut entries = vec![spotify.clone(), local.clone(), yandex.clone()];
+    if std::env::var_os("MEDIADEKA_TRANSITION_SPOTIFY_SECOND").is_some()
+        && std::env::var_os("MEDIADEKA_TRANSITION_YANDEX_SECOND").is_some()
+    {
+        let next_spotify = recording(
+            &store,
+            ProviderId::Spotify,
+            "MEDIADEKA_TRANSITION_SPOTIFY_SECOND",
+            "",
+        );
+        let next_yandex = recording(
+            &store,
+            ProviderId::YandexMusic,
+            "MEDIADEKA_TRANSITION_YANDEX_SECOND",
+            "",
+        );
+        assert!(!spotify.same_recording(&next_spotify));
+        assert!(!yandex.same_recording(&next_yandex));
+        entries.extend([next_yandex, local, spotify, next_spotify, yandex]);
+    }
+    verify_muted_journal(&store, entries);
+}
+
+#[cfg(feature = "capture")]
+fn open_live_transition_profile() -> Store {
+    use std::{env, path::PathBuf};
+
+    assert_eq!(
+        env::var("MEDIADEKA_LOCALIZATION_CAPTURE").as_deref(),
+        Ok("1")
+    );
+    let profile = PathBuf::from(env::var_os(crate::profile::OVERRIDE).unwrap())
+        .canonicalize()
+        .unwrap();
+    let installed = crate::profile::directory_with(|name| {
+        (name != crate::profile::OVERRIDE)
+            .then(|| env::var_os(name))
+            .flatten()
+    })
+    .and_then(|path| path.canonicalize().ok());
+    assert!(installed.is_none_or(|installed| !profile.starts_with(installed)));
+    let database = profile.join("mediadeka.sqlite3").canonicalize().unwrap();
+    assert_eq!(database.parent(), Some(profile.as_path()));
+    Store::open_default().unwrap()
+}
+
+#[cfg(feature = "capture")]
+fn live_local_fixture() -> QueueEntry {
+    let fixture = std::path::PathBuf::from(std::env::var_os("MEDIADEKA_AUDIO_FIXTURE").unwrap());
+    super::entry(0, Some(Media::File(fixture)))
+}
+
+#[cfg(feature = "capture")]
+fn verify_muted_journal(store: &Store, mut entries: Vec<QueueEntry>) {
+    use std::sync::atomic::Ordering;
+
+    use crate::playback::SourcePriority;
+
+    let before = store
+        .listening_history()
+        .unwrap()
+        .iter()
+        .map(|record| record.id)
+        .max()
+        .unwrap_or_default();
+    for (index, entry) in entries.iter_mut().enumerate() {
+        entry.index = index;
+    }
+    let meter = entries
+        .iter()
+        .any(|entry| entry.playlist.provider() == Some(ProviderId::Spotify))
+        .then(Loopback::start);
+    let choose = |player: &mut Playback, entry: &QueueEntry| {
+        if let Some((provider, profile)) = entry.playlist.connected_source() {
+            player.set_source_priority(SourcePriority::StrictProvider(provider), profile);
+        } else {
+            player.set_source_priority(SourcePriority::Automatic, None);
+        }
+    };
+    let mut playback = Playback::new();
+    playback.set_volume(0.);
+    wait_until(&mut playback, START_DEADLINE, |p| p.volume() == 0.);
+    choose(&mut playback, &entries[0]);
+    let mut scheduled = Instant::now();
+    playback.play(entries.clone(), 0);
+    let mut journal = Vec::new();
+    for (index, entry) in entries.iter().enumerate() {
+        let expected = entry
+            .playlist
+            .provider()
+            .map_or(SoundSource::LocalFile, |_| source(entry));
+        wait_until(&mut playback, START_DEADLINE, |p| {
+            if let Some(meter) = &meter {
+                assert!(f32::from_bits(meter.peak.load(Ordering::Relaxed)) < AUDIBLE);
+            }
+            p.current_index() == Some(index)
+                && p.status() == &Status::Playing
+                && p.position() > 0.10
+        });
+        assert_eq!(playback.volume(), 0.);
+        assert_eq!(playback.sound_source(), Some(&expected));
+        if expected != SoundSource::Soloist {
+            assert_eq!(playback.frame.output.as_deref(), Some("null"));
+        }
+        let mut starts = playback.take_listening_starts();
+        assert_eq!(starts.len(), 1);
+        let start = starts.pop().unwrap();
+        assert_eq!((start.entry.index, start.source), (index, expected));
+        println!(
+            "occurrence={index} source={} started_at={} confirmed_after_ms={}",
+            expected.label(),
+            start.started_at.to_rfc3339(),
+            scheduled.elapsed().as_millis(),
+        );
+        journal.push(start);
+        if let Some(next) = entries.get(index + 1) {
+            choose(&mut playback, next);
+            let duration = playback.duration().unwrap();
+            scheduled = Instant::now();
+            playback.seek((duration - 1.5).max(0.));
+        }
+    }
+    assert!(playback.take_listening_starts().is_empty());
+    store.record_sounds(&journal).unwrap();
+    let mut records = store
+        .listening_history()
+        .unwrap()
+        .into_iter()
+        .filter(|record| record.id > before)
+        .collect::<Vec<_>>();
+    records.sort_by_key(|record| record.id);
+    assert_eq!(records.len(), journal.len());
+    for (record, start) in records.iter().zip(journal) {
+        assert_eq!(record.key, start.entry.playlist);
+        assert_eq!(record.track.id, start.entry.track.id);
+        assert_eq!(record.source, start.source);
+        assert_eq!(record.started, start.started_at.timestamp());
+    }
+}
+
+#[cfg(feature = "capture")]
+#[test]
 #[ignore = "requires libmpv null output, a fresh profile and a local audio fixture over one second"]
 fn windows_local_playlist_hands_off_the_actual_next_occurrence() {
     use std::{env, fs, path::PathBuf};
