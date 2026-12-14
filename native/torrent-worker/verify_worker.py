@@ -129,7 +129,7 @@ def request(port, stage, *, ip=b"\x7f\0\0\1", digest=None, index=1,
     return fields + scratch + data + extra
 
 
-def verify(binary, mode):
+def verify(binary, mode, startup_timeout=5):
     with tempfile.TemporaryDirectory() as output, listener("127.0.0.1") as target:
         port = target.getsockname()[1]
         with listener("127.0.0.1") as alternate_port, listener("127.0.0.2", port) as alternate_ip:
@@ -149,7 +149,7 @@ def verify(binary, mode):
                 assert not list(Path(output).iterdir())
                 assert_no_accepted_connections([target, alternate_port, alternate_ip])
             target.setblocking(True)
-            target.settimeout(8)
+            target.settimeout(max(8, startup_timeout))
             start = threading.Event()
             with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
                 observed = pool.submit(seed, target, start, mode == "cancel")
@@ -160,7 +160,7 @@ def verify(binary, mode):
                     process.stdin.close()
                     process.stdin = None
                     try:
-                        if not start.wait(5):
+                        if not start.wait(startup_timeout):
                             early = process.communicate(timeout=3)
                             raise AssertionError(f"Native worker did not contact approved fixture: {early}")
                         if mode == "cancel":
@@ -197,10 +197,13 @@ def verify(binary, mode):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("binary", type=lambda path: Path(path).resolve(strict=True))
+    parser.add_argument("--startup-timeout", type=int, default=5)
     args = parser.parse_args()
+    if not 1 <= args.startup_timeout <= 60:
+        parser.error("--startup-timeout must be from 1 to 60 seconds")
     modes = ("normal", "wrong-sha256") if os.name == "nt" else ("normal", "cancel", "wrong-sha256")
     for mode in modes:
-        verify(args.binary, mode)
+        verify(args.binary, mode, args.startup_timeout)
 
 
 if __name__ == "__main__":

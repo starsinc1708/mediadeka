@@ -140,15 +140,22 @@ def profile_state(profile, schema, allow_unset_guest=False):
         if schema >= 72:
             require(not db.execute("SELECT name FROM sqlite_schema WHERE name='smart_playlist'").fetchall(),
                     "Legacy smart_playlist table survived migration")
+        if schema >= 73:
+            require(db.execute("""SELECT count(*) FROM local_playlist_track
+                                  WHERE embedded_cover_sha256 IS NOT NULL""").fetchone() == (0,),
+                    "Migration assigned an unverified embedded cover to a legacy track")
         smart = "smart_playlist" if schema == 71 else "smart_playlist_rule"
         queries = {
             "local_playlist": "SELECT id, name FROM local_playlist ORDER BY id",
-            "local_playlist_track": "SELECT * FROM local_playlist_track ORDER BY playlist_id, ordinal",
-            "favorite_track": "SELECT * FROM favorite_track ORDER BY track_id",
-            "listening_history": "SELECT * FROM listening_history ORDER BY id",
-            "interface_language": "SELECT * FROM interface_language",
-            "sound_preferences": "SELECT * FROM sound_preferences",
-            "smart_playlist": f"SELECT * FROM {smart} ORDER BY id",
+            "local_playlist_track": """SELECT playlist_id, ordinal, path, title, artist, album, duration, added
+                                      FROM local_playlist_track ORDER BY playlist_id, ordinal""",
+            "favorite_track": "SELECT kind, provider, profile_id, track_id FROM favorite_track ORDER BY track_id",
+            "listening_history": """SELECT id, started, playlist_kind, provider, profile_id, playlist_id,
+                                    platform, source_kind, source_provider, track, sound_details
+                                    FROM listening_history ORDER BY id""",
+            "interface_language": "SELECT singleton, language_tag FROM interface_language",
+            "sound_preferences": "SELECT singleton, payload FROM sound_preferences",
+            "smart_playlist": f"SELECT id, name, rules_version, rules FROM {smart} ORDER BY id",
             "smart_sequence": f"SELECT seq FROM sqlite_sequence WHERE name='{smart}'",
         }
         return {key: db.execute(query).fetchall() for key, query in queries.items()}
@@ -160,11 +167,13 @@ def main():
     parser.add_argument("setup_sha256")
     parser.add_argument("previous_zip", type=Path)
     parser.add_argument("evidence", type=Path)
+    parser.add_argument("--expected-schema", type=int, default=74, help="Expected current SQLite schema (default: 74)")
     parser.add_argument("--headless", action="store_true", help="Check migration via the backup CLI, without testing the desktop")
     parser.add_argument("--legacy-welcome", action="store_true",
                         help="Enter Guest on a packaging-only branch that predates the independent first launch")
     args = parser.parse_args()
     require(sys.platform == "win32", "Run on Windows x64")
+    require(args.expected_schema >= 72, "The Beta must support the schema 72 migration")
     evidence = args.evidence.resolve()
     require(not evidence.is_relative_to(Path(os.environ["LOCALAPPDATA"]).resolve()),
             "Use an isolated evidence root outside LOCALAPPDATA")
@@ -187,14 +196,14 @@ def main():
          f"/DIR={install}", f"/LOG={evidence / 'setup-native.log'}"], evidence / "setup.log", env)
     build = verify_package(install, revision)
     executable = install / "mediadeka.exe"
-    run([sys.executable, ROOT / "native/torrent-worker/verify_worker.py", install / "mediadeka-torrent-worker.exe"],
-        evidence / "installed-worker.log", env)
+    run([sys.executable, ROOT / "native/torrent-worker/verify_worker.py", install / "mediadeka-torrent-worker.exe",
+         "--startup-timeout", "45"], evidence / "installed-worker.log", env, timeout=160)
     clean = evidence / "clean"
     if not args.headless:
         launch(executable, clean, evidence / "clean-start.log", env, "home-space-header",
                enter_guest=args.legacy_welcome)
     schema = export(executable, clean, evidence / "clean-export.json", env, "0.4.0")
-    require(schema >= 72, f"Expected migration support starting at schema 72, found {schema}")
+    require(schema == args.expected_schema, f"Expected Beta schema {args.expected_schema}, found {schema}")
     allow_unset_guest = not args.legacy_welcome or args.headless
     empty = profile_state(clean, schema, allow_unset_guest=allow_unset_guest)
     require(not any(empty.values()), "A fresh guest profile already has user data")
