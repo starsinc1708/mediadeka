@@ -10,8 +10,8 @@ use std::{
 use crate::{
     model::ContentVersion,
     playback::{
-        ExternalPlayback, ListeningStart, PlaybackMode, QueueEntry, SoundSource, SourceStart,
-        relay::Relay,
+        ExternalPlayback, ListeningStart, PlaybackMode, QueueEntry, SoundDetails, SoundSource,
+        SourceStart, relay::Relay,
     },
     storage::{Account, Store},
 };
@@ -52,6 +52,22 @@ struct Selected {
 }
 
 impl Driver {
+    pub(super) fn publish_history_start(
+        &self,
+        entry: QueueEntry,
+        source: SoundSource,
+        details: SoundDetails,
+    ) -> chrono::DateTime<chrono::Utc> {
+        let started_at = chrono::Utc::now();
+        self.signals.publish_start(ListeningStart {
+            entry,
+            source,
+            details,
+            started_at,
+        });
+        started_at
+    }
+
     pub(super) fn transition_source(
         &mut self,
         entry: QueueEntry,
@@ -478,9 +494,7 @@ impl Driver {
                 ..
             }) = pending.selected
         {
-            let started_at = pending.published_start.unwrap_or_else(chrono::Utc::now);
             self.frame.source = Some(source);
-            self.frame.sound_started_at = Some(started_at);
             self.frame.uncensored = content_version == ContentVersion::Explicit;
             self.frame.sound.time_to_sound_ms = Some(
                 pending
@@ -498,14 +512,9 @@ impl Driver {
                     Instant::now(),
                 )
             });
-            if pending.published_start.is_none() {
-                self.signals.publish_start(ListeningStart {
-                    started_at,
-                    entry: pending.entry,
-                    source,
-                    details: self.frame.sound.clone(),
-                });
-            }
+            self.frame.sound_started_at = Some(pending.published_start.unwrap_or_else(|| {
+                self.publish_history_start(pending.entry, source, self.frame.sound.clone())
+            }));
             if let Candidate::Cached(path) = candidate {
                 let _ = crate::runtime::database().try_spawn(move || {
                     if let Err(error) =
@@ -632,14 +641,7 @@ mod tests {
             let mut occurrence = track.clone();
             occurrence.index = index;
             let published_start = (index == 3).then(|| {
-                let started_at = chrono::Utc::now();
-                driver.signals.publish_start(ListeningStart {
-                    started_at,
-                    entry: occurrence.clone(),
-                    source: source.source,
-                    details: Default::default(),
-                });
-                started_at
+                driver.publish_history_start(occurrence.clone(), source.source, Default::default())
             });
             driver.transition_source(occurrence, source.clone(), published_start);
             driver.opening = None;
