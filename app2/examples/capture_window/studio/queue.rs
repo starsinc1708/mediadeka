@@ -8,9 +8,9 @@ use mediadeka::MainView;
 use serde_json::json;
 
 use super::{
-    COVER, Scene, TITLE, by_element, fixture::WARM_COVER, focus, focused, frame, key, luminance,
-    named, node, node_label, press, queue_entry, require, settle_panel, snapshot, sound,
-    transition, wait,
+    COVER, Scene, TITLE, by_element, fixture::WARM_COVER, focus, focused, frame, key,
+    library_row::pause, luminance, named, node, node_label, press, queue_entry, require,
+    settle_panel, snapshot, sound, transition, wait,
 };
 
 pub(super) async fn verify_drag(
@@ -25,6 +25,7 @@ pub(super) async fn verify_drag(
         view.play_fluid_glass_transition_fixture_for_capture(playlist, COVER, WARM_COVER, cx)
     })??;
     let initial_sound = sound(window, TITLE, cx).await?;
+    pause(window, raw, cx).await?;
     window.update(cx, |view, _, _| {
         view.enable_home_personalization_for_capture()
     })?;
@@ -132,18 +133,7 @@ pub(super) async fn verify_drag(
             && node(&menu, "queue-track-remove-action").is_none(),
         "Общее меню текущей записи предлагает действия очереди без удаления текущего трека.",
     )?;
-    let similar = named("track-similar-action");
-    for _ in 0..14 {
-        let tree = snapshot(raw, cx)?;
-        if tree["active_descendant_focus"]
-            .as_str()
-            .is_some_and(|id| tree["nodes"][id]["element_id"] == similar)
-        {
-            break;
-        }
-        key(raw, "down", cx)?;
-    }
-    key(raw, "enter", cx)?;
+    choose_track_action(raw, "track-similar-action", cx)?;
     wait(
         cx,
         "подборка других записей исполнителя",
@@ -202,6 +192,18 @@ pub(super) async fn verify_drag(
     let removal = verify_removal(window, scene, output, &inserted, cx).await?;
     let current_sound = removal["sound_after"].clone();
     let clear = verify_clear(window, scene, output, cx).await?;
+    focus(raw, &playing_id, cx)?;
+    key(raw, "shift-f10", cx)?;
+    choose_track_action(raw, "track-radio-action", cx)?;
+    let wave_sound = sound(window, TITLE, cx).await?;
+    let wave = window.update(cx, |view, _, cx| view.queue_order_for_capture(cx))?;
+    require(
+        wave.iter()
+            .map(|(_, title)| title.as_str())
+            .eq([TITLE, "Следы на стекле"]),
+        "Локальная волна должна начаться выбранным треком и продолжиться другой записью исполнителя.",
+    )?;
+    frame(raw, scene, output, "queue-local-track-wave", cx)?;
     fs::write(
         output.join("queue-drag.json"),
         serde_json::to_vec_pretty(&json!({
@@ -216,9 +218,25 @@ pub(super) async fn verify_drag(
             "focus": moved_id,
             "sound_before": initial_sound,
             "sound_after": current_sound,
+            "local_track_wave": { "queue": wave, "sound": wave_sound },
         }))?,
     )?;
     Ok(())
+}
+
+fn choose_track_action(raw: AnyWindowHandle, action: &str, cx: &mut AsyncApp) -> gpui::Result<()> {
+    let target = named(action);
+    for _ in 0..16 {
+        let tree = snapshot(raw, cx)?;
+        if tree["active_descendant_focus"]
+            .as_str()
+            .is_some_and(|id| tree["nodes"][id]["element_id"] == target)
+        {
+            return key(raw, "enter", cx);
+        }
+        key(raw, "down", cx)?;
+    }
+    Err(io::Error::other(format!("Пункт меню {action} недоступен с клавиатуры.")).into())
 }
 
 async fn verify_removal(
@@ -302,6 +320,16 @@ async fn verify_removal(
         },
         &format!("Кадры удаления не подтвердили затухание и схождение: {faded:?}, {shift:?}."),
     )?;
+    let paused_after = window
+        .update(cx, |view, _, cx| view.sound_state_for_capture(cx))?
+        .and_then(|value| value["position"].as_f64())
+        .ok_or_else(|| io::Error::other("После удаления нет позиции текущего трека."))?;
+    require(
+        (paused_after - position_before).abs() < 0.1
+            && node_label(&snapshot(raw, cx)?, "player-play") == Some("Воспроизвести"),
+        "Удаление предстоящей записи должно сохранить паузу и точную позицию текущего трека.",
+    )?;
+    press(raw, &named("player-play"), cx)?;
     let playing = sound(window, TITLE, cx).await?;
     require(
         playing["later"]["position"]
@@ -315,6 +343,7 @@ async fn verify_removal(
         "fade_alpha_and_top_dip": faded,
         "neighbor_top_dip": shift,
         "position_before": position_before,
+        "position_while_paused": paused_after,
         "sound_after": playing,
     }))
 }
