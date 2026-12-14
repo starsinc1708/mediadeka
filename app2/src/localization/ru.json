@@ -765,6 +765,7 @@
   "history.play-count-short": "{number} просл.",
   "history.refresh-error": "Не удалось обновить историю. Показаны загруженные записи.",
   "history.refreshing": "Обновляется история…",
+  "history.remove-entry": "Удалить из истории",
   "history.remove-error": "Не удалось удалить запись из журнала.",
   "history.save-error": "Не удалось сохранить запуски. Mediadeka повторит запись при следующем воспроизведении или выходе.",
   "history.scroll": "Прокрутка истории",

@@ -62,6 +62,9 @@ impl MainView {
         match kind {
             MenuKind::Track(index) => self.playlist.open.as_ref()?.queue_entry(index),
             MenuKind::LibraryTrack(index) => self.library_queue_recording(index),
+            MenuKind::History(_) => recording
+                .filter(|entry| self.history_source_available(&entry.playlist))
+                .cloned(),
             _ => recording.cloned(),
         }
         .filter(QueueEntry::is_playable)
@@ -116,7 +119,8 @@ impl MainView {
             return Vec::new();
         };
         let mut items = Vec::new();
-        if self.menu_queue_entry(menu.kind, Some(recording)).is_some() {
+        let playable = self.menu_queue_entry(menu.kind, Some(recording));
+        if playable.is_some() {
             items.push(Item::new(
                 tr!("action.listen"),
                 IconName::Play,
@@ -133,8 +137,11 @@ impl MainView {
                 Command::LibraryQueue { next: false },
             ));
         }
+        let radio = playable
+            .as_ref()
+            .filter(|entry| self.can_start_track_radio(entry));
         if matches!(menu.kind, MenuKind::LibraryTrack(_))
-            && self.menu_queue_entry(menu.kind, Some(recording)).is_some()
+            && radio.is_some()
             && self.library_radio_providers().next().is_some()
         {
             items.push(Item::new(
@@ -142,7 +149,7 @@ impl MainView {
                 IconName::Radio,
                 Command::LibraryRadioMenu,
             ));
-        } else if let Some(entry) = &menu.radio {
+        } else if let Some(entry) = radio {
             let local = self.local_track_wave_balance(entry).is_some();
             items.push(Item::new(
                 if local {
@@ -158,7 +165,7 @@ impl MainView {
                 },
             ));
         }
-        if menu.radio.is_some() {
+        if radio.is_some() {
             items.push(Item::new(
                 tr!("playlist.similar-tracks"),
                 IconName::Search,
@@ -208,6 +215,13 @@ impl MainView {
                 tr!("queue.remove-upcoming"),
                 IconName::Trash,
                 Command::RemoveQueuedTrack,
+            ));
+        }
+        if let MenuKind::History(id) = menu.kind {
+            items.push(Item::new(
+                tr!("history.remove-entry"),
+                IconName::Trash,
+                Command::RemoveHistoryEntry(id),
             ));
         }
         if menu.kind == MenuKind::NowPlaying {

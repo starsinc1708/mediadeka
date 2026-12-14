@@ -765,6 +765,7 @@
   "history.play-count-short": "{number} plays",
   "history.refresh-error": "Couldn’t refresh history. Showing the loaded entries.",
   "history.refreshing": "Refreshing history…",
+  "history.remove-entry": "Remove from history",
   "history.remove-error": "Couldn’t remove the entry from the journal.",
   "history.save-error": "Couldn’t save playback starts. Mediadeka will retry on the next play or when you close the app.",
   "history.scroll": "Scroll listening history",

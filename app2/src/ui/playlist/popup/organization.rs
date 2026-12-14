@@ -50,9 +50,10 @@ impl Command {
             | Self::CopyMusicLink { .. }
             | Self::Refresh
             | Self::ExportLocalPlaylist(_) => Group::Information,
-            Self::RemoveQueuedTrack | Self::RemoveLocalTrack(_) | Self::Edit(Edit::Delete(_)) => {
-                Group::Destructive
-            }
+            Self::RemoveQueuedTrack
+            | Self::RemoveLocalTrack(_)
+            | Self::RemoveHistoryEntry(_)
+            | Self::Edit(Edit::Delete(_)) => Group::Destructive,
             Self::Spotify(command) if command.destructive() => Group::Destructive,
             Self::Spotify(_) => Group::Collection,
         }

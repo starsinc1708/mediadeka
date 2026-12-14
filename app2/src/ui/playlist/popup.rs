@@ -117,7 +117,6 @@ pub(super) struct Menu {
     bounds: TriggerBounds,
     restore: Option<FocusHandle>,
     selected: usize,
-    radio: Option<QueueEntry>,
     recording: Option<QueueEntry>,
     download: Option<download::DownloadCheck>,
     submenu: Option<TrackSubmenu>,
@@ -199,6 +198,7 @@ enum Command {
     Refresh,
     ChangeVisibility(PlaylistVisibility),
     RemoveLocalTrack(usize),
+    RemoveHistoryEntry(i64),
     RemoveQueuedTrack,
     AddFiles(i64),
     ExportLocalPlaylist(i64),
@@ -399,9 +399,6 @@ impl MainView {
         if kind.is_track() && recording.is_none() {
             return;
         }
-        let radio = self
-            .menu_queue_entry(kind, recording.as_ref())
-            .filter(|entry| self.can_start_track_radio(entry));
         let download = recording
             .as_ref()
             .and_then(|entry| self.check_track_download(entry, cx));
@@ -415,7 +412,6 @@ impl MainView {
             bounds,
             restore,
             selected: 0,
-            radio,
             recording,
             download,
             submenu: None,
@@ -788,6 +784,9 @@ impl MainView {
                             (_, Command::PlayTrack) => "track-play-action".into(),
                             (_, Command::SimilarTracks) => "track-similar-action".into(),
                             (_, Command::RemoveQueuedTrack) => "queue-track-remove-action".into(),
+                            (_, Command::RemoveHistoryEntry(id)) => {
+                                format!("history-remove-{id}").into()
+                            }
                             (_, Command::SetLocalMembership { id, .. }) => {
                                 format!("track-playlist-local-{id}").into()
                             }
@@ -1427,6 +1426,11 @@ impl MainView {
             Command::PinObject(pin) => self.toggle_pin(pin, cx),
             Command::Refresh => self.refresh_playlist(cx),
             Command::RemoveLocalTrack(index) => self.remove_local_playlist_track(index, cx),
+            Command::RemoveHistoryEntry(id) => {
+                if kind == Some(MenuKind::History(id)) {
+                    self.remove_history_entry(id, window, cx);
+                }
+            }
             Command::RemoveQueuedTrack => {
                 if let Some(MenuKind::QueueTrack {
                     index,
@@ -1606,9 +1610,10 @@ impl MainView {
                     .playlist
                     .menu
                     .as_ref()
-                    .and_then(|menu| menu.radio.as_ref())
+                    .and_then(|menu| self.menu_queue_entry(menu.kind, menu.recording.as_ref()))
+                    .filter(|entry| self.can_start_track_radio(entry))
                 {
-                    let local = self.local_track_wave_balance(entry).is_some();
+                    let local = self.local_track_wave_balance(&entry).is_some();
                     items.push(Item::new(
                         if local {
                             tr!("home.wave-local")
