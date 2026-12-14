@@ -12,7 +12,7 @@ use gpui::{Context, Task};
 use crate::{
     localization::{Locale, text_for},
     playback::{
-        CollectionPlan, CollectionProgressUpdate, ListeningCheckpoint, ListeningStart,
+        CollectionPlan, CollectionProgressUpdate, ListeningCheckpoint, ListeningEvent,
         QueueResumePlan, QueueResumeUpdate,
     },
     storage::{Store, StoreError},
@@ -23,7 +23,7 @@ use super::{MainView, Page};
 const LISTENING_RETRY_DELAYS: [Duration; 2] =
     [Duration::from_millis(150), Duration::from_millis(500)];
 enum Write {
-    Track(Arc<[ListeningStart]>),
+    Track(Arc<[ListeningEvent]>),
     RemoveTrack(i64),
     Collection(CollectionProgressUpdate),
     Queue(QueueResumeUpdate),
@@ -31,7 +31,7 @@ enum Write {
 }
 
 enum Saved {
-    Track,
+    Track { started: bool, finished: bool },
     RemovedTrack(i64),
     Collection(Arc<CollectionPlan>),
     Queue(Arc<QueueResumePlan>),
@@ -160,12 +160,14 @@ impl MainView {
 
     fn read_listening(&mut self, tracks: bool, cx: &mut Context<Self>) {
         // Keep a requested track reload when a position-only refresh arrives.
-        let tracks = tracks || self.history.loading;
+        let revision = self.history.outcome_revision;
+        let reread = revision != self.history.loaded_outcome_revision;
+        let tracks = tracks || self.history.loading || reread;
         self.history.loading = tracks;
         if tracks {
             self.history.error = None;
         }
-        let after_id = self.history.after_id;
+        let after_id = if reread { 0 } else { self.history.after_id };
         let generation = self.history.generation;
         self.history.read = self.history.read.wrapping_add(1);
         let read = self.history.read;
@@ -200,6 +202,9 @@ impl MainView {
                         if let Some(update) = update {
                             view.history
                                 .apply(update.records, update.oldest_retained, cx);
+                            if after_id == 0 {
+                                view.history.loaded_outcome_revision = revision;
+                            }
                             view.history.settle();
                         }
                         match collections {
@@ -223,12 +228,12 @@ impl MainView {
 
     pub(in crate::ui) fn record_listening(
         &mut self,
-        starts: Arc<[ListeningStart]>,
+        events: Arc<[ListeningEvent]>,
         cx: &mut Context<Self>,
     ) {
-        if !starts.is_empty() {
+        if !events.is_empty() {
             self.history.journal.start_retry.resume();
-            self.write_listening(Write::Track(starts), cx);
+            self.write_listening(Write::Track(events), cx);
         }
     }
 
@@ -296,7 +301,7 @@ impl MainView {
                 });
             }));
         } else {
-            self.drain_listening_starts(cx);
+            self.drain_listening_events(cx);
             self.drain_listening_checkpoints(cx);
             self.retry_listening_writes(cx);
         }
@@ -314,7 +319,7 @@ impl MainView {
                 player.queue_resume_on_close(),
             )
         });
-        self.drain_listening_starts(cx);
+        self.drain_listening_events(cx);
         if let Some(update) = collection {
             self.record_collection_listening(update, cx);
         }
@@ -329,11 +334,11 @@ impl MainView {
         self.start_listening_writer(cx);
     }
 
-    fn drain_listening_starts(&mut self, cx: &mut Context<Self>) {
-        let starts = self
+    fn drain_listening_events(&mut self, cx: &mut Context<Self>) {
+        let events = self
             .player
-            .update(cx, |player, _| player.take_listening_starts());
-        self.record_listening(starts.into(), cx);
+            .update(cx, |player, _| player.take_listening_events());
+        self.record_listening(events.into(), cx);
     }
 
     fn drain_listening_checkpoints(&mut self, cx: &mut Context<Self>) {
@@ -360,6 +365,7 @@ impl MainView {
         // checkpoint of a queue serializes the track snapshot.
         journal.writer = Some(cx.spawn(async move |view, cx| {
             let mut recorded_tracks = false;
+            let mut finished_tracks = false;
             let mut recorded_collection = false;
             let mut recorded_statistics = false;
             loop {
@@ -393,9 +399,16 @@ impl MainView {
                     .spawn(move || {
                         let store = Store::open_default()?;
                         match write {
-                            Write::Track(starts) => {
-                                store.record_sounds(&starts)?;
-                                Ok::<_, crate::storage::StoreError>(Saved::Track)
+                            Write::Track(events) => {
+                                store.record_listening_events(&events)?;
+                                Ok::<_, crate::storage::StoreError>(Saved::Track {
+                                    started: events
+                                        .iter()
+                                        .any(|event| matches!(event, ListeningEvent::Started(_))),
+                                    finished: events.iter().any(|event| {
+                                        matches!(event, ListeningEvent::Finished { .. })
+                                    }),
+                                })
                             }
                             Write::RemoveTrack(id) => {
                                 store.delete_history_entry(id)?;
@@ -428,9 +441,14 @@ impl MainView {
                             view.history.journal.saved_queue = Arc::downgrade(&plan)
                         });
                     }
-                    Ok(Saved::Track) => {
-                        recorded_tracks = true;
+                    Ok(Saved::Track { started, finished }) => {
+                        recorded_tracks |= started;
+                        finished_tracks |= finished;
                         let _ = view.update(cx, |view, cx| {
+                            if finished {
+                                view.history.outcome_revision =
+                                    view.history.outcome_revision.wrapping_add(1);
+                            }
                             view.history.journal.start_retry = ListeningRetry::default();
                             view.player.update(cx, |player, cx| {
                                 for locale in Locale::ALL {
@@ -512,7 +530,7 @@ impl MainView {
             }
             let _ = view.update(cx, |view, cx| {
                 view.history.journal.writer = None;
-                if (recorded_tracks || recorded_collection)
+                if (recorded_tracks || finished_tracks || recorded_collection)
                     && matches!(view.music_page(), Page::Home | Page::History)
                 {
                     view.read_listening(recorded_tracks, cx);

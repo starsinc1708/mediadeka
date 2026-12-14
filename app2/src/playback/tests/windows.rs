@@ -29,7 +29,7 @@ use super::{Playback, QueueEntry, Status, entry};
 #[test]
 #[ignore = "requires libmpv, a WAV fixture, an isolated profile, and capture null output"]
 fn windows_journal_keeps_rapid_starts_repeat_and_dormant_queue_distinct() {
-    use crate::playback::SoundSource;
+    use crate::playback::{ListeningEvent, ListeningOutcome, SoundSource};
 
     assert_eq!(
         std::env::var("MEDIADEKA_LOCALIZATION_CAPTURE").as_deref(),
@@ -62,21 +62,22 @@ fn windows_journal_keeps_rapid_starts_repeat_and_dormant_queue_distinct() {
     wait(&mut playback, |player| {
         player.current_index() == Some(1) && player.status() == &Status::Playing
     });
-    let first_two = playback.take_listening_starts();
-    assert_eq!(
-        first_two
-            .iter()
-            .map(|start| start.entry.index)
-            .collect::<Vec<_>>(),
-        [0, 1]
-    );
-    assert!(
-        first_two
-            .iter()
-            .all(|start| start.source == SoundSource::LocalFile)
-    );
+    let first_two = playback.take_listening_events();
+    let [
+        ListeningEvent::Started(first),
+        ListeningEvent::Finished { id, outcome },
+        ListeningEvent::Started(second),
+    ] = first_two.as_slice()
+    else {
+        panic!("expected start, skip, start");
+    };
+    assert_eq!((first.entry.index, second.entry.index), (0, 1));
+    assert_eq!(first.source, SoundSource::LocalFile);
+    assert_eq!(second.source, SoundSource::LocalFile);
+    assert_eq!(id, &first.id);
+    assert_eq!(*outcome, ListeningOutcome::Skipped);
     assert_eq!(playback.take_sound_started().unwrap().entry.index, 1);
-    store.record_sounds(&first_two).unwrap();
+    store.record_listening_events(&first_two).unwrap();
 
     playback.toggle_pause();
     wait(&mut playback, |player| player.status() == &Status::Paused);
@@ -87,7 +88,7 @@ fn windows_journal_keeps_rapid_starts_repeat_and_dormant_queue_distinct() {
     });
     playback.toggle_pause();
     wait(&mut playback, |player| player.status() == &Status::Playing);
-    assert!(playback.take_listening_starts().is_empty());
+    assert!(playback.take_listening_events().is_empty());
 
     playback.cycle_repeat();
     playback.cycle_repeat();
@@ -96,10 +97,19 @@ fn windows_journal_keeps_rapid_starts_repeat_and_dormant_queue_distinct() {
     wait(&mut playback, |player| {
         player.generation != generation && player.status() == &Status::Playing
     });
-    let repeated = playback.take_listening_starts();
-    assert_eq!(repeated.len(), 1);
-    assert_eq!(repeated[0].entry.index, 1);
-    store.record_sounds(&repeated).unwrap();
+    let repeated = playback.take_listening_events();
+    let [
+        ListeningEvent::Finished { id, outcome },
+        ListeningEvent::Started(repeat),
+    ] = repeated.as_slice()
+    else {
+        panic!("expected completion followed by repeat");
+    };
+    assert_eq!(id, &second.id);
+    assert_eq!(*outcome, ListeningOutcome::Completed);
+    assert_eq!(repeat.entry.index, 1);
+    assert!(repeat.repeated);
+    store.record_listening_events(&repeated).unwrap();
     store
         .save_queue_resume(&playback.queue_resume_update(None).unwrap(), true)
         .unwrap();
@@ -110,10 +120,23 @@ fn windows_journal_keeps_rapid_starts_repeat_and_dormant_queue_distinct() {
     let store = Store::open(std::path::Path::new(&profile)).unwrap();
     let rows = store.listening_history().unwrap();
     assert_eq!(rows.len(), 3);
-    assert_eq!(rows[0].started, repeated[0].started_at.timestamp());
+    assert_eq!(rows[0].started, repeat.started_at.timestamp());
+    assert_eq!(
+        rows.iter()
+            .map(|row| row
+                .playback
+                .as_ref()
+                .map(|play| (play.outcome, play.repeated)))
+            .collect::<Vec<_>>(),
+        [
+            Some((ListeningOutcome::Partial, true)),
+            Some((ListeningOutcome::Completed, false)),
+            Some((ListeningOutcome::Skipped, false)),
+        ]
+    );
     restored.restore_queue(store.queue_resume().unwrap().unwrap());
     assert!(restored.dormant());
-    assert!(restored.take_listening_starts().is_empty());
+    assert!(restored.take_listening_events().is_empty());
 
     let missing = fixture.with_file_name("history-missing-fixture.wav");
     assert!(!missing.exists());
@@ -121,7 +144,7 @@ fn windows_journal_keeps_rapid_starts_repeat_and_dormant_queue_distinct() {
     wait(&mut restored, |player| {
         matches!(player.status(), Status::Failed(_))
     });
-    assert!(restored.take_listening_starts().is_empty());
+    assert!(restored.take_listening_events().is_empty());
     assert_eq!(store.listening_history().unwrap().len(), 3);
 }
 

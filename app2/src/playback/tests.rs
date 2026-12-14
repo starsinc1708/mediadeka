@@ -44,6 +44,7 @@ fn retry_after_strict_failure_keeps_the_attempt_profile_until_an_explicit_fallba
     playback.start_current_with(
         19.5,
         None,
+        super::ListeningLaunch::Ordinary,
         SourceStart {
             preference: SourcePreference::StrictProfile(ProviderId::Jellyfin, Some("A".into())),
             paused: true,

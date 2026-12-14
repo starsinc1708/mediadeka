@@ -1,11 +1,12 @@
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 #[cfg(test)]
 use crate::playback::SoundStarted;
 
 use crate::{
-    playback::{ListeningStart, SoundDetails, SoundSource},
+    playback::{ListeningEvent, ListeningOutcome, SoundDetails, SoundSource},
     playlist::{PlaylistKey, PlaylistTrack},
     providers::ProviderId,
 };
@@ -106,7 +107,23 @@ pub(crate) struct HistoryRecord {
     pub platform: Option<ProviderId>,
     pub source: SoundSource,
     pub details: SoundDetails,
+    pub playback: Option<HistoryPlayback>,
     pub time: LocalTimestamp,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+pub(crate) struct HistoryPlayback {
+    id: String,
+    pub repeated: bool,
+    pub outcome: ListeningOutcome,
+}
+
+#[derive(Default, Deserialize, Serialize)]
+struct StoredSoundDetails {
+    #[serde(flatten)]
+    sound: SoundDetails,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    playback: Option<HistoryPlayback>,
 }
 
 pub(crate) struct HistoryUpdate {
@@ -117,26 +134,65 @@ pub(crate) struct HistoryUpdate {
 impl Store {
     #[cfg(test)]
     pub(crate) fn record_sound(&self, started: &SoundStarted) -> Result<()> {
-        self.record_sounds(&[ListeningStart {
-            entry: started.entry.clone(),
-            source: started.source,
-            details: started.details.clone(),
-            started_at: started.started_at,
-        }])
-    }
-
-    pub(crate) fn record_sounds(&self, starts: &[ListeningStart]) -> Result<()> {
         let mut connection = self.connect()?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        for started in starts {
-            insert_sound(
-                &transaction,
-                &started.entry.playlist,
-                &started.entry.track,
-                started.source,
-                Some(&started.details),
-                started.started_at.timestamp(),
-            )?;
+        insert_sound(
+            &transaction,
+            &started.entry.playlist,
+            &started.entry.track,
+            started.source,
+            Some(StoredSoundDetails {
+                sound: started.details.clone(),
+                playback: None,
+            }),
+            started.started_at.timestamp(),
+        )?;
+        prune_history(&transaction)?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn record_sounds(&self, starts: &[crate::playback::ListeningStart]) -> Result<()> {
+        let events = starts
+            .iter()
+            .map(|start| ListeningEvent::Started(Box::new(start.clone())))
+            .collect::<Vec<_>>();
+        self.record_listening_events(&events)
+    }
+
+    pub(crate) fn record_listening_events(&self, events: &[ListeningEvent]) -> Result<()> {
+        let mut connection = self.connect()?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        for event in events {
+            match event {
+                ListeningEvent::Started(started) => insert_sound(
+                    &transaction,
+                    &started.entry.playlist,
+                    &started.entry.track,
+                    started.source,
+                    Some(StoredSoundDetails {
+                        sound: started.details.clone(),
+                        playback: Some(HistoryPlayback {
+                            id: started.id.clone(),
+                            repeated: started.repeated,
+                            outcome: ListeningOutcome::Partial,
+                        }),
+                    }),
+                    started.started_at.timestamp(),
+                )?,
+                ListeningEvent::Finished { id, outcome } => {
+                    transaction.execute(
+                        "UPDATE listening_history
+                         SET sound_details=json_set(sound_details, '$.playback.outcome', json(?2))
+                         WHERE CASE WHEN json_valid(sound_details)
+                           THEN json_extract(sound_details,'$.playback.id')=?1
+                             AND json_extract(sound_details,'$.playback.outcome')='partial'
+                           ELSE 0 END",
+                        params![id, serde_json::to_string(outcome)?],
+                    )?;
+                }
+            }
         }
         prune_history(&transaction)?;
         transaction.commit()?;
@@ -304,7 +360,7 @@ fn insert_sound(
     key: &PlaylistKey,
     track: &PlaylistTrack,
     source: SoundSource,
-    details: Option<&SoundDetails>,
+    details: Option<StoredSoundDetails>,
     started: i64,
 ) -> Result<()> {
     let (kind, provider, profile, playlist_id, platform) = key_columns(key)?;
@@ -520,6 +576,15 @@ fn history_record(
     let mut track: Value = serde_json::from_str(&track)?;
     redact_track_urls(&mut track);
     let track = serde_json::from_value(track)?;
+    let details: StoredSoundDetails = details
+        .as_deref()
+        .map(|details| {
+            let mut value = serde_json::from_str(details)?;
+            redact_sound_details(&mut value);
+            serde_json::from_value(value)
+        })
+        .transpose()?
+        .unwrap_or_default();
     Ok(HistoryRecord {
         id,
         started,
@@ -527,15 +592,8 @@ fn history_record(
         track,
         platform,
         source,
-        details: details
-            .as_deref()
-            .map(|details| {
-                let mut value = serde_json::from_str(details)?;
-                redact_sound_details(&mut value);
-                serde_json::from_value(value)
-            })
-            .transpose()?
-            .unwrap_or_default(),
+        details: details.sound,
+        playback: details.playback,
         time,
     })
 }
@@ -750,7 +808,9 @@ mod tests {
         };
         let write = |key: &PlaylistKey, title, started| {
             store
-                .record_sounds(&[ListeningStart {
+                .record_sounds(&[crate::playback::ListeningStart {
+                    id: format!("{title}-{started}"),
+                    repeated: false,
                     started_at: chrono::DateTime::from_timestamp(started, 0).unwrap(),
                     entry: crate::playback::QueueEntry {
                         playlist: key.clone(),

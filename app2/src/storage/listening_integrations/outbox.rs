@@ -386,6 +386,83 @@ mod tests {
     use crate::{integrations::personalization::OUTBOX_MIGRATION, storage::LocalChange};
 
     #[test]
+    fn dormant_outbox_reuses_one_frozen_listen_after_network_loss_and_reopen() {
+        use crate::integrations::personalization::ListenKey;
+        use std::time::Duration;
+
+        const NOW: i64 = 1_800_000_000;
+        const BINDING: &str = "fixture-binding";
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        let db = store.connect().unwrap();
+        assert!(!installed(&db).unwrap());
+        db.execute_batch(OUTBOX_MIGRATION).unwrap();
+        db.execute(
+            "INSERT INTO listening_connection VALUES('listenbrainz',?1)",
+            [BINDING],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO listenbrainz_dispatch(singleton,owner,credential_ref)
+             VALUES(1,'fixture-owner',?1)",
+            [BINDING],
+        )
+        .unwrap();
+        let listen = Listen {
+            key: ListenKey {
+                generation: 1,
+                started_at: NOW,
+            },
+            artist: "Fixture artist".into(),
+            title: "Fixture recording".into(),
+            album: None,
+            duration: Duration::from_secs(40),
+            listened_at: NOW,
+            recording_mbid: None,
+            music_service: None,
+        };
+        assert!(store.enqueue_listenbrainz(BINDING, &listen).is_err());
+        let mut preferences = Preferences::default();
+        preferences.listenbrainz.disclosure = 1;
+        preferences.listenbrainz.scrobble = true;
+        Store::set_listening_preferences_in(&db, &preferences).unwrap();
+        store.enqueue_listenbrainz(BINDING, &listen).unwrap();
+        store.enqueue_listenbrainz(BINDING, &listen).unwrap();
+        let sent = store.claim_listenbrainz(BINDING, NOW).unwrap().unwrap();
+        store
+            .finish_listenbrainz(BINDING, &sent, NOW, &Err(Error::Network))
+            .unwrap();
+        drop(db);
+        drop(store);
+
+        let reopened = Store::open(directory.path()).unwrap();
+        assert!(reopened.claim_listenbrainz(BINDING, NOW).unwrap().is_none());
+        let retry = reopened
+            .claim_listenbrainz(BINDING, NOW + 600)
+            .unwrap()
+            .unwrap();
+        assert_eq!(retry.id, sent.id);
+        assert_eq!(retry.payload, sent.payload);
+        assert_eq!(retry.attempts, sent.attempts + 1);
+        assert!(
+            reopened
+                .claim_listenbrainz(BINDING, NOW + 600)
+                .unwrap()
+                .is_none()
+        );
+        reopened
+            .finish_listenbrainz(BINDING, &retry, NOW + 600, &Ok(()))
+            .unwrap();
+        reopened.enqueue_listenbrainz(BINDING, &listen).unwrap();
+        assert!(
+            reopened
+                .claim_listenbrainz(BINDING, NOW + 601)
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
     fn pre_send_rechecks_authority_and_exact_lease_without_transferring_data() {
         const NOW: i64 = 1_800_000_000;
         const FIRST: &str = "fixture-first";

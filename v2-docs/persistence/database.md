@@ -290,7 +290,7 @@ journal_mode = WAL;
 
 ## Резервирование миграций
 
-Текущая длина `MIGRATIONS` — 72. Номера резервируются до реализации, чтобы
+Текущая длина `MIGRATIONS` — 74. Номера резервируются до реализации, чтобы
 независимые контракты не занимали одну версию.
 
 | Версия | Владелец | Изменение | Статус |
@@ -305,13 +305,15 @@ journal_mode = WAL;
 | 70 | `gui.interaction` | ширина колонок плейлиста в `track_density` | implemented |
 | 71 | `integrations.provider-contract` | журнал переноса и сверки лайков `transfer_journal` | implemented |
 | 72 | `media.smart-playlists` | `smart_playlist_rule`, версии v1/v2 и точная привязка | implemented (TIM-153) |
-| 73–75 | `domain.canonical-identity` | claims/aliases/release track, перестройка `catalog_entity` | proposed |
+| 73 | `media.torrent-acquisition` | `local_playlist_track.embedded_cover_sha256` | implemented |
+| 74 | `gui.interaction` | компактные настройки и автоматические значения профиля | implemented (TIM-66) |
+| 75 | Владелец реестра | согласование следующей реальной миграции после переноса прежнего плана canonical identity | proposed |
 | 76 | `media.personalization` | `listening_outbox`, `listenbrainz_dispatch`, `listenbrainz_receipt`, `listenbrainz_remote_snapshot` | DDL подготовлен (TIM-71), не зарегистрирован |
 | 77 | `media.madok-wave` | `track_audio`, `track_embedding`, `track_analysis_attempt`, `recommendation_event` | proposed |
 
 Следующий свободный номер — 85. Позиции 78–84 зарезервированы за
 `media.device-sync` ([ADR-019](../decisions/ADR-019-device-sync.md), контракт принят, DDL не зарегистрирован).
-Интеграционный шаг владельца реестра: после настоящих версий 73–75
+Интеграционный шаг владельца реестра: определить реальную версию 75, затем
 добавить `&[crate::integrations::personalization::OUTBOX_MIGRATION]` на позицию 76
 в `app2/src/storage.rs::MIGRATIONS` только в миграционной волне с
 отдельным закрытым барьером отправки. Не переписывать применённые миграции

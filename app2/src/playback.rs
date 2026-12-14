@@ -222,10 +222,37 @@ pub(crate) struct SoundStarted {
 
 #[derive(Clone)]
 pub(crate) struct ListeningStart {
+    pub id: String,
     pub started_at: chrono::DateTime<chrono::Utc>,
+    pub repeated: bool,
     pub entry: QueueEntry,
     pub source: SoundSource,
     pub details: SoundDetails,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ListeningOutcome {
+    #[default]
+    Partial,
+    Completed,
+    Skipped,
+}
+
+#[derive(Clone)]
+pub(crate) enum ListeningEvent {
+    Started(Box<ListeningStart>),
+    Finished {
+        id: String,
+        outcome: ListeningOutcome,
+    },
+}
+
+#[derive(Clone, Copy)]
+enum ListeningLaunch {
+    Ordinary,
+    Skip,
+    Repeat,
 }
 
 pub(crate) struct SoundCacheChanged;
@@ -309,7 +336,7 @@ pub(crate) struct Playback {
     #[cfg(feature = "capture")]
     silent_volume_commands: Vec<f64>,
     worker: Option<Worker>,
-    listening_starts: Vec<ListeningStart>,
+    listening_events: Vec<ListeningEvent>,
     listening_checkpoints: Vec<ListeningCheckpoint>,
     queue: Queue,
     shared_room: Option<shared_room::SharedRoom>,
@@ -547,6 +574,7 @@ impl Playback {
             self.start_current_with(
                 self.position(),
                 None,
+                ListeningLaunch::Ordinary,
                 SourceStart {
                     preference: self.profile_source_preference(),
                     paused,
@@ -575,12 +603,17 @@ impl Playback {
         };
         let mut start = retry.into_start();
         start.preference = SourcePreference::Automatic;
-        self.start_current_with(self.position(), None, start);
+        self.start_current_with(self.position(), None, ListeningLaunch::Ordinary, start);
     }
 
     pub(crate) fn retry_strict_source(&mut self) {
         if let Some(retry) = self.failed_strict_retry().cloned() {
-            self.start_current_with(self.position(), None, retry.into_start());
+            self.start_current_with(
+                self.position(),
+                None,
+                ListeningLaunch::Ordinary,
+                retry.into_start(),
+            );
         }
     }
 
@@ -601,6 +634,7 @@ impl Playback {
                 self.position()
             },
             None,
+            ListeningLaunch::Ordinary,
             SourceStart {
                 preference: SourcePreference::Only(source.clone()),
                 paused,
@@ -920,15 +954,20 @@ impl Playback {
     }
 
     fn start_queued(&mut self, index: usize) -> bool {
-        self.start_queued_from(index, None)
+        self.start_queued_from(index, None, ListeningLaunch::Ordinary)
     }
 
-    fn start_queued_from(&mut self, index: usize, automatic_from: Option<usize>) -> bool {
+    fn start_queued_from(
+        &mut self,
+        index: usize,
+        automatic_from: Option<usize>,
+        launch: ListeningLaunch,
+    ) -> bool {
         self.report_collection_progress(false, true);
         if !self.queue.select(index) {
             return false;
         }
-        self.start_current_from(0., automatic_from);
+        self.start_current_from(0., automatic_from, launch);
         true
     }
 
@@ -1064,13 +1103,13 @@ impl Playback {
                 }
                 self.report_station_end(true);
             }
-            self.start_queued(next);
+            self.start_queued_from(next, None, ListeningLaunch::Skip);
         }
     }
 
     fn advance(&mut self) {
         if let Some(next) = self.queue.next(self.repeat == Repeat::All) {
-            self.start_queued_from(next, self.current_queue_id());
+            self.start_queued_from(next, self.current_queue_id(), ListeningLaunch::Ordinary);
         }
     }
 
@@ -1156,12 +1195,23 @@ impl Playback {
             || self.frame.sleep_timer.is_some()
     }
 
-    pub(crate) fn take_listening_starts(&mut self) -> Vec<ListeningStart> {
-        let mut starts = std::mem::take(&mut self.listening_starts);
+    pub(crate) fn take_listening_events(&mut self) -> Vec<ListeningEvent> {
+        let mut events = std::mem::take(&mut self.listening_events);
         if let Some(worker) = &self.worker {
-            starts.extend(worker.take_listening_starts());
+            events.extend(worker.take_listening_events());
         }
-        starts
+        events
+    }
+
+    #[cfg(all(test, windows))]
+    pub(crate) fn take_listening_starts(&mut self) -> Vec<ListeningStart> {
+        self.take_listening_events()
+            .into_iter()
+            .filter_map(|event| match event {
+                ListeningEvent::Started(start) => Some(*start),
+                ListeningEvent::Finished { .. } => None,
+            })
+            .collect()
     }
 
     pub(crate) fn take_listening_checkpoints(&mut self) -> Vec<ListeningCheckpoint> {
@@ -1266,7 +1316,7 @@ impl Playback {
                 return PollChange::Transport;
             }
             if self.repeat == Repeat::One {
-                self.start_current_from(0., self.current_queue_id());
+                self.start_current_from(0., self.current_queue_id(), ListeningLaunch::Repeat);
             } else {
                 self.advance();
             }
@@ -1312,9 +1362,9 @@ impl Playback {
             if self.video_holds_audio {
                 self.send(Command::RejectTransition);
             } else if self.repeat == Repeat::One {
-                self.start_current_from(0., self.current_queue_id());
+                self.start_current_from(0., self.current_queue_id(), ListeningLaunch::Repeat);
             } else if let Some(next) = next {
-                self.start_queued_from(next, self.current_queue_id());
+                self.start_queued_from(next, self.current_queue_id(), ListeningLaunch::Ordinary);
             } else {
                 self.send(Command::RejectTransition);
             }
@@ -1485,7 +1535,7 @@ impl Playback {
     }
 
     fn start_current(&mut self, position: f64) {
-        self.start_current_from(position, None);
+        self.start_current_from(position, None, ListeningLaunch::Ordinary);
     }
 
     fn profile_source_preference(&self) -> SourcePreference {
@@ -1514,11 +1564,17 @@ impl Playback {
         }
     }
 
-    fn start_current_from(&mut self, position: f64, automatic_from: Option<usize>) {
+    fn start_current_from(
+        &mut self,
+        position: f64,
+        automatic_from: Option<usize>,
+        launch: ListeningLaunch,
+    ) {
         let preference = self.profile_source_preference();
         self.start_current_with(
             position,
             automatic_from,
+            launch,
             SourceStart {
                 preference,
                 paused: false,
@@ -1530,6 +1586,7 @@ impl Playback {
         &mut self,
         position: f64,
         automatic_from: Option<usize>,
+        launch: ListeningLaunch,
         source_start: SourceStart,
     ) {
         if self.video_holds_audio || self.shared_room.is_some() {
@@ -1573,6 +1630,7 @@ impl Playback {
             prefer_uncensored: self.prefer_uncensored,
             output_mode: self.output_mode,
             automatic: automatic_from.is_some(),
+            launch,
             source_start,
             preparation_revision: self.preparation_revision(),
         });
@@ -1650,6 +1708,7 @@ impl Playback {
             entry: next.clone(),
             preserve_boundary: Some(id) == self.current_queue_id()
                 || same_local_album(current, next),
+            repeated: self.repeat == Repeat::One,
             source_preference,
             source_revision: self.source_revision,
         })
@@ -1712,7 +1771,7 @@ impl Playback {
         self.frame.preparation = Arc::default();
         self.output_mode_request_sequence = None;
         if let Some(worker) = self.worker.take() {
-            self.listening_starts.extend(worker.take_listening_starts());
+            self.listening_events.extend(worker.take_listening_events());
             self.listening_checkpoints
                 .extend(worker.take_listening_checkpoints());
         }

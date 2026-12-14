@@ -10,8 +10,8 @@ use std::{
 use crate::{
     model::ContentVersion,
     playback::{
-        ExternalPlayback, ListeningStart, PlaybackMode, QueueEntry, SoundDetails, SoundSource,
-        SourcePreference, SourceStart, relay::Relay,
+        ExternalPlayback, ListeningEvent, ListeningStart, PlaybackMode, QueueEntry, SoundDetails,
+        SoundSource, SourcePreference, SourceStart, relay::Relay,
     },
     storage::{Account, Store},
 };
@@ -19,6 +19,7 @@ use crate::{
 use super::{
     Driver, Failure, MeasuredPlay, Message, Mpv, MpvFile, Resolved, Status,
     dlna_output::DeferredOpen,
+    listening::playback_id,
     resolve::{self, Candidate, Input, Resolve, Resolver, Ticket},
 };
 
@@ -26,11 +27,17 @@ const LOAD_TIMEOUT: Duration = Duration::from_secs(35);
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(75);
 const UNCENSORED_LOAD_TIMEOUT: Duration = Duration::from_secs(8);
 
+#[derive(Clone)]
+pub(super) struct HistoryStartStamp {
+    id: String,
+    at: chrono::DateTime<chrono::Utc>,
+}
+
 pub(super) struct Pending {
     entry: QueueEntry,
     position: f64,
     started_at: Instant,
-    published_start: Option<chrono::DateTime<chrono::Utc>>,
+    published_start: Option<HistoryStartStamp>,
     room_account: Option<Account>,
     selected: Option<Selected>,
     rejected: Vec<(Candidate, String)>,
@@ -57,22 +64,29 @@ impl Driver {
         entry: QueueEntry,
         source: SoundSource,
         details: SoundDetails,
-    ) -> chrono::DateTime<chrono::Utc> {
-        let started_at = chrono::Utc::now();
-        self.signals.publish_start(ListeningStart {
-            entry,
-            source,
-            details,
-            started_at,
-        });
-        started_at
+        repeated: bool,
+    ) -> HistoryStartStamp {
+        let stamp = HistoryStartStamp {
+            id: playback_id(),
+            at: chrono::Utc::now(),
+        };
+        self.signals
+            .publish_history(ListeningEvent::Started(Box::new(ListeningStart {
+                id: stamp.id.clone(),
+                entry,
+                source,
+                details,
+                started_at: stamp.at,
+                repeated,
+            })));
+        stamp
     }
 
     pub(super) fn transition_source(
         &mut self,
         entry: QueueEntry,
         source: Resolved,
-        published_start: Option<chrono::DateTime<chrono::Utc>>,
+        published_start: Option<HistoryStartStamp>,
         preference: SourcePreference,
     ) {
         let started_at = Instant::now();
@@ -523,9 +537,16 @@ impl Driver {
                     Instant::now(),
                 )
             });
-            self.frame.sound_started_at = Some(pending.published_start.unwrap_or_else(|| {
-                self.publish_history_start(pending.entry, source, self.frame.sound.clone())
-            }));
+            let stamp = pending.published_start.unwrap_or_else(|| {
+                self.publish_history_start(
+                    pending.entry,
+                    source,
+                    self.frame.sound.clone(),
+                    self.history_repeated,
+                )
+            });
+            self.frame.sound_started_at = Some(stamp.at);
+            self.history_start = Some(stamp.id);
             if let Candidate::Cached(path) = candidate {
                 let _ = crate::runtime::database().try_spawn(move || {
                     if let Err(error) =
@@ -652,12 +673,17 @@ mod tests {
             let mut occurrence = track.clone();
             occurrence.index = index;
             let published_start = (index == 3).then(|| {
-                driver.publish_history_start(occurrence.clone(), source.source, Default::default())
+                driver.publish_history_start(
+                    occurrence.clone(),
+                    source.source,
+                    Default::default(),
+                    true,
+                )
             });
             driver.transition_source(
                 occurrence,
                 source.clone(),
-                published_start,
+                published_start.clone(),
                 SourcePreference::default(),
             );
             driver.opening = None;
@@ -669,14 +695,24 @@ mod tests {
             driver.update_status(false, false);
             let confirmed = driver.frame.sound_started_at.unwrap();
             if let Some(published_start) = published_start {
-                assert_eq!(confirmed, published_start);
+                assert_eq!(confirmed, published_start.at);
+                assert_eq!(
+                    driver.history_start.as_deref(),
+                    Some(published_start.id.as_str())
+                );
             }
             driver.update_status(true, false);
             driver.update_status(false, false);
             assert_eq!(driver.frame.sound_started_at, Some(confirmed));
         }
 
-        let starts = std::mem::take(&mut *driver.signals.starts.lock().unwrap());
+        let starts = std::mem::take(&mut *driver.signals.history.lock().unwrap())
+            .into_iter()
+            .filter_map(|event| match event {
+                ListeningEvent::Started(start) => Some(*start),
+                ListeningEvent::Finished { .. } => None,
+            })
+            .collect::<Vec<_>>();
         assert_eq!(
             starts
                 .iter()

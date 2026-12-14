@@ -79,7 +79,7 @@ pub(crate) use credential_cleanup::{
 #[cfg(test)]
 pub(crate) use genius::GENIUS_BUSY_OBSERVED;
 pub(crate) use genius::{GeniusSession, GeniusSnapshot, GeniusSnapshotKind};
-pub(crate) use history::{HistoryRecord, LIMIT as HISTORY_LIMIT, LocalTimestamp};
+pub(crate) use history::{HistoryPlayback, HistoryRecord, LIMIT as HISTORY_LIMIT, LocalTimestamp};
 #[cfg(test)]
 pub(crate) use home_cache::{CONNECTED_FEED_TEST_CHILD, HOME_CACHE_BUSY_OBSERVED};
 pub(crate) use home_cache::{CacheScope, Snapshot};

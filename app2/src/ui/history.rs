@@ -11,10 +11,10 @@ mod statistics;
 
 use crate::{
     music::library::Scope,
-    playback::{QueueEntry, SoundDetails, SoundSource, can_resolve},
+    playback::{ListeningOutcome, QueueEntry, SoundDetails, SoundSource, can_resolve},
     playlist::{PlaylistKey, PlaylistTrack},
     providers::ProviderId,
-    storage::{CollectionRecord, HISTORY_LIMIT, HistoryRecord, LocalTimestamp},
+    storage::{CollectionRecord, HISTORY_LIMIT, HistoryPlayback, HistoryRecord, LocalTimestamp},
     ui::{
         MainView,
         assets::provider_mark,
@@ -80,6 +80,7 @@ mod space_filter_tests {
             platform: None,
             source: SoundSource::LocalFile,
             details: SoundDetails::default(),
+            playback: None,
             time: LocalTimestamp {
                 year: 2026,
                 month: 1,
@@ -179,6 +180,7 @@ mod focus_tests {
             platform: None,
             source: SoundSource::LocalFile,
             details: SoundDetails::default(),
+            playback: None,
             time: LocalTimestamp {
                 year: 2026,
                 month: 1,
@@ -267,7 +269,10 @@ mod focus_tests {
     #[test]
     #[ignore = "requires Windows native GPUI"]
     fn native_history_tab_crosses_both_viewport_edges() {
+        use crate::playback::{ListeningEvent, ListeningStart, QueueEntry};
+
         const CHILD: &str = "MEDIADEKA_NATIVE_HISTORY_TAB_CHILD";
+        const PLAYBACK_ID: &str = "native-history-outcome";
         if std::env::var_os(CHILD).is_none() {
             let profile = tempfile::tempdir().unwrap();
             let status = std::process::Command::new(std::env::current_exe().unwrap())
@@ -286,11 +291,28 @@ mod focus_tests {
         }
 
         let store = Store::open_default().unwrap();
-        for row in (1..=90).map(record) {
+        for row in (1..90).map(record) {
             store
                 .record_history(&row.key, &row.track, row.source)
                 .unwrap();
         }
+        let last = record(90);
+        store
+            .record_sounds(&[ListeningStart {
+                id: PLAYBACK_ID.into(),
+                started_at: chrono::Utc::now(),
+                repeated: false,
+                entry: QueueEntry {
+                    playlist: last.key,
+                    playlist_revision: None,
+                    recommendations: Vec::new(),
+                    index: 0,
+                    track: last.track,
+                },
+                source: last.source,
+                details: last.details,
+            }])
+            .unwrap();
         let removed = store.listening_history().unwrap()[0].id;
         let passed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let result = passed.clone();
@@ -319,6 +341,54 @@ mod focus_tests {
                 window
                     .update(cx, |view, window, cx| {
                         assert_eq!(view.history.rows[0].id, removed);
+                        assert!(matches!(
+                            view.history.rows[0].playback.as_ref(),
+                            Some(play) if play.outcome == ListeningOutcome::Partial
+                        ));
+                        view.show_music_page(Page::Albums, window, cx);
+                        assert_eq!(view.music_page(), Page::Albums);
+                        view.record_listening(
+                            vec![ListeningEvent::Finished {
+                                id: PLAYBACK_ID.into(),
+                                outcome: ListeningOutcome::Skipped,
+                            }]
+                            .into(),
+                            cx,
+                        );
+                    })
+                    .unwrap();
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+                loop {
+                    let returned = window
+                        .update(cx, |view, window, cx| {
+                            if view.history.is_writing() {
+                                return false;
+                            }
+                            assert_eq!(view.music_page(), Page::Albums);
+                            assert!(matches!(
+                                view.history.rows[0].playback.as_ref(),
+                                Some(play) if play.outcome == ListeningOutcome::Partial
+                            ));
+                            view.step_workspace_route(false, window, cx);
+                            true
+                        })
+                        .unwrap();
+                    if returned {
+                        break;
+                    }
+                    assert!(std::time::Instant::now() < deadline);
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(30))
+                        .await;
+                }
+                wait_for_native_history(window, cx).await;
+                window
+                    .update(cx, |view, window, cx| {
+                        assert_eq!(view.history.rows[0].id, removed);
+                        assert!(matches!(
+                            view.history.rows[0].playback.as_ref(),
+                            Some(play) if play.outcome == ListeningOutcome::Skipped
+                        ));
                         view.history.reveal_tab_target(0);
                         let focus = view.history.row_focus.get(0).unwrap();
                         window.focus(focus, cx);
@@ -715,6 +785,7 @@ pub(super) struct HistoryRow {
     platform: Option<ProviderId>,
     source: SoundSource,
     details: SoundDetails,
+    playback: Option<HistoryPlayback>,
     time: LocalTimestamp,
     artwork_focus: Option<FocusHandle>,
     title_focus: Option<FocusHandle>,
@@ -745,6 +816,7 @@ impl HistoryRow {
             platform: record.platform,
             source: record.source,
             details: record.details,
+            playback: record.playback,
             time: record.time,
         }
     }
@@ -769,12 +841,28 @@ impl HistoryRow {
 
     fn accessible_name(&self) -> String {
         let platform = self.platform.map(ProviderId::display_name).unwrap_or("");
+        let outcome = self.outcome_label();
         [self.track.title.as_str(), &self.track.artist, platform]
             .into_iter()
             .filter(|part| !part.is_empty())
             .chain([self.source_label().as_str(), self.date().as_str()])
+            .chain(outcome.as_deref())
             .collect::<Vec<_>>()
             .join(" · ")
+    }
+
+    fn outcome_label(&self) -> Option<String> {
+        let playback = self.playback.as_ref()?;
+        let outcome = match playback.outcome {
+            ListeningOutcome::Partial => tr!("history.outcome-partial"),
+            ListeningOutcome::Completed => tr!("history.outcome-completed"),
+            ListeningOutcome::Skipped => tr!("history.outcome-skipped"),
+        };
+        Some(if playback.repeated {
+            trf!("history.outcome-repeated", outcome)
+        } else {
+            outcome.to_owned()
+        })
     }
 }
 
@@ -787,6 +875,8 @@ pub(super) struct HistoryUi {
     task: Option<Task<()>>,
     loaded: bool,
     after_id: i64,
+    outcome_revision: u64,
+    loaded_outcome_revision: u64,
     /// A restored position waits here until the rows have data.
     pending: Option<ListOffset>,
     space: Option<Scope>,
@@ -827,6 +917,8 @@ impl Default for HistoryUi {
             task: None,
             loaded: false,
             after_id: 0,
+            outcome_revision: 0,
+            loaded_outcome_revision: 0,
             pending: None,
             space: None,
             space_focus: None,
@@ -898,11 +990,13 @@ impl HistoryUi {
                 let position = self.rows.binary_search_by(|row| {
                     (record.started, record.id).cmp(&(row.started, row.id))
                 });
-                if let Err(position) = position
-                    && position < HISTORY_LIMIT
-                {
-                    self.rows
-                        .insert(position, HistoryRow::from_record(record, cx));
+                match position {
+                    Ok(position) => self.rows[position].playback = record.playback,
+                    Err(position) if position < HISTORY_LIMIT => {
+                        self.rows
+                            .insert(position, HistoryRow::from_record(record, cx));
+                    }
+                    Err(_) => {}
                 }
             }
             if self.rows.len() > HISTORY_LIMIT {
@@ -1315,6 +1409,7 @@ impl MainView {
             playlist::popup::{MenuKind, track_context_menu},
         };
         let row = &self.history.rows[index];
+        let outcome = row.outcome_label();
         let history_id = row.id;
         let cover_plays =
             self.history_source_available(&row.key) && can_resolve(&row.key, &row.track);
@@ -1488,7 +1583,12 @@ impl MainView {
             .child(
                 div()
                     .flex_none()
-                    .when(glass.is_some(), |date| date.w(px(50.)).text_right())
+                    .flex()
+                    .flex_col()
+                    .when(glass.is_some(), |date| {
+                        date.w(px(if outcome.is_some() { 106. } else { 50. }))
+                            .text_right()
+                    })
                     .text_size(px(12.))
                     .text_color(if glass.is_some() {
                         secondary
@@ -1499,7 +1599,8 @@ impl MainView {
                         format!("{:02}:{:02}", row.time.hour, row.time.minute)
                     } else {
                         row.date()
-                    }),
+                    })
+                    .children(outcome.map(|outcome| div().truncate().child(outcome))),
             )
             .on_activate(cx.listener(move |view, _, _, cx| {
                 view.play_history_entry(key.clone(), track.clone(), cx)
