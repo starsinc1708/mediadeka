@@ -441,21 +441,24 @@ fn resolve(
             key,
             request.prefetched.as_ref().and_then(Ticket::ready),
         )? {
-            let rating = match key {
+            let selection = match key {
                 SourceKey::Provider {
                     provider,
                     profile,
                     id,
                     ..
-                } => store.as_ref().map_or(ContentVersion::Unknown, |store| {
-                    version::catalog_version(store, *provider, profile, id)
-                }),
-                SourceKey::Local(path) => version::file_version(store.as_ref(), path),
-                SourceKey::Cached(_) | SourceKey::Link => ContentVersion::Unknown,
+                } => version::record(
+                    selection,
+                    store.as_ref().map_or(ContentVersion::Unknown, |store| {
+                        version::catalog_version(store, *provider, profile, id)
+                    }),
+                ),
+                SourceKey::Local(path) => version::selected_file(selection, store.as_ref(), path)?,
+                SourceKey::Cached(_) | SourceKey::Link => {
+                    version::record(selection, ContentVersion::Unknown)
+                }
             };
-            return Ok(Route::Ready(Box::new(
-                decision.accept(version::record(selection, rating)),
-            )));
+            return Ok(Route::Ready(Box::new(decision.accept(selection))));
         }
         decision.check_cancelled()?;
         if let Some(store) = store

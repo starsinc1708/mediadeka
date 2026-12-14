@@ -64,7 +64,16 @@ fn probe_file_version(
     path: &Path,
 ) -> Result<(ContentVersion, Option<PreparedFileGuard>), String> {
     let guard = local_original::open_guard(path)?;
-    let pinned = local_original::bound_path(path, guard.as_ref())?;
+    let version = read_file_version(store, path, guard.as_ref())?;
+    Ok((version, guard))
+}
+
+fn read_file_version(
+    store: Option<&Store>,
+    path: &Path,
+    guard: Option<&PreparedFileGuard>,
+) -> Result<ContentVersion, String> {
+    let pinned = local_original::bound_path(path, guard)?;
     let declared = store.and_then(|store| {
         crate::acquisition::import::original_evidence(store, path)?.declared_version(store)
     });
@@ -74,8 +83,21 @@ fn probe_file_version(
         Some(_) => ContentVersion::Unknown,
         None => tagged,
     };
-    local_original::bound_path(path, guard.as_ref())?;
-    Ok((version, guard))
+    local_original::bound_path(path, guard)?;
+    Ok(version)
+}
+
+pub(super) fn selected_file(
+    input: Resolved,
+    store: Option<&Store>,
+    path: &Path,
+) -> Result<Resolved, String> {
+    if let Some(guard) = &input.file_guard {
+        let version = read_file_version(store, path, Some(guard))?;
+        return Ok(record(input, version));
+    }
+    let (version, guard) = probe_file_version(store, path)?;
+    local_original::stabilize(input, guard).map(|input| record(input, version))
 }
 
 pub(super) fn record(mut input: Resolved, version: ContentVersion) -> Resolved {
@@ -199,10 +221,12 @@ fn select(
                 },
             )
         };
-        let paths = file
-            .map(Path::to_path_buf)
-            .into_iter()
-            .chain(reviewed.into_iter().take(MAX_ALTERNATES));
+        let paths = file.map(Path::to_path_buf).into_iter().chain(
+            reviewed
+                .into_iter()
+                .filter(|path| Some(path.as_path()) != file)
+                .take(MAX_ALTERNATES),
+        );
         for path in paths {
             decision.check_cancelled()?;
             let source = local_source(&path);
@@ -235,10 +259,8 @@ fn select(
             } else {
                 Candidate::MatchedFile(path.clone())
             };
-            let probe = if direct {
-                direct_probe
-                    .take()
-                    .expect("direct file has already been inspected")
+            let probe = if direct && let Some(probe) = direct_probe.take() {
+                probe
             } else {
                 probe_file_version(Some(store), &path)
             };
