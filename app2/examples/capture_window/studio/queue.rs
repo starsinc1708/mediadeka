@@ -195,14 +195,21 @@ pub(super) async fn verify_drag(
     focus(raw, &playing_id, cx)?;
     key(raw, "shift-f10", cx)?;
     choose_track_action(raw, "track-radio-action", cx)?;
+    let wave = wait(
+        cx,
+        "новая очередь локальной волны с выбранным треком",
+        |cx| {
+            let queue = window.update(cx, |view, _, cx| view.queue_order_for_capture(cx))?;
+            Ok((queue.first().is_some_and(|(id, _)| *id != restored[0].0)
+                && queue
+                    .iter()
+                    .map(|(_, title)| title.as_str())
+                    .eq([TITLE, "Следы на стекле"]))
+            .then_some(queue))
+        },
+    )
+    .await?;
     let wave_sound = sound(window, TITLE, cx).await?;
-    let wave = window.update(cx, |view, _, cx| view.queue_order_for_capture(cx))?;
-    require(
-        wave.iter()
-            .map(|(_, title)| title.as_str())
-            .eq([TITLE, "Следы на стекле"]),
-        "Локальная волна должна начаться выбранным треком и продолжиться другой записью исполнителя.",
-    )?;
     frame(raw, scene, output, "queue-local-track-wave", cx)?;
     let history = verify_history_action(window, scene, output, &wave, cx).await?;
     fs::write(
