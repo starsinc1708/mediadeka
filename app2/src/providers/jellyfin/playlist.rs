@@ -15,6 +15,27 @@ use crate::providers::{
 const PAGE_SIZE: usize = 200;
 const TICKS_PER_SECOND: u64 = 10_000_000;
 
+#[cfg(all(test, windows, feature = "capture"))]
+use std::{
+    net::{SocketAddr, SocketAddrV4},
+    sync::OnceLock,
+    time::Duration,
+};
+
+#[cfg(all(test, windows, feature = "capture"))]
+static PAGING_FIXTURE: OnceLock<(SocketAddrV4, Duration)> = OnceLock::new();
+
+#[cfg(all(test, windows, feature = "capture"))]
+pub(crate) fn use_paging_fixture(address: SocketAddr, timeout: Duration) {
+    let SocketAddr::V4(address) = address else {
+        panic!("paging fixture uses IPv4 loopback");
+    };
+    assert!(address.ip().is_loopback());
+    PAGING_FIXTURE
+        .set((address, timeout))
+        .expect("one paging fixture per child process");
+}
+
 pub(super) fn link(server: &Url, id: &str) -> String {
     at(server, &format!("web/index.html#!/details?id={id}")).into()
 }
@@ -56,13 +77,24 @@ pub(crate) fn playlist(
     loop {
         check_cancelled(cancelled)?;
         let page: Value = fetch(PROVIDER, Some(cancelled), || {
-            agent
+            let request = agent
                 .get(endpoint.as_str())
                 .header("Authorization", &header)
                 .query("UserId", &user)
                 .query("StartIndex", playlist.tracks.len().to_string())
-                .query("Limit", PAGE_SIZE.to_string())
-                .call()
+                .query("Limit", PAGE_SIZE.to_string());
+            #[cfg(all(test, windows, feature = "capture"))]
+            let request = match PAGING_FIXTURE.get() {
+                Some((address, timeout))
+                    if !playlist.tracks.is_empty()
+                        && endpoint.host() == Some(url::Host::Ipv4(*address.ip()))
+                        && endpoint.port() == Some(address.port()) =>
+                {
+                    request.config().timeout_global(Some(*timeout)).build()
+                }
+                _ => request,
+            };
+            request.call()
         })?;
         let rows = page["Items"]
             .as_array()

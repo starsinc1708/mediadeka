@@ -11,6 +11,8 @@ sources:
   - app2/examples/capture_window/studio/native_fullscreen.rs
   - app2/examples/capture_window/studio/smart_selection.rs
   - app2/examples/capture_window/studio/details/album/atmosphere.rs
+  - app2/src/ui/playlist/loading/tests/paging.rs
+  - app2/src/providers/jellyfin/playlist.rs
   - app2/scripts/check-native-e2e.ps1
   - app2/scripts/check-window.ps1
   - app2/scripts/check-player.ps1
@@ -54,6 +56,19 @@ used_by: []
   `git status --porcelain` в каталоге доказательств вне Git.
 
 ## Инвентаризация
+
+Нативный тест `native_jellyfin_playlist_shows_received_rows` использует
+Jellyfin на loopback и звук через `ao=null`. Стенд привязывает решение о
+второй странице к этапу сценария. Повтор HTTP-запроса на том же этапе получает
+то же решение. После переподключения тест допускает повторное чтение с
+диска после проверки новой привязки и заранее разрешает сетевой ответ
+на случай промаха. Это проверяет переход от частичной
+выдачи к полной и сохранение полного снимка при 503. При повторном
+открытии и после отзыва подключения тест дожидается завершения чтения и
+проверяет все запросы состава и заголовка плейлиста.
+Тестовый процесс даёт только следующей странице выбранного loopback-адреса
+время на захват кадра и проверку воспроизведения, пока ответ удерживается
+стендом. Рабочий HTTP-бюджет провайдера применяется в остальных случаях.
 
 | ID | Сценарий | Команда | Доказательство / требование | Статус / источник |
 | --- | --- | --- | --- | --- |

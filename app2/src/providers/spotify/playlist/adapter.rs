@@ -112,6 +112,15 @@ impl<'a> PlaylistAdapter<'a> {
         }
     }
 
+    #[cfg(all(test, windows))]
+    pub(in crate::providers) fn audit_members(
+        &self,
+        id: &str,
+    ) -> Result<(PlaylistContent, Vec<source::AuditedOccurrence>), ProviderError> {
+        super::validate_playlist(id)?;
+        self.run(async |session| source::audit(session, id).await)
+    }
+
     pub(in crate::providers) fn verify_writable(&self, id: &str) -> Result<(), ProviderError> {
         super::validate_playlist(id)?;
         let writable = if self.bound() {
