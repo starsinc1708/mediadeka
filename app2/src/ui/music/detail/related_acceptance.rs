@@ -6,7 +6,7 @@ mod unified_release;
 
 use std::{
     env, fs, io,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::Command,
     sync::{Arc, Mutex, atomic::AtomicBool},
     time::{Duration, Instant},
@@ -315,16 +315,25 @@ fn draw(
     name: &str,
     cx: &mut AsyncApp,
 ) -> gpui::Result<String> {
+    let directory = env::var_os(EVIDENCE).map(|path| PathBuf::from(path).join(mode));
+    draw_evidence(window, directory.as_deref(), name, cx)
+}
+
+fn draw_evidence(
+    window: WindowHandle<MainView>,
+    directory: Option<&Path>,
+    name: &str,
+    cx: &mut AsyncApp,
+) -> gpui::Result<String> {
     AnyWindowHandle::from(window).update(cx, |_, window, cx| {
         window.draw(cx).clear(cx);
         let tree = window
             .debug_a11y_tree_json()
             .ok_or_else(|| io::Error::other("Missing accessibility tree"))?;
         if !name.is_empty()
-            && let Some(path) = env::var_os(EVIDENCE)
+            && let Some(directory) = directory
         {
-            let directory = PathBuf::from(path).join(mode);
-            fs::create_dir_all(&directory)?;
+            fs::create_dir_all(directory)?;
             window
                 .render_to_image()?
                 .save(directory.join(format!("{name}.png")))?;
