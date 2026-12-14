@@ -352,7 +352,8 @@ impl<'a> PageQuery<'a> {
             let progress = |page: &MusicPage| {
                 page.artist_details
                     .as_ref()
-                    .and_then(|details| details.release_progress)
+                    .and_then(|details| details.release_progress.as_ref())
+                    .map(|progress| progress.next_page)
             };
             if let Err(error) = self.read(cancelled, || fetch(&mut page, credentials.as_ref())) {
                 if cancelled.load(std::sync::atomic::Ordering::Relaxed) {
