@@ -131,10 +131,7 @@ pub(super) fn walk_playlist_rows(
     let pager = &first["pager"];
     let pager_total = playlist_count(&pager["total"])?;
     let total = count.or(pager_total);
-    if count
-        .zip(pager_total)
-        .is_some_and(|(count, total)| count != total)
-        || playlist_count(&pager["page"])?.is_some_and(|page| page != 0)
+    if playlist_count(&pager["page"])?.is_some_and(|page| page != 0)
         || (!pager.is_null() && (!pager.is_object() || total.is_none()))
     {
         return Err(invalid_response(PROVIDER));
@@ -142,6 +139,17 @@ pub(super) fn walk_playlist_rows(
     let revision = numeric_id(&first["revision"]);
     let size = playlist_count(&pager["perPage"])?.filter(|size| *size > 0);
     let rows = playlist_rows(first, total)?;
+    if let Some((count, pager_total)) = count
+        .zip(pager_total)
+        .filter(|(count, total)| count != total)
+        && (rows.len() != count
+            || rows.is_empty()
+            || count >= pager_total
+            || size.is_none_or(|size| size < pager_total)
+            || !has_ordered_original_indices(rows, pager_total))
+    {
+        return Err(invalid_response(PROVIDER));
+    }
     if total.is_none_or(|total| total == rows.len()) {
         return visit(rows, 0, total, true);
     }
@@ -172,6 +180,20 @@ pub(super) fn walk_playlist_rows(
         visit(rows, offset, Some(total), offset + rows.len() == total)?;
     }
     Ok(())
+}
+
+fn has_ordered_original_indices(rows: &[Value], total: usize) -> bool {
+    let mut previous = None;
+    for row in rows {
+        let Ok(Some(index)) = playlist_count(&row["originalIndex"]) else {
+            return false;
+        };
+        if index >= total || previous.is_some_and(|previous| index <= previous) {
+            return false;
+        }
+        previous = Some(index);
+    }
+    true
 }
 
 fn playlist_count(value: &Value) -> Result<Option<usize>, ProviderError> {
@@ -341,6 +363,32 @@ mod tests {
                 &incomplete,
                 |_, _| unreachable!(),
                 |_, _, _, _| unreachable!(),
+            )
+            .unwrap_err()
+            .kind,
+            crate::providers::ErrorKind::InvalidResponse,
+        );
+        let filtered = json!({
+            "trackCount": 2,
+            "pager": {"page": 0, "perPage": 4, "total": 4},
+            "tracks": [{"id": 1, "originalIndex": 1}, {"id": 2, "originalIndex": 3}]
+        });
+        walk_playlist_rows(
+            &filtered,
+            |_, _| unreachable!(),
+            |rows, _, total, last| {
+                assert!(rows.len() == 2 && total == Some(2) && last);
+                Ok(())
+            },
+        )
+        .unwrap();
+        let mut unordered = filtered;
+        unordered["tracks"][1]["originalIndex"] = json!(1);
+        assert_eq!(
+            walk_playlist_rows(
+                &unordered,
+                |_, _| unreachable!(),
+                |_, _, _, _| unreachable!()
             )
             .unwrap_err()
             .kind,
