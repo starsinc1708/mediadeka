@@ -174,6 +174,7 @@ impl MainView {
                     ),
             )
             .child(self.acquisition_catalogs(editable, cx))
+            .child(self.acquisition_catalog_export(editable, cx))
     }
 
     fn acquisition_selection(&self, preview: &Preview, editable: bool, cx: &Context<Self>) -> Div {

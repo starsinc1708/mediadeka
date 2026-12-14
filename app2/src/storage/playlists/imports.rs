@@ -143,17 +143,17 @@ pub(super) fn stage_acquired_track(
     file: &File,
     fallback_title: Option<&str>,
     cancelled: &AtomicBool,
-) -> Result<()> {
+) -> Result<Option<String>> {
     let path = display_path(path);
     let name = path.to_str().ok_or(StoreError::InvalidData)?;
     let mut reader = BufReader::new(file);
     reader.rewind()?;
     let parsed = Probe::new(reader)
         .guess_file_type()?
-        .options(ParseOptions::new().read_cover_art(false))
         .read()
         .map_err(|error| StoreError::Io(io::Error::new(io::ErrorKind::InvalidData, error)))?;
     let metadata = metadata(&parsed);
+    let cover = crate::acquisition::import::cover_digest(&parsed);
     stage(connection, cancelled, &mut |_| {}, |scan| {
         scan.push(
             Track {
@@ -179,7 +179,7 @@ pub(super) fn stage_acquired_track(
             None,
         )
     })?;
-    Ok(())
+    Ok(cover)
 }
 
 pub(super) fn stage_changes(

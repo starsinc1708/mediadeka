@@ -210,12 +210,15 @@ fn enrolled_https_reaches_libtorrent_import_and_native_playback_after_seed_shutd
 #[ignore = "requires a trusted sibling libtorrent worker and libmpv for the full loopback album"]
 fn reviewed_torrent_file_imports_a_full_album_through_the_bundled_worker() {
     let profile = tempfile::tempdir().unwrap();
-    let sources = tempfile::tempdir().unwrap();
+    let delivery = tempfile::tempdir().unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let (manifest, pin) = super::super::catalog(sources.path(), &listener);
+    let package = super::super::author_album(listener.local_addr().unwrap(), delivery.path());
+    let pin = package.pin;
+    let manifest = package.directory.join("catalog.json");
     let initial = crate::acquisition::preview(&manifest).unwrap();
     crate::acquisition::install_catalog(profile.path(), &initial, &pin).unwrap();
-    let torrent = manifest.with_file_name("tones.torrent");
+    assert!(!profile.path().join("torrent-acquisition").exists());
+    let torrent = package.directory.join("album.torrent");
     let reviewed =
         preview_registered_source(profile.path(), RegisteredLocator::TorrentFile(&torrent))
             .unwrap()

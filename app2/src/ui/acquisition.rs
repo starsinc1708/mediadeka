@@ -1,3 +1,5 @@
+#[path = "acquisition/authoring.rs"]
+mod authoring;
 #[path = "acquisition/bulk.rs"]
 mod bulk;
 #[path = "acquisition/catalogs.rs"]
@@ -154,6 +156,7 @@ fn approved_pin(preview_digest: &str, saved_pin: Option<&str>, typed_pin: &str) 
 }
 
 pub(in crate::ui) struct AcquisitionUi {
+    authoring: authoring::AuthoringUi,
     bulk: bulk::BulkUi,
     quality_preference: preferences::QualityPreferenceUi,
     storage_quota: storage_quota::StorageQuotaUi,
@@ -217,6 +220,7 @@ impl AcquisitionUi {
                 .tab_order(708)
         });
         Self {
+            authoring: authoring::AuthoringUi::new(cx),
             bulk: bulk::BulkUi::default(),
             quality_preference: preferences::QualityPreferenceUi::default(),
             storage_quota: storage_quota::StorageQuotaUi::default(),
@@ -370,6 +374,7 @@ impl MainView {
 
     pub(in crate::ui) fn acquisition_route(&mut self, visible: bool, cx: &mut Context<Self>) {
         if !visible {
+            self.acquisition.authoring.clear(cx);
             self.acquisition.poll = None;
             self.acquisition.queue = queue_snapshot::QueueSnapshot::default();
             self.acquisition.job_page = 0;

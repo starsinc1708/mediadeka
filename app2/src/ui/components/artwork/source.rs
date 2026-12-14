@@ -80,12 +80,7 @@ pub(super) fn cached(source: &ArtworkSource, profile: Option<&Path>) -> Option<F
 }
 
 fn embedded(profile: &Path, locator: &str, cancelled: &AtomicBool) -> Option<Image> {
-    let bytes = crate::acquisition::import::embedded_cover(
-        profile,
-        locator,
-        super::RESPONSE_LIMIT as usize,
-        cancelled,
-    )?;
+    let bytes = crate::acquisition::import::embedded_cover(profile, locator, cancelled)?;
     let format = match image::guess_format(&bytes).ok()? {
         image::ImageFormat::Jpeg => ImageFormat::Jpeg,
         image::ImageFormat::Png => ImageFormat::Png,

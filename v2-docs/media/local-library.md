@@ -6,6 +6,7 @@ sources:
   - app2/src/playlist/library/folders.rs
   - app2/src/playlist/library/folders/windows.rs
   - app2/src/storage/playlists.rs
+  - app2/src/storage/playlists/acquired.rs
   - app2/src/storage/playlists/folders.rs
   - app2/src/storage/playlists/folders/linux_paths.rs
   - app2/src/storage/playlists/exports.rs
@@ -34,6 +35,12 @@ related:
 
 Подключить папку, поддерживать её содержимое в актуальном состоянии и не
 терять последний снимок при временной недоступности накопителя.
+
+Миграция 73 добавляет необязательный `local_playlist_track.embedded_cover_sha256`.
+Управляемый полный оригинал получает значение при успешном импорте и
+декодировании вложенной обложки. Старые строки, обычные локальные файлы и
+загрузки без пригодной обложки сохраняют пустой признак. В группе альбома
+обложка берётся из первой строки с подтверждённым признаком.
 
 «Настройки → Библиотека и тексты» запускает выбор папки и показывает ход
 подключения, отмену и результат. Готовая папка появляется в плейлистах.

@@ -59,6 +59,7 @@ pub(crate) use sources::{
 };
 pub(crate) use sources::{RegisteredLocator, SavedCatalog};
 pub(crate) use sources::{TorrentSearchHit, TorrentSearchQuery, search_authorized_torrents};
+pub(crate) use torrent::authoring::{ExportedCatalog, export_owned_catalog};
 
 #[derive(Clone)]
 pub(crate) struct Preview {

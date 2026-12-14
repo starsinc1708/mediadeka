@@ -260,6 +260,8 @@ struct TrackRow {
     album: Option<String>,
     duration: Option<i64>,
     added: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    embedded_cover_sha256: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -977,7 +979,7 @@ fn read_playlists(connection: &Connection) -> Result<PlaylistsSection> {
             .optional()?;
         let mut tracks = Vec::new();
         let mut track_statement = connection.prepare(
-            "SELECT ordinal, path, title, artist, album, duration, added
+            "SELECT ordinal, path, title, artist, album, duration, added, embedded_cover_sha256
              FROM local_playlist_track WHERE playlist_id = ?1 ORDER BY ordinal",
         )?;
         let track_rows = track_statement.query_map([id], |row| {
@@ -989,6 +991,7 @@ fn read_playlists(connection: &Connection) -> Result<PlaylistsSection> {
                 album: row.get(4)?,
                 duration: row.get(5)?,
                 added: row.get(6)?,
+                embedded_cover_sha256: row.get(7)?,
             })
         })?;
         for track in track_rows {
@@ -1398,8 +1401,8 @@ fn insert_playlist_rows(
     for track in &playlist.tracks {
         transaction.execute(
             "INSERT INTO local_playlist_track
-                (playlist_id, ordinal, path, title, artist, album, duration, added)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                (playlist_id, ordinal, path, title, artist, album, duration, added, embedded_cover_sha256)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             params![
                 id,
                 track.ordinal,
@@ -1408,7 +1411,8 @@ fn insert_playlist_rows(
                 track.artist,
                 track.album,
                 track.duration,
-                track.added
+                track.added,
+                track.embedded_cover_sha256
             ],
         )?;
     }
@@ -2716,6 +2720,10 @@ impl PlaylistsSection {
                     || track.path.is_empty()
                     || track.added.is_empty()
                     || track.duration.is_some_and(|duration| duration <= 0)
+                    || track.embedded_cover_sha256.as_ref().is_some_and(|digest| {
+                        crate::acquisition::import::cover_locator(Path::new(&track.path), digest)
+                            .is_none()
+                    })
                 {
                     return Err(StoreError::BackupInvalid);
                 }
@@ -3399,7 +3407,7 @@ mod tests {
             .unwrap();
         let bytes = source.export_profile_backup().unwrap();
         let file: Value = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(file["schema_version"], ACCOUNT_BINDING_SCHEMA_VERSION);
+        assert_eq!(file["schema_version"], crate::storage::MIGRATIONS.len());
         assert_eq!(file["sections"]["smart_playlists"][0]["rules_version"], 1);
         assert_eq!(
             file["sections"]["smart_playlists"][1]["rules_version"],
