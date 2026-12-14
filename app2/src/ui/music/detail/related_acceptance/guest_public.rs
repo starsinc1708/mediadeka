@@ -9,20 +9,21 @@ use gpui::{AsyncApp, QuitMode, WindowHandle};
 use serde_json::{Value, json};
 
 use crate::{
-    model::public_link,
+    model::{PublicLink, public_link, region},
     music::{ObjectKind, independent::CatalogDetail},
     storage::Store,
     telemetry::diagnostics,
-    ui::{CaptureLayout, MainView, application, components::artwork, open_capture_window},
+    ui::{CaptureLayout, MainView, application, open_capture_window},
 };
 
 use super::{
     draw_evidence, enable_accessibility,
-    unified_artist::{named, node, nodes, press, snapshot},
+    unified_artist::{named, node, press, snapshot},
 };
 
-const RESULT_ID: &str = "public-music-result-";
 const RELATED_ID: &str = "public-music-related-";
+const ARTIST_ID: &str = "1285818";
+const EDITION_ID: &str = "1567147188";
 
 #[test]
 #[ignore = "opens a live public artist and edition from a fresh native profile"]
@@ -85,7 +86,7 @@ async fn verify(evidence: &Path, cx: &mut AsyncApp) -> gpui::Result<Value> {
             cx,
             CaptureLayout {
                 width: 1200.0,
-                height: 900.0,
+                height: 1200.0,
                 reduced_motion: true,
             },
         )
@@ -107,7 +108,14 @@ async fn verify(evidence: &Path, cx: &mut AsyncApp) -> gpui::Result<Value> {
         delay_until(deadline, "Guest workspace did not open", cx).await?;
     }
 
-    let artist = search_and_open(window, ObjectKind::Artist, evidence, cx).await?;
+    let storefront = region().to_ascii_lowercase();
+    let artist_url = format!("https://music.apple.com/{storefront}/artist/{ARTIST_ID}");
+    let artist_link = public_link(&artist_url)
+        .ok_or_else(|| io::Error::other(format!("Invalid artist address {artist_url}")))?;
+    window.update(cx, |view, native, cx| {
+        view.submit_catalog(ObjectKind::Artist, artist_url, native, cx);
+    })?;
+    let (artist, artist_tree) = wait_card(window, &artist_link, evidence, "artist", cx).await?;
     let albums = artist
         .related
         .iter()
@@ -117,7 +125,23 @@ async fn verify(evidence: &Path, cx: &mut AsyncApp) -> gpui::Result<Value> {
         "Artist: {} {}, albums={albums}, partial={}",
         artist.item.title, artist.item.link.url, artist.partial
     );
-    let release = search_and_open(window, ObjectKind::Album, evidence, cx).await?;
+    let edition_url = format!("https://music.apple.com/{storefront}/album/{EDITION_ID}");
+    let (index, edition) = artist
+        .related
+        .iter()
+        .enumerate()
+        .find(|(_, hit)| hit.link.kind == ObjectKind::Album && hit.link.url == edition_url)
+        .ok_or_else(|| io::Error::other(format!("No discography row for {edition_url}")))?;
+    let target = format!("{RELATED_ID}{index}-{edition_url}");
+    if node(&artist_tree, &target).is_none() {
+        return Err(
+            io::Error::other(format!("Missing accessible discography row {target}")).into(),
+        );
+    }
+    println!("Opening native discography row {target}");
+    press(window, &target, cx)?;
+    let (release, edition_tree) =
+        wait_card(window, &edition.link, evidence, "edition-tracklist", cx).await?;
     let tracks: Vec<_> = release
         .related
         .iter()
@@ -145,40 +169,11 @@ async fn verify(evidence: &Path, cx: &mut AsyncApp) -> gpui::Result<Value> {
         ))
         .into());
     }
-    if release
-        .item
-        .link
-        .url
-        .starts_with("https://musicbrainz.org/")
-        && !tracks
-            .iter()
-            .map(|(_, track)| &track.title)
-            .eq(&release.item.tracklist)
-    {
-        return Err(
-            io::Error::other("Edition tracklist differs from the native track rows").into(),
-        );
-    }
     let caa_url = release
         .item
         .artwork
         .as_deref()
         .filter(|url| url.starts_with("https://coverartarchive.org/"));
-    let mut caa_decoded = false;
-    if let Some(url) = caa_url {
-        let deadline = Instant::now() + Duration::from_secs(8);
-        while Instant::now() < deadline {
-            snapshot(window, cx)?;
-            caa_decoded = window.update(cx, |_, _, cx| artwork::decoded_for_capture(url, cx))?;
-            if caa_decoded {
-                break;
-            }
-            cx.background_executor()
-                .timer(Duration::from_millis(100))
-                .await;
-        }
-    }
-    let edition_tree = capture(window, evidence, "edition-tracklist", cx)?;
     let mut native_tracks = Vec::new();
     collect_track_ids(&edition_tree, &edition_tree["root"], &mut native_tracks);
     let expected_ids: Vec<_> = tracks
@@ -201,93 +196,40 @@ async fn verify(evidence: &Path, cx: &mut AsyncApp) -> gpui::Result<Value> {
         "accounts": 0,
         "artist": {"title": artist.item.title, "url": artist.item.link.url, "album_count": albums, "partial": artist.partial},
         "edition": {"title": release.item.title, "url": release.item.link.url, "edition": release.item.edition, "year": release.item.year,
-                    "track_count": tracks.len(), "native_track_ids": native_tracks,
+                    "selected_row_id": target, "track_count": tracks.len(), "native_track_ids": native_tracks,
                     "tracks": tracks.iter().map(|(_, hit)| json!({"title": hit.title, "position": hit.disc_track, "url": hit.link.url})).collect::<Vec<_>>()},
-        "caa": {"advertised_url": caa_url, "decoded": caa_decoded}
+        "caa": {"advertised_url": caa_url}
     }))
 }
 
-async fn search_and_open(
+async fn wait_card(
     window: WindowHandle<MainView>,
-    kind: ObjectKind,
+    selected: &PublicLink,
     evidence: &Path,
+    frame: &str,
     cx: &mut AsyncApp,
-) -> gpui::Result<CatalogDetail> {
-    let (query, title, search_frame, detail_frame, mb_path, apple_path) = match kind {
-        ObjectKind::Artist => (
-            "Nick Drake",
-            "Nick Drake",
-            "artist-search",
-            "artist",
-            "/artist/",
-            "/artist/",
-        ),
-        ObjectKind::Album => (
-            "Pink Moon Nick Drake",
-            "Pink Moon",
-            "album-search",
-            "edition",
-            "/release/",
-            "/album/",
-        ),
-        _ => unreachable!(),
-    };
-    window.update(cx, |view, native, cx| {
-        view.submit_catalog(kind, query.into(), native, cx)
-    })?;
-    let deadline = Instant::now() + Duration::from_secs(35);
-    let target = loop {
-        snapshot(window, cx)?;
-        if !window.update(cx, |view, _, _| view.global_search_pending())?
-            || Instant::now() >= deadline
-        {
-            let tree = capture(window, evidence, search_frame, cx)?;
-            let pick = |host, path| {
-                nodes(&tree).find_map(|item| {
-                    let id = item["element_id"].as_str()?;
-                    let label = item["aria"]["label"].as_str()?;
-                    let correct_artist = kind == ObjectKind::Artist || label.contains("Nick Drake");
-                    (id.contains(&format!("{RESULT_ID}https://{host}/"))
-                        && id.contains(path)
-                        && label.starts_with(title)
-                        && correct_artist)
-                        .then(|| id.to_owned())
-                })
-            };
-            break pick("musicbrainz.org", mb_path)
-                .or_else(|| pick("music.apple.com", apple_path))
-                .ok_or_else(|| {
-                    io::Error::other(format!("No public {title} result in {search_frame}"))
-                })?;
-        }
-        cx.background_executor()
-            .timer(Duration::from_millis(100))
-            .await;
-    };
-    let selected = element_name(&target)
-        .as_deref()
-        .and_then(|id| id.strip_prefix(RESULT_ID))
-        .and_then(public_link)
-        .ok_or_else(|| io::Error::other(format!("Missing public link in {target}")))?;
-    println!("Opening native search row {target}");
-    press(window, &target, cx)?;
+) -> gpui::Result<(CatalogDetail, Value)> {
     let deadline = Instant::now() + Duration::from_secs(35);
     loop {
         snapshot(window, cx)?;
         if let Some(detail) = window.update(cx, |view, _, _| view.music.public_detail.clone())? {
-            let tree = capture(window, evidence, detail_frame, cx)?;
-            let detail =
-                detail.map_err(|error| io::Error::other(format!("Opening {target}: {error:?}")))?;
-            if detail.item.link != selected || node(&tree, "public-music-title").is_none() {
+            let tree = capture(window, evidence, frame, cx)?;
+            let detail = detail.map_err(|error| {
+                io::Error::other(format!("Opening {}: {error:?}", selected.url))
+            })?;
+            if &detail.item.link != selected || node(&tree, "public-music-title").is_none() {
                 return Err(io::Error::other(format!(
                     "Native detail selected {} but opened {}",
                     selected.url, detail.item.link.url
                 ))
                 .into());
             }
-            return Ok(detail);
+            return Ok((detail, tree));
         }
-        delay_until(deadline, &target, cx).await?;
+        if Instant::now() >= deadline {
+            capture(window, evidence, frame, cx)?;
+        }
+        delay_until(deadline, &selected.url, cx).await?;
     }
 }
 
@@ -305,15 +247,11 @@ fn capture(
     )?)?)
 }
 
-fn element_name(id: &str) -> Option<String> {
-    serde_json::from_str(id.strip_prefix("Name(")?.strip_suffix(')')?).ok()
-}
-
 fn collect_track_ids<'a>(tree: &'a Value, key: &Value, ids: &mut Vec<&'a str>) {
     let node = &tree["nodes"][key.as_str().unwrap_or_default()];
     if let Some(id) = node["element_id"].as_str()
         && id.contains(RELATED_ID)
-        && (id.contains("/recording/") || id.contains("/song/"))
+        && id.contains("/song/")
     {
         ids.push(id);
     }
