@@ -416,7 +416,7 @@ impl MainView {
                 },
                 |source| {
                     let feed = self.home.feeds.get(source, &active, home, refreshing);
-                    self.music_content(home, FeedContext::new(source, false), feed, layout, cx)
+                    self.music_content(FeedContext::new(source, false), feed, layout, cx)
                         .into_any_element()
                 },
             );
@@ -455,7 +455,7 @@ impl MainView {
                 || feed.cold()
                 || feed.issue().is_some())
             .then(|| {
-                self.music_content(home, FeedContext::new(source, false), feed, layout, cx)
+                self.music_content(FeedContext::new(source, false), feed, layout, cx)
                     .into_any_element()
             })
         } else if visible.is_empty() {

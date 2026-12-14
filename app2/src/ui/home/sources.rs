@@ -93,6 +93,7 @@ impl MainView {
                             .children(self.home_refresh_action(&header, cx)),
                     ),
             )
+            .children(self.home_switch_notice(home, cx))
     }
 
     pub(in crate::ui) fn sidebar_home_source(

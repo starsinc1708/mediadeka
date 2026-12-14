@@ -321,6 +321,23 @@ impl MainView {
         cx.notify();
     }
 
+    pub fn fail_home_switch_for_capture(&mut self, cx: &mut Context<Self>) {
+        let switch = self
+            .state
+            .begin_account(ProviderId::Spotify, "missing".into());
+        self.state.finish(
+            &switch,
+            Screen::Failed(crate::state::Failure {
+                intent: Intent::SwitchAccount,
+                issue: Issue::Provider(ProviderError {
+                    kind: ErrorKind::Network,
+                    message: "Тестовая ошибка подключения".into(),
+                }),
+            }),
+        );
+        cx.notify();
+    }
+
     pub fn populate_for_you_for_capture(&mut self, cx: &mut Context<Self>) {
         let provider = ProviderId::YandexMusic;
         let mut snapshot = sample_collection(provider, 5, ["Знакомое", "Открытия"]);

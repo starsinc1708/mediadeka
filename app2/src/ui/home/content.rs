@@ -64,7 +64,6 @@ impl ItemStyle {
 impl MainView {
     pub(super) fn music_content(
         &self,
-        view: &HomeView,
         source: FeedContext<'_>,
         feed: Feed<'_>,
         layout: Layout,
@@ -86,7 +85,6 @@ impl MainView {
             content.child(self.feed(collection, source, ShelfSurface::Home, layout, cx))
         };
         content
-            .children(home_switch_notice(view, self.home_notice_rule(cx)))
             .children(self.feed_notice(source, feed, cx))
             .when(
                 feed.issue().is_none() && collection.is_some_and(|home| home.items.is_empty()),
@@ -280,6 +278,16 @@ impl MainView {
         ))
     }
 
+    pub(super) fn home_switch_notice(&self, home: &HomeView, cx: &Context<Self>) -> Option<Div> {
+        home.switch_issue.as_ref().map(|issue| {
+            notice(
+                "home-switch-notice".into(),
+                friendly_issue(issue).into(),
+                self.home_notice_rule(cx),
+            )
+        })
+    }
+
     fn home_notice_rule(&self, cx: &Context<Self>) -> Hsla {
         rgb(if self.fluid_high_contrast(cx) {
             tokens::contrast::RULE
@@ -288,16 +296,6 @@ impl MainView {
         })
         .into()
     }
-}
-
-fn home_switch_notice(view: &HomeView, rule: Hsla) -> Option<Div> {
-    view.switch_issue.as_ref().map(|issue| {
-        notice(
-            "home-switch-notice".into(),
-            friendly_issue(issue).into(),
-            rule,
-        )
-    })
 }
 
 fn friendly_issue(issue: &Issue) -> &'static str {
