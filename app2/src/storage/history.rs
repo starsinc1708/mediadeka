@@ -386,22 +386,23 @@ fn redact_sound_details(details: &mut Value) -> bool {
 }
 
 fn redact_url_values(value: &mut Value) -> bool {
+    let mut changed = false;
     match value {
         Value::String(text) => {
             if let Some(redacted) = redacted_url(text) {
                 *text = redacted;
-                return true;
+                changed = true;
             }
-            false
         }
         Value::Array(values) => values
             .iter_mut()
-            .fold(false, |changed, value| redact_url_values(value) || changed),
+            .for_each(|value| changed |= redact_url_values(value)),
         Value::Object(object) => object
             .values_mut()
-            .fold(false, |changed, value| redact_url_values(value) || changed),
-        _ => false,
+            .for_each(|value| changed |= redact_url_values(value)),
+        _ => {}
     }
+    changed
 }
 
 fn redacted_url(text: &str) -> Option<String> {
