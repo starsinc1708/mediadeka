@@ -21,7 +21,7 @@ use super::{
     PROVIDER, api_endpoint, check_access,
     landing::cover,
     likes, numeric_id,
-    playlists::{playlist_endpoint, walk_playlist_rows},
+    playlists::{playlist_endpoint, playlist_id, walk_playlist_rows},
 };
 
 const METADATA_BATCH_SIZE: usize = 100;
@@ -372,11 +372,7 @@ fn playlist_row(
     let kind = numeric_id(&row["kind"]);
     let owner = numeric_id(&row["owner"]["uid"]).or_else(|| numeric_id(&row["uid"]));
     let owner = owner.as_deref().or(assumed_owner);
-    let id = owner
-        .zip(kind.as_deref())
-        .map(|(owner, kind)| format!("{owner}:{kind}"))
-        .or_else(|| field(row, "playlistUuid"))
-        .or_else(|| fallback_id.map(str::to_owned))?;
+    let id = playlist_id(row, assumed_owner).or_else(|| fallback_id.map(str::to_owned))?;
     valid_playlist_id(PROVIDER, &id).then_some(())?;
     let owned = owner == Some(user)
         && row["generatedPlaylistType"].is_null()

@@ -83,6 +83,20 @@ pub(super) fn playlist_endpoint(id: &str) -> Option<String> {
     }
 }
 
+pub(super) fn playlist_id(row: &Value, assumed_owner: Option<&str>) -> Option<String> {
+    let kind = numeric_id(&row["kind"]);
+    let owner = numeric_id(&row["owner"]["uid"])
+        .or_else(|| numeric_id(&row["uid"]))
+        .or_else(|| field(&row["owner"], "login"));
+    owner
+        .as_deref()
+        .or(assumed_owner)
+        .zip(kind.as_deref())
+        .map(|(owner, kind)| format!("{owner}:{kind}"))
+        .filter(|id| crate::model::reference::yandex_user_playlist_parts(id).is_some())
+        .or_else(|| field(row, "playlistUuid").filter(|id| valid_uuid(id)))
+}
+
 fn header(value: &Value, id: &str) -> Result<Playlist, ProviderError> {
     let name = field(value, "title").ok_or_else(|| invalid_response(PROVIDER))?;
     let link = field(value, "playlistUuid")
