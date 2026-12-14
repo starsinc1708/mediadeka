@@ -1,4 +1,4 @@
-use std::{path::PathBuf, sync::atomic::AtomicBool};
+use std::{mem::discriminant, path::PathBuf, sync::atomic::AtomicBool};
 
 use gpui::{Context, Div, Entity, PathPromptOptions, Role, Task, Toggled, div, prelude::*, px};
 use guise::{Button, Size, Switch, TextInput};
@@ -22,7 +22,7 @@ pub(in crate::ui) struct ProfileControls {
     name: Entity<TextInput>,
     snapshot: Option<ProfilePreferences>,
     folders: Vec<PathBuf>,
-    pending: Option<ProfilePreferenceChange>,
+    pending: Vec<ProfilePreferenceChange>,
     writing: bool,
     query: Option<Task<()>>,
     selecting: bool,
@@ -50,7 +50,7 @@ impl ProfileControls {
             name,
             snapshot: None,
             folders: Vec::new(),
-            pending: None,
+            pending: Vec::new(),
             writing: false,
             query: None,
             selecting: false,
@@ -64,7 +64,7 @@ impl ProfileControls {
     }
 
     pub(super) fn has_failed(&self) -> bool {
-        !self.writing && self.pending.is_some()
+        !self.writing && !self.pending.is_empty()
     }
 
     fn editable(&self, interactive: bool) -> bool {
@@ -88,59 +88,95 @@ fn read_profile(store: &Store) -> Result<Readback, StoreError> {
     })
 }
 
+fn write_profile(
+    changes: Vec<ProfilePreferenceChange>,
+) -> (Vec<ProfilePreferenceChange>, Result<Readback, StoreError>) {
+    let store = match Store::open_default() {
+        Ok(store) => store,
+        Err(error) => return (Vec::new(), Err(error)),
+    };
+    let completed = changes
+        .into_iter()
+        .filter(
+            |change| match store.save_profile_preference(change.clone()) {
+                Ok(()) => true,
+                Err(error) => {
+                    tracing::warn!(%error, "Profile preference could not be saved");
+                    false
+                }
+            },
+        )
+        .collect();
+    (completed, read_profile(&store))
+}
+
+fn name_change(changes: &[ProfilePreferenceChange]) -> Option<&str> {
+    changes.iter().find_map(|change| match change {
+        ProfilePreferenceChange::DisplayName(name) => Some(name.as_str()),
+        _ => None,
+    })
+}
+
 impl MainView {
     pub(in crate::ui) fn load_profile_settings(&mut self, cx: &mut Context<Self>) {
-        self.read_profile_settings(None, cx);
+        self.run_profile_settings(Vec::new(), cx);
     }
 
     pub(super) fn retry_profile_settings(&mut self, cx: &mut Context<Self>) {
-        if let Some(change) = self.profile_controls.pending.clone() {
-            self.read_profile_settings(Some(change), cx);
-        }
+        self.run_profile_settings(self.profile_controls.pending.clone(), cx);
     }
 
-    fn read_profile_settings(
+    fn save_profile_setting(&mut self, change: ProfilePreferenceChange, cx: &mut Context<Self>) {
+        self.run_profile_settings(vec![change], cx);
+    }
+
+    fn run_profile_settings(
         &mut self,
-        change: Option<ProfilePreferenceChange>,
+        changes: Vec<ProfilePreferenceChange>,
         cx: &mut Context<Self>,
     ) {
-        if self.profile_controls.query.is_some() || self.shutdown_window.is_some() {
+        let controls = &mut self.profile_controls;
+        if controls.query.is_some() || self.shutdown_window.is_some() {
             return;
         }
-        let writing = change.is_some();
-        let refresh_watch = matches!(change, Some(ProfilePreferenceChange::AutoRefresh(_)));
-        if writing {
+        controls.writing = !changes.is_empty();
+        if controls.writing {
             self.settings_saved = false;
-            self.profile_controls.pending = change.clone();
+            controls.pending.retain(|pending| {
+                changes
+                    .iter()
+                    .all(|change| discriminant(change) != discriminant(pending))
+            });
+            controls.pending.extend(changes.iter().cloned());
         }
-        self.profile_controls.writing = writing;
-        self.profile_controls.query = Some(cx.spawn(async move |view, cx| {
-            let result = runtime::database()
-                .spawn(move || {
-                    let store = Store::open_default()?;
-                    if let Some(change) = change {
-                        store.save_profile_preference(change)?;
-                    }
-                    read_profile(&store)
-                })
+        controls.query = Some(cx.spawn(async move |view, cx| {
+            let (completed, result) = runtime::database()
+                .spawn(move || write_profile(changes))
                 .await;
             let _ = view.update(cx, |view, cx| {
                 let controls = &mut view.profile_controls;
+                let input = controls.name.read(cx).text();
+                let confirmed_or_submitted_name = name_change(&controls.pending).or_else(|| {
+                    controls
+                        .snapshot
+                        .as_ref()
+                        .map(|old| old.display_name.as_str())
+                });
+                let has_draft = input.trim() != confirmed_or_submitted_name.unwrap_or("");
+
                 controls.query = None;
                 controls.writing = false;
-                controls.read_error = result.is_err() && !writing;
+                controls.read_error = result.is_err();
+                controls.pending.retain(|pending| {
+                    completed
+                        .iter()
+                        .all(|change| discriminant(change) != discriminant(pending))
+                });
                 match result {
                     Ok(readback) => {
                         let name = &readback.snapshot.display_name;
-                        let input = controls.name.read(cx).text();
-                        let has_draft = controls.snapshot.as_ref().is_some_and(|old| {
-                            let submitted = match controls.pending.as_ref() {
-                                Some(ProfilePreferenceChange::DisplayName(name)) => name,
-                                _ => &old.display_name,
-                            };
-                            input.trim() != submitted
-                        });
-                        if !has_draft && &input != name {
+                        if name_change(&controls.pending).is_none() && !has_draft && &input != name
+                        {
                             controls
                                 .name
                                 .update(cx, |input, cx| input.set_text(name, cx));
@@ -148,15 +184,17 @@ impl MainView {
                         crate::ui::theme::set_interface_size(readback.snapshot.interface_size, cx);
                         controls.snapshot = Some(readback.snapshot);
                         controls.folders = readback.folders;
-                        if writing {
-                            controls.pending = None;
-                            view.settings_saved = true;
-                        }
-                        if refresh_watch {
-                            view.reload_local_folder_watch();
-                        }
                     }
-                    Err(error) => tracing::warn!(%error, "Profile preferences operation failed"),
+                    Err(error) => tracing::warn!(%error, "Profile preferences could not be read"),
+                }
+                if !completed.is_empty() {
+                    view.settings_saved = true;
+                }
+                if completed
+                    .iter()
+                    .any(|change| matches!(change, ProfilePreferenceChange::AutoRefresh(_)))
+                {
+                    view.reload_local_folder_watch();
                 }
                 view.finish_shutdown(cx);
                 cx.notify();
@@ -215,8 +253,8 @@ impl MainView {
                         .tab_stop(enabled)
                         .when(enabled, |tab| {
                             tab.on_activate(cx.listener(move |view, _, _, cx| {
-                                view.read_profile_settings(
-                                    Some(ProfilePreferenceChange::InterfaceSize(choice)),
+                                view.save_profile_setting(
+                                    ProfilePreferenceChange::InterfaceSize(choice),
                                     cx,
                                 );
                             }))
@@ -234,7 +272,8 @@ impl MainView {
             .snapshot
             .as_ref()
             .is_some_and(|profile| profile.display_name != name.trim());
-        let enabled = controls.editable(interactive) && changed;
+        let enabled =
+            controls.editable(interactive) && (changed || name_change(&controls.pending).is_some());
         presentation::stack()
             .child(presentation::intro(
                 crate::tr!("settings.profile.name"),
@@ -261,8 +300,8 @@ impl MainView {
                         )
                         .on_click(cx.listener(|view, _, _, cx| {
                             let name = view.profile_controls.name.read(cx).text();
-                            view.read_profile_settings(
-                                Some(ProfilePreferenceChange::DisplayName(name.trim().to_owned())),
+                            view.save_profile_setting(
+                                ProfilePreferenceChange::DisplayName(name.trim().to_owned()),
                                 cx,
                             );
                         })),
@@ -307,8 +346,8 @@ impl MainView {
                                 )
                                 .when(enabled, |row| {
                                     row.on_activate(cx.listener(move |view, _, _, cx| {
-                                        view.read_profile_settings(
-                                            Some(ProfilePreferenceChange::AutoRefresh(!automatic)),
+                                        view.save_profile_setting(
+                                            ProfilePreferenceChange::AutoRefresh(!automatic),
                                             cx,
                                         );
                                     }))
@@ -437,8 +476,8 @@ impl MainView {
                                 cx,
                             )
                             .on_click(cx.listener(|view, _, _, cx| {
-                                view.read_profile_settings(
-                                    Some(ProfilePreferenceChange::DownloadFolder(None)),
+                                view.save_profile_setting(
+                                    ProfilePreferenceChange::DownloadFolder(None),
                                     cx,
                                 )
                             })),
@@ -476,8 +515,8 @@ impl MainView {
                         .tab_stop(enabled);
                         tab.when(enabled, |tab| {
                             tab.on_activate(cx.listener(move |view, _, _, cx| {
-                                view.read_profile_settings(
-                                    Some(ProfilePreferenceChange::DownloadSpeed(choice)),
+                                view.save_profile_setting(
+                                    ProfilePreferenceChange::DownloadSpeed(choice),
                                     cx,
                                 );
                             }))
@@ -508,8 +547,8 @@ impl MainView {
                     if let Ok(Ok(Some(paths))) = result
                         && let Some(path) = paths.into_iter().next()
                     {
-                        view.read_profile_settings(
-                            Some(ProfilePreferenceChange::DownloadFolder(Some(path))),
+                        view.save_profile_setting(
+                            ProfilePreferenceChange::DownloadFolder(Some(path)),
                             cx,
                         );
                     }

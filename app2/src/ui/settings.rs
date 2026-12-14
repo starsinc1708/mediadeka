@@ -300,7 +300,7 @@ impl MainView {
             .children(self.settings_save_status(cx))
             .child(match self.settings_section {
                 Some(section) if self.settings_advanced => self
-                    .settings_advanced_content(section, home, interactive, window, cx)
+                    .settings_advanced_content(section, home, interactive, compact, window, cx)
                     .into_any_element(),
                 Some(section) => self
                     .settings_content(section, home, interactive, compact, window, cx)
@@ -478,9 +478,13 @@ impl MainView {
                 .child(self.antislop_settings(interactive, cx))
                 .child(self.suppression_settings(interactive, cx)),
             Section::Downloads => presentation::stack()
-                .child(self.download_location_settings(interactive, cx))
-                .child(self.acquisition_section(interactive, cx))
-                .child(self.sound_download_settings(interactive, cx)),
+                .child(
+                    download_controls(700).child(self.download_location_settings(interactive, cx)),
+                )
+                .child(download_controls(710).child(self.acquisition_section(interactive, cx)))
+                .child(
+                    download_controls(1_280).child(self.sound_download_settings(interactive, cx)),
+                ),
             Section::Connections => presentation::stack()
                 .child(self.connection_services(home, interactive, compact, cx))
                 .child(self.genius_settings(interactive, cx))
@@ -532,6 +536,7 @@ impl MainView {
         section: Section,
         home: &HomeView,
         interactive: bool,
+        compact: bool,
         window: &Window,
         cx: &Context<Self>,
     ) -> Div {
@@ -562,7 +567,7 @@ impl MainView {
                     ),
                 )
                 .child(network_diagnostics::section(interactive, glass, cx)),
-            Section::Appearance => content.child(self.visual_settings(false, cx)),
+            Section::Appearance => content.child(self.visual_settings(compact, cx)),
             Section::Profile => content,
         }
     }
@@ -712,6 +717,10 @@ impl MainView {
             }
         }
     }
+}
+
+fn download_controls(order: isize) -> Div {
+    div().tab_group().tab_index(order).tab_stop(false)
 }
 
 #[cfg(test)]

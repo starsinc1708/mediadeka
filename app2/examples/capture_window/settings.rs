@@ -1325,6 +1325,9 @@ async fn capture_layout(output: &Path, high_contrast: bool, cx: &mut AsyncApp) -
                         .into());
                     }
                 }
+                if name == "downloads" && scene.height < 500.0 {
+                    verify_download_tab_order(raw, cx)?;
+                }
                 activate_control(raw, "settings-back", cx)?;
                 draw(raw, scene, None, cx)?;
                 require_settings_focus(&route_tree(raw, cx)?, &shortcut)?;
@@ -1377,6 +1380,46 @@ fn capture_index(
         }
     }
     Ok(())
+}
+
+fn verify_download_tab_order(raw: AnyWindowHandle, cx: &mut AsyncApp) -> gpui::Result<()> {
+    let order = [
+        "settings-downloads-folder",
+        "settings-download-rate-0",
+        "settings-download-rate-1",
+        "settings-download-rate-4",
+        "acq-quality-preference-0",
+        "settings-audio-download-jellyfin",
+        "settings-audio-download-soundcloud",
+    ];
+    let order = order.map(|id| format!("Name({id:?})"));
+    let mut next = 0;
+    let tree = route_tree(raw, cx)?;
+    let tab_stops = tree["frame"]["tab_stop_count"].as_u64().unwrap_or(64);
+    for _ in 0..tab_stops {
+        let key = Keystroke::parse("tab")?;
+        raw.update(cx, |_, window, cx| {
+            window.dispatch_keystroke(key.clone(), cx);
+            window.dispatch_event(KeyUpEvent { keystroke: key }.to_platform_input(), cx);
+        })?;
+        let tree = route_tree(raw, cx)?;
+        let current = tree["gpui_focus"]
+            .as_str()
+            .and_then(|focus| tree["nodes"][focus]["element_id"].as_str());
+        if current == Some(order[next].as_str()) {
+            next += 1;
+            if next == order.len() {
+                return Ok(());
+            }
+        } else if current.is_some_and(|current| order.iter().any(|id| id == current)) {
+            return Err(io::Error::other(format!(
+                "Download Tab order reached {current:?} before {}",
+                order[next]
+            ))
+            .into());
+        }
+    }
+    Err(io::Error::other(format!("Cannot reach {} with Tab", order[next])).into())
 }
 
 async fn capture_profile_actions(
@@ -1433,6 +1476,90 @@ async fn capture_profile_actions(
     )?;
     if saved != ("studio".into(), false, 1, 115) {
         return Err(io::Error::other(format!("Unexpected saved preferences: {saved:?}")).into());
+    }
+    database.execute_batch(
+        "CREATE TRIGGER reject_rate BEFORE UPDATE OF download_mib_per_second ON profile_preferences
+         BEGIN SELECT RAISE(ABORT, 'rate write rejected'); END;
+         CREATE TRIGGER reject_name BEFORE UPDATE OF display_name ON profile_preferences
+         BEGIN SELECT RAISE(ABORT, 'name write rejected'); END;",
+    )?;
+    activate_control(raw, "settings-download-rate-4", cx)?;
+    settings_save_frame(
+        window,
+        scene,
+        output,
+        "settings-profile-rate-rejected",
+        SAVE_FAILED,
+        cx,
+    )
+    .await?;
+    open_section(raw, "settings-appearance-shortcut", cx)?;
+    activate_control(raw, "settings-interface-small", cx)?;
+    settings_save_frame(
+        window,
+        scene,
+        output,
+        "settings-profile-partial-write",
+        SAVE_FAILED,
+        cx,
+    )
+    .await?;
+    let size: u8 = database.query_row(
+        "SELECT interface_size FROM profile_preferences",
+        [],
+        |row| row.get(0),
+    )?;
+    if size != 90 {
+        return Err(io::Error::other(
+            "A failed download setting prevented an independent preference from saving",
+        )
+        .into());
+    }
+    open_section(raw, "settings-backup-shortcut", cx)?;
+    activate_control(raw, "settings-profile-display-name", cx)?;
+    for name in ["ctrl-a", "m", "i", "x"] {
+        let key = Keystroke::parse(name)?;
+        raw.update(cx, |_, window, cx| window.dispatch_keystroke(key, cx))?;
+    }
+    activate_control(raw, "settings-profile-save-name", cx)?;
+    settings_save_frame(
+        window,
+        scene,
+        output,
+        "settings-profile-name-rejected",
+        SAVE_FAILED,
+        cx,
+    )
+    .await?;
+    activate_control(raw, "home-page", cx)?;
+    activate_control(raw, "home-settings", cx)?;
+    open_section(raw, "settings-backup-shortcut", cx)?;
+    if require_node(&route_tree(raw, cx)?, "settings-profile-display-name")?["aria"]["value"]
+        != "mix"
+    {
+        return Err(io::Error::other(
+            "The failed profile name draft was lost on reopening settings",
+        )
+        .into());
+    }
+    database.execute_batch("DROP TRIGGER reject_rate; DROP TRIGGER reject_name;")?;
+    activate_control(raw, SAVE_RETRY, cx)?;
+    settings_save_frame(
+        window,
+        scene,
+        output,
+        "settings-profile-retry",
+        SAVE_SAVED,
+        cx,
+    )
+    .await?;
+    let retried: (String, u8, u8) = database.query_row(
+        "SELECT display_name, download_mib_per_second, interface_size FROM profile_preferences",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )?;
+    if retried != ("mix".into(), 4, 90) {
+        return Err(io::Error::other(format!("Retry lost a preference: {retried:?}")).into());
     }
     open_section(raw, "settings-updates-heading-shortcut", cx)?;
     activate_control(raw, "settings-show-diagnostics", cx)?;
