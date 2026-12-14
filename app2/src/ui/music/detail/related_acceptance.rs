@@ -1,3 +1,4 @@
+mod guest_public;
 mod large_objects;
 mod track_plays;
 mod unified_artist;
