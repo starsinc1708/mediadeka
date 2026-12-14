@@ -23,7 +23,7 @@ use super::{MainView, Page};
 const STATISTICS_RETRY_DELAYS: [Duration; 2] =
     [Duration::from_millis(150), Duration::from_millis(500)];
 enum Write {
-    Track(Box<SoundStarted>),
+    Track(Arc<[SoundStarted]>),
     Collection(CollectionProgressUpdate),
     Queue(QueueResumeUpdate),
     Statistics(Arc<[ListeningCheckpoint]>),
@@ -206,10 +206,12 @@ impl MainView {
 
     pub(in crate::ui) fn record_listening(
         &mut self,
-        started: SoundStarted,
+        starts: Arc<[SoundStarted]>,
         cx: &mut Context<Self>,
     ) {
-        self.write_listening(Write::Track(Box::new(started)), cx);
+        if !starts.is_empty() {
+            self.write_listening(Write::Track(starts), cx);
+        }
     }
 
     pub(in crate::ui) fn record_collection_listening(
@@ -272,6 +274,7 @@ impl MainView {
                 });
             }));
         } else {
+            self.drain_listening_starts(cx);
             self.drain_listening_checkpoints(cx);
             self.retry_listening_statistics(cx);
         }
@@ -282,16 +285,14 @@ impl MainView {
     }
 
     fn settle_listening_checkpoint(&mut self, cx: &mut Context<Self>) {
-        let (started, collection, queue) = self.player.update(cx, |player, cx| {
+        let (collection, queue) = self.player.update(cx, |player, cx| {
+            player.settle_listening_checkpoint(cx);
             (
-                player.settle_listening_checkpoint(cx),
                 player.collection_checkpoint(),
                 player.queue_resume_on_close(),
             )
         });
-        if let Some(started) = started {
-            self.record_listening(started, cx);
-        }
+        self.drain_listening_starts(cx);
         if let Some(update) = collection {
             self.record_collection_listening(update, cx);
         }
@@ -303,6 +304,13 @@ impl MainView {
     fn retry_listening_statistics(&mut self, cx: &mut Context<Self>) {
         self.history.journal.statistics.resume();
         self.start_listening_writer(cx);
+    }
+
+    fn drain_listening_starts(&mut self, cx: &mut Context<Self>) {
+        let starts = self
+            .player
+            .update(cx, |player, _| player.take_listening_starts());
+        self.record_listening(starts.into(), cx);
     }
 
     fn drain_listening_checkpoints(&mut self, cx: &mut Context<Self>) {
@@ -357,8 +365,8 @@ impl MainView {
                     .spawn(move || {
                         let store = Store::open_default()?;
                         match write {
-                            Write::Track(started) => {
-                                store.record_sound(&started)?;
+                            Write::Track(starts) => {
+                                store.record_sounds(&starts)?;
                                 Ok::<_, crate::storage::StoreError>(Saved::Track)
                             }
                             Write::Collection(update) => {

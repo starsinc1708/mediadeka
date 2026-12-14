@@ -111,14 +111,27 @@ pub(crate) struct HistoryUpdate {
 }
 
 impl Store {
+    #[cfg(test)]
     pub(crate) fn record_sound(&self, started: &SoundStarted) -> Result<()> {
-        self.write_sound(
-            &started.entry.playlist,
-            &started.entry.track,
-            started.source,
-            Some(&started.details),
-            started.started_at,
-        )
+        self.record_sounds(std::slice::from_ref(started))
+    }
+
+    pub(crate) fn record_sounds(&self, starts: &[SoundStarted]) -> Result<()> {
+        let mut connection = self.connect()?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        for started in starts {
+            insert_sound(
+                &transaction,
+                &started.entry.playlist,
+                &started.entry.track,
+                started.source,
+                Some(&started.details),
+                started.started_at.timestamp(),
+            )?;
+        }
+        prune_history(&transaction)?;
+        transaction.commit()?;
+        Ok(())
     }
 
     #[cfg(any(test, feature = "capture"))]
@@ -128,49 +141,17 @@ impl Store {
         track: &PlaylistTrack,
         source: SoundSource,
     ) -> Result<()> {
-        self.write_sound(key, track, source, None, chrono::Utc::now().timestamp())
-    }
-
-    /// Record the start of a playable entry. The timestamp is the current
-    /// wall clock in whole UTC seconds; the local view is derived on read.
-    fn write_sound(
-        &self,
-        key: &PlaylistKey,
-        track: &PlaylistTrack,
-        source: SoundSource,
-        details: Option<&SoundDetails>,
-        started: i64,
-    ) -> Result<()> {
-        let (kind, provider, profile, playlist_id, platform) = key_columns(key)?;
-        let (source_kind, source_provider) = source_columns(source);
-        let track = serde_json::to_string(track)?;
-        let details = details.map(serde_json::to_string).transpose()?;
         let mut connection = self.connect()?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        transaction.execute(
-            "INSERT INTO listening_history
-                (started, playlist_kind, provider, profile_id, playlist_id, platform,
-                 source_kind, source_provider, track, sound_details)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-            params![
-                started,
-                kind,
-                provider,
-                profile,
-                playlist_id,
-                platform,
-                source_kind,
-                source_provider,
-                track,
-                details,
-            ],
+        insert_sound(
+            &transaction,
+            key,
+            track,
+            source,
+            None,
+            chrono::Utc::now().timestamp(),
         )?;
-        transaction.execute(
-            "DELETE FROM listening_history WHERE id NOT IN (
-                SELECT id FROM listening_history ORDER BY started DESC, id DESC LIMIT ?1
-             )",
-            [LIMIT as i64],
-        )?;
+        prune_history(&transaction)?;
         transaction.commit()?;
         Ok(())
     }
@@ -262,6 +243,49 @@ impl Store {
         };
         rows.into_iter().map(history_record).collect()
     }
+}
+
+fn insert_sound(
+    connection: &rusqlite::Connection,
+    key: &PlaylistKey,
+    track: &PlaylistTrack,
+    source: SoundSource,
+    details: Option<&SoundDetails>,
+    started: i64,
+) -> Result<()> {
+    let (kind, provider, profile, playlist_id, platform) = key_columns(key)?;
+    let (source_kind, source_provider) = source_columns(source);
+    let track = serde_json::to_string(track)?;
+    let details = details.map(serde_json::to_string).transpose()?;
+    connection.execute(
+        "INSERT INTO listening_history
+            (started, playlist_kind, provider, profile_id, playlist_id, platform,
+             source_kind, source_provider, track, sound_details)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        params![
+            started,
+            kind,
+            provider,
+            profile,
+            playlist_id,
+            platform,
+            source_kind,
+            source_provider,
+            track,
+            details,
+        ],
+    )?;
+    Ok(())
+}
+
+fn prune_history(connection: &rusqlite::Connection) -> Result<()> {
+    connection.execute(
+        "DELETE FROM listening_history WHERE id NOT IN (
+            SELECT id FROM listening_history ORDER BY started DESC, id DESC LIMIT ?1
+         )",
+        [LIMIT as i64],
+    )?;
+    Ok(())
 }
 
 type HistoryColumns = (

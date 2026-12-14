@@ -118,7 +118,10 @@ pub(super) struct TrackMenuRequested(pub gpui::Bounds<gpui::Pixels>);
 pub(super) struct SeekRequested(pub f64);
 pub(super) struct PositionChanged(pub f64);
 pub(super) struct ListeningChanged(pub Option<ListeningSample>);
-pub(super) struct ListeningCheckpoints(pub Arc<[ListeningCheckpoint]>);
+pub(super) struct ListeningJournalChanged {
+    pub starts: Arc<[SoundStarted]>,
+    pub checkpoints: Arc<[ListeningCheckpoint]>,
+}
 
 struct CoverTransition {
     started: Option<Instant>,
@@ -175,7 +178,7 @@ impl EventEmitter<TrackMenuRequested> for PlayerBar {}
 impl EventEmitter<SeekRequested> for PlayerBar {}
 impl EventEmitter<PositionChanged> for PlayerBar {}
 impl EventEmitter<ListeningChanged> for PlayerBar {}
-impl EventEmitter<ListeningCheckpoints> for PlayerBar {}
+impl EventEmitter<ListeningJournalChanged> for PlayerBar {}
 impl EventEmitter<SoundCacheChanged> for PlayerBar {}
 impl EventEmitter<SoundStarted> for PlayerBar {}
 impl EventEmitter<StationTrackEnded> for PlayerBar {}
@@ -546,17 +549,17 @@ impl PlayerBar {
         self.playback.release_listening_checkpoint();
     }
 
-    pub(super) fn settle_listening_checkpoint(
-        &mut self,
-        cx: &mut Context<Self>,
-    ) -> Option<SoundStarted> {
+    pub(super) fn settle_listening_checkpoint(&mut self, cx: &mut Context<Self>) {
         if self.playback.poll() != PollChange::None {
             self.sync_progress(cx);
             self.refresh_cover();
             self.publish_media_snapshot();
             cx.notify();
         }
-        self.playback.take_sound_started()
+    }
+
+    pub(super) fn take_listening_starts(&mut self) -> Vec<SoundStarted> {
+        self.playback.take_listening_starts()
     }
 
     pub(super) fn take_listening_checkpoints(&mut self) -> Vec<ListeningCheckpoint> {
@@ -983,9 +986,13 @@ impl PlayerBar {
     }
 
     fn publish_listening(&mut self, cx: &mut Context<Self>) {
+        let starts = self.take_listening_starts();
         let checkpoints = self.take_listening_checkpoints();
-        if !checkpoints.is_empty() {
-            cx.emit(ListeningCheckpoints(checkpoints.into()));
+        if !starts.is_empty() || !checkpoints.is_empty() {
+            cx.emit(ListeningJournalChanged {
+                starts: starts.into(),
+                checkpoints: checkpoints.into(),
+            });
         }
         if let Some(completed) = self.playback.take_completed_listening() {
             cx.emit(ListeningChanged(Some(completed)));

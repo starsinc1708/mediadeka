@@ -213,7 +213,7 @@ pub(crate) struct SoundDetails {
 #[derive(Clone)]
 pub(crate) struct SoundStarted {
     pub generation: u64,
-    pub started_at: i64,
+    pub started_at: chrono::DateTime<chrono::Utc>,
     pub entry: QueueEntry,
     pub source: SoundSource,
     pub details: SoundDetails,
@@ -300,6 +300,7 @@ pub(crate) struct Playback {
     #[cfg(feature = "capture")]
     silent_volume_commands: Vec<f64>,
     worker: Option<Worker>,
+    listening_starts: Vec<SoundStarted>,
     listening_checkpoints: Vec<ListeningCheckpoint>,
     queue: Queue,
     shared_room: Option<shared_room::SharedRoom>,
@@ -1138,6 +1139,14 @@ impl Playback {
             || self.frame.sleep_timer.is_some()
     }
 
+    pub(crate) fn take_listening_starts(&mut self) -> Vec<SoundStarted> {
+        let mut starts = std::mem::take(&mut self.listening_starts);
+        if let Some(worker) = &self.worker {
+            starts.extend(worker.take_listening_starts());
+        }
+        starts
+    }
+
     pub(crate) fn take_listening_checkpoints(&mut self) -> Vec<ListeningCheckpoint> {
         let mut checkpoints = std::mem::take(&mut self.listening_checkpoints);
         if let Some(worker) = &self.worker {
@@ -1441,10 +1450,10 @@ impl Playback {
         };
         self.reported_generation = Some(self.generation);
         self.resume_position = None;
-        let started_at = chrono::Utc::now().timestamp();
+        let started_at = self.frame.sound_started_at.unwrap_or_else(chrono::Utc::now);
         self.recommendation_started_at = (source == SoundSource::LocalFile
             && matches!(entry.playlist, PlaylistKey::Local(id) if id > 0))
-        .then_some(started_at);
+        .then_some(started_at.timestamp());
         self.started = Some(SoundStarted {
             generation: self.generation,
             started_at,
@@ -1524,6 +1533,7 @@ impl Playback {
         self.frame.soloist_setup_required = false;
         self.frame.mode = None;
         self.frame.source = None;
+        self.frame.sound_started_at = None;
         self.frame.paused_source = None;
         self.frame.uncensored = false;
         self.frame.sound = SoundDetails::default();
@@ -1663,6 +1673,7 @@ impl Playback {
         self.frame.preparation = Arc::default();
         self.output_mode_request_sequence = None;
         if let Some(worker) = self.worker.take() {
+            self.listening_starts.extend(worker.take_listening_starts());
             self.listening_checkpoints
                 .extend(worker.take_listening_checkpoints());
         }
