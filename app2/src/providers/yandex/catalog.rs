@@ -141,13 +141,12 @@ fn read_artist_release_pages(
             .as_array()
             .ok_or_else(|| invalid_response(PROVIDER))?;
         let pager = &result["pager"];
-        if pager["page"]
-            .as_u64()
-            .is_some_and(|actual| actual != number as u64)
+        if (!pager.is_object() && !pager.is_null())
+            || pager_integer(&pager["page"])?.is_some_and(|actual| actual != number)
         {
             return Err(invalid_response(PROVIDER));
         }
-        let total = pager["total"].as_u64();
+        let total = pager_integer(&pager["total"])?;
         if total
             .zip(progress.total)
             .is_some_and(|(new, saved)| new != saved)
@@ -159,11 +158,11 @@ fn read_artist_release_pages(
         let end = progress
             .total
             .map_or(releases.len() < ARTIST_RELEASE_PAGE_SIZE, |total| {
-                progress.received as u64 == total
+                progress.received == total
             });
         if progress
             .total
-            .is_some_and(|total| progress.received as u64 > total)
+            .is_some_and(|total| progress.received > total)
             || (releases.is_empty() && !end)
         {
             return Err(invalid_response(PROVIDER));
@@ -180,6 +179,33 @@ fn read_artist_release_pages(
         }
     }
     Ok(())
+}
+
+fn pager_integer(value: &Value) -> Result<Option<usize>, ProviderError> {
+    if value.is_null() {
+        return Ok(None);
+    }
+    numeric_id(value)
+        .and_then(|value| value.parse().ok())
+        .map(Some)
+        .ok_or_else(|| invalid_response(PROVIDER))
+}
+
+pub(in crate::providers) fn can_continue_artist_releases(
+    previous: &MusicPage,
+    latest: &MusicPage,
+) -> bool {
+    let start = previous
+        .artist_details
+        .as_ref()
+        .and_then(|details| details.release_progress)
+        .map_or(0, |progress| progress.next_page);
+    latest.artist_details.as_ref().is_some_and(|details| {
+        !details.releases_extended
+            && details.release_progress.is_some_and(|progress| {
+                progress.next_page >= start.saturating_add(ARTIST_RELEASE_MAX_PAGES)
+            })
+    })
 }
 
 fn add_artist_releases<'a>(page: &mut MusicPage, values: impl Iterator<Item = &'a Value>) {
@@ -552,6 +578,7 @@ mod tests {
         let reference = ObjectRef::native(PROVIDER, ObjectKind::Artist, "15".into()).unwrap();
         let cancelled = AtomicBool::new(false);
         let mut page = MusicPage::new(reference, "Artist".into());
+        let preview = page.clone();
         let mut requested = Vec::new();
         let mut load = |number, count| {
             requested.push(number);
@@ -565,6 +592,7 @@ mod tests {
         read_artist_release_pages(&mut page, &cancelled, |number| load(number, 100)).unwrap();
         assert_eq!(page.releases.len(), 300);
         assert!(!page.artist_details.as_ref().unwrap().releases_extended);
+        assert!(can_continue_artist_releases(&preview, &page));
         assert!(
             read_artist_release_pages(&mut page, &cancelled, |number| load(number, 0)).is_err()
         );
@@ -573,7 +601,38 @@ mod tests {
         assert_eq!(requested, [0, 1, 2, 3, 3]);
         assert_eq!(page.releases.len(), 301);
         assert_eq!(page.releases.last().unwrap().id, "album:310");
+        assert!(!can_continue_artist_releases(&preview, &page));
         assert!(page.artist_details.unwrap().releases_extended);
+    }
+
+    #[test]
+    fn artist_discography_checks_string_total_and_rejects_repeated_string_page() {
+        let reference = ObjectRef::native(PROVIDER, ObjectKind::Artist, "15".into()).unwrap();
+        let cancelled = AtomicBool::new(false);
+        let mut page = MusicPage::new(reference, "Artist".into());
+        let albums = (1..=50)
+            .map(|id| serde_json::json!({"id": id, "title": "Edition"}))
+            .collect::<Vec<_>>();
+        let response = serde_json::json!({"result": {
+            "albums": albums, "pager": {"page": "0", "total": "301"}
+        }});
+        let mut requested = Vec::new();
+        let repeated = read_artist_release_pages(&mut page, &cancelled, |number| {
+            requested.push(number);
+            Ok(response.clone())
+        });
+        assert!(repeated.is_err());
+        assert_eq!(requested, [0, 1]);
+        assert_eq!(page.releases.len(), 50);
+        let details = page.artist_details.as_ref().unwrap();
+        assert!(!details.releases_extended);
+        assert_eq!(details.release_progress.unwrap().next_page, 1);
+        let mut malformed = response;
+        malformed["result"]["pager"] = serde_json::json!({"page": "1", "total": "x"});
+        assert!(
+            read_artist_release_pages(&mut page, &cancelled, |_| Ok(malformed.clone())).is_err()
+        );
+        assert_eq!(page.releases.len(), 50);
     }
 
     #[test]
