@@ -1,7 +1,10 @@
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
+#[cfg(test)]
+use crate::playback::SoundStarted;
+
 use crate::{
-    playback::{SoundDetails, SoundSource, SoundStarted},
+    playback::{ListeningStart, SoundDetails, SoundSource},
     playlist::{PlaylistKey, PlaylistTrack},
     providers::ProviderId,
 };
@@ -111,14 +114,38 @@ pub(crate) struct HistoryUpdate {
 }
 
 impl Store {
+    #[cfg(test)]
     pub(crate) fn record_sound(&self, started: &SoundStarted) -> Result<()> {
-        self.write_sound(
-            &started.entry.playlist,
-            &started.entry.track,
-            started.source,
-            Some(&started.details),
-            started.started_at,
-        )
+        self.record_sounds(&[ListeningStart {
+            entry: started.entry.clone(),
+            source: started.source,
+            details: started.details.clone(),
+            started_at: started.started_at,
+        }])
+    }
+
+    pub(crate) fn record_sounds(&self, starts: &[ListeningStart]) -> Result<()> {
+        let mut connection = self.connect()?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        for started in starts {
+            insert_sound(
+                &transaction,
+                &started.entry.playlist,
+                &started.entry.track,
+                started.source,
+                Some(&started.details),
+                started.started_at.timestamp(),
+            )?;
+        }
+        prune_history(&transaction)?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    pub(crate) fn delete_history_entry(&self, id: i64) -> Result<()> {
+        self.connect()?
+            .execute("DELETE FROM listening_history WHERE id = ?1", [id])?;
+        Ok(())
     }
 
     #[cfg(any(test, feature = "capture"))]
@@ -128,49 +155,17 @@ impl Store {
         track: &PlaylistTrack,
         source: SoundSource,
     ) -> Result<()> {
-        self.write_sound(key, track, source, None, chrono::Utc::now().timestamp())
-    }
-
-    /// Record the start of a playable entry. The timestamp is the current
-    /// wall clock in whole UTC seconds; the local view is derived on read.
-    fn write_sound(
-        &self,
-        key: &PlaylistKey,
-        track: &PlaylistTrack,
-        source: SoundSource,
-        details: Option<&SoundDetails>,
-        started: i64,
-    ) -> Result<()> {
-        let (kind, provider, profile, playlist_id, platform) = key_columns(key)?;
-        let (source_kind, source_provider) = source_columns(source);
-        let track = serde_json::to_string(track)?;
-        let details = details.map(serde_json::to_string).transpose()?;
         let mut connection = self.connect()?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        transaction.execute(
-            "INSERT INTO listening_history
-                (started, playlist_kind, provider, profile_id, playlist_id, platform,
-                 source_kind, source_provider, track, sound_details)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-            params![
-                started,
-                kind,
-                provider,
-                profile,
-                playlist_id,
-                platform,
-                source_kind,
-                source_provider,
-                track,
-                details,
-            ],
+        insert_sound(
+            &transaction,
+            key,
+            track,
+            source,
+            None,
+            chrono::Utc::now().timestamp(),
         )?;
-        transaction.execute(
-            "DELETE FROM listening_history WHERE id NOT IN (
-                SELECT id FROM listening_history ORDER BY started DESC, id DESC LIMIT ?1
-             )",
-            [LIMIT as i64],
-        )?;
+        prune_history(&transaction)?;
         transaction.commit()?;
         Ok(())
     }
@@ -262,6 +257,49 @@ impl Store {
         };
         rows.into_iter().map(history_record).collect()
     }
+}
+
+fn insert_sound(
+    connection: &rusqlite::Connection,
+    key: &PlaylistKey,
+    track: &PlaylistTrack,
+    source: SoundSource,
+    details: Option<&SoundDetails>,
+    started: i64,
+) -> Result<()> {
+    let (kind, provider, profile, playlist_id, platform) = key_columns(key)?;
+    let (source_kind, source_provider) = source_columns(source);
+    let track = serde_json::to_string(track)?;
+    let details = details.map(serde_json::to_string).transpose()?;
+    connection.execute(
+        "INSERT INTO listening_history
+            (started, playlist_kind, provider, profile_id, playlist_id, platform,
+             source_kind, source_provider, track, sound_details)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        params![
+            started,
+            kind,
+            provider,
+            profile,
+            playlist_id,
+            platform,
+            source_kind,
+            source_provider,
+            track,
+            details,
+        ],
+    )?;
+    Ok(())
+}
+
+fn prune_history(connection: &rusqlite::Connection) -> Result<()> {
+    connection.execute(
+        "DELETE FROM listening_history WHERE id NOT IN (
+            SELECT id FROM listening_history ORDER BY started DESC, id DESC LIMIT ?1
+         )",
+        [LIMIT as i64],
+    )?;
+    Ok(())
 }
 
 type HistoryColumns = (
@@ -452,6 +490,34 @@ mod tests {
             duration: Some(120),
             media: Some(Media::File(PathBuf::from("audio.mp3"))),
         }
+    }
+
+    #[test]
+    fn deleting_one_start_preserves_the_other_occurrences_on_reopen() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        let track = entry("Repeated");
+        for _ in 0..3 {
+            store
+                .record_history(&PlaylistKey::Local(1), &track, SoundSource::LocalFile)
+                .unwrap();
+        }
+        let rows = store.listening_history().unwrap();
+        let [newest, removed, oldest] = rows.as_slice() else {
+            panic!("expected three distinct launches");
+        };
+        store.delete_history_entry(removed.id).unwrap();
+        store.delete_history_entry(removed.id).unwrap();
+        let reopened = Store::open(directory.path()).unwrap();
+        assert_eq!(
+            reopened
+                .listening_history()
+                .unwrap()
+                .iter()
+                .map(|row| row.id)
+                .collect::<Vec<_>>(),
+            [newest.id, oldest.id]
+        );
     }
 
     #[test]

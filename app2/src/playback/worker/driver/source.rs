@@ -9,7 +9,8 @@ use std::{
 
 use crate::{
     playback::{
-        ExternalPlayback, PlaybackMode, QueueEntry, SoundSource, SourceStart, relay::Relay,
+        ExternalPlayback, ListeningStart, PlaybackMode, QueueEntry, SoundSource, SourceStart,
+        relay::Relay,
     },
     storage::{Account, Store},
 };
@@ -460,10 +461,9 @@ impl Driver {
                 ..
             }) = pending.selected
         {
-            self.measured_play = statistics_eligible.then(|| {
-                MeasuredPlay::new(pending.entry, account, metadata_account, Instant::now())
-            });
+            let started_at = chrono::Utc::now();
             self.frame.source = Some(source);
+            self.frame.sound_started_at = Some(started_at);
             self.frame.uncensored = candidate.is_uncensored();
             self.frame.sound.time_to_sound_ms = Some(
                 pending
@@ -473,6 +473,20 @@ impl Driver {
                     .try_into()
                     .unwrap_or(u64::MAX),
             );
+            self.measured_play = statistics_eligible.then(|| {
+                MeasuredPlay::new(
+                    pending.entry.clone(),
+                    account,
+                    metadata_account,
+                    Instant::now(),
+                )
+            });
+            self.signals.publish_start(ListeningStart {
+                started_at,
+                entry: pending.entry,
+                source,
+                details: self.frame.sound.clone(),
+            });
             if let Candidate::Cached(path) = candidate {
                 let _ = crate::runtime::database().try_spawn(move || {
                     if let Err(error) =
@@ -584,5 +598,57 @@ mod tests {
         assert_eq!(driver.frame.status, Status::Playing);
         assert_eq!(driver.frame.source, Some(SoundSource::LocalFile));
         assert!(driver.measured_play.is_none());
+    }
+
+    #[test]
+    fn journal_keeps_every_confirmed_occurrence_in_order_before_a_transport_poll() {
+        let profile = tempfile::tempdir().unwrap();
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let track = entry(0, Some(Media::File(file.path().to_path_buf())));
+        let source = resolve::local_file(&track).unwrap().unwrap();
+        let mut driver = Driver::default();
+        for index in 1..=3 {
+            driver.frame.generation += 1;
+            driver.frame.clear_track();
+            let mut occurrence = track.clone();
+            occurrence.index = index;
+            driver.transition_source(occurrence, source.clone());
+            driver.opening = None;
+            driver.update_status(true, false);
+            assert!(driver.frame.sound_started_at.is_none());
+            if index == 2 {
+                continue;
+            }
+            driver.update_status(false, false);
+            let confirmed = driver.frame.sound_started_at.unwrap();
+            driver.update_status(true, false);
+            driver.update_status(false, false);
+            assert_eq!(driver.frame.sound_started_at, Some(confirmed));
+        }
+
+        let starts = std::mem::take(&mut *driver.signals.starts.lock().unwrap());
+        assert_eq!(
+            starts
+                .iter()
+                .map(|start| start.entry.index)
+                .collect::<Vec<_>>(),
+            [1, 3]
+        );
+        assert!(starts[0].started_at <= starts[1].started_at);
+        Store::open(profile.path())
+            .unwrap()
+            .record_sounds(&starts)
+            .unwrap();
+        let rows = Store::open(profile.path())
+            .unwrap()
+            .listening_history()
+            .unwrap();
+        assert_eq!(rows.len(), 2);
+        for (row, start) in rows.iter().rev().zip(&starts) {
+            assert_eq!(row.started, start.started_at.timestamp());
+            assert_eq!(row.source, SoundSource::LocalFile);
+            assert_eq!(row.track, track.track);
+        }
+        assert!(rows[0].id > rows[1].id);
     }
 }

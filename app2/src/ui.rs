@@ -64,9 +64,9 @@ use music::MusicUi;
 use native::Command;
 use panel::RightPanel;
 use player::{
-    EntityRequested, FavoriteRequested, ListeningChanged, ListeningCheckpoints, ListeningRequested,
-    LyricsRequested, PlayerBar, QueueRequested, SharedRoomUserAction, Snapshot, TrackMenuRequested,
-    mini::MiniPlayerWindow,
+    EntityRequested, FavoriteRequested, ListeningChanged, ListeningJournalChanged,
+    ListeningRequested, LyricsRequested, PlayerBar, QueueRequested, SharedRoomUserAction, Snapshot,
+    TrackMenuRequested, mini::MiniPlayerWindow,
 };
 use playlist::PlaylistUi;
 use theme::primary;
@@ -561,7 +561,6 @@ impl MainView {
             |view, _, event: &crate::playback::SoundStarted, cx| {
                 view.integrations
                     .update(cx, |integrations, _| integrations.started(event));
-                view.record_listening(event.clone(), cx);
                 view.station_track_started(&event.entry, event.source, cx);
             },
         );
@@ -595,8 +594,9 @@ impl MainView {
             },
         );
         let listening_checkpoints_subscription =
-            cx.subscribe(&player, |view, _, event: &ListeningCheckpoints, cx| {
-                view.record_listening_checkpoints(event.0.clone(), cx);
+            cx.subscribe(&player, |view, _, event: &ListeningJournalChanged, cx| {
+                view.record_listening(event.starts.clone(), cx);
+                view.record_listening_checkpoints(event.checkpoints.clone(), cx);
             });
         let player_snapshot = player.read(cx).snapshot();
         let shared_room_subscription =

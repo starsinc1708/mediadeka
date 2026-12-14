@@ -9,9 +9,10 @@ use std::time::{Duration, Instant};
 use async_channel::Receiver;
 
 use super::{
-    AudioDevice, AudioSupport, DEFAULT_AUDIO_DEVICE, ListeningCheckpoint, Normalization,
-    OutputMode, PlaybackMode, PollChange, PreparationRevision, QueueEntry, SleepTimer,
-    SoundDetails, SoundSource, SourcePreference, SourceStart, Status, UpcomingPreparation,
+    AudioDevice, AudioSupport, DEFAULT_AUDIO_DEVICE, ListeningCheckpoint, ListeningStart,
+    Normalization, OutputMode, PlaybackMode, PollChange, PreparationRevision, QueueEntry,
+    SleepTimer, SoundDetails, SoundSource, SourcePreference, SourceStart, Status,
+    UpcomingPreparation,
 };
 
 use super::transitions::{TransitionHandoff, TransitionPlan, TransitionPreferences};
@@ -55,6 +56,7 @@ pub(super) struct Frame {
     pub exclusive: AudioSupport,
     pub bit_perfect: AudioSupport,
     pub source: Option<SoundSource>,
+    pub sound_started_at: Option<chrono::DateTime<chrono::Utc>>,
     pub paused_source: Option<SoundSource>,
     pub uncensored: bool,
     pub sound: SoundDetails,
@@ -100,6 +102,7 @@ impl Default for Frame {
             exclusive: AudioSupport::Unknown,
             bit_perfect: AudioSupport::Unknown,
             source: None,
+            sound_started_at: None,
             paused_source: None,
             uncensored: false,
             sound: SoundDetails::default(),
@@ -134,6 +137,7 @@ impl Frame {
         self.exclusive = AudioSupport::Unknown;
         self.bit_perfect = AudioSupport::Unknown;
         self.source = None;
+        self.sound_started_at = None;
         self.paused_source = None;
         self.uncensored = false;
         self.sound = SoundDetails::default();
@@ -302,10 +306,18 @@ struct Signals {
     transition_requested: AtomicU64,
     closing: AtomicBool,
     soloist: AtomicBool,
+    starts: Mutex<Vec<ListeningStart>>,
     listening: Mutex<BTreeMap<(String, chrono::NaiveDate), ListeningCheckpoint>>,
 }
 
 impl Signals {
+    fn publish_start(&self, started: ListeningStart) {
+        self.starts
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .push(started);
+    }
+
     fn publish_listening(&self, checkpoints: Vec<ListeningCheckpoint>) {
         if checkpoints.is_empty() {
             return;
@@ -328,6 +340,15 @@ pub(super) struct Worker {
 }
 
 impl Worker {
+    pub(super) fn take_listening_starts(&self) -> Vec<ListeningStart> {
+        let mut pending = self
+            .signals
+            .starts
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        std::mem::take(&mut *pending)
+    }
+
     pub(super) fn take_listening_checkpoints(&self) -> Vec<ListeningCheckpoint> {
         let mut pending = self
             .signals
