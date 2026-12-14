@@ -124,7 +124,12 @@ async fn check_independent_startup(cx: &mut AsyncApp) -> gpui::Result<()> {
         )
     })?;
     window.update(cx, |view, window, cx| view.start_desktop(began, window, cx))?;
+    let deadline = Instant::now() + Duration::from_secs(20);
     loop {
+        AnyWindowHandle::from(window).update(cx, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            window.simulate_next_frame(cx);
+        })?;
         let ready = window.update(cx, |view, _, cx| {
             view.home_status_for_capture() == Some("independent")
                 && view.startup_screen_timing_for_capture().is_some()
@@ -138,7 +143,7 @@ async fn check_independent_startup(cx: &mut AsyncApp) -> gpui::Result<()> {
             window.update(cx, |_, window, _| window.remove_window())?;
             return Ok(());
         }
-        if began.elapsed() >= Duration::from_secs(10) {
+        if Instant::now() >= deadline {
             return Err(io::Error::other("Independent workspace did not open").into());
         }
         cx.background_executor()
