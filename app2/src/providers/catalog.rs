@@ -122,6 +122,12 @@ pub(crate) fn can_extend_artist_releases(provider: ProviderId) -> bool {
     matches!(provider, ProviderId::YandexMusic | ProviderId::SoundCloud)
 }
 
+pub(crate) fn can_continue_artist_releases(previous: &MusicPage, latest: &MusicPage) -> bool {
+    latest.reference.provider == ProviderId::YandexMusic
+        && latest.reference == previous.reference
+        && yandex::catalog::can_continue_artist_releases(previous, latest)
+}
+
 pub(crate) fn restore_cached_page(expected: &ObjectRef, page: &mut MusicPage) {
     if expected.provider != ProviderId::YandexMusic || *expected != page.reference {
         return;

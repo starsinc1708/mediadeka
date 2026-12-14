@@ -102,7 +102,7 @@ pub(crate) struct ArtistDetails {
 pub(crate) struct ArtistReleaseProgress {
     pub next_page: usize,
     pub received: usize,
-    pub total: Option<u64>,
+    pub total: Option<usize>,
 }
 
 impl ArtistDetails {
