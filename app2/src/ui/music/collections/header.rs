@@ -97,7 +97,7 @@ impl MainView {
         } else {
             "library-title"
         };
-        let title = if !show_tabs {
+        let title = if !show_tabs && !tracks {
             tab.label()
         } else {
             crate::tr!("navigation.library")
