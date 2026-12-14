@@ -100,21 +100,8 @@ pub(in crate::providers) fn playlist_for_audit(
     session: &Session,
     id: &str,
     cancelled: &AtomicBool,
-) -> Result<
-    (
-        TransferPlaylist,
-        Option<String>,
-        Vec<crate::model::PlaylistTrack>,
-    ),
-    ProviderError,
-> {
-    let (header, revision, rows) = playlist_members(session, id, true, cancelled)?;
-    let tracks = rows
-        .iter()
-        .enumerate()
-        .map(|(index, row)| super::playlists::track(row, index))
-        .collect();
-    Ok((header, revision, tracks))
+) -> Result<(TransferPlaylist, Option<String>, Vec<Value>), ProviderError> {
+    playlist_members(session, id, true, cancelled)
 }
 
 fn playlist_members(

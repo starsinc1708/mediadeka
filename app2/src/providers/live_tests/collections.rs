@@ -89,6 +89,7 @@ fn live_saved_playlist_completeness() {
     let mut order_differences = 0;
     let mut favorite_differences = 0;
     let mut repeated_positions = 0;
+    let mut availability_evidence = 0;
     if start == 0 {
         let expected = source.likes(&cancelled).expect("source favorites");
         let Collection::Liked(actual) = read(
@@ -138,6 +139,11 @@ fn live_saved_playlist_completeness() {
                         .track_count
                         .is_some_and(|reported| reported != audit.order.len()),
                 );
+                availability_evidence += audit
+                    .order
+                    .iter()
+                    .filter(|(_, available)| available.is_some())
+                    .count();
                 let mut seen = HashSet::new();
                 repeated_positions += audit
                     .order
@@ -177,7 +183,7 @@ fn live_saved_playlist_completeness() {
         next += 1;
     }
     println!(
-        "{} · next offset {next}/{} · mismatched playlist positions {order_differences} · mismatched favorites {favorite_differences} · repeated source positions {repeated_positions}",
+        "{} · next offset {next}/{} · mismatched playlist positions {order_differences} · mismatched favorites {favorite_differences} · repeated source positions {repeated_positions} · positions with reported availability {availability_evidence}",
         provider.display_name(),
         expected.len()
     );
@@ -204,26 +210,15 @@ fn audit_playlist(
     let (header, revision, ordered) = if session.provider == ProviderId::Spotify {
         let adapter =
             spotify::PlaylistAdapter::new(&session.credentials, &session.profile, cancelled);
-        let (header, ordered) = adapter.inspect(id, true)?;
-        let ordered = ordered
-            .into_iter()
-            .map(|(id, _)| {
-                let available = (!crate::model::reference::valid_id(
-                    session.provider,
-                    crate::model::ObjectKind::Track,
-                    &id,
-                ))
-                .then_some(false);
-                (id, available)
-            })
-            .collect();
+        let (header, ordered) = adapter.audit_members(id)?;
         (header.playlist, header.revision, ordered)
     } else {
         let (header, revision, tracks) =
             yandex::transfer::playlist_for_audit(session, id, cancelled)?;
         let ordered = tracks
-            .into_iter()
-            .map(|track| (track.id, Some(track.media.is_some())))
+            .iter()
+            .enumerate()
+            .map(|(position, row)| yandex_reported_position(row, position))
             .collect();
         (header, revision, ordered)
     };
@@ -236,6 +231,48 @@ fn audit_playlist(
         order: ordered,
         actual,
     })
+}
+
+#[cfg(windows)]
+fn yandex_reported_position(row: &serde_json::Value, position: usize) -> (String, Option<bool>) {
+    let track = row.get("track").unwrap_or(row);
+    let track_id = yandex::numeric_id(&track["id"]).or_else(|| yandex::numeric_id(&row["id"]));
+    let album_id = yandex::numeric_id(&row["albumId"])
+        .or_else(|| yandex::numeric_id(&track["albums"][0]["id"]));
+    let id = match (track_id, album_id) {
+        (Some(track), Some(album)) => format!("{track}:{album}"),
+        (Some(track), None) => track,
+        (None, _) => format!("missing:{position}"),
+    };
+    let availability =
+        if row.is_null() || track.is_null() || transport::field(track, "error").is_some() {
+            Some(false)
+        } else {
+            track["available"].as_bool()
+        };
+    (id, availability)
+}
+
+#[cfg(windows)]
+#[test]
+fn yandex_audit_reads_availability_from_the_source_row() {
+    let raw = serde_json::json!({
+        "id": 7,
+        "albumId": "8",
+        "track": {"id": 7, "available": false, "albums": [{"id": 9}]}
+    });
+    assert_eq!(
+        yandex_reported_position(&raw, 0),
+        ("7:8".into(), Some(false))
+    );
+    let raw = serde_json::json!({"id": "7", "track": {"id": 7, "available": true}});
+    assert_eq!(yandex_reported_position(&raw, 1), ("7".into(), Some(true)));
+    let raw = serde_json::json!({"id": 7});
+    assert_eq!(yandex_reported_position(&raw, 2), ("7".into(), None));
+    assert_eq!(
+        yandex_reported_position(&serde_json::Value::Null, 3),
+        ("missing:3".into(), Some(false)),
+    );
 }
 
 #[cfg(windows)]
