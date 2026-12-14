@@ -12,18 +12,19 @@ use gpui::{Context, Task};
 use crate::{
     localization::{Locale, text_for},
     playback::{
-        CollectionPlan, CollectionProgressUpdate, ListeningCheckpoint, QueueResumePlan,
-        QueueResumeUpdate, SoundStarted,
+        CollectionPlan, CollectionProgressUpdate, ListeningCheckpoint, ListeningStart,
+        QueueResumePlan, QueueResumeUpdate,
     },
     storage::{Store, StoreError},
 };
 
 use super::{MainView, Page};
 
-const STATISTICS_RETRY_DELAYS: [Duration; 2] =
+const LISTENING_RETRY_DELAYS: [Duration; 2] =
     [Duration::from_millis(150), Duration::from_millis(500)];
 enum Write {
-    Track(Box<SoundStarted>),
+    Track(Arc<[ListeningStart]>),
+    RemoveTrack(i64),
     Collection(CollectionProgressUpdate),
     Queue(QueueResumeUpdate),
     Statistics(Arc<[ListeningCheckpoint]>),
@@ -31,6 +32,7 @@ enum Write {
 
 enum Saved {
     Track,
+    RemovedTrack(i64),
     Collection(Arc<CollectionPlan>),
     Queue(Arc<QueueResumePlan>),
     Statistics,
@@ -42,6 +44,7 @@ pub(super) struct Journal {
     writer: Option<Task<()>>,
     checkpoint: Option<Task<()>>,
     checkpoint_failed: bool,
+    start_retry: ListeningRetry,
     statistics: StatisticsJournal,
     saved_plan: Weak<CollectionPlan>,
     saved_queue: Weak<QueueResumePlan>,
@@ -52,7 +55,14 @@ impl Journal {
         self.writer.is_some()
             || self.checkpoint.is_some()
             || self.checkpoint_failed
+            || self.start_retry.suspended
             || self.statistics.has_pending()
+    }
+
+    fn ready_write(&self) -> Option<usize> {
+        self.writes
+            .iter()
+            .position(|write| !self.start_retry.suspended || !matches!(write, Write::Track(_)))
     }
 }
 
@@ -60,8 +70,7 @@ impl Journal {
 struct StatisticsJournal {
     queued: BTreeMap<(String, chrono::NaiveDate), ListeningCheckpoint>,
     pending: Option<Arc<[ListeningCheckpoint]>>,
-    attempts: usize,
-    suspended: bool,
+    retry: ListeningRetry,
 }
 
 impl StatisticsJournal {
@@ -83,7 +92,7 @@ impl StatisticsJournal {
     }
 
     fn next(&mut self) -> Option<Arc<[ListeningCheckpoint]>> {
-        if self.suspended || !self.has_pending() {
+        if self.retry.suspended || !self.has_pending() {
             return None;
         }
         Some(Arc::clone(self.pending.get_or_insert_with(|| {
@@ -93,12 +102,20 @@ impl StatisticsJournal {
 
     fn committed(&mut self) {
         self.pending = None;
-        self.attempts = 0;
+        self.retry = ListeningRetry::default();
     }
+}
 
+#[derive(Default)]
+struct ListeningRetry {
+    attempts: usize,
+    suspended: bool,
+}
+
+impl ListeningRetry {
     fn failed(&mut self, error: &StoreError) -> Option<Duration> {
-        if temporary_statistics_error(error)
-            && let Some(&delay) = STATISTICS_RETRY_DELAYS.get(self.attempts)
+        if temporary_listening_error(error)
+            && let Some(&delay) = LISTENING_RETRY_DELAYS.get(self.attempts)
         {
             self.attempts += 1;
             return Some(delay);
@@ -115,7 +132,7 @@ impl StatisticsJournal {
     }
 }
 
-fn temporary_statistics_error(error: &StoreError) -> bool {
+fn temporary_listening_error(error: &StoreError) -> bool {
     match error {
         StoreError::Sqlite(rusqlite::Error::SqliteFailure(error, _)) => matches!(
             error.code,
@@ -206,10 +223,17 @@ impl MainView {
 
     pub(in crate::ui) fn record_listening(
         &mut self,
-        started: SoundStarted,
+        starts: Arc<[ListeningStart]>,
         cx: &mut Context<Self>,
     ) {
-        self.write_listening(Write::Track(Box::new(started)), cx);
+        if !starts.is_empty() {
+            self.history.journal.start_retry.resume();
+            self.write_listening(Write::Track(starts), cx);
+        }
+    }
+
+    pub(super) fn remove_listening_start(&mut self, id: i64, cx: &mut Context<Self>) {
+        self.write_listening(Write::RemoveTrack(id), cx);
     }
 
     pub(in crate::ui) fn record_collection_listening(
@@ -267,13 +291,14 @@ impl MainView {
                     }
                     view.settle_listening_checkpoint(cx);
                     view.drain_listening_checkpoints(cx);
-                    view.retry_listening_statistics(cx);
+                    view.retry_listening_writes(cx);
                     view.finish_shutdown(cx);
                 });
             }));
         } else {
+            self.drain_listening_starts(cx);
             self.drain_listening_checkpoints(cx);
-            self.retry_listening_statistics(cx);
+            self.retry_listening_writes(cx);
         }
     }
 
@@ -282,16 +307,14 @@ impl MainView {
     }
 
     fn settle_listening_checkpoint(&mut self, cx: &mut Context<Self>) {
-        let (started, collection, queue) = self.player.update(cx, |player, cx| {
+        let (collection, queue) = self.player.update(cx, |player, cx| {
+            player.settle_listening_checkpoint(cx);
             (
-                player.settle_listening_checkpoint(cx),
                 player.collection_checkpoint(),
                 player.queue_resume_on_close(),
             )
         });
-        if let Some(started) = started {
-            self.record_listening(started, cx);
-        }
+        self.drain_listening_starts(cx);
         if let Some(update) = collection {
             self.record_collection_listening(update, cx);
         }
@@ -300,9 +323,17 @@ impl MainView {
         }
     }
 
-    fn retry_listening_statistics(&mut self, cx: &mut Context<Self>) {
-        self.history.journal.statistics.resume();
+    fn retry_listening_writes(&mut self, cx: &mut Context<Self>) {
+        self.history.journal.start_retry.resume();
+        self.history.journal.statistics.retry.resume();
         self.start_listening_writer(cx);
+    }
+
+    fn drain_listening_starts(&mut self, cx: &mut Context<Self>) {
+        let starts = self
+            .player
+            .update(cx, |player, _| player.take_listening_starts());
+        self.record_listening(starts.into(), cx);
     }
 
     fn drain_listening_checkpoints(&mut self, cx: &mut Context<Self>) {
@@ -320,8 +351,8 @@ impl MainView {
     fn start_listening_writer(&mut self, cx: &mut Context<Self>) {
         let journal = &mut self.history.journal;
         if journal.writer.is_some()
-            || (journal.writes.is_empty()
-                && (journal.statistics.suspended || !journal.statistics.has_pending()))
+            || (journal.ready_write().is_none()
+                && (journal.statistics.retry.suspended || !journal.statistics.has_pending()))
         {
             return;
         }
@@ -335,11 +366,11 @@ impl MainView {
                 let operation = view.update(cx, |view, _| {
                     let journal = &mut view.history.journal;
                     let write = journal
-                        .writes
-                        .pop_front()
+                        .ready_write()
+                        .and_then(|index| journal.writes.remove(index))
                         .or_else(|| journal.statistics.next().map(Write::Statistics))?;
                     let replace_plan = match &write {
-                        Write::Track(_) | Write::Statistics(_) => false,
+                        Write::Track(_) | Write::RemoveTrack(_) | Write::Statistics(_) => false,
                         Write::Collection(update) => {
                             journal.saved_plan.as_ptr() != Arc::as_ptr(&update.plan)
                         }
@@ -353,13 +384,22 @@ impl MainView {
                     break;
                 };
                 let statistics = matches!(&write, Write::Statistics(_));
+                let removing = matches!(&write, Write::RemoveTrack(_));
+                let starts = match &write {
+                    Write::Track(starts) => Some(Arc::clone(starts)),
+                    _ => None,
+                };
                 let result = crate::runtime::database()
                     .spawn(move || {
                         let store = Store::open_default()?;
                         match write {
-                            Write::Track(started) => {
-                                store.record_sound(&started)?;
+                            Write::Track(starts) => {
+                                store.record_sounds(&starts)?;
                                 Ok::<_, crate::storage::StoreError>(Saved::Track)
+                            }
+                            Write::RemoveTrack(id) => {
+                                store.delete_history_entry(id)?;
+                                Ok(Saved::RemovedTrack(id))
                             }
                             Write::Collection(update) => {
                                 store.save_collection_listening(&update, replace_plan)?;
@@ -388,7 +428,24 @@ impl MainView {
                             view.history.journal.saved_queue = Arc::downgrade(&plan)
                         });
                     }
-                    Ok(Saved::Track) => recorded_tracks = true,
+                    Ok(Saved::Track) => {
+                        recorded_tracks = true;
+                        let _ = view.update(cx, |view, cx| {
+                            view.history.journal.start_retry = ListeningRetry::default();
+                            view.player.update(cx, |player, cx| {
+                                for locale in Locale::ALL {
+                                    player.clear_notice(text_for(locale, "history.save-error"), cx);
+                                }
+                            });
+                        });
+                    }
+                    Ok(Saved::RemovedTrack(id)) => {
+                        recorded_tracks = true;
+                        let _ = view.update(cx, |view, cx| {
+                            view.history.remove_row(id, cx);
+                            cx.notify();
+                        });
+                    }
                     Ok(Saved::Statistics) => {
                         recorded_statistics = true;
                         let _ = view.update(cx, |view, cx| {
@@ -405,7 +462,7 @@ impl MainView {
                     }
                     Err(error) if statistics => {
                         let Ok(delay) = view.update(cx, |view, cx| {
-                            let delay = view.history.journal.statistics.failed(&error);
+                            let delay = view.history.journal.statistics.retry.failed(&error);
                             if delay.is_none() {
                                 eprintln!("Не удалось сохранить статистику Mediadeka: {error}");
                                 view.player.update(cx, |player, cx| {
@@ -420,7 +477,37 @@ impl MainView {
                             cx.background_executor().timer(delay).await;
                         }
                     }
-                    Err(error) => eprintln!("Не удалось записать историю Mediadeka: {error}"),
+                    Err(error) if removing => {
+                        eprintln!("Не удалось удалить запись журнала Mediadeka: {error}");
+                        let _ = view.update(cx, |view, cx| {
+                            view.player.update(cx, |player, cx| {
+                                player.show_notice(tr!("history.remove-error").into(), cx);
+                            });
+                        });
+                    }
+                    Err(error) => {
+                        let Some(starts) = starts else {
+                            eprintln!("Не удалось записать историю Mediadeka: {error}");
+                            continue;
+                        };
+                        let Ok(delay) = view.update(cx, |view, cx| {
+                            let journal = &mut view.history.journal;
+                            journal.writes.push_front(Write::Track(starts));
+                            let delay = journal.start_retry.failed(&error);
+                            if delay.is_none() {
+                                eprintln!("Не удалось сохранить запуски Mediadeka: {error}");
+                                view.player.update(cx, |player, cx| {
+                                    player.show_notice(tr!("history.save-error").into(), cx);
+                                });
+                            }
+                            delay
+                        }) else {
+                            break;
+                        };
+                        if let Some(delay) = delay {
+                            cx.background_executor().timer(delay).await;
+                        }
+                    }
                 }
             }
             let _ = view.update(cx, |view, cx| {
@@ -482,15 +569,15 @@ mod tests {
             rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
             None,
         ));
-        for wait in STATISTICS_RETRY_DELAYS {
-            assert_eq!(journal.failed(&busy), Some(wait));
+        for wait in LISTENING_RETRY_DELAYS {
+            assert_eq!(journal.retry.failed(&busy), Some(wait));
             assert!(Arc::ptr_eq(&first, &journal.next().unwrap()));
         }
-        assert_eq!(journal.failed(&busy), None);
+        assert_eq!(journal.retry.failed(&busy), None);
         assert!(journal.next().is_none());
         assert!(journal.has_pending());
 
-        journal.resume();
+        journal.retry.resume();
         assert!(Arc::ptr_eq(&first, &journal.next().unwrap()));
         journal.committed();
         let next = journal.next().unwrap();
@@ -505,10 +592,35 @@ mod tests {
         let mut journal = StatisticsJournal::default();
         journal.push(&[checkpoint(100)]);
         let first = journal.next().unwrap();
-        assert_eq!(journal.failed(&StoreError::InvalidData), None);
+        assert_eq!(journal.retry.failed(&StoreError::InvalidData), None);
         assert!(journal.next().is_none());
         assert!(journal.has_pending());
-        journal.resume();
+        journal.retry.resume();
         assert!(Arc::ptr_eq(&first, &journal.next().unwrap()));
+    }
+
+    #[test]
+    fn suspended_start_batch_waits_for_retry_without_blocking_a_journal_removal() {
+        let mut journal = Journal::default();
+        journal.writes.push_back(Write::Track(Arc::from([])));
+        journal.writes.push_back(Write::RemoveTrack(5));
+        let busy = StoreError::Sqlite(rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_LOCKED),
+            None,
+        ));
+        for delay in LISTENING_RETRY_DELAYS {
+            assert_eq!(journal.start_retry.failed(&busy), Some(delay));
+            assert_eq!(journal.ready_write(), Some(0));
+        }
+        assert_eq!(journal.start_retry.failed(&busy), None);
+        assert!(journal.is_writing());
+        assert_eq!(journal.ready_write(), Some(1));
+        assert!(matches!(
+            journal.writes.remove(1),
+            Some(Write::RemoveTrack(5))
+        ));
+        assert_eq!(journal.ready_write(), None);
+        journal.start_retry.resume();
+        assert_eq!(journal.ready_write(), Some(0));
     }
 }

@@ -105,8 +105,8 @@ impl ListeningClock {
             let elapsed = now.duration_since(at);
             if let Ok(progress) = Duration::try_from_secs_f64(delta) {
                 if progress <= elapsed + POSITION_JITTER {
-                    frame.listened += progress;
                     if !progress.is_zero() && !elapsed.is_zero() && elapsed <= MAX_SAMPLE_GAP {
+                        frame.listened += progress;
                         measured = Some(Progress { elapsed, progress });
                     }
                 } else {
@@ -197,6 +197,7 @@ mod tests {
 
         frame.position = 87.;
         assert!(clock.sample(&mut frame, start + seconds(14)).is_none());
+        assert_eq!(frame.listened, seconds(4));
         frame.position = 88.;
         assert_eq!(
             clock
@@ -205,6 +206,7 @@ mod tests {
                 .progress,
             seconds(1)
         );
+        assert_eq!(frame.listened, seconds(5));
     }
 
     #[test]

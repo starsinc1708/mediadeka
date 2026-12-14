@@ -36,7 +36,7 @@ fn local_baseline_uses_only_listens_and_skips_observed_by_the_cutoff() {
         store
             .record_sound(&SoundStarted {
                 generation: 1,
-                started_at: at,
+                started_at: chrono::DateTime::from_timestamp(at, 0).unwrap(),
                 entry: entry.clone(),
                 source: SoundSource::LocalFile,
                 details: Default::default(),
@@ -178,7 +178,7 @@ fn cached_provider_membership_is_display_only_but_own_actions_still_rank() {
         store
             .record_sound(&SoundStarted {
                 generation: 1,
-                started_at: now,
+                started_at: chrono::DateTime::from_timestamp(now, 0).unwrap(),
                 entry: entries[index].clone(),
                 source,
                 details: Default::default(),
