@@ -158,7 +158,7 @@ impl Key {
                 cancelled,
             );
             match result {
-                Ok(saved) => {
+                Ok(Some(saved)) => {
                     saved
                         .receipt
                         .map_or(WarmResult::Unavailable, |receipt| WarmResult::Ready {
@@ -167,7 +167,7 @@ impl Key {
                         })
                 }
                 Err(ReadError::Provider(error)) => WarmResult::failed(error.kind),
-                Err(_) => WarmResult::Unavailable,
+                Ok(None) | Err(_) => WarmResult::Unavailable,
             }
         } else {
             match prefetch_page(&self.object, self.profile.as_deref(), cancelled) {

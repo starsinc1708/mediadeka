@@ -1,7 +1,10 @@
 use std::{fmt, path::PathBuf, sync::atomic::AtomicBool};
 
 use crate::{
-    music::library::{PlaylistScope, SavedPlaylist},
+    music::{
+        library::{PlaylistScope, SavedPlaylist},
+        shared_reads::check_cancelled,
+    },
     providers::{self, Credentials, ErrorKind, ProviderError, ProviderId},
     storage::{
         ImportProgress, LocalPlaylistSnapshot, LocalPlaylistSummary, Store, StoreError,
@@ -67,8 +70,16 @@ pub(crate) fn read_playlist(
 pub(crate) fn prefetch_playlist(
     key: &PlaylistKey,
     cancelled: &AtomicBool,
-) -> Result<SavedPlaylist, ReadError> {
-    PlaylistScope::open(key)?.refresh(false, cancelled)
+) -> Result<Option<SavedPlaylist>, ReadError> {
+    check_cancelled(cancelled).map_err(ReadError::Provider)?;
+    let scope = PlaylistScope::open(key)?;
+    if key.provider() == Some(ProviderId::OpenSubsonic) {
+        return scope.refresh(false, cancelled).map(Some);
+    }
+    let saved = scope.saved().map_err(ReadError::Store)?;
+    check_cancelled(cancelled).map_err(ReadError::Provider)?;
+    scope.require_current().map_err(ReadError::Provider)?;
+    Ok(saved)
 }
 
 fn local_playlist(store: &Store, id: i64) -> Result<Playlist, ReadError> {
