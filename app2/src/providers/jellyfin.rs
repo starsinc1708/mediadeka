@@ -24,8 +24,6 @@ use super::{
 
 pub(super) use collection::read_collection;
 pub(super) use download::original;
-#[cfg(all(test, windows, feature = "capture"))]
-pub(crate) use playlist::use_paging_fixture;
 pub(super) use playlist::{playlist, track_stream};
 
 const PROVIDER: ProviderId = ProviderId::Jellyfin;

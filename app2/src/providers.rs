@@ -3,8 +3,6 @@ pub(crate) mod collections;
 pub(crate) mod downloads;
 pub(crate) mod genius;
 mod jellyfin;
-#[cfg(all(test, windows, feature = "capture"))]
-pub(crate) use jellyfin::use_paging_fixture;
 pub(crate) use jellyfin::video as jellyfin_video;
 pub(crate) mod likes;
 #[cfg(test)]

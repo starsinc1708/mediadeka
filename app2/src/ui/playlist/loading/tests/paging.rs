@@ -8,7 +8,7 @@ use std::{
 
 use crate::{
     playback::Status,
-    providers::{Capabilities, Credentials, Profile, Session, use_paging_fixture},
+    providers::{Capabilities, Credentials, Profile, Session},
 };
 
 use super::*;
@@ -21,7 +21,7 @@ const TEST: &str =
 const PROFILE: &str = "4444333322221111aaaabbbbccccddee";
 const PLAYLIST: &str = "00112233445566778899aabbccddeeff";
 const INTERRUPTED: &str = "ffeeccbbaa9988776655443322110066";
-const PAGE_WAIT: Duration = Duration::from_secs(75);
+const PAGE_WAIT: Duration = Duration::from_secs(10);
 const TRACKS: [&str; 3] = [
     "11111111222222223333333344444444",
     "22222222333333334444444455555555",
@@ -71,23 +71,27 @@ impl HeldPage {
         if response.is_none() {
             *response = Some(success);
             self.ready.notify_all();
-            println!(
-                "Jellyfin {}: response {} after {:.2} ms",
-                self.phase,
-                if success { 200 } else { 503 },
-                self.started.elapsed().as_secs_f64() * 1_000.,
-            );
+            if self.requested.load(Ordering::Acquire) {
+                println!(
+                    "Jellyfin {}: response {} after {:.2} ms",
+                    self.phase,
+                    if success { 200 } else { 503 },
+                    self.started.elapsed().as_secs_f64() * 1_000.,
+                );
+            }
         }
     }
 
     fn wait_for_reply(&self) -> bool {
         self.requested.store(true, Ordering::Release);
         let response = self.response.lock().unwrap();
-        let (response, _) = self
+        let (mut response, _) = self
             .ready
             .wait_timeout_while(response, PAGE_WAIT, |response| response.is_none())
             .unwrap();
         if response.is_none() {
+            *response = Some(false);
+            self.ready.notify_all();
             eprintln!(
                 "Jellyfin fixture waited for a page decision during {}",
                 self.phase
@@ -105,6 +109,8 @@ fn native_jellyfin_playlist_shows_received_rows() {
         let result = Command::new(env::current_exe().unwrap())
             .args(["--exact", TEST, "--ignored", "--nocapture"])
             .env(CHILD, "1")
+            .env("MEDIADEKA_NATIVE_E2E", "1")
+            .env("MEDIADEKA_LOCALIZATION_CAPTURE", "1")
             .env("MEDIADEKA_PROFILE_DIR", directory.path())
             .status()
             .unwrap();
@@ -114,10 +120,6 @@ fn native_jellyfin_playlist_shows_received_rows() {
 
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     listener.set_nonblocking(true).unwrap();
-    use_paging_fixture(
-        listener.local_addr().unwrap(),
-        PAGE_WAIT + Duration::from_secs(10),
-    );
     let store = Store::open_default().unwrap();
     let mut session = Session {
         provider: ProviderId::Jellyfin,
@@ -334,7 +336,10 @@ async fn check_paging(
         view.show_music_page(crate::ui::workspace::Page::Home, window, cx);
     })?;
     open(window, PLAYLIST, cx)?;
-    prefetch::wait_for_playlist(window, cx, |open| open.complete_snapshot().is_some()).await?;
+    prefetch::wait_for_playlist(window, cx, |open| {
+        open.complete_snapshot().is_some() && open.request.is_none()
+    })
+    .await?;
     let reconnected = inspect(window, cx)?;
     check(
         reconnected.0 == complete.0 && reconnected.1 != complete.1,
