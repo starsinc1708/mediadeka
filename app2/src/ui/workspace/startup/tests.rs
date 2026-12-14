@@ -23,7 +23,7 @@ use crate::{
     },
 };
 
-use super::{MainView, Route, SHUTDOWN_GRACE, Store};
+use super::{LibraryTab, MainView, Route, SHUTDOWN_GRACE, Store};
 
 mod queue_resume;
 
@@ -134,26 +134,28 @@ async fn check_independent_startup(cx: &mut AsyncApp) -> gpui::Result<()> {
             let player = view.player.read(cx);
             let home = view.home_status_for_capture();
             let frame_drawn = view.startup_screen_timing_for_capture().is_some();
-            let home_page = view.music_page() == Page::Home;
+            let library_tab = view.music_page().library_tab();
             let source = view.sidebar_home_source();
             let independent_search = view.independent_search_scope(cx);
             let queue_restore_pending = player.queue_restore_pending();
+            let queue_len = player.queue_len();
             let current_track = player.current().is_some();
             let status = &view.player_snapshot.status;
             let ready = home == Some("independent")
                 && frame_drawn
-                && home_page
+                && library_tab == Some(LibraryTab::Tracks)
                 && source == (None, None)
                 && independent_search
                 && !queue_restore_pending
+                && queue_len == 0
                 && !current_track
                 && matches!(status, crate::playback::Status::Idle);
             let diagnostic = (ready || Instant::now() >= deadline).then(|| {
                 let dormant = player.dormant();
                 format!(
-                    "home={home:?}, frame_drawn={frame_drawn}, home_page={home_page}, source={source:?}, \
+                    "home={home:?}, frame_drawn={frame_drawn}, library_tab={library_tab:?}, source={source:?}, \
                      independent_search={independent_search}, queue_restore_pending={queue_restore_pending}, \
-                     current_track={current_track}, status={status:?}, dormant={dormant}"
+                     queue_len={queue_len}, current_track={current_track}, status={status:?}, dormant={dormant}"
                 )
             });
             (ready, diagnostic)
