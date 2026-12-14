@@ -63,12 +63,6 @@ integrity       = { algorithm: "sha256", digest: <hex> }
 | Раздел | Источник | Содержимое |
 | --- | --- | --- |
 | `settings` | `appearance`, `interface_language`, `local_preferences`, `workspace_route`, `right_panel`, `collection_layout`, `track_density`, `mini_player_geometry`, `sound_preferences`, `listening_preferences`, `like_destinations`, `sound_download_disabled`, `antislop_*` | Оформление, язык, имя профиля, размер интерфейса, автообновление папок, скорость прямых загрузок, маршрут, панель, вид альбомов, плейлистов и исполнителей, мини-плеер, звук, назначения лайков и фильтр Антислоп |
-
-Архив включает переносимые поля `settings.local_preferences`, в том числе
-размер интерфейса. Папка для
-копий загрузок привязана к диску этого компьютера и сохраняется при полном
-восстановлении или слиянии. Архивы прежних версий допускают отсутствие
-`settings.local_preferences`.
 | `playlists` | `local_playlist`, `local_playlist_track`, `local_playlist_folder` | Локальные плейлисты с порядком, метаданными и путями |
 | `likes` | `favorite_track`, `liked_local_record` | Избранное и локальные лайки |
 | `pins` | `pinned_object` | Закреплённые плейлисты, альбомы, исполнители и станции |
@@ -81,6 +75,10 @@ integrity       = { algorithm: "sha256", digest: <hex> }
 В таблице указаны имена JSON-полей раздела. В отчёте preview/import и в поле
 `omitted` используются kebab-case имена разделов: `listening-history`,
 `video-history`, `smart-playlists`, `recommendations`.
+
+Архив включает переносимые поля `settings.local_preferences`. Папка для копий
+загрузок привязана к диску этого компьютера и сохраняется при восстановлении
+или слиянии. Архивы прежних версий допускают отсутствие `settings.local_preferences`.
 
 `source_id` плейлиста и умного плейлиста сохраняется для восстановления
 закреплений и маршрута. В режиме замены идентификаторы сохраняются, в режиме
