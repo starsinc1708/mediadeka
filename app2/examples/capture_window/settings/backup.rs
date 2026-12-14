@@ -10,7 +10,7 @@ use gpui::{AnyWindowHandle, AsyncApp, WindowHandle};
 use mediadeka::MainView;
 use serde_json::{Value, json};
 
-use super::{POLL, Scene, accessibility, activate_control, draw, fail, node, open_settings};
+use super::{POLL, Scene, accessibility, draw, fail, node, open_settings};
 
 const TIMEOUT: Duration = Duration::from_secs(30);
 const SCENES: [Scene; 2] = [

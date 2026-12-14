@@ -88,7 +88,7 @@ async fn capture(
     activate(raw, "home-page", cx)?;
     wait_node(raw, "home-settings", cx).await?;
     activate(raw, "home-settings", cx)?;
-    super::settings::open_section(raw, "settings-downloads-shortcut", cx)?;
+    crate::settings::open_section(raw, "settings-downloads-shortcut", cx)?;
     let status = format!("acq-download-{id}");
     let play = format!("acq-play-{id}");
     wait(cx, |cx| {
