@@ -351,7 +351,8 @@ impl MainView {
                                 .track_focus(
                                     &self.settings_sections[index]
                                         .clone()
-                                        .tab_index(20 + index as isize),
+                                        .tab_index(20 + index as isize)
+                                        .tab_stop(interactive),
                                 )
                                 .tab_stop(interactive)
                                 .w_full()

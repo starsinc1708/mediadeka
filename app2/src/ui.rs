@@ -747,7 +747,7 @@ impl MainView {
             settings_advanced: false,
             profile_controls: settings::ProfileControls::new(cx),
             settings_heading_focus: cx.focus_handle(),
-            settings_advanced_focus: cx.focus_handle().tab_index(1_300),
+            settings_advanced_focus: cx.focus_handle().tab_index(1_300).tab_stop(true),
             transfer: settings::TransferUi::new(window, cx),
             suppression: settings::SuppressionSettings::new(cx),
             antislop: settings::AntislopSettings::new(cx),
