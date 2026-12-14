@@ -218,6 +218,10 @@ pub(super) fn run(mut arguments: impl Iterator<Item = OsString>) -> gpui::Result
         }
         let fixture = temporary_profile.path().join("Локальная запись.wav");
         mediadeka::write_capture_silence(&fixture)?;
+        fs::write(
+            fixture.with_extension("lrc"),
+            "[00:00.00]Тихий вечер за окном\n[00:03.00]Первый свет встаёт над домом\n",
+        )?;
         let id = mediadeka::MainView::seed_home_listening_for_capture(
             temporary_profile.path(),
             &fixture,
@@ -756,7 +760,7 @@ async fn capture_combined(
     const ALL: &str = "home-space-all";
     const MODE: &str = "home-mode-select";
     const MANAGE: &str = "space-manage-connections";
-    const ALL_LABEL: &str = "Пространство · Музыкальное пространство";
+    const ALL_LABEL: &str = "Источники музыки · Вся музыка";
     activate_accessibility(raw, cx)?;
     window.update(cx, |view, window, cx| {
         view.start_home_skeleton_for_capture(window, cx);
@@ -792,7 +796,7 @@ async fn capture_combined(
         || node(&collapsed, ALL).is_some()
         || node(&collapsed, MANAGE).is_some()
         || node(&collapsed, "refresh").is_none()
-        || node(&collapsed, "home-add-account").is_none()
+        || node(&collapsed, "home-add-account").is_some()
         || node(&collapsed, "home-for-you-queue").is_some()
     {
         return Err(io::Error::other("Пространство не свёрнуто при входе на главную.").into());
@@ -1006,7 +1010,7 @@ async fn capture_combined(
     draw(raw, scene, None, cx)?;
     let library = mix::accessibility_tree(raw, cx)?;
     if node(&library, "library-source-select")
-        .is_none_or(|switcher| switcher["aria"]["label"] != "Пространство · На компьютере")
+        .is_none_or(|switcher| switcher["aria"]["label"] != "Источники музыки · На компьютере")
     {
         return Err(
             io::Error::other("Ссылка из локального обзора не открыла локальные треки.").into(),
@@ -1074,7 +1078,9 @@ async fn capture_combined(
         ))
         .into());
     }
-    activate_control(raw, "home-add-account", cx)?;
+    activate_control(raw, TOGGLE, cx)?;
+    draw(raw, scene, None, cx)?;
+    activate_control(raw, MANAGE, cx)?;
     let deadline = Instant::now() + Duration::from_secs(3);
     loop {
         draw(raw, scene, None, cx)?;

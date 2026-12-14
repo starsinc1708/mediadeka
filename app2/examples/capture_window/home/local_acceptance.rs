@@ -80,7 +80,9 @@ pub(super) async fn capture(
         raw,
         cx,
         "Локальное пространство",
-        |tree, _| (node_label(tree, SPACE) == Some("Пространство · На компьютере")).then_some(()),
+        |tree, _| {
+            (node_label(tree, SPACE) == Some("Источники музыки · На компьютере")).then_some(())
+        },
     )
     .await?;
     activate_control(raw, MODE, cx)?;
@@ -228,6 +230,35 @@ pub(super) async fn capture(
         return Err(io::Error::other("Локальная волна не играет обе тестовые записи.").into());
     }
     activate_control(raw, "right-panel-close", cx)?;
+    activate_control(raw, "player-lyrics", cx)?;
+    wait_until(
+        raw,
+        cx,
+        "Текст песни из нижнего плеера",
+        |tree, _| {
+            (node(tree, "playback-lyrics").is_some()
+                && node_label(tree, "lyrics-line-0")
+                    .is_some_and(|label| label.contains("Тихий вечер за окном")))
+            .then_some(())
+        },
+    )
+    .await?;
+    let lyrics = frame(raw, scene, output, "local-player-lyrics", cx)?;
+    key(raw, "escape", cx)?;
+    let closed = frame(raw, scene, output, "local-player-lyrics-closed", cx)?;
+    let focus_returned = closed["gpui_focus"]
+        .as_str()
+        .is_some_and(|id| closed["nodes"][id]["element_id"] == "Name(\"player-lyrics\")");
+    let after_lyrics = view.update(cx, |view, _, cx| {
+        view.home_listening_playback_for_capture(cx)
+    })?;
+    if node(&closed, "playback-lyrics").is_some()
+        || !focus_returned
+        || node_label(&lyrics, "player-track") != node_label(&closed, "player-track")
+        || after_lyrics != wave
+    {
+        return Err(io::Error::other("Текст песни изменил очередь или не вернул фокус.").into());
+    }
     let exhausted = wait_until(raw, cx, WAVE_EXHAUSTED, |tree, _| {
         (node_label(tree, "home-mix-status") == Some(WAVE_EXHAUSTED)).then_some(())
     })
@@ -249,6 +280,8 @@ pub(super) async fn capture(
             "track_radio_available": false,
             "wave_queue": wave,
             "wave_position_seconds": position,
+            "lyrics_returned_focus": focus_returned,
+            "queue_after_lyrics": after_lyrics,
             "wave_exhausted_status": WAVE_EXHAUSTED,
         }))?,
     )?;

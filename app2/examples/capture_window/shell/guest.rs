@@ -56,8 +56,16 @@ pub(super) async fn capture_routes(
     })?;
     capture.frame("home-empty", cx, |tree| {
         home_selected(tree)
-            && status(tree, "home-empty-tracks", "В подборке пока ничего нет")
-            && absent(tree, &["home-skeleton", "home-empty-notice", "home-item-0"])
+            && button(tree, "home-open-library", "Открыть медиатеку")
+            && absent(
+                tree,
+                &[
+                    "home-skeleton",
+                    "home-empty-tracks",
+                    "home-empty-notice",
+                    "home-item-0",
+                ],
+            )
     })?;
 
     window.update(cx, |view, window, cx| {
@@ -66,8 +74,7 @@ pub(super) async fn capture_routes(
     capture.activate("home-space-select", cx)?;
     let sources = accessibility(raw, &output.join("guest-source-menu-a11y.json"), cx)?;
     require(
-        node_label(&sources, "home-space-guest")
-            .is_some_and(|label| label.starts_with("YouTube Music · Гостевая витрина"))
+        node_label(&sources, "home-space-guest").is_some_and(|label| label == "YouTube Music")
             && sources["nodes"].as_object().is_some_and(|nodes| {
                 nodes.values().all(|node| {
                     !node["element_id"]
@@ -144,7 +151,7 @@ pub(super) async fn capture_search_error(
             error["aria"]["role"] == "Alert"
                 && error["aria"]["label"]
                     .as_str()
-                    .is_some_and(|label| label.starts_with("Хранилище SQLite:"))
+                    .is_some_and(|label| label == "Не удалось завершить поиск. Попробуйте ещё раз.")
         }) && node(tree, "home-search").is_some_and(|field| field["aria"]["value"] == "qzzq")
             && absent(
                 tree,

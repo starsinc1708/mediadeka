@@ -1501,6 +1501,10 @@ impl PlayerBar {
     ) -> Stateful<Div> {
         let active_panel =
             self.queue_active && (!self.compact_suspended || super::panel::inline(window));
+        let active_lyrics = self.lyrics_active
+            && (self.listening_presentation
+                || !self.compact_suspended
+                || super::panel::inline(window));
         let volume = self.playback.volume();
         let audio_available = self.playback.can_set_volume();
         let icon_size = if compact {
@@ -1565,9 +1569,9 @@ impl PlayerBar {
             IconName::Captions,
             612,
             true,
-            self.lyrics_active,
+            active_lyrics,
         )
-        .toggled(self.lyrics_active)
+        .toggled(active_lyrics)
         .on_click(cx.listener(|_, _, _, cx| cx.emit(LyricsRequested)));
         let volume_width = layout.volume_width();
         div()
@@ -1631,11 +1635,11 @@ impl PlayerBar {
                 !active_panel,
                 active_panel,
             ))
-            .when(self.listening_presentation, |dock| {
+            .when(self.current().is_some(), |dock| {
                 dock.child(style(
-                    glyph(lyrics, "player-lyrics", Glyph::Lyrics, self.lyrics_active),
-                    !self.lyrics_active,
-                    self.lyrics_active,
+                    glyph(lyrics, "player-lyrics", Glyph::Lyrics, active_lyrics),
+                    !active_lyrics,
+                    active_lyrics,
                 ))
             })
             .when(listening_tool, |tools| {
