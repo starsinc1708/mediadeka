@@ -322,7 +322,6 @@ impl Row {
         };
         let durable = matches!(account, Account::ListenBrainz(lb) if lb.durable);
         if matches!(kind, Kind::Scrobble)
-            && (self.service == Service::LastFm || durable)
             && self.scrobble_since.is_some_and(|since| play.at < since)
         {
             return false;
@@ -457,7 +456,7 @@ mod tests {
     }
 
     #[test]
-    fn lastfm_rejects_scrobbles_started_before_opt_in_or_rebinding() {
+    fn both_sinks_reject_scrobbles_started_before_their_own_opt_in_or_rebinding() {
         let (deliveries, delivered) = async_channel::unbounded();
         let (lastfm_worker, lastfm_queue) = async_channel::bounded(4);
         let (listenbrainz_worker, listenbrainz_queue) = async_channel::bounded(4);
@@ -488,6 +487,8 @@ mod tests {
         listenbrainz.set_consent(consent);
         listenbrainz.set_enabled(true);
         let mut current = play.clone();
+        assert!(!listenbrainz.dispatch(Kind::Scrobble, &play, &deliveries));
+        assert!(listenbrainz_queue.is_empty());
         listenbrainz.scrobble_since = Some(play.at);
 
         lastfm.set_consent(consent);

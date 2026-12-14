@@ -948,9 +948,6 @@ impl PlayerBar {
                         if bar.playback.cache_revision() != cache_revision {
                             cx.emit(SoundCacheChanged);
                         }
-                        if let Some(started) = bar.playback.take_sound_started() {
-                            cx.emit(started);
-                        }
                         bar.publish_listening(cx);
                         if let Some(ended) = bar.playback.take_station_ended() {
                             cx.emit(ended);
@@ -996,6 +993,9 @@ impl PlayerBar {
         }
         if let Some(completed) = self.playback.take_completed_listening() {
             cx.emit(ListeningChanged(Some(completed)));
+        }
+        if let Some(started) = self.playback.take_sound_started() {
+            cx.emit(started);
         }
         let sample = self.playback.listening_sample();
         if self.listening != sample {
