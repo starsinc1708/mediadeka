@@ -155,13 +155,13 @@ fn temporary_listening_error(error: &StoreError) -> bool {
 
 impl MainView {
     pub(in crate::ui) fn load_history(&mut self, cx: &mut Context<Self>) {
-        self.read_listening(true, false, cx);
+        self.read_listening(true, cx);
     }
 
-    fn read_listening(&mut self, tracks: bool, reread: bool, cx: &mut Context<Self>) {
+    fn read_listening(&mut self, tracks: bool, cx: &mut Context<Self>) {
         // Keep a requested track reload when a position-only refresh arrives.
-        let reread = reread || self.history.reread;
-        self.history.reread = reread;
+        let revision = self.history.outcome_revision;
+        let reread = revision != self.history.loaded_outcome_revision;
         let tracks = tracks || self.history.loading || reread;
         self.history.loading = tracks;
         if tracks {
@@ -196,13 +196,15 @@ impl MainView {
                     return;
                 }
                 view.history.loading = false;
-                view.history.reread = false;
                 view.history.task = None;
                 match result {
                     Ok((update, collections)) => {
                         if let Some(update) = update {
                             view.history
                                 .apply(update.records, update.oldest_retained, cx);
+                            if after_id == 0 {
+                                view.history.loaded_outcome_revision = revision;
+                            }
                             view.history.settle();
                         }
                         match collections {
@@ -443,6 +445,10 @@ impl MainView {
                         recorded_tracks |= started;
                         finished_tracks |= finished;
                         let _ = view.update(cx, |view, cx| {
+                            if finished {
+                                view.history.outcome_revision =
+                                    view.history.outcome_revision.wrapping_add(1);
+                            }
                             view.history.journal.start_retry = ListeningRetry::default();
                             view.player.update(cx, |player, cx| {
                                 for locale in Locale::ALL {
@@ -527,7 +533,7 @@ impl MainView {
                 if (recorded_tracks || finished_tracks || recorded_collection)
                     && matches!(view.music_page(), Page::Home | Page::History)
                 {
-                    view.read_listening(recorded_tracks, finished_tracks, cx);
+                    view.read_listening(recorded_tracks, cx);
                 }
                 if recorded_statistics {
                     view.refresh_listening_stats(cx);

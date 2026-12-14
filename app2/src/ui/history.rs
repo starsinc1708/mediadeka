@@ -269,7 +269,10 @@ mod focus_tests {
     #[test]
     #[ignore = "requires Windows native GPUI"]
     fn native_history_tab_crosses_both_viewport_edges() {
+        use crate::playback::{ListeningEvent, ListeningStart, QueueEntry};
+
         const CHILD: &str = "MEDIADEKA_NATIVE_HISTORY_TAB_CHILD";
+        const PLAYBACK_ID: &str = "native-history-outcome";
         if std::env::var_os(CHILD).is_none() {
             let profile = tempfile::tempdir().unwrap();
             let status = std::process::Command::new(std::env::current_exe().unwrap())
@@ -288,11 +291,28 @@ mod focus_tests {
         }
 
         let store = Store::open_default().unwrap();
-        for row in (1..=90).map(record) {
+        for row in (1..90).map(record) {
             store
                 .record_history(&row.key, &row.track, row.source)
                 .unwrap();
         }
+        let last = record(90);
+        store
+            .record_sounds(&[ListeningStart {
+                id: PLAYBACK_ID.into(),
+                started_at: chrono::Utc::now(),
+                repeated: false,
+                entry: QueueEntry {
+                    playlist: last.key,
+                    playlist_revision: None,
+                    recommendations: Vec::new(),
+                    index: 0,
+                    track: last.track,
+                },
+                source: last.source,
+                details: last.details,
+            }])
+            .unwrap();
         let removed = store.listening_history().unwrap()[0].id;
         let passed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let result = passed.clone();
@@ -321,6 +341,54 @@ mod focus_tests {
                 window
                     .update(cx, |view, window, cx| {
                         assert_eq!(view.history.rows[0].id, removed);
+                        assert!(matches!(
+                            view.history.rows[0].playback.as_ref(),
+                            Some(play) if play.outcome == ListeningOutcome::Partial
+                        ));
+                        view.show_music_page(Page::Albums, window, cx);
+                        assert_eq!(view.music_page(), Page::Albums);
+                        view.record_listening(
+                            vec![ListeningEvent::Finished {
+                                id: PLAYBACK_ID.into(),
+                                outcome: ListeningOutcome::Skipped,
+                            }]
+                            .into(),
+                            cx,
+                        );
+                    })
+                    .unwrap();
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+                loop {
+                    let returned = window
+                        .update(cx, |view, window, cx| {
+                            if view.history.is_writing() {
+                                return false;
+                            }
+                            assert_eq!(view.music_page(), Page::Albums);
+                            assert!(matches!(
+                                view.history.rows[0].playback.as_ref(),
+                                Some(play) if play.outcome == ListeningOutcome::Partial
+                            ));
+                            view.step_workspace_route(false, window, cx);
+                            true
+                        })
+                        .unwrap();
+                    if returned {
+                        break;
+                    }
+                    assert!(std::time::Instant::now() < deadline);
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(30))
+                        .await;
+                }
+                wait_for_native_history(window, cx).await;
+                window
+                    .update(cx, |view, window, cx| {
+                        assert_eq!(view.history.rows[0].id, removed);
+                        assert!(matches!(
+                            view.history.rows[0].playback.as_ref(),
+                            Some(play) if play.outcome == ListeningOutcome::Skipped
+                        ));
                         view.history.reveal_tab_target(0);
                         let focus = view.history.row_focus.get(0).unwrap();
                         window.focus(focus, cx);
@@ -803,11 +871,12 @@ pub(super) struct HistoryUi {
     row_focus: FocusRows<i64>,
     rows: Vec<HistoryRow>,
     loading: bool,
-    reread: bool,
     error: Option<String>,
     task: Option<Task<()>>,
     loaded: bool,
     after_id: i64,
+    outcome_revision: u64,
+    loaded_outcome_revision: u64,
     /// A restored position waits here until the rows have data.
     pending: Option<ListOffset>,
     space: Option<Scope>,
@@ -844,11 +913,12 @@ impl Default for HistoryUi {
             row_focus: FocusRows::default(),
             rows: Vec::new(),
             loading: false,
-            reread: false,
             error: None,
             task: None,
             loaded: false,
             after_id: 0,
+            outcome_revision: 0,
+            loaded_outcome_revision: 0,
             pending: None,
             space: None,
             space_focus: None,
@@ -886,7 +956,6 @@ impl HistoryUi {
         self.space = space;
         self.generation = self.generation.wrapping_add(1);
         self.loaded = false;
-        self.reread = false;
         self.after_id = 0;
         self.rows.clear();
         self.pending = None;
