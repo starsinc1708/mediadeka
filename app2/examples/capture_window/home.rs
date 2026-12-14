@@ -1089,7 +1089,7 @@ async fn capture_combined(
     }
     activate_control(raw, TOGGLE, cx)?;
     draw(raw, scene, None, cx)?;
-    activate_control(raw, MANAGE, cx)?;
+    move_menu_cursor(raw, "end", 1, cx)?;
     let deadline = Instant::now() + Duration::from_secs(3);
     loop {
         draw(raw, scene, None, cx)?;

@@ -147,6 +147,7 @@ pub(super) struct PlayerBar {
     spotify_connect: spotify_connect::Panel,
     sound_popover: SoundPopover,
     queue_focus: FocusHandle,
+    lyrics_focus: FocusHandle,
     skip_focus: [FocusHandle; 2],
     rail_width: Option<f32>,
     queue_active: bool,
@@ -227,6 +228,7 @@ impl PlayerBar {
             spotify_connect: spotify_connect::Panel::default(),
             sound_popover: SoundPopover::new(cx),
             queue_focus: cx.focus_handle().tab_index(610).tab_stop(true),
+            lyrics_focus: cx.focus_handle().tab_index(612).tab_stop(true),
             skip_focus: [602, 604].map(|order| cx.focus_handle().tab_index(order).tab_stop(true)),
             rail_width: None,
             queue_active: false,
@@ -1582,6 +1584,7 @@ impl PlayerBar {
             active_lyrics,
         )
         .toggled(active_lyrics)
+        .track_focus(&self.lyrics_focus)
         .on_click(cx.listener(|_, _, _, cx| cx.emit(LyricsRequested)));
         let volume_width = layout.volume_width();
         div()
