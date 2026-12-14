@@ -2,7 +2,6 @@ pub(super) mod artist_sections;
 mod collapse;
 pub(super) mod hero;
 pub(in crate::ui) mod hero_motion;
-mod identity_facts;
 mod local_track;
 mod presentation;
 #[cfg(all(test, windows, feature = "capture"))]
@@ -1432,12 +1431,6 @@ impl MainView {
                     .flatten(),
             )
             .children(recording.and_then(|page| self.track_credits_block(page.tracks.first()?, cx)))
-            .children(
-                detail
-                    .data
-                    .as_ref()
-                    .and_then(|data| identity_facts::section(data, &detail.links, ink)),
-            )
     }
 
     pub(super) fn play_object(

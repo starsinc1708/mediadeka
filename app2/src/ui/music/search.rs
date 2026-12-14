@@ -54,13 +54,14 @@ pub(super) struct Search {
     active_sources: SearchSources,
     kind: ObjectKind,
     independent: Vec<PublicRow>,
-    source_status: Vec<String>,
+    partial_sources: bool,
+    results_expired: bool,
     independent_scope: bool,
     candidates: Vec<ResultRow>,
     saved: Vec<SavedRow>,
     direct: Option<(ObjectRef, String)>,
     unresolved: Option<UnresolvedLink>,
-    errors: Vec<String>,
+    failed: bool,
     submitted: bool,
     next_tab: isize,
 }
@@ -112,12 +113,13 @@ impl Default for Search {
             kind: ObjectKind::Track,
             independent: Vec::new(),
             independent_scope: false,
-            source_status: Vec::new(),
+            partial_sources: false,
+            results_expired: false,
             candidates: Vec::new(),
             saved: Vec::new(),
             direct: None,
             unresolved: None,
-            errors: Vec::new(),
+            failed: false,
             submitted: false,
             next_tab: super::FIRST_RESULT_TAB_INDEX,
         }
@@ -130,8 +132,7 @@ impl Search {
         self.independent
             .retain(|row| !super::public_catalog::limited_hit(&row.hit));
         if self.independent.len() != before {
-            self.source_status
-                .push(crate::tr!("independent.expired").into());
+            self.results_expired = true;
         }
     }
 
@@ -780,7 +781,7 @@ impl MainView {
             return;
         }
         self.music.search.submitted = true;
-        self.music.search.errors.clear();
+        self.music.search.failed = false;
         self.music.search.direct = None;
         self.music.search.unresolved = None;
         if matches!(&input, SearchInput::Text { .. })
@@ -894,17 +895,8 @@ impl MainView {
                 let search = &mut view.music.search;
                 match update {
                     ResultUpdate::Independent(result, evidence) => {
-                        search.source_status = result
-                            .failures
-                            .into_iter()
-                            .map(|(source, error)| {
-                                format!(
-                                    "{}: {}",
-                                    source.name(),
-                                    super::public_catalog::error_label(&error)
-                                )
-                            })
-                            .collect();
+                        search.partial_sources = !result.failures.is_empty();
+                        search.results_expired = false;
                         let mut old = std::mem::take(&mut search.independent);
                         for (hit, evidence) in result.hits.into_iter().zip(evidence) {
                             let existing = focused
@@ -935,7 +927,10 @@ impl MainView {
                     }
                     ResultUpdate::Catalog(batch) => search.accept_batch(batch, cx),
                     ResultUpdate::Candidates(pages) => search.append(pages, cx),
-                    ResultUpdate::Error(error) => search.errors.push(error),
+                    ResultUpdate::Error(error) => {
+                        eprintln!("Не удалось получить результаты поиска Mediadeka: {error}");
+                        search.failed = true;
+                    }
                     ResultUpdate::Direct(object, url) => search.direct = Some((object, url)),
                     ResultUpdate::Unresolved(link) => search.unresolved = Some(link),
                 }
@@ -947,7 +942,8 @@ impl MainView {
             },
             |view, result, _| {
                 if let Err(error) = result {
-                    view.music.search.errors.push(error);
+                    eprintln!("Не удалось завершить поиск Mediadeka: {error}");
+                    view.music.search.failed = true;
                 }
             },
         ));
@@ -1176,11 +1172,11 @@ impl MainView {
                     && search.independent.is_empty()
                     && search.direct.is_none()
                     && search.unresolved.is_none()
-                    && search.errors.is_empty(),
+                    && !search.failed,
                 |page| {
                     page.child(crate::ui::components::content_state::empty_state(
                         "music-search-empty",
-                        if !search.source_status.is_empty() {
+                        if search.partial_sources {
                             crate::tr!("independent.empty-partial")
                         } else if !search.active_sources.includes_local()
                             && !search.active_sources.includes_remote()
@@ -1464,12 +1460,19 @@ impl MainView {
                     cx,
                 )
             }))
-            .when(!search.source_status.is_empty(), |page| {
-                page.child(status(
-                    "public-catalog-status",
-                    search.source_status.join(" · "),
-                ))
-            })
+            .when(
+                search.results_expired || has_results && (search.partial_sources || search.failed),
+                |page| {
+                    page.child(status(
+                        "public-catalog-status",
+                        if search.results_expired {
+                            crate::tr!("independent.expired")
+                        } else {
+                            crate::tr!("search.partial-results")
+                        },
+                    ))
+                },
+            )
             .when(
                 pending
                     && search.saved.is_empty()
@@ -1490,15 +1493,14 @@ impl MainView {
                     page.child(loading_state("music-search-loading", label, cx))
                 },
             )
-            .children(search.errors.iter().enumerate().map(|(index, error)| {
-                error_state(
-                    format!("music-search-error-{index}"),
-                    error.clone(),
+            .when(search.failed && !has_results && !pending, |page| {
+                page.child(error_state(
+                    "music-search-error-0",
+                    crate::tr!("search.failed"),
                     None,
                     cx,
-                )
-                .into_any_element()
-            }))
+                ))
+            })
     }
 
     fn unresolved_search_link(

@@ -574,6 +574,8 @@ pub(super) fn track_platform_marks(
         .join(", ");
     div()
         .id(("library-track-platforms", index))
+        .role(Role::Group)
+        .aria_label(tooltip.clone())
         .flex()
         .flex_none()
         .w(px(width))

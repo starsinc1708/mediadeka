@@ -250,7 +250,7 @@ async fn capture(
     capture
         .frame("home", cx, |tree| {
             node_label(tree, "home-title") == Some(labels.home)
-                && node_label(tree, "home-editorial-wave-title") == Some("Mediadeka Wave")
+                && node_label(tree, "home-editorial-wave-title") == Some(labels.library)
         })
         .await?;
 

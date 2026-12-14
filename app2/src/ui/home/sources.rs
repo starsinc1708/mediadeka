@@ -7,11 +7,10 @@ use crate::{
     ui::{
         components::{
             Activate, button,
-            glass_control::Material,
             overlay::{SelectChoice, SelectLabel},
         },
         design_system::controls::{ControlState, ControlVariant},
-        fluid_glass::tokens::{size, space, text},
+        fluid_glass::tokens::{size, space},
     },
 };
 
@@ -23,7 +22,6 @@ pub(super) struct HomeHeader<'a> {
     pub visible: &'a [&'a FeedSource],
     pub mode: HomeMode,
     pub refreshing: bool,
-    pub compact: bool,
 }
 
 impl MainView {
@@ -40,19 +38,16 @@ impl MainView {
             visible,
             mode,
             refreshing,
-            ..
         } = header;
         let show_sources = mode != HomeMode::ForYou || self.home_personalization_enabled();
         let combined_overview = mode == HomeMode::Overview && visible.len() > 1;
         let mut refreshing_visible_state = false;
-        let mut cached_issue = false;
         let mut visible_cards = false;
         let mut loading_source = false;
         for source in visible.iter().filter(|_| show_sources) {
             let feed = self.home.feeds.get(source, active, home, refreshing);
             if let Some(snapshot) = feed.snapshot() {
                 refreshing_visible_state |= feed.refreshing;
-                cached_issue |= feed.issue().is_some();
                 visible_cards |= !snapshot.home.items.is_empty();
             } else {
                 refreshing_visible_state |= feed.refreshing && feed.issue().is_some();
@@ -65,7 +60,7 @@ impl MainView {
             .id("home-space-header")
             .accessibility_id("home-space-header")
             .role(Role::Group)
-            .aria_label(crate::tr!("space.label"))
+            .aria_label(crate::tr!("navigation.home"))
             .w_full()
             .flex()
             .flex_col()
@@ -85,29 +80,17 @@ impl MainView {
                             .flex()
                             .items_center()
                             .gap(px(space::XS))
-                            .when(show_sources && !visible.is_empty(), |row| {
-                                row.child(
-                                    div().w(px(crate::ui::fluid_glass::tokens::size::XS))
-                                        .flex_none().flex().justify_center().items_center()
-                                        .when(show_refresh, |slot| {
-                                            slot.child(crate::ui::components::content_state::refresh_indicator(
-                                                "home-heading-refreshing",
-                                                crate::tr!("home.refreshing"),
-                                                cx,
-                                            ))
-                                        })
-                                        .when(!show_refresh && cached_issue, |slot| {
-                                            let label = crate::tr!("home.cached-short");
-                                            slot.child(div().id("home-heading-cached").role(Role::Status)
-                                                .aria_label(label).tooltip(guise::tooltip(label))
-                                                .child(Icon::new(IconName::CircleAlert).pixel_size(px(15.))))
-                                        }),
-                                )
+                            .when(show_refresh, |row| {
+                                row.child(crate::ui::components::content_state::refresh_indicator(
+                                    "home-heading-refreshing",
+                                    crate::tr!("home.refreshing"),
+                                    cx,
+                                ))
                             })
                             .when(self.home_mode_switch_visible(home), |row| {
                                 row.child(self.home_mode_switch(home, mode, window, cx))
                             })
-                            .child(self.home_actions(&header, cx)),
+                            .children(self.home_refresh_action(&header, cx)),
                     ),
             )
     }
@@ -139,27 +122,6 @@ impl MainView {
             .map(|source| source.provider)
     }
 
-    pub(in crate::ui) fn sidebar_source_notice(
-        &self,
-        home: &HomeView,
-        provider: ProviderId,
-        profile: Option<&str>,
-    ) -> Option<&'static str> {
-        let source = FeedSource {
-            provider,
-            profile: profile.map(str::to_owned),
-        };
-        let refreshing = matches!(
-            self.state.screen(),
-            crate::state::Screen::Pending(crate::state::Intent::Refresh)
-        );
-        let feed = self
-            .home
-            .feeds
-            .get(&source, &FeedSource::active(home), home, refreshing);
-        feed.issue().map(|_| feed.status())
-    }
-
     pub(in crate::ui) fn set_sidebar_home_source(
         &mut self,
         scope: Option<&crate::music::library::Scope>,
@@ -188,10 +150,7 @@ impl MainView {
     }
 
     fn home_mode_switch_visible(&self, home: &HomeView) -> bool {
-        (!self.home.space.is_local()
-            && (!matches!(home.session, crate::state::ActiveSession::Guest)
-                || self.service_home_supported(home)))
-            || self.for_you_supported()
+        self.service_home_supported(home) || self.for_you_supported()
     }
 
     fn home_mode_switch(
@@ -203,27 +162,24 @@ impl MainView {
     ) -> AnyElement {
         let service = self.service_home_supported(home);
         let for_you = self.for_you_supported();
-        let choices = HomeMode::ALL
+        let modes = HomeMode::ALL
             .into_iter()
-            .map(|candidate| {
-                let (enabled, reason) = match candidate {
-                    HomeMode::Overview => (true, ""),
-                    HomeMode::Service => (service, crate::tr!("space.service-unavailable")),
-                    HomeMode::ForYou => (for_you, crate::tr!("space.for-you-disabled")),
-                };
-                let mut choice = SelectChoice::new(
+            .filter(|candidate| match candidate {
+                HomeMode::Overview => true,
+                HomeMode::Service => service,
+                HomeMode::ForYou => for_you,
+            })
+            .collect::<Vec<_>>();
+        let choices = modes
+            .iter()
+            .map(|&candidate| {
+                SelectChoice::new(
                     candidate.id(),
                     crate::localization::text(candidate.label_key()),
                     candidate == mode,
-                );
-                if !enabled {
-                    choice.enabled = false;
-                    choice.description = Some(reason.into());
-                }
-                choice
+                )
             })
-            .collect::<Vec<_>>();
-        let modes = HomeMode::ALL;
+            .collect();
         let mode_label = crate::localization::text(mode.label_key());
         self.home
             .mode_select
@@ -249,60 +205,39 @@ impl MainView {
             .into_any_element()
     }
 
-    fn home_actions(&self, header: &HomeHeader<'_>, cx: &Context<Self>) -> Div {
+    fn home_refresh_action(
+        &self,
+        header: &HomeHeader<'_>,
+        cx: &Context<Self>,
+    ) -> Option<Stateful<Div>> {
         let HomeHeader {
             home,
             active,
             visible,
             refreshing,
-            compact,
             ..
         } = *header;
         let glass = self.glass_controls(cx);
-        let can_refresh = visible.iter().any(|source| {
-            self.home
-                .feeds
-                .get(source, active, home, refreshing)
-                .can_refresh()
-        });
-        div()
-            .flex()
-            .gap(px(space::XS))
-            .when(
-                !visible.is_empty() && !self.for_you_sources_paused(),
-                |row| {
-                    row.child(
-                        header_action(
-                            "refresh",
-                            crate::tr!("home.refresh"),
-                            IconName::RefreshCw,
-                            27,
-                            compact,
-                            can_refresh,
-                            glass,
-                        )
-                        .when(can_refresh, |action| {
-                            action.on_activate(
-                                cx.listener(|view, _, _, cx| view.refresh_visible_home(cx)),
-                            )
-                        }),
-                    )
-                },
-            )
-            .child(
-                header_action(
-                    "home-add-account",
-                    crate::tr!("navigation.connections"),
-                    IconName::Link2,
-                    28,
-                    compact,
-                    true,
+        let can_refresh = !self.for_you_sources_paused()
+            && visible.iter().any(|source| {
+                self.home
+                    .feeds
+                    .get(source, active, home, refreshing)
+                    .can_refresh()
+            });
+        can_refresh.then(|| {
+            ControlVariant::GhostIcon
+                .paint(
+                    button("refresh", crate::tr!("home.refresh"), 27)
+                        .size(px(size::SM))
+                        .justify_center()
+                        .tooltip(guise::tooltip(crate::tr!("home.refresh")))
+                        .child(Icon::new(IconName::RefreshCw).pixel_size(px(16.))),
                     glass,
+                    ControlState::default(),
                 )
-                .on_activate(cx.listener(|view, _, window, cx| {
-                    view.show_connections_settings(window, cx);
-                })),
-            )
+                .on_activate(cx.listener(|view, _, _, cx| view.refresh_visible_home(cx)))
+        })
     }
 
     pub(super) fn select_home_space(&mut self, space: HomeSpace, cx: &mut Context<Self>) {
@@ -398,52 +333,4 @@ impl MainView {
             self.refresh_home_source(source, cx);
         }
     }
-}
-
-fn header_action(
-    id: &'static str,
-    label: &'static str,
-    icon: IconName,
-    order: isize,
-    compact: bool,
-    enabled: bool,
-    material: Material,
-) -> Stateful<Div> {
-    let variant = if compact {
-        ControlVariant::GhostIcon
-    } else {
-        ControlVariant::TextAction
-    };
-    let control = button(id, label, order)
-        .h(px(size::SM))
-        .flex_none()
-        .child(Icon::new(icon).pixel_size(px(16.)))
-        .when(compact, |control| {
-            control
-                .w(px(size::SM))
-                .justify_center()
-                .tooltip(guise::tooltip(label))
-        })
-        .when(!compact, |control| {
-            control
-                .px(px(space::SM))
-                .gap(px(space::XS))
-                .text_size(px(text::METADATA))
-                .child(label)
-        })
-        .when(!enabled, |control| {
-            control
-                .tab_stop(false)
-                .cursor_default()
-                .aria_description(crate::tr!("status.unavailable"))
-                .a11y_synthetic_children(|tree| tree.parent_node().set_disabled())
-        });
-    variant.paint(
-        control,
-        material,
-        ControlState {
-            disabled: !enabled,
-            ..ControlState::default()
-        },
-    )
 }

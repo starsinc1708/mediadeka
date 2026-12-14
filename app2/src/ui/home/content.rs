@@ -105,54 +105,36 @@ impl MainView {
 
     pub(super) fn combined_music_content(
         &self,
-        view: &HomeView,
         mut feeds: Vec<(FeedContext<'_>, Feed<'_>)>,
+        has_content: bool,
         layout: Layout,
         cx: &Context<Self>,
-    ) -> Div {
+    ) -> Option<Div> {
         feeds.sort_unstable_by_key(|(source, _)| (source.provider, source.profile));
-        let has_content = feeds.iter().any(|(_, feed)| {
-            feed.snapshot()
-                .is_some_and(|snapshot| !snapshot.home.items.is_empty())
-        });
         let cold = feeds.iter().any(|(_, feed)| feed.cold());
-        let known_empty = !feeds.is_empty()
-            && feeds.iter().all(|(_, feed)| {
-                feed.issue().is_none() && feed.snapshot().is_some_and(|s| s.home.items.is_empty())
-            });
-        let switches = home_switch_notice(view, self.home_notice_rule(cx));
         let notices = self.home_feed_notices(&feeds, cx);
-        if cold && !has_content {
-            return section()
-                .children(switches)
+        (has_content || cold || !notices.is_empty()).then(|| {
+            section()
+                .when(has_content, |body| {
+                    body.child(
+                        self.combined_feed(
+                            feeds.iter().filter_map(|(source, feed)| {
+                                Some((*source, &feed.snapshot()?.home))
+                            }),
+                            layout,
+                            cx,
+                        ),
+                    )
+                })
                 .children(notices)
-                .child(super::skeleton::loading(
-                    layout,
-                    None,
-                    (!self.reduced_motion).then(|| self.presentation_time()),
-                ));
-        }
-        section()
-            .child(
-                self.combined_feed(
-                    feeds
-                        .iter()
-                        .filter_map(|(source, feed)| Some((*source, &feed.snapshot()?.home))),
-                    layout,
-                    cx,
-                ),
-            )
-            .children(switches)
-            .children(notices)
-            .when(known_empty && !has_content, |body| {
-                body.child(crate::ui::components::content_state::empty_state(
-                    "home-empty-tracks",
-                    crate::tr!("home.feeds-empty"),
-                    Some(crate::tr!("home.feeds-empty-help")),
-                    guise::IconName::Music2,
-                    cx,
-                ))
-            })
+                .when(cold && !has_content, |body| {
+                    body.child(super::skeleton::loading(
+                        layout,
+                        None,
+                        (!self.reduced_motion).then(|| self.presentation_time()),
+                    ))
+                })
+        })
     }
 
     /// SoundCloud keeps the platform's own shelf order: recommendations,

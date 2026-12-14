@@ -145,6 +145,7 @@ impl<'a> Feed<'a> {
             && !matches!(self.issue(), Some(Issue::Provider(error)) if error.needs_sign_in())
     }
 
+    #[cfg(feature = "capture")]
     pub(super) fn status(self) -> &'static str {
         if self.refreshing || matches!(self.content, Some(HomeContent::Loading)) {
             return crate::tr!("home.source-refreshing");

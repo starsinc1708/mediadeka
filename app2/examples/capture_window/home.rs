@@ -142,7 +142,7 @@ const SHELF_MOTION_SCENES: &[Scene] = &[
 ];
 
 pub(super) fn run(mut arguments: impl Iterator<Item = OsString>) -> gpui::Result<()> {
-    let usage = "--home <каталог кадров> <skeleton|fresh|workspace|cached|empty|scroll|cadence|soundcloud|soundcloud-partial|yandex|youtube-mixes|combined|combined-1920|listening|local-acceptance|mix|radio> [каталог тестового профиля или аудиофайл для listening]\n--home <каталог кадров> shelf-motion [--high-contrast]";
+    let usage = "--home <каталог кадров> <skeleton|fresh|workspace|cached|empty|scroll|cadence|soundcloud|soundcloud-partial|yandex|youtube-mixes|combined|combined-1920|listening|mix|radio> [каталог тестового профиля или аудиофайл для listening]\n--home <каталог кадров> local-acceptance [wide|compact]\n--home <каталог кадров> shelf-motion [--high-contrast]";
     let argument_error = || io::Error::new(io::ErrorKind::InvalidInput, usage);
     let output = arguments
         .next()
@@ -201,6 +201,8 @@ pub(super) fn run(mut arguments: impl Iterator<Item = OsString>) -> gpui::Result
         return Err(argument_error().into());
     }
     let temporary_profile = tempfile::tempdir()?;
+    #[cfg(windows)]
+    let mut local_scene = WORKSPACE_SCENES[2];
     if matches!(mode, CaptureMode::Listening(_)) {
         let fixture = fs::canonicalize(profile_path.take().ok_or_else(argument_error)?)?;
         let id = mediadeka::MainView::seed_home_listening_for_capture(
@@ -211,13 +213,24 @@ pub(super) fn run(mut arguments: impl Iterator<Item = OsString>) -> gpui::Result
     }
     #[cfg(windows)]
     if matches!(mode, CaptureMode::LocalAcceptance(_)) {
-        if profile_path.is_some()
-            || std::env::var("MEDIADEKA_LOCALIZATION_CAPTURE").as_deref() != Ok("1")
-        {
-            return Err(io::Error::other("Для local-acceptance нужен MEDIADEKA_LOCALIZATION_CAPTURE=1 и временный профиль без аргумента.").into());
+        local_scene = match profile_path.take().as_deref().map(Path::as_os_str) {
+            None => WORKSPACE_SCENES[2],
+            Some(mode) if mode == "wide" => SCENES[0],
+            Some(mode) if mode == "compact" => SCENES[1],
+            Some(_) => return Err(argument_error().into()),
+        };
+        if std::env::var("MEDIADEKA_LOCALIZATION_CAPTURE").as_deref() != Ok("1") {
+            return Err(io::Error::other(
+                "Для local-acceptance нужен MEDIADEKA_LOCALIZATION_CAPTURE=1.",
+            )
+            .into());
         }
         let fixture = temporary_profile.path().join("Локальная запись.wav");
         mediadeka::write_capture_silence(&fixture)?;
+        fs::write(
+            fixture.with_extension("lrc"),
+            "[00:00.00]Тихий вечер за окном\n[00:03.00]Первый свет встаёт над домом\n",
+        )?;
         let id = mediadeka::MainView::seed_home_listening_for_capture(
             temporary_profile.path(),
             &fixture,
@@ -272,7 +285,7 @@ pub(super) fn run(mut arguments: impl Iterator<Item = OsString>) -> gpui::Result
                 CaptureMode::Workspace => WORKSPACE_SCENES,
                 CaptureMode::CombinedWide => COMBINED_WIDE_SCENES,
                 #[cfg(windows)]
-                CaptureMode::LocalAcceptance(_) => &SCALED_SCENES[2..],
+                CaptureMode::LocalAcceptance(_) => std::slice::from_ref(&local_scene),
                 CaptureMode::Scroll
                 | CaptureMode::Listening(_)
                 | CaptureMode::SoundCloudPartial => SCALED_SCENES,
@@ -756,7 +769,7 @@ async fn capture_combined(
     const ALL: &str = "home-space-all";
     const MODE: &str = "home-mode-select";
     const MANAGE: &str = "space-manage-connections";
-    const ALL_LABEL: &str = "Пространство · Музыкальное пространство";
+    const ALL_LABEL: &str = "Источники музыки · Вся музыка";
     activate_accessibility(raw, cx)?;
     window.update(cx, |view, window, cx| {
         view.start_home_skeleton_for_capture(window, cx);
@@ -792,7 +805,7 @@ async fn capture_combined(
         || node(&collapsed, ALL).is_some()
         || node(&collapsed, MANAGE).is_some()
         || node(&collapsed, "refresh").is_none()
-        || node(&collapsed, "home-add-account").is_none()
+        || node(&collapsed, "home-add-account").is_some()
         || node(&collapsed, "home-for-you-queue").is_some()
     {
         return Err(io::Error::other("Пространство не свёрнуто при входе на главную.").into());
@@ -1006,7 +1019,7 @@ async fn capture_combined(
     draw(raw, scene, None, cx)?;
     let library = mix::accessibility_tree(raw, cx)?;
     if node(&library, "library-source-select")
-        .is_none_or(|switcher| switcher["aria"]["label"] != "Пространство · На компьютере")
+        .is_none_or(|switcher| switcher["aria"]["label"] != "Источники музыки · На компьютере")
     {
         return Err(
             io::Error::other("Ссылка из локального обзора не открыла локальные треки.").into(),
@@ -1074,7 +1087,9 @@ async fn capture_combined(
         ))
         .into());
     }
-    activate_control(raw, "home-add-account", cx)?;
+    activate_control(raw, TOGGLE, cx)?;
+    draw(raw, scene, None, cx)?;
+    activate_control(raw, MANAGE, cx)?;
     let deadline = Instant::now() + Duration::from_secs(3);
     loop {
         draw(raw, scene, None, cx)?;

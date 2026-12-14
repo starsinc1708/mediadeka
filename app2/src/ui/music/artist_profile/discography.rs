@@ -125,7 +125,13 @@ impl MainView {
             ("artist-type-other", ReleaseType::Other),
         ];
         let show_types = filters.kind != ReleaseType::All
-            || detail.discography.kinds.into_iter().any(|kind| kind);
+            || detail
+                .discography
+                .kinds
+                .into_iter()
+                .filter(|&kind| kind)
+                .count()
+                > 1;
         let release_count = detail.discography.indices.len();
         let controls = div()
             .flex()
@@ -173,28 +179,30 @@ impl MainView {
                     std::iter::once(all).chain(types),
                 ))
             })
-            .child(filter_row(
-                "artist-filter-sort",
-                crate::tr!("library.sort"),
-                [
-                    self.artist_filter(
-                        "artist-sort-newest",
-                        crate::tr!("catalog.newest-first"),
-                        Filter::Order(false),
-                        387,
-                        filters,
-                        cx,
-                    ),
-                    self.artist_filter(
-                        "artist-sort-oldest",
-                        crate::tr!("catalog.oldest-first"),
-                        Filter::Order(true),
-                        388,
-                        filters,
-                        cx,
-                    ),
-                ],
-            ))
+            .when(release_count > 1 || filters.oldest_first, |controls| {
+                controls.child(filter_row(
+                    "artist-filter-sort",
+                    crate::tr!("library.sort"),
+                    [
+                        self.artist_filter(
+                            "artist-sort-newest",
+                            crate::tr!("catalog.newest-first"),
+                            Filter::Order(false),
+                            387,
+                            filters,
+                            cx,
+                        ),
+                        self.artist_filter(
+                            "artist-sort-oldest",
+                            crate::tr!("catalog.oldest-first"),
+                            Filter::Order(true),
+                            388,
+                            filters,
+                            cx,
+                        ),
+                    ],
+                ))
+            })
             .when(filters != &ReleaseFilters::default(), |controls| {
                 controls.child(div().flex().child(self.artist_filter(
                     "artist-filter-reset",

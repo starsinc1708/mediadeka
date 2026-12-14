@@ -402,6 +402,10 @@ impl MainView {
         let archived =
             profile.join("Архивная запись с длинным названием для проверки компактного окна.wav");
         fs::copy(fixture, &archived)?;
+        let lyrics = fixture.with_extension("lrc");
+        if lyrics.is_file() {
+            fs::copy(lyrics, archived.with_extension("lrc"))?;
+        }
         let id = crate::ui::seed_playlist_capture(profile, &[fixture.to_owned(), archived])?;
         let store = Store::open(profile)?;
         let playlist = PlaylistKey::Local(id);

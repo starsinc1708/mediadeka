@@ -1,6 +1,6 @@
 use gpui::{
-    App, Context, Div, FontWeight, Pixels, Role, Stateful, Window, accesskit::Live, deferred, div,
-    prelude::*, px, relative,
+    App, Context, Div, Pixels, Role, Stateful, Window, accesskit::Live, deferred, div, prelude::*,
+    px, relative,
 };
 use guise::{Button, Icon, IconName, Size, Variant};
 
@@ -14,7 +14,7 @@ use crate::ui::{
             ContentActivity, ContentAvailability, ContentPresentation, NoticeTone, empty_state,
             inline_notice, refresh_indicator,
         },
-        overlay, paint_section_tab, section_tab,
+        overlay, section_tab,
     },
     design_system::controls::{ControlState, ControlVariant},
     fluid_glass::tokens::{size, space, text},
@@ -146,60 +146,34 @@ impl MainView {
             })
             .when(show_tabs && local_group.is_none(), |header| {
                 header.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .child(
-                            paint_section_tab(
-                                button("library-tab-overview", crate::tr!("catalog.overview"), 19)
-                                    .relative()
-                                    .h(px(31.))
-                                    .px(px(8.))
-                                    .rounded(px(4.)),
-                                controls,
-                                false,
-                            )
-                            .h(px(32.))
-                            .text_size(px(text::BODY))
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(crate::tr!("catalog.overview"))
-                            .on_activate(cx.listener(
-                                |view, _, window, cx| {
-                                    view.show_music_page(Page::Home, window, cx);
+                    div().flex().items_center().gap(px(8.)).child(
+                        div()
+                            .id("library-tabs")
+                            .accessibility_id("library-tabs")
+                            .role(Role::TabList)
+                            .aria_label(crate::tr!("library.sections"))
+                            .flex()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_x_scroll()
+                            .gap(px(space::XS))
+                            .children(LibraryTab::ALL.into_iter().enumerate().map(
+                                |(index, page)| {
+                                    section_tab(
+                                        format!("library-tab-{}", page.id()),
+                                        page.label(),
+                                        page == tab,
+                                        20 + index as isize,
+                                        controls,
+                                    )
+                                    .flex_none()
+                                    .track_focus(self.library_tab_focus(page))
+                                    .on_activate(cx.listener(move |view, _, window, cx| {
+                                        view.show_library_tab(page, window, cx);
+                                    }))
                                 },
                             )),
-                        )
-                        .child(
-                            div()
-                                .id("library-tabs")
-                                .accessibility_id("library-tabs")
-                                .role(Role::TabList)
-                                .aria_label(crate::tr!("library.sections"))
-                                .flex()
-                                .flex_1()
-                                .min_w_0()
-                                .overflow_x_scroll()
-                                .gap(px(space::XS))
-                                .children(LibraryTab::ALL.into_iter().enumerate().map(
-                                    |(index, page)| {
-                                        section_tab(
-                                            format!("library-tab-{}", page.id()),
-                                            page.label(),
-                                            page == tab,
-                                            20 + index as isize,
-                                            controls,
-                                        )
-                                        .flex_none()
-                                        .track_focus(self.library_tab_focus(page))
-                                        .on_activate(
-                                            cx.listener(move |view, _, window, cx| {
-                                                view.show_library_tab(page, window, cx);
-                                            }),
-                                        )
-                                    },
-                                )),
-                        ),
+                    ),
                 )
             })
             .when(track_table, |header| {
@@ -327,7 +301,6 @@ impl MainView {
                 header
                     .children(self.local_playlist_feedback(cx))
                     .children(editor)
-                    .children(self.playlist_shortcuts(cx))
                     .child(self.smart_playlist_definitions(&library.location.query, window, cx))
             })
             .children(self.collection_status(tab, presentation, loading, cx))

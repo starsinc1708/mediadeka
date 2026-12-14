@@ -57,10 +57,7 @@ impl MainView {
         }
     }
 
-    fn sidebar_spaces(
-        &self,
-        home: &HomeView,
-    ) -> Vec<(Choice, String, String, Option<&'static str>)> {
+    fn sidebar_spaces(&self, home: &HomeView) -> Vec<(Choice, String, String)> {
         let on_home = self.music_page() == Page::Home;
         let mut rows = vec![
             (
@@ -72,7 +69,6 @@ impl MainView {
                 }
                 .into(),
                 crate::tr!("space.all-sources").to_owned(),
-                None,
             ),
             (
                 Choice::Source(Scope::Local),
@@ -83,7 +79,6 @@ impl MainView {
                 }
                 .into(),
                 crate::tr!("library.on-computer").to_owned(),
-                None,
             ),
         ];
         for account in &home.accounts {
@@ -134,26 +129,19 @@ impl MainView {
                 }),
                 id,
                 label,
-                self.sidebar_source_notice(home, provider, Some(profile)),
             ));
         }
         if on_home && let Some(provider) = self.sidebar_guest_source(home) {
             rows.push((
                 Choice::Guest(provider),
                 "home-space-guest".into(),
-                format!(
-                    "{} · {}",
-                    provider.display_name(),
-                    crate::tr!("home.guest-feed")
-                ),
-                self.sidebar_source_notice(home, provider, None),
+                provider.display_name().to_owned(),
             ));
         }
         rows.push((
             Choice::Manage,
             "space-manage-connections".into(),
             crate::tr!("navigation.connections").to_owned(),
-            None,
         ));
         rows
     }
@@ -177,7 +165,7 @@ impl MainView {
             crate::trf!("space.multiple", count = sources.len())
         } else {
             rows.iter()
-                .find(|(choice, _, _, _)| choice == &selected)
+                .find(|(choice, _, _)| choice == &selected)
                 .map_or_else(
                     || crate::tr!("status.unavailable").to_owned(),
                     |row| row.2.clone(),
@@ -185,9 +173,7 @@ impl MainView {
         };
         let choices = rows
             .iter()
-            .map(|(choice, id, label, notice)| {
-                let title =
-                    notice.map_or_else(|| label.clone(), |notice| format!("{label} ({notice})"));
+            .map(|(choice, id, label)| {
                 let icon = match choice {
                     Choice::All => Icon::new(IconName::Layers)
                         .pixel_size(px(16.))
@@ -203,10 +189,9 @@ impl MainView {
                         .into_any_element(),
                 };
                 let mut item =
-                    SelectChoice::new(id.clone(), title, !multiple && choice == &selected)
+                    SelectChoice::new(id.clone(), label.clone(), !multiple && choice == &selected)
                         .with_icon(icon);
                 item.separator_before = *choice == Choice::Manage;
-                item.description = notice.map(Into::into);
                 item
             })
             .collect();
