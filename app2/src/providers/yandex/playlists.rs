@@ -2,6 +2,7 @@ use std::sync::atomic::AtomicBool;
 
 use serde_json::Value;
 
+use crate::model::reference::valid_login;
 use crate::model::{Media, ObjectKind, ObjectRef, Playlist, PlaylistTrack};
 use crate::providers::{
     ProviderError, catalog,
@@ -87,7 +88,7 @@ pub(super) fn playlist_id(row: &Value, assumed_owner: Option<&str>) -> Option<St
     let kind = numeric_id(&row["kind"]);
     let owner = numeric_id(&row["owner"]["uid"])
         .or_else(|| numeric_id(&row["uid"]))
-        .or_else(|| field(&row["owner"], "login"));
+        .or_else(|| field(&row["owner"], "login").filter(|login| valid_login(login)));
     owner
         .as_deref()
         .or(assumed_owner)
