@@ -5,7 +5,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use lofty::{config::WriteOptions, ogg::VorbisComments, tag::TagExt};
+use lofty::{config::WriteOptions, ogg::tag::VorbisComments, tag::TagExt};
 
 use crate::{
     music::likes::LikeIdentity,
