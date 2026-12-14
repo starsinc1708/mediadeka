@@ -599,7 +599,7 @@ impl MainView {
         );
         let listening_checkpoints_subscription =
             cx.subscribe(&player, |view, _, event: &ListeningJournalChanged, cx| {
-                view.record_listening(event.starts.clone(), cx);
+                view.record_listening(event.events.clone(), cx);
                 view.record_listening_checkpoints(event.checkpoints.clone(), cx);
             });
         let player_snapshot = player.read(cx).snapshot();

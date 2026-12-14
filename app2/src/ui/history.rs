@@ -11,10 +11,10 @@ mod statistics;
 
 use crate::{
     music::library::Scope,
-    playback::{QueueEntry, SoundDetails, SoundSource, can_resolve},
+    playback::{ListeningOutcome, QueueEntry, SoundDetails, SoundSource, can_resolve},
     playlist::{PlaylistKey, PlaylistTrack},
     providers::ProviderId,
-    storage::{CollectionRecord, HISTORY_LIMIT, HistoryRecord, LocalTimestamp},
+    storage::{CollectionRecord, HISTORY_LIMIT, HistoryPlayback, HistoryRecord, LocalTimestamp},
     ui::{
         MainView,
         assets::provider_mark,
@@ -80,6 +80,7 @@ mod space_filter_tests {
             platform: None,
             source: SoundSource::LocalFile,
             details: SoundDetails::default(),
+            playback: None,
             time: LocalTimestamp {
                 year: 2026,
                 month: 1,
@@ -179,6 +180,7 @@ mod focus_tests {
             platform: None,
             source: SoundSource::LocalFile,
             details: SoundDetails::default(),
+            playback: None,
             time: LocalTimestamp {
                 year: 2026,
                 month: 1,
@@ -715,6 +717,7 @@ pub(super) struct HistoryRow {
     platform: Option<ProviderId>,
     source: SoundSource,
     details: SoundDetails,
+    playback: Option<HistoryPlayback>,
     time: LocalTimestamp,
     artwork_focus: Option<FocusHandle>,
     title_focus: Option<FocusHandle>,
@@ -745,6 +748,7 @@ impl HistoryRow {
             platform: record.platform,
             source: record.source,
             details: record.details,
+            playback: record.playback,
             time: record.time,
         }
     }
@@ -769,12 +773,28 @@ impl HistoryRow {
 
     fn accessible_name(&self) -> String {
         let platform = self.platform.map(ProviderId::display_name).unwrap_or("");
+        let outcome = self.outcome_label();
         [self.track.title.as_str(), &self.track.artist, platform]
             .into_iter()
             .filter(|part| !part.is_empty())
             .chain([self.source_label().as_str(), self.date().as_str()])
+            .chain(outcome.as_deref())
             .collect::<Vec<_>>()
             .join(" · ")
+    }
+
+    fn outcome_label(&self) -> Option<String> {
+        let playback = self.playback.as_ref()?;
+        let outcome = match playback.outcome {
+            ListeningOutcome::Partial => tr!("history.outcome-partial"),
+            ListeningOutcome::Completed => tr!("history.outcome-completed"),
+            ListeningOutcome::Skipped => tr!("history.outcome-skipped"),
+        };
+        Some(if playback.repeated {
+            trf!("history.outcome-repeated", outcome)
+        } else {
+            outcome.to_owned()
+        })
     }
 }
 
@@ -783,6 +803,7 @@ pub(super) struct HistoryUi {
     row_focus: FocusRows<i64>,
     rows: Vec<HistoryRow>,
     loading: bool,
+    reread: bool,
     error: Option<String>,
     task: Option<Task<()>>,
     loaded: bool,
@@ -823,6 +844,7 @@ impl Default for HistoryUi {
             row_focus: FocusRows::default(),
             rows: Vec::new(),
             loading: false,
+            reread: false,
             error: None,
             task: None,
             loaded: false,
@@ -864,6 +886,7 @@ impl HistoryUi {
         self.space = space;
         self.generation = self.generation.wrapping_add(1);
         self.loaded = false;
+        self.reread = false;
         self.after_id = 0;
         self.rows.clear();
         self.pending = None;
@@ -898,11 +921,13 @@ impl HistoryUi {
                 let position = self.rows.binary_search_by(|row| {
                     (record.started, record.id).cmp(&(row.started, row.id))
                 });
-                if let Err(position) = position
-                    && position < HISTORY_LIMIT
-                {
-                    self.rows
-                        .insert(position, HistoryRow::from_record(record, cx));
+                match position {
+                    Ok(position) => self.rows[position].playback = record.playback,
+                    Err(position) if position < HISTORY_LIMIT => {
+                        self.rows
+                            .insert(position, HistoryRow::from_record(record, cx));
+                    }
+                    Err(_) => {}
                 }
             }
             if self.rows.len() > HISTORY_LIMIT {
@@ -1315,6 +1340,7 @@ impl MainView {
             playlist::popup::{MenuKind, track_context_menu},
         };
         let row = &self.history.rows[index];
+        let outcome = row.outcome_label();
         let history_id = row.id;
         let cover_plays =
             self.history_source_available(&row.key) && can_resolve(&row.key, &row.track);
@@ -1488,7 +1514,12 @@ impl MainView {
             .child(
                 div()
                     .flex_none()
-                    .when(glass.is_some(), |date| date.w(px(50.)).text_right())
+                    .flex()
+                    .flex_col()
+                    .when(glass.is_some(), |date| {
+                        date.w(px(if outcome.is_some() { 106. } else { 50. }))
+                            .text_right()
+                    })
                     .text_size(px(12.))
                     .text_color(if glass.is_some() {
                         secondary
@@ -1499,7 +1530,8 @@ impl MainView {
                         format!("{:02}:{:02}", row.time.hour, row.time.minute)
                     } else {
                         row.date()
-                    }),
+                    })
+                    .children(outcome.map(|outcome| div().truncate().child(outcome))),
             )
             .on_activate(cx.listener(move |view, _, _, cx| {
                 view.play_history_entry(key.clone(), track.clone(), cx)

@@ -19,7 +19,7 @@ const AUDIBLE: f32 = 0.0001;
 fn windows_local_playlist_hands_off_the_actual_next_occurrence() {
     use std::{env, fs, path::PathBuf};
 
-    use crate::playback::{Repeat, tests::entry};
+    use crate::playback::{ListeningEvent, ListeningOutcome, Repeat, tests::entry};
 
     assert_eq!(
         env::var("MEDIADEKA_LOCALIZATION_CAPTURE").as_deref(),
@@ -84,13 +84,25 @@ fn windows_local_playlist_hands_off_the_actual_next_occurrence() {
         assert_eq!(started.entry.index, expected);
         assert_eq!(started.source, SoundSource::LocalFile);
         assert!(playback.take_sound_started().is_none());
-        let starts = playback.take_listening_starts();
-        assert_eq!(starts.len(), 2);
-        assert_eq!(starts[0].entry.index, entries[start].index);
-        assert_eq!(starts[1].entry.index, expected);
-        assert!(starts[0].started_at <= starts[1].started_at);
-        assert!(starts.iter().all(|s| s.source == SoundSource::LocalFile));
-        assert!(playback.take_listening_starts().is_empty());
+        let history = playback.take_listening_events();
+        let [
+            ListeningEvent::Started(first),
+            ListeningEvent::Finished { id, outcome },
+            ListeningEvent::Started(second),
+        ] = history.as_slice()
+        else {
+            panic!("expected start, completion, start");
+        };
+        assert_eq!(first.entry.index, entries[start].index);
+        assert_eq!(second.entry.index, expected);
+        assert_eq!(*outcome, ListeningOutcome::Completed);
+        assert_eq!(id, &first.id);
+        assert!(!first.repeated);
+        assert_eq!(second.repeated, repeat == Repeat::One);
+        assert!(first.started_at <= second.started_at);
+        assert_eq!(first.source, SoundSource::LocalFile);
+        assert_eq!(second.source, SoundSource::LocalFile);
+        assert!(playback.take_listening_events().is_empty());
     }
 
     let mut playback = Playback::new();
@@ -130,6 +142,7 @@ fn windows_local_playlist_hands_off_the_actual_next_occurrence() {
 #[test]
 #[ignore = "requires libmpv null output, a fresh profile and two six-second local fixtures"]
 fn windows_crossfade_records_the_overlap_once_on_promotion_and_cancellation() {
+    use crate::playback::{ListeningEvent, ListeningOutcome};
     use std::{env, path::PathBuf, thread};
 
     use crate::playback::{
@@ -204,7 +217,16 @@ fn windows_crossfade_records_the_overlap_once_on_promotion_and_cancellation() {
             );
             assert_eq!(playback.frame.sound_started_at, Some(overlap.started_at));
         }
-        assert!(playback.take_listening_starts().is_empty());
+        let history = playback.take_listening_events();
+        if cancel {
+            assert!(history.is_empty());
+        } else {
+            let [ListeningEvent::Finished { id, outcome }] = history.as_slice() else {
+                panic!("promotion must complete the outgoing start once");
+            };
+            assert_eq!(id, &initial[0].id);
+            assert_eq!(*outcome, ListeningOutcome::Completed);
+        }
     }
 }
 

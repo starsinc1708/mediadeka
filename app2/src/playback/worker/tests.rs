@@ -269,6 +269,7 @@ fn one_time_automatic_retry_changes_only_the_failed_strict_source_preference() {
         playback.start_current_with(
             19.5,
             None,
+            crate::playback::ListeningLaunch::Ordinary,
             SourceStart {
                 preference: SourcePreference::StrictProfile(
                     ProviderId::Jellyfin,

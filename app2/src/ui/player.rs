@@ -53,7 +53,7 @@ use crate::{
     music::{ObjectRef, likes::Subject, recording::Recording},
     playback::{
         AudioDevice, AudioQuality, CollectionProgressUpdate, ContinuationPoint,
-        ListeningCheckpoint, ListeningSample, ListeningStart, ListeningStop, Playback, PollChange,
+        ListeningCheckpoint, ListeningEvent, ListeningSample, ListeningStop, Playback, PollChange,
         QueueEntry, Repeat, SoundCacheChanged, SoundPreferences, SoundSource, SoundStarted,
         StationTrackEnded, Status, VideoAudioStop,
     },
@@ -119,7 +119,7 @@ pub(super) struct SeekRequested(pub f64);
 pub(super) struct PositionChanged(pub f64);
 pub(super) struct ListeningChanged(pub Option<ListeningSample>);
 pub(super) struct ListeningJournalChanged {
-    pub starts: Arc<[ListeningStart]>,
+    pub events: Arc<[ListeningEvent]>,
     pub checkpoints: Arc<[ListeningCheckpoint]>,
 }
 
@@ -558,8 +558,8 @@ impl PlayerBar {
         }
     }
 
-    pub(super) fn take_listening_starts(&mut self) -> Vec<ListeningStart> {
-        self.playback.take_listening_starts()
+    pub(super) fn take_listening_events(&mut self) -> Vec<ListeningEvent> {
+        self.playback.take_listening_events()
     }
 
     pub(super) fn take_listening_checkpoints(&mut self) -> Vec<ListeningCheckpoint> {
@@ -983,11 +983,11 @@ impl PlayerBar {
     }
 
     fn publish_listening(&mut self, cx: &mut Context<Self>) {
-        let starts = self.take_listening_starts();
+        let events = self.take_listening_events();
         let checkpoints = self.take_listening_checkpoints();
-        if !starts.is_empty() || !checkpoints.is_empty() {
+        if !events.is_empty() || !checkpoints.is_empty() {
             cx.emit(ListeningJournalChanged {
-                starts: starts.into(),
+                events: events.into(),
                 checkpoints: checkpoints.into(),
             });
         }

@@ -43,6 +43,7 @@ pub(super) struct TransitionPlan {
     pub(super) id: usize,
     pub(super) entry: QueueEntry,
     pub(super) preserve_boundary: bool,
+    pub(super) repeated: bool,
     pub(super) source_preference: SourcePreference,
     pub(super) source_revision: u64,
 }

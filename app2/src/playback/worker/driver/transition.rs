@@ -1,12 +1,11 @@
 use std::sync::{Arc, atomic::Ordering};
 use std::time::{Duration, Instant};
 
-use chrono::{DateTime, Utc};
-
-use crate::{model::ContentVersion, storage::AudioStaging};
+use crate::{model::ContentVersion, playback::ListeningOutcome, storage::AudioStaging};
 
 use super::super::super::transitions::{TransitionHandoff, TransitionPlan, TransitionPreferences};
 use super::resolve::{Input, Resolved};
+use super::source::HistoryStartStamp;
 use super::{
     Driver, Event, Frame, ListeningClock, Mpv, MpvFile, Status, resolve, update_audio_observation,
 };
@@ -60,11 +59,10 @@ impl BlendOutput {
     }
 }
 
-#[derive(Clone, Copy)]
 enum OverlapStart {
     Muted,
     WaitingForProgress(f64),
-    Published(DateTime<Utc>),
+    Published(HistoryStartStamp),
 }
 
 impl Incoming {
@@ -102,9 +100,9 @@ impl Incoming {
         }
     }
 
-    fn published_start(&self) -> Option<DateTime<Utc>> {
-        match self.overlap_start {
-            OverlapStart::Published(at) => Some(at),
+    fn published_start(&self) -> Option<HistoryStartStamp> {
+        match &self.overlap_start {
+            OverlapStart::Published(stamp) => Some(stamp.clone()),
             _ => None,
         }
     }
@@ -224,7 +222,12 @@ impl Driver {
             .as_ref()
             .map(|account| account.profile.name.clone());
         let sound_source = source.source;
-        let started_at = self.publish_history_start(plan.entry.clone(), sound_source, frame.sound);
+        let started_at = self.publish_history_start(
+            plan.entry.clone(),
+            sound_source,
+            frame.sound,
+            plan.repeated,
+        );
         if let Some(Prepared::Crossfade { incoming, .. }) = &mut self.transition.prepared {
             incoming.overlap_start = OverlapStart::Published(started_at);
         }
@@ -672,11 +675,13 @@ impl Driver {
         mut file: MpvFile,
         source: Resolved,
         handoff: TransitionHandoff,
-        published_start: Option<DateTime<Utc>>,
+        published_start: Option<HistoryStartStamp>,
     ) {
         let Some(plan) = self.transition.plan.take() else {
             return;
         };
+        self.finish_history(ListeningOutcome::Completed);
+        self.history_repeated = plan.repeated;
         self.transition.attempted = false;
         self.frame.handoff = Some(handoff);
         self.measured_play = None;

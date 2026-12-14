@@ -24,8 +24,8 @@ use std::{
 use async_channel::Sender;
 
 use super::super::{
-    AudioQuality, AudioSupport, DEFAULT_AUDIO_DEVICE, Normalization, OutputMode,
-    PreparationRevision, SignalFormat, dlna,
+    AudioQuality, AudioSupport, DEFAULT_AUDIO_DEVICE, ListeningEvent, ListeningLaunch,
+    ListeningOutcome, Normalization, OutputMode, PreparationRevision, SignalFormat, dlna,
     mpv::{Event, Mpv},
     output::exclusive_backend,
     relay::Relay,
@@ -46,6 +46,8 @@ struct Driver {
     frame: Frame,
     listening: ListeningClock,
     measured_play: Option<MeasuredPlay>,
+    history_start: Option<String>,
+    history_repeated: bool,
     closing_checkpoint: bool,
     mpv: Option<Mpv>,
     equalizer: super::super::EqualizerSettings,
@@ -225,6 +227,13 @@ impl Driver {
         self.listening.clear_anchor();
     }
 
+    fn finish_history(&mut self, outcome: ListeningOutcome) {
+        if let Some(id) = self.history_start.take() {
+            self.signals
+                .publish_history(ListeningEvent::Finished { id, outcome });
+        }
+    }
+
     fn stop_for_listening_checkpoint(&mut self) -> Result<(), String> {
         self.closing_checkpoint = true;
         if self.frame.status == Status::Playing
@@ -375,6 +384,7 @@ impl Driver {
                 prefer_uncensored,
                 output_mode,
                 automatic,
+                launch,
                 source_start,
                 preparation_revision,
             } => {
@@ -414,6 +424,11 @@ impl Driver {
                     .filter(|timer| timer.for_generation(self.frame.generation));
                 self.frame.sleep_halted = false;
                 self.frame.checkpoint_stopped = false;
+                if matches!(launch, ListeningLaunch::Skip) {
+                    self.finish_history(ListeningOutcome::Skipped);
+                }
+                self.history_start = None;
+                self.history_repeated = matches!(launch, ListeningLaunch::Repeat);
                 self.separate_listening(Instant::now());
                 self.listening = ListeningClock::default();
                 self.frame.listened = Duration::ZERO;
@@ -436,6 +451,7 @@ impl Driver {
                 account,
                 position,
             } => {
+                self.history_repeated = false;
                 if let Err(error) = self.prepare_room(*entry, *account, position, sender) {
                     self.fail(error.into());
                 }
@@ -585,6 +601,7 @@ impl Driver {
     }
 
     fn stop(&mut self) -> Result<(), String> {
+        self.history_start = None;
         self.separate_listening(Instant::now());
         self.pending = None;
         self.stop_input()
@@ -649,6 +666,7 @@ impl Driver {
     }
 
     fn finish(&mut self) {
+        self.finish_history(ListeningOutcome::Completed);
         let now = Instant::now();
         if self.end_sleep_armed()
             || self
@@ -1250,6 +1268,7 @@ fn rapid_plays_keep_both_final_checkpoints_before_the_player_reads_them() {
             prefer_uncensored: false,
             output_mode: crate::playback::OutputMode::Shared,
             automatic: false,
+            launch: ListeningLaunch::Ordinary,
             source_start: Default::default(),
             preparation_revision: Default::default(),
         },
@@ -1338,6 +1357,7 @@ fn listening_checkpoint_acknowledges_after_the_final_frame_and_measurement() {
                 prefer_uncensored: false,
                 output_mode: crate::playback::OutputMode::Shared,
                 automatic: false,
+                launch: ListeningLaunch::Ordinary,
                 source_start: Default::default(),
                 preparation_revision: Default::default(),
             },

@@ -17,6 +17,16 @@ const MAX_SAMPLE_GAP: Duration = Duration::from_secs(3);
 const CHECKPOINT_INTERVAL: Duration = Duration::from_secs(5);
 static NEXT_PLAY: AtomicU64 = AtomicU64::new(0);
 
+pub(super) fn playback_id() -> String {
+    let time = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let process = std::process::id();
+    let occurrence = NEXT_PLAY.fetch_add(1, Ordering::Relaxed);
+    format!("{time}-{process}-{occurrence}")
+}
+
 #[derive(Default)]
 pub(super) struct ListeningClock {
     anchor: Option<(f64, Instant)>,
@@ -282,14 +292,8 @@ impl MeasuredPlay {
         metadata_account: Option<Account>,
         now: Instant,
     ) -> Self {
-        let time = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos();
-        let process = std::process::id();
-        let occurrence = NEXT_PLAY.fetch_add(1, Ordering::Relaxed);
         Self {
-            id: format!("{time}-{process}-{occurrence}"),
+            id: playback_id(),
             entry,
             account,
             metadata_account,

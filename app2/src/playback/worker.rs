@@ -9,9 +9,9 @@ use std::time::{Duration, Instant};
 use async_channel::Receiver;
 
 use super::{
-    AudioDevice, AudioSupport, DEFAULT_AUDIO_DEVICE, ListeningCheckpoint, ListeningStart,
-    Normalization, OutputMode, PlaybackMode, PollChange, PreparationRevision, QueueEntry,
-    SleepTimer, SoundDetails, SoundSource, SourcePreference, SourceStart, Status,
+    AudioDevice, AudioSupport, DEFAULT_AUDIO_DEVICE, ListeningCheckpoint, ListeningEvent,
+    ListeningLaunch, Normalization, OutputMode, PlaybackMode, PollChange, PreparationRevision,
+    QueueEntry, SleepTimer, SoundDetails, SoundSource, SourcePreference, SourceStart, Status,
     UpcomingPreparation,
 };
 
@@ -197,6 +197,7 @@ pub(super) enum Command {
         prefer_uncensored: bool,
         output_mode: OutputMode,
         automatic: bool,
+        launch: ListeningLaunch,
         source_start: SourceStart,
         preparation_revision: PreparationRevision,
     },
@@ -306,16 +307,16 @@ struct Signals {
     transition_requested: AtomicU64,
     closing: AtomicBool,
     soloist: AtomicBool,
-    starts: Mutex<Vec<ListeningStart>>,
+    history: Mutex<Vec<ListeningEvent>>,
     listening: Mutex<BTreeMap<(String, chrono::NaiveDate), ListeningCheckpoint>>,
 }
 
 impl Signals {
-    fn publish_start(&self, started: ListeningStart) {
-        self.starts
+    fn publish_history(&self, event: ListeningEvent) {
+        self.history
             .lock()
             .unwrap_or_else(|error| error.into_inner())
-            .push(started);
+            .push(event);
     }
 
     fn publish_listening(&self, checkpoints: Vec<ListeningCheckpoint>) {
@@ -340,10 +341,10 @@ pub(super) struct Worker {
 }
 
 impl Worker {
-    pub(super) fn take_listening_starts(&self) -> Vec<ListeningStart> {
+    pub(super) fn take_listening_events(&self) -> Vec<ListeningEvent> {
         let mut pending = self
             .signals
-            .starts
+            .history
             .lock()
             .unwrap_or_else(|error| error.into_inner());
         std::mem::take(&mut *pending)
