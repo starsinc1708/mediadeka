@@ -185,8 +185,10 @@ impl MainView {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
+        let direct = !self.workspace.on_settings();
         self.show_music_page(super::workspace::Page::Settings, window, cx);
         if self.workspace.on_settings() && !self.is_settings_login() && !self.soloist.is_open() {
+            self.settings_direct_entry |= direct;
             if self.settings_section != Some(section) || self.settings_advanced {
                 self.settings_section = Some(section);
                 self.settings_advanced = false;
@@ -214,6 +216,7 @@ impl MainView {
             self.request_workspace_focus(self.settings_advanced_focus.clone());
         } else {
             self.settings_section = None;
+            self.settings_direct_entry = false;
             self.request_workspace_focus(self.settings_sections[section as usize].clone());
         }
         self.reset_settings_scroll();

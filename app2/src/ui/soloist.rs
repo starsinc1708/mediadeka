@@ -16,7 +16,7 @@ use crate::{
     soloist::{self, PairProgress, Readiness},
 };
 
-use super::{MainView, player::Snapshot, workspace::Page};
+use super::{MainView, player::Snapshot};
 
 pub(super) struct SoloistUi {
     readiness: Option<Readiness>,
@@ -346,8 +346,7 @@ impl MainView {
             }
             (Some(Readiness::Installed { .. }), None) => {
                 self.close_soloist(window, cx);
-                self.show_music_page(Page::Settings, window, cx);
-                self.open_settings_connection(ProviderId::Spotify, window, cx);
+                self.open_provider_recovery(ProviderId::Spotify, window, cx);
             }
             (Some(Readiness::Ready { .. }), _) => self.finish_soloist(window, cx),
             (_, account) => self.run_soloist(Work::Install { account }, cx),
