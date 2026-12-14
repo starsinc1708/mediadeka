@@ -16,7 +16,7 @@ impl Decision<'_> {
                     _ => None,
                 });
             }
-            SourcePreference::Only(_) => return Ok(None),
+            SourcePreference::Only(_) | SourcePreference::PreferExplicit(_) => return Ok(None),
             SourcePreference::StrictProfile(provider, profile)
             | SourcePreference::ProfilePriority(provider, profile) => {
                 if let Some(account) = profile

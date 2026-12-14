@@ -1485,7 +1485,7 @@ impl Playback {
     }
 
     fn profile_source_preference(&self) -> SourcePreference {
-        match self.source_priority {
+        let preference = match self.source_priority {
             SourcePriority::Automatic => SourcePreference::Automatic,
             SourcePriority::Original | SourcePriority::Ordered => SourcePreference::Ranked {
                 original: self.source_priority == SourcePriority::Original,
@@ -1502,6 +1502,11 @@ impl Playback {
                 SourcePreference::StrictProfile(provider, self.source_profile.clone())
             }
             priority => SourcePreference::Priority(priority),
+        };
+        if self.prefer_uncensored && !preference.prefers_explicit() {
+            SourcePreference::PreferExplicit(Box::new(preference))
+        } else {
+            preference
         }
     }
 
@@ -1579,10 +1584,7 @@ impl Playback {
             }
             let preference = self.profile_source_preference();
             self.send(Command::Prefetch {
-                entries: if !self.video_holds_audio
-                    && !self.prefer_uncensored
-                    && preference.allows_prefetch()
-                {
+                entries: if !self.video_holds_audio && preference.allows_prefetch() {
                     self.upcoming()
                         .take(self.prefetch_count())
                         .cloned()
@@ -1618,7 +1620,7 @@ impl Playback {
             return None;
         }
         let source_preference = self.profile_source_preference();
-        if self.prefer_uncensored || !source_preference.uses_direct_local_file() {
+        if !source_preference.prefers_explicit() && !source_preference.uses_direct_local_file() {
             return None;
         }
         Some(TransitionPlan {

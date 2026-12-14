@@ -460,13 +460,7 @@ fn resolve(
     decision.check_cancelled()?;
     let store = open_store();
     if request.prefer_uncensored
-        || matches!(
-            request.preference,
-            SourcePreference::Ranked {
-                uncensored: true,
-                ..
-            }
-        )
+        || request.preference.prefers_explicit()
         || store.as_ref().is_ok_and(|store| {
             version::cached_recording_version(store, &request.entry) == ContentVersion::Explicit
         })
@@ -844,11 +838,14 @@ fn speculative(
     crate::telemetry::prefetch_body_bytes(|| {
         crate::providers::yield_to_playback(cancelled).ok()?;
         let store = Store::open_default().ok()?;
-        if version::cached_recording_version(&store, entry) == ContentVersion::Explicit {
-            return None;
-        }
         let mut decision = Decision::new(cancelled, &[], false, Preparation::Prefetch);
-        decision.prepare(&store, entry, preference).ok().flatten()
+        if preference.prefers_explicit()
+            || version::cached_recording_version(&store, entry) == ContentVersion::Explicit
+        {
+            version::prepare(&store, entry, preference, decision)
+        } else {
+            decision.prepare(&store, entry, preference).ok().flatten()
+        }
     })
     .0
 }
@@ -1254,19 +1251,21 @@ impl<'a> Decision<'a> {
                     .ok_or(crate::tr!("playback.source-profile-disconnected"))?
             };
             let credentials = bound_credentials(store, &account)?;
-            if let Some(stream) = prefetched.take_if(|stream| {
+            if let Some(mut stream) = prefetched.take_if(|stream| {
                 stream.candidate == candidate
                     && stream
                         .account
                         .as_ref()
                         .is_some_and(|prepared| account.same_binding(prepared))
             }) {
-                return Ok((stream.input, None, stream.quality, account));
+                stream.account = Some(account);
+                stream.metadata_account = metadata_account;
+                return Ok(stream);
             }
-            if provider == ProviderId::Spotify {
+            let (input, declared_format, quality, source) = if provider == ProviderId::Spotify {
                 let uri = SpotifyUri::from_uri(&format!("spotify:track:{id}"))
                     .map_err(|_| crate::tr!("playback.spotify-track-id-invalid"))?;
-                return SoloistAudio::prepare(
+                let audio = SoloistAudio::prepare(
                     uri,
                     entry
                         .track
@@ -1275,81 +1274,66 @@ impl<'a> Decision<'a> {
                     profile.to_owned(),
                     self.cancelled,
                     self.preparation,
-                )
-                .map(|audio| (Input::Soloist(audio), None, None, account));
-            }
-            let offer = if uncensored {
-                providers::yandex::uncensored_stream(
-                    &credentials,
-                    &account.profile,
-                    id,
-                    Instant::now() + UNCENSORED_RESOLVE_TIMEOUT,
-                    self.cancelled,
-                )
+                )?;
+                (Input::Soloist(audio), None, None, SoundSource::Soloist)
             } else {
-                let economical =
-                    matches!(provider, ProviderId::YandexMusic | ProviderId::SoundCloud)
-                        && store
-                            .sound_preferences()
-                            .is_ok_and(|settings| settings.playback.economical_streaming);
-                providers::direct_stream(
-                    provider,
-                    Some(&credentials),
-                    id,
-                    economical,
-                    self.cancelled,
-                )
-            }
-            .map_err(|error| error.to_string())?;
-            match offer {
-                StreamOffer::Full(stream) => {
-                    valid_url(&stream.url)?;
-                    let quality =
-                        declared_stream_quality(stream.codec.as_deref(), stream.bitrate_kbps);
-                    let mut format = stream.codec;
-                    if let Some(kbps) = stream.bitrate_kbps {
-                        let value = crate::localization::active().integer(u64::from(kbps));
-                        let bitrate = crate::trf!("units.kilobits-per-second", value);
-                        format = Some(
-                            format.map_or(bitrate.clone(), |codec| format!("{codec}, {bitrate}")),
-                        );
+                let offer = if uncensored {
+                    providers::yandex::uncensored_stream(
+                        &credentials,
+                        &account.profile,
+                        id,
+                        Instant::now() + UNCENSORED_RESOLVE_TIMEOUT,
+                        self.cancelled,
+                    )
+                } else {
+                    let economical =
+                        matches!(provider, ProviderId::YandexMusic | ProviderId::SoundCloud)
+                            && store
+                                .sound_preferences()
+                                .is_ok_and(|settings| settings.playback.economical_streaming);
+                    providers::direct_stream(
+                        provider,
+                        Some(&credentials),
+                        id,
+                        economical,
+                        self.cancelled,
+                    )
+                }
+                .map_err(|error| error.to_string())?;
+                let (input, format, quality) = match offer {
+                    StreamOffer::Full(stream) => {
+                        valid_url(&stream.url)?;
+                        let quality =
+                            declared_stream_quality(stream.codec.as_deref(), stream.bitrate_kbps);
+                        let mut format = stream.codec;
+                        if let Some(kbps) = stream.bitrate_kbps {
+                            let value = crate::localization::active().integer(u64::from(kbps));
+                            let bitrate = crate::trf!("units.kilobits-per-second", value);
+                            format =
+                                Some(format.map_or(bitrate.clone(), |codec| {
+                                    format!("{codec}, {bitrate}")
+                                }));
+                        }
+                        (
+                            Input::Mpv {
+                                url: stream.url,
+                                headers: stream.headers,
+                            },
+                            format,
+                            quality,
+                        )
                     }
-                    Ok((
-                        Input::Mpv {
-                            url: stream.url,
-                            headers: stream.headers,
-                        },
-                        format,
-                        quality,
-                        account,
-                    ))
-                }
-                StreamOffer::OpenSubsonic(stream) if !uncensored => {
-                    Ok((Input::OpenSubsonic(stream), None, None, account))
-                }
-                _ => Err(crate::tr!("playback.source-preview-only").into()),
-            }
-        })()
-        .and_then(|resolved| {
-            if store
-                .account_binding_is_current(&resolved.3)
-                .unwrap_or(false)
-            {
-                Ok(resolved)
-            } else {
-                Err(crate::tr!("playback.source-binding-changed").into())
-            }
-        });
-        self.check_cancelled()?;
-        let source = match &result {
-            Ok((Input::Soloist(_), ..)) => SoundSource::Soloist,
-            _ => SoundSource::Stream(provider),
-        };
-        match result {
-            Ok((input, declared_format, quality, account)) => Ok(Some(Resolved {
+                    StreamOffer::OpenSubsonic(stream) if !uncensored => {
+                        (Input::OpenSubsonic(stream), None, None)
+                    }
+                    _ => return Err(crate::tr!("playback.source-preview-only").into()),
+                };
+                (input, format, quality, SoundSource::Stream(provider))
+            };
+            Ok(Resolved {
                 input,
                 source,
-                candidate,
+                candidate: candidate.clone(),
                 reason: declared_format.map_or_else(
                     || reason.to_owned(),
                     |format| crate::trf!("playback.source-declared-format", reason, format),
@@ -1365,7 +1349,22 @@ impl<'a> Decision<'a> {
                     ContentVersion::Unknown
                 },
                 fallback: None,
-            })),
+            })
+        })()
+        .and_then(|resolved| {
+            if resolved
+                .account
+                .as_ref()
+                .is_some_and(|account| store.account_binding_is_current(account).unwrap_or(false))
+            {
+                Ok(resolved)
+            } else {
+                Err(crate::tr!("playback.source-binding-changed").into())
+            }
+        });
+        self.check_cancelled()?;
+        match result {
+            Ok(resolved) => Ok(Some(resolved)),
             Err(_) if uncensored => Ok(None),
             Err(error) => {
                 self.setup_failure |= matches!(error, Failure::SoloistSetup(_));
