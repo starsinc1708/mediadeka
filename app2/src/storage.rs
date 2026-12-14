@@ -282,6 +282,7 @@ const MIGRATIONS: &[&[&str]] = &[
     &[collection_layout::PLAYLIST_COLUMN_WIDTHS_MIGRATION],
     &[transfer::MIGRATION],
     &[smart_playlists::ACCOUNT_BINDING_MIGRATION],
+    &[playlists::EMBEDDED_COVER_MIGRATION],
 ];
 
 #[derive(Clone, Debug)]

@@ -136,6 +136,8 @@ def verify(binary, mode):
             for denied_input in (
                 b"",
                 request(port, output, ip=b"\0\0\0\0"),
+                request(port, output, ip=socket.inet_aton("192.0.2.10")),
+                request(port, output, ip=socket.inet_aton("10.99.0.1")),
                 request(port, output, extra=b"surplus"),
                 request(0, output),
                 request(port, output, index=2),

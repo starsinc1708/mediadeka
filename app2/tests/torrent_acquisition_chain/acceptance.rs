@@ -26,6 +26,73 @@ pub(crate) fn catalog(dir: &Path, peer: &TcpListener) -> (std::path::PathBuf, St
     catalog_for(dir, peer, TORRENT, HASH, &[FIRST, SECOND])
 }
 
+fn author_album(endpoint: std::net::SocketAddr, destination: &Path) -> super::ExportedCatalog {
+    let sender = tempfile::tempdir().unwrap();
+    let album = sender.path().join("Generated tones");
+    fs::create_dir(&album).unwrap();
+    fs::write(album.join("one.flac"), FIRST).unwrap();
+    let two = album.join("two.flac");
+    fs::write(&two, SECOND).unwrap();
+    let torrent = sender.path().join("original.torrent");
+    fs::write(
+        &torrent,
+        [b"d7:comment7:fixture".as_slice(), &TORRENT[1..]].concat(),
+    )
+    .unwrap();
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let export = |confirmed| {
+        super::export_owned_catalog(
+            &torrent,
+            sender.path(),
+            destination,
+            endpoint,
+            "Fixture author",
+            confirmed,
+            &stop,
+        )
+    };
+    assert!(export(false).is_err());
+    let mut forged = SECOND.to_vec();
+    *forged.last_mut().unwrap() ^= 1;
+    fs::write(&two, forged).unwrap();
+    assert!(export(true).is_err());
+    assert_eq!(fs::read_dir(destination).unwrap().count(), 0);
+    fs::write(&two, SECOND).unwrap();
+    let exported = export(true).unwrap();
+    sender.close().unwrap();
+    exported
+}
+
+#[test]
+fn owner_exports_a_searchable_release_for_a_clean_recipient_without_the_originals() {
+    let peer = TcpListener::bind("127.0.0.1:0").unwrap();
+    peer.set_nonblocking(true).unwrap();
+    let delivery = tempfile::tempdir().unwrap();
+    let exported = author_album(peer.local_addr().unwrap(), delivery.path());
+    assert_eq!(fs::read_dir(&exported.directory).unwrap().count(), 2);
+    let manifest = exported.directory.join("catalog.json");
+    let recipient = tempfile::tempdir().unwrap();
+    let preview = preview(&manifest).unwrap();
+    assert!(super::install_catalog(recipient.path(), &preview, &"1".repeat(64)).is_err());
+    super::install_catalog(recipient.path(), &preview, &exported.pin).unwrap();
+    let query = super::TorrentSearchQuery {
+        artist: Some("Generated tones".into()),
+        album: Some("Mediadeka loopback".into()),
+        ..Default::default()
+    };
+    let hits = super::search_authorized_torrents(recipient.path(), &query).unwrap();
+    let [hit] = hits.as_slice() else {
+        panic!("one transferred release should match on the new profile");
+    };
+    assert_eq!(hit.file_indices, [0, 1]);
+    assert_eq!(hit.size_bytes, (FIRST.len() + SECOND.len()) as u64);
+    assert!(!recipient.path().join("torrent-acquisition").exists());
+    assert_eq!(
+        peer.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+}
+
 fn catalog_for(
     dir: &Path,
     peer: &TcpListener,
@@ -334,6 +401,33 @@ fn paused_job_stays_paused_on_reopen_until_cancelled() {
     command(dir.path(), id, super::Action::Cancel).unwrap();
     wait(dir.path(), id, JobState::Cancelled);
     assert!(command(dir.path(), id, super::Action::Resume).is_err());
+}
+
+#[test]
+fn polling_retries_recovery_after_the_previous_runner_releases_its_lease() {
+    let profile = tempfile::tempdir().unwrap();
+    let store = super::JobStore::open(profile.path()).unwrap();
+    let invalid_receipt = b"unreadable receipt fixture";
+    let id = store
+        .enqueue_approved(
+            [6; 20],
+            super::digest(invalid_receipt),
+            &[(0, 100)],
+            invalid_receipt,
+            &[],
+        )
+        .unwrap()[0];
+    let lease = store.claim(id).unwrap();
+    snapshot(profile.path()).unwrap();
+    wait_idle(profile.path());
+    assert_eq!(store.get(id).unwrap().state, JobState::Downloading);
+    drop(lease);
+    assert_eq!(
+        snapshot(profile.path()).unwrap()[0].state,
+        JobState::Downloading
+    );
+    wait(profile.path(), id, JobState::Failed);
+    wait_idle(profile.path());
 }
 
 #[test]

@@ -59,20 +59,37 @@ impl MainView {
                     .children(self.acquisition_index_options(editable, cx))
                     .children(self.acquisition_connected_catalog_options(editable, cx))
             })
+            .child(
+                Chip::new("acq-manual-sources", crate::tr!("acq.manual-sources"))
+                    .size(Size::Sm)
+                    .tab_order(710)
+                    .checked(pane.manual_sources)
+                    .when(interactive, |chip| {
+                        chip.on_change(cx.listener(|view, _, _, cx| {
+                            let pane = &mut view.acquisition;
+                            pane.manual_sources = !pane.manual_sources;
+                            cx.notify();
+                        }))
+                    }),
+            )
+            .when(pane.manual_sources || pane.technical_details, |section| {
+                section.child(self.acquisition_manual_sources(editable, cx))
+            })
             .when_some(pane.notice.as_ref(), |section, (message, tone)| {
-                let message = if matches!(tone, Tone::Error) && !pane.technical_details {
+                let message = if matches!(tone, Tone::Error)
+                    && !pane.technical_details
+                    && !pane.manual_sources
+                {
                     crate::tr!("acq.music-action-failed").to_owned()
                 } else {
                     message.clone()
                 };
                 section.child(presentation::state("acq-notice", message, *tone, cx))
             })
-            .when(pane.selected_hit.is_some(), |section| {
-                section.when_some(pane.preview.as_deref(), |section, preview| {
-                    section
-                        .child(self.acquisition_selection_anchor(cx))
-                        .child(self.acquisition_selection(preview, editable, cx))
-                })
+            .when_some(pane.preview.as_deref(), |section, preview| {
+                section
+                    .child(self.acquisition_selection_anchor(cx))
+                    .child(self.acquisition_selection(preview, editable, cx))
             })
             .child(
                 Chip::new("acq-technical-details", crate::tr!("acq.music-technical"))
@@ -95,78 +112,69 @@ impl MainView {
 
     fn acquisition_advanced(&self, interactive: bool, editable: bool, cx: &Context<Self>) -> Div {
         let pane = &self.acquisition;
-        let glass = self.glass_controls(cx);
         presentation::subgroup(cx)
             .child(presentation::note(crate::tr!("acq.description"), cx))
             .when(pane.request.is_some(), |section| {
                 section.child(self.acquisition_discovery(interactive, cx))
             })
             .child(self.acquisition_network_catalogs(interactive, cx))
-            .child(self.acquisition_catalogs(editable, cx))
             .child(
-                presentation::stack()
-                    .child(presentation::note(crate::tr!("acq.locator-hint"), cx))
-                    .child(div().min_w_0().child(pane.locator.clone()))
-                    .child(
-                        presentation::actions()
-                            .child(
-                                action(
-                                    glass,
-                                    "acq-find-magnet".into(),
-                                    crate::tr!("acq.find-magnet"),
-                                    709,
-                                    editable,
-                                )
-                                .on_click(cx.listener(
-                                    |view, _, _, cx| {
-                                        view.intake_registered_source(false, cx);
-                                    },
-                                )),
-                            )
-                            .child(
-                                action(
-                                    glass,
-                                    "acq-choose-torrent".into(),
-                                    crate::tr!("acq.choose-torrent"),
-                                    710,
-                                    editable,
-                                )
-                                .on_click(cx.listener(
-                                    |view, _, _, cx| {
-                                        view.intake_registered_source(true, cx);
-                                    },
-                                )),
-                            ),
-                    ),
+                action(
+                    self.glass_controls(cx),
+                    "acq-refresh".into(),
+                    crate::tr!("settings.storage.refresh"),
+                    711,
+                    editable,
+                )
+                .on_click(cx.listener(|view, _, _, cx| view.refresh_acquisition(cx))),
             )
+    }
+
+    fn acquisition_manual_sources(&self, editable: bool, cx: &Context<Self>) -> Div {
+        let pane = &self.acquisition;
+        let glass = self.glass_controls(cx);
+        presentation::subgroup(cx)
+            .child(presentation::note(crate::tr!("acq.locator-hint"), cx))
+            .child(div().min_w_0().child(pane.locator.clone()))
             .child(
                 presentation::actions()
                     .child(
                         action(
                             glass,
-                            "acq-open".into(),
-                            crate::tr!("acq.choose"),
-                            710,
+                            "acq-find-magnet".into(),
+                            crate::tr!("acq.find-magnet"),
+                            711,
                             editable,
                         )
-                        .on_click(cx.listener(|view, _, _, cx| view.choose_acquisition(cx))),
+                        .on_click(
+                            cx.listener(|view, _, _, cx| view.intake_registered_source(false, cx)),
+                        ),
                     )
                     .child(
                         action(
                             glass,
-                            "acq-refresh".into(),
-                            crate::tr!("settings.storage.refresh"),
-                            711,
+                            "acq-choose-torrent".into(),
+                            crate::tr!("acq.choose-torrent"),
+                            712,
                             editable,
                         )
-                        .on_click(cx.listener(|view, _, _, cx| view.refresh_acquisition(cx))),
+                        .on_click(
+                            cx.listener(|view, _, _, cx| view.intake_registered_source(true, cx)),
+                        ),
+                    )
+                    .child(
+                        action(
+                            glass,
+                            "acq-open".into(),
+                            crate::tr!("acq.choose"),
+                            713,
+                            editable,
+                        )
+                        .on_click(cx.listener(|view, _, _, cx| view.choose_acquisition(cx))),
                     ),
             )
-            .when(pane.selected_hit.is_none(), |section| {
-                section.when_some(pane.preview.as_deref(), |section, preview| {
-                    section.child(self.acquisition_selection(preview, editable, cx))
-                })
-            })
+            .child(self.acquisition_catalogs(editable, cx))
+            .child(self.acquisition_catalog_export(editable, cx))
     }
 
     fn acquisition_selection(&self, preview: &Preview, editable: bool, cx: &Context<Self>) -> Div {

@@ -6,7 +6,7 @@ pub(crate) use preflight::{
 use std::{collections::BTreeSet, path::Path};
 
 use super::{
-    Preview, PreviewOrigin, TorrentSearchHit, accept, catalog_preview, sources,
+    Preview, PreviewOrigin, TorrentSearchHit, accept, catalog_preview, reviewed_file_size, sources,
     torrent::TorrentManifest,
 };
 
@@ -93,15 +93,8 @@ fn checked_preview(
         let approved = catalog.approve(&hit.catalog_pin, &source.id, true, false)?;
         let bytes = sources::read_registered_metainfo(profile_dir, &hit.catalog_pin, &approved)?;
         let manifest = TorrentManifest::admit(&approved, &bytes, candidate.magnet.as_deref())?;
-        if source.files.iter().any(|file| {
-            manifest
-                .files()
-                .get(file.index as usize)
-                .is_none_or(|entry| {
-                    entry.index != file.index as usize || entry.length != file.bytes
-                })
-        }) {
-            return Err("The saved torrent does not match the offered files".into());
+        for file in &source.files {
+            reviewed_file_size(&manifest, &approved, file.index as usize)?;
         }
     }
     let complete = source_file_count == source.files.len();

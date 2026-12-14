@@ -249,7 +249,7 @@ const CANONICAL_TRACK: &str = "JOIN local_playlist_track AS track ON track.rowid
     ORDER BY occurrence.added, occurrence.playlist_id, occurrence.ordinal
     LIMIT 1
 )";
-const MATCHED_TRACK_COLUMNS: &str = "track.path, track.title, track.artist, track.album, track.duration, track.added, track.playlist_id";
+const MATCHED_TRACK_COLUMNS: &str = "track.path, track.title, track.artist, track.album, track.duration, track.added, track.playlist_id, track.embedded_cover_sha256";
 const FUZZY_CANDIDATES: i64 = 400;
 
 impl Store {
