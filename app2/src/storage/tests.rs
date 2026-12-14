@@ -1461,6 +1461,8 @@ fn disconnecting_an_account_removes_only_its_scoped_rows() {
 
 #[test]
 fn disconnecting_last_provider_preserves_local_data_and_live_catalog_redirects() {
+    use std::sync::atomic::AtomicBool;
+
     use crate::{
         music::{CatalogBinding, ObjectKind, ObjectRef, likes::LikeIdentity},
         playback::SoundSource,
