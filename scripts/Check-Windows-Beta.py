@@ -15,6 +15,13 @@ ROOT = Path(__file__).resolve().parents[1]
 PREVIOUS_SHA256 = "b7a34e20d484949146df6472fa256ff823f6b5d82188c32f13d046a476d0faea"
 PREVIOUS_REVISION = "119bbc70ff35348d5a5563a6cd2af700fe7d9377"
 DATABASE = "mediadeka.sqlite3"
+PROFILE_PREFERENCES_DEFAULTS = {
+    "display_name": "",
+    "auto_refresh": 1,
+    "download_folder": None,
+    "download_mib_per_second": 0,
+    "interface_size": 100,
+}
 
 
 def require(condition, message):
@@ -61,6 +68,9 @@ def export(executable, profile, evidence, env, version, expected=0):
     snapshot = read_json(evidence)
     require(snapshot["app_version"] == version, f"Unexpected application version in {evidence}")
     require(snapshot["format"] == "mediadeka-profile-backup", f"Unexpected format in {evidence}")
+    if snapshot["schema_version"] >= 74:
+        require(snapshot["sections"]["settings"].get("local_preferences") is None,
+                "The installed application exported customized preferences for an unchanged profile")
     return snapshot["schema_version"]
 
 
@@ -126,6 +136,19 @@ def seed_previous(profile, track):
         db.execute("INSERT INTO favorite_track VALUES ('local', '', '', ?)", (str(track),))
 
 
+def verify_profile_preference_defaults(db):
+    columns = ", ".join(PROFILE_PREFERENCES_DEFAULTS)
+    defaults = tuple(PROFILE_PREFERENCES_DEFAULTS.values())
+    actual = db.execute(f"SELECT {columns} FROM profile_preferences").fetchall()
+    require(actual in ([], [defaults]), "Unexpected persisted preferences after profile migration")
+    ddl = db.execute("SELECT sql FROM sqlite_schema WHERE name='profile_preferences' AND type='table'").fetchone()
+    require(ddl is not None, "Missing profile preferences table")
+    with closing(sqlite3.connect(":memory:")) as scratch:
+        scratch.execute(ddl[0])
+        row = scratch.execute(f"INSERT INTO profile_preferences DEFAULT VALUES RETURNING {columns}").fetchone()
+    require(row == defaults, f"Profile preferences defaults differ: {row}")
+
+
 def profile_state(profile, schema, allow_unset_guest=False):
     with sqlite_connection(profile) as db:
         require(db.execute("PRAGMA user_version").fetchone() == (schema,), f"Wrong schema in {profile}")
@@ -144,6 +167,8 @@ def profile_state(profile, schema, allow_unset_guest=False):
             require(db.execute("""SELECT count(*) FROM local_playlist_track
                                   WHERE embedded_cover_sha256 IS NOT NULL""").fetchone() == (0,),
                     "Migration assigned an unverified embedded cover to a legacy track")
+        if schema >= 74:
+            verify_profile_preference_defaults(db)
         smart = "smart_playlist" if schema == 71 else "smart_playlist_rule"
         queries = {
             "local_playlist": "SELECT id, name FROM local_playlist ORDER BY id",
@@ -267,6 +292,7 @@ def main():
                   legacy_welcome_used=args.legacy_welcome and not args.headless,
                   previous_archive_sha256=PREVIOUS_SHA256, previous_executable_sha256=digest(old),
                   migration=[old_schema, schema], preserved_sections=list(before), media_sha256=audio_hash,
+                  profile_preferences_defaults=PROFILE_PREFERENCES_DEFAULTS if schema >= 74 else None,
                   connected_accounts=0, clean_desktop_launches=0 if args.headless else 2,
                   migrated_desktop_launches=0 if args.headless else 2, rollback_desktop_launches=0 if args.headless else 1,
                   verified_worker="installed worker, owned FLAC on loopback")
