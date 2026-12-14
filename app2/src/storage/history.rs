@@ -1,7 +1,11 @@
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
+use serde_json::Value;
+
+#[cfg(test)]
+use crate::playback::SoundStarted;
 
 use crate::{
-    playback::{SoundDetails, SoundSource, SoundStarted},
+    playback::{ListeningStart, SoundDetails, SoundSource},
     playlist::{PlaylistKey, PlaylistTrack},
     providers::ProviderId,
 };
@@ -111,14 +115,77 @@ pub(crate) struct HistoryUpdate {
 }
 
 impl Store {
+    #[cfg(test)]
     pub(crate) fn record_sound(&self, started: &SoundStarted) -> Result<()> {
-        self.write_sound(
-            &started.entry.playlist,
-            &started.entry.track,
-            started.source,
-            Some(&started.details),
-            started.started_at,
-        )
+        self.record_sounds(&[ListeningStart {
+            entry: started.entry.clone(),
+            source: started.source,
+            details: started.details.clone(),
+            started_at: started.started_at,
+        }])
+    }
+
+    pub(crate) fn record_sounds(&self, starts: &[ListeningStart]) -> Result<()> {
+        let mut connection = self.connect()?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        for started in starts {
+            insert_sound(
+                &transaction,
+                &started.entry.playlist,
+                &started.entry.track,
+                started.source,
+                Some(&started.details),
+                started.started_at.timestamp(),
+            )?;
+        }
+        prune_history(&transaction)?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    pub(crate) fn delete_history_entry(&self, id: i64) -> Result<()> {
+        self.connect()?
+            .execute("DELETE FROM listening_history WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    pub(super) fn redact_account_history(
+        connection: &rusqlite::Connection,
+        provider: ProviderId,
+        profile: &str,
+    ) -> Result<()> {
+        let mut statement = connection.prepare(
+            "SELECT id, playlist_id, track, sound_details FROM listening_history
+             WHERE provider = ?1 AND profile_id = ?2",
+        )?;
+        let rows = statement
+            .query_map(params![provider.as_str(), profile], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        for (id, playlist, track, details) in rows {
+            let playlist_update = redacted_url(&playlist);
+            let track_update = redact_json(&track, redact_track_urls)?;
+            let details_update = details
+                .as_deref()
+                .map(|details| redact_json(details, redact_sound_details))
+                .transpose()?
+                .flatten();
+            if playlist_update.is_some() || track_update.is_some() || details_update.is_some() {
+                connection.execute(
+                    "UPDATE listening_history SET playlist_id = COALESCE(?2, playlist_id),
+                     track = COALESCE(?3, track), sound_details = COALESCE(?4, sound_details)
+                     WHERE id = ?1",
+                    params![id, playlist_update, track_update, details_update],
+                )?;
+            }
+        }
+        Ok(())
     }
 
     #[cfg(any(test, feature = "capture"))]
@@ -128,49 +195,17 @@ impl Store {
         track: &PlaylistTrack,
         source: SoundSource,
     ) -> Result<()> {
-        self.write_sound(key, track, source, None, chrono::Utc::now().timestamp())
-    }
-
-    /// Record the start of a playable entry. The timestamp is the current
-    /// wall clock in whole UTC seconds; the local view is derived on read.
-    fn write_sound(
-        &self,
-        key: &PlaylistKey,
-        track: &PlaylistTrack,
-        source: SoundSource,
-        details: Option<&SoundDetails>,
-        started: i64,
-    ) -> Result<()> {
-        let (kind, provider, profile, playlist_id, platform) = key_columns(key)?;
-        let (source_kind, source_provider) = source_columns(source);
-        let track = serde_json::to_string(track)?;
-        let details = details.map(serde_json::to_string).transpose()?;
         let mut connection = self.connect()?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        transaction.execute(
-            "INSERT INTO listening_history
-                (started, playlist_kind, provider, profile_id, playlist_id, platform,
-                 source_kind, source_provider, track, sound_details)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-            params![
-                started,
-                kind,
-                provider,
-                profile,
-                playlist_id,
-                platform,
-                source_kind,
-                source_provider,
-                track,
-                details,
-            ],
+        insert_sound(
+            &transaction,
+            key,
+            track,
+            source,
+            None,
+            chrono::Utc::now().timestamp(),
         )?;
-        transaction.execute(
-            "DELETE FROM listening_history WHERE id NOT IN (
-                SELECT id FROM listening_history ORDER BY started DESC, id DESC LIMIT ?1
-             )",
-            [LIMIT as i64],
-        )?;
+        prune_history(&transaction)?;
         transaction.commit()?;
         Ok(())
     }
@@ -264,6 +299,156 @@ impl Store {
     }
 }
 
+fn insert_sound(
+    connection: &rusqlite::Connection,
+    key: &PlaylistKey,
+    track: &PlaylistTrack,
+    source: SoundSource,
+    details: Option<&SoundDetails>,
+    started: i64,
+) -> Result<()> {
+    let (kind, provider, profile, playlist_id, platform) = key_columns(key)?;
+    let (source_kind, source_provider) = source_columns(source);
+    let safe_playlist_id = redacted_url(&playlist_id);
+    let mut track = serde_json::to_value(track)?;
+    redact_track_urls(&mut track);
+    let track = serde_json::to_string(&track)?;
+    let details = details
+        .map(|details| {
+            let mut value = serde_json::to_value(details)?;
+            redact_sound_details(&mut value);
+            serde_json::to_string(&value)
+        })
+        .transpose()?;
+    connection.execute(
+        "INSERT INTO listening_history
+            (started, playlist_kind, provider, profile_id, playlist_id, platform,
+             source_kind, source_provider, track, sound_details)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        params![
+            started,
+            kind,
+            provider,
+            profile,
+            safe_playlist_id.as_deref().unwrap_or(&playlist_id),
+            platform,
+            source_kind,
+            source_provider,
+            track,
+            details,
+        ],
+    )?;
+    Ok(())
+}
+
+fn redact_json(json: &str, scrub: fn(&mut Value) -> bool) -> Result<Option<String>> {
+    let Ok(mut value) = serde_json::from_str(json) else {
+        return Ok(None);
+    };
+    Ok(scrub(&mut value)
+        .then(|| serde_json::to_string(&value))
+        .transpose()?)
+}
+
+fn redact_track_urls(track: &mut Value) -> bool {
+    let private_media = track
+        .pointer("/media/Url")
+        .and_then(Value::as_str)
+        .and_then(redacted_url)
+        .is_some();
+    let private_artwork = track
+        .get("artwork")
+        .and_then(Value::as_str)
+        .and_then(redacted_url)
+        .is_some();
+    if private_media {
+        track["media"] = Value::Null;
+    }
+    if private_artwork {
+        track["artwork"] = Value::Null;
+    }
+    redact_url_values(track) || private_media || private_artwork
+}
+
+fn redact_sound_details(details: &mut Value) -> bool {
+    let Some(details) = details.as_object_mut() else {
+        return false;
+    };
+    let profile = details.remove("audio_profile").is_some();
+    let diagnostic_url = details
+        .get("reason")
+        .and_then(Value::as_str)
+        .is_some_and(|reason| reason.contains("://"));
+    if diagnostic_url {
+        details.remove("reason");
+    }
+    profile || diagnostic_url
+}
+
+fn redact_url_values(value: &mut Value) -> bool {
+    match value {
+        Value::String(text) => {
+            if let Some(redacted) = redacted_url(text) {
+                *text = redacted;
+                return true;
+            }
+            false
+        }
+        Value::Array(values) => values
+            .iter_mut()
+            .fold(false, |changed, value| redact_url_values(value) || changed),
+        Value::Object(object) => object
+            .values_mut()
+            .fold(false, |changed, value| redact_url_values(value) || changed),
+        _ => false,
+    }
+}
+
+fn redacted_url(text: &str) -> Option<String> {
+    let mut url = url::Url::parse(text).ok()?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return None;
+    }
+    let subsonic = url.path().contains("/rest/");
+    let sensitive = |name: &str| {
+        let name = name.to_ascii_lowercase().replace('-', "_");
+        name.contains("token")
+            || name.contains("password")
+            || name.contains("signature")
+            || name.starts_with("x_amz_")
+            || name.starts_with("x_goog_")
+            || matches!(
+                name.as_str(),
+                "api_key" | "apikey" | "auth" | "authorization" | "credential" | "secret" | "sig"
+            )
+            || subsonic && matches!(name.as_str(), "p" | "s" | "t" | "u")
+    };
+    let private = !url.username().is_empty()
+        || url.password().is_some()
+        || url.query_pairs().any(|(name, _)| sensitive(&name))
+        || url.fragment().is_some_and(|fragment| {
+            url::form_urlencoded::parse(fragment.as_bytes()).any(|(name, _)| sensitive(&name))
+        });
+    if !private {
+        return None;
+    }
+    url.set_username("").ok()?;
+    url.set_password(None).ok()?;
+    url.set_query(None);
+    url.set_fragment(None);
+    Some(url.into())
+}
+
+fn prune_history(connection: &rusqlite::Connection) -> Result<()> {
+    connection.execute(
+        "DELETE FROM listening_history WHERE id NOT IN (
+            SELECT id FROM listening_history ORDER BY started DESC, id DESC LIMIT ?1
+         )",
+        [LIMIT as i64],
+    )?;
+    Ok(())
+}
+
 type HistoryColumns = (
     String,
     String,
@@ -318,14 +503,22 @@ fn history_record(
         started,
     ): HistoryColumns,
 ) -> Result<HistoryRecord> {
-    let key = key_from_columns(&kind, &provider, &profile, &playlist_id)?;
+    let safe_playlist_id = redacted_url(&playlist_id);
+    let key = key_from_columns(
+        &kind,
+        &provider,
+        &profile,
+        safe_playlist_id.as_deref().unwrap_or(&playlist_id),
+    )?;
     let platform = if platform.is_empty() {
         None
     } else {
         Some(provider_id(&platform)?)
     };
     let source = source_from_columns(&source_kind, &source_provider)?;
-    let track = serde_json::from_str(&track)?;
+    let mut track: Value = serde_json::from_str(&track)?;
+    redact_track_urls(&mut track);
+    let track = serde_json::from_value(track)?;
     Ok(HistoryRecord {
         id,
         started,
@@ -335,7 +528,11 @@ fn history_record(
         source,
         details: details
             .as_deref()
-            .map(serde_json::from_str)
+            .map(|details| {
+                let mut value = serde_json::from_str(details)?;
+                redact_sound_details(&mut value);
+                serde_json::from_value(value)
+            })
             .transpose()?
             .unwrap_or_default(),
         time,
@@ -455,6 +652,72 @@ mod tests {
     }
 
     #[test]
+    fn deleting_one_start_preserves_the_other_occurrences_on_reopen() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        let track = entry("Repeated");
+        for _ in 0..3 {
+            store
+                .record_history(&PlaylistKey::Local(1), &track, SoundSource::LocalFile)
+                .unwrap();
+        }
+        let rows = store.listening_history().unwrap();
+        let [newest, removed, oldest] = rows.as_slice() else {
+            panic!("expected three distinct launches");
+        };
+        store.delete_history_entry(removed.id).unwrap();
+        store.delete_history_entry(removed.id).unwrap();
+        let reopened = Store::open(directory.path()).unwrap();
+        assert_eq!(
+            reopened
+                .listening_history()
+                .unwrap()
+                .iter()
+                .map(|row| row.id)
+                .collect::<Vec<_>>(),
+            [newest.id, oldest.id]
+        );
+    }
+
+    #[test]
+    fn new_history_keeps_public_links_but_drops_credential_bearing_media_and_artwork() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        let key = PlaylistKey::Local(1);
+        let mut private = entry("Private");
+        private.media = Some(Media::Url(
+            "https://example.test/stream?track=4&%61pi_key=fixture-secret".into(),
+        ));
+        private.artwork =
+            Some("https://example.test/artwork?X-Amz-Signature=fixture-secret".into());
+        private.id = "https://name:fixture-secret@example.test/track/4".into();
+        store
+            .record_history(&key, &private, SoundSource::Link)
+            .unwrap();
+        let mut public = entry("Public");
+        public.media = Some(Media::Url("https://example.test/stream?track=5".into()));
+        store
+            .record_history(&key, &public, SoundSource::Link)
+            .unwrap();
+
+        let rows = store.listening_history().unwrap();
+        assert_eq!(rows[0].track, public);
+        assert_eq!(rows[1].track.id, "https://example.test/track/4");
+        assert!(rows[1].track.media.is_none());
+        assert!(rows[1].track.artwork.is_none());
+        let unredacted: i64 = store
+            .connect()
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM listening_history WHERE track LIKE '%fixture-secret%'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(unredacted, 0);
+    }
+
+    #[test]
     fn keeps_newest_entries_in_order_and_trims_the_journal() {
         let directory = tempfile::tempdir().unwrap();
         let store = Store::open(directory.path()).unwrap();
@@ -484,9 +747,20 @@ mod tests {
             profile: Some("other-profile".into()),
             id: "remote-list".into(),
         };
-        let write = |key, title, started| {
+        let write = |key: &PlaylistKey, title, started| {
             store
-                .write_sound(key, &entry(title), SoundSource::LocalFile, None, started)
+                .record_sounds(&[ListeningStart {
+                    started_at: chrono::DateTime::from_timestamp(started, 0).unwrap(),
+                    entry: crate::playback::QueueEntry {
+                        playlist: key.clone(),
+                        playlist_revision: None,
+                        index: 0,
+                        track: entry(title),
+                        recommendations: Vec::new(),
+                    },
+                    source: SoundSource::LocalFile,
+                    details: SoundDetails::default(),
+                }])
                 .unwrap();
         };
         let update = |after_id| {
