@@ -90,6 +90,7 @@ fn live_saved_playlist_completeness() {
     let mut favorite_differences = 0;
     let mut repeated_positions = 0;
     let mut availability_evidence = 0;
+    let mut unknown_availability = 0;
     if start == 0 {
         let expected = source.likes(&cancelled).expect("source favorites");
         let Collection::Liked(actual) = read(
@@ -139,11 +140,13 @@ fn live_saved_playlist_completeness() {
                         .track_count
                         .is_some_and(|reported| reported != audit.order.len()),
                 );
-                availability_evidence += audit
+                let reported_availability = audit
                     .order
                     .iter()
                     .filter(|(_, available)| available.is_some())
                     .count();
+                availability_evidence += reported_availability;
+                unknown_availability += audit.order.len() - reported_availability;
                 let mut seen = HashSet::new();
                 repeated_positions += audit
                     .order
@@ -183,7 +186,7 @@ fn live_saved_playlist_completeness() {
         next += 1;
     }
     println!(
-        "{} · next offset {next}/{} · mismatched playlist positions {order_differences} · mismatched favorites {favorite_differences} · repeated source positions {repeated_positions} · positions with reported availability {availability_evidence}",
+        "{} · next offset {next}/{} · mismatched playlist positions {order_differences} · mismatched favorites {favorite_differences} · repeated source positions {repeated_positions} · availability metadata known {availability_evidence}, unknown {unknown_availability}",
         provider.display_name(),
         expected.len()
     );

@@ -2,7 +2,7 @@ use std::{
     io::{BufRead, BufReader, Write},
     net::{TcpListener, TcpStream},
     process::Command,
-    sync::Condvar,
+    sync::{Condvar, atomic::AtomicUsize},
     thread,
 };
 
@@ -37,6 +37,7 @@ struct HeldPage {
     playlist: &'static str,
     phase: &'static str,
     requested: AtomicBool,
+    requests: AtomicUsize,
     response: Mutex<Option<bool>>,
     ready: Condvar,
 }
@@ -47,6 +48,7 @@ impl PagingFixture {
             playlist,
             phase,
             requested: AtomicBool::new(false),
+            requests: AtomicUsize::new(0),
             response: Mutex::new(None),
             ready: Condvar::new(),
         });
@@ -220,8 +222,8 @@ async fn check_paging(
         scope.saved()?.is_none(),
         "Playback persisted a partial playlist",
     )?;
-    final_page.reply(true);
     capture(window, cx, "first-page-playing.png")?;
+    final_page.reply(true);
     prefetch::wait_for_playlist(window, cx, |open| {
         open.complete_snapshot().is_some() && open.request.is_none()
     })
@@ -286,7 +288,10 @@ async fn check_paging(
     let final_page = fixture.hold(PLAYLIST, "warm reopen");
     let warm_started = Instant::now();
     open(window, PLAYLIST, cx)?;
-    prefetch::wait_for_playlist(window, cx, |open| open.complete_snapshot().is_some()).await?;
+    prefetch::wait_for_playlist(window, cx, |open| {
+        open.complete_snapshot().is_some() && open.request.is_none()
+    })
+    .await?;
     AnyWindowHandle::from(window).update(cx, |_, window, cx| window.draw(cx).clear(cx))?;
     let warm_frame = warm_started.elapsed();
     check(
@@ -294,7 +299,7 @@ async fn check_paging(
         "Warm reopen changed the snapshot revision",
     )?;
     check(
-        !final_page.requested.load(Ordering::Acquire),
+        final_page.requests.load(Ordering::Acquire) == 0,
         "Warm reopen contacted the provider",
     )?;
     let store = Store::open_default()?;
@@ -336,14 +341,13 @@ async fn check_paging(
         })?,
         "Revoked account exposed its old resident snapshot",
     )?;
-    prefetch::wait_for_playlist(
-        window,
-        cx,
-        |open| matches!(&open.content, Content::Error(error) if error.needs_sign_in),
-    )
+    prefetch::wait_for_playlist(window, cx, |open| {
+        open.request.is_none()
+            && matches!(&open.content, Content::Error(error) if error.needs_sign_in)
+    })
     .await?;
     check(
-        !final_page.requested.load(Ordering::Acquire),
+        final_page.requests.load(Ordering::Acquire) == 0,
         "The revoked account sent a playlist request",
     )?;
     capture(window, cx, "revoked-reopen.png")?;
@@ -547,18 +551,20 @@ fn handle(mut stream: TcpStream, fixture: &PagingFixture) -> io::Result<()> {
     if uri.starts_with("/Audio/") {
         return respond(&mut stream, "200 OK", "audio/wav", &wave());
     }
-    let body = if uri.starts_with("/Users/Me") {
+    let (path, query) = uri.split_once('?').unwrap_or((uri, ""));
+    let active_page = fixture.page.lock().unwrap().clone().filter(|page| {
+        path == format!("/Items/{}", page.playlist)
+            || path == format!("/Playlists/{}/Items", page.playlist)
+    });
+    if let Some(page) = &active_page {
+        page.requests.fetch_add(1, Ordering::Release);
+    }
+    let body = if path == "/Users/Me" {
         serde_json::json!({"Id": PROFILE, "Name": "Fixture"})
-    } else if uri.starts_with(&format!("/Items/{PLAYLIST}?"))
-        || uri.starts_with(&format!("/Items/{INTERRUPTED}?"))
-    {
+    } else if path == format!("/Items/{PLAYLIST}") || path == format!("/Items/{INTERRUPTED}") {
         serde_json::json!({"Type": "Playlist", "Name": "Jellyfin paging"})
-    } else if uri.starts_with("/Playlists/") && uri.contains("StartIndex=2") {
-        let page = fixture.page.lock().unwrap().clone();
-        let success = page.is_some_and(|page| {
-            uri.starts_with(&format!("/Playlists/{}/Items?", page.playlist))
-                && page.wait_for_reply()
-        });
+    } else if path.starts_with("/Playlists/") && query.split('&').any(|arg| arg == "StartIndex=2") {
+        let success = active_page.is_some_and(|page| page.wait_for_reply());
         if !success {
             return respond(
                 &mut stream,
@@ -568,7 +574,7 @@ fn handle(mut stream: TcpStream, fixture: &PagingFixture) -> io::Result<()> {
             );
         }
         serde_json::json!({"Items": [track(2)], "TotalRecordCount": 3})
-    } else if uri.starts_with("/Playlists/") && uri.contains("StartIndex=0") {
+    } else if path.starts_with("/Playlists/") && query.split('&').any(|arg| arg == "StartIndex=0") {
         serde_json::json!({"Items": [track(0), track(1)], "TotalRecordCount": 3})
     } else {
         serde_json::json!({"Items": [], "TotalRecordCount": 0})
