@@ -1,7 +1,10 @@
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
+#[cfg(test)]
+use crate::playback::SoundStarted;
+
 use crate::{
-    playback::{SoundDetails, SoundSource, SoundStarted},
+    playback::{ListeningStart, SoundDetails, SoundSource},
     playlist::{PlaylistKey, PlaylistTrack},
     providers::ProviderId,
 };
@@ -113,10 +116,15 @@ pub(crate) struct HistoryUpdate {
 impl Store {
     #[cfg(test)]
     pub(crate) fn record_sound(&self, started: &SoundStarted) -> Result<()> {
-        self.record_sounds(std::slice::from_ref(started))
+        self.record_sounds(&[ListeningStart {
+            entry: started.entry.clone(),
+            source: started.source,
+            details: started.details.clone(),
+            started_at: started.started_at,
+        }])
     }
 
-    pub(crate) fn record_sounds(&self, starts: &[SoundStarted]) -> Result<()> {
+    pub(crate) fn record_sounds(&self, starts: &[ListeningStart]) -> Result<()> {
         let mut connection = self.connect()?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         for started in starts {
@@ -131,6 +139,12 @@ impl Store {
         }
         prune_history(&transaction)?;
         transaction.commit()?;
+        Ok(())
+    }
+
+    pub(crate) fn delete_history_entry(&self, id: i64) -> Result<()> {
+        self.connect()?
+            .execute("DELETE FROM listening_history WHERE id = ?1", [id])?;
         Ok(())
     }
 
@@ -476,6 +490,34 @@ mod tests {
             duration: Some(120),
             media: Some(Media::File(PathBuf::from("audio.mp3"))),
         }
+    }
+
+    #[test]
+    fn deleting_one_start_preserves_the_other_occurrences_on_reopen() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path()).unwrap();
+        let track = entry("Repeated");
+        for _ in 0..3 {
+            store
+                .record_history(&PlaylistKey::Local(1), &track, SoundSource::LocalFile)
+                .unwrap();
+        }
+        let rows = store.listening_history().unwrap();
+        let [newest, removed, oldest] = rows.as_slice() else {
+            panic!("expected three distinct launches");
+        };
+        store.delete_history_entry(removed.id).unwrap();
+        store.delete_history_entry(removed.id).unwrap();
+        let reopened = Store::open(directory.path()).unwrap();
+        assert_eq!(
+            reopened
+                .listening_history()
+                .unwrap()
+                .iter()
+                .map(|row| row.id)
+                .collect::<Vec<_>>(),
+            [newest.id, oldest.id]
+        );
     }
 
     #[test]

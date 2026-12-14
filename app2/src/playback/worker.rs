@@ -9,9 +9,9 @@ use std::time::{Duration, Instant};
 use async_channel::Receiver;
 
 use super::{
-    AudioDevice, AudioSupport, DEFAULT_AUDIO_DEVICE, ListeningCheckpoint, Normalization,
-    OutputMode, PlaybackMode, PollChange, PreparationRevision, QueueEntry, SleepTimer,
-    SoundDetails, SoundSource, SoundStarted, SourcePreference, SourceStart, Status,
+    AudioDevice, AudioSupport, DEFAULT_AUDIO_DEVICE, ListeningCheckpoint, ListeningStart,
+    Normalization, OutputMode, PlaybackMode, PollChange, PreparationRevision, QueueEntry,
+    SleepTimer, SoundDetails, SoundSource, SourcePreference, SourceStart, Status,
     UpcomingPreparation,
 };
 
@@ -306,12 +306,12 @@ struct Signals {
     transition_requested: AtomicU64,
     closing: AtomicBool,
     soloist: AtomicBool,
-    starts: Mutex<Vec<SoundStarted>>,
+    starts: Mutex<Vec<ListeningStart>>,
     listening: Mutex<BTreeMap<(String, chrono::NaiveDate), ListeningCheckpoint>>,
 }
 
 impl Signals {
-    fn publish_start(&self, started: SoundStarted) {
+    fn publish_start(&self, started: ListeningStart) {
         self.starts
             .lock()
             .unwrap_or_else(|error| error.into_inner())
@@ -340,7 +340,7 @@ pub(super) struct Worker {
 }
 
 impl Worker {
-    pub(super) fn take_listening_starts(&self) -> Vec<SoundStarted> {
+    pub(super) fn take_listening_starts(&self) -> Vec<ListeningStart> {
         let mut pending = self
             .signals
             .starts

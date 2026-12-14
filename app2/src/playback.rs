@@ -216,6 +216,15 @@ pub(crate) struct SoundStarted {
     pub started_at: chrono::DateTime<chrono::Utc>,
     pub entry: QueueEntry,
     pub source: SoundSource,
+    #[cfg(test)]
+    pub details: SoundDetails,
+}
+
+#[derive(Clone)]
+pub(crate) struct ListeningStart {
+    pub started_at: chrono::DateTime<chrono::Utc>,
+    pub entry: QueueEntry,
+    pub source: SoundSource,
     pub details: SoundDetails,
 }
 
@@ -300,7 +309,7 @@ pub(crate) struct Playback {
     #[cfg(feature = "capture")]
     silent_volume_commands: Vec<f64>,
     worker: Option<Worker>,
-    listening_starts: Vec<SoundStarted>,
+    listening_starts: Vec<ListeningStart>,
     listening_checkpoints: Vec<ListeningCheckpoint>,
     queue: Queue,
     shared_room: Option<shared_room::SharedRoom>,
@@ -1139,7 +1148,7 @@ impl Playback {
             || self.frame.sleep_timer.is_some()
     }
 
-    pub(crate) fn take_listening_starts(&mut self) -> Vec<SoundStarted> {
+    pub(crate) fn take_listening_starts(&mut self) -> Vec<ListeningStart> {
         let mut starts = std::mem::take(&mut self.listening_starts);
         if let Some(worker) = &self.worker {
             starts.extend(worker.take_listening_starts());
@@ -1459,6 +1468,7 @@ impl Playback {
             started_at,
             source,
             entry,
+            #[cfg(test)]
             details: self.frame.sound.clone(),
         });
     }

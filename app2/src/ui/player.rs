@@ -53,9 +53,9 @@ use crate::{
     music::{ObjectRef, likes::Subject, recording::Recording},
     playback::{
         AudioDevice, AudioQuality, CollectionProgressUpdate, ContinuationPoint,
-        ListeningCheckpoint, ListeningSample, ListeningStop, Playback, PollChange, QueueEntry,
-        Repeat, SoundCacheChanged, SoundPreferences, SoundSource, SoundStarted, StationTrackEnded,
-        Status, VideoAudioStop,
+        ListeningCheckpoint, ListeningSample, ListeningStart, ListeningStop, Playback, PollChange,
+        QueueEntry, Repeat, SoundCacheChanged, SoundPreferences, SoundSource, SoundStarted,
+        StationTrackEnded, Status, VideoAudioStop,
     },
     playlist::{PlaylistKey, PlaylistTrack},
 };
@@ -119,7 +119,7 @@ pub(super) struct SeekRequested(pub f64);
 pub(super) struct PositionChanged(pub f64);
 pub(super) struct ListeningChanged(pub Option<ListeningSample>);
 pub(super) struct ListeningJournalChanged {
-    pub starts: Arc<[SoundStarted]>,
+    pub starts: Arc<[ListeningStart]>,
     pub checkpoints: Arc<[ListeningCheckpoint]>,
 }
 
@@ -558,7 +558,7 @@ impl PlayerBar {
         }
     }
 
-    pub(super) fn take_listening_starts(&mut self) -> Vec<SoundStarted> {
+    pub(super) fn take_listening_starts(&mut self) -> Vec<ListeningStart> {
         self.playback.take_listening_starts()
     }
 

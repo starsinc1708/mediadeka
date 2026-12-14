@@ -9,7 +9,7 @@ use std::{
 
 use crate::{
     playback::{
-        ExternalPlayback, PlaybackMode, QueueEntry, SoundSource, SoundStarted, SourceStart,
+        ExternalPlayback, ListeningStart, PlaybackMode, QueueEntry, SoundSource, SourceStart,
         relay::Relay,
     },
     storage::{Account, Store},
@@ -481,8 +481,7 @@ impl Driver {
                     Instant::now(),
                 )
             });
-            self.signals.publish_start(SoundStarted {
-                generation: self.frame.generation,
+            self.signals.publish_start(ListeningStart {
                 started_at,
                 entry: pending.entry,
                 source,
@@ -608,14 +607,16 @@ mod tests {
         let track = entry(0, Some(Media::File(file.path().to_path_buf())));
         let source = resolve::local_file(&track).unwrap().unwrap();
         let mut driver = Driver::default();
-        for generation in 1..=3 {
-            driver.frame.generation = generation;
+        for index in 1..=3 {
+            driver.frame.generation += 1;
             driver.frame.clear_track();
-            driver.transition_source(track.clone(), source.clone());
+            let mut occurrence = track.clone();
+            occurrence.index = index;
+            driver.transition_source(occurrence, source.clone());
             driver.opening = None;
             driver.update_status(true, false);
             assert!(driver.frame.sound_started_at.is_none());
-            if generation == 2 {
+            if index == 2 {
                 continue;
             }
             driver.update_status(false, false);
@@ -629,7 +630,7 @@ mod tests {
         assert_eq!(
             starts
                 .iter()
-                .map(|start| start.generation)
+                .map(|start| start.entry.index)
                 .collect::<Vec<_>>(),
             [1, 3]
         );
