@@ -179,7 +179,8 @@ impl Resolver {
                     }) {
                         Ok(Route::Ready(input)) => Ok(input),
                         Ok(Route::AlbumReady(input, cache)) => {
-                            if let Some((store, file)) = cache {
+                            if let Some(cache) = cache {
+                                let (store, file) = *cache;
                                 album::publish(
                                     store,
                                     request.entry.clone(),
@@ -273,7 +274,7 @@ fn file_input(path: &std::path::Path) -> Result<String, String> {
 
 enum Route {
     Ready(Box<Resolved>),
-    AlbumReady(Box<Resolved>, Option<(Store, download::Verified)>),
+    AlbumReady(Box<Resolved>, Option<Box<(Store, download::Verified)>>),
     Download(Box<download::Plan>),
 }
 
