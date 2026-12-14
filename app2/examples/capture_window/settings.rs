@@ -1264,11 +1264,11 @@ pub(super) fn open_section(
 }
 
 fn require_settings_focus(tree: &Value, id: &str) -> gpui::Result<()> {
-    if tree["gpui_focus"]
+    let actual = tree["gpui_focus"]
         .as_str()
-        .is_none_or(|focus| tree["nodes"][focus]["element_id"] != format!("Name({id:?})"))
-    {
-        return Err(io::Error::other(format!("Expected focus on {id}")).into());
+        .and_then(|focus| tree["nodes"][focus]["element_id"].as_str());
+    if actual != Some(format!("Name({id:?})").as_str()) {
+        return Err(io::Error::other(format!("Expected focus on {id}, found {actual:?}")).into());
     }
     Ok(())
 }
@@ -1334,6 +1334,7 @@ async fn capture_layout(output: &Path, high_contrast: bool, cx: &mut AsyncApp) -
                     require_node(&advanced, "sound-playback-prefetch")?;
                     require_node(&advanced, "settings-playback-fallback")?;
                     activate_control(raw, "settings-back", cx)?;
+                    require_settings_focus(&route_tree(raw, cx)?, "settings-show-advanced")?;
                 }
                 if name == "downloads" && scene.height < 500.0 {
                     verify_download_tab_order(raw, cx)?;
