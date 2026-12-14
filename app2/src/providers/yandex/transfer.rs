@@ -18,8 +18,10 @@ use crate::{
 };
 
 use super::{
-    PROVIDER, api_endpoint, check_access, landing::cover, likes, numeric_id,
-    playlists::playlist_endpoint,
+    PROVIDER, api_endpoint, check_access,
+    landing::cover,
+    likes, numeric_id,
+    playlists::{playlist_endpoint, playlist_id, walk_playlist_rows},
 };
 
 const METADATA_BATCH_SIZE: usize = 100;
@@ -102,49 +104,21 @@ pub(in crate::providers) fn playlist(
         return Err(invalid_response(PROVIDER));
     }
     let revision = numeric_id(&result["revision"]);
-    let total = playlist
-        .track_count
-        .or_else(|| count(&result["pager"]["total"]));
-    let mut rows = playlist_rows(result, total)?.to_vec();
-    if let Some(total) = total {
-        let mut page: usize = 0;
-        let pager = &result["pager"];
-        while rows.len() < total {
-            let page_size = count(&pager["perPage"]).filter(|size| *size > 0);
-            let page_size = page_size.ok_or_else(|| invalid_response(PROVIDER))?;
-            if revision.is_none() || (page + 1).checked_mul(page_size) != Some(rows.len()) {
-                return Err(invalid_response(PROVIDER));
-            }
-            page += 1;
-            let data = get(
-                session,
-                &path,
-                &[
-                    ("page", &page.to_string()),
-                    ("perPage", &page_size.to_string()),
-                ],
-                cancelled,
-            )?;
-            let next = data.get("result").unwrap_or(&data);
-            if count(&next["pager"]["page"]) != Some(page)
-                || count(&next["pager"]["total"]) != Some(total)
-                || numeric_id(&next["revision"]) != revision
-            {
-                return Err(invalid_response(PROVIDER));
-            }
-            let page_rows = playlist_rows(next, Some(total))?;
-            if page_rows.is_empty()
-                || page_rows.len() > page_size
-                || rows.len().saturating_add(page_rows.len()) > total
-            {
-                return Err(invalid_response(PROVIDER));
-            }
-            rows.extend_from_slice(page_rows);
-        }
-        if rows.len() != total {
-            return Err(invalid_response(PROVIDER));
-        }
-    }
+    let mut rows = Vec::new();
+    walk_playlist_rows(
+        result,
+        |page, size| {
+            let page = page.to_string();
+            let size = size.to_string();
+            let mut query = query.to_vec();
+            query.extend([("page", page.as_str()), ("perPage", size.as_str())]);
+            get(session, &path, &query, cancelled)
+        },
+        |page, _, _, _| {
+            rows.extend_from_slice(page);
+            Ok(())
+        },
+    )?;
     let tracks = hydrate(session, &rows, cancelled)?;
     playlist.track_count = Some(tracks.len());
     Ok(PlaylistContent {
@@ -398,11 +372,7 @@ fn playlist_row(
     let kind = numeric_id(&row["kind"]);
     let owner = numeric_id(&row["owner"]["uid"]).or_else(|| numeric_id(&row["uid"]));
     let owner = owner.as_deref().or(assumed_owner);
-    let id = owner
-        .zip(kind.as_deref())
-        .map(|(owner, kind)| format!("{owner}:{kind}"))
-        .or_else(|| field(row, "playlistUuid"))
-        .or_else(|| fallback_id.map(str::to_owned))?;
+    let id = playlist_id(row, assumed_owner).or_else(|| fallback_id.map(str::to_owned))?;
     valid_playlist_id(PROVIDER, &id).then_some(())?;
     let owned = owner == Some(user)
         && row["generatedPlaylistType"].is_null()
@@ -421,14 +391,6 @@ fn playlist_row(
         private: row["visibility"].as_str().map(|value| value == "private"),
         owned,
     })
-}
-
-fn playlist_rows(result: &Value, total: Option<usize>) -> Result<&[Value], ProviderError> {
-    result["tracks"]
-        .as_array()
-        .map(Vec::as_slice)
-        .or_else(|| (total == Some(0)).then_some(&[][..]))
-        .ok_or_else(|| invalid_response(PROVIDER))
 }
 
 fn hydrate(

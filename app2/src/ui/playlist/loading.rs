@@ -123,12 +123,11 @@ impl MainView {
                 }));
             while let Ok(progress) = progress_rx.recv().await {
                 if cancelled.load(Ordering::Relaxed)
-                    || (!keep_partial
-                        && view
-                            .update(cx, |view, cx| {
-                                view.present_playlist_progress(&key, progress, cx)
-                            })
-                            .is_err())
+                    || view
+                        .update(cx, |view, cx| {
+                            view.present_playlist_progress(&key, progress, keep_partial, cx)
+                        })
+                        .is_err()
                 {
                     return;
                 }
@@ -149,6 +148,7 @@ impl MainView {
         &mut self,
         key: &PlaylistKey,
         progress: LoadProgress,
+        keep_partial: bool,
         cx: &mut Context<Self>,
     ) {
         let ui = &mut self.playlist;
@@ -169,6 +169,9 @@ impl MainView {
                 offset: 0,
                 total,
             } => {
+                if keep_partial {
+                    return;
+                }
                 let mut snapshot = snapshot;
                 let selected = open.selected.take();
                 if let Some(previous) = open.snapshot() {
@@ -197,7 +200,13 @@ impl MainView {
                 else {
                     return;
                 };
-                if current.playlist.tracks.len() != offset || *current_total != total {
+                if current.playlist.tracks.len() != offset
+                    || *current_total != total
+                    || (keep_partial
+                        && (current.playlist.source_revision.is_none()
+                            || current.playlist.source_revision
+                                != snapshot.playlist.source_revision))
+                {
                     return;
                 }
                 Arc::make_mut(current).append_page(Arc::unwrap_or_clone(snapshot));
