@@ -1277,7 +1277,11 @@ impl Playback {
             && self
                 .duration()
                 .is_some_and(|duration| duration - self.position() <= PREFETCH_TAIL.as_secs_f64())
-            && self.queue.upcoming(self.repeat).next().is_some()
+            && (self.queue.upcoming(self.repeat).next().is_some()
+                || self
+                    .transition_plan()
+                    .as_ref()
+                    .is_some_and(|plan| self.prepares_repeated_file(plan)))
         {
             self.prefetched_near_end = true;
             self.update_prefetch(true);
@@ -1578,13 +1582,19 @@ impl Playback {
     fn update_prefetch(&mut self, near_end: bool) {
         if self.worker.is_some() && self.shared_room.is_none() {
             let plan = self.transition_plan();
+            let repeated_file = plan
+                .as_ref()
+                .filter(|plan| self.prepares_repeated_file(plan))
+                .map(|plan| plan.entry.clone());
             self.send(Command::TransitionPlan(plan.map(Box::new)));
             if self.worker.is_none() {
                 return;
             }
             let preference = self.profile_source_preference();
             self.send(Command::Prefetch {
-                entries: if !self.video_holds_audio && preference.allows_prefetch() {
+                entries: if let Some(entry) = repeated_file {
+                    vec![entry]
+                } else if !self.video_holds_audio && preference.allows_prefetch() {
                     self.upcoming()
                         .take(self.prefetch_count())
                         .cloned()
@@ -1597,6 +1607,16 @@ impl Playback {
                 revision: self.preparation_revision(),
             });
         }
+    }
+
+    fn prepares_repeated_file(&self, plan: &TransitionPlan) -> bool {
+        self.prefetch_count() > 0
+            && self.current_queue_id() == Some(plan.id)
+            && plan.source_preference.requires_prepared_transition_file()
+            && matches!(
+                plan.entry.track.media,
+                Some(crate::playlist::Media::File(_))
+            )
     }
 
     fn preparation_revision(&self) -> PreparationRevision {

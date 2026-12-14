@@ -208,7 +208,7 @@ fn windows_verified_file_handoff_obeys_preparation_policy() {
     use std::{env, path::PathBuf};
 
     use crate::playback::{
-        AudioSource, PlaybackPreferences, PreparationStatus, SourcePriority, tests::entry,
+        AudioSource, PlaybackPreferences, PreparationStatus, Repeat, SourcePriority, tests::entry,
     };
 
     assert_eq!(
@@ -223,12 +223,15 @@ fn windows_verified_file_handoff_obeys_preparation_policy() {
         entry(1, Some(Media::File(path("MEDIADEKA_EXPLICIT_INCOMING")))),
     ];
 
-    for (priority, prefer_explicit, preload) in [
-        (SourcePriority::Automatic, true, true),
-        (SourcePriority::Ordered, false, true),
-        (SourcePriority::Automatic, true, false),
+    for (priority, prefer_explicit, preload, repeat) in [
+        (SourcePriority::Automatic, true, true, Repeat::Off),
+        (SourcePriority::Ordered, false, true, Repeat::Off),
+        (SourcePriority::Automatic, true, false, Repeat::Off),
+        (SourcePriority::Automatic, true, true, Repeat::One),
+        (SourcePriority::Ordered, false, true, Repeat::All),
     ] {
         let mut playback = Playback::new();
+        playback.repeat = repeat;
         let mut settings = PlaybackPreferences {
             prefetch_count: u8::from(preload),
             ..PlaybackPreferences::default()
@@ -242,14 +245,27 @@ fn windows_verified_file_handoff_obeys_preparation_policy() {
         playback.set_playback_preferences(settings);
         playback.set_source_priority(priority, None);
         playback.set_prefer_uncensored(prefer_explicit);
-        playback.play(entries.clone(), 0);
+        let queue = if repeat == Repeat::All {
+            vec![entries[0].clone()]
+        } else {
+            entries.clone()
+        };
+        playback.play(queue, 0);
         let outgoing = playback.generation;
         if preload {
             wait_until(&mut playback, START_DEADLINE, |p| {
-                p.preparation()
+                p.frame
+                    .preparation
                     .first()
                     .is_some_and(|item| item.status == PreparationStatus::AudioReady)
             });
+            let expected = usize::from(repeat == Repeat::Off);
+            assert_eq!(playback.frame.preparation.len(), 1);
+            assert_eq!(playback.frame.preparation[0].entry.index, expected);
+            if repeat != Repeat::Off {
+                assert!(playback.preparation().is_empty());
+                assert!(playback.upcoming().next().is_none());
+            }
         }
         wait_until(&mut playback, START_DEADLINE, |p| p.generation != outgoing);
         assert_eq!(
@@ -257,8 +273,9 @@ fn windows_verified_file_handoff_obeys_preparation_policy() {
             preload,
             "{priority:?}"
         );
+        let expected = usize::from(repeat == Repeat::Off);
         wait_until(&mut playback, START_DEADLINE, |p| {
-            p.current_index() == Some(1) && p.status() == &Status::Playing
+            p.current_index() == Some(expected) && p.status() == &Status::Playing
         });
         assert_eq!(playback.sound_source(), Some(&SoundSource::LocalFile));
         if prefer_explicit {
