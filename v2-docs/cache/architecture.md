@@ -18,6 +18,7 @@ sources:
   - app2/src/storage/video_library.rs
   - app2/src/music/recommendations/antislop.rs
   - app2/src/music/library/playlist_source.rs
+  - app2/src/playlist/library.rs
   - app2/src/storage/home_cache.rs
   - app2/src/storage/lyrics.rs
   - app2/src/storage/genius.rs
@@ -68,6 +69,7 @@ sources:
   - app2/src/ui/player.rs
   - app2/src/ui/player/fluid_cover.rs
   - app2/src/ui/music/prefetch.rs
+  - app2/src/ui/music/prefetch/backoff.rs
 depends_on:
   - persistence.database
   - integrations.authentication
