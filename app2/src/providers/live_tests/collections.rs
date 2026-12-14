@@ -1,6 +1,172 @@
 use super::*;
 use crate::providers::collections::{Collection, CollectionKind, read};
 
+#[cfg(windows)]
+#[test]
+#[ignore = "reads the selected existing account and compares collection position counts"]
+fn live_saved_playlist_completeness() {
+    use std::collections::{HashMap, HashSet};
+
+    use crate::providers::transfer::TransferProvider;
+
+    let (provider, variable) = match std::env::var("MEDIADEKA_COLLECTION_AUDIT_PROVIDER").as_deref()
+    {
+        Ok("spotify") => (ProviderId::Spotify, "MEDIADEKA_SPOTIFY_TEST_PROFILE"),
+        Ok("yandex") => (ProviderId::YandexMusic, "MEDIADEKA_YANDEX_TEST_PROFILE"),
+        _ => panic!("Select spotify or yandex in MEDIADEKA_COLLECTION_AUDIT_PROVIDER"),
+    };
+    let start = std::env::var("MEDIADEKA_COLLECTION_AUDIT_START").map_or(0, |value| {
+        value.parse::<usize>().expect("valid audit start")
+    });
+    let limit = std::env::var("MEDIADEKA_COLLECTION_AUDIT_LIMIT").map_or(20, |value| {
+        value.parse::<usize>().expect("valid audit batch size")
+    });
+    assert!(limit > 0);
+
+    let cancelled = AtomicBool::new(false);
+    let session = playlists::test_profile(provider, variable, &cancelled);
+    let source = TransferProvider::new(&session).expect("account collection adapter");
+    let Collection::Playlists(visible) = read(
+        &session.credentials,
+        &session.profile,
+        CollectionKind::Playlists,
+        &cancelled,
+    )
+    .expect("playlist cards") else {
+        panic!("expected playlists");
+    };
+    let mut expected = source
+        .playlists(&cancelled)
+        .expect("source playlist inventory");
+    expected.sort_unstable_by(|left, right| left.id.cmp(&right.id));
+    let visible_ids = visible
+        .iter()
+        .map(|item| playlist_id(provider, item).expect("routable playlist card"))
+        .collect::<HashSet<_>>();
+    let expected_ids = expected
+        .iter()
+        .map(|item| item.id.clone())
+        .collect::<HashSet<_>>();
+    let missing = expected_ids.difference(&visible_ids).count();
+    let extra = visible_ids.difference(&expected_ids).count();
+    let duplicate_cards = visible.len() - visible_ids.len();
+    assert!(start <= expected.len());
+
+    println!(
+        "{} · cards at source: {}, in Mediadeka: {}, missing: {missing}, extra: {extra}, repeated cards: {duplicate_cards}",
+        provider.display_name(),
+        expected.len(),
+        visible.len(),
+    );
+    println!(
+        "| Площадка | Плейлист | Позиций у источника | Позиций в Mediadeka | Недоступно | Расхождение |"
+    );
+    println!("|---|---|---:|---:|---:|---:|");
+    let mut failures = missing + extra + duplicate_cards;
+    if start == 0 {
+        let expected = source.likes(&cancelled).expect("source favorites");
+        let Collection::Liked(actual) = read(
+            &session.credentials,
+            &session.profile,
+            CollectionKind::Liked,
+            &cancelled,
+        )
+        .expect("collection favorites") else {
+            panic!("expected favorite tracks");
+        };
+        failures += print_audit_row(provider, "Любимые треки", Some(expected.len()), &actual);
+    }
+
+    let titles = visible
+        .iter()
+        .map(|item| {
+            (
+                playlist_id(provider, item).expect("routable playlist card"),
+                &item.title,
+            )
+        })
+        .collect::<HashMap<_, _>>();
+    let mut next = start;
+    for item in expected.iter().skip(start).take(limit) {
+        let title = titles.get(&item.id).copied().unwrap_or(&item.title);
+        let title = audit_title(title);
+        let mut reported = None;
+        match read_playlist_with_progress(
+            provider,
+            Some(&session.credentials),
+            &item.id,
+            &cancelled,
+            &mut |page| {
+                reported = page.total.or(reported);
+                Ok(())
+            },
+        ) {
+            Ok(actual) => {
+                failures += print_audit_row(
+                    provider,
+                    &title,
+                    item.track_count.or(reported),
+                    &actual.tracks,
+                );
+            }
+            Err(error) => {
+                let expected = item
+                    .track_count
+                    .map_or_else(|| "—".into(), |count| count.to_string());
+                println!(
+                    "| {} | {title} | {expected} | — | — | {:?} |",
+                    provider.display_name(),
+                    error.kind
+                );
+                failures += 1;
+                if matches!(
+                    error.kind,
+                    ErrorKind::Network | ErrorKind::RateLimited { .. } | ErrorKind::QuotaExceeded
+                ) || error.needs_sign_in()
+                {
+                    break;
+                }
+            }
+        }
+        next += 1;
+    }
+    println!(
+        "{} · next offset {next}/{}",
+        provider.display_name(),
+        expected.len()
+    );
+    assert_eq!(
+        failures, 0,
+        "collection differences or incomplete audit rows"
+    );
+}
+
+#[cfg(windows)]
+fn audit_title(title: &str) -> String {
+    title.replace('|', "&#124;").replace(['\r', '\n'], " ")
+}
+
+#[cfg(windows)]
+fn print_audit_row(
+    provider: ProviderId,
+    title: &str,
+    expected: Option<usize>,
+    actual: &[crate::model::PlaylistTrack],
+) -> usize {
+    let unavailable = actual.iter().filter(|row| row.media.is_none()).count();
+    let count = actual.len();
+    let difference = expected.map_or_else(
+        || "—".into(),
+        |expected| (count as i128 - expected as i128).to_string(),
+    );
+    let source = expected.map_or_else(|| "—".into(), |value| value.to_string());
+    println!(
+        "| {} | {title} | {source} | {count} | {unavailable} | {difference} |",
+        provider.display_name()
+    );
+    usize::from(expected != Some(count))
+}
+
 #[test]
 #[ignore = "reads real favorites and playlists from an isolated Jellyfin test server"]
 fn live_jellyfin_account_collections() {

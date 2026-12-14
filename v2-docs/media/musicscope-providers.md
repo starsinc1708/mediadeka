@@ -30,6 +30,7 @@ sources:
   - app2/src/providers/yandex/playlists.rs
   - app2/src/providers/yandex/transfer.rs
   - app2/src/providers/yandex/likes.rs
+  - app2/src/providers/live_tests/collections.rs
   - app2/src/providers/yandex/station.rs
   - app2/src/providers/yandex/landing.rs
   - app2/src/providers/youtube.rs
@@ -480,6 +481,23 @@ ID не дают ложных совпадений. Живая доступно�
   локальные измерения единственным источником статистики.
 
 ## Verification boundary
+
+Для живой сверки состава на Windows существующий профиль задаётся через
+`MEDIADEKA_SPOTIFY_TEST_PROFILE` или `MEDIADEKA_YANDEX_TEST_PROFILE`.
+Игнорируемый тест `providers::live_tests::collections::live_saved_playlist_completeness`
+использует копию профиля и читает инвентарь, любимые треки и состав плейлистов.
+`MEDIADEKA_COLLECTION_AUDIT_PROVIDER` выбирает `spotify` или `yandex`.
+Каждый запуск обрабатывает до 20 плейлистов по умолчанию. Следующий запуск
+использует выведенное смещение через `MEDIADEKA_COLLECTION_AUDIT_START`.
+`MEDIADEKA_COLLECTION_AUDIT_LIMIT` задаёт размер партии.
+
+В отчёт попадают число карточек и расхождения по нативным ID, число
+позиций с каждой стороны и число строк без доступного источника в каждой
+коллекции. Строка без подтверждённого счётчика площадки остаётся открытой
+для ручной сверки. Ошибка чтения, лимит запросов или смена сессии видны
+в результатах. Первая партия также сверяет любимые треки. Этот сценарий
+проверяет данные, которые получает экран. Переключение MusicScope, прокрутка
+и фильтры проверяются в нативном окне.
 
 - Проверен только код на базе `1276123f` и существующие спецификации.
 - Живые запросы, OAuth-входы, rate limits и региональная доступность не
