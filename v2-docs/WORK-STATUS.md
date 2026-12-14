@@ -9,6 +9,83 @@ sources:
 
 # Состояние работы
 
+## Сквозная приёмка · 13 декабря 2026
+
+MAIN LEAD, `C:/git/mediadeka-open`, ветка `codex/TIM-154-transfer-wave`
+от `76f9dcf9`. Продолжение активной волны ниже с тем же набором навыков.
+[PR #139](https://github.com/starsinc1708/mediadeka/pull/139) вошёл в main
+на `24422fc573a2416685b2d202cfd15fe46957c500`. Деревья совпали.
+[Windows](https://github.com/starsinc1708/mediadeka/actions/runs/49034990013),
+[Linux и macOS](https://github.com/starsinc1708/mediadeka/actions/runs/49034989960)
+и [проверка main](https://github.com/starsinc1708/mediadeka/actions/runs/49037544780)
+прошли. Подтверждены шесть новых Done в Linear — TIM-185, 61, 67, 182,
+153 и 79. Освобождены 12 локальных и 11 удалённых веток и три чистые
+рабочие копии первого набора. Вторая группа #140–143 объединена на
+`f6c89b89`, синхронизирована с main на `e265f1b5`. Прошли fmt и проверки
+legacy, architecture, security, gui, docs, comments. У cargo audit 13
+допускаемых предупреждений. Зависимости этой группой не изменялись.
+После слияния сверить итоговое дерево с проверенным HEAD в GitHub, затем
+снять только интегрированные ветки и чистые рабочие копии этой группы.
+Все измерения ниже получены из чистых рабочих деревьев Windows x64.
+
+- **TIM-153**. [PR #140](https://github.com/starsinc1708/mediadeka/pull/140),
+  Sol №2 APPROVED `e4f0b998`. В нативном сценарии восстановления проверены
+  ошибки занятости профиля, несовместимости новой схемы, скрытие частных
+  подробностей, повтор и переподключение. Корневой `app2/target`,
+  capture,embedded-dxbc, SHA-256 тестового EXE
+  `AE19763FFA9D1E2EE2EC12354A21F95A9FF6CB5F60A052F910E8A05AEA0D38FB`.
+  [Контракт](gui/interaction.md), PNG, A11y, info.json и run.log в
+  `D:/md-1213/lead-native-e4f0b998`. Строгий Clippy всех целей и профильные
+  проверки прошли. Схема 72 занята smart-правилами. Для статистики
+  ListenBrainz и анализа действуют [резервы 76 и 77](persistence/database.md#резервирование-миграций).
+- **TIM-149 / TIM-88 / TIM-116**. [PR #142](https://github.com/starsinc1708/mediadeka/pull/142),
+  Sol №2, LEAD APPROVED `1840c2e5`, дерево совпало с `93241bca`. Изолированный гость,
+  800×400 DIP, 144 DPI, libmpv ao=null. Выключение персонализации
+  сохранило недавние записи и очередь. Статистика показала 15 секунд за два
+  прослушивания. Нет недоступного радио в меню локальной записи.
+  После включения волна запустила очередь из двух WAV и сообщила об
+  исчерпании. `D:/md-1213/sol116/debug/examples/capture-window.exe`,
+  capture,embedded-dxbc, SHA-256
+  `374643A27079A67CAE208B724E4E540BC85B7479EBE5C3830ED72082602700A9`.
+  Подтверждения и шесть пар PNG/A11y в
+  `D:/md-1213/sol116/acceptance/tim149-93241bca`.
+  Открыты зависимости TIM-149, сравнение ранжирования TIM-84 на
+  отложенном периоде и покрытие альбомов, жанров и импорта TIM-88.
+- **TIM-79**. Sol №3 APPROVED код на `76f9dcf9`. На том же EXE штатный `--search-palette` прошёл
+  в 800×400 и 1440×900. Ctrl+K, четыре группы локальной выдачи,
+  стрелки, один активный пункт, объявление выбора и выход по Esc.
+  Артефакты в `D:/md-1213/sol116/acceptance/tim79-93241bca`.
+  В Windows CI предыдущей волны подтверждены раздельные недавние
+  запросы гостя. Временный стенд на той же библиотеке в 800×400
+  при 144 DPI проверил точный возврат фокуса, один список после повторного
+  Ctrl+K и переход в настройки по Enter без воспроизведения. Команды
+  и исходник сохранены рядом с отчётом, SHA-256 EXE
+  `537D5D0F9CBB7AD6E9BF60E7999115028697EF33AAC4150AF95709A688D3307E`.
+- **TIM-154 / TIM-73**. [PR #141](https://github.com/starsinc1708/mediadeka/pull/141),
+  Sol №1, LEAD APPROVED `97ca3dda`. Фоновая запись лайка требует надёжной связи
+  или актуального выбора пользователя. Проверены конфликт в локальном
+  кэше, изоляция профиля и региона, потеря ответа и повтор без дублей.
+  При уже имеющемся кандидате число поисков в контрольном переносе
+  вернулось с четырёх к двум. Loopback 3/3, matching 3/3, ручной Exact 1/1,
+  capture,embedded-dxbc, `D:/md-1213/sol153/mediadeka-test-97ca3dda.exe`,
+  SHA-256 `A43EE5B9B2967CC8721A3CA8A195E1D75EBFD47B5951055BAF0336B2F31CFACD`.
+  Зависимости TIM-70 и TIM-73 открыты. MusicBrainz WS/2 вернул 503,
+  подробности в [USER-ACTIONS](USER-ACTIONS.md).
+  TIM-70, Sol №1 CHANGES_REQUESTED на `76f9dcf9`. Новый профиль использует
+  Automatic и локальное глобальное назначение лайка. Требования Linear
+  о строгом выборе и назначениях по пространству расходятся с реализацией.
+- **TIM-186 / TIM-100**. [PR #143](https://github.com/starsinc1708/mediadeka/pull/143),
+  Sol №3, LEAD APPROVED `2282b4b2`. В `D:/md-1213/sol186/evidence`
+  сохранены owned-http-provenance.json, owned-http-guards.log и
+  owned-http-restart.log. Тестовый EXE в `D:/md-1213/sol186`,
+  capture,embedded-dxbc,windows-torrent-worker, SHA-256
+  `F0D49C429C502D7D4373EA0407A88332A3E5653CCBC05AFAE4404237E6B087C7`.
+  После перезапуска без JSON источник сохранился. При повторе получен
+  один оригинал с тем же SHA-256, воспроизведение офлайн доступно
+  после отзыва. Подтверждён только HTTP 200 на 127.0.0.1 с повтором с нуля.
+  Далее GUI, Range 206/416, сопоставление записей и извлечение обложки.
+  TIM-100 зависит от TIM-35 и [Issue #60](https://github.com/starsinc1708/mediadeka/issues/60).
+
 ## Активная волна · 13 декабря 2026
 
 MAIN LEAD, `codex/TIM-153-active-wave`, `C:/git/mediadeka-open`.

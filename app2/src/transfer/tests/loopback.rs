@@ -31,6 +31,8 @@ struct State {
     reverse: Vec<String>,
     revision: usize,
     batches: Vec<usize>,
+    changed_target: bool,
+    confirmed_day: bool,
 }
 
 fn spotify(id: &str, title: &str) -> Value {
@@ -128,7 +130,11 @@ impl State {
                 json!({"items":items,"next":null,"offset":0,"total":items.len()})
             }
             ("GET", "/users/42/likes/tracks") => {
-                let mut tracks = vec![yandex(11, "Day")];
+                let mut day = yandex(11, "Day");
+                if self.confirmed_day {
+                    day["isrc"] = json!("USABC1234567");
+                }
+                let mut tracks = vec![day];
                 if self.yandex {
                     tracks.push(yandex(10, "Night"))
                 }
@@ -137,14 +143,23 @@ impl State {
             ("GET", "/account/status") => json!({"result":{"account":{"uid":42}}}),
             ("GET", "/search") => {
                 self.searches += 1;
-                json!({"result":{"tracks":{"results":[yandex(10,"Night"),yandex(11,"Day")]}}})
+                let title = if self.changed_target {
+                    "Night (Live)"
+                } else {
+                    "Night"
+                };
+                json!({"result":{"tracks":{"results":[yandex(10,title),yandex(11,"Day")]}}})
             }
             ("GET", "/v1/search") => {
                 self.searches += 1;
                 let recording = if url.contains("Night") {
                     spotify(SONG, "Night")
                 } else {
-                    spotify(OTHER, "Day")
+                    let mut day = spotify(OTHER, "Day");
+                    if self.confirmed_day {
+                        day["external_ids"]["isrc"] = json!("USABC1234567");
+                    }
+                    day
                 };
                 json!({"tracks":{"items":[recording]}})
             }
@@ -329,6 +344,114 @@ fn test_accounts(store: &Store) -> (Accounts, (String, String)) {
         assert!(store.use_account(&session, || Some(()), || {}).unwrap());
     }
     (saved, pair)
+}
+
+#[test]
+fn background_likes_wait_for_the_exact_saved_choice() {
+    if std::env::var(CHILD).as_deref() != Ok("background") {
+        let profile = tempfile::tempdir().unwrap();
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "transfer::tests::loopback::background_likes_wait_for_the_exact_saved_choice",
+                "--nocapture",
+            ])
+            .env(CHILD, "background")
+            .env(crate::profile::OVERRIDE, profile.path())
+            .output()
+            .unwrap();
+        assert!(
+            child.status.success() && String::from_utf8_lossy(&child.stdout).contains("1 passed"),
+            "{}\n{}",
+            String::from_utf8_lossy(&child.stdout),
+            String::from_utf8_lossy(&child.stderr)
+        );
+        return;
+    }
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    use_spotify_loopback_for_test(format!("http://{address}"));
+    test_server::use_loopback(address);
+    let state = Arc::new(Mutex::new(State::default()));
+    let wire = state.clone();
+    std::thread::spawn(move || server(listener, wire));
+    let store = Store::open_default().unwrap();
+    let (_saved, pair) = test_accounts(&store);
+    let cancel = AtomicBool::new(false);
+    let direction = Direction::SpotifyToYandex;
+    set_sync(Some(direction), &pair).unwrap();
+    let run = || sync(&cancel, &pair, &|_, _| {}).unwrap().unwrap();
+    let postponed = run();
+    assert_eq!((postponed.added, postponed.skipped), (0, 1));
+    assert!(postponed.errors.is_empty());
+    assert_eq!(state.lock().unwrap().writes, 0);
+
+    let request = Request {
+        direction,
+        likes: true,
+        playlists: vec![],
+    };
+    let manual = preview(request.clone(), &pair, &cancel, &|_, _| {}).unwrap();
+    assert_eq!(manual.rows[0].status, Status::Exact);
+    assert!(manual.rows[0].selected.is_some());
+    let choice = manual.choice(0).unwrap();
+    assert!(save_choice(choice.clone(), &(pair.0.clone(), "other".into())).is_err());
+    save_choice(choice, &pair).unwrap();
+
+    state.lock().unwrap().changed_target = true;
+    let changed = run();
+    assert_eq!((changed.added, changed.skipped), (0, 1));
+    assert_eq!(state.lock().unwrap().writes, 0);
+    state.lock().unwrap().changed_target = false;
+
+    let database = rusqlite::Connection::open(store.directory().join("mediadeka.sqlite3")).unwrap();
+    let region = crate::music::region();
+    let store_isrc =
+        |provider: ProviderId, profile: &str, region: &str, track: &str, isrc: &str| {
+            database
+                .execute(
+                    "INSERT INTO music_snapshot (provider, profile_id, region, slot, payload)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+                    rusqlite::params![
+                        provider.as_str(),
+                        profile,
+                        region,
+                        format!("track:{track}"),
+                        json!({"reference":{"id":track},"isrc":isrc}).to_string()
+                    ],
+                )
+                .unwrap();
+        };
+    store_isrc(SP, &pair.0, &region, SONG, "USABC1234567");
+    store_isrc(YA, &pair.1, &region, "10", "USABC1234568");
+    store_isrc(YA, &pair.1, &region, "10:20", "USABC1234567");
+    store_isrc(YA, "other-account", &region, "10", "USABC1234568");
+    store_isrc(YA, &pair.1, "other-region", "10", "USABC1234568");
+    let conflicting = run();
+    assert_eq!((conflicting.added, conflicting.skipped), (0, 1));
+    assert_eq!(state.lock().unwrap().writes, 0);
+    let still_manual = preview(request, &pair, &cancel, &|_, _| {}).unwrap();
+    assert!(still_manual.rows[0].selected.is_some());
+    database.execute(
+        "DELETE FROM music_snapshot WHERE provider = 'yandex-music' AND profile_id = ?1 AND region = ?2 AND slot IN ('track:10', 'track:10:20')",
+        rusqlite::params![pair.1, region],
+    ).unwrap();
+    drop(database);
+
+    let applied = run();
+    assert_eq!((applied.added, applied.skipped), (1, 0));
+    assert!(applied.errors.is_empty());
+    assert_eq!(run().added, 0);
+    assert_eq!(state.lock().unwrap().writes, 1);
+
+    state.lock().unwrap().confirmed_day = true;
+    set_sync(Some(Direction::YandexToSpotify), &pair).unwrap();
+    let confirmed = run();
+    assert_eq!((confirmed.added, confirmed.skipped), (1, 1));
+    assert!(confirmed.errors.is_empty());
+    assert_eq!(run().added, 0);
+    assert_eq!(state.lock().unwrap().writes, 2);
 }
 
 #[test]

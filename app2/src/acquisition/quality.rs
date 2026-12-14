@@ -31,6 +31,14 @@ pub(crate) enum ContentVersion {
 }
 
 impl ContentVersion {
+    pub(super) fn manifest_value(self) -> &'static str {
+        match self {
+            Self::Explicit => "explicit",
+            Self::Clean => "clean",
+            Self::Unknown => "unknown",
+        }
+    }
+
     pub(crate) fn from_manifest(value: Option<&str>) -> Self {
         match value {
             Some("explicit") => Self::Explicit,

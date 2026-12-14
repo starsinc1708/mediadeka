@@ -265,11 +265,22 @@ pub(crate) fn activate_control(
     id: &str,
     cx: &mut AsyncApp,
 ) -> gpui::Result<()> {
-    let element_id = format!("Name({id:?})");
+    activate_element(raw, &format!("Name({id:?})"), cx)
+}
+
+pub(super) fn activate_element(
+    raw: AnyWindowHandle,
+    element_id: &str,
+    cx: &mut AsyncApp,
+) -> gpui::Result<()> {
     let tab = Keystroke::parse("tab")?;
     let frame = accessibility_tree(raw, cx)?;
-    if node(&frame, id).is_none() {
-        return Err(io::Error::other(format!("В дереве GPUI отсутствует {id}.")).into());
+    if !frame["nodes"].as_object().is_some_and(|nodes| {
+        nodes
+            .values()
+            .any(|entry| entry["element_id"] == element_id)
+    }) {
+        return Err(io::Error::other(format!("В дереве GPUI отсутствует {element_id}.")).into());
     }
     for _ in 0..=frame["frame"]["tab_stop_count"].as_u64().unwrap_or(64) {
         let tree = accessibility_tree(raw, cx)?;
@@ -284,7 +295,7 @@ pub(crate) fn activate_control(
             window.draw(cx).clear(cx);
         })?;
     }
-    Err(io::Error::other(format!("Фокус GPUI не дошёл до {id}.")).into())
+    Err(io::Error::other(format!("Фокус GPUI не дошёл до {element_id}.")).into())
 }
 
 pub(super) fn press_enter(raw: AnyWindowHandle, cx: &mut AsyncApp) -> gpui::Result<()> {
