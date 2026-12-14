@@ -43,6 +43,8 @@ ALTER TABLE sound_cache ADD COLUMN audio_profile_id TEXT CHECK (
 
 pub(crate) struct CachedAudio {
     pub path: PathBuf,
+    #[cfg(windows)]
+    pub byte_count: u64,
     pub quality: crate::playback::AudioQuality,
     pub owner: Option<(ProviderId, String)>,
 }
@@ -183,6 +185,8 @@ impl Store {
         }
         Ok(Some(CachedAudio {
             path: directory.join(name),
+            #[cfg(windows)]
+            byte_count: u64::try_from(size).map_err(|_| super::StoreError::InvalidData)?,
             quality: serde_json::from_str(&quality)?,
             owner: provider
                 .as_deref()
