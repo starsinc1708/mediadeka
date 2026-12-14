@@ -130,7 +130,10 @@ pub(super) fn walk_playlist_rows(
     let pager = &first["pager"];
     let pager_total = playlist_count(&pager["total"])?;
     let total = count.or(pager_total);
-    if playlist_count(&pager["page"])?.is_some_and(|page| page != 0)
+    if count
+        .zip(pager_total)
+        .is_some_and(|(count, total)| count != total)
+        || playlist_count(&pager["page"])?.is_some_and(|page| page != 0)
         || (!pager.is_null() && (!pager.is_object() || total.is_none()))
     {
         return Err(invalid_response(PROVIDER));
@@ -144,11 +147,7 @@ pub(super) fn walk_playlist_rows(
     let (Some(total), Some(size), Some(revision)) = (total, size, revision) else {
         return Err(invalid_response(PROVIDER));
     };
-    if pager_total.is_some_and(|pager_total| pager_total != total)
-        || rows.len() != size
-        || rows.len() > total
-        || total.div_ceil(size) > MAX_PAGES
-    {
+    if rows.len() != size || rows.len() > total || total.div_ceil(size) > MAX_PAGES {
         return Err(invalid_response(PROVIDER));
     }
     visit(rows, 0, Some(total), false)?;
@@ -331,20 +330,21 @@ mod tests {
         )
         .unwrap();
 
-        let complete = json!({
-            "trackCount": 1,
-            "pager": {"page": 0, "perPage": 2, "total": 2},
-            "tracks": [{"id": 1, "originalIndex": 1}]
+        let incomplete = json!({
+            "trackCount": 2,
+            "pager": {"page": 0, "perPage": 2, "total": 8},
+            "tracks": [{"id": 1}, {"id": 2}]
         });
-        walk_playlist_rows(
-            &complete,
-            |_, _| unreachable!(),
-            |rows, _, total, last| {
-                assert!(rows.len() == 1 && total == Some(1) && last);
-                Ok(())
-            },
-        )
-        .unwrap();
+        assert_eq!(
+            walk_playlist_rows(
+                &incomplete,
+                |_, _| unreachable!(),
+                |_, _, _, _| unreachable!(),
+            )
+            .unwrap_err()
+            .kind,
+            crate::providers::ErrorKind::InvalidResponse,
+        );
 
         let first = page(0, 101, vec![Value::Null; 100]);
         let mut malformed = first.clone();
