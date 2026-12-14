@@ -103,13 +103,11 @@ fn native_first_launch_opens_all_music_without_a_provider() {
             .detach();
         });
     outcome.lock().unwrap().take().unwrap().unwrap();
-    assert!(
-        Store::open(&profile)
-            .unwrap()
-            .accounts()
-            .unwrap()
-            .is_empty()
-    );
+    let saved_accounts = crate::runtime::wait(
+        crate::runtime::database().spawn(move || Store::open(&profile)?.accounts()),
+    )
+    .unwrap();
+    assert!(saved_accounts.is_empty());
 }
 
 async fn check_independent_startup(cx: &mut AsyncApp) -> gpui::Result<()> {

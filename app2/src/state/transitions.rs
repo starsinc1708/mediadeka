@@ -49,7 +49,7 @@ impl Request {
                             store.retry_credential_cleanup();
                         }
                         work.check_cancelled()?;
-                        Ok::<_, Issue>(store.startup()?)
+                        store.startup().map_err(Issue::from)
                     })
                     .await?;
                 self.load_route(store, route).await
@@ -307,6 +307,7 @@ impl Request {
 
     async fn select_guest(&self, store: &Store) -> Result<Screen, Issue> {
         self.on_database(store, |work, store| {
+            work.check_cancelled()?;
             if !store.use_guest(|| work.commit_permit())? {
                 work.check_cancelled()?;
                 return Err(missing_account());
