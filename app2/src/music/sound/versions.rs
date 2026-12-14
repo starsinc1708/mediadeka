@@ -11,6 +11,7 @@ use lofty::{
 use crate::{
     model::ContentVersion,
     music::identity::{VersionMarker, edition_suffix_markers},
+    providers::ProviderError,
 };
 
 use super::*;
@@ -20,24 +21,25 @@ pub(crate) fn content_page(
     reference: &ObjectRef,
     profile: Option<&str>,
     refresh: Option<&AtomicBool>,
-) -> Option<Arc<MusicPage>> {
-    let query = PageQuery::resolve(store, reference, profile, &region()).ok()?;
-    let cached = query.cached().ok().flatten();
+) -> Result<Option<Arc<MusicPage>>, ProviderError> {
+    let query = PageQuery::resolve(store, reference, profile, &region())?;
+    let cached = query.cached()?;
     if let Some(page) = cached.as_ref()
         && (refresh.is_none()
-            || (page.fresh(ObjectKind::Track) && !page.data.content_version.is_unknown()))
+            || (page.fresh(ObjectKind::Track) && page.data.content_version.is_some()))
     {
-        return exact_page(reference, Arc::clone(&page.data));
+        return Ok(exact_page(reference, Arc::clone(&page.data)));
     }
     if matches!(
         reference.provider,
         ProviderId::YandexMusic | ProviderId::Spotify
     ) && let Some(stop) = refresh
-        && let Ok(page) = query.refresh(stop)
     {
-        return exact_page(reference, page);
+        return query
+            .refresh_content_version(stop)
+            .map(|page| exact_page(reference, page));
     }
-    cached.and_then(|page| exact_page(reference, page.data))
+    Ok(cached.and_then(|page| exact_page(reference, page.data)))
 }
 
 fn exact_page(reference: &ObjectRef, page: Arc<MusicPage>) -> Option<Arc<MusicPage>> {
@@ -55,7 +57,9 @@ pub(crate) fn confirmed_version_streams(
     playlist: &PlaylistKey,
     track: &PlaylistTrack,
 ) -> Vec<AlternateStream> {
-    let Some(source) = LikeIdentity::from_track(playlist, track) else {
+    let Some(source) = LikeIdentity::from_track(playlist, track)
+        .filter(|identity| identity.provider != Some(ProviderId::OpenSubsonic))
+    else {
         return Vec::new();
     };
     store
@@ -121,7 +125,7 @@ pub(crate) fn compatible_version_row(
         .zip(target.album_ref.as_ref())
         .is_some_and(|(left, right)| left.provider == right.provider && left != right);
     let versions_differ = matches!(
-        (source_version, page.content_version),
+        (source_version, page.content_version()),
         (ContentVersion::Clean, ContentVersion::Explicit)
             | (ContentVersion::Explicit, ContentVersion::Clean)
     );

@@ -59,17 +59,20 @@ impl OfflineJournal {
     ) -> Result<Option<ContentVersion>, String> {
         self.reader
             .query_row(
-                "SELECT CASE WHEN COUNT(DISTINCT coalesce(version, 'unknown')) = 1
-                             THEN MAX(version) END
-                 FROM jobs WHERE digest = ?1 AND state = 'imported'
-                 HAVING COUNT(*) > 0",
+                "SELECT COUNT(DISTINCT version), MAX(version)
+                 FROM jobs
+                 WHERE digest = ?1 AND state = 'imported' AND version IN ('clean', 'explicit')",
                 [digest],
                 |row| {
-                    let version: Option<String> = row.get(0)?;
-                    Ok(ContentVersion::from_manifest(version.as_deref()))
+                    let count: u32 = row.get(0)?;
+                    let version: Option<String> = row.get(1)?;
+                    Ok(match count {
+                        0 => None,
+                        1 => Some(ContentVersion::from_manifest(version.as_deref())),
+                        _ => Some(ContentVersion::Unknown),
+                    })
                 },
             )
-            .optional()
             .map_err(error)
     }
 }

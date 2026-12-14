@@ -48,6 +48,7 @@ fn windows_uncensored_playback_keeps_queue_and_requires_manual_clean() {
             "cross-provider",
             "same-title-unreviewed",
             "local-first",
+            "local-clean-to-explicit",
             "badge",
         ] {
             let profile = tempfile::tempdir().unwrap();
@@ -71,8 +72,31 @@ fn windows_uncensored_playback_keeps_queue_and_requires_manual_clean() {
             cross_provider_entry(&account.0, scenario == "cross-provider")
         }
         "local-first" => local_first_entry(&account.0),
+        "local-clean-to-explicit" => {
+            let local = local_entry(&account.0, "2", "Fixture edition (Clean)");
+            review_yandex_alternative(&account.0, &local, true);
+            local
+        }
         _ => entry(0, ORIGINAL),
     };
+    if scenario == "unavailable" {
+        let provider = ProviderId::YandexMusic;
+        let account_binding = account.0.account(provider, PROFILE).unwrap().unwrap();
+        let reference = ObjectRef::native(provider, ObjectKind::Track, ORIGINAL.into()).unwrap();
+        let old_page = MusicPage::new(reference, first.track.title.clone());
+        assert!(
+            account
+                .0
+                .save_music_snapshot(
+                    provider,
+                    Some(&account_binding),
+                    &crate::model::region(),
+                    &format!("track:{ORIGINAL}"),
+                    &old_page,
+                )
+                .unwrap()
+        );
+    }
     if scenario == "badge" {
         MainView::verify_uncensored_badge_for_capture([entry(0, ORIGINAL), entry(1, NEXT)]);
         let requests = fixture.events.lock().unwrap();
@@ -146,7 +170,7 @@ fn windows_uncensored_playback_keeps_queue_and_requires_manual_clean() {
 
     let alternate = matches!(
         scenario.as_str(),
-        "replacement" | "ordered" | "original" | "cross-provider"
+        "replacement" | "ordered" | "original" | "cross-provider" | "local-clean-to-explicit"
     );
     let explicit = alternate || scenario == "local-first";
     let expected_source = if scenario == "local-first" {
@@ -272,7 +296,7 @@ fn cross_provider_entry(store: &Store, reviewed: bool) -> QueueEntry {
         ObjectRef::native(provider, ObjectKind::Album, "0000000000000000000002".into());
     let reference = ObjectRef::native(provider, ObjectKind::Track, SPOTIFY_CLEAN.into()).unwrap();
     let mut page = MusicPage::new(reference, entry.track.title.clone());
-    page.content_version = ContentVersion::Clean;
+    page.content_version = Some(ContentVersion::Clean);
     page.tracks.push(entry.track.clone());
     assert!(
         store
@@ -285,6 +309,11 @@ fn cross_provider_entry(store: &Store, reviewed: bool) -> QueueEntry {
             )
             .unwrap()
     );
+    review_yandex_alternative(store, &entry, reviewed);
+    entry
+}
+
+fn review_yandex_alternative(store: &Store, entry: &QueueEntry, reviewed: bool) {
     let source = LikeIdentity::from_track(&entry.playlist, &entry.track).unwrap();
     let target = LikeIdentity {
         provider: Some(ProviderId::YandexMusic),
@@ -311,21 +340,34 @@ fn cross_provider_entry(store: &Store, reviewed: bool) -> QueueEntry {
             [(source, target)]
         );
     }
-    entry
 }
 
 fn local_first_entry(store: &Store) -> QueueEntry {
     let mut entry = entry(0, ORIGINAL);
     entry.track.album = Some("Fixture edition".into());
+    let local = local_entry(store, "1", "Fixture edition");
+    let source = LikeIdentity::from_track(&local.playlist, &local.track).unwrap();
+    let target = LikeIdentity::from_track(&entry.playlist, &entry.track).unwrap();
+    let account = store
+        .account(ProviderId::YandexMusic, PROFILE)
+        .unwrap()
+        .unwrap();
+    store
+        .remember_reviewed_track_confirmation(&source, &target, &account)
+        .unwrap();
+    entry
+}
+
+fn local_entry(store: &Store, rating: &str, album: &str) -> QueueEntry {
     let folder = store.directory().join("owned");
     std::fs::create_dir(&folder).unwrap();
     let path = folder.join("explicit.wav");
     std::fs::write(&path, silent_wave(16_000)).unwrap();
     let mut tag = Tag::new(TagType::Id3v2);
-    tag.insert_text(ItemKey::TrackTitle, entry.track.title.clone());
-    tag.insert_text(ItemKey::TrackArtist, entry.track.artist.clone());
-    tag.insert_text(ItemKey::AlbumTitle, entry.track.album.clone().unwrap());
-    tag.insert_text(ItemKey::ParentalAdvisory, "1".into());
+    tag.insert_text(ItemKey::TrackTitle, "Original queue title".into());
+    tag.insert_text(ItemKey::TrackArtist, "Synthetic artist".into());
+    tag.insert_text(ItemKey::AlbumTitle, album.into());
+    tag.insert_text(ItemKey::ParentalAdvisory, rating.into());
     tag.save_to_path(&path, WriteOptions::default()).unwrap();
     let cancelled = AtomicBool::new(false);
     let (playlist, _) = store
@@ -337,16 +379,11 @@ fn local_first_entry(store: &Store) -> QueueEntry {
         .unwrap()
         .tracks
         .remove(0);
-    let source = LikeIdentity::from_track(&PlaylistKey::Local(playlist), &file).unwrap();
-    let target = LikeIdentity::from_track(&entry.playlist, &entry.track).unwrap();
-    let account = store
-        .account(ProviderId::YandexMusic, PROFILE)
-        .unwrap()
-        .unwrap();
-    store
-        .remember_reviewed_track_confirmation(&source, &target, &account)
-        .unwrap();
-    entry
+    QueueEntry {
+        playlist: PlaylistKey::Local(playlist),
+        track: file,
+        ..entry(0, ORIGINAL)
+    }
 }
 
 fn entry(index: usize, id: &str) -> QueueEntry {

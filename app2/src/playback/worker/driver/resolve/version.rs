@@ -27,7 +27,9 @@ pub(super) fn cached_recording_version(store: &Store, entry: &QueueEntry) -> Con
         entry_profile(entry, recording.provider),
         None,
     )
-    .map_or(ContentVersion::Unknown, |page| page.content_version)
+    .ok()
+    .flatten()
+    .map_or(ContentVersion::Unknown, |page| page.content_version())
 }
 
 fn entry_profile(entry: &QueueEntry, provider: ProviderId) -> Option<&str> {
@@ -45,16 +47,24 @@ pub(super) fn catalog_version(
     id: &str,
 ) -> ContentVersion {
     ObjectRef::native(provider, ObjectKind::Track, id.to_owned())
-        .and_then(|reference| sound::content_page(store, &reference, Some(profile), None))
-        .map_or(ContentVersion::Unknown, |page| page.content_version)
+        .and_then(|reference| {
+            sound::content_page(store, &reference, Some(profile), None)
+                .ok()
+                .flatten()
+        })
+        .map_or(ContentVersion::Unknown, |page| page.content_version())
 }
 
 pub(super) fn file_version(store: Option<&Store>, path: &Path) -> ContentVersion {
-    store
-        .and_then(|store| {
-            crate::acquisition::import::original_evidence(store, path)?.declared_version(store)
-        })
-        .unwrap_or_else(|| sound::tagged_content_version(path))
+    let declared = store.and_then(|store| {
+        crate::acquisition::import::original_evidence(store, path)?.declared_version(store)
+    });
+    let tagged = sound::tagged_content_version(path);
+    match declared {
+        Some(declared) if tagged.is_unknown() || declared == tagged => declared,
+        Some(_) => ContentVersion::Unknown,
+        None => tagged,
+    }
 }
 
 pub(super) fn record(mut input: Resolved, version: ContentVersion) -> Resolved {
@@ -73,7 +83,8 @@ pub(super) fn reviewed_sources(
         .take(MAX_ALTERNATES)
         .filter_map(move |alternate| {
             let reference = ObjectRef::native(alternate.provider, ObjectKind::Track, alternate.id)?;
-            let page = sound::content_page(store, &reference, Some(&alternate.profile), None)?;
+            let page =
+                sound::content_page(store, &reference, Some(&alternate.profile), None).ok()??;
             sound::compatible_version_row(&entry.track, origin, &page).then_some((
                 Candidate::Provider {
                     provider: alternate.provider,
@@ -109,6 +120,9 @@ pub(super) fn resolve(
         recording.as_ref(),
         file.map(local_source),
     );
+    let direct_version = file.map_or(ContentVersion::Unknown, |path| {
+        file_version(Some(store), path)
+    });
     let mut unmarked_file = None;
     let mut explicit_unavailable = false;
     if scope.strict.is_none() {
@@ -158,7 +172,11 @@ pub(super) fn resolve(
             } else {
                 Candidate::MatchedFile(path.clone())
             };
-            let version = file_version(Some(store), &path);
+            let version = if direct {
+                direct_version
+            } else {
+                file_version(Some(store), &path)
+            };
             let selection = match version {
                 ContentVersion::Explicit => {
                     explicit_unavailable = true;
@@ -195,16 +213,17 @@ pub(super) fn resolve(
     });
     let refresh = request.prefer_uncensored.then_some(decision.cancelled);
     let origin_page = recording.as_ref().and_then(|reference| {
-        sound::content_page(
+        checked_content_page(
             store,
             reference,
             entry_profile(entry, reference.provider),
             refresh.filter(|_| origin.is_some()),
+            &mut decision,
         )
     });
     let origin_version = origin_page
         .as_ref()
-        .map_or(ContentVersion::Unknown, |page| page.content_version);
+        .map_or(direct_version, |page| page.content_version());
     explicit_unavailable |= origin_version == ContentVersion::Explicit;
     let mut stream_candidates = Vec::new();
     if let Some((reference, account)) = origin.as_ref() {
@@ -232,7 +251,7 @@ pub(super) fn resolve(
     if let Some(source) = origin_page
         .as_ref()
         .and_then(|page| page.tracks.first())
-        .or(recording.as_ref().map(|_| &entry.track))
+        .or_else(|| (recording.is_some() || file.is_some()).then_some(&entry.track))
     {
         for alternate in sound::confirmed_version_streams(store, &entry.playlist, &entry.track)
             .into_iter()
@@ -245,12 +264,17 @@ pub(super) fn resolve(
             else {
                 continue;
             };
-            if sound::content_page(store, &reference, Some(&alternate.profile), refresh)
-                .is_some_and(|page| {
-                    page.content_version == ContentVersion::Explicit
-                        && sound::compatible_version_row(source, origin_version, &page)
-                })
-            {
+            if checked_content_page(
+                store,
+                &reference,
+                Some(&alternate.profile),
+                refresh,
+                &mut decision,
+            )
+            .is_some_and(|page| {
+                page.content_version() == ContentVersion::Explicit
+                    && sound::compatible_version_row(source, origin_version, &page)
+            }) {
                 explicit_unavailable = true;
                 stream_candidates.push((
                     Candidate::Provider {
@@ -319,6 +343,26 @@ pub(super) fn resolve(
         ));
     }
     decision.no_source()
+}
+
+fn checked_content_page(
+    store: &Store,
+    reference: &ObjectRef,
+    profile: Option<&str>,
+    refresh: Option<&AtomicBool>,
+    decision: &mut Decision<'_>,
+) -> Option<Arc<crate::model::MusicPage>> {
+    match sound::content_page(store, reference, profile, refresh) {
+        Ok(page) => page,
+        Err(error) => {
+            decision.note(format!("{}: {error}", reference.provider.display_name()));
+            refresh.and_then(|_| {
+                sound::content_page(store, reference, profile, None)
+                    .ok()
+                    .flatten()
+            })
+        }
+    }
 }
 
 fn ready(decision: &Decision<'_>, input: Resolved, version: ContentVersion) -> Route {
