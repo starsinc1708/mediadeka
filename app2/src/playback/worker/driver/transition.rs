@@ -7,7 +7,7 @@ use super::super::super::transitions::{TransitionHandoff, TransitionPlan, Transi
 use super::resolve::{Input, Resolved};
 use super::{Driver, Event, ListeningClock, Mpv, MpvFile, Status, resolve};
 
-const GAPLESS_PREPARE_SECS: f64 = 20.;
+const SEQUENTIAL_PREPARE_SECS: f64 = 20.;
 const MIN_FADE_SECS: f64 = 0.3;
 const INCOMING_TAIL_MARGIN_SECS: f64 = 0.15;
 const INCOMING_TIMEOUT: Duration = Duration::from_secs(2);
@@ -22,7 +22,7 @@ pub(super) struct Transitions {
 }
 
 enum Prepared {
-    Gapless {
+    Sequential {
         id: i64,
         source: Resolved,
         handoff: Option<TransitionHandoff>,
@@ -85,7 +85,7 @@ impl Driver {
             && let Some(mpv) = &self.mpv
         {
             let result = match prepared {
-                Prepared::Gapless { id, handoff, .. } => {
+                Prepared::Sequential { id, handoff, .. } => {
                     mpv.end_gapless_prefetch();
                     ended = handoff.is_some();
                     mpv.remove_audio(id)
@@ -131,7 +131,7 @@ impl Driver {
         let planned = self.transition_current()
             && matches!(
                 &self.transition.prepared,
-                Some(Prepared::Gapless { id, handoff: Some(_), .. }) if Some(*id) == current
+                Some(Prepared::Sequential { id, handoff: Some(_), .. }) if Some(*id) == current
             );
         let allowed = planned
             || self
@@ -191,13 +191,13 @@ impl Driver {
         };
         let local = self.frame.source == Some(super::super::super::SoundSource::LocalFile);
         let cached = self.frame.source == Some(super::super::super::SoundSource::Cached);
-        let same_album = local && plan.same_local_album;
-        let gapless = same_album && (0. ..=GAPLESS_PREPARE_SECS).contains(&remaining);
-        let crossfade = !same_album
+        let prefer_crossfade = !plan.preserve_boundary && fade_secs > 0.;
+        let sequential =
+            local && !prefer_crossfade && (0. ..=SEQUENTIAL_PREPARE_SECS).contains(&remaining);
+        let crossfade = prefer_crossfade
             && (local || cached)
-            && fade_secs > 0.
             && (MIN_FADE_SECS..=fade_secs + INCOMING_TIMEOUT.as_secs_f64()).contains(&remaining);
-        if !gapless && !crossfade {
+        if !sequential && !crossfade {
             return;
         }
         let source = resolve::local_file(&plan.entry).ok().flatten().or_else(|| {
@@ -215,8 +215,8 @@ impl Driver {
             return;
         }
         self.transition.attempted = true;
-        let prepared = if gapless {
-            mpv.append_audio(url).map(|id| Prepared::Gapless {
+        let prepared = if sequential {
+            mpv.append_audio(url).map(|id| Prepared::Sequential {
                 id,
                 source,
                 handoff: None,
@@ -239,12 +239,12 @@ impl Driver {
             return Ok(false);
         }
         match &self.transition.prepared {
-            Some(Prepared::Gapless { .. }) => {
+            Some(Prepared::Sequential { .. }) => {
                 let outgoing = self.outgoing_handoff();
                 if outgoing.is_some() {
                     self.measured_play = None;
                 }
-                if let Some(Prepared::Gapless { handoff, .. }) = &mut self.transition.prepared {
+                if let Some(Prepared::Sequential { handoff, .. }) = &mut self.transition.prepared {
                     *handoff = outgoing;
                 }
                 Ok(outgoing.is_some())
@@ -261,7 +261,7 @@ impl Driver {
     pub(super) fn transition_start(&mut self, id: i64) -> Result<bool, String> {
         if !matches!(
             &self.transition.prepared,
-            Some(Prepared::Gapless { id: staged, handoff: Some(_), .. }) if *staged == id
+            Some(Prepared::Sequential { id: staged, handoff: Some(_), .. }) if *staged == id
         ) {
             return Ok(false);
         }
@@ -269,7 +269,7 @@ impl Driver {
             self.finish();
             return Ok(true);
         }
-        let Some(Prepared::Gapless {
+        let Some(Prepared::Sequential {
             source,
             handoff: Some(handoff),
             ..
@@ -622,7 +622,7 @@ fn observed_local_seek_cancels_staged_transition_before_poll() {
         relay: None,
         quality_hint: None,
     });
-    let staged = || Prepared::Gapless {
+    let staged = || Prepared::Sequential {
         id: 2,
         source: source.clone(),
         handoff: None,

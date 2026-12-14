@@ -556,6 +556,7 @@ impl Driver {
         if self.mpv.is_none() {
             let mpv = Mpv::open()?;
             let _ = mpv.set_option(c"audio-exclusive", self.output_mode.mpv_exclusive());
+            mpv.set_option(c"gapless-audio", self.output_mode.mpv_gapless())?;
             mpv.set(c"volume", &self.internal_volume().to_string())?;
             if self.frame.device != DEFAULT_AUDIO_DEVICE {
                 let selected = mpv
@@ -991,6 +992,7 @@ impl Driver {
 
     fn apply_output_mode(&self, mpv: &Mpv) -> Result<(), String> {
         let _ = mpv.set_option(c"audio-exclusive", self.output_mode.mpv_exclusive());
+        mpv.set_option(c"gapless-audio", self.output_mode.mpv_gapless())?;
         if self.output_mode.bypasses_dsp() {
             mpv.set(c"volume", "100")?;
         } else {
