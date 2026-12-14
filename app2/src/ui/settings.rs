@@ -284,10 +284,12 @@ impl MainView {
             } else {
                 crate::tr!("settings.title")
             };
-            self.settings_link("settings-back", label, IconName::ArrowLeft, 17, cx)
+            let back = self
+                .settings_link("settings-back", label, IconName::ArrowLeft, 17, cx)
                 .on_activate(cx.listener(|view, _, _, cx| {
                     view.return_to_settings(cx);
-                }))
+                }));
+            self.reveal_settings_control("settings-back", back)
         });
         div()
             .id("settings-page")
@@ -303,7 +305,10 @@ impl MainView {
             .gap(gap)
             .children(back)
             .child(heading)
-            .children(self.settings_save_status(cx))
+            .children(
+                self.settings_save_status(cx)
+                    .map(|status| self.reveal_settings_control("settings-save-status", status)),
+            )
             .child(match self.settings_section {
                 Some(section) if self.settings_advanced => self
                     .settings_advanced_content(section, home, interactive, compact, window, cx)
