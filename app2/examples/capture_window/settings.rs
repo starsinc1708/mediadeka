@@ -1392,24 +1392,27 @@ fn capture_index(
     Ok(tree)
 }
 
-async fn select_english_from_profile(raw: AnyWindowHandle, cx: &mut AsyncApp) -> gpui::Result<()> {
-    let english = "settings-language-en";
+async fn open_profile_for_capture(raw: AnyWindowHandle, cx: &mut AsyncApp) -> gpui::Result<Value> {
     open_section(raw, "settings-backup-shortcut", cx)?;
     let deadline = Instant::now() + HOME_TIMEOUT;
     loop {
         let tree = route_tree(raw, cx)?;
-        if node(&tree, "settings-backup").is_some() && node(&tree, english).is_some() {
+        if node(&tree, "settings-profile-display-name").is_some()
+            && node(&tree, "settings-language-en").is_some()
+        {
             require_settings_focus(&tree, "settings-backup")?;
-            break;
+            return Ok(tree);
         }
         if Instant::now() >= deadline {
-            return Err(
-                io::Error::other("Could not reach language preferences from Profile").into(),
-            );
+            return Err(io::Error::other("Profile settings did not finish opening").into());
         }
         cx.background_executor().timer(POLL).await;
     }
+}
 
+async fn select_english_from_profile(raw: AnyWindowHandle, cx: &mut AsyncApp) -> gpui::Result<()> {
+    let english = "settings-language-en";
+    open_profile_for_capture(raw, cx).await?;
     activate_control(raw, english, cx)?;
     let deadline = Instant::now() + HOME_TIMEOUT;
     loop {
@@ -1475,7 +1478,7 @@ async fn capture_profile_actions(
     let scene = SETTINGS_SCENES[0];
     let window = open_settings(scene, true, high_contrast, cx).await?;
     let raw = AnyWindowHandle::from(window);
-    open_section(raw, "settings-backup-shortcut", cx)?;
+    open_profile_for_capture(raw, cx).await?;
     activate_control(raw, "settings-profile-display-name", cx)?;
     for symbol in ["s", "t", "u", "d", "i", "o"] {
         let key = Keystroke::parse(symbol)?;
@@ -1559,7 +1562,7 @@ async fn capture_profile_actions(
         )
         .into());
     }
-    open_section(raw, "settings-backup-shortcut", cx)?;
+    open_profile_for_capture(raw, cx).await?;
     activate_control(raw, "settings-profile-display-name", cx)?;
     for name in ["ctrl-a", "m", "i", "x"] {
         let key = Keystroke::parse(name)?;
@@ -1577,10 +1580,8 @@ async fn capture_profile_actions(
     .await?;
     activate_control(raw, "home-page", cx)?;
     activate_control(raw, "home-settings", cx)?;
-    open_section(raw, "settings-backup-shortcut", cx)?;
-    if require_node(&route_tree(raw, cx)?, "settings-profile-display-name")?["aria"]["value"]
-        != "mix"
-    {
+    let reopened = open_profile_for_capture(raw, cx).await?;
+    if require_node(&reopened, "settings-profile-display-name")?["aria"]["value"] != "mix" {
         return Err(io::Error::other(
             "The failed profile name draft was lost on reopening settings",
         )
