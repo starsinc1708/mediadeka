@@ -1,7 +1,10 @@
 use super::{CatalogHit, CatalogSource};
 use crate::{
     model::{ObjectKind, PublicLink, SearchQuery, normalized_search},
-    music::identity::{IdentityScheme, normalize_identity_value},
+    music::{
+        artist::compatible_edition_labels,
+        identity::{IdentityScheme, normalize_identity_value},
+    },
 };
 
 pub(super) fn clean(mut item: CatalogHit, source: CatalogSource) -> Option<CatalogHit> {
@@ -49,6 +52,16 @@ pub(super) fn grouped(link: &PublicLink) -> bool {
 
 fn same(a: &CatalogHit, b: &CatalogHit) -> bool {
     if a.link.kind != b.link.kind || grouped(&a.link) != grouped(&b.link) {
+        return false;
+    }
+    if a.link.kind != ObjectKind::Artist
+        && !compatible_edition_labels(
+            &a.title,
+            a.edition.as_deref(),
+            &b.title,
+            b.edition.as_deref(),
+        )
+    {
         return false;
     }
     if a.canonical

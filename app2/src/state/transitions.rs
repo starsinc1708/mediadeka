@@ -1,6 +1,5 @@
 use std::{
     fs::File,
-    ops::ControlFlow,
     sync::atomic::{AtomicBool, Ordering},
 };
 
@@ -49,7 +48,8 @@ impl Request {
                         if work.is_startup() {
                             store.retry_credential_cleanup();
                         }
-                        work.prepare_route(&store)
+                        work.check_cancelled()?;
+                        Ok::<_, Issue>(store.startup()?)
                     })
                     .await?;
                 self.load_route(store, route).await
@@ -262,7 +262,9 @@ impl Request {
             .active_session
             .as_ref()
             .is_some_and(|active| active.cache_scope() == session.cache_scope());
-        let content = if same_scope {
+        let content = if matches!(route, Startup::Guest) {
+            HomeContent::Independent
+        } else if same_scope {
             HomeContent::Loading
         } else {
             match self.load_route(store, route).await {
@@ -304,70 +306,31 @@ impl Request {
     }
 
     async fn select_guest(&self, store: &Store) -> Result<Screen, Issue> {
-        if let Some(account) = self
-            .on_database(store, |_, store| {
-                store.preferred_account(ProviderId::YouTubeMusic)
-            })
-            .await?
-        {
-            return self.select_existing_account(store, account).await;
-        }
-        let result = self.fetch_guest_home().await?;
-        let selected = self
-            .on_database(store, move |work, store| {
+        self.on_database(store, |work, store| {
+            if !store.use_guest(|| work.commit_permit())? {
                 work.check_cancelled()?;
-                if store.use_guest(|| work.commit_permit())? {
-                    return Ok(ControlFlow::Break(work.guest_home(&store, result)));
-                }
-                work.check_cancelled()?;
-                store
-                    .preferred_account(ProviderId::YouTubeMusic)?
-                    .map(ControlFlow::Continue)
-                    .ok_or_else(missing_account)
-            })
-            .await?;
-        match selected {
-            ControlFlow::Break(screen) => Ok(screen),
-            ControlFlow::Continue(account) => self.select_existing_account(store, account).await,
-        }
-    }
-
-    fn prepare_route(&self, store: &Store) -> Result<Startup, Issue> {
-        self.check_cancelled()?;
-        let mut route = store.startup()?;
-        if matches!(route, Startup::Guest)
-            && store.preferred_account(ProviderId::YouTubeMusic)?.is_some()
-        {
-            store.upgrade_guest_route(|| self.commit_permit())?;
-            self.check_cancelled()?;
-            route = store.startup()?;
-        }
-        Ok(route)
+                return Err(missing_account());
+            }
+            Ok(work.home_with_content(store, ActiveSession::Guest, HomeContent::Independent))
+        })
+        .await
     }
 
     async fn load_route(&self, store: &Store, route: Startup) -> Result<Screen, Issue> {
         match route {
-            Startup::Welcome => Ok(Screen::Welcome),
-            Startup::Guest => {
-                let result = self.fetch_guest_home().await?;
-                self.on_database(store, move |work, store| {
+            Startup::Guest | Startup::Welcome => {
+                self.on_database(store, |work, store| {
                     work.check_cancelled()?;
-                    Ok(work.guest_home(&store, result))
+                    Ok(work.home_with_content(
+                        store,
+                        ActiveSession::Guest,
+                        HomeContent::Independent,
+                    ))
                 })
                 .await
             }
             Startup::Account(account) => self.restore_account(store, account).await,
         }
-    }
-
-    async fn fetch_guest_home(&self) -> Result<Result<providers::Home, ProviderError>, Issue> {
-        let work = self.clone();
-        runtime::network()
-            .spawn(move || {
-                work.check_cancelled()?;
-                Ok(providers::guest_home(work.cancel_flag()))
-            })
-            .await
     }
 
     async fn on_database<T: Send + 'static>(

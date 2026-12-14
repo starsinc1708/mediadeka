@@ -274,6 +274,27 @@ fn legacy_track_confirmation_requires_manual_selection_for_acquired_audio() {
         .is_err()
     );
     request.preference = explicit;
+    assert_eq!(
+        db.execute(
+            "UPDATE local_playlist_track SET title=?1 WHERE playlist_id=?2",
+            ("Recording (Explicit)", playlist),
+        )
+        .unwrap(),
+        1,
+    );
+    let mut explicit_recording = request.entry.clone();
+    explicit_recording.track.title = "Recording (Explicit)".into();
+    assert!(matches!(
+        automatic.matching_selection(&store, &explicit_recording),
+        Some(source) if source.candidate == Candidate::MatchedFile(local_path.clone())
+    ));
+    explicit_recording.track.title = "Recording (Clean)".into();
+    assert!(
+        automatic
+            .matching_selection(&store, &explicit_recording)
+            .is_none()
+    );
+    request.entry.track.title = "Recording (Explicit)".into();
     let mut changed = fs::read(&path).unwrap();
     *changed.last_mut().unwrap() ^= 1;
     fs::write(&path, changed).unwrap();

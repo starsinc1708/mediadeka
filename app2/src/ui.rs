@@ -954,6 +954,7 @@ impl MainView {
         }
         Some(match home.content {
             HomeContent::Loading => return None,
+            HomeContent::Independent => "independent",
             HomeContent::Fresh(_) => "fresh",
             HomeContent::Partial { .. } => "partial",
             HomeContent::Cached { .. } => "cached",

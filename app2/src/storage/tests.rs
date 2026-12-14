@@ -390,7 +390,7 @@ fn cache_isolated_between_guests_profiles_and_providers() {
 
 #[cfg(windows)]
 #[test]
-fn a_saved_youtube_profile_replaces_legacy_guest_without_sharing_its_cache() {
+fn a_saved_youtube_profile_keeps_its_cache_separate_from_independent_startup() {
     use crate::state::{ActiveSession, HomeContent, HomeView, Intent, Screen, State};
 
     let directory = tempfile::tempdir().unwrap();
@@ -420,27 +420,13 @@ fn a_saved_youtube_profile_replaces_legacy_guest_without_sharing_its_cache() {
     store
         .save_cache(CacheScope::Guest, &guest_snapshot, || Some(()))
         .unwrap();
-    assert!(!store.use_guest(|| Some(())).unwrap());
-    store
-        .connect()
-        .unwrap()
-        .execute(
-            "UPDATE startup SET kind = 'guest', provider = NULL, profile_id = NULL WHERE id = 1",
-            [],
-        )
-        .unwrap();
+    assert!(store.use_guest(|| Some(())).unwrap());
 
     let mut state = State::default();
     let startup = state.begin(Intent::Startup);
     let preview = startup.home_preview(&store).unwrap();
-    assert!(matches!(
-        preview.session,
-        ActiveSession::Account {
-            provider: ProviderId::YouTubeMusic,
-            ..
-        }
-    ));
-    assert!(matches!(preview.content, HomeContent::Loading));
+    assert!(matches!(preview.session, ActiveSession::Guest));
+    assert!(matches!(preview.content, HomeContent::Independent));
     assert!(state.set_home_preview(&startup, preview));
     assert!(state.has_youtube_account());
 
@@ -452,30 +438,20 @@ fn a_saved_youtube_profile_replaces_legacy_guest_without_sharing_its_cache() {
             || Some(()),
         )
         .unwrap();
-    let preview = startup.home_preview(&store).unwrap();
     assert!(matches!(
-        preview.content,
-        HomeContent::Fresh(cached) if cached == account_snapshot
+        startup.run(&store),
+        Screen::Home(HomeView {
+            session: ActiveSession::Guest,
+            content: HomeContent::Independent,
+            ..
+        })
     ));
-    // The empty cookie is rejected locally, so neither launch uses the network.
-    for intent in [Intent::Startup, Intent::Guest] {
-        let request = state.begin(intent);
-        assert!(matches!(
-            request.run(&store),
-            Screen::Home(HomeView {
-                session: ActiveSession::Account {
-                    provider: ProviderId::YouTubeMusic,
-                    ..
-                },
-                content: HomeContent::Cached { snapshot: cached, .. },
-                ..
-            }) if cached == account_snapshot
-        ));
-        assert!(matches!(
-            store.startup().unwrap(),
-            Startup::Account(account) if account.profile == session.profile
-        ));
-    }
+    assert!(matches!(store.startup().unwrap(), Startup::Guest));
+    let choice = state.begin_account(provider, session.profile.id);
+    assert!(matches!(
+        choice.home_preview(&store),
+        Some(HomeView { content: HomeContent::Fresh(cached), .. }) if cached == account_snapshot
+    ));
     assert_eq!(
         store.cache(CacheScope::Guest).unwrap(),
         Some(guest_snapshot)
@@ -1486,15 +1462,15 @@ fn disconnecting_an_account_removes_only_its_scoped_rows() {
 #[test]
 fn disconnecting_last_provider_preserves_local_data_and_live_catalog_redirects() {
     use crate::{
-        music::{CatalogBinding, ObjectKind, ObjectRef},
+        music::{CatalogBinding, ObjectKind, ObjectRef, likes::LikeIdentity},
         playback::SoundSource,
-        playlist::PlaylistKey,
+        playlist::{Media, PlaylistKey},
     };
 
     let directory = tempfile::tempdir().unwrap();
     let store = Store::open(directory.path()).unwrap();
-    let provider = ProviderId::Jellyfin;
-    let profile = "https://jellyfin.example:8443/media/#11111111111111111111111111111111";
+    let provider = ProviderId::Spotify;
+    let profile = "disconnect-fixture";
     let connection = store.connect().unwrap();
     let capabilities =
         serde_json::json!({"home":true,"profile_selection":false,"device_code":false});
@@ -1539,6 +1515,27 @@ fn disconnecting_last_provider_preserves_local_data_and_live_catalog_redirects()
         .record_history(&key, &playlist.tracks[0], SoundSource::LocalFile)
         .unwrap();
     let history = store.listening_history().unwrap();
+    let stop = AtomicBool::new(false);
+    let local_like = LikeIdentity::from_track(&key, &playlist.tracks[0]).unwrap();
+    store
+        .set_local_like(&local_like, &playlist.tracks[0], true, &stop)
+        .unwrap();
+    let remote_id = "0000000000000000000001";
+    let remote_key = PlaylistKey::Source {
+        provider,
+        profile: Some(profile.into()),
+        id: format!("track:{remote_id}"),
+    };
+    let mut remote_track = playlist.tracks[0].clone();
+    remote_track.id = remote_id.into();
+    remote_track.media = Some(Media::Provider {
+        provider,
+        id: remote_id.into(),
+    });
+    let remote_like = LikeIdentity::from_track(&remote_key, &remote_track).unwrap();
+    store
+        .set_local_like(&remote_like, &remote_track, true, &stop)
+        .unwrap();
 
     let public = CatalogBinding::new(
         ObjectRef::native(ProviderId::YandexMusic, ObjectKind::Album, "3696".into()).unwrap(),
@@ -1554,9 +1551,9 @@ fn disconnecting_last_provider_preserves_local_data_and_live_catalog_redirects()
         )
         .unwrap()
     };
-    let bound = scoped("00000000000000000000000000000710");
-    let orphan = scoped("00000000000000000000000000000711");
-    let orphan_binding = scoped("00000000000000000000000000000712");
+    let bound = scoped("0000000000000000000710");
+    let orphan = scoped("0000000000000000000711");
+    let orphan_binding = scoped("0000000000000000000712");
     let canonical = store.resolve_catalog_binding(&public).unwrap();
     let previous = store.resolve_catalog_binding(&bound).unwrap();
     let orphan_id = store.resolve_catalog_binding(&orphan).unwrap();
@@ -1591,6 +1588,18 @@ fn disconnecting_last_provider_preserves_local_data_and_live_catalog_redirects()
     assert_eq!(std::fs::read(&local_file).unwrap(), file_contents);
     assert_eq!(store.local_playlist(playlist_id).unwrap(), Some(playlist));
     assert_eq!(store.listening_history().unwrap(), history);
+    for identity in [&local_like, &remote_like] {
+        assert!(store.local_like(identity).unwrap());
+    }
+    assert!(matches!(
+        crate::state::State::default()
+            .begin(crate::state::Intent::Startup)
+            .run(&store),
+        crate::state::Screen::Home(crate::state::HomeView {
+            content: crate::state::HomeContent::Independent,
+            ..
+        })
+    ));
     assert!(store.account(provider, profile).unwrap().is_none());
     assert!(
         store
@@ -1603,6 +1612,37 @@ fn disconnecting_last_provider_preserves_local_data_and_live_catalog_redirects()
             .save_music_snapshot(provider, Some(&account), "RU", "liked", &["late"])
             .unwrap()
     );
+    use crate::music::recommendations::{Mode, home_snapshot, wave};
+    let (picks, unavailable) = home_snapshot(
+        &store,
+        Vec::new(),
+        Mode::Familiar,
+        None,
+        wave::Access::Saved,
+        &stop,
+    )
+    .unwrap();
+    assert!(unavailable.is_empty());
+    assert_eq!(picks.len(), 1);
+    assert_eq!(picks[0].entry.playlist, key);
+    let mut wave = wave::start_local(
+        &store,
+        wave::DiscoveryBalance::default(),
+        wave::Access::Saved,
+        &stop,
+    )
+    .unwrap();
+    let initial = wave.take_initial_entries();
+    assert_eq!(initial.len(), 1);
+    assert_eq!(initial[0].track.id, playlist.tracks[0].id);
+    assert!(
+        wave.feed
+            .refill(&store, &initial, &stop)
+            .unwrap()
+            .take_initial_entries()
+            .is_empty()
+    );
+
     let resolved = store.catalog_entity(&previous).unwrap().unwrap();
     assert_eq!(resolved.id, canonical);
     assert_eq!(resolved.bindings, [public]);

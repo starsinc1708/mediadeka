@@ -577,7 +577,21 @@ impl MainView {
         sources: &'a [FeedSource],
     ) -> Vec<&'a FeedSource> {
         match &self.home.space {
-            HomeSpace::All => sources.iter().collect(),
+            HomeSpace::All => {
+                let guest_snapshot = self.state.home_view().is_some_and(|(home, _)| {
+                    matches!(home.session, crate::state::ActiveSession::Guest)
+                        && matches!(
+                            home.content,
+                            crate::state::HomeContent::Fresh(_)
+                                | crate::state::HomeContent::Cached { .. }
+                                | crate::state::HomeContent::Empty(_)
+                        )
+                });
+                sources
+                    .iter()
+                    .filter(|source| source.profile.is_some() || guest_snapshot)
+                    .collect()
+            }
             HomeSpace::Local => Vec::new(),
             HomeSpace::Feed(selected) => sources
                 .iter()
