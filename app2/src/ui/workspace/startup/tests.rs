@@ -86,6 +86,68 @@ fn tray_transport_preserves_the_pending_queue_restore() {
 }
 
 #[test]
+#[ignore = "uses a fresh MEDIADEKA_PROFILE_DIR and an offscreen Windows window"]
+fn native_first_launch_opens_all_music_without_a_provider() {
+    let profile = PathBuf::from(env::var_os("MEDIADEKA_PROFILE_DIR").unwrap());
+    assert!(!profile.join("mediadeka.sqlite3").exists());
+    let outcome = Arc::new(Mutex::new(None));
+    let completed = Arc::clone(&outcome);
+    application()
+        .with_quit_mode(QuitMode::Explicit)
+        .run(move |cx| {
+            cx.spawn(async move |cx| {
+                let result = check_independent_startup(cx).await;
+                *completed.lock().unwrap() = Some(result);
+                cx.update(|cx| cx.quit());
+            })
+            .detach();
+        });
+    outcome.lock().unwrap().take().unwrap().unwrap();
+    let saved_accounts = crate::runtime::wait(
+        crate::runtime::database().spawn(move || Store::open(&profile)?.accounts()),
+    )
+    .unwrap();
+    assert!(saved_accounts.is_empty());
+}
+
+async fn check_independent_startup(cx: &mut AsyncApp) -> gpui::Result<()> {
+    let began = Instant::now();
+    let requests = telemetry::received().api_requests;
+    let window = cx.update(|cx| {
+        open_capture_window(
+            cx,
+            CaptureLayout {
+                width: 900.0,
+                height: 600.0,
+                reduced_motion: true,
+            },
+        )
+    })?;
+    window.update(cx, |view, window, cx| view.start_desktop(began, window, cx))?;
+    loop {
+        let ready = window.update(cx, |view, _, cx| {
+            view.home_status_for_capture() == Some("independent")
+                && view.startup_screen_timing_for_capture().is_some()
+                && view.music_page() == Page::Home
+                && view.sidebar_home_source() == (None, None)
+                && view.independent_search_scope(cx)
+                && view.player.read(cx).dormant()
+        })?;
+        if ready {
+            assert_eq!(telemetry::received().api_requests, requests);
+            window.update(cx, |_, window, _| window.remove_window())?;
+            return Ok(());
+        }
+        if began.elapsed() >= Duration::from_secs(10) {
+            return Err(io::Error::other("Independent workspace did not open").into());
+        }
+        cx.background_executor()
+            .timer(Duration::from_millis(20))
+            .await;
+    }
+}
+
+#[test]
 #[ignore = "uses a fresh profile and a native Windows window"]
 fn native_shutdown_closes_when_remote_login_is_still_pending() {
     let profile = PathBuf::from(env::var_os("MEDIADEKA_PROFILE_DIR").unwrap());

@@ -4,7 +4,7 @@ use gpui::{Context, Window};
 use guise::IconName;
 
 use crate::{
-    music::{ObjectKind, ObjectRef},
+    music::{ObjectKind, ObjectRef, library::LibraryGroup},
     playlist::{ArtistCredit, Media, PlaylistKey, PlaylistTrack},
     providers::ProviderId,
     ui::workspace::{LocalTrackTarget, MusicTarget, Route, Target},
@@ -16,6 +16,7 @@ use super::{MainView, OpenPlaylist};
 pub(in crate::ui) enum Destination {
     Object(MusicTarget),
     LocalTrack(Box<LocalTrackTarget>),
+    LocalGroup(LibraryGroup),
     Playlist(Target),
     Resolve(RelationTarget),
     Search(ObjectKind, String),
@@ -39,6 +40,14 @@ impl Destination {
             Self::LocalTrack(_) => trf!(
                 "playlist.open-object",
                 kind = kind_label(ObjectKind::Track),
+                name
+            ),
+            Self::LocalGroup(group) => trf!(
+                "playlist.open-object",
+                kind = kind_label(match group {
+                    LibraryGroup::Album { .. } => ObjectKind::Album,
+                    LibraryGroup::Artist(_) => ObjectKind::Artist,
+                }),
                 name
             ),
             Self::Playlist(_) => trf!("playlist.open-playlist", name),
@@ -327,10 +336,40 @@ fn related_to_track(
             name: name.clone(),
         }));
     }
+    if matches!(key, PlaylistKey::Local(_))
+        && matches!(track.media, Some(Media::File(_)))
+        && matches!(destination, Destination::Search(..))
+    {
+        let group = match kind {
+            ObjectKind::Album => Some(LibraryGroup::Album {
+                title: name.to_owned(),
+                artist: track.artist.clone(),
+            }),
+            ObjectKind::Artist if name == track.artist => {
+                Some(LibraryGroup::Artist(name.to_owned()))
+            }
+            _ => None,
+        };
+        if let Some(group) = group {
+            return Some(Destination::LocalGroup(group));
+        }
+    }
     Some(destination)
 }
 
 impl MainView {
+    pub(in crate::ui) fn destination_is_current(&self, destination: &Destination) -> bool {
+        match (destination, self.workspace.routes.current()) {
+            (Destination::Object(target), _) => self.current_object_matches(target),
+            (Destination::Playlist(target), Route::Playlist(current)) => target.key == current.key,
+            (Destination::LocalTrack(target), Route::LocalTrack(current)) => {
+                target.key == current.key && target.track.id == current.track.id
+            }
+            (Destination::LocalGroup(group), _) => self.current_library_group() == Some(group),
+            _ => false,
+        }
+    }
+
     pub(in crate::ui) fn follow_playlist_link(
         &mut self,
         destination: Destination,
@@ -343,6 +382,7 @@ impl MainView {
         match destination {
             Destination::Object(target) => self.open_music_target(target, window, cx),
             Destination::LocalTrack(target) => self.navigate(Route::LocalTrack(target), window, cx),
+            Destination::LocalGroup(group) => self.open_library_group(group, window, cx),
             Destination::Playlist(target) => self.show_playlist(target, window, cx),
             Destination::Resolve(target) => self.open_related_music(target, window, cx),
             Destination::Search(kind, query) => self.submit_catalog(kind, query, window, cx),

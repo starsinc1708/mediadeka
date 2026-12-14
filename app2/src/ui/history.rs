@@ -291,6 +291,7 @@ mod focus_tests {
                 .record_history(&row.key, &row.track, row.source)
                 .unwrap();
         }
+        let removed = store.listening_history().unwrap()[0].id;
         let passed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let result = passed.clone();
         crate::ui::application().run(move |cx| {
@@ -315,12 +316,47 @@ mod focus_tests {
                     .unwrap();
                 wait_for_native_history(window, cx).await;
                 check_history_tab(window, cx);
+                window
+                    .update(cx, |view, window, cx| {
+                        assert_eq!(view.history.rows[0].id, removed);
+                        view.history.reveal_tab_target(0);
+                        let focus = view.history.row_focus.get(0).unwrap();
+                        window.focus(focus, cx);
+                        cx.notify();
+                    })
+                    .unwrap();
+                let raw = gpui::AnyWindowHandle::from(window);
+                raw.update(cx, |_, window, cx| {
+                    window.draw(cx).clear(cx);
+                    window.dispatch_keystroke(gpui::Keystroke::parse("delete").unwrap(), cx);
+                })
+                .unwrap();
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+                loop {
+                    let updated = window
+                        .update(cx, |view, window, _| {
+                            view.history.rows.len() == 89
+                                && view.history.rows.iter().all(|row| row.id != removed)
+                                && view.history.row_focus.get(0).unwrap().is_focused(window)
+                        })
+                        .unwrap();
+                    if updated {
+                        break;
+                    }
+                    assert!(std::time::Instant::now() < deadline);
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(30))
+                        .await;
+                }
                 result.store(true, std::sync::atomic::Ordering::Release);
                 cx.update(|cx| cx.quit());
             })
             .detach();
         });
         assert!(passed.load(std::sync::atomic::Ordering::Acquire));
+        let rows = store.listening_history().unwrap();
+        assert_eq!(rows.len(), 89);
+        assert!(rows.iter().all(|row| row.id != removed));
     }
 
     #[cfg(windows)]
@@ -896,6 +932,13 @@ impl HistoryUi {
         );
     }
 
+    fn remove_row(&mut self, id: i64, cx: &gpui::App) {
+        self.read = self.read.wrapping_add(1);
+        self.task = None;
+        self.rows.retain(|row| row.id != id);
+        self.sync_focus(cx);
+    }
+
     fn stops(&self, index: usize) -> impl DoubleEndedIterator<Item = &FocusHandle> {
         let row = &self.rows[index];
         self.row_focus
@@ -970,6 +1013,31 @@ impl HistoryUi {
 }
 
 impl MainView {
+    pub(in crate::ui) fn remove_history_entry(
+        &mut self,
+        id: i64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(index) = self.history.rows.iter().position(|row| row.id == id) else {
+            return;
+        };
+        let neighbor = if index + 1 < self.history.rows.len() {
+            Some(index + 1)
+        } else {
+            index.checked_sub(1)
+        };
+        if let Some(neighbor) = neighbor
+            && let Some(focus) = self.history.row_focus.get(neighbor)
+        {
+            window.focus(focus, cx);
+            self.history.reveal_tab_target(neighbor);
+        } else {
+            self.focus_history_space_filter(window, cx);
+        }
+        self.remove_listening_start(id, cx);
+    }
+
     pub(in crate::ui) fn open_history_route(&mut self, cx: &mut Context<Self>) {
         let offset = match self.workspace.routes.state() {
             PageState::History(offset) => Some(*offset),
@@ -999,6 +1067,17 @@ impl MainView {
                 })
             }
         }
+    }
+
+    pub(in crate::ui) fn history_source_available(&self, key: &PlaylistKey) -> bool {
+        let Some((provider, Some(profile))) = key.connected_source() else {
+            return true;
+        };
+        self.state.home_view().is_some_and(|(home, _)| {
+            home.accounts
+                .iter()
+                .any(|account| account.provider == provider && account.profile.id == profile)
+        })
     }
 
     pub(in crate::ui) fn focus_history_space_filter(
@@ -1233,9 +1312,12 @@ impl MainView {
         use crate::ui::{
             components::entity_link,
             music::detail::hero_motion::{cover_span, shared_artwork},
+            playlist::popup::{MenuKind, track_context_menu},
         };
         let row = &self.history.rows[index];
-        let cover_plays = can_resolve(&row.key, &row.track);
+        let history_id = row.id;
+        let cover_plays =
+            self.history_source_available(&row.key) && can_resolve(&row.key, &row.track);
         let name = row.accessible_name();
         let name = if cover_plays {
             trf!("history.play-again", track = name)
@@ -1337,7 +1419,7 @@ impl MainView {
         } else {
             secondary()
         };
-        control
+        let control = control
             .children(visibility)
             .child(artwork)
             .child(
@@ -1432,6 +1514,11 @@ impl MainView {
                 {
                     return;
                 }
+                if event.keystroke.key == "delete" {
+                    view.remove_history_entry(history_id, window, cx);
+                    cx.stop_propagation();
+                    return;
+                }
                 let Some(target) =
                     history_key_target(&event.keystroke.key, index, view.history.rows.len())
                 else {
@@ -1444,7 +1531,25 @@ impl MainView {
                         .scroll_to_reveal_item(HEADER_ITEMS + target);
                     cx.stop_propagation();
                 }
-            }))
+            }));
+        let list = self.history.list.clone();
+        track_context_menu(
+            control,
+            MenuKind::History(row.id),
+            cx.entity().downgrade(),
+            move || list.bounds_for_item(HEADER_ITEMS + index),
+        )
+    }
+
+    pub(in crate::ui) fn history_track_entry(&self, id: i64) -> Option<QueueEntry> {
+        let row = self.history.rows.iter().find(|row| row.id == id)?;
+        Some(QueueEntry {
+            playlist: row.key.clone(),
+            playlist_revision: None,
+            recommendations: Vec::new(),
+            index: 0,
+            track: row.track.clone(),
+        })
     }
 
     pub(super) fn play_history_entry(
@@ -1453,6 +1558,17 @@ impl MainView {
         track: PlaylistTrack,
         cx: &mut Context<Self>,
     ) {
+        if !self.history_source_available(&key) {
+            if let Some(provider) = key.provider() {
+                let notice = trf!(
+                    "playback.source-profile-not-connected",
+                    provider = provider.display_name()
+                );
+                self.player
+                    .update(cx, |bar, cx| bar.show_notice(notice, cx));
+            }
+            return;
+        }
         let entry = QueueEntry {
             playlist: key,
             playlist_revision: None,

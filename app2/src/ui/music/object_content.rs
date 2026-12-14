@@ -593,7 +593,9 @@ impl MainView {
             order,
             crate::ui::playlist::navigation::artists(key, track),
             |node, id, name, destination, order| {
-                self.object_release_link(node, id, name, Some(destination), order, cx)
+                let destination =
+                    (!self.destination_is_current(&destination)).then_some(destination);
+                self.object_release_link(node, id, name, destination, order, cx)
             },
         )
     }

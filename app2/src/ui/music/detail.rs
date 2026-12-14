@@ -2,7 +2,6 @@ pub(super) mod artist_sections;
 mod collapse;
 pub(super) mod hero;
 pub(in crate::ui) mod hero_motion;
-mod identity_facts;
 mod local_track;
 mod presentation;
 #[cfg(all(test, windows, feature = "capture"))]
@@ -22,7 +21,7 @@ use guise::{Button, Icon, IconName, Size, Variant};
 
 use crate::{
     music::{
-        ArtistProfile, ConfirmedLink, ObjectKind, PageSpace, PageUpdate, ScopedPage,
+        ArtistProfile, ConfirmedLink, ObjectKind, ObjectRef, PageSpace, PageUpdate, ScopedPage,
         load_catalog_page, load_spaced_page,
     },
     playback::{CollectionPlan, QueueEntry, can_resolve},
@@ -312,6 +311,29 @@ impl MainView {
         let data = self.displayed_music_object()?.data.as_ref()?;
         let track = data.page.tracks.get(index)?;
         Some(object_entry(&playlist_key(data), index, track))
+    }
+
+    pub(in crate::ui) fn play_object_menu_track(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.play_object(Some(index), PlaybackAction::Play, cx);
+    }
+
+    pub(in crate::ui) fn current_object_matches(&self, target: &MusicTarget) -> bool {
+        let matches = |object: &ObjectRef, profile: Option<&str>| {
+            target.object == *object
+                && (!object.provider.is_profile_scoped() || profile == target.profile.as_deref())
+        };
+        let route = self.workspace.routes.current();
+        route
+            .music_target()
+            .is_some_and(|current| matches(&current.object, current.profile.as_deref()))
+            || self.displayed_music_object().is_some_and(|detail| {
+                detail
+                    .data
+                    .iter()
+                    .chain(detail.artist.iter().flat_map(|artist| &artist.sources))
+                    .chain(detail.release.confirmed_sources())
+                    .any(|data| matches(&data.page.reference, data.profile.as_deref()))
+            })
     }
 
     pub(in crate::ui) fn forget_artist_discography(&mut self) {
@@ -1432,12 +1454,6 @@ impl MainView {
                     .flatten(),
             )
             .children(recording.and_then(|page| self.track_credits_block(page.tracks.first()?, cx)))
-            .children(
-                detail
-                    .data
-                    .as_ref()
-                    .and_then(|data| identity_facts::section(data, &detail.links, ink)),
-            )
     }
 
     pub(super) fn play_object(

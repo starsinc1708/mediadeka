@@ -54,9 +54,21 @@ integrity       = { algorithm: "sha256", digest: <hex> }
 
 ## Разделы
 
+Запись о локальном треке может содержать SHA-256 встроенной обложки
+управляемой загрузки, начиная со схемы 73. Это необязательное поле.
+При отсутствии поля восстановленный трек остаётся без указателя на
+изображение. При показе обложки нужны исходный файл в активном профиле и
+совпадение SHA-256 извлечённого изображения.
+
 | Раздел | Источник | Содержимое |
 | --- | --- | --- |
-| `settings` | `appearance`, `interface_language`, `workspace_route`, `right_panel`, `collection_layout`, `track_density`, `mini_player_geometry`, `sound_preferences`, `listening_preferences`, `like_destinations`, `sound_download_disabled`, `antislop_*` | Оформление, язык, маршрут, панель, вид альбомов, плейлистов и исполнителей, мини-плеер, звук, назначения лайков и фильтр Антислоп |
+| `settings` | `appearance`, `interface_language`, `profile_preferences`, `workspace_route`, `right_panel`, `collection_layout`, `track_density`, `mini_player_geometry`, `sound_preferences`, `listening_preferences`, `like_destinations`, `sound_download_disabled`, `antislop_*` | Оформление, язык, имя локального профиля, автообновление папок, скорость прямых загрузок, маршрут, панель, вид альбомов, плейлистов и исполнителей, мини-плеер, звук, назначения лайков и фильтр Антислоп |
+
+Архив включает переносимые поля `settings.local_preferences`, в том числе
+размер интерфейса. Папка для
+копий загрузок привязана к диску этого компьютера и сохраняется при полном
+восстановлении или слиянии. Архивы прежних версий допускают отсутствие
+`settings.local_preferences`.
 | `playlists` | `local_playlist`, `local_playlist_track`, `local_playlist_folder` | Локальные плейлисты с порядком, метаданными и путями |
 | `likes` | `favorite_track`, `liked_local_record` | Избранное и локальные лайки |
 | `pins` | `pinned_object` | Закреплённые плейлисты, альбомы, исполнители и станции |
@@ -249,7 +261,7 @@ mediadeka --profile-backup import <file> [--replace] [--profile <dir>]
 `MEDIADEKA_PROFILE_DIR`. Команда печатает JSON-отчёт и возвращает код `0`
 при успехе и `2` при ошибке.
 
-Страница «Резервная копия» в настройках (`app2/src/ui/settings/backup.rs`)
+Блок «Резервная копия» в разделе «Профиль» (`app2/src/ui/settings/backup.rs`)
 использует те же `Store::export_profile_backup`, `preview_profile_backup_with`
 и `import_profile_backup` в фоновом пуле базы: экспорт через диалог
 сохранения, выбор архива через диалог открытия, отчёт о разделах и

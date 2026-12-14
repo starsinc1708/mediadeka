@@ -107,6 +107,46 @@ fn saved_recordings_need_a_confirmed_link_not_matching_release_text() {
 }
 
 #[test]
+fn a_confirmed_like_link_with_conflicting_version_labels_keeps_both_tracks() {
+    let rows = [
+        source_entries(
+            ProviderId::Spotify,
+            "first",
+            Collection::Liked(vec![saved_recording(
+                "12AbCdEfgHiJkL0mNOpQRs",
+                "Song (Explicit)",
+                "Album",
+                142,
+            )]),
+        ),
+        source_entries(
+            ProviderId::YandexMusic,
+            "second",
+            Collection::Liked(vec![saved_recording(
+                "100:200",
+                "Song (Clean)",
+                "Album",
+                142,
+            )]),
+        ),
+    ];
+    let identity = |batch: usize| {
+        let EntryAction::Track(key, track) = &rows[batch][0].action else {
+            panic!("expected track")
+        };
+        LikeIdentity::from_track(key, track).unwrap()
+    };
+    let links = MatchLinks {
+        choices: vec![(identity(0), identity(1))],
+        ..Default::default()
+    };
+    assert_eq!(
+        LibraryIndex::build(rows.map(Arc::from), &links).rows.len(),
+        2
+    );
+}
+
+#[test]
 fn revoked_or_switched_endpoints_cannot_bridge_two_current_likes() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path()).unwrap();

@@ -795,7 +795,7 @@ fn completed_empty_search(tree: &serde_json::Value) -> bool {
         empty["aria"]["role"] == "Status"
             && empty["aria"]["label"]
                 == "В доступных источниках совпадений не найдено. Не все каталоги вернули результат."
-            && node(tree, "public-catalog-status").is_some()
+            && node(tree, "public-catalog-status").is_none()
     }) && node(tree, "home-search").is_some_and(|field| field["aria"]["value"] == "qzzq")
         && node(tree, "music-search-prompt").is_none()
         && node(tree, "music-search-loading").is_none()

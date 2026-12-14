@@ -35,6 +35,14 @@ impl FeedSource {
         }
     }
 
+    fn active_feed(home: &HomeView) -> Option<Self> {
+        (!matches!(home.content, HomeContent::Independent)).then(|| Self::active(home))
+    }
+
+    fn is_active(&self, active: &Self, home: &HomeView) -> bool {
+        self == active && !matches!(home.content, HomeContent::Independent)
+    }
+
     pub(super) fn available(home: &HomeView) -> Vec<Self> {
         let mut sources: Vec<_> = home
             .accounts
@@ -64,11 +72,11 @@ fn guest_provider() -> ProviderId {
 
 fn retained_home_space(
     space: &super::HomeSpace,
-    active: &FeedSource,
+    active: Option<&FeedSource>,
     sources: &[FeedSource],
 ) -> Option<super::HomeSpace> {
     let selected = space.feed()?;
-    (selected != active && !sources.contains(selected)).then_some(super::HomeSpace::All)
+    (Some(selected) != active && !sources.contains(selected)).then_some(super::HomeSpace::All)
 }
 
 #[derive(Default)]
@@ -137,6 +145,7 @@ impl<'a> Feed<'a> {
             && !matches!(self.issue(), Some(Issue::Provider(error)) if error.needs_sign_in())
     }
 
+    #[cfg(feature = "capture")]
     pub(super) fn status(self) -> &'static str {
         if self.refreshing || matches!(self.content, Some(HomeContent::Loading)) {
             return crate::tr!("home.source-refreshing");
@@ -165,7 +174,7 @@ impl<'a> Feed<'a> {
             HomeContent::Partial { issue, .. }
             | HomeContent::Cached { issue, .. }
             | HomeContent::Empty(issue) => Some(issue),
-            HomeContent::Loading | HomeContent::Fresh(_) => None,
+            HomeContent::Independent | HomeContent::Loading | HomeContent::Fresh(_) => None,
         }
     }
 }
@@ -175,7 +184,7 @@ fn snapshot(content: &HomeContent) -> Option<&Snapshot> {
         HomeContent::Fresh(snapshot)
         | HomeContent::Partial { snapshot, .. }
         | HomeContent::Cached { snapshot, .. } => Some(snapshot),
-        HomeContent::Loading | HomeContent::Empty(_) => None,
+        HomeContent::Independent | HomeContent::Loading | HomeContent::Empty(_) => None,
     }
 }
 
@@ -211,7 +220,7 @@ impl Feeds {
     ) -> Feed<'a> {
         let entry = self.0.get(source);
         let pending = entry.is_some_and(|entry| entry.job.is_some() || entry.deferred.is_some());
-        if source == active {
+        if source.is_active(active, view) {
             return Feed {
                 content: Some(&view.content),
                 refreshing: refreshing || pending,
@@ -244,9 +253,9 @@ impl MainView {
         let Some((home, busy)) = self.state.home_view() else {
             return;
         };
-        let active = FeedSource::active(home);
+        let active = FeedSource::active_feed(home);
         self.home.feeds.0.retain(|source, entry| {
-            if source == &active {
+            if active.as_ref() == Some(source) {
                 if busy {
                     return true;
                 }
@@ -401,21 +410,23 @@ impl MainView {
         let Some((view, _)) = self.state.home_view() else {
             return;
         };
-        let active = FeedSource::active(view);
+        let active = FeedSource::active_feed(view);
         let mut sources = FeedSource::available(view);
-        let connected = |source: &FeedSource| source == &active || sources.contains(source);
+        let connected =
+            |source: &FeedSource| Some(source) == active.as_ref() || sources.contains(source);
         self.home
             .shelf_pages
             .retain(|(source, _), _| connected(source));
         self.home
             .shelf_tabs
             .retain(|(source, _), _| connected(source));
-        sources.retain(|source| source != &active);
+        sources.retain(|source| Some(source) != active.as_ref());
         self.home.feeds.0.retain(|source, entry| {
             sources.contains(source)
-                || (source == &active && (entry.deferred.is_some() || entry.job.is_some()))
+                || (Some(source) == active.as_ref()
+                    && (entry.deferred.is_some() || entry.job.is_some()))
         });
-        if let Some(space) = retained_home_space(&self.home.space, &active, &sources) {
+        if let Some(space) = retained_home_space(&self.home.space, active.as_ref(), &sources) {
             self.home.space = space;
         }
         if self.music_page() == super::Page::Home {
@@ -448,7 +459,7 @@ impl MainView {
         let Some((home, busy)) = self.state.home_view() else {
             return;
         };
-        if source == FeedSource::active(home) {
+        if source.is_active(&FeedSource::active(home), home) {
             if !busy {
                 self.home.feeds.0.remove(&source);
                 self.run(crate::state::Intent::Refresh, cx);
@@ -622,23 +633,66 @@ mod tests {
         assert_eq!(
             retained_home_space(
                 &super::super::HomeSpace::Feed(active.clone()),
-                &active,
+                Some(&active),
                 &remaining
             ),
             None
         );
         assert_eq!(
-            retained_home_space(&super::super::HomeSpace::Feed(other.clone()), &active, &[]),
+            retained_home_space(
+                &super::super::HomeSpace::Feed(other.clone()),
+                Some(&active),
+                &[]
+            ),
             Some(super::super::HomeSpace::All)
         );
         assert_eq!(
-            retained_home_space(&super::super::HomeSpace::Feed(other), &active, &remaining),
+            retained_home_space(
+                &super::super::HomeSpace::Feed(other),
+                Some(&active),
+                &remaining
+            ),
             None
         );
         assert_eq!(
-            retained_home_space(&super::super::HomeSpace::All, &active, &remaining),
+            retained_home_space(&super::super::HomeSpace::All, Some(&active), &remaining),
             None
         );
+    }
+
+    #[test]
+    fn connecting_youtube_releases_the_guest_selection_and_keeps_real_profiles() {
+        use super::super::HomeSpace;
+        use crate::{providers::Profile, storage::AccountSummary};
+
+        let mut home = HomeView {
+            session: ActiveSession::Guest,
+            content: HomeContent::Independent,
+            accounts: Vec::new(),
+            switch_issue: None,
+        };
+        let guest = HomeSpace::Feed(FeedSource::active(&home));
+        let retained = |home: &HomeView, selected: &HomeSpace| {
+            retained_home_space(
+                selected,
+                FeedSource::active_feed(home).as_ref(),
+                &FeedSource::available(home),
+            )
+        };
+        assert_eq!(retained(&home, &guest), None);
+        home.accounts.push(AccountSummary {
+            provider: ProviderId::YouTubeMusic,
+            profile: Profile {
+                id: "my-youtube".into(),
+                name: "YouTube fixture".into(),
+            },
+        });
+        assert_eq!(retained(&home, &guest), Some(HomeSpace::All));
+        let selected = HomeSpace::Feed(FeedSource {
+            provider: ProviderId::YouTubeMusic,
+            profile: Some("my-youtube".into()),
+        });
+        assert_eq!(retained(&home, &selected), None);
     }
 
     #[test]

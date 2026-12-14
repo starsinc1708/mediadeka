@@ -6,6 +6,7 @@ use std::{
 };
 
 use crate::{
+    music::library::PlaylistScope,
     playlist::library::prefetch_playlist,
     providers::{Capabilities, Credentials, Profile, Session, yandex::test_server},
 };
@@ -82,14 +83,20 @@ fn native_playlist_uses_prefetched_snapshot() {
     };
     let requests = telemetry::received().api_requests;
     let cancelled = AtomicBool::new(false);
+    assert!(prefetch_playlist(&key, &cancelled).unwrap().is_none());
+    assert_eq!(telemetry::received().api_requests, requests);
     let started = Instant::now();
-    prefetch_playlist(&key, &cancelled).unwrap();
+    let loaded = PlaylistScope::open(&key)
+        .unwrap()
+        .refresh(false, &cancelled)
+        .unwrap();
     let elapsed = started.elapsed();
     server.join().unwrap();
-    prefetch_playlist(&key, &cancelled).unwrap();
+    let ready = prefetch_playlist(&key, &cancelled).unwrap().unwrap();
+    assert!(loaded.receipt.is_some() && ready.receipt == loaded.receipt);
     assert_eq!(telemetry::received().api_requests - requests, 1);
     println!(
-        "Playlist cold prefetch {:.2} ms, one source request",
+        "Playlist cold explicit load {:.2} ms, one source request and no speculative request",
         elapsed.as_secs_f64() * 1_000.
     );
 

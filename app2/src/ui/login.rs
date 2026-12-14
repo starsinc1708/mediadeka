@@ -258,6 +258,7 @@ impl MainView {
         {
             return;
         }
+        self.open_settings_section(super::settings::Section::Connections, window, cx);
         self.stop_workspace_scrolling();
         self.connection_motion.clear_flight();
         self.start_connection(provider, window, cx);
@@ -604,7 +605,9 @@ impl MainView {
             match self.state.screen() {
                 Screen::Pending(_) => self.cancel(window, cx),
                 Screen::Cancelled(_) | Screen::Failed(_) => self.show_welcome(window, cx),
-                _ => {}
+                _ => {
+                    self.return_to_settings(cx);
+                }
             }
         }
     }

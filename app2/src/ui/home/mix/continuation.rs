@@ -69,7 +69,7 @@ impl MainView {
             .wave
             .active
             .as_ref()
-            .is_some_and(|active| active.kind == Start::Wave && active.feed.is_local())
+            .is_some_and(|active| active.feed.is_local())
     }
 
     pub(super) fn set_recommendation_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {

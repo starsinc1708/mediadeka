@@ -14,10 +14,6 @@ pub(in crate::ui) fn track_count(count: usize) -> String {
     counted(count, "count.track")
 }
 
-pub(in crate::ui) fn connection_count(count: usize) -> String {
-    counted(count, "count.connection")
-}
-
 pub(in crate::ui) fn play_count(count: u64) -> String {
     count_label(active(), count, "count.play")
 }

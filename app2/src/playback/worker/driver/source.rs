@@ -10,7 +10,8 @@ use std::{
 use crate::{
     model::ContentVersion,
     playback::{
-        ExternalPlayback, PlaybackMode, QueueEntry, SoundSource, SourceStart, relay::Relay,
+        ExternalPlayback, ListeningStart, PlaybackMode, QueueEntry, SoundDetails, SoundSource,
+        SourcePreference, SourceStart, relay::Relay,
     },
     storage::{Account, Store},
 };
@@ -29,6 +30,7 @@ pub(super) struct Pending {
     entry: QueueEntry,
     position: f64,
     started_at: Instant,
+    published_start: Option<chrono::DateTime<chrono::Utc>>,
     room_account: Option<Account>,
     selected: Option<Selected>,
     rejected: Vec<(Candidate, String)>,
@@ -50,17 +52,45 @@ struct Selected {
 }
 
 impl Driver {
-    pub(super) fn transition_source(&mut self, entry: QueueEntry, source: Resolved) {
+    pub(super) fn publish_history_start(
+        &self,
+        entry: QueueEntry,
+        source: SoundSource,
+        details: SoundDetails,
+    ) -> chrono::DateTime<chrono::Utc> {
+        let started_at = chrono::Utc::now();
+        self.signals.publish_start(ListeningStart {
+            entry,
+            source,
+            details,
+            started_at,
+        });
+        started_at
+    }
+
+    pub(super) fn transition_source(
+        &mut self,
+        entry: QueueEntry,
+        source: Resolved,
+        published_start: Option<chrono::DateTime<chrono::Utc>>,
+        preference: SourcePreference,
+    ) {
         let started_at = Instant::now();
+        let source_start = SourceStart {
+            preference,
+            paused: false,
+        };
         self.dlna.local_entry = (source.source == SoundSource::LocalFile).then(|| entry.clone());
         self.frame.soloist_setup_required = false;
         self.frame.sound.reason = Some(source.reason);
         self.frame.sound.source_fallback = source.fallback;
+        self.frame.sound.strict_source = source_start.strict_retry();
         self.opening = Some(started_at);
         self.pending = Some(Pending {
             entry,
             position: self.frame.position,
             started_at,
+            published_start,
             room_account: None,
             selected: Some(Selected {
                 candidate: source.candidate,
@@ -76,7 +106,7 @@ impl Driver {
             prefetched: None,
             uncensored_deadline: None,
             downloading: false,
-            source_start: SourceStart::default(),
+            source_start,
         });
     }
 
@@ -144,6 +174,7 @@ impl Driver {
             entry,
             position,
             started_at,
+            published_start: None,
             room_account: None,
             selected: None,
             rejected: Vec::new(),
@@ -195,6 +226,7 @@ impl Driver {
             entry,
             position,
             started_at: Instant::now(),
+            published_start: None,
             room_account: Some(account),
             selected: None,
             rejected: Vec::new(),
@@ -369,6 +401,7 @@ impl Driver {
 
     pub(super) fn start_failed(&mut self, error: Failure) {
         if !self.room.active
+            && self.frame.handoff.is_none()
             && self.frame.sound.time_to_sound_ms.is_none()
             && let Some(pending) = &mut self.pending
             && let Some(Selected {
@@ -381,6 +414,7 @@ impl Driver {
                 || matches!(pending.source_start.preference.without_version(), crate::playback::SourcePreference::Ranked {settings, ..} if settings.fallback))
         {
             let setup_required = matches!(error, Failure::SoloistSetup(_));
+            pending.published_start = None;
             pending.setup_failed |= setup_required;
             pending.uncensored_deadline = None;
             self.frame.seekable = false;
@@ -467,13 +501,10 @@ impl Driver {
                 ..
             }) = pending.selected
         {
-            #[cfg(all(test, windows, feature = "capture"))]
-            resolve::tim36_live::observe_start(self.frame.generation, &candidate, content_version);
-            self.measured_play = statistics_eligible.then(|| {
-                MeasuredPlay::new(pending.entry, account, metadata_account, Instant::now())
-            });
             self.frame.source = Some(source);
             self.frame.uncensored = content_version == ContentVersion::Explicit;
+            #[cfg(all(test, windows, feature = "capture"))]
+            resolve::tim36_live::observe_start(self.frame.generation, &candidate, content_version);
             self.frame.sound.time_to_sound_ms = Some(
                 pending
                     .started_at
@@ -482,6 +513,17 @@ impl Driver {
                     .try_into()
                     .unwrap_or(u64::MAX),
             );
+            self.measured_play = statistics_eligible.then(|| {
+                MeasuredPlay::new(
+                    pending.entry.clone(),
+                    account,
+                    metadata_account,
+                    Instant::now(),
+                )
+            });
+            self.frame.sound_started_at = Some(pending.published_start.unwrap_or_else(|| {
+                self.publish_history_start(pending.entry, source, self.frame.sound.clone())
+            }));
             if let Candidate::Cached(path) = candidate {
                 let _ = crate::runtime::database().try_spawn(move || {
                     if let Err(error) =
@@ -508,7 +550,7 @@ mod tests {
         let mut driver = Driver::default();
         driver.dlna.local_entry = Some(entry(0, None));
 
-        driver.transition_source(track, source.clone());
+        driver.transition_source(track, source.clone(), None, SourcePreference::default());
         assert_eq!(
             driver.dlna.local_entry.as_ref().map(|entry| entry.index),
             Some(1)
@@ -516,7 +558,7 @@ mod tests {
 
         source.source = SoundSource::Cached;
         source.candidate = Candidate::Cached(file.path().to_path_buf());
-        driver.transition_source(entry(2, None), source);
+        driver.transition_source(entry(2, None), source, None, SourcePreference::default());
         assert!(driver.dlna.local_entry.is_none());
     }
 
@@ -550,7 +592,7 @@ mod tests {
         source.statistics_eligible = true;
 
         let mut driver = Driver::default();
-        driver.transition_source(track, source);
+        driver.transition_source(track, source, None, SourcePreference::default());
         db.execute("UPDATE account SET credential_ref = 'binding-after'", [])
             .unwrap();
         let rebound = store.account(provider, "one").unwrap().unwrap();
@@ -586,12 +628,75 @@ mod tests {
         source.statistics_eligible = false;
 
         let mut driver = Driver::default();
-        driver.transition_source(track, source);
+        driver.transition_source(track, source, None, SourcePreference::default());
         driver.opening = None;
         driver.update_status(false, false);
 
         assert_eq!(driver.frame.status, Status::Playing);
         assert_eq!(driver.frame.source, Some(SoundSource::LocalFile));
         assert!(driver.measured_play.is_none());
+    }
+
+    #[test]
+    fn journal_keeps_every_confirmed_occurrence_in_order_before_a_transport_poll() {
+        let profile = tempfile::tempdir().unwrap();
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let track = entry(0, Some(Media::File(file.path().to_path_buf())));
+        let source = resolve::local_file(&track).unwrap().unwrap();
+        let mut driver = Driver::default();
+        for index in 1..=3 {
+            driver.frame.generation += 1;
+            driver.frame.clear_track();
+            let mut occurrence = track.clone();
+            occurrence.index = index;
+            let published_start = (index == 3).then(|| {
+                driver.publish_history_start(occurrence.clone(), source.source, Default::default())
+            });
+            driver.transition_source(
+                occurrence,
+                source.clone(),
+                published_start,
+                SourcePreference::default(),
+            );
+            driver.opening = None;
+            driver.update_status(true, false);
+            assert!(driver.frame.sound_started_at.is_none());
+            if index == 2 {
+                continue;
+            }
+            driver.update_status(false, false);
+            let confirmed = driver.frame.sound_started_at.unwrap();
+            if let Some(published_start) = published_start {
+                assert_eq!(confirmed, published_start);
+            }
+            driver.update_status(true, false);
+            driver.update_status(false, false);
+            assert_eq!(driver.frame.sound_started_at, Some(confirmed));
+        }
+
+        let starts = std::mem::take(&mut *driver.signals.starts.lock().unwrap());
+        assert_eq!(
+            starts
+                .iter()
+                .map(|start| start.entry.index)
+                .collect::<Vec<_>>(),
+            [1, 3]
+        );
+        assert!(starts[0].started_at <= starts[1].started_at);
+        Store::open(profile.path())
+            .unwrap()
+            .record_sounds(&starts)
+            .unwrap();
+        let rows = Store::open(profile.path())
+            .unwrap()
+            .listening_history()
+            .unwrap();
+        assert_eq!(rows.len(), 2);
+        for (row, start) in rows.iter().rev().zip(&starts) {
+            assert_eq!(row.started, start.started_at.timestamp());
+            assert_eq!(row.source, SoundSource::LocalFile);
+            assert_eq!(row.track, track.track);
+        }
+        assert!(rows[0].id > rows[1].id);
     }
 }

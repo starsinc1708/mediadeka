@@ -18,7 +18,7 @@ use crate::playback::{
     SourcePreference, UpcomingPreparation,
 };
 
-use super::{Input, Resolved, local_file, speculative};
+use super::{Input, PreparedFileGuard, Resolved, local_file, local_original, speculative};
 
 const PREPARED_LIFETIME: Duration = Duration::from_secs(45);
 const RETRY_DELAY: Duration = Duration::from_secs(5);
@@ -70,6 +70,11 @@ impl Prepared {
     fn fresh(&self) -> bool {
         Instant::now() < self.expires
     }
+
+    fn reusable(&self) -> bool {
+        self.fresh()
+            && (self.status != PreparationStatus::AudioReady || self.stream.file_guard.is_some())
+    }
 }
 
 impl Ticket {
@@ -82,19 +87,23 @@ impl Ticket {
     }
 
     fn with_ready<T>(&self, inspect: impl FnOnce(&Resolved) -> T) -> Option<T> {
+        self.with_prepared(|prepared| inspect(&prepared.stream))
+    }
+
+    fn with_prepared<T>(&self, inspect: impl FnOnce(&Prepared) -> T) -> Option<T> {
         let state = self.state();
         let prepared = state.value.as_ref()?;
-        (prepared.fresh() && !self.0.cancelled.load(Ordering::Acquire))
-            .then(|| inspect(&prepared.stream))
+        (prepared.reusable() && !self.0.cancelled.load(Ordering::Acquire))
+            .then(|| inspect(prepared))
     }
 
     fn expires_before_track_end(&self) -> bool {
         let state = self.state();
-        state.completed
-            && state
+        state.expired
+            || state
                 .value
                 .as_ref()
-                .is_none_or(|prepared| prepared.expires <= Instant::now() + PREFETCH_TAIL)
+                .is_some_and(|prepared| prepared.expires <= Instant::now() + PREFETCH_TAIL)
     }
 
     fn snapshot(&self) -> PreparationStatus {
@@ -180,6 +189,8 @@ struct Task {
 impl Task {
     fn cancel(&self) {
         if !self.ticket.0.cancelled.swap(true, Ordering::AcqRel) {
+            let prepared = self.ticket.state().value.take();
+            drop(prepared);
             #[cfg(test)]
             tests::observe(tests::Event::Cancelled(self.entry.index));
         }
@@ -346,7 +357,7 @@ impl Prefetch {
             .position(|task| task.entry.same_recording(entry))?;
         let task = self.upcoming.remove(index);
         let value = task.ticket.state().value.clone().filter(|prepared| {
-            prepared.fresh() && !task.ticket.0.cancelled.load(Ordering::Acquire)
+            prepared.reusable() && !task.ticket.0.cancelled.load(Ordering::Acquire)
         });
         if value.is_none()
             && !self
@@ -361,19 +372,26 @@ impl Prefetch {
         Some(foreground)
     }
 
-    pub(in crate::playback::worker::driver) fn ready_matching(
+    pub(in crate::playback::worker::driver) fn ready_file(
         &self,
         entry: &QueueEntry,
+        preference: &SourcePreference,
     ) -> Option<Resolved> {
+        if preference != &self.preference {
+            return None;
+        }
         self.upcoming
             .iter()
             .find(|task| task.entry.same_recording(entry))?
             .ticket
-            .ready()
-            .filter(|input| {
-                input.source == SoundSource::Cached
-                    && matches!(&input.input, Input::Mpv { url, .. } if Path::new(url).is_absolute())
-            })
+            .with_prepared(|prepared| {
+                let source = &prepared.stream;
+                (prepared.status == PreparationStatus::AudioReady
+                    && matches!(source.source, SoundSource::LocalFile | SoundSource::Cached)
+                    && matches!(&source.input, Input::Mpv { url, headers }
+                        if headers.is_empty() && Path::new(url).is_absolute()))
+                .then(|| source.clone())
+            })?
     }
 
     pub(in crate::playback::worker::driver) fn publish(
@@ -422,20 +440,42 @@ fn prepare(
         None
     };
     let stream = local.or_else(|| speculative(entry, cancelled, preference))?;
-    let status = match &stream.input {
-        Input::Mpv { url, .. }
-            if matches!(stream.source, SoundSource::LocalFile | SoundSource::Cached)
-                && Path::new(url).is_absolute() =>
-        {
-            warm_audio_prefix(Path::new(url), cancelled).ok()?;
-            PreparationStatus::AudioReady
-        }
-        _ => PreparationStatus::SourceReady,
+    let (stream, status) = if matches!(stream.source, SoundSource::LocalFile | SoundSource::Cached)
+    {
+        (warm_file(stream, cancelled)?, PreparationStatus::AudioReady)
+    } else {
+        (stream, PreparationStatus::SourceReady)
     };
     if cancelled.load(Ordering::Acquire) {
         return None;
     }
     Prepared::new(stream, status)
+}
+
+fn warm_file(stream: Resolved, cancelled: &AtomicBool) -> Option<Resolved> {
+    let Input::Mpv { url, headers } = &stream.input else {
+        return None;
+    };
+    let path = Path::new(url);
+    if !headers.is_empty() || !path.is_absolute() {
+        return None;
+    }
+    if cfg!(windows) && stream.file_guard.is_none() {
+        if !stream.content_version.is_unknown() {
+            return None;
+        }
+        let guard = PreparedFileGuard::open(path).ok()?;
+        if stream.source == SoundSource::LocalFile
+            && (local_original::requires_current_profile_proof(None, path)
+                || local_original::requires_current_profile_proof(None, guard.path()))
+        {
+            return None;
+        }
+        warm_audio_prefix(guard.path(), cancelled).ok()?;
+        return stream.stabilize_file(guard).ok();
+    }
+    warm_audio_prefix(path, cancelled).ok()?;
+    Some(stream)
 }
 
 fn signed_url_lifetime(url: &str, wall: SystemTime) -> Option<Duration> {

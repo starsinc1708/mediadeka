@@ -757,7 +757,13 @@ impl LibraryIndex {
         }));
         let mut groups: BTreeMap<_, Vec<_>> = BTreeMap::new();
         for (group, member) in matching.into_iter().zip(members) {
-            groups.entry(group).or_default().push(member);
+            let version = match &member.entry().action {
+                EntryAction::Track(_, track) => {
+                    crate::music::identity::version_markers(&track.title)
+                }
+                _ => Default::default(),
+            };
+            groups.entry((group, version)).or_default().push(member);
         }
         let rows = groups
             .into_values()

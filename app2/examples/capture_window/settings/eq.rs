@@ -15,7 +15,7 @@ use gpui::{
 use mediadeka::{EQ_PLOT_INSET, MainView};
 use serde_json::{Value, json};
 
-use super::{POLL, Scene, accessibility, activate_control, draw, fail, node, open_settings};
+use super::{POLL, Scene, accessibility, draw, fail, node, open_settings};
 use crate::render_image;
 
 const TIMEOUT: Duration = Duration::from_secs(30);
@@ -140,7 +140,7 @@ async fn capture_reopen(output: &Path, expected: &Value, cx: &mut AsyncApp) -> g
         state["ready"] == json!(true)
     })
     .await?;
-    activate_control(raw, "settings-sound-shortcut", cx)?;
+    super::open_section(raw, "settings-sound-shortcut", cx)?;
     let loaded = window.update(cx, |view, _, cx| view.equalizer_state_for_capture(cx))?;
     require_preset(&loaded, expected)?;
     let selected = window.update(cx, |view, _, cx| {
@@ -230,7 +230,7 @@ async fn capture(scene: Scene, output: &Path, cx: &mut AsyncApp) -> gpui::Result
         state["ready"] == json!(true)
     })
     .await?;
-    activate_control(raw, "settings-sound-shortcut", cx)?;
+    super::open_section(raw, "settings-sound-shortcut", cx)?;
     settle_scroll(window, cx).await?;
     window.update(cx, |view, _, cx| {
         view.set_equalizer_output_for_capture(DEVICE_A.0, DEVICE_A.1, cx)

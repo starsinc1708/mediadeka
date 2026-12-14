@@ -206,7 +206,11 @@ pub(crate) fn jellyfin_item_id(id: &str) -> bool {
 }
 
 pub(crate) fn valid_uuid(id: &str) -> bool {
-    let id = id.strip_prefix("ar.").unwrap_or(id);
+    let id = match id.split_once('.') {
+        Some(("ar" | "pl" | "lk" | "ch", uuid)) => uuid,
+        Some(_) => return false,
+        None => id,
+    };
     id.len() == 36
         && id.bytes().enumerate().all(|(i, byte)| {
             if matches!(i, 8 | 13 | 18 | 23) {

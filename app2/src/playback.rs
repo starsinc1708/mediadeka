@@ -213,7 +213,16 @@ pub(crate) struct SoundDetails {
 #[derive(Clone)]
 pub(crate) struct SoundStarted {
     pub generation: u64,
-    pub started_at: i64,
+    pub started_at: chrono::DateTime<chrono::Utc>,
+    pub entry: QueueEntry,
+    pub source: SoundSource,
+    #[cfg(test)]
+    pub details: SoundDetails,
+}
+
+#[derive(Clone)]
+pub(crate) struct ListeningStart {
+    pub started_at: chrono::DateTime<chrono::Utc>,
     pub entry: QueueEntry,
     pub source: SoundSource,
     pub details: SoundDetails,
@@ -300,6 +309,7 @@ pub(crate) struct Playback {
     #[cfg(feature = "capture")]
     silent_volume_commands: Vec<f64>,
     worker: Option<Worker>,
+    listening_starts: Vec<ListeningStart>,
     listening_checkpoints: Vec<ListeningCheckpoint>,
     queue: Queue,
     shared_room: Option<shared_room::SharedRoom>,
@@ -1064,6 +1074,14 @@ impl Playback {
         }
     }
 
+    fn automatic_next_index(&self) -> Option<usize> {
+        if self.repeat == Repeat::One {
+            self.queue.current_index()
+        } else {
+            self.queue.next(self.repeat == Repeat::All)
+        }
+    }
+
     fn current_queue_id(&self) -> Option<usize> {
         self.queue
             .current_index()
@@ -1136,6 +1154,14 @@ impl Playback {
         ) || self.sequence != self.frame.sequence
             || self.frame.discovering_renderers
             || self.frame.sleep_timer.is_some()
+    }
+
+    pub(crate) fn take_listening_starts(&mut self) -> Vec<ListeningStart> {
+        let mut starts = std::mem::take(&mut self.listening_starts);
+        if let Some(worker) = &self.worker {
+            starts.extend(worker.take_listening_starts());
+        }
+        starts
     }
 
     pub(crate) fn take_listening_checkpoints(&mut self) -> Vec<ListeningCheckpoint> {
@@ -1270,9 +1296,8 @@ impl Playback {
         self.record_recommendation_listen();
         self.report_station_end(false);
 
-        let next = self.queue.next(self.repeat == Repeat::All);
+        let next = self.automatic_next_index();
         let valid = !self.video_holds_audio
-            && self.repeat != Repeat::One
             && handoff.source_revision == self.source_revision
             && next
                 .and_then(|index| self.queue.at(index))
@@ -1441,15 +1466,16 @@ impl Playback {
         };
         self.reported_generation = Some(self.generation);
         self.resume_position = None;
-        let started_at = chrono::Utc::now().timestamp();
+        let started_at = self.frame.sound_started_at.unwrap_or_else(chrono::Utc::now);
         self.recommendation_started_at = (source == SoundSource::LocalFile
             && matches!(entry.playlist, PlaylistKey::Local(id) if id > 0))
-        .then_some(started_at);
+        .then_some(started_at.timestamp());
         self.started = Some(SoundStarted {
             generation: self.generation,
             started_at,
             source,
             entry,
+            #[cfg(test)]
             details: self.frame.sound.clone(),
         });
     }
@@ -1529,6 +1555,7 @@ impl Playback {
         self.frame.soloist_setup_required = false;
         self.frame.mode = None;
         self.frame.source = None;
+        self.frame.sound_started_at = None;
         self.frame.paused_source = None;
         self.frame.uncensored = false;
         self.frame.sound = SoundDetails::default();
@@ -1581,26 +1608,28 @@ impl Playback {
 
     fn transition_plan(&self) -> Option<TransitionPlan> {
         let current = self.current()?;
-        if self.repeat == Repeat::One
-            || self.video_holds_audio
+        if self.video_holds_audio
             || matches!(current.playlist, PlaylistKey::Station { .. })
+            || (self.repeat == Repeat::One
+                && !matches!(current.track.media, Some(crate::playlist::Media::File(_))))
         {
             return None;
         }
-        let (id, next) = self
-            .queue
-            .at(self.queue.next(self.repeat == Repeat::All)?)?;
+        let (id, next) = self.queue.at(self.automatic_next_index()?)?;
         if matches!(next.playlist, PlaylistKey::Station { .. }) {
             return None;
         }
         let source_preference = self.profile_source_preference();
-        if !source_preference.prefers_explicit() && !source_preference.uses_direct_local_file() {
+        if !source_preference.requires_prepared_transition_file()
+            && !source_preference.uses_direct_local_file()
+        {
             return None;
         }
         Some(TransitionPlan {
             id,
             entry: next.clone(),
-            same_local_album: same_local_album(current, next),
+            preserve_boundary: Some(id) == self.current_queue_id()
+                || same_local_album(current, next),
             source_preference,
             source_revision: self.source_revision,
         })
@@ -1663,6 +1692,7 @@ impl Playback {
         self.frame.preparation = Arc::default();
         self.output_mode_request_sequence = None;
         if let Some(worker) = self.worker.take() {
+            self.listening_starts.extend(worker.take_listening_starts());
             self.listening_checkpoints
                 .extend(worker.take_listening_checkpoints());
         }

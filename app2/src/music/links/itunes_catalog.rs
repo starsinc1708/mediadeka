@@ -119,6 +119,14 @@ fn link_for(kind: ObjectKind, id: &str, region: &str) -> Option<PublicLink> {
     public_link(&format!("https://music.apple.com/{region}/{route}/{id}"))
 }
 
+pub(super) fn explicit_edition(value: &Value) -> Option<&'static str> {
+    match value.as_str()? {
+        "explicit" => Some("Explicit"),
+        "cleaned" => Some("Clean"),
+        _ => None,
+    }
+}
+
 fn parse_hits(data: &Value, kind: ObjectKind, market: &str) -> CatalogResult<Vec<CatalogHit>> {
     let rows = data["results"]
         .as_array()
@@ -149,14 +157,17 @@ fn parse_hits(data: &Value, kind: ObjectKind, market: &str) -> CatalogResult<Vec
             }
             if kind == ObjectKind::Track {
                 hit.album = text(&row["collectionName"]);
+                hit.edition = explicit_edition(&row["trackExplicitness"]).map(str::to_owned);
                 if let Some(isrc) = isrc(row["isrc"].as_str()) {
                     hit.identities.push((IdentityScheme::Isrc, isrc));
                 }
-            } else if kind == ObjectKind::Album
-                && barcode(row["upc"].as_str()).is_some()
-                && let Some(upc) = text(&row["upc"])
-            {
-                hit.identities.push((IdentityScheme::Upc, upc));
+            } else if kind == ObjectKind::Album {
+                hit.edition = explicit_edition(&row["collectionExplicitness"]).map(str::to_owned);
+                if barcode(row["upc"].as_str()).is_some()
+                    && let Some(upc) = text(&row["upc"])
+                {
+                    hit.identities.push((IdentityScheme::Upc, upc));
+                }
             }
             seen.insert(id).then_some(hit)
         })
@@ -186,6 +197,7 @@ pub(crate) fn detail(
     item.artists = meta.artists;
     item.album = meta.album;
     item.year = meta.year;
+    item.edition = meta.version;
     if kind == ObjectKind::Album
         && barcode(meta.barcode.as_deref()).is_some()
         && let Some(upc) = meta.barcode
@@ -248,29 +260,29 @@ mod tests {
     fn search_keeps_only_typed_storefront_rows_without_promotional_assets() {
         let response = json!({"results": [
             {"wrapperType":"track", "kind":"song", "trackId":203, "trackName":"Recording",
-             "collectionName":"Original release", "artistName":"Группа", "releaseDate":"2016-01-02", "previewUrl":"https://example.invalid/audio",
+             "collectionName":"Original release", "artistName":"Группа", "releaseDate":"2016-01-02",
+             "trackExplicitness":"explicit", "previewUrl":"https://example.invalid/audio",
              "artworkUrl100":"https://example.invalid/image", "isrc":"FR-ABC-16-01234"},
             {"wrapperType":"track", "kind":"song", "trackId":203, "trackName":"Duplicate"},
             {"wrapperType":"track", "kind":"music-video", "trackId":234, "trackName":"Video"},
             {"wrapperType":"artist", "artistId":7, "artistName":"Группа"},
-            {"wrapperType":"collection", "collectionType":"Album", "collectionId":9, "collectionName":"Original release", "upc":"0123456789012"}
+            {"wrapperType":"collection", "collectionType":"Album", "collectionId":9, "collectionName":"Original release", "collectionExplicitness":"cleaned", "upc":"0123456789012"}
         ]});
         let rows = parse_hits(&response, ObjectKind::Track, "fr").unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].link.url, "https://music.apple.com/fr/song/203");
         assert_eq!(rows[0].year, Some(2016));
+        assert_eq!(rows[0].edition.as_deref(), Some("Explicit"));
+        assert_eq!(explicit_edition(&json!("notExplicit")), None);
         assert_eq!(rows[0].artists, ["Группа"]);
         assert!(rows[0].artwork.is_none());
         assert_eq!(
             rows[0].identities,
             [(IdentityScheme::Isrc, "FRABC1601234".into())]
         );
-        assert_eq!(
-            parse_hits(&response, ObjectKind::Album, "gb").unwrap()[0]
-                .link
-                .id,
-            "9"
-        );
+        let albums = parse_hits(&response, ObjectKind::Album, "gb").unwrap();
+        assert_eq!(albums[0].link.id, "9");
+        assert_eq!(albums[0].edition.as_deref(), Some("Clean"));
         assert_eq!(
             parse_hits(&response, ObjectKind::Artist, "gb").unwrap()[0]
                 .link

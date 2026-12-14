@@ -117,6 +117,7 @@ pub(crate) struct SpaceCapabilities {
 
 #[derive(Debug)]
 pub(crate) enum HomeContent {
+    Independent,
     Loading,
     Fresh(Snapshot),
     Partial { snapshot: Snapshot, issue: Issue },
@@ -423,6 +424,10 @@ impl State {
                         snapshot,
                         issue: failure.issue,
                     },
+                    HomeContent::Independent => {
+                        home.switch_issue = Some(Box::new(failure.issue));
+                        HomeContent::Independent
+                    }
                     HomeContent::Loading | HomeContent::Empty(_) => {
                         HomeContent::Empty(failure.issue)
                     }
@@ -572,26 +577,22 @@ impl Request {
         }
         let account = match self.intent {
             Intent::Startup => match store.startup().ok()? {
-                Startup::Welcome => return None,
-                Startup::Guest => store.preferred_account(ProviderId::YouTubeMusic).ok()?,
+                Startup::Welcome | Startup::Guest => None,
                 Startup::Account(account) => Some(account),
             },
             Intent::SwitchAccount => Some(self.requested_account(store).ok()?),
-            Intent::Guest if self.active_session.is_some() => {
-                store.preferred_account(ProviderId::YouTubeMusic).ok()?
-            }
+            Intent::Guest if self.active_session.is_some() => None,
             _ => return None,
         };
-        let session = account
-            .as_ref()
-            .map_or(ActiveSession::Guest, ActiveSession::from);
+        let Some(account) = account else {
+            return Some(self.home_view(store, ActiveSession::Guest, HomeContent::Independent));
+        };
+        let session = ActiveSession::from(&account);
         let snapshot = saved_snapshot(store, &session).filter(|_| {
-            account.as_ref().is_none_or(|account| {
-                store
-                    .credentials(account)
-                    .is_ok_and(|credentials| credentials.is_some())
-                    && store.account_binding_is_current(account).unwrap_or(false)
-            })
+            store
+                .credentials(&account)
+                .is_ok_and(|credentials| credentials.is_some())
+                && store.account_binding_is_current(&account).unwrap_or(false)
         });
         let content = snapshot.map_or(HomeContent::Loading, HomeContent::Fresh);
         (!self.is_cancelled()).then(|| self.home_view(store, session, content))

@@ -99,6 +99,7 @@ fn health(
         return Health::Loading;
     }
     match &home.content {
+        HomeContent::Independent => Health::Saved,
         HomeContent::Loading => Health::Loading,
         HomeContent::Fresh(_) => Health::Connected,
         HomeContent::Partial { issue, .. }

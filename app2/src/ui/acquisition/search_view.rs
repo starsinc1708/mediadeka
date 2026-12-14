@@ -254,10 +254,6 @@ impl MainView {
                                     .on_click(cx.listener(
                                         move |view, _, _, cx| {
                                             view.stage_network_claim(generation, index, cx);
-                                            if view.acquisition.network.claim.is_some() {
-                                                view.acquisition.technical_details = true;
-                                                cx.notify();
-                                            }
                                         },
                                     )),
                                 )

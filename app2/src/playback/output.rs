@@ -23,6 +23,10 @@ impl OutputMode {
     pub(super) const fn mpv_exclusive(self) -> &'static CStr {
         if self.exclusive() { c"yes" } else { c"no" }
     }
+
+    pub(super) const fn mpv_gapless(self) -> &'static CStr {
+        if self.bypasses_dsp() { c"no" } else { c"weak" }
+    }
 }
 
 pub(super) fn exclusive_backend(output: &str) -> Option<bool> {

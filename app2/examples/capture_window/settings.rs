@@ -124,6 +124,11 @@ pub(super) fn run(output: PathBuf, high_contrast: bool, layout_only: bool) -> gp
                 if let Err(error) = capture_layout(&output, high_contrast, cx).await {
                     fail(error);
                 }
+                if let Err(error) =
+                    capture_profile_actions(&output, profile.path(), high_contrast, cx).await
+                {
+                    fail(error);
+                }
                 let _ = anchor.update(cx, |_, window, _| window.remove_window());
                 return;
             }
@@ -213,6 +218,7 @@ async fn capture_reopened_settings(output: &Path, cx: &mut AsyncApp) -> gpui::Re
         view.load_listening_integrations_for_capture(cx)
     })?;
     wait_for_preferences(window, cx).await?;
+    open_section(raw, "settings-connections-shortcut", cx)?;
     draw(
         raw,
         scene,
@@ -221,7 +227,9 @@ async fn capture_reopened_settings(output: &Path, cx: &mut AsyncApp) -> gpui::Re
     )?;
     let tree = accessibility(raw, &output.join("settings-save-reopened-a11y.json"), cx)?;
     require_discord_id(&tree, "44")?;
-    if require_node(&tree, "settings-title")?["aria"]["label"] != "Settings"
+    open_section(raw, "settings-backup-shortcut", cx)?;
+    let tree = route_tree(raw, cx)?;
+    if require_node(&tree, "settings-backup")?["aria"]["label"] != "Profile"
         || require_node(&tree, "settings-language-en")?["aria"]["selected"] != true
         || [SAVE_FAILED, SAVE_RETRY, SAVE_SAVING]
             .into_iter()
@@ -272,6 +280,7 @@ async fn capture_save_retry(output: &Path, profile: &Path, cx: &mut AsyncApp) ->
         "CREATE TRIGGER reject_language BEFORE INSERT ON interface_language
          BEGIN SELECT RAISE(ABORT, 'capture language rejection'); END;",
     )?;
+    open_section(raw, "settings-backup-shortcut", cx)?;
     activate_control(raw, "settings-language-en", cx)?;
     let failed = settings_save_frame(
         window,
@@ -291,7 +300,6 @@ async fn capture_save_retry(output: &Path, profile: &Path, cx: &mut AsyncApp) ->
     require_saved_discord_id(&database, "42")?;
     require_language_rejections(&database, 1)?;
     let saving = settings_save_frame(window, scene, output, SAVE_SAVING, SAVE_SAVING, cx).await?;
-    require_discord_id(&saving, "42")?;
     if require_node(&saving, SAVE_SAVING)?["aria"]["label"] != "Сохраняется…" {
         return Err(io::Error::other("GPUI: неверная подпись состояния записи языка.").into());
     }
@@ -306,6 +314,8 @@ async fn capture_save_retry(output: &Path, profile: &Path, cx: &mut AsyncApp) ->
     )
     .await?;
     require_node(&partial, "settings-language-error")?;
+    open_section(raw, "settings-connections-shortcut", cx)?;
+    let partial = route_tree(raw, cx)?;
     require_node(&partial, "settings-discord-id-error")?;
     if node(&partial, "settings-integrations-error").is_some() {
         return Err(io::Error::other("GPUI: повтор не снял ошибку записи интеграций.").into());
@@ -481,7 +491,7 @@ async fn capture_uncensored(output: &Path, reopened: bool, cx: &mut AsyncApp) ->
     let raw = AnyWindowHandle::from(window);
     window.update(cx, |view, _, cx| view.load_sound_settings_for_capture(cx))?;
     wait_for_uncensored_preference(window, reopened, cx).await?;
-    activate_control(raw, "settings-sound-shortcut", cx)?;
+    open_section(raw, "settings-sound-shortcut", cx)?;
     let state = if reopened { "restored" } else { "default" };
     draw(raw, scene, Some(&output.join(format!("{state}.png"))), cx)?;
     let tree = accessibility(raw, &output.join(format!("{state}-a11y.json")), cx)?;
@@ -577,22 +587,7 @@ async fn capture(
 ) -> gpui::Result<()> {
     let window = open_settings(scene, restore, high_contrast, cx).await?;
     let raw = AnyWindowHandle::from(window);
-    let settings_path = output.join(format!("settings-{}.png", scene.name));
-    draw(raw, scene, Some(&settings_path), cx)?;
-    let tree = accessibility(
-        raw,
-        &output.join(format!("settings-{}.json", scene.name)),
-        cx,
-    )?;
-    require_node(&tree, "settings-connections")?;
-    for section in [
-        "settings-connections",
-        "settings-library",
-        "settings-integrations",
-        "settings-appearance",
-    ] {
-        require_node(&tree, &format!("{section}-shortcut"))?;
-    }
+    capture_index(raw, scene, output, cx)?;
     capture_appearance(window, scene, output, cx)?;
     capture_artwork_clear(window, raw, scene, output, cx).await?;
     capture_lyrics_typography(window, raw, scene, output, profile_directory, cx).await?;
@@ -684,7 +679,7 @@ fn capture_connection_tab_order(
         view.set_home_scroll_offset_for_capture(0., cx);
     })?;
     draw(raw, scene, None, cx)?;
-    activate_control(raw, "settings-connections-shortcut", cx)?;
+    open_section(raw, "settings-connections-shortcut", cx)?;
     draw(raw, scene, None, cx)?;
     let start = window.update(cx, |view, _, _| view.home_scroll_offset_for_capture())?;
     let steps = order.iter().map(|id| ("tab", id)).chain(
@@ -737,7 +732,7 @@ async fn capture_lyrics_typography(
     profile: &Path,
     cx: &mut AsyncApp,
 ) -> gpui::Result<()> {
-    activate_control(raw, "settings-appearance-shortcut", cx)?;
+    open_section(raw, "settings-appearance-shortcut", cx)?;
     draw(raw, scene, None, cx)?;
     if !window.update(cx, |view, window, cx| {
         view.reveal_lyrics_typography_for_capture(window, cx)
@@ -861,7 +856,7 @@ fn reopen_lyrics_settings(
                 .unwrap_or_else(|error| fail(error));
             let raw = AnyWindowHandle::from(window);
             let result = (|| -> gpui::Result<()> {
-                activate_control(raw, "settings-appearance-shortcut", cx)?;
+                open_section(raw, "settings-appearance-shortcut", cx)?;
                 draw(raw, scene, None, cx)?;
                 if !window.update(cx, |view, window, cx| {
                     view.reveal_lyrics_typography_for_capture(window, cx)
@@ -896,7 +891,7 @@ fn capture_appearance(
     const GALLERY: &str = "appearance-gallery-toggle";
     const LIQUID_METAL: &str = "appearance-gallery-liquid-metal";
     let raw = AnyWindowHandle::from(window);
-    activate_control(raw, "settings-appearance-shortcut", cx)?;
+    open_section(raw, "settings-appearance-shortcut", cx)?;
     let stem = format!("settings-appearance-{}", scene.name);
     draw(raw, scene, Some(&output.join(format!("{stem}.png"))), cx)?;
     let tree = accessibility(raw, &output.join(format!("{stem}-a11y.json")), cx)?;
@@ -904,10 +899,22 @@ fn capture_appearance(
     require_ordinary_settings(&tree)?;
 
     {
+        activate_control(raw, "settings-show-advanced", cx)?;
+        let tree = route_tree(raw, cx)?;
+        require_ordinary_settings(&tree)?;
         for id in [
             "appearance-palette-auto",
             "appearance-density-standard",
             "appearance-column-album",
+        ] {
+            if node(&tree, id).is_some() {
+                return Err(io::Error::other(format!(
+                    "Main appearance control {id} is duplicated"
+                ))
+                .into());
+            }
+        }
+        for id in [
             "appearance-pattern-auto",
             "appearance-pattern-liquid-metal",
             "appearance-intensity-slider",
@@ -1130,13 +1137,14 @@ async fn capture_artwork_clear(
             view.queue_order_for_capture(cx),
         )
     })?;
-    activate_control(raw, "settings-library-shortcut", cx)?;
+    open_section(raw, "settings-library-shortcut", cx)?;
     let library = accessibility(
         raw,
         &output.join(format!("settings-library-{}-a11y.json", scene.name)),
         cx,
     )?;
     require_node(&library, "settings-connect-folder")?;
+    activate_control(raw, "settings-show-advanced", cx)?;
     draw(
         raw,
         scene,
@@ -1192,60 +1200,387 @@ async fn capture_artwork_clear(
     Ok(())
 }
 
-async fn capture_layout(output: &Path, high_contrast: bool, cx: &mut AsyncApp) -> gpui::Result<()> {
-    let extra = [
-        Scene {
-            name: "1280x720",
-            width: 1280.,
-            height: 720.,
-            ..SETTINGS_SCENES[0]
-        },
-        Scene {
-            name: "1440x900",
-            width: 1440.,
-            height: 900.,
-            ..SETTINGS_SCENES[0]
-        },
-        Scene {
-            name: "minimum-125",
-            dpi: 120,
-            ..SETTINGS_SCENES[1]
-        },
-    ];
-    for (index, scene) in SETTINGS_SCENES.into_iter().chain(extra).enumerate() {
-        let window = open_settings(scene, index > 0, high_contrast, cx).await?;
-        let raw = AnyWindowHandle::from(window);
-        for (section, action) in [
-            ("connections", "settings-sign-in-opensubsonic"),
-            ("library", "settings-connect-folder"),
-            ("appearance", "appearance-palette-auto"),
-        ] {
-            window.update(cx, |view, _, cx| {
-                view.set_home_scroll_offset_for_capture(0., cx)
-            })?;
-            draw(raw, scene, None, cx)?;
-            let heading = format!("settings-{section}");
-            activate_control(raw, &format!("{heading}-shortcut"), cx)?;
-            let stem = format!("settings-{}-{section}", scene.name);
-            draw(raw, scene, Some(&output.join(format!("{stem}.png"))), cx)?;
-            let tree = accessibility(raw, &output.join(format!("{stem}-a11y.json")), cx)?;
-            require_node(&tree, action)?;
-            if tree["gpui_focus"].as_str().is_none_or(|focus| {
-                tree["nodes"][focus]["element_id"] != format!("Name({heading:?})")
-            }) {
-                return Err(io::Error::other(format!(
-                    "Ярлык {heading} не передал фокус заголовку."
-                ))
-                .into());
-            }
+const ROUTES: [(&str, &str, &str); 7] = [
+    (
+        "profile",
+        "settings-backup",
+        "settings-profile-display-name",
+    ),
+    (
+        "appearance",
+        "settings-appearance",
+        "settings-theme-dynamic",
+    ),
+    (
+        "playback",
+        "settings-sound",
+        "settings-playback-quality-auto",
+    ),
+    ("library", "settings-library", "settings-connect-folder"),
+    (
+        "downloads",
+        "settings-downloads",
+        "settings-downloads-folder",
+    ),
+    (
+        "services",
+        "settings-connections",
+        "settings-sign-in-opensubsonic",
+    ),
+    (
+        "about",
+        "settings-updates-heading",
+        "settings-updates-check",
+    ),
+];
+
+fn route_tree(raw: AnyWindowHandle, cx: &mut AsyncApp) -> gpui::Result<Value> {
+    let json = raw.update(cx, |_, window, cx| {
+        window.draw(cx).clear(cx);
+        window.debug_a11y_tree_json()
+    })?;
+    Ok(serde_json::from_str(json.as_deref().unwrap_or("null"))?)
+}
+
+pub(super) fn open_section(
+    raw: AnyWindowHandle,
+    shortcut: &str,
+    cx: &mut AsyncApp,
+) -> gpui::Result<()> {
+    for _ in 0..=2 {
+        let tree = route_tree(raw, cx)?;
+        if node(&tree, shortcut).is_some() {
+            return activate_control(raw, shortcut, cx);
         }
-        raw.update(cx, |_, window, _| window.remove_window())?;
+        if shortcut
+            .strip_suffix("-shortcut")
+            .is_some_and(|heading| node(&tree, heading).is_some())
+        {
+            return Ok(());
+        }
+        activate_control(raw, "settings-back", cx)?;
+    }
+    Err(io::Error::other(format!("Settings section is unavailable: {shortcut}")).into())
+}
+
+fn require_settings_focus(tree: &Value, id: &str) -> gpui::Result<()> {
+    if tree["gpui_focus"]
+        .as_str()
+        .is_none_or(|focus| tree["nodes"][focus]["element_id"] != format!("Name({id:?})"))
+    {
+        return Err(io::Error::other(format!("Expected focus on {id}")).into());
     }
     Ok(())
 }
 
+async fn capture_layout(output: &Path, high_contrast: bool, cx: &mut AsyncApp) -> gpui::Result<()> {
+    for language in ["ru", "en"] {
+        let directory = output.join(language);
+        fs::create_dir_all(&directory)?;
+        for (index, scene) in SETTINGS_SCENES.into_iter().enumerate() {
+            let window =
+                open_settings(scene, index > 0 || language == "en", high_contrast, cx).await?;
+            let raw = AnyWindowHandle::from(window);
+            if language == "en" && index == 0 {
+                open_section(raw, "settings-backup-shortcut", cx)?;
+                activate_control(raw, "settings-language-en", cx)?;
+                let deadline = Instant::now() + HOME_TIMEOUT;
+                while require_node(&route_tree(raw, cx)?, "settings-language-en")?["aria"]["selected"]
+                    != true
+                {
+                    if Instant::now() >= deadline {
+                        return Err(io::Error::other("Could not switch settings to English").into());
+                    }
+                    cx.background_executor().timer(POLL).await;
+                }
+                activate_control(raw, "settings-back", cx)?;
+            }
+            capture_index(raw, scene, &directory, cx)?;
+            for (name, heading, action) in ROUTES {
+                let shortcut = format!("{heading}-shortcut");
+                open_section(raw, &shortcut, cx)?;
+                let deadline = Instant::now() + HOME_TIMEOUT;
+                while node(&route_tree(raw, cx)?, action).is_none() {
+                    if Instant::now() >= deadline {
+                        return Err(io::Error::other(format!("Missing {action} in {name}")).into());
+                    }
+                    cx.background_executor().timer(POLL).await;
+                }
+                let stem = format!("settings-{}-{name}", scene.name);
+                draw(raw, scene, Some(&directory.join(format!("{stem}.png"))), cx)?;
+                let tree = accessibility(raw, &directory.join(format!("{stem}-a11y.json")), cx)?;
+                require_settings_focus(&tree, heading)?;
+                require_node(&tree, action)?;
+                if node(&tree, "settings-shortcuts").is_some() {
+                    return Err(
+                        io::Error::other("Settings index is still mounted in the section").into(),
+                    );
+                }
+                if name == "playback" {
+                    require_node(&tree, "settings-show-advanced")?;
+                    if node(&tree, "sound-playback-prefetch").is_some()
+                        || node(&tree, "settings-playback-fallback").is_some()
+                    {
+                        return Err(io::Error::other(
+                            "Technical playback policies are in the main section",
+                        )
+                        .into());
+                    }
+                    activate_control(raw, "settings-show-advanced", cx)?;
+                    let advanced = route_tree(raw, cx)?;
+                    require_node(&advanced, "sound-playback-prefetch")?;
+                    require_node(&advanced, "settings-playback-fallback")?;
+                    activate_control(raw, "settings-back", cx)?;
+                }
+                if name == "downloads" && scene.height < 500.0 {
+                    verify_download_tab_order(raw, cx)?;
+                }
+                activate_control(raw, "settings-back", cx)?;
+                draw(raw, scene, None, cx)?;
+                require_settings_focus(&route_tree(raw, cx)?, &shortcut)?;
+            }
+            let focus = accessibility(
+                raw,
+                &directory.join(format!("settings-{}-keyboard-a11y.json", scene.name)),
+                cx,
+            )?;
+            require_settings_focus(&focus, "settings-updates-heading-shortcut")?;
+            draw(
+                raw,
+                scene,
+                Some(&directory.join(format!("settings-{}-keyboard.png", scene.name))),
+                cx,
+            )?;
+            for (_, heading, _) in ROUTES[..ROUTES.len() - 1].iter().rev() {
+                let key = Keystroke::parse("shift-tab")?;
+                raw.update(cx, |_, window, cx| {
+                    window.dispatch_keystroke(key.clone(), cx);
+                    window.dispatch_event(KeyUpEvent { keystroke: key }.to_platform_input(), cx);
+                })?;
+                require_settings_focus(&route_tree(raw, cx)?, &format!("{heading}-shortcut"))?;
+            }
+            raw.update(cx, |_, window, _| window.remove_window())?;
+        }
+    }
+    Ok(())
+}
+
+fn capture_index(
+    raw: AnyWindowHandle,
+    scene: Scene,
+    output: &Path,
+    cx: &mut AsyncApp,
+) -> gpui::Result<()> {
+    let stem = format!("settings-{}-index", scene.name);
+    draw(raw, scene, Some(&output.join(format!("{stem}.png"))), cx)?;
+    let tree = accessibility(raw, &output.join(format!("{stem}-a11y.json")), cx)?;
+    require_node(&tree, "settings-title")?;
+    for (_, heading, _) in ROUTES {
+        let shortcut = require_node(&tree, &format!("{heading}-shortcut"))?;
+        if shortcut["aria"]["role"] != "Button"
+            || shortcut["aria"]["label"].as_str().is_none_or(str::is_empty)
+        {
+            return Err(io::Error::other(format!(
+                "No accessible name or button role for {heading}"
+            ))
+            .into());
+        }
+    }
+    Ok(())
+}
+
+fn verify_download_tab_order(raw: AnyWindowHandle, cx: &mut AsyncApp) -> gpui::Result<()> {
+    let order = [
+        "settings-downloads-folder",
+        "settings-download-rate-0",
+        "settings-download-rate-1",
+        "settings-download-rate-4",
+        "acq-quality-preference-0",
+        "settings-audio-download-jellyfin",
+        "settings-audio-download-soundcloud",
+    ];
+    let order = order.map(|id| format!("Name({id:?})"));
+    let mut next = 0;
+    let tree = route_tree(raw, cx)?;
+    let tab_stops = tree["frame"]["tab_stop_count"].as_u64().unwrap_or(64);
+    for _ in 0..tab_stops {
+        let key = Keystroke::parse("tab")?;
+        raw.update(cx, |_, window, cx| {
+            window.dispatch_keystroke(key.clone(), cx);
+            window.dispatch_event(KeyUpEvent { keystroke: key }.to_platform_input(), cx);
+        })?;
+        let tree = route_tree(raw, cx)?;
+        let current = tree["gpui_focus"]
+            .as_str()
+            .and_then(|focus| tree["nodes"][focus]["element_id"].as_str());
+        if current == Some(order[next].as_str()) {
+            next += 1;
+            if next == order.len() {
+                return Ok(());
+            }
+        } else if current.is_some_and(|current| order.iter().any(|id| id == current)) {
+            return Err(io::Error::other(format!(
+                "Download Tab order reached {current:?} before {}",
+                order[next]
+            ))
+            .into());
+        }
+    }
+    Err(io::Error::other(format!("Cannot reach {} with Tab", order[next])).into())
+}
+
+async fn capture_profile_actions(
+    output: &Path,
+    profile_directory: &Path,
+    high_contrast: bool,
+    cx: &mut AsyncApp,
+) -> gpui::Result<()> {
+    let scene = SETTINGS_SCENES[0];
+    let window = open_settings(scene, true, high_contrast, cx).await?;
+    let raw = AnyWindowHandle::from(window);
+    open_section(raw, "settings-backup-shortcut", cx)?;
+    activate_control(raw, "settings-profile-display-name", cx)?;
+    for symbol in ["s", "t", "u", "d", "i", "o"] {
+        let key = Keystroke::parse(symbol)?;
+        raw.update(cx, |_, window, cx| window.dispatch_keystroke(key, cx))?;
+    }
+    activate_control(raw, "settings-profile-save-name", cx)?;
+    settings_save_frame(
+        window,
+        scene,
+        output,
+        "settings-profile-edit",
+        SAVE_SAVED,
+        cx,
+    )
+    .await?;
+    for (shortcut, action, artifact) in [
+        (
+            "settings-appearance-shortcut",
+            "settings-interface-large",
+            "settings-interface-large",
+        ),
+        (
+            "settings-library-shortcut",
+            "settings-library-auto-refresh",
+            "settings-library-manual",
+        ),
+        (
+            "settings-downloads-shortcut",
+            "settings-download-rate-1",
+            "settings-download-speed",
+        ),
+    ] {
+        open_section(raw, shortcut, cx)?;
+        activate_control(raw, action, cx)?;
+        settings_save_frame(window, scene, output, artifact, SAVE_SAVED, cx).await?;
+    }
+    let database = rusqlite::Connection::open(profile_directory.join("mediadeka.sqlite3"))?;
+    let saved: (String, bool, u8, u8) = database.query_row(
+        "SELECT display_name, auto_refresh, download_mib_per_second, interface_size FROM profile_preferences",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+    )?;
+    if saved != ("studio".into(), false, 1, 115) {
+        return Err(io::Error::other(format!("Unexpected saved preferences: {saved:?}")).into());
+    }
+    database.execute_batch(
+        "CREATE TRIGGER reject_rate BEFORE UPDATE OF download_mib_per_second ON profile_preferences
+         BEGIN SELECT RAISE(ABORT, 'rate write rejected'); END;
+         CREATE TRIGGER reject_name BEFORE UPDATE OF display_name ON profile_preferences
+         BEGIN SELECT RAISE(ABORT, 'name write rejected'); END;",
+    )?;
+    activate_control(raw, "settings-download-rate-4", cx)?;
+    settings_save_frame(
+        window,
+        scene,
+        output,
+        "settings-profile-rate-rejected",
+        SAVE_FAILED,
+        cx,
+    )
+    .await?;
+    open_section(raw, "settings-appearance-shortcut", cx)?;
+    activate_control(raw, "settings-interface-small", cx)?;
+    settings_save_frame(
+        window,
+        scene,
+        output,
+        "settings-profile-partial-write",
+        SAVE_FAILED,
+        cx,
+    )
+    .await?;
+    let size: u8 = database.query_row(
+        "SELECT interface_size FROM profile_preferences",
+        [],
+        |row| row.get(0),
+    )?;
+    if size != 90 {
+        return Err(io::Error::other(
+            "A failed download setting prevented an independent preference from saving",
+        )
+        .into());
+    }
+    open_section(raw, "settings-backup-shortcut", cx)?;
+    activate_control(raw, "settings-profile-display-name", cx)?;
+    for name in ["ctrl-a", "m", "i", "x"] {
+        let key = Keystroke::parse(name)?;
+        raw.update(cx, |_, window, cx| window.dispatch_keystroke(key, cx))?;
+    }
+    activate_control(raw, "settings-profile-save-name", cx)?;
+    settings_save_frame(
+        window,
+        scene,
+        output,
+        "settings-profile-name-rejected",
+        SAVE_FAILED,
+        cx,
+    )
+    .await?;
+    activate_control(raw, "home-page", cx)?;
+    activate_control(raw, "home-settings", cx)?;
+    open_section(raw, "settings-backup-shortcut", cx)?;
+    if require_node(&route_tree(raw, cx)?, "settings-profile-display-name")?["aria"]["value"]
+        != "mix"
+    {
+        return Err(io::Error::other(
+            "The failed profile name draft was lost on reopening settings",
+        )
+        .into());
+    }
+    database.execute_batch("DROP TRIGGER reject_rate; DROP TRIGGER reject_name;")?;
+    activate_control(raw, SAVE_RETRY, cx)?;
+    settings_save_frame(
+        window,
+        scene,
+        output,
+        "settings-profile-retry",
+        SAVE_SAVED,
+        cx,
+    )
+    .await?;
+    let retried: (String, u8, u8) = database.query_row(
+        "SELECT display_name, download_mib_per_second, interface_size FROM profile_preferences",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )?;
+    if retried != ("mix".into(), 4, 90) {
+        return Err(io::Error::other(format!("Retry lost a preference: {retried:?}")).into());
+    }
+    open_section(raw, "settings-updates-heading-shortcut", cx)?;
+    activate_control(raw, "settings-show-diagnostics", cx)?;
+    let stem = "settings-diagnostics-route";
+    draw(raw, scene, Some(&output.join(format!("{stem}.png"))), cx)?;
+    let tree = accessibility(raw, &output.join(format!("{stem}-a11y.json")), cx)?;
+    require_settings_focus(&tree, "settings-advanced-heading")?;
+    require_node(&tree, "settings-open-diagnostics")?;
+    raw.update(cx, |_, window, _| window.remove_window())?;
+    Ok(())
+}
+
 async fn capture_section_jump(
-    window: WindowHandle<MainView>,
+    _window: WindowHandle<MainView>,
     raw: AnyWindowHandle,
     scene: Scene,
     output: &Path,
@@ -1253,34 +1588,13 @@ async fn capture_section_jump(
 ) -> gpui::Result<()> {
     for (heading, capture) in [
         ("settings-updates-heading", "updates-jump"),
-        ("settings-integrations", "jump"),
+        ("settings-connections", "jump"),
     ] {
-        window.update(cx, |view, _, cx| {
-            view.set_home_scroll_offset_for_capture(0., cx)
-        })?;
-        draw(raw, scene, None, cx)?;
-        activate_control(raw, &format!("{heading}-shortcut"), cx)?;
-        let deadline = Instant::now() + Duration::from_secs(3);
-        while window.update(cx, |view, _, _| view.home_scroll_offset_for_capture())? >= -1. {
-            if Instant::now() >= deadline {
-                return Err(
-                    io::Error::other(format!("Ярлык {heading} не прокрутил страницу.")).into(),
-                );
-            }
-            cx.background_executor().timer(POLL).await;
-        }
+        open_section(raw, &format!("{heading}-shortcut"), cx)?;
         let prefix = format!("settings-{}-{capture}", scene.name);
         draw(raw, scene, Some(&output.join(format!("{prefix}.png"))), cx)?;
         let tree = accessibility(raw, &output.join(format!("{prefix}.json")), cx)?;
-        let element_id = format!("Name({heading:?})");
-        if tree["gpui_focus"]
-            .as_str()
-            .is_none_or(|focus| tree["nodes"][focus]["element_id"] != element_id)
-        {
-            return Err(
-                io::Error::other(format!("Ярлык {heading} не передал фокус заголовку.")).into(),
-            );
-        }
+        require_settings_focus(&tree, heading)?;
     }
     Ok(())
 }
@@ -1320,6 +1634,7 @@ async fn capture_listening_settings(
         view.load_listening_integrations_for_capture(cx)
     })?;
     wait_for_preferences(window, cx).await?;
+    open_section(raw, "settings-connections-shortcut", cx)?;
     draw(raw, scene, None, cx)?;
 
     if !restore {
@@ -1492,6 +1807,7 @@ async fn submit_discord_id(
     cx: &mut AsyncApp,
 ) -> gpui::Result<()> {
     let raw = AnyWindowHandle::from(window);
+    open_section(raw, "settings-connections-shortcut", cx)?;
     window.update(cx, |view, window, cx| {
         view.enter_discord_id_for_capture(id, window, cx)
     })?;

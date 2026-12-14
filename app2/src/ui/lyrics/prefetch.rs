@@ -165,7 +165,7 @@ impl Prefetch {
 
 impl LyricsView {
     pub(super) fn start_upcoming(&mut self, cx: &mut Context<Self>) {
-        if !self.visible {
+        if !self.visible && !self.player.read(cx).is_playing() {
             self.prefetch.pause();
             return;
         }

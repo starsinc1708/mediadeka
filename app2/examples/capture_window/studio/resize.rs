@@ -521,7 +521,7 @@ fn inspect_sidebar_footer(
     let base = render_image(raw, scene, cx)?;
     let mut observations = Vec::new();
     for (id, label) in [
-        ("home-accounts", "Гостевой вход"),
+        ("home-space-select", "Источники музыки"),
         ("home-settings", "Настройки"),
     ] {
         focus(raw, &named(id), cx)?;

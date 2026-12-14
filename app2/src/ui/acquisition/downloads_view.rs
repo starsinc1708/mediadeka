@@ -88,6 +88,21 @@ impl MainView {
                     .child(crate::tr!("acq.download-title")),
             )
             .child(presentation::note(crate::tr!("acq.download-hint"), cx))
+            .child(presentation::note(
+                if cfg!(any(
+                    all(target_os = "linux", feature = "bundled-torrent-worker"),
+                    all(
+                        target_os = "windows",
+                        target_arch = "x86_64",
+                        feature = "windows-torrent-worker"
+                    )
+                )) {
+                    crate::tr!("acq.torrent-rate-bundled")
+                } else {
+                    crate::tr!("acq.torrent-rate-rust")
+                },
+                cx,
+            ))
             .child(self.acquisition_storage_quota(editable, cx))
             .when_some(banner, |section, (label, tone)| {
                 section.child(presentation::state("acq-download-state", label, tone, cx))

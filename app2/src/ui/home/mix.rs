@@ -225,7 +225,8 @@ impl MainView {
                     .next()
                     .is_some()
             });
-        let provider_wave = self.home.space.is_all()
+        let provider_wave = !local
+            && self.home.space.is_all()
             && (personal
                 || visible.iter().any(|source| {
                     !self
@@ -673,9 +674,7 @@ impl MainView {
                 .local
                 .iter()
                 .any(|playlist| playlist.has_files);
-        let local_wave = kind == Start::Wave
-            && local
-            && (self.home.space.is_local() || (selections.is_empty() && stations.is_empty()));
+        let local_wave = kind == Start::Wave && local;
         if local_wave && !self.home.mix.local_wave_balance.ready {
             return;
         }

@@ -22,7 +22,7 @@ use crate::{
         search_cache::{Dispatch, SearchBatch, search_catalogs_in},
         search_identity::PublicEvidence,
     },
-    playback::can_resolve,
+    playback::{QueueEntry, can_resolve},
     providers::{HomeItem, ProviderError, ProviderId},
     ui::{
         MainView,
@@ -33,14 +33,17 @@ use crate::{
         },
         design_system::controls::ControlVariant,
         fluid_glass::tokens,
-        playlist::navigation::Destination,
+        playlist::{navigation::Destination, popup::MenuKind},
         workspace::{MusicTarget, Page, PageState, Route, SearchLocation, SearchResultKey, Target},
     },
 };
 
 use super::{
     FIRST_RESULT_TAB_INDEX, PlaybackAction, SEARCH_COVER, SearchArtwork, SearchRowStyle,
-    detail::playlist_key, heading, prefetch::entry_target, row, run_job, status,
+    detail::{object_entry, playlist_key},
+    heading,
+    prefetch::entry_target,
+    row, run_job, status,
 };
 
 #[cfg(all(test, windows, feature = "capture"))]
@@ -54,13 +57,14 @@ pub(super) struct Search {
     active_sources: SearchSources,
     kind: ObjectKind,
     independent: Vec<PublicRow>,
-    source_status: Vec<String>,
+    partial_sources: bool,
+    results_expired: bool,
     independent_scope: bool,
     candidates: Vec<ResultRow>,
     saved: Vec<SavedRow>,
     direct: Option<(ObjectRef, String)>,
     unresolved: Option<UnresolvedLink>,
-    errors: Vec<String>,
+    failed: bool,
     submitted: bool,
     next_tab: isize,
 }
@@ -112,12 +116,13 @@ impl Default for Search {
             kind: ObjectKind::Track,
             independent: Vec::new(),
             independent_scope: false,
-            source_status: Vec::new(),
+            partial_sources: false,
+            results_expired: false,
             candidates: Vec::new(),
             saved: Vec::new(),
             direct: None,
             unresolved: None,
-            errors: Vec::new(),
+            failed: false,
             submitted: false,
             next_tab: super::FIRST_RESULT_TAB_INDEX,
         }
@@ -130,8 +135,7 @@ impl Search {
         self.independent
             .retain(|row| !super::public_catalog::limited_hit(&row.hit));
         if self.independent.len() != before {
-            self.source_status
-                .push(crate::tr!("independent.expired").into());
+            self.results_expired = true;
         }
     }
 
@@ -347,6 +351,15 @@ fn public_request_intent(
             || (same_catalog_search(route, kind, query)
                 && matches!(state, PageState::Search(location)
                     if location.independent_requested && &location.session == session)))
+}
+
+fn rebase_independent_search(location: &mut SearchLocation, session: &SearchSession) -> bool {
+    if !location.independent_scope || &location.session == session {
+        return false;
+    }
+    location.session = session.clone();
+    location.sources = Some(SearchSources::Only(vec![Scope::Local]));
+    true
 }
 
 fn requests_public_catalog(
@@ -735,10 +748,15 @@ impl MainView {
             self.workspace.routes.remember(PageState::Search(location));
         }
         let session = self.catalog_search_session();
-        let location = match self.workspace.routes.state() {
+        let mut location = match self.workspace.routes.state() {
             PageState::Search(location) => location.clone(),
             _ => SearchLocation::default(),
         };
+        if rebase_independent_search(&mut location, &session) {
+            self.workspace
+                .routes
+                .remember(PageState::Search(location.clone()));
+        }
         let matching_session = location.session == session;
         self.music.search.independent_scope = location.independent_scope && matching_session;
         let independent = requests_public_catalog(&location, &session, kind, &query);
@@ -771,7 +789,7 @@ impl MainView {
             return;
         }
         self.music.search.submitted = true;
-        self.music.search.errors.clear();
+        self.music.search.failed = false;
         self.music.search.direct = None;
         self.music.search.unresolved = None;
         if matches!(&input, SearchInput::Text { .. })
@@ -885,17 +903,8 @@ impl MainView {
                 let search = &mut view.music.search;
                 match update {
                     ResultUpdate::Independent(result, evidence) => {
-                        search.source_status = result
-                            .failures
-                            .into_iter()
-                            .map(|(source, error)| {
-                                format!(
-                                    "{}: {}",
-                                    source.name(),
-                                    super::public_catalog::error_label(&error)
-                                )
-                            })
-                            .collect();
+                        search.partial_sources = !result.failures.is_empty();
+                        search.results_expired = false;
                         let mut old = std::mem::take(&mut search.independent);
                         for (hit, evidence) in result.hits.into_iter().zip(evidence) {
                             let existing = focused
@@ -926,7 +935,10 @@ impl MainView {
                     }
                     ResultUpdate::Catalog(batch) => search.accept_batch(batch, cx),
                     ResultUpdate::Candidates(pages) => search.append(pages, cx),
-                    ResultUpdate::Error(error) => search.errors.push(error),
+                    ResultUpdate::Error(error) => {
+                        eprintln!("Не удалось получить результаты поиска Mediadeka: {error}");
+                        search.failed = true;
+                    }
                     ResultUpdate::Direct(object, url) => search.direct = Some((object, url)),
                     ResultUpdate::Unresolved(link) => search.unresolved = Some(link),
                 }
@@ -938,7 +950,8 @@ impl MainView {
             },
             |view, result, _| {
                 if let Err(error) = result {
-                    view.music.search.errors.push(error);
+                    eprintln!("Не удалось завершить поиск Mediadeka: {error}");
+                    view.music.search.failed = true;
                 }
             },
         ));
@@ -1101,7 +1114,7 @@ impl MainView {
                                         controls,
                                     )
                                     .on_click(cx.listener(|view, _, window, cx| {
-                                        view.show_music_page(Page::Settings, window, cx);
+                                        view.show_connections_settings(window, cx);
                                     })),
                             ),
                     )
@@ -1167,11 +1180,11 @@ impl MainView {
                     && search.independent.is_empty()
                     && search.direct.is_none()
                     && search.unresolved.is_none()
-                    && search.errors.is_empty(),
+                    && !search.failed,
                 |page| {
                     page.child(crate::ui::components::content_state::empty_state(
                         "music-search-empty",
-                        if !search.source_status.is_empty() {
+                        if search.partial_sources {
                             crate::tr!("independent.empty-partial")
                         } else if !search.active_sources.includes_local()
                             && !search.active_sources.includes_remote()
@@ -1327,12 +1340,14 @@ impl MainView {
                     &entry.action,
                     cx,
                 );
-                let surface = if current || action.is_some() {
+                let menu = self.search_track_trigger(index, cx);
+                let surface = if current || action.is_some() || menu.is_some() {
                     let result = div()
                         .flex()
                         .items_center()
                         .child(result.flex_1().min_w_0())
-                        .children(action);
+                        .children(action)
+                        .children(menu);
                     row_style.surface(result, current).into_any_element()
                 } else {
                     result.into_any_element()
@@ -1430,10 +1445,22 @@ impl MainView {
                             }
                         }
                     }));
-                with_origins(
+                let surface = if let Some(menu) = self.search_track_trigger(order, cx) {
+                    let result = div()
+                        .flex()
+                        .items_center()
+                        .child(result.flex_1().min_w_0())
+                        .child(menu);
                     row_style
                         .surface(result, current.is_some())
-                        .into_any_element(),
+                        .into_any_element()
+                } else {
+                    row_style
+                        .surface(result, current.is_some())
+                        .into_any_element()
+                };
+                with_origins(
+                    surface,
                     SearchResultKey::Catalog(
                         candidate.page.reference.clone(),
                         candidate.profile.clone(),
@@ -1455,12 +1482,19 @@ impl MainView {
                     cx,
                 )
             }))
-            .when(!search.source_status.is_empty(), |page| {
-                page.child(status(
-                    "public-catalog-status",
-                    search.source_status.join(" · "),
-                ))
-            })
+            .when(
+                search.results_expired || has_results && (search.partial_sources || search.failed),
+                |page| {
+                    page.child(status(
+                        "public-catalog-status",
+                        if search.results_expired {
+                            crate::tr!("independent.expired")
+                        } else {
+                            crate::tr!("search.partial-results")
+                        },
+                    ))
+                },
+            )
             .when(
                 pending
                     && search.saved.is_empty()
@@ -1481,15 +1515,14 @@ impl MainView {
                     page.child(loading_state("music-search-loading", label, cx))
                 },
             )
-            .children(search.errors.iter().enumerate().map(|(index, error)| {
-                error_state(
-                    format!("music-search-error-{index}"),
-                    error.clone(),
+            .when(search.failed && !has_results && !pending, |page| {
+                page.child(error_state(
+                    "music-search-error-0",
+                    crate::tr!("search.failed"),
                     None,
                     cx,
-                )
-                .into_any_element()
-            }))
+                ))
+            })
     }
 
     fn unresolved_search_link(
@@ -1530,6 +1563,35 @@ impl MainView {
                 ControlVariant::TextAction
                     .text_button(action.variant(Variant::Light), self.glass_controls(cx)),
             )
+    }
+
+    pub(in crate::ui) fn search_track_entry(&self, index: usize) -> Option<QueueEntry> {
+        if self.music_page() != Page::Search {
+            return None;
+        }
+        let search = &self.music.search;
+        if let Some(saved) = search.saved.get(index) {
+            let EntryAction::Track(key, track) = &saved.entry.action else {
+                return None;
+            };
+            return Some(object_entry(key, index, track));
+        }
+        let result = search.candidates.get(index - search.saved.len())?;
+        (result.candidate.page.reference.kind == ObjectKind::Track).then_some(())?;
+        let track = result.candidate.page.tracks.first()?;
+        Some(object_entry(&playlist_key(&result.candidate), index, track))
+    }
+
+    fn search_track_trigger(&self, index: usize, cx: &Context<Self>) -> Option<gpui::Div> {
+        let entry = self.search_track_entry(index)?;
+        Some(self.playlist_menu_trigger(
+            format!("search-track-menu-{index}"),
+            crate::trf!("track.actions-title", title = entry.track.title),
+            IconName::Ellipsis,
+            500 + index as isize,
+            MenuKind::SearchTrack(index),
+            cx,
+        ))
     }
 
     pub(in crate::ui) fn open_saved_search_entry(
@@ -1658,7 +1720,8 @@ mod tests {
 #[cfg(test)]
 mod independent_query_tests {
     use super::{
-        ObjectKind, PageState, Route, SearchLocation, public_request_intent, public_text_query,
+        ObjectKind, PageState, ProviderId, Route, Scope, SearchLocation, SearchSources,
+        public_request_intent, public_text_query, rebase_independent_search,
         requests_public_catalog, retains_public_request,
     };
 
@@ -1744,6 +1807,46 @@ mod independent_query_tests {
                 address
             ));
         }
+    }
+
+    #[test]
+    fn a_saved_all_music_search_keeps_only_its_public_and_local_intent_after_disconnect() {
+        let spotify = ProviderId::Spotify;
+        let scopes = SearchSources::Only(vec![
+            Scope::Local,
+            Scope::Provider {
+                provider: spotify,
+                profile: "old".into(),
+            },
+        ]);
+        let mut location = SearchLocation {
+            independent_scope: true,
+            independent_requested: true,
+            session: Some((spotify, "old".into())),
+            sources: Some(scopes.clone()),
+            ..Default::default()
+        };
+        let mut strict_location = SearchLocation {
+            independent_scope: false,
+            ..location.clone()
+        };
+
+        assert!(rebase_independent_search(&mut location, &None));
+        assert_eq!(
+            location.sources,
+            Some(SearchSources::Only(vec![Scope::Local]))
+        );
+        for kind in [ObjectKind::Artist, ObjectKind::Album] {
+            assert!(requests_public_catalog(&location, &None, kind, "Овсянкин"));
+            assert!(!requests_public_catalog(
+                &strict_location,
+                &None,
+                kind,
+                "Овсянкин"
+            ));
+        }
+        assert!(!rebase_independent_search(&mut strict_location, &None));
+        assert_eq!(strict_location.sources, Some(scopes));
     }
 
     #[test]

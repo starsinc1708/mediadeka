@@ -119,7 +119,12 @@ pub(super) fn confirm_clear(
     .detach();
 }
 
-pub(super) fn section(interactive: bool, glass: Material, cx: &Context<MainView>) -> Div {
+pub(super) fn section(
+    interactive: bool,
+    advanced: bool,
+    glass: Material,
+    cx: &Context<MainView>,
+) -> Div {
     let overview = cx.try_global::<Overview>();
     let last = overview.and_then(|overview| overview.last);
     let loading = overview.is_none_or(|overview| overview.task.is_some());
@@ -185,43 +190,50 @@ pub(super) fn section(interactive: bool, glass: Material, cx: &Context<MainView>
         ),
     ];
     presentation::stack()
-        .child(presentation::intro(
-            crate::tr!("settings.storage.usage"),
-            crate::tr!("settings.storage.description"),
-            cx,
-        ))
-        .child(presentation::note(
-            crate::trf!(
-                "settings.storage.audio-limit",
-                limit = bytes(OfflineStorageUsage::AUDIO_LIMIT)
-            ),
-            cx,
-        ))
-        .children(rows.into_iter().map(|(label, value, limit)| {
-            let value = match value {
-                MeasuredBytes::Unknown if loading && last.is_none() => {
-                    crate::tr!("settings.storage.pending").to_owned()
-                }
-                MeasuredBytes::Unknown => crate::tr!("settings.storage.unknown").to_owned(),
-                MeasuredBytes::Complete(value) => bytes(value),
-                MeasuredBytes::Partial(value) => {
-                    crate::trf!("settings.storage.lower-bound", size = bytes(value))
-                }
-            };
-            let value = if let Some(limit) = limit {
-                crate::trf!(
-                    "settings.storage.usage-limit",
-                    size = value,
-                    limit = bytes(limit)
-                )
-            } else {
-                value
-            };
-            presentation::actions()
-                .justify_between()
-                .child(div().min_w_0().child(label))
-                .child(presentation::note(value, cx))
-        }))
+        .when(advanced, |section| {
+            section
+                .child(presentation::intro(
+                    crate::tr!("settings.storage.usage"),
+                    crate::tr!("settings.storage.description"),
+                    cx,
+                ))
+                .child(presentation::note(
+                    crate::trf!(
+                        "settings.storage.audio-limit",
+                        limit = bytes(OfflineStorageUsage::AUDIO_LIMIT)
+                    ),
+                    cx,
+                ))
+        })
+        .children(
+            rows.into_iter()
+                .take(if advanced { rows.len() } else { 1 })
+                .map(|(label, value, limit)| {
+                    let value = match value {
+                        MeasuredBytes::Unknown if loading && last.is_none() => {
+                            crate::tr!("settings.storage.pending").to_owned()
+                        }
+                        MeasuredBytes::Unknown => crate::tr!("settings.storage.unknown").to_owned(),
+                        MeasuredBytes::Complete(value) => bytes(value),
+                        MeasuredBytes::Partial(value) => {
+                            crate::trf!("settings.storage.lower-bound", size = bytes(value))
+                        }
+                    };
+                    let value = if let Some(limit) = limit {
+                        crate::trf!(
+                            "settings.storage.usage-limit",
+                            size = value,
+                            limit = bytes(limit)
+                        )
+                    } else {
+                        value
+                    };
+                    presentation::actions()
+                        .justify_between()
+                        .child(div().min_w_0().child(label))
+                        .child(presentation::note(value, cx))
+                }),
+        )
         .child(
             presentation::actions()
                 .child(

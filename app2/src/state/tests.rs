@@ -3,8 +3,6 @@ use crate::providers::{
     Credentials, Home, HomeItem, HomeSection, HomeUpdate, SpotifySessionCredentials,
 };
 
-const LIVE_GUEST_PROFILE: &str = "MEDIADEKA_TEST_LIVE_GUEST_PROFILE";
-
 #[test]
 fn superseded_reply_cannot_replace_another_pending_provider() {
     let mut state = State::default();
@@ -170,47 +168,46 @@ fn shutdown_waits_for_an_authorized_login_save_and_its_committed_result() {
 }
 
 #[test]
-fn startup_preview_presents_a_saved_guest_snapshot_before_any_fetch() {
+fn startup_opens_an_independent_workspace_and_leaves_the_provider_cache_separate() {
     let directory = tempfile::tempdir().unwrap();
     let store = Store::open(directory.path()).unwrap();
     let mut state = State::default();
-    let startup = state.begin(Intent::Startup);
-    assert!(startup.home_preview(&store).is_none());
-    assert!(store.use_guest(|| Some(())).unwrap());
-    let loading = startup.home_preview(&store).unwrap();
-    assert!(matches!(loading.session, ActiveSession::Guest));
-    assert!(matches!(loading.content, HomeContent::Loading));
-    assert!(state.set_home_preview(&startup, loading));
-    assert!(state.home_view().is_some_and(|(_, busy)| busy));
-    state.cancel();
-    assert!(state.home_view().is_none());
+    let cached = Snapshot::received(Home {
+        title: "Previously loaded provider feed".into(),
+        items: Vec::new(),
+        sections: Vec::new(),
+    });
 
-    let snapshot = Snapshot {
-        home: Home {
-            title: "Previously loaded".into(),
-            items: Vec::new(),
-            sections: Vec::new(),
-        },
-        received_at_ms: 1,
-    };
-    store
-        .save_cache(CacheScope::Guest, &snapshot, || Some(()))
-        .unwrap();
-    let startup = state.begin(Intent::Startup);
-    let preview = startup.home_preview(&store).unwrap();
-    assert!(state.set_home_preview(&startup, preview));
-    assert!(matches!(
-        state.home_view(),
-        Some((HomeView { content: HomeContent::Fresh(cached), .. }, true)) if cached == &snapshot
-    ));
+    for intent in [Intent::Startup, Intent::Guest, Intent::Startup] {
+        let request = state.begin(intent);
+        let reopened = Store::open(directory.path()).unwrap();
+        let preview = request.home_preview(&reopened).unwrap();
+        assert!(matches!(preview.session, ActiveSession::Guest));
+        assert!(matches!(preview.content, HomeContent::Independent));
+        assert!(preview.accounts.is_empty());
+        assert!(state.set_home_preview(&request, preview));
+        let result = request.run(&reopened);
+        assert!(matches!(
+            result,
+            Screen::Home(HomeView {
+                session: ActiveSession::Guest,
+                content: HomeContent::Independent,
+                ..
+            })
+        ));
+        assert!(state.finish(&request, result));
+        let (home, busy) = state.home_view().unwrap();
+        assert!(!busy);
+        assert!(matches!(home.content, HomeContent::Independent));
+        if intent == Intent::Guest {
+            reopened
+                .save_cache(CacheScope::Guest, &cached, || Some(()))
+                .unwrap();
+        }
+    }
 
-    let late = startup.home_preview(&store).unwrap();
-    state.cancel();
-    assert!(!state.set_home_preview(&startup, late));
-    assert!(matches!(
-        state.home_view(),
-        Some((HomeView { content: HomeContent::Fresh(cached), .. }, false)) if cached == &snapshot
-    ));
+    assert!(matches!(store.startup().unwrap(), Startup::Guest));
+    assert_eq!(store.cache(CacheScope::Guest).unwrap(), Some(cached));
 }
 
 #[test]
@@ -718,123 +715,23 @@ fn soundcloud_partial_refresh_preserves_activity_until_successful_empty_response
 
 #[test]
 #[ignore = "requires live YouTube Music and creates a disposable local profile"]
-fn live_guest_home_has_public_items_and_restores_after_reopen() {
+fn explicit_guest_feed_loads_without_changing_the_independent_startup_route() {
     let directory = tempfile::tempdir().unwrap();
     let store = Store::open(directory.path()).unwrap();
     let mut state = State::default();
-    for intent in [Intent::Guest, Intent::Startup] {
-        let request = state.begin(intent);
-        let result = request.run(&Store::open(directory.path()).unwrap());
-        let Screen::Home(HomeView {
-            session: ActiveSession::Guest,
-            content: HomeContent::Fresh(snapshot),
-            ..
-        }) = &result
-        else {
-            panic!("Live guest result for {intent:?}: {result:?}");
-        };
-        assert!(!snapshot.home.items.is_empty());
-        let stored = store.cache(CacheScope::Guest).unwrap().unwrap();
-        assert_eq!(&stored, snapshot);
-        println!(
-            "{intent:?}: {} public items · cache timestamp {}",
-            snapshot.home.items.len(),
-            snapshot.received_at_ms
-        );
-        assert!(state.finish(&request, result));
-    }
-    assert!(matches!(store.startup().unwrap(), Startup::Guest));
-
-    let closed_proxy = "http://127.0.0.1:1";
-    let offline = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--ignored",
-            "--exact",
-            "state::tests::guest_startup_uses_saved_snapshot_on_real_network_failure",
-            "--nocapture",
-        ])
-        .env(LIVE_GUEST_PROFILE, directory.path())
-        .env("HTTPS_PROXY", closed_proxy)
-        .env("HTTP_PROXY", closed_proxy)
-        .env("ALL_PROXY", closed_proxy)
-        .env("NO_PROXY", "")
-        .output()
-        .unwrap();
-    print!("{}", String::from_utf8_lossy(&offline.stdout));
-    assert!(
-        offline.status.success(),
-        "{}",
-        String::from_utf8_lossy(&offline.stderr)
-    );
-    assert!(String::from_utf8_lossy(&offline.stdout).contains("1 passed"));
-}
-
-#[test]
-#[ignore = "configure the process HTTP proxy to a closed endpoint to exercise a real network refusal"]
-fn guest_startup_uses_saved_snapshot_on_real_network_failure() {
-    let directory = tempfile::tempdir().unwrap();
-    let shared_profile = std::env::var_os(LIVE_GUEST_PROFILE);
-    let store = if let Some(path) = shared_profile {
-        let store = Store::open(path).unwrap();
-        assert!(
-            !store
-                .cache(CacheScope::Guest)
-                .unwrap()
-                .unwrap()
-                .home
-                .items
-                .is_empty()
-        );
-        store
-    } else {
-        let store = Store::open(directory.path().join("seeded")).unwrap();
-        let seeded = Snapshot::received(Home {
-            title: "Saved guest snapshot".into(),
-            items: Vec::new(),
-            sections: Vec::new(),
-        });
-        store.use_guest(|| Some(())).unwrap();
-        store
-            .save_cache(CacheScope::Guest, &seeded, || Some(()))
-            .unwrap();
-        store
-    };
-    let expected = store.cache(CacheScope::Guest).unwrap().unwrap();
-    let mut state = State::default();
-    let request = state.begin(Intent::Startup);
-    let result = request.run(&store);
-    let Screen::Home(HomeView {
-        session: ActiveSession::Guest,
-        content: HomeContent::Cached { snapshot, issue },
-        ..
-    }) = &result
-    else {
-        panic!("Guest result with a closed network proxy: {result:?}");
-    };
-    assert_eq!(snapshot, &expected);
-    println!(
-        "Offline process restored {} public items from cache timestamp {}; provider issue {issue}",
-        snapshot.home.items.len(),
-        snapshot.received_at_ms
-    );
-    assert!(state.finish(&request, result));
-
-    let cold_store = Store::open(directory.path().join("clean")).unwrap();
     let request = state.begin(Intent::Guest);
-    let result = request.run(&cold_store);
+    assert!(state.finish(&request, request.run(&store)));
+
+    let feed = crate::providers::guest_home(&std::sync::atomic::AtomicBool::new(false)).unwrap();
+    assert!(!feed.items.is_empty());
+    let request = state.begin(Intent::Startup);
     assert!(matches!(
-        result,
+        request.run(&store),
         Screen::Home(HomeView {
-            session: ActiveSession::Guest,
-            content: HomeContent::Empty(Issue::Provider(ProviderError {
-                kind: ErrorKind::Network,
-                ..
-            })),
+            content: HomeContent::Independent,
             ..
         })
     ));
-    assert!(cold_store.cache(CacheScope::Guest).unwrap().is_none());
-    assert!(state.finish(&request, result));
 }
 
 #[test]

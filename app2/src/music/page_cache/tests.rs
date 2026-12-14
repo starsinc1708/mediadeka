@@ -48,6 +48,42 @@ fn loading_fresh_album_again_reuses_one_resident_model() {
 }
 
 #[test]
+fn cached_yandex_album_rebinds_tracks_without_requiring_network_or_account() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::open(directory.path()).unwrap();
+    let provider = ProviderId::YandexMusic;
+    let object = ObjectRef::native(provider, ObjectKind::Album, "73".into()).unwrap();
+    let mut previous = MusicPage::new(object.clone(), "Chosen edition".into());
+    previous.tracks.push(PlaylistTrack {
+        id: "20:70".into(),
+        title: "Recording".into(),
+        artist: String::new(),
+        artists: Vec::new(),
+        artist_credits: Vec::new(),
+        album: Some("Other edition".into()),
+        album_ref: ObjectRef::native(provider, ObjectKind::Album, "70".into()),
+        artwork: None,
+        added: None,
+        duration: None,
+        media: None,
+    });
+    store
+        .save_music_snapshot(provider, None, REGION, "album:73", &previous)
+        .unwrap();
+    let query = PageQuery::resolve(&store, &object, None, REGION).unwrap();
+    let cached = query
+        .refresh_with(&AtomicBool::new(false), |_| {
+            panic!("unexpected network read")
+        })
+        .unwrap();
+    let row = &cached.data.tracks[0];
+    assert_eq!(row.id, "20:73");
+    assert_eq!(row.album_ref.as_ref(), Some(&object));
+    assert_eq!(row.album.as_deref(), Some("Chosen edition"));
+    assert!(row.media.is_none());
+}
+
+#[test]
 fn stale_snapshot_remains_available_when_revalidation_fails() {
     let directory = tempfile::tempdir().unwrap();
     let store = Store::open(directory.path()).unwrap();
@@ -237,16 +273,33 @@ fn refreshed_artist_preview_keeps_cached_discography_until_a_full_replacement() 
     let partial = query
         .extend_artist_with(&fresh, generation, |page, _| {
             page.releases.push(card("album:3"));
-            Ok(())
+            page.artist_details.as_mut().unwrap().release_progress =
+                Some(crate::model::ArtistReleaseProgress {
+                    next_page: 1,
+                    total: Some(2),
+                    seen: [3].into(),
+                });
+            Err(access_error(ErrorKind::Network, "next page offline"))
         })
         .unwrap()
         .unwrap();
     assert_eq!(ids(&partial.data), ["album:2", "album:3", "album:1"]);
+    NEGATIVE.clear(&(query.key.clone(), generation, ReadPhase::ArtistReleases));
     let reopened = Store::open(directory.path()).unwrap();
     let query = PageQuery::resolve(&reopened, &object, None, REGION).unwrap();
     let replaced = query
         .extend_artist_with(&fresh, generation, |page, _| {
-            assert_eq!(ids(page), ["album:2"]);
+            assert_eq!(ids(page), ["album:2", "album:3"]);
+            assert_eq!(
+                page.artist_details
+                    .as_ref()
+                    .unwrap()
+                    .release_progress
+                    .as_ref()
+                    .unwrap()
+                    .next_page,
+                1
+            );
             assert!(
                 !page
                     .artist_details
@@ -261,7 +314,7 @@ fn refreshed_artist_preview_keeps_cached_discography_until_a_full_replacement() 
         })
         .unwrap()
         .unwrap();
-    assert_eq!(ids(&replaced.data), ["album:2", "album:4"]);
+    assert_eq!(ids(&replaced.data), ["album:2", "album:3", "album:4"]);
     let warm = query
         .extend_artist_with(&fresh, generation, |_, _| {
             panic!("complete discography was downloaded again")

@@ -2,11 +2,11 @@ use gpui::{Context, Window};
 
 use crate::soloist::Readiness;
 
-use super::{Kind, MainView, Page};
+use super::{Kind, MainView};
 
 impl MainView {
     pub fn open_soloist_for_capture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.show_music_page(Page::Settings, window, cx);
+        self.show_connections_settings(window, cx);
         self.open_soloist(None, window, cx);
     }
 

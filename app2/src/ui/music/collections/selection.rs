@@ -12,10 +12,10 @@ use crate::{
         library::{EntryAction, EntryKey, playlist_destinations},
         likes::{self, Subject},
     },
-    playback::{QueueEntry, can_resolve},
+    playback::QueueEntry,
     playlist::{PlaylistKey, PlaylistTrack},
     storage::Store,
-    ui::{MainView, music::PlaybackAction},
+    ui::{MainView, workspace::Route},
 };
 
 use super::Library;
@@ -24,6 +24,7 @@ use super::Library;
 pub(super) struct Selection {
     rows: BTreeMap<EntryKey, SelectedTrack>,
     anchor: Option<EntryKey>,
+    revision: Arc<()>,
 }
 
 struct SelectedTrack {
@@ -81,6 +82,7 @@ impl Selection {
     }
 
     fn toggle(&mut self, (key, row): (EntryKey, SelectedTrack)) {
+        self.revision = Arc::new(());
         if self.rows.remove(&key).is_none() {
             self.rows.insert(key.clone(), row);
         }
@@ -88,10 +90,12 @@ impl Selection {
     }
 
     fn extend(&mut self, rows: impl IntoIterator<Item = (EntryKey, SelectedTrack)>) {
+        self.revision = Arc::new(());
         self.rows.extend(rows);
     }
 
     pub(super) fn clear(&mut self) {
+        self.revision = Arc::new(());
         self.rows.clear();
         self.anchor = None;
     }
@@ -265,31 +269,41 @@ impl MainView {
         }
     }
 
-    pub(super) fn selection_add_to_queue(&mut self, cx: &mut Context<Self>) {
-        let tracks = self.music.collections.selection_tracks();
+    pub(super) fn selection_add_to_queue(&mut self, next: bool, cx: &mut Context<Self>) {
+        let tracks = self.music.collections.selection_queue_entries();
         let total = tracks.len();
-        let playable: Vec<_> = tracks
-            .iter()
-            .filter(|(key, track)| can_resolve(key, track))
-            .collect();
-        let done = playable.len();
-        if done > 0 {
-            self.play_music_tracks(
-                playable.iter().map(|(key, track)| (key.clone(), track)),
-                PlaybackAction::Append,
-                cx,
-            );
-        }
+        let Some(done) = self.enqueue_tracks(tracks, next, cx) else {
+            return;
+        };
         self.selection_notice(
             "library.selection-queued",
             &[("done", &done), ("total", &total)],
             cx,
         );
+        if done > 0 {
+            self.music.collections.selection_clear();
+        }
     }
 
     pub(super) fn selection_save_favorites(&mut self, cx: &mut Context<Self>) {
         let selected = self.music.collections.selection_recordings();
         let total = self.music.collections.selection_len();
+        let token = self.library_selection_token();
+        self.save_selected_favorites(
+            selected,
+            total,
+            move |view, cx| view.finish_library_selection(&token, cx),
+            cx,
+        );
+    }
+
+    pub(in crate::ui) fn save_selected_favorites(
+        &mut self,
+        selected: Vec<(Subject, Vec<Subject>)>,
+        total: usize,
+        finish: impl FnOnce(&mut MainView, &mut Context<MainView>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
         let defaults = self.like_defaults();
         cx.spawn(async move |view, cx| {
             let result = crate::runtime::network()
@@ -322,6 +336,9 @@ impl MainView {
                                 ],
                                 cx,
                             );
+                        }
+                        if saved.done > 0 {
+                            finish(view, cx);
                         }
                     }
                     Err(error) => view.player.update(cx, |bar, cx| bar.show_notice(error, cx)),
@@ -391,6 +408,7 @@ impl MainView {
             return;
         };
         let total = target.total();
+        let token = self.library_selection_token();
         self.music.collections.selection_playlists_open = false;
         self.music.collections.selection_remote.cancel();
         cx.spawn(async move |view, cx| {
@@ -398,6 +416,9 @@ impl MainView {
                 .spawn(move || playlist_destinations::append_selected(&target))
                 .await;
             let _ = view.update(cx, |view, cx| {
+                if result.0 > 0 {
+                    view.finish_library_selection(&token, cx);
+                }
                 match result {
                     (0, Some(error)) => {
                         let notice =
@@ -426,6 +447,7 @@ impl MainView {
     pub(super) fn selection_add_to_playlist(&mut self, id: i64, cx: &mut Context<Self>) {
         let tracks = self.music.collections.selection_tracks();
         let total = tracks.len();
+        let token = self.library_selection_token();
         self.music.collections.selection_playlists_open = false;
         self.music.collections.selection_remote.cancel();
         cx.spawn(async move |view, cx| {
@@ -448,6 +470,9 @@ impl MainView {
                 match result {
                     Ok(done) => {
                         view.refresh_local_playlists(cx);
+                        if done > 0 {
+                            view.finish_library_selection(&token, cx);
+                        }
                         view.selection_notice(
                             "library.selection-playlisted",
                             &[("done", &done), ("total", &total)],
@@ -463,6 +488,26 @@ impl MainView {
         cx.notify();
     }
 
+    fn library_selection_token(&self) -> (Route, Arc<()>) {
+        (
+            self.workspace.routes.current().clone(),
+            self.music.collections.selection.revision.clone(),
+        )
+    }
+
+    fn finish_library_selection(
+        &mut self,
+        (route, revision): &(Route, Arc<()>),
+        cx: &mut Context<Self>,
+    ) {
+        if self.workspace.routes.current() == route
+            && Arc::ptr_eq(&self.music.collections.selection.revision, revision)
+        {
+            self.music.collections.selection_clear();
+            cx.notify();
+        }
+    }
+
     fn selection_notice(
         &mut self,
         key: &str,
@@ -471,7 +516,6 @@ impl MainView {
     ) {
         let text = crate::localization::format_for(crate::localization::active(), key, arguments);
         self.player.update(cx, |bar, cx| bar.show_notice(text, cx));
-        self.music.collections.selection_clear();
         cx.notify();
     }
 }
@@ -548,5 +592,35 @@ mod tests {
         library.selection.toggle(selected("a", 0));
         library.change_filters(|location| location.query = "query".into());
         assert_eq!(library.selection_len(), 0);
+    }
+
+    #[test]
+    fn completed_bulk_write_keeps_a_new_selection() {
+        let mut app = gpui::TestAppContext::single();
+        let window = app.add_window(|window, cx| {
+            crate::ui::theme::install(cx);
+            MainView::new(
+                window,
+                cx,
+                false,
+                Some(true),
+                crate::appearance::Appearance::default(),
+            )
+        });
+        window
+            .update(&mut app, |view, _, cx| {
+                let selection = &mut view.music.collections.selection;
+                selection.toggle(selected("old", 0));
+                let old = view.library_selection_token();
+                let selection = &mut view.music.collections.selection;
+                selection.clear();
+                selection.toggle(selected("new", 1));
+                view.finish_library_selection(&old, cx);
+                assert!(view.music.collections.selection.contains(&key("new")));
+                let current = view.library_selection_token();
+                view.finish_library_selection(&current, cx);
+                assert!(view.music.collections.selection.is_empty());
+            })
+            .unwrap();
     }
 }

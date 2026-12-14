@@ -1,5 +1,6 @@
 mod album;
 mod download;
+mod file_guard;
 mod local_original;
 mod prefetch;
 mod ranked;
@@ -14,7 +15,7 @@ mod version;
 mod version_fallback_tests;
 
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -42,6 +43,8 @@ use crate::{
 };
 
 use super::{Failure, Message};
+
+pub(super) use file_guard::PreparedFileGuard;
 
 use album::sources as known_sources;
 pub(super) use prefetch::{Prefetch, Ticket};
@@ -94,6 +97,7 @@ pub(in crate::playback::worker) struct Resolved {
     pub(super) candidate: Candidate,
     pub(super) reason: String,
     pub(super) lease: Option<Arc<AudioStaging>>,
+    pub(super) file_guard: Option<PreparedFileGuard>,
     pub(super) account: Option<Account>,
     pub(super) metadata_account: Option<Account>,
     pub(super) statistics_eligible: bool,
@@ -103,6 +107,22 @@ pub(in crate::playback::worker) struct Resolved {
 }
 
 impl Resolved {
+    pub(super) fn stabilize_file(mut self, guard: PreparedFileGuard) -> Result<Self, String> {
+        let Input::Mpv { url, headers } = &mut self.input else {
+            return Err(crate::tr!("playback.source-file-unavailable").into());
+        };
+        if !headers.is_empty() || !guard.matches_path(Path::new(url)).unwrap_or(false) {
+            return Err(crate::tr!("playback.source-file-unavailable").into());
+        }
+        let stable_path = guard
+            .path()
+            .to_str()
+            .ok_or(crate::tr!("playback.source-file-unavailable"))?;
+        *url = stable_path.to_owned();
+        self.file_guard = Some(guard);
+        Ok(self)
+    }
+
     pub(super) fn revalidate_account(
         &mut self,
         strict: bool,
@@ -234,6 +254,7 @@ fn local_selection(
         candidate,
         reason: crate::tr!("playback.source-user-file").into(),
         lease: None,
+        file_guard: None,
         account: None,
         metadata_account: metadata_account(entry, store),
         statistics_eligible: true,
@@ -807,6 +828,7 @@ fn cached_selection(
             quality = cached.quality.label()
         ),
         lease: None,
+        file_guard: None,
         statistics_eligible: account.is_some(),
         account,
         metadata_account: metadata_account(entry, Some(store)),
@@ -949,10 +971,15 @@ impl<'a> Decision<'a> {
             .take(limit)
             .filter_map(move |path| {
                 let candidate = Candidate::MatchedFile(path.clone());
-                if self.rejected(&candidate)
-                    || local_original::requires_current_profile_proof(Some(store), &path)
-                {
+                if self.rejected(&candidate) || self.cancelled.load(Ordering::Acquire) {
                     return None;
+                }
+                if local_original::requires_current_profile_proof(Some(store), &path) {
+                    return local_original::has_matching_edition(store, entry, &path)
+                        .then(|| {
+                            local_original::select(store, entry, &path, candidate, self.cancelled)
+                        })
+                        .and_then(Result::ok);
                 }
                 local_selection(entry, &path, candidate, Some(store)).ok()
             })
@@ -994,6 +1021,7 @@ impl<'a> Decision<'a> {
                 candidate: Candidate::Link,
                 reason: crate::tr!("playback.source-audio-link").into(),
                 lease: None,
+                file_guard: None,
                 account: None,
                 metadata_account: metadata_account(entry, store),
                 statistics_eligible: true,
@@ -1283,7 +1311,18 @@ impl<'a> Decision<'a> {
                         self.cancelled,
                     )
                 } else {
-                    providers::direct_stream(provider, Some(&credentials), id, self.cancelled)
+                    let economical =
+                        matches!(provider, ProviderId::YandexMusic | ProviderId::SoundCloud)
+                            && store
+                                .sound_preferences()
+                                .is_ok_and(|settings| settings.playback.economical_streaming);
+                    providers::direct_stream(
+                        provider,
+                        Some(&credentials),
+                        id,
+                        economical,
+                        self.cancelled,
+                    )
                 }
                 .map_err(|error| error.to_string())?;
                 let (input, format, quality) = match offer {
@@ -1325,6 +1364,7 @@ impl<'a> Decision<'a> {
                     |format| crate::trf!("playback.source-declared-format", reason, format),
                 ),
                 lease: None,
+                file_guard: None,
                 account: Some(account),
                 metadata_account,
                 statistics_eligible: true,

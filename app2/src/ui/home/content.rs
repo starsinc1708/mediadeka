@@ -64,7 +64,6 @@ impl ItemStyle {
 impl MainView {
     pub(super) fn music_content(
         &self,
-        view: &HomeView,
         source: FeedContext<'_>,
         feed: Feed<'_>,
         layout: Layout,
@@ -86,7 +85,6 @@ impl MainView {
             content.child(self.feed(collection, source, ShelfSurface::Home, layout, cx))
         };
         content
-            .children(home_switch_notice(view, self.home_notice_rule(cx)))
             .children(self.feed_notice(source, feed, cx))
             .when(
                 feed.issue().is_none() && collection.is_some_and(|home| home.items.is_empty()),
@@ -105,54 +103,36 @@ impl MainView {
 
     pub(super) fn combined_music_content(
         &self,
-        view: &HomeView,
         mut feeds: Vec<(FeedContext<'_>, Feed<'_>)>,
+        has_content: bool,
         layout: Layout,
         cx: &Context<Self>,
-    ) -> Div {
+    ) -> Option<Div> {
         feeds.sort_unstable_by_key(|(source, _)| (source.provider, source.profile));
-        let has_content = feeds.iter().any(|(_, feed)| {
-            feed.snapshot()
-                .is_some_and(|snapshot| !snapshot.home.items.is_empty())
-        });
         let cold = feeds.iter().any(|(_, feed)| feed.cold());
-        let known_empty = !feeds.is_empty()
-            && feeds.iter().all(|(_, feed)| {
-                feed.issue().is_none() && feed.snapshot().is_some_and(|s| s.home.items.is_empty())
-            });
-        let switches = home_switch_notice(view, self.home_notice_rule(cx));
         let notices = self.home_feed_notices(&feeds, cx);
-        if cold && !has_content {
-            return section()
-                .children(switches)
+        (has_content || cold || !notices.is_empty()).then(|| {
+            section()
+                .when(has_content, |body| {
+                    body.child(
+                        self.combined_feed(
+                            feeds.iter().filter_map(|(source, feed)| {
+                                Some((*source, &feed.snapshot()?.home))
+                            }),
+                            layout,
+                            cx,
+                        ),
+                    )
+                })
                 .children(notices)
-                .child(super::skeleton::loading(
-                    layout,
-                    None,
-                    (!self.reduced_motion).then(|| self.presentation_time()),
-                ));
-        }
-        section()
-            .child(
-                self.combined_feed(
-                    feeds
-                        .iter()
-                        .filter_map(|(source, feed)| Some((*source, &feed.snapshot()?.home))),
-                    layout,
-                    cx,
-                ),
-            )
-            .children(switches)
-            .children(notices)
-            .when(known_empty && !has_content, |body| {
-                body.child(crate::ui::components::content_state::empty_state(
-                    "home-empty-tracks",
-                    crate::tr!("home.feeds-empty"),
-                    Some(crate::tr!("home.feeds-empty-help")),
-                    guise::IconName::Music2,
-                    cx,
-                ))
-            })
+                .when(cold && !has_content, |body| {
+                    body.child(super::skeleton::loading(
+                        layout,
+                        None,
+                        (!self.reduced_motion).then(|| self.presentation_time()),
+                    ))
+                })
+        })
     }
 
     /// SoundCloud keeps the platform's own shelf order: recommendations,
@@ -298,6 +278,16 @@ impl MainView {
         ))
     }
 
+    pub(super) fn home_switch_notice(&self, home: &HomeView, cx: &Context<Self>) -> Option<Div> {
+        home.switch_issue.as_ref().map(|issue| {
+            notice(
+                "home-switch-notice".into(),
+                friendly_issue(issue).into(),
+                self.home_notice_rule(cx),
+            )
+        })
+    }
+
     fn home_notice_rule(&self, cx: &Context<Self>) -> Hsla {
         rgb(if self.fluid_high_contrast(cx) {
             tokens::contrast::RULE
@@ -306,16 +296,6 @@ impl MainView {
         })
         .into()
     }
-}
-
-fn home_switch_notice(view: &HomeView, rule: Hsla) -> Option<Div> {
-    view.switch_issue.as_ref().map(|issue| {
-        notice(
-            "home-switch-notice".into(),
-            friendly_issue(issue).into(),
-            rule,
-        )
-    })
 }
 
 fn friendly_issue(issue: &Issue) -> &'static str {

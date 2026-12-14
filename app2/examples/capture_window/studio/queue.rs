@@ -8,9 +8,9 @@ use mediadeka::MainView;
 use serde_json::json;
 
 use super::{
-    COVER, Scene, TITLE, by_element, fixture::WARM_COVER, focus, focused, frame, key, luminance,
-    named, node, node_label, press, queue_entry, require, settle_panel, snapshot, sound,
-    transition, wait,
+    COVER, Scene, TITLE, by_element, fixture::WARM_COVER, focus, focused, frame, key,
+    library_row::pause, luminance, named, node, node_label, press, queue_entry, require,
+    settle_panel, snapshot, sound, transition, wait,
 };
 
 pub(super) async fn verify_drag(
@@ -25,6 +25,10 @@ pub(super) async fn verify_drag(
         view.play_fluid_glass_transition_fixture_for_capture(playlist, COVER, WARM_COVER, cx)
     })??;
     let initial_sound = sound(window, TITLE, cx).await?;
+    pause(window, raw, cx).await?;
+    window.update(cx, |view, _, _| {
+        view.enable_home_personalization_for_capture()
+    })?;
     press(raw, &named("player-queue"), cx)?;
     settle_panel(raw, scene, cx).await?;
     let phase = |ms, name: &str, cx: &mut AsyncApp| {
@@ -118,9 +122,44 @@ pub(super) async fn verify_drag(
         restored == before && focused(&keyboard) == Some(moved_id.as_str()),
         "Alt+↑ должен вернуть трек и сохранить фокус на той же записи.",
     )?;
-    window.update(cx, |view, _, cx| {
-        view.append_playing_track_to_queue_for_capture(cx)
-    })?;
+    let playing_id = format!("NamedInteger(\"player-queue-entry\", {})", restored[0].0);
+    focus(raw, &playing_id, cx)?;
+    key(raw, "shift-f10", cx)?;
+    let menu = phase(660, "queue-current-actions", cx)?;
+    require(
+        node(&menu, "track-play-action").is_some()
+            && node(&menu, "library-track-next").is_some()
+            && node(&menu, "track-similar-action").is_some()
+            && node(&menu, "queue-track-remove-action").is_none(),
+        "Общее меню текущей записи предлагает действия очереди без удаления текущего трека.",
+    )?;
+    choose_track_action(raw, "track-similar-action", cx)?;
+    wait(
+        cx,
+        "подборка других записей исполнителя",
+        |cx| {
+            let tree = snapshot(raw, cx)?;
+            Ok(tree["nodes"]
+                .as_object()
+                .is_some_and(|nodes| {
+                    nodes
+                        .values()
+                        .any(|node| node["aria"]["label"] == "Следы на стекле · Полярная линия")
+                })
+                .then_some(()))
+        },
+    )
+    .await?;
+    phase(660, "queue-similar-results", cx)?;
+    require(
+        window.update(cx, |view, _, cx| view.queue_order_for_capture(cx))? == restored,
+        "Просмотр похожих записей сохраняет очередь.",
+    )?;
+    key(raw, "escape", cx)?;
+    key(raw, "escape", cx)?;
+    key(raw, "shift-f10", cx)?;
+    key(raw, "down", cx)?;
+    key(raw, "enter", cx)?;
     phase(660, "queue-insert-0", cx)?;
     let inserted = window.update(cx, |view, _, cx| view.queue_order_for_capture(cx))?;
     require(
@@ -153,6 +192,26 @@ pub(super) async fn verify_drag(
     let removal = verify_removal(window, scene, output, &inserted, cx).await?;
     let current_sound = removal["sound_after"].clone();
     let clear = verify_clear(window, scene, output, cx).await?;
+    focus(raw, &playing_id, cx)?;
+    key(raw, "shift-f10", cx)?;
+    choose_track_action(raw, "track-radio-action", cx)?;
+    let wave = wait(
+        cx,
+        "новая очередь локальной волны с выбранным треком",
+        |cx| {
+            let queue = window.update(cx, |view, _, cx| view.queue_order_for_capture(cx))?;
+            Ok((queue.first().is_some_and(|(id, _)| *id != restored[0].0)
+                && queue
+                    .iter()
+                    .map(|(_, title)| title.as_str())
+                    .eq([TITLE, "Следы на стекле"]))
+            .then_some(queue))
+        },
+    )
+    .await?;
+    let wave_sound = sound(window, TITLE, cx).await?;
+    frame(raw, scene, output, "queue-local-track-wave", cx)?;
+    let history = verify_history_action(window, scene, output, &wave, cx).await?;
     fs::write(
         output.join("queue-drag.json"),
         serde_json::to_vec_pretty(&json!({
@@ -167,9 +226,74 @@ pub(super) async fn verify_drag(
             "focus": moved_id,
             "sound_before": initial_sound,
             "sound_after": current_sound,
+            "local_track_wave": { "queue": wave, "sound": wave_sound },
+            "history_action": history,
         }))?,
     )?;
     Ok(())
+}
+
+async fn verify_history_action(
+    window: WindowHandle<MainView>,
+    scene: Scene,
+    output: &Path,
+    queue: &[(usize, String)],
+    cx: &mut AsyncApp,
+) -> gpui::Result<serde_json::Value> {
+    let raw = AnyWindowHandle::from(window);
+    pause(window, raw, cx).await?;
+    press(raw, &named("right-panel-close"), cx)?;
+    press(raw, &named("home-history"), cx)?;
+    let id = wait(cx, "записи истории", |cx| {
+        let tree = snapshot(raw, cx)?;
+        Ok(tree["nodes"]
+            .as_object()
+            .into_iter()
+            .flat_map(|nodes| nodes.values())
+            .filter_map(|row| {
+                row["element_id"]
+                    .as_str()?
+                    .strip_prefix("Name(\"history-item-")?
+                    .strip_suffix("\")")?
+                    .parse::<i64>()
+                    .ok()
+            })
+            .max())
+    })
+    .await?;
+    let row = format!("history-item-{id}");
+    focus(raw, &named(&row), cx)?;
+    key(raw, "shift-f10", cx)?;
+    frame(raw, scene, output, "history-track-actions", cx)?;
+    choose_track_action(raw, &format!("history-remove-{id}"), cx)?;
+    wait(
+        cx,
+        "удаление одного события истории",
+        |cx| Ok(node(&snapshot(raw, cx)?, &row).is_none().then_some(())),
+    )
+    .await?;
+    let after = window.update(cx, |view, _, cx| view.queue_order_for_capture(cx))?;
+    require(
+        after == queue,
+        "Удаление записи истории должно сохранить очередь.",
+    )?;
+    frame(raw, scene, output, "history-entry-removed", cx)?;
+    Ok(json!({ "removed": id, "queue_preserved": true }))
+}
+
+fn choose_track_action(raw: AnyWindowHandle, action: &str, cx: &mut AsyncApp) -> gpui::Result<()> {
+    let target = named(action);
+    for _ in 0..16 {
+        let tree = snapshot(raw, cx)?;
+        if tree["active_descendant_focus"]
+            .as_str()
+            .is_some_and(|id| tree["nodes"][id]["element_id"] == target)
+        {
+            return key(raw, "enter", cx);
+        }
+        key(raw, "down", cx)?;
+    }
+    Err(io::Error::other(format!("Пункт меню {action} недоступен с клавиатуры.")).into())
 }
 
 async fn verify_removal(
@@ -205,7 +329,14 @@ async fn verify_removal(
         })
     };
     let before = read(inserted[2].0, cx)?.1;
-    key(raw, "delete", cx)?;
+    key(raw, "shift-f10", cx)?;
+    let menu = frame(raw, scene, output, "queue-upcoming-actions", cx)?;
+    require(
+        node(&menu, "queue-track-remove-action").is_some(),
+        "В меню предстоящей записи есть удаление.",
+    )?;
+    key(raw, "up", cx)?;
+    key(raw, "enter", cx)?;
     let mut faded = Vec::new();
     let mut shift = Vec::new();
     for elapsed in [0, 55, 110, 165, 220] {
@@ -246,6 +377,16 @@ async fn verify_removal(
         },
         &format!("Кадры удаления не подтвердили затухание и схождение: {faded:?}, {shift:?}."),
     )?;
+    let paused_after = window
+        .update(cx, |view, _, cx| view.sound_state_for_capture(cx))?
+        .and_then(|value| value["position"].as_f64())
+        .ok_or_else(|| io::Error::other("После удаления нет позиции текущего трека."))?;
+    require(
+        (paused_after - position_before).abs() < 0.1
+            && node_label(&snapshot(raw, cx)?, "player-play") == Some("Воспроизвести"),
+        "Удаление предстоящей записи должно сохранить паузу и точную позицию текущего трека.",
+    )?;
+    press(raw, &named("player-play"), cx)?;
     let playing = sound(window, TITLE, cx).await?;
     require(
         playing["later"]["position"]
@@ -259,6 +400,7 @@ async fn verify_removal(
         "fade_alpha_and_top_dip": faded,
         "neighbor_top_dip": shift,
         "position_before": position_before,
+        "position_while_paused": paused_after,
         "sound_after": playing,
     }))
 }

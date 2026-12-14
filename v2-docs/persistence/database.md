@@ -18,6 +18,7 @@ sources:
   - app2/src/storage/music/budget.rs
   - app2/src/storage/history.rs
   - app2/src/storage/interface_language.rs
+  - app2/src/storage/profile_preferences.rs
   - app2/src/storage/library_projection.rs
   - app2/src/storage/listening_stats.rs
   - app2/src/storage/listening_integrations.rs
@@ -60,7 +61,8 @@ used_by:
 ## Responsibility
 
 Хранить аккаунты, маршрут, историю, плейлисты, избранное, панель, кэш аудио
-и настройки оформления, языка, звука и Антислопа в одном профиле SQLite.
+и настройки локального профиля, оформления, языка, звука и Антислопа
+в одном профиле SQLite.
 
 ## Contracts
 
@@ -147,6 +149,9 @@ journal_mode = WAL;
   Представление сверяет оба профиля с `listening_stats_active_profile`.
   Отключение аккаунта удаляет воспроизведения по обеим ролям, дневные
   накопления и кредиты удаляются каскадно.
+- Журнал `listening_history` хранит подтверждённые запуски локального профиля
+  Mediadeka вместе с происхождением записи. Выход из аккаунта музыкальной
+  площадки сохраняет эти строки для области «Все».
 - `recommendation_reaction` хранит последнее действие по известному
   идентификатору. `visible_hidden_recommendation` включает только скрытия
   без профиля и скрытия действующей привязки `account_source`. Пометка

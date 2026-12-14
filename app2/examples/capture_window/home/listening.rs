@@ -281,7 +281,7 @@ async fn capture_local_for_you(
         cx,
         "Локальный обзор с тестовой музыкой",
         |tree, _| {
-            (node_label(tree, SPACE) == Some("Пространство · На компьютере")
+            (node_label(tree, SPACE) == Some("Источники музыки · На компьютере")
                 && node_label(tree, MODE) == Some("Режим главной · Обзор"))
             .then_some(())
         },
@@ -313,7 +313,7 @@ async fn capture_local_for_you(
         return Err(io::Error::other("Смена режима прервала тестовое воспроизведение.").into());
     }
     let feeds = view.update(cx, |view, _, _| view.combined_home_semantics_for_capture())?;
-    if node_label(&selected, SPACE) != Some("Пространство · На компьютере")
+    if node_label(&selected, SPACE) != Some("Источники музыки · На компьютере")
         || node_label(&selected, MODE) != Some("Режим главной · Для вас")
         || node_label(&selected, "home-title") != Some("Для вас")
         || selected["gpui_focus"]
@@ -390,11 +390,7 @@ fn local_for_you_offered(tree: &serde_json::Value) -> bool {
     node(tree, "home-mode-menu").is_some_and(|menu| menu["aria"]["role"] == "Menu")
         && node(tree, "home-mode-overview").is_some_and(|item| item["aria"]["selected"] == true)
         && menu_item_has_click("home-mode-for-you")
-        && node(tree, "home-mode-service").is_some_and(|item| {
-            item["aria"]["role"] == "MenuItem"
-                && item["aria"]["description"] == "Главная площадки недоступна"
-                && !menu_item_has_click("home-mode-service")
-        })
+        && node(tree, "home-mode-service").is_none()
 }
 
 #[cfg(test)]
@@ -403,17 +399,11 @@ fn local_mode_menu_exposes_for_you_but_not_service_activation() {
     let mut tree = serde_json::json!({"nodes": {
         "a": {"element_id": "Name(\"home-mode-menu\")", "aria": {"role": "Menu"}},
         "b": {"element_id": "Name(\"home-mode-overview\")", "aria": {"selected": true}},
-        "c": {"element_id": "Name(\"home-mode-service\")", "aria": {
-            "role": "MenuItem", "description": "Главная площадки недоступна"
-        }},
         "d": {"element_id": "Name(\"home-mode-for-you\")", "aria": {
             "role": "MenuItem", "on_action": ["Click"]
         }}
     }});
     assert!(local_for_you_offered(&tree));
-    tree["nodes"]["c"]["aria"]["on_action"] = serde_json::json!(["Click"]);
-    assert!(!local_for_you_offered(&tree));
-    tree["nodes"]["c"]["aria"]["on_action"] = serde_json::Value::Null;
     tree["nodes"]["d"]["aria"]["on_action"] = serde_json::Value::Null;
     assert!(!local_for_you_offered(&tree));
 }

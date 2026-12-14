@@ -171,7 +171,7 @@ fn live_stage5_spotify_yandex_isrc() {
     let Some(Media::Provider { id, .. }) = &yandex.track.media else {
         panic!("expected an available provider-backed track");
     };
-    let direct = direct_stream(provider, Some(&credentials), id, &cancelled)
+    let direct = direct_stream(provider, Some(&credentials), id, false, &cancelled)
         .expect("authenticated Yandex Music stream");
     let StreamOffer::Full(stream) = direct else {
         panic!("Yandex Music returned only a preview");

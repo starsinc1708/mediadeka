@@ -64,7 +64,7 @@ impl Listening {
 
     pub(crate) fn started(&mut self, sound: &SoundStarted) {
         let track = sound.entry.track.clone();
-        let at = SystemTime::now();
+        let at = sound.started_at.into();
         let title = track.title.trim();
         let artist = track.artist.trim();
         let submission = (!title.is_empty() && !artist.is_empty()).then(|| Play {

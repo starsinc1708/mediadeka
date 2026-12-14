@@ -137,6 +137,7 @@ impl Verified {
             candidate,
             reason: format!("{description}{declared} · {}", self.quality.label()),
             lease: Some(Arc::clone(&self.path)),
+            file_guard: None,
             account: self.account.clone(),
             metadata_account,
             statistics_eligible: self.account.is_some(),
