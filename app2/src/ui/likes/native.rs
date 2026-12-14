@@ -60,6 +60,7 @@ fn optimistic_like_follows_delayed_native_yandex_writes() {
             Command::new(env::current_exe().unwrap())
                 .args(["--exact", TEST, "--ignored", "--nocapture"])
                 .env(CHILD, "1")
+                .env("MEDIADEKA_NATIVE_E2E", "1")
                 .env("MEDIADEKA_PROFILE_DIR", profile.path())
                 .status()
                 .unwrap()
@@ -499,7 +500,8 @@ async fn check(
                 && node(tree, REMOTE)["label"]
                     .as_str()
                     .is_some_and(|text| text.contains(verb))
-                && node(tree, HEART)["toggled"] == state
+                && node(tree, HEART)["toggled"] == "True"
+                && node(tree, HEART)["label"] == crate::tr!("likes.pending")
         })
         .await?;
         capture(raw, cx, &fixture.evidence, &format!("{caption}-pending"))?;
@@ -516,7 +518,8 @@ async fn check(
                 && node(tree, JELLYFIN)["toggled"] == "True"
                 && node(tree, SPOTIFY)["toggled"] == "False"
                 && node(tree, REMOTE)["toggled"] == state
-                && node(tree, HEART)["toggled"] == state
+                && node(tree, HEART)["toggled"] == "True"
+                && node(tree, HEART)["label"] != crate::tr!("likes.pending")
                 && !node(tree, REMOTE)["label"]
                     .as_str()
                     .is_some_and(|text| text.contains(verb))

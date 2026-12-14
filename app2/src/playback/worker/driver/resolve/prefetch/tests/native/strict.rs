@@ -155,7 +155,9 @@ fn strict_refusal_then_explicit_fallback_preserves_queue_and_history() {
     assert_eq!(history[0].key, item.playlist);
     assert_eq!(history[0].track, item.track);
     assert_eq!(history[0].source, started.source);
-    assert_eq!(history[0].details, started.details);
+    let mut persisted = started.details.clone();
+    assert!(persisted.audio_profile.take().is_some());
+    assert_eq!(history[0].details, persisted);
     let db = rusqlite::Connection::open(profile.join("mediadeka.sqlite3")).unwrap();
     let (audio_provider, audio_account, metadata_provider, metadata_account, measured_ms): (String, String, String, String, i64) = db.query_row(
         "SELECT transport_provider, transport_profile, metadata_provider, metadata_profile, listened_ms
