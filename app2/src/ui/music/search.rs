@@ -350,6 +350,15 @@ fn public_request_intent(
                     if location.independent_requested && &location.session == session)))
 }
 
+fn rebase_independent_search(location: &mut SearchLocation, session: &SearchSession) -> bool {
+    if !location.independent_scope || &location.session == session {
+        return false;
+    }
+    location.session = session.clone();
+    location.sources = Some(SearchSources::Only(vec![Scope::Local]));
+    true
+}
+
 fn requests_public_catalog(
     location: &SearchLocation,
     session: &SearchSession,
@@ -713,15 +722,6 @@ impl MainView {
     pub(in crate::ui) fn catalog_search_accounts_changed(&mut self, cx: &mut Context<Self>) {
         self.music.catalog_address = None;
         if let Route::Search { kind, query } = self.workspace.routes.current().clone() {
-            if let PageState::Search(location) = self.workspace.routes.state()
-                && location.independent_scope
-                && location.session != self.catalog_search_session()
-            {
-                let mut location = location.clone();
-                location.session = self.catalog_search_session();
-                location.sources = Some(SearchSources::Only(vec![Scope::Local]));
-                self.workspace.routes.remember(PageState::Search(location));
-            }
             self.restart_catalog_search(kind, query, cx);
         }
         self.retarget_search_palette(cx);
@@ -745,10 +745,15 @@ impl MainView {
             self.workspace.routes.remember(PageState::Search(location));
         }
         let session = self.catalog_search_session();
-        let location = match self.workspace.routes.state() {
+        let mut location = match self.workspace.routes.state() {
             PageState::Search(location) => location.clone(),
             _ => SearchLocation::default(),
         };
+        if rebase_independent_search(&mut location, &session) {
+            self.workspace
+                .routes
+                .remember(PageState::Search(location.clone()));
+        }
         let matching_session = location.session == session;
         self.music.search.independent_scope = location.independent_scope && matching_session;
         let independent = requests_public_catalog(&location, &session, kind, &query);
@@ -1669,7 +1674,8 @@ mod tests {
 #[cfg(test)]
 mod independent_query_tests {
     use super::{
-        ObjectKind, PageState, Route, SearchLocation, public_request_intent, public_text_query,
+        ObjectKind, PageState, ProviderId, Route, Scope, SearchLocation, SearchSources,
+        public_request_intent, public_text_query, rebase_independent_search,
         requests_public_catalog, retains_public_request,
     };
 
@@ -1755,6 +1761,46 @@ mod independent_query_tests {
                 address
             ));
         }
+    }
+
+    #[test]
+    fn a_saved_all_music_search_keeps_only_its_public_and_local_intent_after_disconnect() {
+        let spotify = ProviderId::Spotify;
+        let scopes = SearchSources::Only(vec![
+            Scope::Local,
+            Scope::Provider {
+                provider: spotify,
+                profile: "old".into(),
+            },
+        ]);
+        let mut location = SearchLocation {
+            independent_scope: true,
+            independent_requested: true,
+            session: Some((spotify, "old".into())),
+            sources: Some(scopes.clone()),
+            ..Default::default()
+        };
+        let mut strict_location = SearchLocation {
+            independent_scope: false,
+            ..location.clone()
+        };
+
+        assert!(rebase_independent_search(&mut location, &None));
+        assert_eq!(
+            location.sources,
+            Some(SearchSources::Only(vec![Scope::Local]))
+        );
+        for kind in [ObjectKind::Artist, ObjectKind::Album] {
+            assert!(requests_public_catalog(&location, &None, kind, "Овсянкин"));
+            assert!(!requests_public_catalog(
+                &strict_location,
+                &None,
+                kind,
+                "Овсянкин"
+            ));
+        }
+        assert!(!rebase_independent_search(&mut strict_location, &None));
+        assert_eq!(strict_location.sources, Some(scopes));
     }
 
     #[test]

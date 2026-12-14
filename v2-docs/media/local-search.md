@@ -11,7 +11,9 @@ sources:
   - app2/src/music/independent/cache.rs
   - app2/src/music/independent/source.rs
   - app2/src/music/independent/pages.rs
+  - app2/src/music/independent/rank.rs
   - app2/src/music/links.rs
+  - app2/src/music/links/itunes_catalog.rs
   - app2/src/music/links/metadata.rs
   - app2/src/music/links/metadata/apple.rs
   - app2/src/music/search_identity.rs
