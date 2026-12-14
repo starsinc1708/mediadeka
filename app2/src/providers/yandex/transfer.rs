@@ -135,8 +135,11 @@ fn playlist_members(
     };
     let data = get(session, &path, query, cancelled)?;
     let result = data.get("result").unwrap_or(&data);
-    let playlist = playlist_row(result, user, requested_owner, Some(id))
+    let mut playlist = playlist_row(result, user, requested_owner, Some(id))
         .ok_or_else(|| invalid_response(PROVIDER))?;
+    playlist.track_count = playlist
+        .track_count
+        .or_else(|| count(&result["pager"]["total"]));
     if requested_owner.is_some_and(|owner| owner.bytes().all(|byte| byte.is_ascii_digit()))
         && playlist.id != id
     {
