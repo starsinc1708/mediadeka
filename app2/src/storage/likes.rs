@@ -649,7 +649,11 @@ impl Store {
             transaction.execute(
                 "DELETE FROM liked_remote_change WHERE provider=?1 AND profile_id=?2 AND state=1
                  AND coalesce(confirmed_at_ms, written_at_ms) < ?3",
-                params![provider.as_str(), profile, read_started_ms.saturating_sub(REMOTE_SETTLE_MS)],
+                params![
+                    provider.as_str(),
+                    profile,
+                    read_started_ms.saturating_sub(REMOTE_SETTLE_MS)
+                ],
             )?;
         }
         Self::apply_liked_changes_in(&transaction, provider, profile, tracks)?;
