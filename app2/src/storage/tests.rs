@@ -1313,7 +1313,7 @@ impl Drop for TestCredential {
 }
 
 #[test]
-fn disconnecting_an_account_removes_only_its_scoped_rows() {
+fn disconnecting_an_account_removes_its_scoped_data_and_keeps_journal_starts() {
     use crate::music::likes::LikeIdentity;
     use crate::providers::{Capabilities, Credentials, Profile, Session};
 
@@ -1453,10 +1453,12 @@ fn disconnecting_an_account_removes_only_its_scoped_rows() {
             )
             .unwrap()
     };
-    for table in ["collection_listening", "listening_history", "pinned_object"] {
+    for table in ["collection_listening", "pinned_object"] {
         assert_eq!(count(table, "jellyfin", "jelly-a"), 0, "{table}");
         assert_eq!(count(table, "soundcloud", "sound-b"), 1, "{table}");
     }
+    assert_eq!(count("listening_history", "jellyfin", "jelly-a"), 1);
+    assert_eq!(count("listening_history", "soundcloud", "sound-b"), 1);
     let reactions = |profile: &str| -> i64 {
         connection
             .query_row(
