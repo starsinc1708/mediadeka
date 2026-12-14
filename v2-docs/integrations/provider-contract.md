@@ -18,6 +18,8 @@ sources:
   - app2/src/music/spotify_creation.rs
   - app2/src/providers/soundcloud/home/snapshot.rs
   - app2/src/providers/catalog.rs
+  - app2/src/providers/spotify/catalog.rs
+  - app2/src/providers/yandex/catalog.rs
   - app2/src/providers/streams.rs
   - app2/src/providers/opensubsonic.rs
   - app2/src/music/library/playlist_destinations/plan.rs
@@ -276,6 +278,13 @@ ISRC из данных трека или текущего кэша профил�
 [Исходный код независимого клиента](https://github.com/MarshalX/yandex-music-api/blob/main/yandex_music/_client/likes.py#L404-L613).
 
 ### Предпочтение версий без цензуры
+
+Страницы треков Spotify сохраняют `explicit=true` из метаданных или известную
+метку поискового ответа. Само значение Spotify `false` допускает отсутствие
+сведений о версии. Яндекс Музыка сохраняет явный флаг или `contentWarning`.
+Отсутствующее либо противоречивое значение даёт `Unknown`. Заголовок,
+длительность и название альбома сами по себе не подтверждают Explicit.
+[Контракт поля Spotify](https://developer.spotify.com/documentation/web-api/reference/get-track).
 
 Адаптер Яндекс Музыки сопоставляет исходный ID трека с подтверждённым ID
 альтернативной записи в собственном каталоге Яндекса. Сопоставление направлено
