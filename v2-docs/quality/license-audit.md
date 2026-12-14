@@ -10,6 +10,7 @@ sources:
   - docs/QUALITY.md
   - licenses
   - scripts/Get-Libmpv.ps1
+  - scripts/Get-Windows-MediaSources.ps1
   - scripts/Build-Libmpv.sh
   - scripts/Build-MacOS-FFmpeg.sh
   - scripts/Build-Desktop-Release.sh
@@ -101,9 +102,15 @@ used_by: []
   пакет не входит: `Depends` указывает на системные `libavcodec60`,
   `libavfilter9`, `libavformat60`, `libavutil58`, `libswresample4` и
   `libswscale7` Ubuntu 24.04, собранные с `--enable-gpl`.
-- Windows ZIP содержит `libmpv-2.dll` из ассета `mpv-dev-lgpl`; версия и
-  configure flags FFmpeg внутри DLL не зафиксированы. Лицензии и исходников
-  libmpv/FFmpeg в ZIP нет.
+- Windows Beta использует закреплённый `libmpv-2.dll` из ассета
+  `mpv-dev-lgpl`. Из DLL извлекается строка версии FFmpeg
+  `N-129133-g1328c5613`. В том же upstream-job для упаковки извлечён
+  соседний `ffmpeg.exe` из каталога сборки. Его `-version` выдаёт ту же
+  версию, включает `--enable-version3` и не содержит
+  `--enable-gpl` или `--enable-nonfree`. Это наблюдение для
+  соседнего EXE. Полная команда линковки конкретной DLL отдельно не
+  аттестована.
+  [Upstream-сборка Windows LGPL](https://github.com/zhongfly/mpv-winbuild/actions/runs/44539108590/job/135612458698).
 - Наличие GPL-зависимости само по себе не является доказательством нарушения.
   Применимые условия и достаточность упаковки определяет владелец; агенты
   фиксируют факты и готовят вопрос.
@@ -112,8 +119,13 @@ used_by: []
 
 Фактическое наличие файлов, а не юридический вывод:
 
-- Windows ZIP: `LICENSE`, GPUI-тексты, `build-info.json`; лицензии и исходников
-  libmpv/FFmpeg нет.
+- Windows Beta setup и ZIP включают `LICENSE`, GPUI-тексты,
+  `build-info.json` и upstream-уведомления libmpv и FFmpeg. Отдельный
+  каталог рядом с setup включает архивы исходников libmpv и FFmpeg
+  по точным SHA, исходники `zhongfly/mpv-winbuild` с
+  `compile-lgpl-libmpv.patch` и базовый рецепт
+  `shinchiro/mpv-winbuild-cmake`. Все четыре архива сверяются при скачивании
+  и входят в манифест SHA-256. У прежних Preview этих дополнений нет.
 - Linux DEB: `libmpv-LICENSE.LGPL`, `libmpv-source.tar.gz`, MIT `copyright`;
   FFmpeg не поставляется.
 - macOS ZIP: `ffmpeg-LICENSE.LGPLv2.1`, `ffmpeg-source.json`, исходники
@@ -142,9 +154,12 @@ python3 scripts/Check-Desktop-Runtime-Sources.py macos <распакованны
   проверяются `--disable-gpl --disable-nonfree --disable-version3` без
   противоречащих флагов включения. Это проверка сохранённых параметров, не
   новая аттестация бинарников.
-- Windows: этот скрипт не устанавливает версии/флаги FFmpeg внутри
-  `libmpv-2.dll` и не закрывает пробел с исходниками и уведомлениями.
-  Нужны данные, привязанные к закреплённому upstream-бинарнику.
+- Windows: [сценарий Beta](../integrations/release-updates.md#повторная-сборка-и-проверка)
+  сверяет хеш DLL и наличие уведомлений в установленном комплекте.
+  `build-info.json` указывает SHA-256 архивов и URL соседнего артефакта
+  FFmpeg. Для измерения configure flags скачайте этот артефакт,
+  сверьте хеш, распакуйте в отдельный каталог и запустите
+  `ffmpeg.exe -version`.
 
 На синтетических распакованных деревьях проверены оба формата, изменённый
 SHA-256, отсутствующие и нулевые файлы, символьная ссылка вместо уведомления,
@@ -157,8 +172,10 @@ SHA-256, отсутствующие и нулевые файлы, символь
 
 ## Вопросы владельцу
 
-1. Какие уведомления и исходники должны входить в Windows ZIP для libmpv и
-   FFmpeg и достаточно ли текущего `mpv-dev-lgpl`?
+1. `OWNER_REVIEW_REQUIRED`: достаточны ли перед публикацией Windows
+   upstream-уведомления, четыре архива исходников и рецептов, app-local
+   Visual C++ DLL и выбранный компилятор Inno Setup? Если нужен иной способ
+   поставки, подтвердить состав и размещение файлов.
 2. Какие условия применяются к Linux DEB, который динамически зависит от
    GPL-включённого FFmpeg Ubuntu, и что указывать в release notes?
 3. Допустимо ли использование Aubio, Essentia, MusiCNN/MTG, `bliss-audio` и

@@ -9,6 +9,7 @@ sources:
   - scripts/Build-Release.ps1
   - scripts/Windows-Beta-Setup.iss
   - scripts/Check-Windows-Beta.py
+  - scripts/Get-Windows-MediaSources.ps1
   - app2/scripts/check-window.ps1
   - scripts/Build-Desktop-Release.sh
 depends_on:
@@ -71,14 +72,19 @@ ZIP с тем же payload и `SHA256SUMS-windows-x64-beta.txt`. Установ�
 умолчанию файлы попадают в `%LOCALAPPDATA%\Programs\Mediadeka Beta`.
 Установщик и деинсталлятор управляют файлами приложения. Профиль хранится
 по обычному пути `%LOCALAPPDATA%\Mediadeka\app2` и открывается приложением
-при запуске. Установщик принимает Windows x64 со сборки 26100, а целевой
-клиентский стенд для Beta — Windows 11 25H2 x64.
+при запуске. Минимальная версия установщика соответствует клиентскому стенду
+TIM-180, Windows 11 25H2 x64 (сборка 26200).
 
 В комплект входят штатный Release EXE, `libmpv-2.dll`, `vulkan-1.dll`,
 `vcruntime140.dll`, `vcruntime140_1.dll` и статически собранный воркер
 libtorrent 2.0.11. Сборка приложения закрепляет SHA-256 соседнего воркера.
 `build-info.json` фиксирует версию, SHA коммита, флаги, target, хеши DLL и
 обоих EXE. Хеш установщика хранится во внешнем файле контрольных сумм.
+В `licenses/` входят upstream-тексты libmpv и FFmpeg. Соседний каталог
+`Mediadeka-0.4.0-beta-windows-x64-media-sources` содержит закреплённые
+архивы исходников и рецептов, перечисленные в том же файле контрольных
+сумм. Сведения о происхождении FFmpeg и границы комплекта приведены
+в [аудите компонентов](../quality/license-audit.md#ffmpeg-и-libmpv-подтверждённые-технические-факты).
 Пакет предназначен для ручной установки. Выпуск, подпись и доверие
 автообновления проходят отдельную приёмку.
 
@@ -101,9 +107,10 @@ $env:CARGO_INCREMENTAL = '0'
 $env:RUSTUP_TOOLCHAIN = '1.100.0'
 $env:CMAKE_BUILD_PARALLEL_LEVEL = '1'
 $env:VCPKG_MAX_CONCURRENCY = '1'
+$env:VCPKG_DEFAULT_BINARY_CACHE = Join-Path $env:CARGO_TARGET_DIR 'vcpkg-cache'
 $env:TEMP = Join-Path $env:CARGO_TARGET_DIR 'temp'
 $env:TMP = $env:TEMP
-New-Item -ItemType Directory -Force $env:TEMP
+New-Item -ItemType Directory -Force $env:TEMP, $env:VCPKG_DEFAULT_BINARY_CACHE
 ./scripts/Build-Release.ps1 -RequireClean -WithTorrentWorker `
     -TorrentWorkerDependencyToolchain 'D:/toolchains/vcpkg/scripts/buildsystems/vcpkg.cmake' `
     -BetaInstallerCompiler 'D:/toolchains/inno/ISCC.exe' `
@@ -128,8 +135,9 @@ python ./scripts/Check-Windows-Beta.py $setup $setupHash `
 ```
 
 Проверка запускает тот же setup в режиме `/ISOLATED=1 /DIR=…`
-без пунктов меню и регистрации деинсталляции. Она открывает чистый профиль
-и повторно запускает гостевой режим через Windows UI Automation. Затем
+без пунктов меню и регистрации деинсталляции. Она дважды открывает
+независимое рабочее пространство на чистом профиле без клика по экрану входа
+и проверяет окно через Windows UI Automation. Затем
 Preview создаёт схему 71, в которую сценарий помещает локальный плейлист с
 собственным FLAC, умный плейлист, избранное, историю и настройки.
 Beta открывает копию этого профиля и переносит правило умного плейлиста
@@ -138,8 +146,10 @@ Beta открывает копию этого профиля и переноси
 получает выбранный FLAC по loopback и отклоняет неверную контрольную сумму.
 Сценарий не включает аудиовыход.
 Флаг `--headless` проверяет установку, повторное открытие профилей и
-откат через существующую команду резервного копирования. В этом режиме
-гостевой профиль задаётся тестом, а отчёт явно фиксирует ноль запусков GUI.
+откат через существующую команду резервного копирования. В отчёте будет
+ноль запусков GUI. Флаг `--legacy-welcome` нужен для проверки отдельной
+ветки упаковки до интеграции TIM-182/TIM-188. Он выполняет старый гостевой
+вход. На общей ревизии Beta запускайте проверку без этого флага.
 
 Перед запуском Beta со своим профилем закройте приложение и сохраните
 копию всего каталога профиля. Preview отклоняет базу после повышения

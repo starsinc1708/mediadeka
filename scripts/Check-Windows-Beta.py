@@ -89,7 +89,8 @@ def verify_package(install, revision):
             "Bundled runtime inventory is incomplete")
     for member, sha256 in hashes.items():
         require(digest(install / member) == sha256, f"Installed {member} differs from build metadata")
-    for name in ("torrent-worker-libtorrent.txt", "torrent-worker-openssl.txt", "Vulkan-Loader.txt"):
+    for name in ("torrent-worker-libtorrent.txt", "torrent-worker-openssl.txt", "Vulkan-Loader.txt",
+                 "libmpv-LICENSE.LGPL", "FFmpeg-COPYING.LGPLv3"):
         require((install / "licenses" / name).stat().st_size > 0, f"Missing notice {name}")
     require(not list(install.glob("unins*.exe")), "Isolated installation registered uninstallation support")
     return info
@@ -125,12 +126,13 @@ def seed_previous(profile, track):
         db.execute("INSERT INTO favorite_track VALUES ('local', '', '', ?)", (str(track),))
 
 
-def profile_state(profile, schema):
+def profile_state(profile, schema, allow_unset_guest=False):
     with sqlite_connection(profile) as db:
         require(db.execute("PRAGMA user_version").fetchone() == (schema,), f"Wrong schema in {profile}")
         require(db.execute("PRAGMA integrity_check").fetchall() == [("ok",)], f"Damaged profile {profile}")
         require(not db.execute("PRAGMA foreign_key_check").fetchall(), f"Broken references in {profile}")
-        require(db.execute("SELECT kind, provider, profile_id FROM startup").fetchall() == [("guest", None, None)],
+        routes = [[], [("guest", None, None)]] if allow_unset_guest else [[("guest", None, None)]]
+        require(db.execute("SELECT kind, provider, profile_id FROM startup").fetchall() in routes,
                 f"Guest mode did not persist in {profile}")
         for table in ("account", "account_source"):
             require(db.execute(f"SELECT count(*) FROM {table}").fetchone() == (0,),
@@ -159,6 +161,8 @@ def main():
     parser.add_argument("previous_zip", type=Path)
     parser.add_argument("evidence", type=Path)
     parser.add_argument("--headless", action="store_true", help="Check migration via the backup CLI, without testing the desktop")
+    parser.add_argument("--legacy-welcome", action="store_true",
+                        help="Enter Guest on a packaging-only branch that predates the independent first launch")
     args = parser.parse_args()
     require(sys.platform == "win32", "Run on Windows x64")
     evidence = args.evidence.resolve()
@@ -187,20 +191,20 @@ def main():
         evidence / "installed-worker.log", env)
     clean = evidence / "clean"
     if not args.headless:
-        launch(executable, clean, evidence / "clean-start.log", env, "home-space-header", enter_guest=True)
+        launch(executable, clean, evidence / "clean-start.log", env, "home-space-header",
+               enter_guest=args.legacy_welcome)
     schema = export(executable, clean, evidence / "clean-export.json", env, "0.4.0")
     require(schema >= 72, f"Expected migration support starting at schema 72, found {schema}")
-    if args.headless:
-        with sqlite_connection(clean, writable=True) as db, db:
-            db.execute("INSERT INTO startup (id, kind) VALUES (1, 'guest')")
-    empty = profile_state(clean, schema)
+    allow_unset_guest = not args.legacy_welcome or args.headless
+    empty = profile_state(clean, schema, allow_unset_guest=allow_unset_guest)
     require(not any(empty.values()), "A fresh guest profile already has user data")
     if args.headless:
         require(export(executable, clean, evidence / "clean-reopen.json", env, "0.4.0") == schema,
                 "Could not reopen the clean profile")
     else:
         launch(executable, clean, evidence / "clean-restart.log", env, "home-space-header")
-    require(profile_state(clean, schema) == empty, "The fresh profile changed after restart")
+    require(profile_state(clean, schema, allow_unset_guest=allow_unset_guest) == empty,
+            "The fresh profile changed after restart")
 
     previous = evidence / "preview"
     with zipfile.ZipFile(previous_zip) as archive:
@@ -233,7 +237,11 @@ def main():
     require(export(executable, upgrade, evidence / "upgrade-export.json", env, "0.4.0") == schema,
             "The Beta could not export the upgraded profile")
     require(profile_state(upgrade, schema) == before, "The upgraded profile changed after restart")
-    export(old, upgrade, evidence / "preview-rejects-newer.json", env, "0.3.2", expected=2)
+    rejection = evidence / "preview-rejects-newer.json"
+    export(old, upgrade, rejection, env, "0.3.2", expected=2)
+    reason = rejection.with_suffix(".log").read_text(encoding="utf-8").lower()
+    require(str(schema) in reason and ("newer" in reason or "новее" in reason),
+            "The previous application failed for a reason other than the newer schema")
     require(profile_state(upgrade, schema) == before, "The previous application changed the newer database")
     rollback = evidence / "rollback"
     shutil.copytree(backup, rollback)
@@ -247,6 +255,7 @@ def main():
 
     report = dict(passed=True, mode="headless" if args.headless else "desktop", windows_build=sys.getwindowsversion().build,
                   revision=revision, setup_sha256=digest(setup), build=build,
+                  legacy_welcome_used=args.legacy_welcome and not args.headless,
                   previous_archive_sha256=PREVIOUS_SHA256, previous_executable_sha256=digest(old),
                   migration=[old_schema, schema], preserved_sections=list(before), media_sha256=audio_hash,
                   connected_accounts=0, clean_desktop_launches=0 if args.headless else 2,

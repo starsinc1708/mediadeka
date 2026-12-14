@@ -108,6 +108,7 @@ if ($BetaInstallerCompiler -and (Test-Path -LiteralPath $packagePath)) {
 }
 $package = (New-Item -ItemType Directory -Force -Path $packagePath).FullName
 $libmpv = & (Join-Path $PSScriptRoot 'Get-Libmpv.ps1') -OutputDirectory $package
+$mediaSourcesName = "$name-media-sources"
 New-Item -ItemType Directory -Force -Path (Join-Path $package 'licenses') | Out-Null
 $files = [ordered]@{
     'mediadeka.exe' = $sourceExecutable
@@ -129,6 +130,14 @@ if ($WithTorrentWorker) {
     }
     $files.Add('licenses/Vulkan-Loader.txt', (Join-Path $vulkan 'x64-windows/share/vulkan-loader/copyright'))
     foreach ($entry in $previewRuntime.GetEnumerator()) { $files.Add($entry.Key, $entry.Value) }
+}
+if ($BetaInstallerCompiler) {
+    $mediaNotices = Join-Path $candidate 'media-notices'
+    $mediaSources = @(& (Join-Path $PSScriptRoot 'Get-Windows-MediaSources.ps1') `
+        -OutputDirectory (Join-Path $output $mediaSourcesName) -NoticeDirectory $mediaNotices -LibmpvSha256 $libmpv.Sha256)
+    foreach ($notice in Get-ChildItem -LiteralPath $mediaNotices -File) {
+        $files.Add(('licenses/' + $notice.Name), $notice.FullName)
+    }
 }
 foreach ($entry in $files.GetEnumerator()) {
     Copy-Item -LiteralPath $entry.Value -Destination (Join-Path $package $entry.Key) -Force
@@ -170,8 +179,18 @@ if ($BetaInstallerCompiler) {
     $provenance['cargo_target_dir'] = $metadata.target_directory
     $provenance['executable_built_at_utc'] = (Get-Item -LiteralPath $sourceExecutable).LastWriteTimeUtc.ToString('o')
     $provenance['installer_compiler_sha256'] = (Get-FileHash -LiteralPath $BetaInstallerCompiler).Hash.ToLowerInvariant()
+    $provenance['media_sources'] = $mediaSources
+    $provenance['ffmpeg_upstream_build'] = [ordered]@{
+        version = 'N-129133-g1328c5613'
+        build_log = 'https://github.com/zhongfly/mpv-winbuild/actions/runs/44539108590/job/135612458698'
+        companion_url = 'https://github.com/zhongfly/mpv-winbuild/releases/download/2026-11-19-b7339522cd/ffmpeg-lgpl-x86_64-git-1328c5613.7z'
+        companion_sha256 = '2f5ad24eade22e212815246345f455aba30db1db7d6ee5c8d07a9c11c2893dfe'
+        companion_configure_version3 = $true
+        companion_configure_gpl = $false
+        companion_configure_nonfree = $false
+    }
 }
-$provenance | ConvertTo-Json | Set-Content -LiteralPath $buildInfo -Encoding utf8
+$provenance | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $buildInfo -Encoding utf8
 
 $zipPath = Join-Path $output "$name.zip"
 $temporary = "$zipPath.$([Guid]::NewGuid()).tmp"
@@ -205,6 +224,9 @@ if ($BetaInstallerCompiler) {
     $setup = Join-Path $output "$setupName.exe"
     $setupHash = (Get-FileHash -LiteralPath $setup).Hash.ToLowerInvariant()
     $checksums += "$setupHash *$setupName.exe"
+    foreach ($source in $mediaSources) {
+        $checksums += "$($source.source_sha256) *$mediaSourcesName/$($source.source_archive)"
+    }
     $checksumName = 'SHA256SUMS-windows-x64-beta.txt'
 }
 $checksums | Set-Content -LiteralPath (Join-Path $output $checksumName) -Encoding ascii
