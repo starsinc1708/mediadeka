@@ -161,6 +161,16 @@ fn no_clobber_duplicate_and_crash_recovery() {
     lease.data.write_all(b"stale").unwrap();
     assert_eq!(fs::read(&dest).unwrap(), bytes);
     drop(lease);
+    let downloads = tempfile::tempdir().unwrap();
+    let folder = downloads.path().canonicalize().unwrap();
+    let target = folder.join(dest.file_name().unwrap());
+    s.copy_verified_download(id, &folder, || Ok(())).unwrap();
+    s.copy_verified_download(id, &folder, || Ok(())).unwrap();
+    assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+    assert_eq!(fs::read(&target).unwrap(), bytes);
+    fs::write(&target, b"user file").unwrap();
+    assert!(s.copy_verified_download(id, &folder, || Ok(())).is_err());
+    assert_eq!(fs::read(&target).unwrap(), b"user file");
     s.mark_imported(id).unwrap();
     let packet = [3_u8; 32];
     let id2 = s

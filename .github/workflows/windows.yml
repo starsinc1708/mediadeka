@@ -345,7 +345,9 @@ jobs:
           $env:MEDIADEKA_KEEP_PREVIEW_FIXTURE = '1'
           $native = 'acquisition::acceptance::network_acceptance::native'
           $failed = @()
-          foreach ($case in @("${native}::windows_worker_exits_with_owner_and_releases_the_exclusive_runner",
+          foreach ($case in @("acquisition::owned_http_acceptance::http_original_copies_verified_audio_to_the_profile_download_folder",
+                              "acquisition::owned_http_acceptance::http_original_retries_in_a_fresh_process_and_imports_exactly_once",
+                              "${native}::windows_worker_exits_with_owner_and_releases_the_exclusive_runner",
                               "${native}::cancelling_a_native_transfer_disconnects_and_does_not_import",
                               "${native}::enrolled_https_reaches_libtorrent_import_and_native_playback_after_seed_shutdown",
                               "${native}::native_resume::verified_native_pieces_survive_restart_and_are_not_requested_again")) {
