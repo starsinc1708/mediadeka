@@ -85,6 +85,38 @@ fn windows_local_playlist_hands_off_the_actual_next_occurrence() {
         assert_eq!(started.source, SoundSource::LocalFile);
         assert!(playback.take_sound_started().is_none());
     }
+
+    let mut playback = Playback::new();
+    playback.play(entries.clone(), 0);
+    wait_until(&mut playback, START_DEADLINE, |p| {
+        p.status() == &Status::Playing && p.position() > 0.1
+    });
+    assert_eq!(playback.take_sound_started().unwrap().entry.index, 0);
+    playback.play_queued(2);
+    wait_until(&mut playback, START_DEADLINE, |p| {
+        p.status() == &Status::Playing && p.position() > 0.0
+    });
+    assert_eq!(playback.take_sound_started().unwrap().entry.index, 2);
+
+    let missing = folder
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join("unavailable.wav");
+    playback.play(
+        vec![entries[0].clone(), entry(1, Some(Media::File(missing)))],
+        0,
+    );
+    wait_until(&mut playback, START_DEADLINE, |p| {
+        p.status() == &Status::Playing && p.position() > 0.0
+    });
+    assert_eq!(playback.take_sound_started().unwrap().entry.index, 0);
+    wait_until(&mut playback, START_DEADLINE, |p| {
+        matches!(p.status(), Status::Failed(_))
+    });
+    assert_eq!(playback.current_index(), Some(1));
+    assert!(matches!(playback.status(), Status::Failed(message) if !message.is_empty()));
+    assert!(playback.take_sound_started().is_none());
 }
 
 #[test]
