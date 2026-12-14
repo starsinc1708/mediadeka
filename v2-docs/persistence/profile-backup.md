@@ -56,7 +56,7 @@ integrity       = { algorithm: "sha256", digest: <hex> }
 
 | Раздел | Источник | Содержимое |
 | --- | --- | --- |
-| `settings` | `appearance`, `interface_language`, `profile_preferences`, `workspace_route`, `right_panel`, `collection_layout`, `track_density`, `mini_player_geometry`, `sound_preferences`, `listening_preferences`, `like_destinations`, `sound_download_disabled`, `antislop_*` | Оформление, язык, имя локального профиля, автообновление папок, скорость прямых загрузок, маршрут, панель, вид альбомов, плейлистов и исполнителей, мини-плеер, звук, назначения лайков и фильтр Антислоп |
+| `settings` | `appearance`, `interface_language`, `local_preferences`, `workspace_route`, `right_panel`, `collection_layout`, `track_density`, `mini_player_geometry`, `sound_preferences`, `listening_preferences`, `like_destinations`, `sound_download_disabled`, `antislop_*` | Оформление, язык, имя профиля, размер интерфейса, автообновление папок, скорость прямых загрузок, маршрут, панель, вид альбомов, плейлистов и исполнителей, мини-плеер, звук, назначения лайков и фильтр Антислоп |
 
 Архив включает переносимые поля `settings.local_preferences`, в том числе
 размер интерфейса. Папка для
