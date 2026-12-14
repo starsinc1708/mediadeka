@@ -337,9 +337,10 @@ impl Store {
         identity: &LikeIdentity,
         reviewed: bool,
     ) -> Result<Vec<(LikeIdentity, LikeIdentity)>> {
-        let Some(provider) = identity.provider else {
+        let provider = identity.provider;
+        if provider.is_none() && !reviewed {
             return Ok(Vec::new());
-        };
+        }
         let connection = self.connect()?;
         let mut query = connection.prepare(
             "SELECT source,target FROM confirmed_track_link
@@ -347,7 +348,8 @@ impl Store {
                     AND json_extract(source,'$.id')=?2
                     AND (NOT ?3 OR json_extract(source,'$.profile') IS ?4))
                 OR (provider=?1 AND json_extract(target,'$.id')=?2
-                    AND (NOT ?3 OR profile_id IS ?4)))
+                    AND (NOT ?3 OR profile_id IS ?4))
+                OR (?5 AND ?1 IS NULL AND source=?6))
                 AND (NOT ?5 OR (json_extract(target,'$.reviewed')=1 AND EXISTS (
                     SELECT 1 FROM account_source AS active JOIN account USING(provider,profile_id)
                     WHERE active.provider=confirmed_track_link.provider
@@ -359,11 +361,12 @@ impl Store {
         query
             .query_map(
                 params![
-                    provider.as_str(),
+                    provider.map(ProviderId::as_str),
                     identity.id,
-                    provider.is_profile_scoped(),
+                    provider.is_some_and(ProviderId::is_profile_scoped),
                     identity.profile,
-                    reviewed
+                    reviewed,
+                    serde_json::to_string(identity)?
                 ],
                 |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
             )?

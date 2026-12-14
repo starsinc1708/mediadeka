@@ -139,10 +139,10 @@ pub(in crate::providers) fn decode_track_metadata(
         .and_then(|date| positive(date.year()));
     page.duration = positive(track.duration());
     page.version = nonempty(track.version_title());
-    page.content_version = crate::model::ContentVersion::from_declarations(
+    page.content_version = Some(crate::model::ContentVersion::from_declarations(
         track.explicit.filter(|explicit| *explicit),
         None,
-    );
+    ));
     page.isrc = external_id(&track.external_id, &["isrc"]);
     page.tracks.push(row);
     Ok(page)
@@ -775,7 +775,9 @@ fn search_entry(entry: &Value, kind: ObjectKind) -> Option<MusicPage> {
         let explicit = row["explicit"].as_bool().filter(|explicit| {
             *explicit || label.is_some_and(|label| label.eq_ignore_ascii_case("explicit"))
         });
-        page.content_version = crate::model::ContentVersion::from_declarations(explicit, label);
+        page.content_version = Some(crate::model::ContentVersion::from_declarations(
+            explicit, label,
+        ));
         // The destination picker and cross-service match search consume the
         // first track row; a page with only metadata is invisible to them.
         page.tracks.push(PlaylistTrack {

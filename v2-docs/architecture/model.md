@@ -36,7 +36,7 @@ used_by:
 pub enum ProviderId { Spotify, YouTubeMusic, YandexMusic, SoundCloud, Jellyfin, OpenSubsonic }
 pub struct ObjectRef { pub provider: ProviderId, pub kind: ObjectKind, pub id: String }
 pub(crate) enum ContentVersion { Explicit, Clean, Unknown }
-pub(crate) struct MusicPage { pub reference: ObjectRef, pub title: String, pub content_version: ContentVersion, .. }
+pub(crate) struct MusicPage { pub reference: ObjectRef, pub title: String, pub content_version: Option<ContentVersion>, .. }
 pub struct Home { pub title: String, pub items: Vec<HomeItem>, .. }
 pub struct Playlist { pub name: String, pub tracks: Vec<PlaylistTrack>, .. }
 pub(crate) fn valid_id(provider: ProviderId, kind: ObjectKind, id: &str) -> bool;
@@ -65,8 +65,10 @@ pub(crate) fn parse_scoped_key(value: &str) -> Option<(ObjectKind, &str)>;
   У объектов OpenSubsonic нет публичного URL каталога.
 - Доменные типы не выполняют ввод-вывод; HTTP, SQLite и файлы остаются в
   `providers`, `storage` и `music`.
-- `MusicPage.content_version` хранит заявленную версию конкретной записи.
-  Старый снимок без поля читается как `Unknown`. Метка версии и соответствие
+- `MusicPage.content_version` хранит результат проверки конкретной записи.
+  Старый снимок без поля читается как `None` и требует одной проверки каталога,
+  когда от версии зависит выбор аудио. `Some(Unknown)` означает, что ответ
+  уже проверен и не содержит однозначной метки. Метка версии и соответствие
   двух записей требуют отдельных доказательств.
 - `Line` хранит оригинальный `text`, необязательную `romanization` и один
   `time_ms`. `Word` содержит временные отметки и диапазоны UTF-16 в

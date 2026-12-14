@@ -25,7 +25,7 @@ const MAX_RESIDENT_BYTES: usize = 16 * 1024 * 1024;
 const MINUTE_MS: u64 = 60 * 1_000;
 const HOUR_MS: u64 = 60 * MINUTE_MS;
 const DAY_MS: u64 = 24 * HOUR_MS;
-static PENDING: SharedReads<(Key, i64), CachedPage> = SharedReads::new();
+static PENDING: SharedReads<(Key, i64, ReadPhase), CachedPage> = SharedReads::new();
 static PENDING_ARTIST: SharedReads<(Key, i64), Option<CachedPage>> = SharedReads::new();
 const ESTIMATED_COUNT_ENTRY_BYTES: usize = size_of::<(String, u64)>() * 2;
 static NEGATIVE: NegativeCache<(Key, i64, ReadPhase)> = NegativeCache::new();
@@ -33,6 +33,7 @@ static NEGATIVE: NegativeCache<(Key, i64, ReadPhase)> = NegativeCache::new();
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum ReadPhase {
     Page,
+    ContentVersion,
     ArtistReleases,
 }
 
@@ -245,6 +246,16 @@ impl<'a> PageQuery<'a> {
         self.refresh_cached(cancelled).map(|page| page.data)
     }
 
+    pub(super) fn refresh_content_version(
+        &self,
+        cancelled: &AtomicBool,
+    ) -> Result<Arc<MusicPage>, ProviderError> {
+        self.refresh_with_phase(cancelled, ReadPhase::ContentVersion, |credentials| {
+            catalog::read(&self.key.object, credentials, cancelled)
+        })
+        .map(|page| page.data)
+    }
+
     pub(super) fn receipt(&self, page: &CachedPage) -> Option<PageReceipt> {
         page.modified_ms.map(|saved_at_ms| PageReceipt {
             scope: Arc::new(self.key.clone()),
@@ -267,14 +278,24 @@ impl<'a> PageQuery<'a> {
         cancelled: &AtomicBool,
         load: impl FnOnce(Option<&Credentials>) -> Result<MusicPage, ProviderError>,
     ) -> Result<CachedPage, ProviderError> {
+        self.refresh_with_phase(cancelled, ReadPhase::Page, load)
+    }
+
+    fn refresh_with_phase(
+        &self,
+        cancelled: &AtomicBool,
+        phase: ReadPhase,
+        load: impl FnOnce(Option<&Credentials>) -> Result<MusicPage, ProviderError>,
+    ) -> Result<CachedPage, ProviderError> {
         let generation = self.store.catalog_generation().map_err(storage_error)?;
-        PENDING.read(&(self.key.clone(), generation), cancelled, || {
+        PENDING.read(&(self.key.clone(), generation, phase), cancelled, || {
             let failure_key = (self.key.clone(), generation, ReadPhase::Page);
             let mut from_negative = false;
             let result = (|| {
                 let previous = self.cached().ok().flatten();
                 if let Some(page) = &previous
                     && page.fresh(self.key.object.kind)
+                    && (phase != ReadPhase::ContentVersion || page.data.content_version.is_some())
                 {
                     return Ok(page.clone());
                 }
