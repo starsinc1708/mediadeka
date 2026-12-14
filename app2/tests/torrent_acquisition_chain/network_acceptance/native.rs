@@ -206,6 +206,58 @@ fn enrolled_https_reaches_libtorrent_import_and_native_playback_after_seed_shutd
     }
 }
 
+#[test]
+#[ignore = "requires a trusted sibling libtorrent worker and libmpv for the full loopback album"]
+fn reviewed_torrent_file_imports_a_full_album_through_the_bundled_worker() {
+    let profile = tempfile::tempdir().unwrap();
+    let sources = tempfile::tempdir().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let (manifest, pin) = super::super::catalog(sources.path(), &listener);
+    let initial = crate::acquisition::preview(&manifest).unwrap();
+    crate::acquisition::install_catalog(profile.path(), &initial, &pin).unwrap();
+    let torrent = manifest.with_file_name("tones.torrent");
+    let reviewed =
+        preview_registered_source(profile.path(), RegisteredLocator::TorrentFile(&torrent))
+            .unwrap()
+            .unwrap();
+    let [release] = reviewed.sources.as_slice() else {
+        panic!("one reviewed album must match the selected file");
+    };
+    let files: Vec<_> = release.files.iter().map(|file| file.index).collect();
+    assert_eq!(files, [0, 1]);
+    let (first, first_peer) = seed_libtorrent(listener.try_clone().unwrap(), SeedMode::Serve);
+    let ids = accept(profile.path(), &reviewed, &release.id, &pin, &files, true).unwrap();
+    assert_eq!(ids.len(), files.len());
+    assert!(
+        first_peer
+            .recv_timeout(Duration::from_secs(8))
+            .unwrap()
+            .starts_with(b"-LT")
+    );
+    first.join().unwrap();
+    let (second, second_peer) = seed_libtorrent(listener, SeedMode::Serve);
+    assert!(
+        second_peer
+            .recv_timeout(Duration::from_secs(8))
+            .unwrap()
+            .starts_with(b"-LT")
+    );
+    second.join().unwrap();
+
+    for (id, expected) in ids.iter().copied().zip([FIRST, SECOND]) {
+        wait(profile.path(), id, JobState::Imported);
+        let item = playable(profile.path(), id).unwrap();
+        assert_eq!(fs::read(item.library_file().unwrap()).unwrap(), expected);
+        assert_eq!(item.track.album.as_deref(), Some("Mediadeka loopback"));
+    }
+    assert_eq!(
+        accept(profile.path(), &reviewed, &release.id, &pin, &files, true).unwrap(),
+        ids
+    );
+    let store = crate::storage::Store::open(profile.path()).unwrap();
+    assert_eq!(store.local_library_tracks().unwrap().len(), files.len());
+}
+
 #[cfg(windows)]
 fn diagnose_owned_failure(path: &Path, id: i64) -> Result<(), String> {
     use crate::acquisition::{jobs::JobStore, transfer};
