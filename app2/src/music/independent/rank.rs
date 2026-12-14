@@ -2,8 +2,8 @@ use super::{CatalogHit, CatalogSource};
 use crate::{
     model::{ObjectKind, PublicLink, SearchQuery, normalized_search},
     music::{
-        artist::compatible_edition_labels,
-        identity::{IdentityScheme, normalize_identity_value},
+        artist::edition_title_markers,
+        identity::{IdentityScheme, VersionMarker, normalize_identity_value, version_markers},
     },
 };
 
@@ -54,15 +54,20 @@ fn same(a: &CatalogHit, b: &CatalogHit) -> bool {
     if a.link.kind != b.link.kind || grouped(&a.link) != grouped(&b.link) {
         return false;
     }
-    if a.link.kind != ObjectKind::Artist
-        && !compatible_edition_labels(
-            &a.title,
-            a.edition.as_deref(),
-            &b.title,
-            b.edition.as_deref(),
-        )
-    {
-        return false;
+    if a.link.kind != ObjectKind::Artist {
+        let version = |hit: &CatalogHit| {
+            let mut markers = edition_title_markers(&hit.title);
+            if let Some(edition) = &hit.edition {
+                markers.extend(version_markers(edition));
+            }
+            markers
+        };
+        let left = version(a);
+        if left != version(b)
+            || (left.contains(&VersionMarker::Clean) && left.contains(&VersionMarker::Explicit))
+        {
+            return false;
+        }
     }
     if a.canonical
         .as_ref()

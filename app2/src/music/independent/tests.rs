@@ -141,6 +141,33 @@ fn shared_group_does_not_collapse_original_and_remaster_across_catalogs() {
 }
 
 #[test]
+fn matching_release_ids_merge_across_catalogue_display_labels() {
+    let mbid = "644e4490-9751-4ad0-88ce-569b836a00b6";
+    let release = |address: &str, description: &str| {
+        let mut hit = CatalogHit::new(public_link(address).unwrap(), "Test release".into());
+        hit.identities
+            .push((IdentityScheme::ReleaseMbid, mbid.into()));
+        hit.edition = Some(description.into());
+        hit
+    };
+    let rows = rank::aggregate(
+        vec![
+            (
+                0,
+                release(
+                    &format!("https://musicbrainz.org/release/{mbid}"),
+                    "2001 · US · CD",
+                ),
+            ),
+            (1, release("https://www.deezer.com/album/499", "album")),
+        ],
+        &SearchQuery::parse("test release").unwrap(),
+    );
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].sources.len(), 1);
+}
+
+#[test]
 fn shared_recording_id_preserves_conflicting_public_versions() {
     let source = |id, edition: Option<&str>| {
         let mut hit = CatalogHit::new(
