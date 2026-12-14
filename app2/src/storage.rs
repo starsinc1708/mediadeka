@@ -1129,6 +1129,7 @@ impl Store {
             "DELETE FROM collection_listening WHERE provider = ?1 AND profile_id = ?2",
             params![provider.as_str(), id],
         )?;
+        Self::redact_account_history(&transaction, provider, id)?;
         listening_stats::delete_account_listening_stats(&transaction, &provider, id)?;
         transaction.execute(
             "DELETE FROM recommendation_reaction

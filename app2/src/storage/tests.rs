@@ -1370,6 +1370,14 @@ fn disconnecting_an_account_removes_its_scoped_data_and_keeps_journal_starts() {
         TestCredential(target(ProviderId::SoundCloud, &sound_account.credential_ref).unwrap());
 
     let connection = store.connect().unwrap();
+    let legacy_track = serde_json::json!({
+        "id": "https://example.test/track/fixture?access_token=history-fixture-secret",
+        "title": "Fixture played",
+        "artist": "Fixture artist",
+        "artwork": "https://example.test/cover?api_key=history-fixture-secret",
+        "media": {"Url": "https://example.test/stream?token=history-fixture-secret"}
+    })
+    .to_string();
     for (provider, profile) in [("jellyfin", "jelly-a"), ("soundcloud", "sound-b")] {
         connection
             .execute(
@@ -1383,9 +1391,14 @@ fn disconnecting_an_account_removes_its_scoped_data_and_keeps_journal_starts() {
             .execute(
                 "INSERT INTO listening_history
                      (started, playlist_kind, provider, profile_id, playlist_id, platform,
-                      source_kind, source_provider, track)
-                 VALUES (1, 'source', ?1, ?2, 'playlist', ?1, 'stream', ?1, '{}')",
-                rusqlite::params![provider, profile],
+                      source_kind, source_provider, track, sound_details)
+                 VALUES (1, 'source', ?1, ?2, 'playlist', ?1, 'stream', ?1, ?3, ?4)",
+                rusqlite::params![
+                    provider,
+                    profile,
+                    legacy_track,
+                    r#"{"audio_profile":"history-fixture-secret","reason":"https://example.test/?api_key=history-fixture-secret"}"#
+                ],
             )
             .unwrap();
         let identity = LikeIdentity {
@@ -1459,6 +1472,28 @@ fn disconnecting_an_account_removes_its_scoped_data_and_keeps_journal_starts() {
     }
     assert_eq!(count("listening_history", "jellyfin", "jelly-a"), 1);
     assert_eq!(count("listening_history", "soundcloud", "sound-b"), 1);
+    let persisted_private_data: bool = connection
+        .query_row(
+            "SELECT track LIKE '%history-fixture-secret%'
+                    OR sound_details LIKE '%history-fixture-secret%'
+             FROM listening_history WHERE provider='jellyfin' AND profile_id='jelly-a'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(!persisted_private_data);
+    let history = store.listening_history().unwrap();
+    let jellyfin_start = history
+        .iter()
+        .find(|row| row.platform == Some(ProviderId::Jellyfin))
+        .unwrap();
+    assert_eq!(jellyfin_start.track.title, "Fixture played");
+    assert_eq!(
+        jellyfin_start.track.id,
+        "https://example.test/track/fixture"
+    );
+    assert!(jellyfin_start.track.media.is_none());
+    assert!(jellyfin_start.track.artwork.is_none());
     let reactions = |profile: &str| -> i64 {
         connection
             .query_row(

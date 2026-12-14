@@ -562,7 +562,7 @@ impl Driver {
         self.frame.sound = Default::default();
         file.quality_hint.clone_from(&source.quality);
         self.file = Some(file);
-        self.transition_source(plan.entry, source);
+        self.transition_source(plan.entry, source, None);
     }
 }
 

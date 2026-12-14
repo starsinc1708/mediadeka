@@ -1069,6 +1069,17 @@ impl MainView {
         }
     }
 
+    pub(in crate::ui) fn history_source_available(&self, key: &PlaylistKey) -> bool {
+        let Some((provider, Some(profile))) = key.connected_source() else {
+            return true;
+        };
+        self.state.home_view().is_some_and(|(home, _)| {
+            home.accounts
+                .iter()
+                .any(|account| account.provider == provider && account.profile.id == profile)
+        })
+    }
+
     pub(in crate::ui) fn focus_history_space_filter(
         &self,
         window: &mut Window,
@@ -1304,7 +1315,8 @@ impl MainView {
         };
         let row = &self.history.rows[index];
         let history_id = row.id;
-        let cover_plays = can_resolve(&row.key, &row.track);
+        let cover_plays =
+            self.history_source_available(&row.key) && can_resolve(&row.key, &row.track);
         let name = row.accessible_name();
         let name = if cover_plays {
             trf!("history.play-again", track = name)
@@ -1527,6 +1539,17 @@ impl MainView {
         track: PlaylistTrack,
         cx: &mut Context<Self>,
     ) {
+        if !self.history_source_available(&key) {
+            if let Some(provider) = key.provider() {
+                let notice = trf!(
+                    "playback.source-profile-not-connected",
+                    provider = provider.display_name()
+                );
+                self.player
+                    .update(cx, |bar, cx| bar.show_notice(notice, cx));
+            }
+            return;
+        }
         let entry = QueueEntry {
             playlist: key,
             playlist_revision: None,
