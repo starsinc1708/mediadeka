@@ -1318,12 +1318,19 @@ async fn capture_layout(output: &Path, high_contrast: bool, cx: &mut AsyncApp) -
                 }
                 if name == "playback" {
                     require_node(&tree, "settings-show-advanced")?;
-                    if node(&tree, "settings-playback-prefetch").is_some() {
+                    if node(&tree, "sound-playback-prefetch").is_some()
+                        || node(&tree, "settings-playback-fallback").is_some()
+                    {
                         return Err(io::Error::other(
                             "Technical playback policies are in the main section",
                         )
                         .into());
                     }
+                    activate_control(raw, "settings-show-advanced", cx)?;
+                    let advanced = route_tree(raw, cx)?;
+                    require_node(&advanced, "sound-playback-prefetch")?;
+                    require_node(&advanced, "settings-playback-fallback")?;
+                    activate_control(raw, "settings-back", cx)?;
                 }
                 if name == "downloads" && scene.height < 500.0 {
                     verify_download_tab_order(raw, cx)?;

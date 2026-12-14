@@ -101,7 +101,7 @@ fn write_profile(
             |change| match store.save_profile_preference(change.clone()) {
                 Ok(()) => true,
                 Err(error) => {
-                    eprintln!("Profile preference could not be saved: {error}");
+                    eprintln!("Не удалось сохранить параметр профиля Mediadeka: {error}");
                     false
                 }
             },
@@ -185,7 +185,9 @@ impl MainView {
                         controls.snapshot = Some(readback.snapshot);
                         controls.folders = readback.folders;
                     }
-                    Err(error) => eprintln!("Profile preferences could not be read: {error}"),
+                    Err(error) => {
+                        eprintln!("Не удалось прочитать параметры профиля Mediadeka: {error}")
+                    }
                 }
                 if !completed.is_empty() {
                     view.settings_saved = true;
@@ -407,7 +409,7 @@ impl MainView {
                         complete
                     }
                     Err(error) => {
-                        eprintln!("Manual library refresh failed: {error}");
+                        eprintln!("Не удалось обновить музыкальные папки Mediadeka: {error}");
                         false
                     }
                 };
