@@ -12,6 +12,7 @@ sources:
   - app2/examples/capture_window/studio/smart_selection.rs
   - app2/examples/capture_window/studio/details/album/atmosphere.rs
   - app2/src/ui/playlist/loading/tests/paging.rs
+  - app2/src/providers/jellyfin/playlist.rs
   - app2/scripts/check-native-e2e.ps1
   - app2/scripts/check-window.ps1
   - app2/scripts/check-player.ps1
@@ -65,6 +66,9 @@ Jellyfin на loopback и звук через `ao=null`. Стенд привяз
 выдачи к полной и сохранение полного снимка при 503. При повторном
 открытии и после отзыва подключения тест дожидается завершения чтения и
 проверяет все запросы состава и заголовка плейлиста.
+Тестовый процесс даёт только следующей странице выбранного loopback-адреса
+время на захват кадра и проверку воспроизведения, пока ответ удерживается
+стендом. Рабочий HTTP-бюджет провайдера применяется в остальных случаях.
 
 | ID | Сценарий | Команда | Доказательство / требование | Статус / источник |
 | --- | --- | --- | --- | --- |

@@ -8,7 +8,7 @@ use std::{
 
 use crate::{
     playback::Status,
-    providers::{Capabilities, Credentials, Profile, Session},
+    providers::{Capabilities, Credentials, Profile, Session, use_paging_fixture},
 };
 
 use super::*;
@@ -21,7 +21,7 @@ const TEST: &str =
 const PROFILE: &str = "4444333322221111aaaabbbbccccddee";
 const PLAYLIST: &str = "00112233445566778899aabbccddeeff";
 const INTERRUPTED: &str = "ffeeccbbaa9988776655443322110066";
-const PAGE_WAIT: Duration = Duration::from_secs(30);
+const PAGE_WAIT: Duration = Duration::from_secs(75);
 const TRACKS: [&str; 3] = [
     "11111111222222223333333344444444",
     "22222222333333334444444455555555",
@@ -36,6 +36,7 @@ struct PagingFixture {
 struct HeldPage {
     playlist: &'static str,
     phase: &'static str,
+    started: Instant,
     requested: AtomicBool,
     requests: AtomicUsize,
     response: Mutex<Option<bool>>,
@@ -47,6 +48,7 @@ impl PagingFixture {
         let page = Arc::new(HeldPage {
             playlist,
             phase,
+            started: Instant::now(),
             requested: AtomicBool::new(false),
             requests: AtomicUsize::new(0),
             response: Mutex::new(None),
@@ -65,8 +67,17 @@ impl PagingFixture {
 
 impl HeldPage {
     fn reply(&self, success: bool) {
-        self.response.lock().unwrap().get_or_insert(success);
-        self.ready.notify_all();
+        let mut response = self.response.lock().unwrap();
+        if response.is_none() {
+            *response = Some(success);
+            self.ready.notify_all();
+            println!(
+                "Jellyfin {}: response {} after {:.2} ms",
+                self.phase,
+                if success { 200 } else { 503 },
+                self.started.elapsed().as_secs_f64() * 1_000.,
+            );
+        }
     }
 
     fn wait_for_reply(&self) -> bool {
@@ -103,6 +114,10 @@ fn native_jellyfin_playlist_shows_received_rows() {
 
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     listener.set_nonblocking(true).unwrap();
+    use_paging_fixture(
+        listener.local_addr().unwrap(),
+        PAGE_WAIT + Duration::from_secs(10),
+    );
     let store = Store::open_default().unwrap();
     let mut session = Session {
         provider: ProviderId::Jellyfin,
