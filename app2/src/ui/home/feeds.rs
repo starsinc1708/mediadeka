@@ -35,6 +35,10 @@ impl FeedSource {
         }
     }
 
+    fn is_active(&self, active: &Self, home: &HomeView) -> bool {
+        self == active && !matches!(home.content, HomeContent::Independent)
+    }
+
     pub(super) fn available(home: &HomeView) -> Vec<Self> {
         let mut sources: Vec<_> = home
             .accounts
@@ -165,7 +169,7 @@ impl<'a> Feed<'a> {
             HomeContent::Partial { issue, .. }
             | HomeContent::Cached { issue, .. }
             | HomeContent::Empty(issue) => Some(issue),
-            HomeContent::Loading | HomeContent::Fresh(_) => None,
+            HomeContent::Independent | HomeContent::Loading | HomeContent::Fresh(_) => None,
         }
     }
 }
@@ -175,7 +179,7 @@ fn snapshot(content: &HomeContent) -> Option<&Snapshot> {
         HomeContent::Fresh(snapshot)
         | HomeContent::Partial { snapshot, .. }
         | HomeContent::Cached { snapshot, .. } => Some(snapshot),
-        HomeContent::Loading | HomeContent::Empty(_) => None,
+        HomeContent::Independent | HomeContent::Loading | HomeContent::Empty(_) => None,
     }
 }
 
@@ -211,7 +215,7 @@ impl Feeds {
     ) -> Feed<'a> {
         let entry = self.0.get(source);
         let pending = entry.is_some_and(|entry| entry.job.is_some() || entry.deferred.is_some());
-        if source == active {
+        if source.is_active(active, view) {
             return Feed {
                 content: Some(&view.content),
                 refreshing: refreshing || pending,
@@ -246,7 +250,7 @@ impl MainView {
         };
         let active = FeedSource::active(home);
         self.home.feeds.0.retain(|source, entry| {
-            if source == &active {
+            if source.is_active(&active, home) {
                 if busy {
                     return true;
                 }
@@ -410,10 +414,11 @@ impl MainView {
         self.home
             .shelf_tabs
             .retain(|(source, _), _| connected(source));
-        sources.retain(|source| source != &active);
+        sources.retain(|source| !source.is_active(&active, view));
         self.home.feeds.0.retain(|source, entry| {
             sources.contains(source)
-                || (source == &active && (entry.deferred.is_some() || entry.job.is_some()))
+                || (source.is_active(&active, view)
+                    && (entry.deferred.is_some() || entry.job.is_some()))
         });
         if let Some(space) = retained_home_space(&self.home.space, &active, &sources) {
             self.home.space = space;
@@ -448,7 +453,7 @@ impl MainView {
         let Some((home, busy)) = self.state.home_view() else {
             return;
         };
-        if source == FeedSource::active(home) {
+        if source.is_active(&FeedSource::active(home), home) {
             if !busy {
                 self.home.feeds.0.remove(&source);
                 self.run(crate::state::Intent::Refresh, cx);

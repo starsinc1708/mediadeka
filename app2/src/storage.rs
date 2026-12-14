@@ -771,30 +771,8 @@ impl Store {
     pub(crate) fn use_guest<T>(&self, permit: impl FnOnce() -> Option<T>) -> Result<bool> {
         let mut connection = self.connect()?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let changed = transaction.execute(
-            "INSERT INTO startup (id, kind)
-             SELECT 1, 'guest' WHERE NOT EXISTS (SELECT 1 FROM account_source WHERE provider = ?1)
-             ON CONFLICT (id) DO UPDATE SET kind = 'guest', provider = NULL, profile_id = NULL",
-            [ProviderId::YouTubeMusic.as_str()],
-        )?;
-        if changed == 0 {
-            return Ok(false);
-        }
+        set_guest_route(&transaction)?;
         commit_if_current(transaction, permit)
-    }
-
-    pub(crate) fn upgrade_guest_route<T>(&self, permit: impl FnOnce() -> Option<T>) -> Result<()> {
-        let mut connection = self.connect()?;
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        transaction.execute(
-            "UPDATE startup SET kind = 'account', provider = ?1,
-                 profile_id = (SELECT profile_id FROM account_source WHERE provider = ?1)
-             WHERE id = 1 AND kind = 'guest'
-                 AND EXISTS (SELECT 1 FROM account_source WHERE provider = ?1)",
-            [ProviderId::YouTubeMusic.as_str()],
-        )?;
-        commit_if_current(transaction, permit)?;
-        Ok(())
     }
 
     #[cfg(test)]
@@ -1028,9 +1006,8 @@ impl Store {
                         activate_account(&transaction, account.provider, &account.profile.id)?;
                     }
                     Some(Startup::Guest) => {}
-                    Some(Startup::Welcome) | None => {
-                        activate_account(&transaction, provider, &profile.id)?
-                    }
+                    Some(Startup::Welcome) => set_guest_route(&transaction)?,
+                    None => activate_account(&transaction, provider, &profile.id)?,
                 }
             }
             if let Some(previous) = &previous_ref {
@@ -1106,11 +1083,7 @@ impl Store {
                 activate_account(&transaction, account.provider, &account.profile.id)?;
                 Startup::Account(account)
             } else {
-                transaction.execute(
-                    "INSERT INTO startup (id, kind) VALUES (1, 'guest')
-                     ON CONFLICT (id) DO UPDATE SET kind = 'guest', provider = NULL, profile_id = NULL",
-                    [],
-                )?;
+                set_guest_route(&transaction)?;
                 Startup::Guest
             }
         } else {
@@ -1249,6 +1222,15 @@ fn account_from_columns(
         capabilities: serde_json::from_str(&capabilities)?,
         credential_ref,
     })
+}
+
+fn set_guest_route(connection: &Connection) -> Result<()> {
+    connection.execute(
+        "INSERT INTO startup (id, kind) VALUES (1, 'guest')
+         ON CONFLICT (id) DO UPDATE SET kind = 'guest', provider = NULL, profile_id = NULL",
+        [],
+    )?;
+    Ok(())
 }
 
 fn activate_account(connection: &Connection, provider: ProviderId, id: &str) -> Result<()> {

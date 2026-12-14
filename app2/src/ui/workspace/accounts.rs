@@ -116,6 +116,7 @@ fn active_connection(home: &HomeView) -> Option<(ProviderId, &'static str, u32)>
         return None;
     };
     let (status, color) = match &home.content {
+        HomeContent::Independent => return None,
         HomeContent::Loading => (crate::tr!("account.syncing"), fluid::WARNING),
         HomeContent::Fresh(_) => (crate::tr!("account.connected"), fluid::SUCCESS),
         HomeContent::Partial { issue, .. }
