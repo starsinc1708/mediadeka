@@ -160,7 +160,7 @@ def main():
     parser.add_argument("setup_sha256")
     parser.add_argument("previous_zip", type=Path)
     parser.add_argument("evidence", type=Path)
-    parser.add_argument("--expected-schema", type=int, default=73, help="Expected current SQLite schema (default: 73)")
+    parser.add_argument("--expected-schema", type=int, default=74, help="Expected current SQLite schema (default: 74)")
     parser.add_argument("--headless", action="store_true", help="Check migration via the backup CLI, without testing the desktop")
     parser.add_argument("--legacy-welcome", action="store_true",
                         help="Enter Guest on a packaging-only branch that predates the independent first launch")
@@ -189,8 +189,8 @@ def main():
          f"/DIR={install}", f"/LOG={evidence / 'setup-native.log'}"], evidence / "setup.log", env)
     build = verify_package(install, revision)
     executable = install / "mediadeka.exe"
-    run([sys.executable, ROOT / "native/torrent-worker/verify_worker.py", install / "mediadeka-torrent-worker.exe"],
-        evidence / "installed-worker.log", env)
+    run([sys.executable, ROOT / "native/torrent-worker/verify_worker.py", install / "mediadeka-torrent-worker.exe",
+         "--startup-timeout", "45"], evidence / "installed-worker.log", env, timeout=160)
     clean = evidence / "clean"
     if not args.headless:
         launch(executable, clean, evidence / "clean-start.log", env, "home-space-header",

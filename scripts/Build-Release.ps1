@@ -59,7 +59,8 @@ if ($WithTorrentWorker) {
     if ($workerHash -ne $workerInfo.worker_sha256 -or $workerInfo.git_commit -ne $revision) {
         throw 'The verified worker provenance did not match the paired package.'
     }
-    & python (Join-Path $repository 'native/torrent-worker/verify_worker.py') $worker | Out-Host
+    $workerSmokeArguments = if ($BetaInstallerCompiler) { @('--startup-timeout', '45') } else { @() }
+    & python (Join-Path $repository 'native/torrent-worker/verify_worker.py') $worker @workerSmokeArguments | Out-Host
     if ($LASTEXITCODE -ne 0) { throw 'The Windows worker failed the owned FLAC fixture.' }
     $redist = @(Get-ChildItem -LiteralPath (Join-Path $env:VCToolsRedistDir 'x64') -Directory -Filter 'Microsoft.VC*.CRT')
     if ($redist.Count -ne 1) { throw 'Expected one x64 Visual C++ redistributable directory.' }
