@@ -219,9 +219,8 @@ fn steady_position_and_background_acknowledgements_do_not_change_transport() {
 }
 
 #[test]
-fn uncensored_indicator_only_matches_the_active_confirmed_yandex_generation() {
+fn uncensored_indicator_only_matches_the_active_confirmed_generation() {
     use super::{PollChange, SoundSource};
-    use crate::providers::ProviderId;
 
     let mut playback = Playback::new();
     playback.generation = 3;
@@ -230,7 +229,7 @@ fn uncensored_indicator_only_matches_the_active_confirmed_yandex_generation() {
     playback.frame.uncensored = true;
     assert!(!playback.is_uncensored());
 
-    playback.frame.source = Some(SoundSource::Stream(ProviderId::YandexMusic));
+    playback.frame.source = Some(SoundSource::LocalFile);
     let without_confirmation = Frame {
         uncensored: false,
         ..playback.frame.clone()

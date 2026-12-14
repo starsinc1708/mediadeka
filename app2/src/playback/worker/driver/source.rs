@@ -8,6 +8,7 @@ use std::{
 };
 
 use crate::{
+    model::ContentVersion,
     playback::{
         ExternalPlayback, PlaybackMode, QueueEntry, SoundSource, SourceStart, relay::Relay,
     },
@@ -45,6 +46,7 @@ struct Selected {
     account: Option<Account>,
     metadata_account: Option<Account>,
     statistics_eligible: bool,
+    content_version: ContentVersion,
 }
 
 impl Driver {
@@ -67,6 +69,7 @@ impl Driver {
                 account: source.account,
                 metadata_account: source.metadata_account,
                 statistics_eligible: source.statistics_eligible,
+                content_version: source.content_version,
             }),
             rejected: Vec::new(),
             setup_failed: false,
@@ -97,7 +100,8 @@ impl Driver {
         self.frame.uncensored = false;
         self.frame.sound = Default::default();
         self.frame.soloist_setup_required = false;
-        let direct_local = source_start.preference.uses_direct_local_file();
+        let direct_local =
+            source_start.preference.uses_direct_local_file() && !self.prefer_uncensored;
         self.frame.sound.strict_source = source_start.strict_retry();
         if self.dlna.active.as_ref().is_some_and(|active| {
             active.returning
@@ -164,6 +168,7 @@ impl Driver {
                         account: local.account,
                         metadata_account: local.metadata_account,
                         statistics_eligible: local.statistics_eligible,
+                        content_version: local.content_version,
                     });
                 }
                 self.frame.sound.reason = Some(local.reason);
@@ -289,6 +294,7 @@ impl Driver {
                 account: account.clone(),
                 metadata_account: input.metadata_account,
                 statistics_eligible: input.statistics_eligible,
+                content_version: input.content_version,
             });
             pending.downloading = false;
         }
@@ -457,6 +463,7 @@ impl Driver {
                 account,
                 metadata_account,
                 statistics_eligible,
+                content_version,
                 ..
             }) = pending.selected
         {
@@ -464,7 +471,7 @@ impl Driver {
                 MeasuredPlay::new(pending.entry, account, metadata_account, Instant::now())
             });
             self.frame.source = Some(source);
-            self.frame.uncensored = candidate.is_uncensored();
+            self.frame.uncensored = content_version == ContentVersion::Explicit;
             self.frame.sound.time_to_sound_ms = Some(
                 pending
                     .started_at

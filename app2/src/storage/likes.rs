@@ -230,14 +230,41 @@ impl Store {
         target: &LikeIdentity,
         account: &Account,
     ) -> Result<()> {
+        self.store_track_confirmation(source, target, account, false)
+    }
+
+    pub(crate) fn remember_reviewed_track_confirmation(
+        &self,
+        source: &LikeIdentity,
+        target: &LikeIdentity,
+        account: &Account,
+    ) -> Result<()> {
+        self.store_track_confirmation(source, target, account, true)
+    }
+
+    fn store_track_confirmation(
+        &self,
+        source: &LikeIdentity,
+        target: &LikeIdentity,
+        account: &Account,
+        reviewed: bool,
+    ) -> Result<()> {
         let changed = self.connect()?.execute(
             "INSERT INTO confirmed_track_link(source,provider,profile_id,target)
-             SELECT ?1,provider,profile_id,?4 FROM account_source JOIN account USING(provider,profile_id)
+             SELECT ?1,provider,profile_id,json_set(?4,'$.reviewed',?6)
+             FROM account_source JOIN account USING(provider,profile_id)
              WHERE provider=?2 AND profile_id=?3 AND credential_ref=?5
-             ON CONFLICT(source,provider,profile_id) DO UPDATE SET target=excluded.target",
+             ON CONFLICT(source,provider,profile_id) DO UPDATE SET target=
+                CASE WHEN NOT ?6 AND json_extract(confirmed_track_link.target,'$.reviewed')=1
+                     AND json_remove(confirmed_track_link.target,'$.reviewed') = json(?4)
+                     THEN confirmed_track_link.target ELSE excluded.target END",
             params![
-                serde_json::to_string(source)?, account.provider.as_str(),
-                account.profile.id, serde_json::to_string(target)?, account.credential_ref,
+                serde_json::to_string(source)?,
+                account.provider.as_str(),
+                account.profile.id,
+                serde_json::to_string(target)?,
+                account.credential_ref,
+                reviewed,
             ],
         )?;
         (changed == 1).then_some(()).ok_or(StoreError::InvalidData)
@@ -295,17 +322,39 @@ impl Store {
         &self,
         identity: &LikeIdentity,
     ) -> Result<Vec<(LikeIdentity, LikeIdentity)>> {
+        self.track_pairs_for(identity, false)
+    }
+
+    pub(crate) fn reviewed_track_pairs_for(
+        &self,
+        identity: &LikeIdentity,
+    ) -> Result<Vec<(LikeIdentity, LikeIdentity)>> {
+        self.track_pairs_for(identity, true)
+    }
+
+    fn track_pairs_for(
+        &self,
+        identity: &LikeIdentity,
+        reviewed: bool,
+    ) -> Result<Vec<(LikeIdentity, LikeIdentity)>> {
         let Some(provider) = identity.provider else {
             return Ok(Vec::new());
         };
         let connection = self.connect()?;
         let mut query = connection.prepare(
             "SELECT source,target FROM confirmed_track_link
-             WHERE (json_extract(source,'$.provider')=?1
+             WHERE ((json_extract(source,'$.provider')=?1
                     AND json_extract(source,'$.id')=?2
                     AND (NOT ?3 OR json_extract(source,'$.profile') IS ?4))
                 OR (provider=?1 AND json_extract(target,'$.id')=?2
-                    AND (NOT ?3 OR profile_id IS ?4))",
+                    AND (NOT ?3 OR profile_id IS ?4)))
+                AND (NOT ?5 OR (json_extract(target,'$.reviewed')=1 AND EXISTS (
+                    SELECT 1 FROM account_source AS active JOIN account USING(provider,profile_id)
+                    WHERE active.provider=confirmed_track_link.provider
+                    AND active.profile_id=confirmed_track_link.profile_id
+                    AND NOT EXISTS (SELECT 1 FROM music_revoked AS revoked
+                        WHERE revoked.provider=active.provider AND revoked.profile_id=active.profile_id
+                        AND revoked.credential_ref=account.credential_ref))))",
         )?;
         query
             .query_map(
@@ -313,7 +362,8 @@ impl Store {
                     provider.as_str(),
                     identity.id,
                     provider.is_profile_scoped(),
-                    identity.profile
+                    identity.profile,
+                    reviewed
                 ],
                 |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
             )?
