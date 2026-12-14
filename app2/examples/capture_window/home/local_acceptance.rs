@@ -206,6 +206,12 @@ pub(super) async fn capture(
     let wave = view.update(cx, |view, _, cx| {
         view.home_listening_playback_for_capture(cx)
     })?;
+    let sound = view
+        .update(cx, |view, _, cx| view.sound_state_for_capture(cx))?
+        .ok_or_else(|| io::Error::other("Нет данных об аудиовыходе."))?;
+    if sound["audio_output"] != "null" {
+        return Err(io::Error::other("Ожидался изолированный аудиовыход null.").into());
+    }
     let wave_queue = view.update(cx, |view, _, cx| view.home_mix_queue_for_capture(cx))?;
     if wave["playing"] != true
         || wave["length"] != 2
@@ -274,7 +280,7 @@ pub(super) async fn capture(
             "gpu": gpu,
             "viewport_dip": [scene.width, scene.height],
             "dpi": scene.dpi,
-            "audio_output": "null",
+            "audio_output": sound["audio_output"],
             "disabled_persisted": preference,
             "queue_before": before,
             "queue_when_disabled": disabled,
