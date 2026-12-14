@@ -1,11 +1,15 @@
 use std::sync::{Arc, atomic::Ordering};
 use std::time::{Duration, Instant};
 
+use chrono::{DateTime, Utc};
+
 use crate::storage::AudioStaging;
 
 use super::super::super::transitions::{TransitionHandoff, TransitionPlan, TransitionPreferences};
 use super::resolve::{Input, Resolved};
-use super::{Driver, Event, ListeningClock, Mpv, MpvFile, Status, resolve};
+use super::{
+    Driver, Event, Frame, ListeningClock, Mpv, MpvFile, Status, resolve, update_audio_observation,
+};
 
 const SEQUENTIAL_PREPARE_SECS: f64 = 20.;
 const MIN_FADE_SECS: f64 = 0.3;
@@ -38,6 +42,38 @@ struct Incoming {
     file: MpvFile,
     stage: Stage,
     user_paused: bool,
+    overlap_start: OverlapStart,
+}
+
+#[derive(Clone, Copy)]
+enum OverlapStart {
+    Muted,
+    WaitingForProgress(f64),
+    Published(DateTime<Utc>),
+}
+
+impl Incoming {
+    fn advanced_after_gain(&mut self, gain: f64) -> bool {
+        match self.overlap_start {
+            OverlapStart::Muted if gain > 0. => {
+                if let Some(position) = self.mpv.double(c"time-pos").filter(|p| p.is_finite()) {
+                    self.overlap_start = OverlapStart::WaitingForProgress(position.max(0.));
+                }
+                false
+            }
+            OverlapStart::WaitingForProgress(position) => {
+                self.mpv.double(c"time-pos").is_some_and(|p| p > position)
+            }
+            _ => false,
+        }
+    }
+
+    fn published_start(&self) -> Option<DateTime<Utc>> {
+        match self.overlap_start {
+            OverlapStart::Published(at) => Some(at),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -80,6 +116,7 @@ impl Driver {
     }
 
     pub(super) fn cancel_transition(&mut self) {
+        self.record_overlap_start(0.);
         let mut ended = false;
         if let Some(prepared) = self.transition.prepared.take()
             && let Some(mpv) = &self.mpv
@@ -92,6 +129,7 @@ impl Driver {
                 }
                 Prepared::Crossfade { incoming, .. } => {
                     if matches!(incoming.stage, Stage::Mixing { .. }) {
+                        drop(incoming);
                         mpv.set_blend_gain(1.)
                     } else {
                         Ok(())
@@ -123,6 +161,39 @@ impl Driver {
                 .frame
                 .sleep_timer
                 .is_some_and(|timer| timer.elapsed(Instant::now()))
+    }
+
+    fn record_overlap_start(&mut self, gain: f64) {
+        let Some(plan) = self.transition.plan.as_deref() else {
+            return;
+        };
+        let Some(Prepared::Crossfade { incoming, source }) = self.transition.prepared.as_mut()
+        else {
+            return;
+        };
+        if !incoming.advanced_after_gain(gain) {
+            return;
+        }
+        let mut frame = Frame::default();
+        update_audio_observation(
+            &mut frame,
+            incoming.mpv.playback_output(),
+            incoming.mpv.source_quality(),
+            incoming.mpv.decoded_signal(),
+            incoming.mpv.output_signal(),
+            source.quality.as_ref(),
+        );
+        frame.sound.reason = Some(source.reason.clone());
+        frame.sound.source_fallback = source.fallback;
+        frame.sound.audio_profile = source
+            .account
+            .as_ref()
+            .map(|account| account.profile.name.clone());
+        let sound_source = source.source;
+        let started_at = self.publish_history_start(plan.entry.clone(), sound_source, frame.sound);
+        if let Some(Prepared::Crossfade { incoming, .. }) = &mut self.transition.prepared {
+            incoming.overlap_start = OverlapStart::Published(started_at);
+        }
     }
 
     pub(super) fn guard_transition_start(&mut self, hook: u64) -> Result<(), String> {
@@ -296,7 +367,7 @@ impl Driver {
                 self.frame.error = Some(error);
             }
         }
-        self.promote(file, source, handoff);
+        self.promote(file, source, handoff, None);
         Ok(true)
     }
 
@@ -360,6 +431,7 @@ impl Driver {
             },
             stage: Stage::Warming(Instant::now()),
             user_paused: false,
+            overlap_start: OverlapStart::Muted,
         })
     }
 
@@ -477,6 +549,7 @@ impl Driver {
         if let Some(mpv) = &self.mpv {
             mpv.set_blend_gain(1. - mix)?;
         }
+        self.record_overlap_start(mix);
         if mix >= 1. {
             self.promote_crossfade()?;
         }
@@ -518,11 +591,13 @@ impl Driver {
             self.cancel_transition();
             return Ok(false);
         }
+        self.record_overlap_start(0.);
         let Some(Prepared::Crossfade { incoming, source }) = self.transition.prepared.take() else {
             return Ok(false);
         };
+        let published_start = incoming.published_start();
         self.mpv = Some(incoming.mpv);
-        self.promote(incoming.file, source, handoff);
+        self.promote(incoming.file, source, handoff, published_start);
         self.file_event(Event::Restarted)?;
         Ok(true)
     }
@@ -539,7 +614,13 @@ impl Driver {
         })
     }
 
-    fn promote(&mut self, mut file: MpvFile, source: Resolved, handoff: TransitionHandoff) {
+    fn promote(
+        &mut self,
+        mut file: MpvFile,
+        source: Resolved,
+        handoff: TransitionHandoff,
+        published_start: Option<DateTime<Utc>>,
+    ) {
         let Some(plan) = self.transition.plan.take() else {
             return;
         };
@@ -562,7 +643,7 @@ impl Driver {
         self.frame.sound = Default::default();
         file.quality_hint.clone_from(&source.quality);
         self.file = Some(file);
-        self.transition_source(plan.entry, source, None);
+        self.transition_source(plan.entry, source, published_start);
     }
 }
 

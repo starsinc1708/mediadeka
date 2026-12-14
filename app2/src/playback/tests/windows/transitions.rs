@@ -126,6 +126,77 @@ fn windows_local_playlist_hands_off_the_actual_next_occurrence() {
     assert!(playback.take_sound_started().is_none());
 }
 
+#[cfg(feature = "capture")]
+#[test]
+#[ignore = "requires libmpv null output, a fresh profile and two six-second local fixtures"]
+fn windows_crossfade_records_the_overlap_once_on_promotion_and_cancellation() {
+    use std::{env, path::PathBuf, thread};
+
+    use crate::playback::{
+        tests::entry,
+        transitions::{ReplayGain, TransitionPreferences},
+    };
+
+    assert_eq!(
+        env::var("MEDIADEKA_LOCALIZATION_CAPTURE").as_deref(),
+        Ok("1")
+    );
+    let profile = PathBuf::from(env::var_os("MEDIADEKA_PROFILE_DIR").unwrap());
+    assert!(profile.read_dir().unwrap().next().is_none());
+    let path = |name| PathBuf::from(env::var_os(name).unwrap());
+    let entries = vec![
+        entry(0, Some(Media::File(path("MEDIADEKA_CROSSFADE_OUTGOING")))),
+        entry(1, Some(Media::File(path("MEDIADEKA_CROSSFADE_INCOMING")))),
+    ];
+
+    for cancel in [false, true] {
+        let mut playback = Playback::new();
+        playback.apply_transition_preferences(TransitionPreferences {
+            replay_gain: ReplayGain::Off,
+            crossfade_secs: 3,
+        });
+        playback.play(entries.clone(), 0);
+        wait_until(&mut playback, START_DEADLINE, |p| {
+            p.status() == &Status::Playing && p.position() > 0.1
+        });
+        let initial = playback.take_listening_starts();
+        assert_eq!(initial.len(), 1);
+        assert_eq!(initial[0].entry.index, 0);
+        let outgoing = playback.generation;
+        let deadline = Instant::now() + START_DEADLINE;
+        let overlap = loop {
+            playback.poll();
+            assert_eq!(playback.generation, outgoing);
+            assert_eq!(playback.current_index(), Some(0));
+            let starts = playback.take_listening_starts();
+            if !starts.is_empty() {
+                assert_eq!(starts.len(), 1);
+                break starts.into_iter().next().unwrap();
+            }
+            assert!(Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(10));
+        };
+        assert_eq!(overlap.entry.index, 1);
+        assert_eq!(overlap.source, SoundSource::LocalFile);
+
+        if cancel {
+            playback.seek(0.5);
+            wait_until(&mut playback, START_DEADLINE, |p| {
+                p.status() == &Status::Playing && (0.5..1.).contains(&p.position())
+            });
+            assert_eq!(playback.generation, outgoing);
+            assert_eq!(playback.current_index(), Some(0));
+        } else {
+            wait_until(&mut playback, START_DEADLINE, |p| {
+                p.current_index() == Some(1) && p.status() == &Status::Playing
+            });
+            assert!(playback.position() > 0.5);
+            assert_eq!(playback.frame.sound_started_at, Some(overlap.started_at));
+        }
+        assert!(playback.take_listening_starts().is_empty());
+    }
+}
+
 #[test]
 #[ignore = "requires an isolated profile with paired Spotify Soloist, SoundCloud, subscribed Yandex Music and WASAPI"]
 fn windows_cross_provider_next_and_natural_transition() {
