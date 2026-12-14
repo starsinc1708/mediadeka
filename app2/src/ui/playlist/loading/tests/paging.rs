@@ -2,7 +2,7 @@ use std::{
     io::{BufRead, BufReader, Write},
     net::{TcpListener, TcpStream},
     process::Command,
-    sync::mpsc::{self, Receiver, Sender},
+    sync::Condvar,
     thread,
 };
 
@@ -21,11 +21,68 @@ const TEST: &str =
 const PROFILE: &str = "4444333322221111aaaabbbbccccddee";
 const PLAYLIST: &str = "00112233445566778899aabbccddeeff";
 const INTERRUPTED: &str = "ffeeccbbaa9988776655443322110066";
+const PAGE_WAIT: Duration = Duration::from_secs(30);
 const TRACKS: [&str; 3] = [
     "11111111222222223333333344444444",
     "22222222333333334444444455555555",
     "33333333444444445555555566666666",
 ];
+
+#[derive(Default)]
+struct PagingFixture {
+    page: Mutex<Option<Arc<HeldPage>>>,
+}
+
+struct HeldPage {
+    playlist: &'static str,
+    phase: &'static str,
+    requested: AtomicBool,
+    response: Mutex<Option<bool>>,
+    ready: Condvar,
+}
+
+impl PagingFixture {
+    fn hold(&self, playlist: &'static str, phase: &'static str) -> Arc<HeldPage> {
+        let page = Arc::new(HeldPage {
+            playlist,
+            phase,
+            requested: AtomicBool::new(false),
+            response: Mutex::new(None),
+            ready: Condvar::new(),
+        });
+        *self.page.lock().unwrap() = Some(Arc::clone(&page));
+        page
+    }
+
+    fn complete_pending(&self) {
+        if let Some(page) = self.page.lock().unwrap().as_ref() {
+            page.reply(false);
+        }
+    }
+}
+
+impl HeldPage {
+    fn reply(&self, success: bool) {
+        self.response.lock().unwrap().get_or_insert(success);
+        self.ready.notify_all();
+    }
+
+    fn wait_for_reply(&self) -> bool {
+        self.requested.store(true, Ordering::Release);
+        let response = self.response.lock().unwrap();
+        let (response, _) = self
+            .ready
+            .wait_timeout_while(response, PAGE_WAIT, |response| response.is_none())
+            .unwrap();
+        if response.is_none() {
+            eprintln!(
+                "Jellyfin fixture waited for a page decision during {}",
+                self.phase
+            );
+        }
+        *response == Some(true)
+    }
+}
 
 #[test]
 #[ignore = "uses native GPUI, libmpv, and a paginated loopback Jellyfin response"]
@@ -69,24 +126,27 @@ fn native_jellyfin_playlist_shows_received_rows() {
     let _account = FixtureAccount(&store, PROFILE);
     let stopped = Arc::new(AtomicBool::new(false));
     let stop = Arc::clone(&stopped);
-    let (held, requests) = mpsc::channel();
-    let server = thread::spawn(move || serve(listener, &stop, &held));
+    let fixture = Arc::new(PagingFixture::default());
+    let replies = Arc::clone(&fixture);
+    let server = thread::spawn(move || serve(listener, &stop, &replies));
     let result = Arc::new(Mutex::new(None));
     let completion = Arc::clone(&result);
+    let scenario = Arc::clone(&fixture);
     application().run(move |cx| {
         cx.spawn(async move |cx| {
-            *completion.lock().unwrap() = Some(check_paging(&requests, &mut session, cx).await);
+            *completion.lock().unwrap() = Some(check_paging(&scenario, &mut session, cx).await);
             cx.update(|cx| cx.quit());
         })
         .detach();
     });
     stopped.store(true, Ordering::Relaxed);
+    fixture.complete_pending();
     server.join().unwrap();
     result.lock().unwrap().take().unwrap().unwrap();
 }
 
 async fn check_paging(
-    requests: &Receiver<Sender<bool>>,
+    fixture: &PagingFixture,
     session: &mut Session,
     cx: &mut AsyncApp,
 ) -> gpui::Result<()> {
@@ -106,10 +166,12 @@ async fn check_paging(
         apply_compact_dpi(window, cx)?;
     }
     enable_accessibility(window, cx)?;
+    AnyWindowHandle::from(window).update(cx, |_, window, cx| window.draw(cx).clear(cx))?;
     let scope = scope(PLAYLIST)?;
+    let final_page = fixture.hold(PLAYLIST, "cold open");
     let started = Instant::now();
     open(window, PLAYLIST, cx)?;
-    let final_page = wait_for_page(requests, "cold open", cx).await?;
+    wait_for_page(&final_page, cx).await?;
     prefetch::wait_for_playlist(window, cx, |open| {
         open.load_progress().as_deref() == Some("2 из 3")
     })
@@ -158,8 +220,8 @@ async fn check_paging(
         scope.saved()?.is_none(),
         "Playback persisted a partial playlist",
     )?;
+    final_page.reply(true);
     capture(window, cx, "first-page-playing.png")?;
-    final_page.send(true)?;
     prefetch::wait_for_playlist(window, cx, |open| {
         open.complete_snapshot().is_some() && open.request.is_none()
     })
@@ -191,13 +253,14 @@ async fn check_paging(
     )?;
     capture(window, cx, "complete.png")?;
 
+    let final_page = fixture.hold(PLAYLIST, "forced refresh");
     window.update(cx, |view, _, cx| view.refresh_playlist(cx))?;
-    let final_page = wait_for_page(requests, "forced refresh", cx).await?;
+    wait_for_page(&final_page, cx).await?;
     check(
         inspect(window, cx)? == complete,
         "Refresh replaced the cached full snapshot with a page",
     )?;
-    final_page.send(false)?;
+    final_page.reply(false);
     prefetch::wait_for_playlist(window, cx, |open| open.refresh_error.is_some()).await?;
     check(
         inspect(window, cx)? == complete,
@@ -205,9 +268,10 @@ async fn check_paging(
     )?;
     capture(window, cx, "cached-refresh-error.png")?;
 
+    let final_page = fixture.hold(INTERRUPTED, "interrupted open");
     open(window, INTERRUPTED, cx)?;
-    let final_page = wait_for_page(requests, "interrupted open", cx).await?;
-    final_page.send(false)?;
+    wait_for_page(&final_page, cx).await?;
+    final_page.reply(false);
     prefetch::wait_for_playlist(window, cx, |open| open.refresh_error.is_some()).await?;
     check(
         inspect(window, cx)?.0 == TRACKS[..2],
@@ -219,6 +283,7 @@ async fn check_paging(
     )?;
     capture(window, cx, "partial-error.png")?;
 
+    let final_page = fixture.hold(PLAYLIST, "warm reopen");
     let warm_started = Instant::now();
     open(window, PLAYLIST, cx)?;
     prefetch::wait_for_playlist(window, cx, |open| open.complete_snapshot().is_some()).await?;
@@ -229,7 +294,7 @@ async fn check_paging(
         "Warm reopen changed the snapshot revision",
     )?;
     check(
-        matches!(requests.try_recv(), Err(mpsc::TryRecvError::Empty)),
+        !final_page.requested.load(Ordering::Acquire),
         "Warm reopen contacted the provider",
     )?;
     let store = Store::open_default()?;
@@ -247,7 +312,10 @@ async fn check_paging(
     window.update(cx, |view, window, cx| {
         view.show_music_page(crate::ui::workspace::Page::Home, window, cx);
     })?;
+    let final_page = fixture.hold(PLAYLIST, "reconnected open");
     open(window, PLAYLIST, cx)?;
+    wait_for_page(&final_page, cx).await?;
+    final_page.reply(true);
     prefetch::wait_for_playlist(window, cx, |open| open.complete_snapshot().is_some()).await?;
     let reconnected = inspect(window, cx)?;
     check(
@@ -262,6 +330,7 @@ async fn check_paging(
     window.update(cx, |view, window, cx| {
         view.show_music_page(crate::ui::workspace::Page::Home, window, cx);
     })?;
+    let final_page = fixture.hold(PLAYLIST, "revoked open");
     open(window, PLAYLIST, cx)?;
     check(
         window.update(cx, |view, _, _| {
@@ -276,7 +345,7 @@ async fn check_paging(
     )
     .await?;
     check(
-        matches!(requests.try_recv(), Err(mpsc::TryRecvError::Empty)),
+        !final_page.requested.load(Ordering::Acquire),
         "The revoked account sent a playlist request",
     )?;
     capture(window, cx, "revoked-reopen.png")?;
@@ -419,36 +488,26 @@ fn capture(window: WindowHandle<MainView>, cx: &mut AsyncApp, name: &str) -> gpu
     Ok(())
 }
 
-async fn wait_for_page(
-    requests: &Receiver<Sender<bool>>,
-    phase: &str,
-    cx: &mut AsyncApp,
-) -> gpui::Result<Sender<bool>> {
+async fn wait_for_page(page: &HeldPage, cx: &mut AsyncApp) -> gpui::Result<()> {
     let deadline = Instant::now() + Duration::from_secs(8);
-    loop {
-        match requests.try_recv() {
-            Ok(release) => return Ok(release),
-            Err(mpsc::TryRecvError::Disconnected) => {
-                return Err(io::Error::other("The loopback fixture stopped").into());
-            }
-            Err(mpsc::TryRecvError::Empty) => (),
-        }
+    while !page.requested.load(Ordering::Acquire) {
         check(
             Instant::now() < deadline,
-            format!("No page 2 request during {phase}"),
+            format!("No page 2 request during {}", page.phase),
         )?;
         cx.background_executor()
             .timer(Duration::from_millis(4))
             .await;
     }
+    Ok(())
 }
 
-fn serve(listener: TcpListener, stop: &AtomicBool, held: &Sender<Sender<bool>>) {
+fn serve(listener: TcpListener, stop: &AtomicBool, fixture: &PagingFixture) {
     thread::scope(|workers| {
         while !stop.load(Ordering::Relaxed) {
             match listener.accept() {
                 Ok((stream, _)) => {
-                    workers.spawn(move || handle(stream, held));
+                    workers.spawn(move || handle(stream, fixture));
                 }
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
                     thread::sleep(Duration::from_millis(2))
@@ -471,7 +530,7 @@ fn track(index: usize) -> Value {
     })
 }
 
-fn handle(mut stream: TcpStream, held: &Sender<Sender<bool>>) -> io::Result<()> {
+fn handle(mut stream: TcpStream, fixture: &PagingFixture) -> io::Result<()> {
     stream.set_nonblocking(false)?;
     stream.set_read_timeout(Some(Duration::from_secs(5)))?;
     let mut reader = BufReader::new(&stream);
@@ -497,9 +556,12 @@ fn handle(mut stream: TcpStream, held: &Sender<Sender<bool>>) -> io::Result<()> 
     {
         serde_json::json!({"Type": "Playlist", "Name": "Jellyfin paging"})
     } else if uri.starts_with("/Playlists/") && uri.contains("StartIndex=2") {
-        let (release, wait) = mpsc::channel();
-        let sent = held.send(release).is_ok();
-        if !sent || !wait.recv_timeout(Duration::from_secs(12)).unwrap_or(false) {
+        let page = fixture.page.lock().unwrap().clone();
+        let success = page.is_some_and(|page| {
+            uri.starts_with(&format!("/Playlists/{}/Items?", page.playlist))
+                && page.wait_for_reply()
+        });
+        if !success {
             return respond(
                 &mut stream,
                 "503 Service Unavailable",
