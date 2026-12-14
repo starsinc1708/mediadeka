@@ -185,8 +185,10 @@ impl MainView {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
+        let direct = !self.workspace.on_settings();
         self.show_music_page(super::workspace::Page::Settings, window, cx);
         if self.workspace.on_settings() && !self.is_settings_login() && !self.soloist.is_open() {
+            self.settings_direct_entry |= direct;
             if self.settings_section != Some(section) || self.settings_advanced {
                 self.settings_section = Some(section);
                 self.settings_advanced = false;
@@ -214,6 +216,7 @@ impl MainView {
             self.request_workspace_focus(self.settings_advanced_focus.clone());
         } else {
             self.settings_section = None;
+            self.settings_direct_entry = false;
             self.request_workspace_focus(self.settings_sections[section as usize].clone());
         }
         self.reset_settings_scroll();
@@ -305,7 +308,9 @@ impl MainView {
                 Some(section) => self
                     .settings_content(section, home, interactive, compact, window, cx)
                     .into_any_element(),
-                None => self.settings_index(interactive, cx).into_any_element(),
+                None => self
+                    .settings_index(!self.is_settings_login() && !self.soloist.is_open(), cx)
+                    .into_any_element(),
             })
     }
 
@@ -351,7 +356,8 @@ impl MainView {
                                 .track_focus(
                                     &self.settings_sections[index]
                                         .clone()
-                                        .tab_index(20 + index as isize),
+                                        .tab_index(20 + index as isize)
+                                        .tab_stop(interactive),
                                 )
                                 .tab_stop(interactive)
                                 .w_full()
@@ -375,6 +381,9 @@ impl MainView {
                                                     cx,
                                                 ))
                                                 .font_weight(FontWeight::SEMIBOLD)
+                                                .when(interactive, |title| {
+                                                    title.text_color(palette.text())
+                                                })
                                                 .child(title),
                                         )
                                         .child(

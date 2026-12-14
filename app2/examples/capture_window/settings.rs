@@ -1575,6 +1575,11 @@ async fn capture_profile_actions(
     let tree = accessibility(raw, &output.join(format!("{stem}-a11y.json")), cx)?;
     require_settings_focus(&tree, "settings-advanced-heading")?;
     require_node(&tree, "settings-open-diagnostics")?;
+    activate_control(raw, "home-page", cx)?;
+    activate_control(raw, "home-downloads", cx)?;
+    require_node(&route_tree(raw, cx)?, "settings-downloads")?;
+    activate_control(raw, "workspace-back", cx)?;
+    require_node(&route_tree(raw, cx)?, "home-title")?;
     raw.update(cx, |_, window, _| window.remove_window())?;
     Ok(())
 }

@@ -263,12 +263,7 @@ impl MainView {
                         )
                         .on_click(cx.listener(move |view, _, window, cx| {
                             if reconnect {
-                                view.show_music_page(
-                                    crate::ui::workspace::Page::Settings,
-                                    window,
-                                    cx,
-                                );
-                                view.open_settings_connection(retry.provider, window, cx);
+                                view.open_provider_recovery(retry.provider, window, cx);
                             } else {
                                 view.refresh_home_source(retry.clone(), cx);
                             }

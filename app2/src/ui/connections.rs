@@ -13,7 +13,7 @@ use guise::Button;
 
 use crate::{providers::ProviderId, state::ConnectionMaintenance, storage::Store};
 
-use super::{MainView, workspace::Page};
+use super::MainView;
 
 pub(in crate::ui) struct SourceFailure {
     pub(in crate::ui) message: String,
@@ -27,7 +27,7 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.show_music_page(Page::Settings, window, cx);
+        self.show_connections_settings(window, cx);
         self.open_settings_connection(provider, window, cx);
     }
 

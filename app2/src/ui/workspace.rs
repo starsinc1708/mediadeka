@@ -613,6 +613,7 @@ impl MainView {
         if !forward
             && !self.is_settings_login()
             && !self.soloist.is_open()
+            && (!self.settings_direct_entry || self.settings_advanced)
             && self.return_to_settings(cx)
         {
             return;
@@ -787,6 +788,7 @@ impl MainView {
             self.load_antislop_settings(cx);
         } else {
             self.settings_section = None;
+            self.settings_direct_entry = false;
             self.settings_advanced = false;
             self.close_suppression_settings();
             self.close_antislop_settings();
