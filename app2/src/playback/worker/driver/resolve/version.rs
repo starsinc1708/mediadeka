@@ -69,7 +69,9 @@ pub(super) fn file_version(store: Option<&Store>, path: &Path) -> ContentVersion
 
 pub(super) fn record(mut input: Resolved, version: ContentVersion) -> Resolved {
     input.content_version = version;
-    input.reason = format!("{} · {}", input.reason, label(version));
+    if !input.reason.ends_with(label(version)) {
+        input.reason = format!("{} · {}", input.reason, label(version));
+    }
     input
 }
 
@@ -99,10 +101,54 @@ pub(super) fn reviewed_sources(
 pub(super) fn resolve(
     request: &Resolve,
     store: &Store,
+    decision: Decision<'_>,
+    download_started: impl FnOnce(),
+) -> Result<Route, Failure> {
+    select(
+        store,
+        &request.entry,
+        &request.preference,
+        request.prefer_uncensored || request.preference.prefers_explicit(),
+        request.prefetched.as_ref().and_then(Ticket::ready),
+        decision,
+        download_started,
+    )
+}
+
+pub(super) fn prepare(
+    store: &Store,
+    entry: &QueueEntry,
+    preference: &SourcePreference,
+    decision: Decision<'_>,
+) -> Option<Resolved> {
+    match select(
+        store,
+        entry,
+        preference,
+        preference.prefers_explicit(),
+        None,
+        decision,
+        || {},
+    )
+    .ok()?
+    {
+        Route::Ready(input) if input.content_version == ContentVersion::Explicit => Some(*input),
+        _ => None,
+    }
+}
+
+fn select(
+    store: &Store,
+    entry: &QueueEntry,
+    preference: &SourcePreference,
+    prefer_explicit: bool,
+    mut prepared: Option<Resolved>,
     mut decision: Decision<'_>,
     download_started: impl FnOnce(),
 ) -> Result<Route, Failure> {
-    let entry = &request.entry;
+    let preference = preference.without_version();
+    let playback = matches!(decision.preparation, Preparation::Playback);
+    prepared = prepared.filter(|input| input.content_version == ContentVersion::Explicit);
     let recording = sound::recording(&entry.playlist, &entry.track);
     let file = match &entry.track.media {
         Some(Media::File(path)) => Some(path.as_path()),
@@ -115,11 +161,7 @@ pub(super) fn resolve(
             AudioSource::Local
         }
     };
-    let scope = Scope::new(
-        &request.preference,
-        recording.as_ref(),
-        file.map(local_source),
-    );
+    let scope = Scope::new(preference, recording.as_ref(), file.map(local_source));
     let direct_version = file.map_or(ContentVersion::Unknown, |path| {
         file_version(Some(store), path)
     });
@@ -143,7 +185,7 @@ pub(super) fn resolve(
         for path in paths {
             decision.check_cancelled()?;
             let source = local_source(&path);
-            if !scope.admits(source) {
+            if !scope.admits(source) || (!playback && source == AudioSource::Torrent) {
                 continue;
             }
             let direct = file == Some(path.as_path());
@@ -189,7 +231,7 @@ pub(super) fn resolve(
                         local_selection(entry, &path, candidate, Some(store))
                     }
                 }
-                ContentVersion::Unknown if direct && !decision.rejected(&candidate) => {
+                ContentVersion::Unknown if playback && direct && !decision.rejected(&candidate) => {
                     unmarked_file = if source == AudioSource::Torrent {
                         local_original::select(store, entry, &path, candidate, decision.cancelled)
                             .ok()
@@ -211,7 +253,7 @@ pub(super) fn resolve(
         let account = origin_account(store, entry, reference.provider).ok()??;
         Some((reference, account))
     });
-    let refresh = request.prefer_uncensored.then_some(decision.cancelled);
+    let refresh = (playback && prefer_explicit).then_some(decision.cancelled);
     let origin_page = recording.as_ref().and_then(|reference| {
         checked_content_page(
             store,
@@ -233,13 +275,13 @@ pub(super) fn resolve(
             id: reference.id.clone(),
         };
         if scope.admits_provider(reference.provider, &account.profile.id) {
-            if request.prefer_uncensored
+            if prefer_explicit
                 && origin_version != ContentVersion::Explicit
                 && reference.provider == ProviderId::YandexMusic
                 && providers::yandex::uncensored_track_id(&reference.id).is_some()
             {
                 explicit_unavailable = true;
-                if let Some(input) = decision.uncensored(store, entry, &mut None)? {
+                if let Some(input) = decision.uncensored(store, entry, &mut prepared)? {
                     return Ok(ready(&decision, input, ContentVersion::Explicit));
                 }
             }
@@ -289,11 +331,12 @@ pub(super) fn resolve(
     }
     stream_candidates.sort_by_key(|(candidate, _)| scope.rank(candidate));
     for (candidate, evidence) in stream_candidates {
-        if let Some(input) = decision.direct(store, entry, candidate, evidence, &mut None)? {
+        if let Some(input) = decision.direct(store, entry, candidate, evidence, &mut prepared)? {
             return Ok(ready(&decision, input, ContentVersion::Explicit));
         }
     }
-    if !decision.downloads.is_empty()
+    if playback
+        && !decision.downloads.is_empty()
         && let Some(Route::AlbumReady(input, _)) =
             album::ranked_original(store, entry, &mut decision, download_started)?
     {
@@ -304,10 +347,11 @@ pub(super) fn resolve(
     }
 
     decision.uncensored_unavailable();
-    if !explicit_unavailable
+    if playback
+        && !explicit_unavailable
         && origin_version.is_unknown()
         && scope.strict.is_none()
-        && request.rejected.is_empty()
+        && decision.rejected.is_empty()
     {
         let mut fallback = unmarked_file;
         if let Some((reference, account)) = origin
@@ -325,10 +369,7 @@ pub(super) fn resolve(
                 &mut None,
             )?;
         } else if scope.only.is_none()
-            || matches!(
-                request.preference,
-                SourcePreference::Ranked { original: true, .. }
-            )
+            || matches!(preference, SourcePreference::Ranked { original: true, .. })
         {
             fallback = fallback.or_else(|| decision.link(entry, Some(store)));
         }

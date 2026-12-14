@@ -378,7 +378,7 @@ impl Driver {
                 ..
             }) = pending.selected.take()
             && (candidate != Candidate::File
-                || matches!(&pending.source_start.preference, crate::playback::SourcePreference::Ranked {settings, ..} if settings.fallback))
+                || matches!(pending.source_start.preference.without_version(), crate::playback::SourcePreference::Ranked {settings, ..} if settings.fallback))
         {
             let setup_required = matches!(error, Failure::SoloistSetup(_));
             pending.setup_failed |= setup_required;
