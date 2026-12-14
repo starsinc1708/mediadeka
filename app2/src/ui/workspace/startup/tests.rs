@@ -130,24 +130,45 @@ async fn check_independent_startup(cx: &mut AsyncApp) -> gpui::Result<()> {
             window.draw(cx).clear(cx);
             window.simulate_next_frame(cx);
         })?;
-        let ready = window.update(cx, |view, _, cx| {
+        let (ready, diagnostic) = window.update(cx, |view, _, cx| {
             let player = view.player.read(cx);
-            view.home_status_for_capture() == Some("independent")
-                && view.startup_screen_timing_for_capture().is_some()
-                && view.music_page() == Page::Home
-                && view.sidebar_home_source() == (None, None)
-                && view.independent_search_scope(cx)
-                && !player.queue_restore_pending()
-                && player.current().is_none()
-                && matches!(view.player_snapshot.status, crate::playback::Status::Idle)
+            let home = view.home_status_for_capture();
+            let frame_drawn = view.startup_screen_timing_for_capture().is_some();
+            let home_page = view.music_page() == Page::Home;
+            let source = view.sidebar_home_source();
+            let independent_search = view.independent_search_scope(cx);
+            let queue_restore_pending = player.queue_restore_pending();
+            let current_track = player.current().is_some();
+            let status = &view.player_snapshot.status;
+            let ready = home == Some("independent")
+                && frame_drawn
+                && home_page
+                && source == (None, None)
+                && independent_search
+                && !queue_restore_pending
+                && !current_track
+                && matches!(status, crate::playback::Status::Idle);
+            let diagnostic = (ready || Instant::now() >= deadline).then(|| {
+                let dormant = player.dormant();
+                format!(
+                    "home={home:?}, frame_drawn={frame_drawn}, home_page={home_page}, source={source:?}, \
+                     independent_search={independent_search}, queue_restore_pending={queue_restore_pending}, \
+                     current_track={current_track}, status={status:?}, dormant={dormant}"
+                )
+            });
+            (ready, diagnostic)
         })?;
-        if ready {
+        if let Some(diagnostic) = diagnostic {
+            if !ready {
+                return Err(io::Error::other(format!(
+                    "Independent workspace did not open ({diagnostic})"
+                ))
+                .into());
+            }
+            println!("Independent startup ({diagnostic})");
             assert_eq!(telemetry::received().api_requests, requests);
             window.update(cx, |_, window, _| window.remove_window())?;
             return Ok(());
-        }
-        if Instant::now() >= deadline {
-            return Err(io::Error::other("Independent workspace did not open").into());
         }
         cx.background_executor()
             .timer(Duration::from_millis(20))
