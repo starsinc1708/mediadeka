@@ -1233,6 +1233,7 @@ impl MainView {
         use crate::ui::{
             components::entity_link,
             music::detail::hero_motion::{cover_span, shared_artwork},
+            playlist::popup::{MenuKind, track_context_menu},
         };
         let row = &self.history.rows[index];
         let cover_plays = can_resolve(&row.key, &row.track);
@@ -1337,7 +1338,7 @@ impl MainView {
         } else {
             secondary()
         };
-        control
+        let control = control
             .children(visibility)
             .child(artwork)
             .child(
@@ -1444,7 +1445,25 @@ impl MainView {
                         .scroll_to_reveal_item(HEADER_ITEMS + target);
                     cx.stop_propagation();
                 }
-            }))
+            }));
+        let list = self.history.list.clone();
+        track_context_menu(
+            control,
+            MenuKind::History(row.id),
+            cx.entity().downgrade(),
+            move || list.bounds_for_item(HEADER_ITEMS + index),
+        )
+    }
+
+    pub(in crate::ui) fn history_track_entry(&self, id: i64) -> Option<QueueEntry> {
+        let row = self.history.rows.iter().find(|row| row.id == id)?;
+        Some(QueueEntry {
+            playlist: row.key.clone(),
+            playlist_revision: None,
+            recommendations: Vec::new(),
+            index: 0,
+            track: row.track.clone(),
+        })
     }
 
     pub(super) fn play_history_entry(

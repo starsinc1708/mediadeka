@@ -5,8 +5,9 @@ mod track;
 use crate::{tr, trf};
 
 use gpui::{
-    AnyWindowHandle, ClipboardItem, Context, Div, ElementId, EntityId, FocusHandle, KeyDownEvent,
-    Role, ScrollHandle, SharedString, Stateful, Toggled, Window, div, prelude::*, px,
+    AnyWindowHandle, Bounds, ClipboardItem, Context, Div, ElementId, EntityId, FocusHandle,
+    KeyDownEvent, MouseButton, Pixels, Role, ScrollHandle, SharedString, Stateful, Toggled,
+    WeakEntity, Window, div, prelude::*, px,
 };
 use guise::IconName;
 
@@ -48,17 +49,64 @@ const SUBMENU_MAX_HEIGHT: f32 = 360.;
 const MENU_VIEWPORT_FRACTION: f32 = 0.74;
 const LIBRARY_RADIO_PROVIDERS: [ProviderId; 2] = [ProviderId::Spotify, ProviderId::YandexMusic];
 
+pub(in crate::ui) fn track_context_menu(
+    row: Stateful<Div>,
+    kind: MenuKind,
+    view: WeakEntity<MainView>,
+    row_bounds: impl Fn() -> Option<Bounds<Pixels>> + 'static,
+) -> Stateful<Div> {
+    let pointer_view = view.clone();
+    row.aria_keyshortcuts("Shift+F10")
+        .on_mouse_down(MouseButton::Right, move |event, window, cx| {
+            cx.stop_propagation();
+            let anchor = TriggerBounds::default();
+            anchor.set(Bounds::new(event.position, gpui::size(px(1.), px(1.))));
+            let _ = pointer_view.update(cx, |view, cx| {
+                view.show_playlist_menu(kind, anchor, window, cx)
+            });
+        })
+        .on_key_down(move |event, window, cx| {
+            if !event.is_held
+                && ((event.keystroke.key == "f10" && event.keystroke.modifiers.shift)
+                    || event.keystroke.key == "menu")
+                && let Some(bounds) = row_bounds()
+            {
+                cx.stop_propagation();
+                let anchor = TriggerBounds::default();
+                anchor.set(bounds);
+                let _ = view.update(cx, |view, cx| {
+                    view.show_playlist_menu(kind, anchor, window, cx)
+                });
+            }
+        })
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::ui) enum MenuKind {
     Playlist,
     Track(usize),
     LibraryTrack(usize),
     ObjectTrack(usize),
-    ObjectLinks { can_search: bool },
-    ObjectHero { playable: bool },
+    SearchTrack(usize),
+    History(i64),
+    QueueTrack {
+        index: usize,
+        id: usize,
+        revision: u64,
+        removable: bool,
+    },
+    ObjectLinks {
+        can_search: bool,
+    },
+    ObjectHero {
+        playable: bool,
+    },
     NowPlaying,
     Import,
-    Columns { album: bool, date: bool },
+    Columns {
+        album: bool,
+        date: bool,
+    },
 }
 
 pub(super) struct Menu {
@@ -142,6 +190,7 @@ enum Command {
     Refresh,
     ChangeVisibility(PlaylistVisibility),
     RemoveLocalTrack(usize),
+    RemoveQueuedTrack,
     AddFiles(i64),
     ExportLocalPlaylist(i64),
     Import(ImportPaths),
@@ -243,22 +292,17 @@ impl MainView {
             .menu
             .as_ref()
             .is_some_and(|menu| menu.kind == kind);
-        let recording = if let MenuKind::LibraryTrack(index) = kind {
-            self.library_recording(index)
-        } else {
-            None
-        };
+        let recording = self.menu_recording(kind, cx);
         let snapshot = self.library_action_token();
         let activate = cx.listener(move |view, _, window, cx| {
             cx.stop_propagation();
-            if let MenuKind::LibraryTrack(index) = kind
-                && (!view.accepts_library_action(snapshot.as_ref())
-                    || !recording.as_ref().is_some_and(|rendered| {
-                        view.library_recording(index).is_some_and(|current| {
-                            current.playlist == rendered.playlist
-                                && current.track.id == rendered.track.id
-                        })
-                    }))
+            if matches!(kind, MenuKind::LibraryTrack(_))
+                && !view.accepts_library_action(snapshot.as_ref())
+                || kind.is_track()
+                    && !recording.as_ref().is_some_and(|rendered| {
+                        view.menu_recording(kind, cx)
+                            .is_some_and(|current| track::same_menu_entry(&current, rendered))
+                    })
             {
                 return;
             }
@@ -286,10 +330,7 @@ impl MainView {
                 cx,
             )
         } else {
-            let row = matches!(
-                kind,
-                MenuKind::Track(_) | MenuKind::ObjectTrack(_) | MenuKind::LibraryTrack(_)
-            );
+            let row = kind.is_track();
             let size = if row {
                 playlist::metrics::CONTROL_SMALL
             } else {
@@ -490,11 +531,13 @@ impl MainView {
         }
     }
 
-    pub(in crate::ui) fn now_playing_menu_open(&self) -> bool {
-        self.playlist
-            .menu
-            .as_ref()
-            .is_some_and(|menu| menu.kind == MenuKind::NowPlaying)
+    pub(in crate::ui) fn player_track_menu_open(&self) -> bool {
+        self.playlist.menu.as_ref().is_some_and(|menu| {
+            matches!(
+                menu.kind,
+                MenuKind::NowPlaying | MenuKind::QueueTrack { .. }
+            )
+        })
     }
 
     pub(in crate::ui) fn playlist_overlay(
@@ -1254,6 +1297,7 @@ impl MainView {
             self.menu_queue_entry(menu.kind, menu.recording.as_ref())
                 .map(|entry| (menu.kind, entry))
         });
+        let kind = self.playlist.menu.as_ref().map(|menu| menu.kind);
         self.dismiss_playlist_overlay(window, cx);
         match command {
             Command::Queue(action, row) => self.playlist_queue(action, row, cx),
@@ -1263,20 +1307,10 @@ impl MainView {
                 }
             }
             Command::LibraryQueue { next } => {
-                if let Some((_, entry)) = track {
-                    if self.shared_room_accept_entries(std::slice::from_ref(&entry), None, next, cx)
-                    {
-                        return;
-                    }
-                    self.ensure_playlist_favorites(&entry.playlist, cx);
+                if let Some((_, entry)) = track
+                    && self.enqueue_tracks(vec![entry], next, cx) == Some(1)
+                {
                     self.player.update(cx, |bar, cx| {
-                        bar.command(cx, |playback| {
-                            if next {
-                                playback.insert_next(vec![entry]);
-                            } else {
-                                playback.append(vec![entry]);
-                            }
-                        });
                         bar.show_notice(
                             if next {
                                 tr!("playlist.queued-next")
@@ -1343,6 +1377,17 @@ impl MainView {
             Command::PinObject(pin) => self.toggle_pin(pin, cx),
             Command::Refresh => self.refresh_playlist(cx),
             Command::RemoveLocalTrack(index) => self.remove_local_playlist_track(index, cx),
+            Command::RemoveQueuedTrack => {
+                if let Some(MenuKind::QueueTrack {
+                    index,
+                    id,
+                    revision,
+                    ..
+                }) = kind
+                {
+                    self.remove_queue_menu_entry(index, id, revision, window, cx);
+                }
+            }
             Command::AddFiles(id) => self.add_files_to_playlist(id, cx),
             Command::ExportLocalPlaylist(id) => self.export_local_playlist(id, cx),
             Command::Import(kind) => self.choose_playlist_paths(kind, cx),

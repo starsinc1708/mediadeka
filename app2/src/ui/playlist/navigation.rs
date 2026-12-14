@@ -348,6 +348,9 @@ impl MainView {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
+        if self.destination_is_current(&destination) {
+            return;
+        }
         if !matches!(&destination, Destination::Resolve(_)) {
             self.suspend_panel_for_entity(window, cx);
         }

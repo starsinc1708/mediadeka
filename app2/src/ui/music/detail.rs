@@ -327,10 +327,14 @@ impl MainView {
         route
             .music_target()
             .is_some_and(|current| matches(&current.object, current.profile.as_deref()))
-            || self
-                .displayed_music_object()
-                .and_then(|detail| detail.data.as_ref())
-                .is_some_and(|data| matches(&data.page.reference, data.profile.as_deref()))
+            || self.displayed_music_object().is_some_and(|detail| {
+                detail
+                    .data
+                    .iter()
+                    .chain(detail.artist.iter().flat_map(|artist| &artist.sources))
+                    .chain(detail.release.confirmed_sources())
+                    .any(|data| matches(&data.page.reference, data.profile.as_deref()))
+            })
     }
 
     pub(in crate::ui) fn forget_artist_discography(&mut self) {

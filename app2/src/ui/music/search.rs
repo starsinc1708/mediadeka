@@ -22,7 +22,7 @@ use crate::{
         search_cache::{Dispatch, SearchBatch, search_catalogs_in},
         search_identity::PublicEvidence,
     },
-    playback::can_resolve,
+    playback::{QueueEntry, can_resolve},
     providers::{HomeItem, ProviderError, ProviderId},
     ui::{
         MainView,
@@ -33,14 +33,17 @@ use crate::{
         },
         design_system::controls::ControlVariant,
         fluid_glass::tokens,
-        playlist::navigation::Destination,
+        playlist::{navigation::Destination, popup::MenuKind},
         workspace::{MusicTarget, Page, PageState, Route, SearchLocation, SearchResultKey, Target},
     },
 };
 
 use super::{
     FIRST_RESULT_TAB_INDEX, PlaybackAction, SEARCH_COVER, SearchArtwork, SearchRowStyle,
-    detail::playlist_key, heading, prefetch::entry_target, row, run_job, status,
+    detail::{object_entry, playlist_key},
+    heading,
+    prefetch::entry_target,
+    row, run_job, status,
 };
 
 #[cfg(all(test, windows, feature = "capture"))]
@@ -1327,12 +1330,14 @@ impl MainView {
                     &entry.action,
                     cx,
                 );
-                let surface = if current || action.is_some() {
+                let menu = self.search_track_trigger(index, cx);
+                let surface = if current || action.is_some() || menu.is_some() {
                     let result = div()
                         .flex()
                         .items_center()
                         .child(result.flex_1().min_w_0())
-                        .children(action);
+                        .children(action)
+                        .children(menu);
                     row_style.surface(result, current).into_any_element()
                 } else {
                     result.into_any_element()
@@ -1430,10 +1435,22 @@ impl MainView {
                             }
                         }
                     }));
-                with_origins(
+                let surface = if let Some(menu) = self.search_track_trigger(order, cx) {
+                    let result = div()
+                        .flex()
+                        .items_center()
+                        .child(result.flex_1().min_w_0())
+                        .child(menu);
                     row_style
                         .surface(result, current.is_some())
-                        .into_any_element(),
+                        .into_any_element()
+                } else {
+                    row_style
+                        .surface(result, current.is_some())
+                        .into_any_element()
+                };
+                with_origins(
+                    surface,
                     SearchResultKey::Catalog(
                         candidate.page.reference.clone(),
                         candidate.profile.clone(),
@@ -1530,6 +1547,35 @@ impl MainView {
                 ControlVariant::TextAction
                     .text_button(action.variant(Variant::Light), self.glass_controls(cx)),
             )
+    }
+
+    pub(in crate::ui) fn search_track_entry(&self, index: usize) -> Option<QueueEntry> {
+        if self.music_page() != Page::Search {
+            return None;
+        }
+        let search = &self.music.search;
+        if let Some(saved) = search.saved.get(index) {
+            let EntryAction::Track(key, track) = &saved.entry.action else {
+                return None;
+            };
+            return Some(object_entry(key, index, track));
+        }
+        let result = search.candidates.get(index - search.saved.len())?;
+        (result.candidate.page.reference.kind == ObjectKind::Track).then_some(())?;
+        let track = result.candidate.page.tracks.first()?;
+        Some(object_entry(&playlist_key(&result.candidate), index, track))
+    }
+
+    fn search_track_trigger(&self, index: usize, cx: &Context<Self>) -> Option<gpui::Div> {
+        let entry = self.search_track_entry(index)?;
+        Some(self.playlist_menu_trigger(
+            format!("search-track-menu-{index}"),
+            crate::trf!("track.actions-title", title = entry.track.title),
+            500 + index as isize,
+            IconName::Ellipsis,
+            MenuKind::SearchTrack(index),
+            cx,
+        ))
     }
 
     pub(in crate::ui) fn open_saved_search_entry(

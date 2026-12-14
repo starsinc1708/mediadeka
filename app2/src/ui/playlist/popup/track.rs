@@ -4,9 +4,21 @@ impl MenuKind {
     pub(super) fn is_track(self) -> bool {
         matches!(
             self,
-            Self::Track(_) | Self::LibraryTrack(_) | Self::ObjectTrack(_) | Self::NowPlaying
+            Self::Track(_)
+                | Self::LibraryTrack(_)
+                | Self::ObjectTrack(_)
+                | Self::SearchTrack(_)
+                | Self::History(_)
+                | Self::QueueTrack { .. }
+                | Self::NowPlaying
         )
     }
+}
+
+pub(super) fn same_menu_entry(current: &QueueEntry, held: &QueueEntry) -> bool {
+    current.playlist == held.playlist
+        && current.playlist_revision == held.playlist_revision
+        && current.same_recording(held)
 }
 
 impl MainView {
@@ -25,6 +37,18 @@ impl MainView {
             }
             MenuKind::LibraryTrack(index) => self.library_recording(index),
             MenuKind::ObjectTrack(index) => self.object_radio_entry(index),
+            MenuKind::SearchTrack(index) => self.search_track_entry(index),
+            MenuKind::History(id) => self.history_track_entry(id),
+            MenuKind::QueueTrack {
+                index,
+                id,
+                revision,
+                ..
+            } => {
+                let player = self.player.read(cx);
+                let (current_id, entry) = player.queued(index)?;
+                (player.queue_revision() == revision && current_id == id).then(|| entry.clone())
+            }
             MenuKind::NowPlaying => self.player.read(cx).current_entry().cloned(),
             _ => None,
         }
@@ -46,11 +70,8 @@ impl MainView {
     pub(super) fn current_track_menu(&self, menu: &Menu, cx: &Context<Self>) -> bool {
         &menu.route == self.workspace.routes.current()
             && menu.recording.as_ref().is_some_and(|held| {
-                self.menu_recording(menu.kind, cx).is_some_and(|current| {
-                    current.playlist == held.playlist
-                        && current.playlist_revision == held.playlist_revision
-                        && current.same_recording(held)
-                })
+                self.menu_recording(menu.kind, cx)
+                    .is_some_and(|current| same_menu_entry(&current, held))
             })
     }
 
@@ -72,6 +93,13 @@ impl MainView {
             MenuKind::Track(index) => self.playlist_queue(QueueAction::Play, Some(index), cx),
             MenuKind::LibraryTrack(rank) => self.play_library_menu_track(rank, entry, window, cx),
             MenuKind::ObjectTrack(index) => self.play_object_menu_track(index, cx),
+            MenuKind::SearchTrack(_) => self.play_library_track(&entry.playlist, &entry.track, cx),
+            MenuKind::History(_) => self.play_history_entry(entry.playlist, entry.track, cx),
+            MenuKind::QueueTrack { index, .. } => {
+                self.player.update(cx, |bar, cx| {
+                    bar.command(cx, |playback| playback.play_queued(index))
+                });
+            }
             MenuKind::NowPlaying => {
                 if let Some(index) = self.player.read(cx).current_index() {
                     self.player.update(cx, |bar, cx| {
@@ -146,6 +174,19 @@ impl MainView {
                 }),
         );
         items.extend(original_track_item(&recording.track));
+        if matches!(
+            menu.kind,
+            MenuKind::QueueTrack {
+                removable: true,
+                ..
+            }
+        ) {
+            items.push(Item::new(
+                tr!("queue.remove-upcoming"),
+                IconName::Trash,
+                Command::RemoveQueuedTrack,
+            ));
+        }
         if menu.kind == MenuKind::NowPlaying {
             if let Some(destination) = navigation::collection(&recording.playlist)
                 .filter(|destination| !self.destination_is_current(destination))

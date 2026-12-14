@@ -108,6 +108,10 @@ pub(super) struct ReleaseView {
 }
 
 impl ReleaseView {
+    pub(super) fn confirmed_sources(&self) -> impl Iterator<Item = &ScopedPage> {
+        self.profile.iter().flat_map(|profile| &profile.sources)
+    }
+
     pub(super) fn discard_focus_restore(&mut self) {
         self.restore_link = None;
     }

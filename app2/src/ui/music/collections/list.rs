@@ -1536,7 +1536,7 @@ impl MainView {
         }
     }
 
-    pub(in crate::ui::music) fn play_library_track(
+    pub(in crate::ui) fn play_library_track(
         &mut self,
         key: &crate::playlist::PlaylistKey,
         track: &crate::playlist::PlaylistTrack,
