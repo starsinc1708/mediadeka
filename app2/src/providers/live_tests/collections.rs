@@ -5,9 +5,9 @@ use crate::providers::collections::{Collection, CollectionKind, read};
 #[test]
 #[ignore = "reads the selected existing account and compares collection position counts"]
 fn live_saved_playlist_completeness() {
-    use std::collections::{HashMap, HashSet};
+    use std::collections::HashSet;
 
-    use crate::providers::transfer::TransferProvider;
+    use crate::{providers::transfer::TransferProvider, storage::Store};
 
     let (provider, variable) = match std::env::var("MEDIADEKA_COLLECTION_AUDIT_PROVIDER").as_deref()
     {
@@ -24,8 +24,31 @@ fn live_saved_playlist_completeness() {
     assert!(limit > 0);
 
     let cancelled = AtomicBool::new(false);
-    let session = playlists::test_profile(provider, variable, &cancelled);
+    let profile = playlists::profile_snapshot(variable);
+    let store = Store::open(profile.path()).expect("open isolated profile");
+    let account = store
+        .preferred_account(provider)
+        .expect("read account")
+        .expect("existing connection");
+    let credentials = store
+        .credentials(&account)
+        .expect("read saved connection")
+        .expect("existing credentials");
+    let session = Session {
+        provider,
+        profile: account.profile,
+        credentials,
+        capabilities: Capabilities {
+            home: false,
+            profile_selection: false,
+            device_code: false,
+        },
+    };
     let source = TransferProvider::new(&session).expect("account collection adapter");
+    assert!(
+        provider != ProviderId::Spotify || source.uses_native_playlists(),
+        "Spotify needs an existing bound Soloist session (Expired)"
+    );
     let Collection::Playlists(visible) = read(
         &session.credentials,
         &session.profile,
@@ -62,7 +85,9 @@ fn live_saved_playlist_completeness() {
         "| Площадка | Плейлист | Позиций у источника | Позиций в Mediadeka | Недоступно | Расхождение |"
     );
     println!("|---|---|---:|---:|---:|---:|");
-    let mut failures = missing + extra + duplicate_cards;
+    let mut differences = missing + extra + duplicate_cards;
+    let mut order_differences = 0;
+    let mut repeated_positions = 0;
     if start == 0 {
         let expected = source.likes(&cancelled).expect("source favorites");
         let Collection::Liked(actual) = read(
@@ -74,51 +99,75 @@ fn live_saved_playlist_completeness() {
         .expect("collection favorites") else {
             panic!("expected favorite tracks");
         };
-        failures += print_audit_row(provider, "Любимые треки", Some(expected.len()), &actual);
+        differences += print_audit_row(provider, "Любимые треки", expected.len(), &actual);
+        order_differences += expected
+            .iter()
+            .zip(&actual)
+            .filter(|(expected, actual)| match expected.id.as_deref() {
+                Some(id) => {
+                    actual.id != id
+                        || (provider == ProviderId::YandexMusic && actual.media.is_none())
+                        || (expected.title.is_empty() && actual.media.is_some())
+                }
+                None => actual.media.is_some(),
+            })
+            .count();
     }
 
-    let titles = visible
-        .iter()
-        .map(|item| {
-            (
-                playlist_id(provider, item).expect("routable playlist card"),
-                &item.title,
-            )
-        })
-        .collect::<HashMap<_, _>>();
     let mut next = start;
-    for item in expected.iter().skip(start).take(limit) {
-        let title = titles.get(&item.id).copied().unwrap_or(&item.title);
-        let title = audit_title(title);
-        let mut reported = None;
-        match read_playlist_with_progress(
-            provider,
-            Some(&session.credentials),
-            &item.id,
-            &cancelled,
-            &mut |page| {
-                reported = page.total.or(reported);
-                Ok(())
-            },
-        ) {
-            Ok(actual) => {
-                failures += print_audit_row(
+    for (index, item) in expected.iter().enumerate().skip(start).take(limit) {
+        let label = format!("Плейлист {}", index + 1);
+        let result = audit_playlist(&session, &source, &item.id, &cancelled);
+        match result {
+            Ok(audit) => {
+                let class = match audit.header.private {
+                    Some(true) => "приватный",
+                    _ if !audit.header.owned => "сохранённый",
+                    _ => "свой",
+                };
+                differences += print_audit_row(
                     provider,
-                    &title,
-                    item.track_count.or(reported),
-                    &actual.tracks,
+                    &format!("{label} ({class})"),
+                    audit.order.len(),
+                    &audit.actual.tracks,
                 );
+                let mut seen = HashSet::new();
+                repeated_positions += audit
+                    .order
+                    .iter()
+                    .flatten()
+                    .filter(|id| !seen.insert(id.as_str()))
+                    .count();
+                order_differences += audit
+                    .order
+                    .iter()
+                    .zip(&audit.actual.tracks)
+                    .filter(|(expected, actual)| match expected.as_deref() {
+                        Some(id) => {
+                            actual.id != id
+                                || (provider == ProviderId::YandexMusic && actual.media.is_none())
+                                || (provider == ProviderId::Spotify
+                                    && !crate::model::reference::valid_id(
+                                        provider,
+                                        crate::model::ObjectKind::Track,
+                                        id,
+                                    )
+                                    && actual.media.is_some())
+                        }
+                        None => actual.media.is_some(),
+                    })
+                    .count();
             }
             Err(error) => {
                 let expected = item
                     .track_count
                     .map_or_else(|| "—".into(), |count| count.to_string());
                 println!(
-                    "| {} | {title} | {expected} | — | — | {:?} |",
+                    "| {} | {label} | {expected} | — | — | {:?} |",
                     provider.display_name(),
                     error.kind
                 );
-                failures += 1;
+                differences += 1;
                 if matches!(
                     error.kind,
                     ErrorKind::Network | ErrorKind::RateLimited { .. } | ErrorKind::QuotaExceeded
@@ -131,40 +180,68 @@ fn live_saved_playlist_completeness() {
         next += 1;
     }
     println!(
-        "{} · next offset {next}/{}",
+        "{} · next offset {next}/{} · mismatched positions {order_differences} · repeated source positions {repeated_positions}",
         provider.display_name(),
         expected.len()
     );
     assert_eq!(
-        failures, 0,
-        "collection differences or incomplete audit rows"
+        (differences, order_differences),
+        (0, 0),
+        "collection differences or incomplete audit rows",
     );
 }
 
 #[cfg(windows)]
-fn audit_title(title: &str) -> String {
-    title.replace('|', "&#124;").replace(['\r', '\n'], " ")
+struct PlaylistAudit {
+    header: crate::providers::transfer::TransferPlaylist,
+    order: Vec<Option<String>>,
+    actual: crate::model::Playlist,
+}
+
+#[cfg(windows)]
+fn audit_playlist(
+    session: &Session,
+    source: &crate::providers::transfer::TransferProvider,
+    id: &str,
+    cancelled: &AtomicBool,
+) -> Result<PlaylistAudit, ProviderError> {
+    let (header, ordered) = if session.provider == ProviderId::Spotify {
+        let adapter =
+            spotify::PlaylistAdapter::new(&session.credentials, &session.profile, cancelled);
+        let (header, ordered) = adapter.inspect(id, true)?;
+        let ordered = ordered.into_iter().map(|(id, _)| Some(id)).collect();
+        (header, ordered)
+    } else {
+        let source = source.playlist(id, cancelled)?;
+        let ordered = source.tracks.iter().map(|track| track.id.clone()).collect();
+        (source, ordered)
+    };
+    let actual = read_playlist(session.provider, Some(&session.credentials), id, cancelled)?;
+    if header.revision != actual.source_revision {
+        return Err(transport::invalid_response(session.provider));
+    }
+    Ok(PlaylistAudit {
+        header: header.playlist,
+        order: ordered,
+        actual,
+    })
 }
 
 #[cfg(windows)]
 fn print_audit_row(
     provider: ProviderId,
     title: &str,
-    expected: Option<usize>,
+    expected: usize,
     actual: &[crate::model::PlaylistTrack],
 ) -> usize {
     let unavailable = actual.iter().filter(|row| row.media.is_none()).count();
     let count = actual.len();
-    let difference = expected.map_or_else(
-        || "—".into(),
-        |expected| (count as i128 - expected as i128).to_string(),
-    );
-    let source = expected.map_or_else(|| "—".into(), |value| value.to_string());
+    let difference = count as i128 - expected as i128;
     println!(
-        "| {} | {title} | {source} | {count} | {unavailable} | {difference} |",
+        "| {} | {title} | {expected} | {count} | {unavailable} | {difference} |",
         provider.display_name()
     );
-    usize::from(expected != Some(count))
+    usize::from(expected != count)
 }
 
 #[test]
