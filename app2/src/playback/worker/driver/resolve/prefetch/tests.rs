@@ -191,6 +191,18 @@ fn warms_file_bytes_and_drops_expired_audio() {
     ));
     assert_eq!(ticket.snapshot(), PreparationStatus::AudioReady);
     assert_eq!(ticket.ready().is_some(), cfg!(windows));
+    if !cfg!(windows) {
+        ticket.state().value.as_mut().unwrap().stream.source = SoundSource::Cached;
+        assert!(ticket.ready().is_some());
+        ticket
+            .state()
+            .value
+            .as_mut()
+            .unwrap()
+            .stream
+            .content_version = crate::model::ContentVersion::Explicit;
+        assert!(ticket.ready().is_none());
+    }
     ticket.state().value.as_mut().unwrap().expires = Instant::now();
     assert!(ticket.ready().is_none());
     assert_eq!(ticket.snapshot(), PreparationStatus::Waiting);

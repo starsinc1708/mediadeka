@@ -74,13 +74,11 @@ impl PreparedFileGuard {
 fn volume_path(file: &File) -> io::Result<PathBuf> {
     let raw = file.as_raw_handle();
     let flags = FILE_NAME_NORMALIZED | VOLUME_NAME_GUID;
-    // SAFETY: The handle is live and a zero-length query does not write to the null buffer.
     let capacity = unsafe { GetFinalPathNameByHandleW(raw, std::ptr::null_mut(), 0, flags) };
     if capacity == 0 {
         return Err(io::Error::last_os_error());
     }
     let mut buffer = vec![0; capacity as usize];
-    // SAFETY: The handle is live and the buffer has capacity writable UTF-16 elements.
     let length = unsafe { GetFinalPathNameByHandleW(raw, buffer.as_mut_ptr(), capacity, flags) };
     if length == 0 {
         return Err(io::Error::last_os_error());
@@ -94,7 +92,6 @@ fn volume_path(file: &File) -> io::Result<PathBuf> {
 #[cfg(windows)]
 fn file_id(file: &File) -> io::Result<(u64, [u8; 16])> {
     let mut id = FILE_ID_INFO::default();
-    // SAFETY: The handle is live and the writable buffer has the size and layout of FILE_ID_INFO.
     if unsafe {
         GetFileInformationByHandleEx(
             file.as_raw_handle(),

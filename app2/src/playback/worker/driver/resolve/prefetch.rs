@@ -73,7 +73,11 @@ impl Prepared {
 
     fn reusable(&self) -> bool {
         self.fresh()
-            && (self.status != PreparationStatus::AudioReady || self.stream.file_guard.is_some())
+            && (self.status != PreparationStatus::AudioReady
+                || self.stream.file_guard.is_some()
+                || (!cfg!(windows)
+                    && self.stream.source == SoundSource::Cached
+                    && self.stream.content_version.is_unknown()))
     }
 }
 
@@ -387,6 +391,8 @@ impl Prefetch {
             .with_prepared(|prepared| {
                 let source = &prepared.stream;
                 (prepared.status == PreparationStatus::AudioReady
+                    && (!preference.requires_prepared_transition_file()
+                        || source.file_guard.is_some())
                     && matches!(source.source, SoundSource::LocalFile | SoundSource::Cached)
                     && matches!(&source.input, Input::Mpv { url, headers }
                         if headers.is_empty() && Path::new(url).is_absolute()))
