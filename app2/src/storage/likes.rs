@@ -28,10 +28,11 @@ CREATE TABLE liked_remote_change_v75 (
     written_at_ms INTEGER NOT NULL,
     payload TEXT,
     state INTEGER NOT NULL DEFAULT 1 CHECK (state IN (0,1)),
+    confirmed_at_ms INTEGER,
     PRIMARY KEY (provider, profile_id, track_id, state),
     FOREIGN KEY (provider, profile_id) REFERENCES account (provider, profile_id) ON DELETE CASCADE
 ) STRICT;
-INSERT INTO liked_remote_change_v75
+INSERT INTO liked_remote_change_v75(provider,profile_id,track_id,written_at_ms,payload,state)
     SELECT provider, profile_id, track_id, written_at_ms, payload, state FROM liked_remote_change;
 DROP TABLE liked_remote_change;
 ALTER TABLE liked_remote_change_v75 RENAME TO liked_remote_change;";
@@ -509,7 +510,7 @@ impl Store {
         written_at_ms: i64,
     ) -> Result<bool> {
         let changed = self.connect()?.execute(
-            "UPDATE OR REPLACE liked_remote_change SET state=1
+            "UPDATE OR REPLACE liked_remote_change SET state=1,confirmed_at_ms=?6
              WHERE provider=?1 AND profile_id=?2 AND track_id=?3 AND state=0 AND written_at_ms=?4
              AND EXISTS (SELECT 1 FROM account_source JOIN account USING(provider,profile_id)
                  WHERE provider=?1 AND profile_id=?2 AND credential_ref=?5)
@@ -521,6 +522,7 @@ impl Store {
                 track_id,
                 written_at_ms,
                 account.credential_ref,
+                timestamp_ms(),
             ],
         )?;
         Ok(changed == 1)
@@ -645,7 +647,8 @@ impl Store {
         };
         if matches!(saved, super::CatalogSave::Stored { .. }) {
             transaction.execute(
-                "DELETE FROM liked_remote_change WHERE provider=?1 AND profile_id=?2 AND state=1 AND written_at_ms < ?3",
+                "DELETE FROM liked_remote_change WHERE provider=?1 AND profile_id=?2 AND state=1
+                 AND coalesce(confirmed_at_ms, written_at_ms) < ?3",
                 params![provider.as_str(), profile, read_started_ms.saturating_sub(REMOTE_SETTLE_MS)],
             )?;
         }

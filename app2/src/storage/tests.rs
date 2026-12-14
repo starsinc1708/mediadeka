@@ -1793,9 +1793,21 @@ fn pending_remote_like_survives_restart_and_overlays_only_after_confirmation() {
         .unwrap();
     assert!(tracks.is_empty());
 
+    let before_replay = crate::music::likes::timestamp_ms();
     assert!(
         reopened
             .confirm_pending_like(&account, "1", written)
+            .unwrap()
+    );
+    assert!(
+        reopened
+            .save_liked_snapshot(
+                &account,
+                "US",
+                "liked",
+                before_replay,
+                &mut crate::providers::collections::Collection::Liked(Vec::new()),
+            )
             .unwrap()
     );
     assert!(reopened.pending_remote_likes(&account).unwrap().is_empty());
