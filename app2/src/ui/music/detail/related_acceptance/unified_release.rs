@@ -487,8 +487,12 @@ async fn verify_window(
         );
         assert_eq!(view.workspace.routes.selection(), selection);
         assert_eq!(
-            view.workspace.routes.current().catalog_id(),
-            Some(&standard_catalog_id)
+            view.workspace
+                .routes
+                .current()
+                .catalog_id()
+                .map(|id| id.as_str()),
+            Some(standard_catalog_id.as_str())
         );
         view.open_music_target(
             MusicTarget {
