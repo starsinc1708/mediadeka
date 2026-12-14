@@ -2721,8 +2721,10 @@ impl PlaylistsSection {
                     || track.added.is_empty()
                     || track.duration.is_some_and(|duration| duration <= 0)
                     || track.embedded_cover_sha256.as_ref().is_some_and(|digest| {
-                        crate::acquisition::import::cover_locator(Path::new(&track.path), digest)
-                            .is_none()
+                        digest.len() != 64
+                            || !digest
+                                .bytes()
+                                .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
                     })
                 {
                     return Err(StoreError::BackupInvalid);
