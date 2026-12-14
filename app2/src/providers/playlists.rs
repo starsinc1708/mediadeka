@@ -57,9 +57,9 @@ pub(crate) fn read_playlist_with_progress(
             youtube::playlist_with_progress(credentials, id, cancelled, progress)
         }
         (ProviderId::YandexMusic, Some(Credentials::YandexMusic { access_token, .. })) => {
-            yandex::playlist(Some(access_token), id, cancelled)
+            yandex::playlist(Some(access_token), id, cancelled, progress)
         }
-        (ProviderId::YandexMusic, None) => yandex::playlist(None, id, cancelled),
+        (ProviderId::YandexMusic, None) => yandex::playlist(None, id, cancelled, progress),
         (ProviderId::SoundCloud, Some(Credentials::SoundCloud { token, client_id })) => {
             soundcloud::playlist_with_progress(token, client_id, id, cancelled, progress)
         }
