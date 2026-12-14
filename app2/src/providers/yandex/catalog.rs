@@ -1,4 +1,7 @@
-use std::{collections::HashSet, sync::atomic::AtomicBool};
+use std::{
+    collections::{BTreeSet, HashSet},
+    sync::atomic::AtomicBool,
+};
 
 use chrono::DateTime;
 use serde_json::Value;
@@ -126,12 +129,11 @@ fn read_artist_release_pages(
     cancelled: &AtomicBool,
     mut load: impl FnMut(usize) -> Result<Value, ProviderError>,
 ) -> Result<(), ProviderError> {
-    let mut progress: ArtistReleaseProgress = page
+    let start = page
         .artist_details
         .as_ref()
-        .and_then(|details| details.release_progress)
-        .unwrap_or_default();
-    let start = progress.next_page;
+        .and_then(|details| details.release_progress.as_ref())
+        .map_or(0, |progress| progress.next_page);
     for number in start..start.saturating_add(ARTIST_RELEASE_MAX_PAGES) {
         check_cancelled(cancelled)?;
         let response = load(number)?;
@@ -146,37 +148,53 @@ fn read_artist_release_pages(
         {
             return Err(invalid_response(PROVIDER));
         }
+        let progress = page
+            .artist_details
+            .as_ref()
+            .and_then(|details| details.release_progress.as_ref());
+        let saved_total = progress.and_then(|progress| progress.total);
         let total = pager_integer(&pager["total"])?;
         if total
-            .zip(progress.total)
+            .zip(saved_total)
             .is_some_and(|(new, saved)| new != saved)
         {
             return Err(invalid_response(PROVIDER));
         }
-        progress.total = total.or(progress.total);
-        progress.received = progress.received.saturating_add(releases.len());
-        let end = progress
-            .total
-            .map_or(releases.len() < ARTIST_RELEASE_PAGE_SIZE, |total| {
-                progress.received == total
-            });
-        if progress
-            .total
-            .is_some_and(|total| progress.received > total)
-            || (releases.is_empty() && !end)
-        {
+        let mut ids = BTreeSet::new();
+        for release in releases {
+            let id = numeric_id(&release["id"])
+                .and_then(|id| id.parse::<u64>().ok())
+                .ok_or_else(|| invalid_response(PROVIDER))?;
+            if field(release, "title").is_none()
+                || progress.is_some_and(|progress| progress.seen.contains(&id))
+                || !ids.insert(id)
+            {
+                return Err(invalid_response(PROVIDER));
+            }
+        }
+        let total = total.or(saved_total);
+        let received = progress.map_or(0, |progress| progress.seen.len()) + ids.len();
+        let end = total.map_or(ids.len() < ARTIST_RELEASE_PAGE_SIZE, |total| {
+            received == total
+        });
+        if total.is_some_and(|total| received > total) || (ids.is_empty() && !end) {
             return Err(invalid_response(PROVIDER));
         }
         add_artist_releases(page, releases.iter());
         let details = page
             .artist_details
             .get_or_insert_with(ArtistDetails::default);
+        let progress = details
+            .release_progress
+            .get_or_insert_with(ArtistReleaseProgress::default);
         progress.next_page = number + 1;
-        details.release_progress = Some(progress);
+        progress.total = total;
         details.releases_extended = end;
         if end {
+            progress.seen.clear();
             break;
         }
+        progress.seen.append(&mut ids);
     }
     Ok(())
 }
@@ -198,11 +216,11 @@ pub(in crate::providers) fn can_continue_artist_releases(
     let start = previous
         .artist_details
         .as_ref()
-        .and_then(|details| details.release_progress)
+        .and_then(|details| details.release_progress.as_ref())
         .map_or(0, |progress| progress.next_page);
     latest.artist_details.as_ref().is_some_and(|details| {
         !details.releases_extended
-            && details.release_progress.is_some_and(|progress| {
+            && details.release_progress.as_ref().is_some_and(|progress| {
                 progress.next_page >= start.saturating_add(ARTIST_RELEASE_MAX_PAGES)
             })
     })
@@ -630,13 +648,29 @@ mod tests {
         assert_eq!(page.releases.len(), 50);
         let details = page.artist_details.as_ref().unwrap();
         assert!(!details.releases_extended);
-        assert_eq!(details.release_progress.unwrap().next_page, 1);
-        let mut malformed = response;
+        assert_eq!(details.release_progress.as_ref().unwrap().next_page, 1);
+        let mut malformed = response.clone();
         malformed["result"]["pager"] = serde_json::json!({"page": "1", "total": "x"});
         assert!(
             read_artist_release_pages(&mut page, &cancelled, |_| Ok(malformed.clone())).is_err()
         );
+        let mut duplicated = response;
+        duplicated["result"]["pager"]["page"] = serde_json::json!("1");
+        assert!(
+            read_artist_release_pages(&mut page, &cancelled, |_| Ok(duplicated.clone())).is_err()
+        );
+        let malformed_release = serde_json::json!({"result": {
+            "albums": [{"id": 51, "title": "New edition"}, {"id": 52}],
+            "pager": {"page": 1, "total": 301}
+        }});
+        assert!(
+            read_artist_release_pages(&mut page, &cancelled, |_| Ok(malformed_release.clone()))
+                .is_err()
+        );
         assert_eq!(page.releases.len(), 50);
+        let details = page.artist_details.unwrap();
+        assert!(!details.releases_extended);
+        assert_eq!(details.release_progress.unwrap().seen.len(), 50);
     }
 
     #[test]

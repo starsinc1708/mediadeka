@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -98,11 +98,11 @@ pub(crate) struct ArtistDetails {
     pub release_is_single: BTreeMap<String, bool>,
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub(crate) struct ArtistReleaseProgress {
     pub next_page: usize,
-    pub received: usize,
     pub total: Option<usize>,
+    pub seen: BTreeSet<u64>,
 }
 
 impl ArtistDetails {
