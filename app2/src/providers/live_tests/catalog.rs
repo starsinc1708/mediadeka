@@ -8,6 +8,94 @@ use crate::{
 
 use super::playlists::{profile_snapshot, test_profile};
 
+#[derive(serde::Deserialize)]
+struct ReleaseSample {
+    label: String,
+    reference: ObjectRef,
+    recordings: Vec<String>,
+}
+
+#[test]
+#[ignore = "reads a bounded release sample with saved connections in an isolated profile"]
+fn live_catalog_release_sample() {
+    let path = std::env::var_os("MEDIADEKA_RELEASE_SAMPLE").expect("release sample JSON path");
+    let cases: Vec<ReleaseSample> =
+        serde_json::from_slice(&std::fs::read(path).expect("read release sample JSON"))
+            .expect("decode release sample");
+    assert!(!cases.is_empty() && cases.len() <= 16);
+    let snapshot = profile_snapshot("MEDIADEKA_CATALOG_TEST_PROFILE");
+    let store = Store::open(snapshot.path()).expect("open isolated profile");
+    let cancelled = AtomicBool::new(false);
+    let mut credentials = std::collections::BTreeMap::new();
+    let mut stopped = std::collections::BTreeSet::new();
+    let mut failures = 0;
+    for case in cases {
+        let provider = case.reference.provider;
+        assert_eq!(case.reference.kind, ObjectKind::Album);
+        assert!(!case.recordings.is_empty());
+        if stopped.contains(&provider) {
+            println!("{} {provider:?} SKIP after source error", case.label);
+            failures += 1;
+            continue;
+        }
+        let Some(grant) = credentials.entry(provider).or_insert_with(|| {
+            let account = store.preferred_account(provider).ok()??;
+            store.credentials(&account).ok().flatten()
+        }) else {
+            println!("{} {provider:?} BLOCKED no saved connection", case.label);
+            stopped.insert(provider);
+            failures += 1;
+            continue;
+        };
+        let started = std::time::Instant::now();
+        let page = match catalog::read(&case.reference, Some(grant), &cancelled) {
+            Ok(page) => page,
+            Err(error) => {
+                println!("{} {provider:?} FAIL {:?}", case.label, error.kind);
+                if matches!(
+                    error.kind,
+                    crate::providers::ErrorKind::Network
+                        | crate::providers::ErrorKind::RateLimited { .. }
+                        | crate::providers::ErrorKind::QuotaExceeded
+                        | crate::providers::ErrorKind::Expired
+                        | crate::providers::ErrorKind::Revoked
+                ) {
+                    stopped.insert(provider);
+                }
+                failures += 1;
+                continue;
+            }
+        };
+        let actual = page
+            .tracks
+            .iter()
+            .map(|row| row.id.split(':').next().unwrap_or_default());
+        let ordered = actual.eq(case.recordings.iter().map(String::as_str));
+        let bound = page
+            .tracks
+            .iter()
+            .all(|row| row.album_ref.as_ref() == Some(&case.reference));
+        let count = page
+            .release_details
+            .as_ref()
+            .and_then(|details| details.track_count);
+        let unavailable = page.tracks.iter().filter(|row| row.media.is_none()).count();
+        let passed = page.reference == case.reference
+            && ordered
+            && bound
+            && count == Some(case.recordings.len());
+        failures += usize::from(!passed);
+        println!(
+            "{} {provider:?} expected={} loaded={} reported={count:?} ordered={ordered} bound={bound} unavailable={unavailable} elapsed_ms={}",
+            case.label,
+            case.recordings.len(),
+            page.tracks.len(),
+            started.elapsed().as_millis()
+        );
+    }
+    assert_eq!(failures, 0, "release cases that failed or were blocked");
+}
+
 fn saved_catalog_connection(provider: ProviderId) -> Credentials {
     saved_catalog_profile(provider).1
 }
