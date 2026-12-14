@@ -19,6 +19,7 @@ sources:
   - app2/src/providers/spotify/librespot.rs
   - app2/src/telemetry/diagnostics/spotify.rs
   - app2/src/providers/spotify/collection.rs
+  - app2/src/providers/spotify/playlist.rs
   - app2/src/providers/spotify/likes.rs
   - app2/src/providers/spotify/radio.rs
   - app2/src/providers/spotify/pathfinder.rs
@@ -239,6 +240,11 @@ Client ID проверяется отдельно и не применяется
 отключения неактуальные слоты закрываются и будят ожидающие обращения.
 Проверка читает состояние хранилища и обнаруживает смену привязки из
 другого процесса.
+
+При чтении состава плейлиста и любимых треков Spotify сохраняются позиции
+удалённых записей. Временная ошибка строки в пакетном ответе метаданных
+прерывает обновление. Уже подтверждённый снимок остаётся доступен, пока
+повторное чтение не завершится успешно.
 
 #### Граница полок Spotify Made for You (TIM-134)
 
