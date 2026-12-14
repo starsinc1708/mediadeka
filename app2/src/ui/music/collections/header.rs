@@ -777,12 +777,21 @@ impl MainView {
             })
             .child(
                 action(
+                    "library-selection-next",
+                    crate::tr!("playlist.play-next"),
+                    40,
+                    IconName::ListStart,
+                )
+                .on_activate(cx.listener(|view, _, _, cx| view.selection_add_to_queue(true, cx))),
+            )
+            .child(
+                action(
                     "library-selection-queue",
                     crate::tr!("library.selection-queue"),
                     41,
                     IconName::ListMusic,
                 )
-                .on_activate(cx.listener(|view, _, _, cx| view.selection_add_to_queue(cx))),
+                .on_activate(cx.listener(|view, _, _, cx| view.selection_add_to_queue(false, cx))),
             )
             .child(
                 action(

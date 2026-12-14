@@ -12,10 +12,10 @@ use crate::{
         library::{EntryAction, EntryKey, playlist_destinations},
         likes::{self, Subject},
     },
-    playback::{QueueEntry, can_resolve},
+    playback::QueueEntry,
     playlist::{PlaylistKey, PlaylistTrack},
     storage::Store,
-    ui::{MainView, music::PlaybackAction},
+    ui::MainView,
 };
 
 use super::Library;
@@ -265,21 +265,12 @@ impl MainView {
         }
     }
 
-    pub(super) fn selection_add_to_queue(&mut self, cx: &mut Context<Self>) {
-        let tracks = self.music.collections.selection_tracks();
+    pub(super) fn selection_add_to_queue(&mut self, next: bool, cx: &mut Context<Self>) {
+        let tracks = self.music.collections.selection_queue_entries();
         let total = tracks.len();
-        let playable: Vec<_> = tracks
-            .iter()
-            .filter(|(key, track)| can_resolve(key, track))
-            .collect();
-        let done = playable.len();
-        if done > 0 {
-            self.play_music_tracks(
-                playable.iter().map(|(key, track)| (key.clone(), track)),
-                PlaybackAction::Append,
-                cx,
-            );
-        }
+        let Some(done) = self.enqueue_tracks(tracks, next, cx) else {
+            return;
+        };
         self.selection_notice(
             "library.selection-queued",
             &[("done", &done), ("total", &total)],

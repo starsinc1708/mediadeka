@@ -163,12 +163,25 @@ impl MainView {
             .when(playable, |bar| {
                 bar.child(
                     action(
+                        "playlist-selection-next",
+                        tr!("playlist.play-next"),
+                        35,
+                        IconName::ListStart,
+                    )
+                    .on_activate(
+                        cx.listener(|view, _, _, cx| view.queue_playlist_selection(true, cx)),
+                    ),
+                )
+                .child(
+                    action(
                         "playlist-selection-queue",
                         tr!("library.selection-queue"),
                         36,
                         IconName::ListMusic,
                     )
-                    .on_activate(cx.listener(|view, _, _, cx| view.queue_playlist_selection(cx))),
+                    .on_activate(
+                        cx.listener(|view, _, _, cx| view.queue_playlist_selection(false, cx)),
+                    ),
                 )
             })
             .when((1..=256).contains(&count), |bar| {
@@ -230,7 +243,7 @@ impl MainView {
             )
     }
 
-    fn queue_playlist_selection(&mut self, cx: &mut Context<Self>) {
+    fn queue_playlist_selection(&mut self, next: bool, cx: &mut Context<Self>) {
         let Some(open) = &self.playlist.open else {
             return;
         };
@@ -241,20 +254,11 @@ impl MainView {
             .filter_map(|row| open.queue_entry(row))
             .collect::<Vec<_>>();
         let count = self.playlist.selection.rows.len();
-        let done = entries.len();
-        if done == 0 {
-            return;
+        if let Some(done) = self.enqueue_tracks(entries, next, cx) {
+            let notice = trf!("library.selection-queued", done = done, total = count);
+            self.player
+                .update(cx, |bar, cx| bar.show_notice(notice, cx));
         }
-        if self.player.read(cx).in_shared_room() {
-            self.shared_room_accept_entries(&entries, None, false, cx);
-        } else {
-            self.player.update(cx, |bar, cx| {
-                bar.command(cx, |playback| playback.append(entries));
-            });
-        }
-        let notice = trf!("library.selection-queued", done = done, total = count);
-        self.player
-            .update(cx, |bar, cx| bar.show_notice(notice, cx));
         self.dismiss_playlist_selection(cx);
     }
 }

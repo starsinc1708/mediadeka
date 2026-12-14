@@ -46,6 +46,11 @@ impl Target {
     pub(crate) fn provider_profile(&self) -> (ProviderId, &str) {
         (self.account.provider, &self.account.profile.id)
     }
+
+    pub(crate) fn is_playlist(&self, key: &PlaylistKey) -> bool {
+        matches!(key, PlaylistKey::Source { provider, profile: Some(profile), id }
+            if self.provider_profile() == (*provider, profile.as_str()) && &self.playlist == id)
+    }
 }
 
 fn destination_name(account: &Account) -> String {

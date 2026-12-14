@@ -14,6 +14,7 @@ use crate::{
     storage::PanelTab,
     ui::{
         components::{
+            entity_link,
             glass_control::Tone,
             music::{fluid_cover, time_label},
         },
@@ -26,6 +27,7 @@ use crate::{
             tokens::{SECONDARY, contrast, size, space, text},
         },
         panel,
+        playlist::{navigation, popup::MenuKind},
         theme::secondary,
         workspace::{MusicTarget, Page},
     },
@@ -307,7 +309,21 @@ impl MainView {
                     bar.current_entry()
                         .into_iter()
                         .chain(bar.upcoming())
-                        .map(queue_track),
+                        .enumerate()
+                        .map(|(offset, entry)| {
+                            let index = (bar.current_index().unwrap_or_default() + offset)
+                                % queue_count.max(1);
+                            let kind = bar
+                                .queued(index)
+                                .filter(|(_, queued)| std::ptr::eq(*queued, entry))
+                                .map(|(id, _)| MenuKind::QueueTrack {
+                                    index,
+                                    id,
+                                    revision: bar.queue_revision(),
+                                    removable: false,
+                                });
+                            self.home_preview_track(entry, offset, kind, cx)
+                        }),
                 )
                 .into_any_element()
         });
@@ -437,6 +453,51 @@ impl MainView {
             self.open_panel(PanelTab::Queue, false, window, cx);
         }
     }
+
+    fn home_preview_track(
+        &self,
+        entry: &crate::playback::QueueEntry,
+        offset: usize,
+        kind: Option<MenuKind>,
+        cx: &Context<Self>,
+    ) -> Div {
+        let track = &entry.track;
+        let order = QUEUE_ORDER + 1 + offset as isize;
+        let id = format!("home-queue-track-{offset}");
+        let title = entity_link::text(
+            div()
+                .truncate()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_size(px(text::BODY)),
+            &id,
+            &track.title,
+            navigation::track_destination(&entry.playlist, track),
+            order,
+            cx,
+        );
+        let attribution = entity_link::artist_list(
+            div()
+                .min_w_0()
+                .text_size(px(text::METADATA))
+                .text_color(secondary()),
+            &format!("{id}-artist"),
+            order,
+            navigation::artists(&entry.playlist, track),
+            |node, id, name, target, order| {
+                entity_link::text(node, id, name, Some(target), order, cx)
+            },
+        );
+        queue_track(entry, title, attribution).when_some(kind, |row, kind| {
+            row.child(self.playlist_menu_trigger(
+                format!("{id}-menu"),
+                crate::trf!("track.actions-title", title = track.title),
+                guise::IconName::Ellipsis,
+                order,
+                kind,
+                cx,
+            ))
+        })
+    }
 }
 
 fn queue_preview(title: String) -> Stateful<Div> {
@@ -469,7 +530,11 @@ fn service_edge(width: f32, height: f32) -> f32 {
         .clamp(16., (height - 650.).clamp(144., 304.))
 }
 
-fn queue_track(entry: &crate::playback::QueueEntry) -> Div {
+fn queue_track(
+    entry: &crate::playback::QueueEntry,
+    title: gpui::AnyElement,
+    attribution: Div,
+) -> Div {
     let track = &entry.track;
     div()
         .w_full()
@@ -490,20 +555,8 @@ fn queue_track(entry: &crate::playback::QueueEntry) -> Div {
                 .flex()
                 .flex_col()
                 .gap(px(2.))
-                .child(
-                    div()
-                        .truncate()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_size(px(text::BODY))
-                        .child(track.title.clone()),
-                )
-                .child(
-                    div()
-                        .truncate()
-                        .text_size(px(text::METADATA))
-                        .text_color(secondary())
-                        .child(track.artist.clone()),
-                ),
+                .child(title)
+                .child(attribution),
         )
         .children(track.duration.map(|duration| {
             div()

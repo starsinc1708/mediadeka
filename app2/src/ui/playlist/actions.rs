@@ -705,6 +705,10 @@ impl MainView {
                 entry
             })
             .collect::<Vec<_>>();
+        if !play {
+            self.enqueue_tracks(entries, matches!(action, QueueAction::Next), cx);
+            return;
+        }
         if self.player.read(cx).in_shared_room() {
             if !matches!(action, QueueAction::Shuffle) {
                 self.shared_room_accept_entries(
@@ -739,9 +743,35 @@ impl MainView {
                     Some(plan) => playback.shuffle_collection(entries, plan),
                     None => playback.play_shuffled(entries),
                 },
-                QueueAction::Next => playback.insert_next(entries),
-                QueueAction::End => playback.append(entries),
+                QueueAction::Next | QueueAction::End => {}
             })
         });
+    }
+
+    pub(in crate::ui) fn enqueue_tracks(
+        &mut self,
+        mut entries: Vec<crate::playback::QueueEntry>,
+        next: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<usize> {
+        entries.retain(crate::playback::QueueEntry::is_playable);
+        let count = entries.len();
+        if count == 0 {
+            return Some(0);
+        }
+        if self.shared_room_accept_entries(&entries, None, next, cx) {
+            return None;
+        }
+        self.ensure_playlist_favorites(&entries[0].playlist, cx);
+        self.player.update(cx, |bar, cx| {
+            bar.command(cx, |playback| {
+                if next {
+                    playback.insert_next(entries);
+                } else {
+                    playback.append(entries);
+                }
+            });
+        });
+        Some(count)
     }
 }

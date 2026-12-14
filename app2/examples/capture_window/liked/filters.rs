@@ -446,8 +446,8 @@ pub(super) async fn check(
         require(node(&actions, id).is_some(), "Не найдена команда трека.")?;
     }
     require(
-        active_menu_item(&actions, "track-radio-action"),
-        "Первый пункт меню должен открывать радио.",
+        active_menu_item(&actions, "track-play-action"),
+        "Первый пункт меню должен запускать выбранный трек.",
     )?;
     key(raw, "down", cx)?;
     let next = accessibility(raw, &directory.join("tracks-menu-next-a11y.json"), cx)?;

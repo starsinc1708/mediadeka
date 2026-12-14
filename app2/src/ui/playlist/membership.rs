@@ -32,6 +32,7 @@ pub(super) struct PlaylistMembershipMenu {
 
 pub(super) struct LocalMembership {
     track: PlaylistTrack,
+    current_playlist: Option<i64>,
     pub rows: Option<Result<VisibleRows<ManualPlaylistMembership>, String>>,
     query: Option<Request>,
     pub pending: Option<i64>,
@@ -161,6 +162,7 @@ impl PlaylistMembershipMenu {
     pub(super) fn new(
         local: Option<PlaylistTrack>,
         recordings: Vec<QueueEntry>,
+        current_playlist: Option<PlaylistKey>,
         cx: &mut Context<MainView>,
     ) -> Self {
         let search = cx.new(|cx| {
@@ -193,9 +195,14 @@ impl PlaylistMembershipMenu {
                 view.reset_track_playlist_selection(cx);
             }
         });
+        let current_local = match &current_playlist {
+            Some(PlaylistKey::Local(id)) => Some(*id),
+            _ => None,
+        };
         let local = local.map(|track| LocalMembership {
-            query: Some(read_local(&track, cx)),
+            query: Some(read_local(&track, current_local, cx)),
             track,
+            current_playlist: current_local,
             rows: None,
             pending: None,
             error: None,
@@ -207,7 +214,12 @@ impl PlaylistMembershipMenu {
             let check = work.clone();
             let result = crate::runtime::network()
                 .spawn(move || {
-                    playlist_destinations::choices(&recordings, &check).map(RemoteMembership::new)
+                    playlist_destinations::choices(&recordings, &check).map(|mut choices| {
+                        if let Some(key) = &current_playlist {
+                            choices.targets.retain(|target| !target.is_playlist(key));
+                        }
+                        RemoteMembership::new(choices)
+                    })
                 })
                 .await;
             let _ = view.update(cx, |view, cx| {
@@ -253,7 +265,7 @@ fn is_request(request: &Option<Request>, token: &Arc<AtomicBool>) -> bool {
         .is_some_and(|request| Arc::ptr_eq(&request.cancelled, token))
 }
 
-fn read_local(track: &PlaylistTrack, cx: &mut Context<MainView>) -> Request {
+fn read_local(track: &PlaylistTrack, current: Option<i64>, cx: &mut Context<MainView>) -> Request {
     let path = local_path(track).unwrap_or_default().to_owned();
     let cancelled = Arc::new(AtomicBool::new(false));
     let work = cancelled.clone();
@@ -266,7 +278,10 @@ fn read_local(track: &PlaylistTrack, cx: &mut Context<MainView>) -> Request {
                 }
                 Store::open_default()
                     .and_then(|store| store.manual_playlist_memberships(&path))
-                    .map(|rows| VisibleRows::new(rows, local_tokens))
+                    .map(|mut rows| {
+                        rows.retain(|row| Some(row.id) != current);
+                        VisibleRows::new(rows, local_tokens)
+                    })
                     .map_err(|error| error.to_string())
             })
             .await;
@@ -473,10 +488,14 @@ impl MainView {
                                 }
                             }
                         }
-                        (Ok(_), _) => local.query = Some(read_local(&local.track, cx)),
+                        (Ok(_), _) => {
+                            local.query =
+                                Some(read_local(&local.track, local.current_playlist, cx));
+                        }
                         (Err(error), _) => {
                             local.error = Some(error.clone());
-                            local.query = Some(read_local(&local.track, cx));
+                            local.query =
+                                Some(read_local(&local.track, local.current_playlist, cx));
                             local.rows = None;
                         }
                     }

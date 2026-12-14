@@ -32,7 +32,10 @@ use crate::{
         fluid_glass::{artwork::Seed, tokens as fluid},
         music::detail::hero_motion::painted_fragment,
         player::PlayerBar,
-        playlist::artwork::track_cover,
+        playlist::{
+            artwork::track_cover,
+            popup::{MenuKind, track_context_menu},
+        },
         theme::{
             ACCENT, ELEVATED, PLAYER_PANEL_CURRENT, PLAYER_PANEL_HOVER, playlist,
             playlist::metrics, secondary,
@@ -278,6 +281,7 @@ impl MainView {
 
     fn queue_rows(&self, count: usize, on_playlist: bool, cx: &Context<Self>) -> Stateful<Div> {
         let bar = self.player.downgrade();
+        let view = cx.entity().downgrade();
         let player = self.player.read(cx);
         let current_index = player.current_index();
         let revision = player.queue_revision();
@@ -459,7 +463,6 @@ impl MainView {
                                     }
                                 }));
                             row.child(remove)
-                                .aria_keyshortcuts("Alt+ArrowUp Alt+ArrowDown Delete")
                                 .on_drag(data, move |row, offset, window, cx| {
                                     let Some(bounds) = row_bounds(&list, row.index, row.current)
                                     else {
@@ -504,6 +507,21 @@ impl MainView {
                                         }
                                     },
                                 ))
+                        });
+                        let context_list = list_state.clone();
+                        let row = track_context_menu(
+                            row,
+                            MenuKind::QueueTrack {
+                                index,
+                                id,
+                                revision,
+                                removable: data.can_move() && !bar.in_shared_room(),
+                            },
+                            view.clone(),
+                            move || row_bounds(&context_list, index, current_index),
+                        )
+                        .when(data.can_move(), |row| {
+                            row.aria_keyshortcuts("Shift+F10 Alt+ArrowUp Alt+ArrowDown Delete")
                         });
                         let row = if !reduced && data.can_move() {
                             painted_fragment(row, queue_span(id), None)
@@ -559,6 +577,34 @@ impl MainView {
                         .bg(style.title(true)),
                 )
             })
+    }
+}
+
+impl MainView {
+    pub(in crate::ui) fn remove_queue_menu_entry(
+        &mut self,
+        index: usize,
+        id: usize,
+        revision: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let deletion = DeleteUpcoming {
+            motion: self.panel.queue_motion.clone(),
+            list: self.panel.queue_list.clone(),
+            panel_focus: self.panel.focus.clone(),
+            row_focuses: self.panel.queue_focus.handles(),
+            animated: !self.reduced_motion && !cx.reduce_motion(),
+        };
+        self.player.update(cx, |bar, cx| {
+            let row = Row {
+                index,
+                id,
+                revision,
+                current: bar.current_index(),
+            };
+            deletion.apply(bar, row, window, cx);
+        });
     }
 }
 
