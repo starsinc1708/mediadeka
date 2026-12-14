@@ -79,7 +79,10 @@ pub(super) fn reviewed_sources(
     store: &Store,
     entry: &QueueEntry,
 ) -> impl Iterator<Item = (Candidate, &'static str)> {
-    let origin = cached_recording_version(store, entry);
+    let origin = match &entry.track.media {
+        Some(Media::File(path)) => file_version(Some(store), path),
+        _ => cached_recording_version(store, entry),
+    };
     sound::confirmed_version_streams(store, &entry.playlist, &entry.track)
         .into_iter()
         .take(MAX_ALTERNATES)
@@ -148,7 +151,9 @@ fn select(
 ) -> Result<Route, Failure> {
     let preference = preference.without_version();
     let playback = matches!(decision.preparation, Preparation::Playback);
-    prepared = prepared.filter(|input| input.content_version == ContentVersion::Explicit);
+    prepared = prepared.filter(|input| {
+        input.content_version == ContentVersion::Explicit && !decision.rejected(&input.candidate)
+    });
     let recording = sound::recording(&entry.playlist, &entry.track);
     let file = match &entry.track.media {
         Some(Media::File(path)) => Some(path.as_path()),
@@ -250,10 +255,15 @@ fn select(
     }
 
     let origin = recording.as_ref().and_then(|reference| {
-        let account = origin_account(store, entry, reference.provider).ok()??;
-        Some((reference, account))
+        match origin_account(store, entry, reference.provider) {
+            Ok(account) => account.map(|account| (reference, account)),
+            Err(error) => {
+                decision.note(format!("{}: {error}", reference.provider.display_name()));
+                None
+            }
+        }
     });
-    let refresh = (playback && prefer_explicit).then_some(decision.cancelled);
+    let refresh = (playback && prefer_explicit && prepared.is_none()).then_some(decision.cancelled);
     let origin_page = recording.as_ref().and_then(|reference| {
         checked_content_page(
             store,
