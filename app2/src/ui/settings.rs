@@ -521,14 +521,18 @@ impl MainView {
                     )
                     .track_focus(&self.settings_advanced_focus)
                     .on_activate(cx.listener(move |view, _, _, cx| {
-                        view.settings_advanced = true;
-                        view.set_acquisition_details(section == Section::Downloads);
-                        view.reset_settings_scroll();
-                        view.request_workspace_focus(view.settings_heading_focus.clone());
-                        cx.notify();
+                        view.open_advanced_settings(section, cx);
                     }));
                 self.reveal_settings_control(id, link)
             }))
+    }
+
+    pub(super) fn open_advanced_settings(&mut self, section: Section, cx: &mut Context<Self>) {
+        self.settings_advanced = true;
+        self.set_acquisition_details(section == Section::Downloads);
+        self.reset_settings_scroll();
+        self.request_workspace_focus(self.settings_heading_focus.clone());
+        cx.notify();
     }
 
     fn settings_advanced_content(

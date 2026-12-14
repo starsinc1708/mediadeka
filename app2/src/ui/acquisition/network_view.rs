@@ -178,6 +178,7 @@ impl MainView {
             .when_some(network.claim.as_ref(), |section, claim| {
                 section.child(
                     presentation::subgroup(cx)
+                        .child(self.acquisition_selection_anchor(cx))
                         .child(presentation::intro(
                             crate::tr!("acq.network-approve-title"),
                             crate::tr!("acq.network-approve-help"),

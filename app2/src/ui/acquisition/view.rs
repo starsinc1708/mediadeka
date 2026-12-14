@@ -117,7 +117,9 @@ impl MainView {
             .child(self.acquisition_network_catalogs(interactive, cx))
             .child(self.acquisition_manual_sources(editable, cx))
             .when_some(pane.preview.as_deref(), |section, preview| {
-                section.child(self.acquisition_selection(preview, editable, cx))
+                section
+                    .child(self.acquisition_selection_anchor(cx))
+                    .child(self.acquisition_selection(preview, editable, cx))
             })
             .child(self.acquisition_queue(editable, cx))
             .child(
