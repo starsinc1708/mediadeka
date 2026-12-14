@@ -15,7 +15,7 @@ use gpui::{
 use mediadeka::{EQ_PLOT_INSET, MainView};
 use serde_json::{Value, json};
 
-use super::{POLL, Scene, accessibility, activate_control, draw, fail, node, open_settings};
+use super::{POLL, Scene, accessibility, draw, fail, node, open_settings};
 use crate::render_image;
 
 const TIMEOUT: Duration = Duration::from_secs(30);
