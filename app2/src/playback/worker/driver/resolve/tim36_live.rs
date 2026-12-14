@@ -6,7 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::{
     model::{ContentVersion, MusicPage, ObjectKind, ObjectRef},
@@ -26,6 +26,7 @@ const LIVE_TEST: &str =
 const SEED: &str = "MEDIADEKA_TIM36_SEED_TRACK";
 const CLEAN: &str = "MEDIADEKA_TIM36_CONFIRMED_CLEAN";
 const EXPLICIT: &str = "MEDIADEKA_TIM36_CONFIRMED_EXPLICIT";
+const START_REPORT: &str = "tim36_native_start";
 
 static START: OnceLock<Mutex<Option<ObservedStart>>> = OnceLock::new();
 
@@ -113,17 +114,21 @@ fn windows_tim36_confirmed_yandex_pair_starts() {
     );
     let Some(child_root) = env::var_os(CHILD) else {
         let isolated = stage5_profile();
-        let status = Command::new(env::current_exe().unwrap())
+        let output = Command::new(env::current_exe().unwrap())
             .args([LIVE_TEST, "--exact", "--ignored", "--nocapture"])
             .env(CHILD, isolated.path())
             .env("MEDIADEKA_PROFILE_DIR", isolated.path())
             .env("MEDIADEKA_LOCALIZATION_CAPTURE", "1")
-            .status()
+            .output()
             .expect("run the isolated native playback check");
         assert!(
-            status.success(),
-            "native playback check exited with {status}"
+            output.status.success(),
+            "native playback check exited with {}",
+            output.status
         );
+        let report = native_start_report(&output.stdout)
+            .expect("child emitted one confirmed native start report");
+        println!("{report}");
         return;
     };
     assert_eq!(
@@ -251,10 +256,13 @@ fn windows_tim36_confirmed_yandex_pair_starts() {
     println!(
         "{}",
         json!({
+            "report": START_REPORT,
+            "binding": "manually_confirmed_in_test_profile",
             "selected_recording": clean.reference.url(),
             "selected_version": ContentVersion::Clean,
             "started_recording": explicit.reference.url(),
             "started_version": observed.version,
+            "source_provider": YANDEX.as_str(),
             "actual_source": started.source.label(),
             "decoded_sample_rate_hz": decoded.sample_rate_hz,
             "decoded_channels": decoded.channels,
@@ -263,6 +271,39 @@ fn windows_tim36_confirmed_yandex_pair_starts() {
             "queue_preserved": true,
         })
     );
+}
+
+fn native_start_report(stdout: &[u8]) -> Option<Value> {
+    let mut reports = stdout
+        .split(|byte| *byte == b'\n')
+        .filter_map(|line| serde_json::from_slice::<Value>(line).ok())
+        .filter(|value| value["report"] == START_REPORT);
+    let report = reports.next()?;
+    (reports.next().is_none()
+        && report["started_version"] == "explicit"
+        && report["source_provider"] == YANDEX.as_str()
+        && report["output"] == "null"
+        && report["queue_preserved"] == true
+        && report["position_seconds"]
+            .as_f64()
+            .is_some_and(|position| position > 0.02))
+    .then_some(report)
+}
+
+#[test]
+fn tim36_requires_start_evidence_even_after_a_successful_child_exit() {
+    let empty_run = b"running 0 tests\ntest result: ok. 0 passed\n";
+    assert!(native_start_report(empty_run).is_none());
+    let report = json!({
+        "report": START_REPORT,
+        "started_version": "explicit",
+        "source_provider": YANDEX.as_str(),
+        "output": "null",
+        "queue_preserved": true,
+        "position_seconds": 0.1,
+    });
+    let output = format!("running 1 test\n{report}\ntest result: ok. 1 passed\n");
+    assert_eq!(native_start_report(output.as_bytes()), Some(report));
 }
 
 fn reference_from_env(variable: &str) -> ObjectRef {
