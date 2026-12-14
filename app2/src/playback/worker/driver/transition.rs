@@ -189,7 +189,8 @@ impl Driver {
             .account
             .as_ref()
             .map(|account| account.profile.name.clone());
-        let started_at = self.publish_history_start(plan.entry.clone(), source.source, frame.sound);
+        let sound_source = source.source;
+        let started_at = self.publish_history_start(plan.entry.clone(), sound_source, frame.sound);
         if let Some(Prepared::Crossfade { incoming, .. }) = &mut self.transition.prepared {
             incoming.overlap_start = OverlapStart::Published(started_at);
         }
