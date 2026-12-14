@@ -131,12 +131,15 @@ async fn check_independent_startup(cx: &mut AsyncApp) -> gpui::Result<()> {
             window.simulate_next_frame(cx);
         })?;
         let ready = window.update(cx, |view, _, cx| {
+            let player = view.player.read(cx);
             view.home_status_for_capture() == Some("independent")
                 && view.startup_screen_timing_for_capture().is_some()
                 && view.music_page() == Page::Home
                 && view.sidebar_home_source() == (None, None)
                 && view.independent_search_scope(cx)
-                && view.player.read(cx).dormant()
+                && !player.queue_restore_pending()
+                && player.current().is_none()
+                && matches!(view.player_snapshot.status, crate::playback::Status::Idle)
         })?;
         if ready {
             assert_eq!(telemetry::received().api_requests, requests);
