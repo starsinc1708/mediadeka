@@ -1,14 +1,16 @@
 use std::{
     io,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 #[cfg(windows)]
 use std::{
     fs::{File, OpenOptions},
     os::windows::{ffi::OsStringExt as _, fs::OpenOptionsExt as _, io::AsRawHandle as _},
-    sync::Arc,
 };
+
+use crate::storage::AudioStaging;
 
 #[cfg(windows)]
 use windows_sys::Win32::Storage::FileSystem::{
@@ -16,11 +18,12 @@ use windows_sys::Win32::Storage::FileSystem::{
     GetFinalPathNameByHandleW, VOLUME_NAME_GUID,
 };
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub(in crate::playback::worker::driver) struct PreparedFileGuard {
     path: PathBuf,
     #[cfg(windows)]
     file: Arc<File>,
+    _staged_audio: Option<Arc<AudioStaging>>,
 }
 
 impl PreparedFileGuard {
@@ -39,6 +42,7 @@ impl PreparedFileGuard {
         let guard = Self {
             path: volume_path(&file)?,
             file: Arc::new(file),
+            _staged_audio: None,
         };
         if !guard.matches_path(guard.path())? {
             return Err(io::Error::from(io::ErrorKind::InvalidData));
@@ -53,6 +57,11 @@ impl PreparedFileGuard {
 
     pub(in crate::playback::worker::driver) fn path(&self) -> &Path {
         &self.path
+    }
+
+    pub(super) fn retain_staged_audio(mut self, lease: Arc<AudioStaging>) -> Self {
+        self._staged_audio = Some(lease);
+        self
     }
 
     #[cfg(windows)]

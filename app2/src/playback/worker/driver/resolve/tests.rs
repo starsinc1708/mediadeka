@@ -5,6 +5,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use lofty::{config::WriteOptions, ogg::VorbisComments, tag::TagExt};
+
 use crate::{
     music::likes::LikeIdentity,
     playback::{Playback, Status, quality::validate, tests::windows::Loopback},
@@ -108,7 +110,7 @@ fn spotify_sources_keep_local_cache_and_provider_identity_exact() {
          INSERT INTO local_playlist(id,name) VALUES (1,'Fixture album');"#,
     )
     .unwrap();
-    let exact = profile.path().join("exact.wav");
+    let exact = profile.path().join("exact.flac");
     let remaster = profile.path().join("remaster.wav");
     let cache_fixture = profile.path().join("download.wav");
     let mut entry = entry();
@@ -221,7 +223,7 @@ fn spotify_sources_keep_local_cache_and_provider_identity_exact() {
     request.preference = SourcePreference::Priority(SourcePriority::PreferLocal);
     assert!(matches!(
         resolve(&request),
-        Ok(Route::Ready(result)) if result.candidate == Candidate::MatchedFile(exact)
+        Ok(Route::Ready(result)) if result.candidate == Candidate::MatchedFile(exact.clone())
     ));
     for priority in [
         SourcePriority::PreferQuality,
@@ -233,6 +235,45 @@ fn spotify_sources_keep_local_cache_and_provider_identity_exact() {
             Ok(Route::AlbumReady(result, None)) if result.candidate == Candidate::Cached(cached.clone())
         ));
     }
+    let original = include_bytes!("../../../../../tests/torrent_acquisition_chain/one.flac");
+    std::fs::write(&exact, original).unwrap();
+    let mut tag = VorbisComments::new();
+    tag.insert("ITUNESADVISORY".into(), "2".into());
+    tag.save_to_path(&exact, WriteOptions::default()).unwrap();
+    let provider_media = request.entry.track.media.clone();
+    request.preference = SourcePreference::Only(SourceKey::Local(exact.clone()));
+    let manual_sources = [
+        (
+            provider_media.clone(),
+            Candidate::MatchedFile(exact.clone()),
+        ),
+        (Some(Media::File(exact.clone())), Candidate::File),
+    ];
+    for (media, candidate) in manual_sources {
+        request.entry.track.media = media;
+        let Ok(Route::Ready(selected)) = resolve(&request) else {
+            panic!("manually selected local file unavailable");
+        };
+        assert_eq!(selected.candidate, candidate);
+        assert_eq!(selected.content_version, ContentVersion::Clean);
+        assert!(
+            selected
+                .file_guard
+                .as_ref()
+                .unwrap()
+                .matches_path(&exact)
+                .unwrap()
+        );
+        assert!(
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open(&exact)
+                .is_err()
+        );
+        drop(selected);
+        assert!(std::fs::OpenOptions::new().write(true).open(&exact).is_ok());
+    }
+    request.entry.track.media = provider_media;
     request.preference = SourcePreference::Only(SourceKey::Cached(cached.clone()));
     let Ok(Route::Ready(mut offline)) = resolve(&request) else {
         panic!("cached selection unavailable");

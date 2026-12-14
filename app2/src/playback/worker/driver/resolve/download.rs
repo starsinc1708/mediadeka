@@ -23,7 +23,10 @@ use crate::{
 
 use crate::playback::SourceFallback;
 
-use super::{Candidate, Failure, Input, Message, Resolved, bound_credentials, metadata_account};
+use super::{
+    Candidate, Failure, Input, Message, PreparedFileGuard, Resolved, bound_credentials,
+    local_original, metadata_account,
+};
 
 const IMPROVEMENT_WINDOW: Duration = Duration::from_secs(12);
 const CANCEL_INTERVAL: Duration = Duration::from_millis(80);
@@ -109,6 +112,7 @@ impl Downloader {
 
 pub(super) struct Verified {
     path: Arc<AudioStaging>,
+    guard: Option<PreparedFileGuard>,
     pub(super) quality: AudioQuality,
     declared: Vec<String>,
     account: Option<Account>,
@@ -128,7 +132,7 @@ impl Verified {
         } else {
             format!(" · Площадка сообщает {}", self.declared.join(", "))
         };
-        Some(Resolved {
+        let resolved = Resolved {
             input: Input::Mpv {
                 url: path.to_owned(),
                 headers: Vec::new(),
@@ -144,13 +148,16 @@ impl Verified {
             quality: Some(self.quality.clone()),
             content_version: crate::model::ContentVersion::Unknown,
             fallback: None,
-        })
+        };
+        local_original::stabilize(resolved, self.guard.clone()).ok()
     }
 
     pub(super) fn publish(&self, store: &Store, entry: &QueueEntry) -> Result<bool, StoreError> {
         store.publish_cached_audio(
             entry,
-            self.path.path(),
+            self.guard
+                .as_ref()
+                .map_or_else(|| self.path.path(), PreparedFileGuard::path),
             &self.quality,
             self.account.as_ref(),
         )
@@ -338,13 +345,15 @@ pub(super) fn fetch_verified(
     }
     let identity =
         serde_json::to_string(&(*provider, profile, id)).map_err(|error| error.to_string())?;
-    let path = transfer::fetch(directory, &identity, &original, cancelled)?;
-    let quality = validate(path.path(), duration, cancelled)?;
+    let (path, guard) = transfer::fetch(directory, &identity, &original, cancelled)?;
+    let pinned = local_original::bound_path(path.path(), guard.as_ref())?;
+    let quality = validate(pinned, duration, cancelled)?;
     if !current() {
         return Err(crate::tr!("playback.source-binding-changed").into());
     }
     Ok(Verified {
-        path: Arc::new(path),
+        path,
+        guard,
         quality,
         declared,
         account,

@@ -6,7 +6,10 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Seek, Write},
     path::Path,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -20,6 +23,8 @@ use crate::{
     providers::{downloads::DownloadCandidate, request_limit, response_limit},
     storage::{AudioStaging, MAX_STAGED_AUDIO_BYTES},
 };
+
+use super::super::{PreparedFileGuard, local_original};
 
 const READY_WAIT: Duration = Duration::from_secs(8);
 const READY_POLL: Duration = Duration::from_millis(25);
@@ -72,7 +77,7 @@ pub(super) fn fetch(
     identity: &str,
     candidate: &DownloadCandidate,
     cancelled: &AtomicBool,
-) -> Result<AudioStaging, String> {
+) -> Result<(Arc<AudioStaging>, Option<PreparedFileGuard>), String> {
     let key = slots::claim(directory, identity, cancelled)?;
     let ready = acquire_ready(directory, cancelled, READY_WAIT)?;
     let retained = key.retained(cancelled)?;
@@ -258,7 +263,44 @@ pub(super) fn fetch(
             .map_err(|_| "Не удалось передать оригинал на проверку.")?;
         let _ = fs::remove_file(&slot.state);
     }
-    Ok(ready)
+    let guard = local_original::open_guard(ready.path())?;
+    let path = local_original::bound_path(ready.path(), guard.as_ref())?;
+    verify_ready(
+        path,
+        received,
+        digest.finalize().into(),
+        cancelled,
+        &mut buffer,
+    )?;
+    let ready = Arc::new(ready);
+    let guard = guard.map(|guard| guard.retain_staged_audio(Arc::clone(&ready)));
+    Ok((ready, guard))
+}
+
+fn verify_ready(
+    path: &Path,
+    received: u64,
+    digest: [u8; 32],
+    cancelled: &AtomicBool,
+    buffer: &mut [u8],
+) -> Result<(), String> {
+    let unavailable = || crate::tr!("playback.source-file-unavailable").to_owned();
+    let mut file = File::open(path)
+        .map_err(|_| unavailable())?
+        .take(received + 1);
+    let mut actual = Sha256::new();
+    loop {
+        check_cancelled(cancelled)?;
+        let count = file.read(buffer).map_err(|_| unavailable())?;
+        if count == 0 {
+            break;
+        }
+        actual.update(&buffer[..count]);
+    }
+    if file.limit() != 1 || <[u8; 32]>::from(actual.finalize()) != digest {
+        return Err(unavailable());
+    }
+    Ok(())
 }
 
 fn acquire_ready(
@@ -634,9 +676,10 @@ mod tests {
             if cancel {
                 assert_eq!(result.unwrap_err(), "Загрузка звука отменена.");
             } else if correct_hash {
-                let ready = result.unwrap();
+                let (ready, guard) = result.unwrap();
                 assert_eq!(fs::read(ready.path()).unwrap(), bytes);
                 assert_eq!(ready_paths().len(), 1);
+                drop(guard);
                 drop(ready);
             } else {
                 assert_eq!(result.unwrap_err(), "Хэш оригинала не совпал.");
@@ -648,5 +691,18 @@ mod tests {
                 assert_eq!(fs::read(&slot.state).unwrap(), b"held checkpoint");
             }
         }
+    }
+
+    #[test]
+    fn ready_bytes_must_match_the_transfer_even_after_a_valid_length_download() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("download.ready");
+        let digest = Sha256::digest(b"original").into();
+        let cancelled = AtomicBool::new(false);
+        let mut buffer = [0; 4];
+        fs::write(&path, b"original").unwrap();
+        verify_ready(&path, 8, digest, &cancelled, &mut buffer).unwrap();
+        fs::write(&path, b"replaced").unwrap();
+        assert!(verify_ready(&path, 8, digest, &cancelled, &mut buffer).is_err());
     }
 }
