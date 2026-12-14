@@ -1122,6 +1122,32 @@ async fn capture_combined(
     {
         return Err(io::Error::other("Действие «Подключения» не открыло нужный раздел.").into());
     }
+    activate_control(raw, "home-page", cx)?;
+    window.update(cx, |view, _, cx| {
+        view.set_home_scroll_offset_for_capture(0., cx);
+        view.fail_home_switch_for_capture(cx);
+    })?;
+    for scope in ["all", "local"] {
+        if scope == "local" {
+            activate_control(raw, TOGGLE, cx)?;
+            draw(raw, scene, None, cx)?;
+            move_menu_cursor(raw, "down", 1, cx)?;
+        }
+        let tree = mix::frame(
+            raw,
+            scene,
+            output,
+            &format!("home-{}-switch-error-{scope}", scene.name),
+            cx,
+        )?;
+        if super::sound::node_label(&tree, "home-switch-notice") != Some("Нет связи с сервисом.")
+        {
+            return Err(io::Error::other(format!(
+                "Ошибка смены подключения не показана в области {scope}."
+            ))
+            .into());
+        }
+    }
     fs::write(
         output.join(format!("home-{}-semantics.json", scene.name)),
         serde_json::to_vec_pretty(
