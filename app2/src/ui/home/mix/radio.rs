@@ -256,7 +256,8 @@ impl MainView {
         cx: &mut Context<Self>,
     ) {
         self.home.mix.starting = None;
-        let focus_queue = !crate::ui::panel::inline(window);
+        let focus_queue = !crate::ui::panel::inline(window)
+            || (self.panel_is_open_on_queue() && self.panel_contains_focus(window, cx));
         self.open_panel(PanelTab::Queue, focus_queue, window, cx);
         let player = self.player.read(cx);
         let queue = player.queue_replacement_revision();
