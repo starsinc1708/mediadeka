@@ -18,6 +18,7 @@ sources:
   - app2/src/storage/music/budget.rs
   - app2/src/storage/history.rs
   - app2/src/storage/interface_language.rs
+  - app2/src/storage/profile_preferences.rs
   - app2/src/storage/library_projection.rs
   - app2/src/storage/listening_stats.rs
   - app2/src/storage/listening_integrations.rs
@@ -60,7 +61,8 @@ used_by:
 ## Responsibility
 
 Хранить аккаунты, маршрут, историю, плейлисты, избранное, панель, кэш аудио
-и настройки оформления, языка, звука и Антислопа в одном профиле SQLite.
+и настройки локального профиля, оформления, языка, звука и Антислопа
+в одном профиле SQLite.
 
 ## Contracts
 

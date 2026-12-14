@@ -1,6 +1,7 @@
 use std::{
     collections::HashSet,
     sync::{atomic::Ordering, mpsc},
+    time::{Duration, Instant},
 };
 
 use crate::{
@@ -22,6 +23,7 @@ use super::super::{
 use super::{Connected, OriginScope, Request, Update, associations::Association, editions};
 
 const CANDIDATE_LIMIT: usize = 4;
+const ARTIST_RELEASE_CONTINUATION_TIME: Duration = Duration::from_secs(12);
 
 impl Request<'_> {
     pub(super) fn lookup(
@@ -248,15 +250,14 @@ impl Request<'_> {
         }
         self.remember(origin_scope, origin, target, &page, account, evidence);
         let query = PageQuery::for_account(self.store, target, Some(account.clone()), self.region);
-        let page = if let Some(extended) = self.extend(target, &query, &page) {
-            let _ = send.send(Update::Connected(Connected {
-                page: extended.clone(),
-                evidence,
-            }));
-            extended
-        } else {
-            page
-        };
+        let page = self
+            .extend(target, &query, &page, |extended| {
+                let _ = send.send(Update::Connected(Connected {
+                    page: extended.clone(),
+                    evidence,
+                }));
+            })
+            .unwrap_or(page);
         let editions =
             editions::confirmed(self, origin, origin_scope.account.as_ref(), &page, account);
         if !editions.is_empty() && !self.cancelled.load(Ordering::Relaxed) {
@@ -269,6 +270,7 @@ impl Request<'_> {
         target: &ObjectRef,
         query: &PageQuery<'_>,
         current: &ScopedPage,
+        mut publish: impl FnMut(&ScopedPage),
     ) -> Option<ScopedPage> {
         if !catalog::can_extend_artist_releases(target.provider)
             || self.cancelled.load(Ordering::Relaxed)
@@ -280,13 +282,22 @@ impl Request<'_> {
         {
             return None;
         }
-        let page = query
-            .extend_artist_releases(self.cancelled, self.generation)
-            .ok()??;
-        if page.data == current.page {
-            return None;
+        let deadline = Instant::now() + ARTIST_RELEASE_CONTINUATION_TIME;
+        let mut latest = None;
+        while let Ok(Some(page)) = query.extend_artist_releases(self.cancelled, self.generation) {
+            let previous = latest.as_ref().unwrap_or(current);
+            if self.cancelled.load(Ordering::Relaxed) || page.data == previous.page {
+                break;
+            }
+            let more = catalog::can_continue_artist_releases(&previous.page, &page.data);
+            let page = scoped_cache(page, query);
+            publish(&page);
+            latest = Some(page);
+            if !more || self.cancelled.load(Ordering::Relaxed) || Instant::now() >= deadline {
+                break;
+            }
         }
-        Some(scoped_cache(page, query))
+        latest
     }
 
     pub(super) fn restore(
@@ -329,14 +340,13 @@ impl Request<'_> {
                 Err(_) => None,
             }
         };
-        if let Some(page) = latest
-            .as_ref()
-            .and_then(|page| self.extend(&related.object, &query, page))
-        {
-            let _ = send.send(Update::Connected(Connected {
-                page,
-                evidence: related.evidence,
-            }));
+        if let Some(page) = latest.as_ref() {
+            let _ = self.extend(&related.object, &query, page, |extended| {
+                let _ = send.send(Update::Connected(Connected {
+                    page: extended.clone(),
+                    evidence: related.evidence,
+                }));
+            });
         }
     }
 }

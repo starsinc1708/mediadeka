@@ -57,13 +57,13 @@ pub(super) fn hero(view: &MainView, playable: bool) -> Vec<Item> {
         .object_radio_label()
         .filter(|_| !catalog_header || at_object)
         .map(|label| Item::new(label, IconName::Radio, Command::ObjectRadio));
-    let queue = playable.then(|| {
-        Item::new(
-            tr!("playlist.queue-end"),
-            IconName::ListEnd,
-            Command::ObjectAppend,
-        )
-    });
+    let queue = [
+        (tr!("playlist.play-next"), IconName::ListStart, true),
+        (tr!("playlist.queue-end"), IconName::ListEnd, false),
+    ]
+    .into_iter()
+    .filter(move |_| playable)
+    .map(|(label, icon, next)| Item::new(label, icon, Command::ObjectQueue { next }));
     let original = view.catalog_header_original_request().map(|request| {
         Item::new(
             request.label(),
@@ -102,16 +102,11 @@ pub(super) fn hero(view: &MainView, playable: bool) -> Vec<Item> {
         .chain(copies(view).filter(|_| at_object));
 
     if !catalog_header {
-        return queue
-            .into_iter()
-            .chain(radio)
-            .chain(pin)
-            .chain(links)
-            .collect();
+        return queue.chain(radio).chain(pin).chain(links).collect();
     }
     let mut items = Vec::new();
     append_group(&mut items, radio.into_iter());
-    append_group(&mut items, queue.into_iter());
+    append_group(&mut items, queue);
     append_group(&mut items, original.into_iter());
     append_group(
         &mut items,

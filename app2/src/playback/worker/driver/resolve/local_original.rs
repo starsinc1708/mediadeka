@@ -6,7 +6,7 @@ use crate::{
     storage::Store,
 };
 
-use super::{Candidate, Resolved, local_selection};
+use super::{Candidate, Resolved, local_selection, sound};
 
 fn managed_location(path: &Path) -> bool {
     crate::profile::directory()
@@ -64,6 +64,14 @@ pub(super) fn requires_current_profile_proof(store: Option<&Store>, path: &Path)
         || managed_location(path),
         |store| is_managed_candidate(store, path),
     ) || acquisition_library_location(path)
+}
+
+pub(super) fn has_matching_edition(store: &Store, entry: &QueueEntry, path: &Path) -> bool {
+    store
+        .acquired_playlist_track(path)
+        .ok()
+        .flatten()
+        .is_some_and(|(_, _, local)| sound::same_managed_edition(&entry.track, &local))
 }
 
 pub(super) fn select(

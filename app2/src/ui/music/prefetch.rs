@@ -74,7 +74,26 @@ enum WarmResult {
         cover: Option<String>,
     },
     FailedNetwork,
+    RateLimited(Instant),
     Unavailable,
+}
+
+impl WarmResult {
+    fn failed(kind: ErrorKind) -> Self {
+        match kind {
+            ErrorKind::Network => Self::FailedNetwork,
+            ErrorKind::RateLimited { retry_at } => Self::RateLimited(retry_at),
+            _ => Self::Unavailable,
+        }
+    }
+
+    fn recheck_at(&self, now: Instant) -> Instant {
+        match self {
+            Self::FailedNetwork => now + RETRY_DELAY,
+            Self::RateLimited(retry_at) => (*retry_at).max(now + RETRY_DELAY),
+            Self::Ready { .. } | Self::Unavailable => now + RECHECK_DELAY,
+        }
+    }
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -139,13 +158,15 @@ impl Key {
                 cancelled,
             );
             match result {
-                Ok(Some(receipt)) => WarmResult::Ready {
-                    receipt: Receipt::Playlist(Arc::new(receipt)),
-                    cover: None,
-                },
-                Err(ReadError::Provider(error)) if error.kind == ErrorKind::Network => {
-                    WarmResult::FailedNetwork
+                Ok(Some(saved)) => {
+                    saved
+                        .receipt
+                        .map_or(WarmResult::Unavailable, |receipt| WarmResult::Ready {
+                            receipt: Receipt::Playlist(Arc::new(receipt)),
+                            cover: saved.playlist.artwork.clone(),
+                        })
                 }
+                Err(ReadError::Provider(error)) => WarmResult::failed(error.kind),
                 Ok(None) | Err(_) => WarmResult::Unavailable,
             }
         } else {
@@ -158,7 +179,7 @@ impl Key {
                     receipt: Receipt::Page(receipt),
                     cover: page.artwork.clone(),
                 },
-                Err(error) if error.kind == ErrorKind::Network => WarmResult::FailedNetwork,
+                Err(error) => WarmResult::failed(error.kind),
                 _ => WarmResult::Unavailable,
             }
         }
@@ -438,9 +459,15 @@ impl CatalogPrefetch {
                 let scheduler = &mut view.music.prefetch;
                 let receipt = match &result {
                     WarmResult::Ready { receipt, .. } => Some(receipt.clone()),
-                    WarmResult::FailedNetwork | WarmResult::Unavailable => None,
+                    _ => None,
                 };
                 scheduler.efficiency.finished(epoch, bytes, receipt);
+                let recheck_at = result.recheck_at(Instant::now());
+                if matches!(result, WarmResult::RateLimited(_)) {
+                    scheduler
+                        .backoff
+                        .rate_limited(active_key.object.provider, recheck_at);
+                }
                 if scheduler
                     .retiring
                     .as_ref()
@@ -465,17 +492,7 @@ impl CatalogPrefetch {
                     {
                         artwork::prefetch(&cover, ArtworkPrefetch::Hero, 1., cx);
                     }
-                    let delay = if network_failed {
-                        RETRY_DELAY
-                    } else {
-                        RECHECK_DELAY
-                    };
-                    scheduler
-                        .recent
-                        .push_back((active_key, Instant::now() + delay));
-                    if scheduler.recent.len() > RECENT_LIMIT {
-                        scheduler.recent.pop_front();
-                    }
+                    scheduler.remember(active_key, recheck_at);
                 }
                 scheduler.drive(cx);
             });
@@ -486,6 +503,18 @@ impl CatalogPrefetch {
             cancelled,
             _task: task,
         });
+    }
+
+    fn remember(&mut self, key: Key, until: Instant) {
+        self.recent.push_back((key, until));
+        if self.recent.len() > RECENT_LIMIT {
+            self.recent.pop_front();
+        }
+    }
+
+    fn reset_recency(&mut self) {
+        self.recent.clear();
+        self.backoff.reset_failures();
     }
 
     fn observe(&mut self, receipt: Receipt) {
@@ -712,8 +741,7 @@ impl MainView {
         scheduler.nearby.clear();
         scheduler.queue.clear();
         scheduler.maintenance.clear();
-        scheduler.recent.clear();
-        scheduler.backoff = Default::default();
+        scheduler.reset_recency();
         scheduler.efficiency.invalidate();
         scheduler.cancel_obsolete();
     }
@@ -800,7 +828,11 @@ mod tests {
                 key: key.clone(),
                 priority: Priority::Critical,
             }],
-            recent: [(key.clone(), deadline)].into(),
+            recent: [(
+                key.clone(),
+                WarmResult::failed(ErrorKind::Network).recheck_at(now),
+            )]
+            .into(),
             ..Default::default()
         };
         scheduler.backoff.finish(key.object.provider, false, true);
@@ -810,5 +842,56 @@ mod tests {
         let (next, wake) = scheduler.next(deadline);
         assert!(next.is_some_and(|item| item.key == key));
         assert!(wake.is_none());
+    }
+
+    #[test]
+    fn retry_after_survives_target_eviction_and_cache_reset() {
+        let limited = key("limited");
+        let mut other = key("other");
+        other.object.provider = ProviderId::YandexMusic;
+        let now = Instant::now();
+        let deadline = now + Duration::from_secs(8 * 60);
+        let result = WarmResult::failed(ErrorKind::RateLimited { retry_at: deadline });
+        let mut scheduler = CatalogPrefetch {
+            queue: vec![
+                Candidate {
+                    key: limited.clone(),
+                    priority: Priority::Critical,
+                },
+                Candidate {
+                    key: other.clone(),
+                    priority: Priority::Nearby,
+                },
+            ],
+            ..Default::default()
+        };
+        scheduler.remember(limited.clone(), result.recheck_at(now));
+        scheduler
+            .backoff
+            .rate_limited(limited.object.provider, result.recheck_at(now));
+        for index in 0..=RECENT_LIMIT {
+            scheduler.remember(key(&index.to_string()), now + RECHECK_DELAY);
+        }
+        assert!(scheduler.recent.iter().all(|(item, _)| item != &limited));
+        let (next, wake) = scheduler.next(now);
+        assert!(next.is_some_and(|item| item.key == other));
+        assert_eq!(wake, Some(deadline));
+        scheduler.queue.pop();
+        scheduler.reset_recency();
+        scheduler
+            .backoff
+            .finish(limited.object.provider, true, false);
+        assert!(
+            scheduler
+                .next(deadline - Duration::from_secs(1))
+                .0
+                .is_none()
+        );
+        assert!(
+            scheduler
+                .next(deadline)
+                .0
+                .is_some_and(|item| item.key == limited)
+        );
     }
 }

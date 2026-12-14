@@ -119,14 +119,17 @@ impl MainView {
                     .text_color(palette.dimmed())
                     .child(crate::tr!("settings.palette.instant")),
             )
+            .child(self.appearance_theme_settings(interactive, cx))
             .child(palette_row)
             .child(self.track_density_control(interactive, cx))
             .child(self.track_columns_control(interactive, cx))
-            .child(
-                div()
-                    .pt(px(space::SM))
-                    .child(self.visual_settings(compact, cx)),
-            );
+            .when(self.capture_visual_controls(), |section| {
+                section.child(
+                    div()
+                        .pt(px(space::SM))
+                        .child(self.visual_settings(compact, cx)),
+                )
+            });
         #[cfg(feature = "capture")]
         if self.settings_diagnostics {
             section = section.child(
@@ -162,6 +165,75 @@ impl MainView {
             ));
         }
         section
+    }
+
+    fn capture_visual_controls(&self) -> bool {
+        #[cfg(feature = "capture")]
+        return self.settings_diagnostics;
+        #[cfg(not(feature = "capture"))]
+        false
+    }
+
+    fn appearance_theme_settings(&self, interactive: bool, cx: &Context<Self>) -> Div {
+        use super::presentation;
+
+        let glass = self.glass_controls(cx);
+        let neutral = self.appearance.visual.surface.neutral;
+        let title = crate::tr!("settings.appearance.theme");
+        presentation::control_row()
+            .child(presentation::intro(
+                title,
+                crate::tr!("settings.appearance.theme-help"),
+                cx,
+            ))
+            .child(
+                presentation::row_actions().children(
+                    [
+                        (
+                            false,
+                            "settings-theme-dynamic",
+                            crate::tr!("settings.appearance.dynamic"),
+                        ),
+                        (
+                            true,
+                            "settings-theme-neutral",
+                            crate::tr!("settings.appearance.neutral"),
+                        ),
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, (choice, id, label))| {
+                        let active = neutral == choice;
+                        let state = ControlState {
+                            active,
+                            disabled: !interactive,
+                            ..ControlState::default()
+                        };
+                        let control = button(id, label, 755 + index as isize)
+                            .role(Role::RadioButton)
+                            .aria_selected(active)
+                            .aria_toggled(if active {
+                                Toggled::True
+                            } else {
+                                Toggled::False
+                            })
+                            .h(px(tokens::size::SM))
+                            .px(px(space::MD))
+                            .child(label);
+                        control_availability(
+                            ControlVariant::Tab.paint(control, glass, state),
+                            state,
+                        )
+                        .when(interactive, |control| {
+                            control.on_activate(cx.listener(move |view, _, window, cx| {
+                                let mut visual = view.appearance.visual;
+                                visual.surface.neutral = choice;
+                                view.update_visual(visual, window, cx);
+                            }))
+                        })
+                    }),
+                ),
+            )
     }
 
     fn track_density_control(&self, interactive: bool, cx: &Context<Self>) -> Div {

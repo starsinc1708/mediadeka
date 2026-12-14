@@ -35,6 +35,10 @@ pub(super) use imports::{
 };
 
 pub(super) const TAG_CACHE_MIGRATION: &str = imports::TAG_CACHE_MIGRATION;
+pub(super) const EMBEDDED_COVER_MIGRATION: &str =
+    "ALTER TABLE local_playlist_track ADD COLUMN embedded_cover_sha256 TEXT
+     CHECK (embedded_cover_sha256 IS NULL OR
+            (length(embedded_cover_sha256) = 64 AND embedded_cover_sha256 NOT GLOB '*[^0-9a-f]*'));";
 pub(super) const LIBRARY_LOOKUP_MIGRATION: &str =
     "CREATE INDEX local_playlist_track_path ON local_playlist_track(path);";
 pub(super) const LOCAL_PATH_NOCASE_MIGRATION: &str =
@@ -247,7 +251,7 @@ impl Store {
         };
         let tracks = {
             let mut query = snapshot.prepare(
-                "SELECT path, title, artist, album, duration, added, playlist_id, ordinal
+                "SELECT path, title, artist, album, duration, added, playlist_id, ordinal, embedded_cover_sha256
                  FROM local_playlist_track ORDER BY added DESC, playlist_id DESC, ordinal DESC LIMIT ?1 OFFSET ?2"
             )?;
             let mut tracks = Vec::new();
@@ -285,7 +289,7 @@ impl Store {
         let connection = self.connect()?;
         let mut statement = connection.prepare(
             "SELECT track.path, track.title, track.artist, track.album, track.duration,
-                    track.added, track.playlist_id, track.ordinal
+                    track.added, track.playlist_id, track.ordinal, track.embedded_cover_sha256
              FROM local_playlist_track track
              WHERE track.added BETWEEN ?1 AND ?2 AND NOT EXISTS (
                  SELECT 1 FROM local_playlist_track prior
@@ -336,7 +340,7 @@ impl Store {
              ), matches AS (
                  SELECT track.path, track.title, track.artist, track.album, track.duration,
                         track.added, track.playlist_id, track.ordinal, artist_likes.likes,
-                        artist_likes.artist AS matched_artist,
+                        artist_likes.artist AS matched_artist, track.embedded_cover_sha256,
                         ROW_NUMBER() OVER (PARTITION BY artist_likes.artist
                             ORDER BY track.added DESC, track.path) AS by_artist
                  FROM local_playlist_track track
@@ -350,7 +354,7 @@ impl Store {
                            (track.added, track.playlist_id, track.ordinal)
                  )
              )
-             SELECT path, title, artist, album, duration, added, playlist_id, ordinal, matched_artist
+             SELECT path, title, artist, album, duration, added, playlist_id, ordinal, matched_artist, embedded_cover_sha256
              FROM matches ORDER BY by_artist, likes DESC, matched_artist, path LIMIT ?1",
         )?;
         let limit = i64::try_from(limit).map_err(|_| StoreError::InvalidData)?;
@@ -473,7 +477,7 @@ impl Store {
         Ok(self
             .connect()?
             .query_row(
-                "SELECT path, title, artist, album, duration, added, playlist_id
+                "SELECT path, title, artist, album, duration, added, playlist_id, embedded_cover_sha256
              FROM local_playlist_track WHERE path = ?1
              ORDER BY added, playlist_id, ordinal LIMIT 1",
                 [path],
@@ -518,7 +522,7 @@ impl Store {
             return Ok(None);
         };
         let mut statement = connection.prepare(
-            "SELECT path, title, artist, album, duration, added
+            "SELECT path, title, artist, album, duration, added, embedded_cover_sha256
              FROM local_playlist_track WHERE playlist_id = ?1 ORDER BY ordinal",
         )?;
         let tracks = statement
@@ -867,9 +871,10 @@ impl Store {
     }
 }
 
-const LIBRARY_COLUMNS: &str = "path, title, artist, album, duration, added, playlist_id";
+const LIBRARY_COLUMNS: &str =
+    "path, title, artist, album, duration, added, playlist_id, embedded_cover_sha256";
 const LIBRARY_RANKED: &str = "WITH ranked AS (
-        SELECT path, title, artist, album, duration, added, playlist_id, ordinal,
+        SELECT path, title, artist, album, duration, added, playlist_id, ordinal, embedded_cover_sha256,
                ROW_NUMBER() OVER (
                    PARTITION BY path ORDER BY added, playlist_id, ordinal
                ) AS occurrence
@@ -884,8 +889,12 @@ pub(super) fn file_track_with_path(
     row: &rusqlite::Row<'_>,
     path: String,
 ) -> rusqlite::Result<PlaylistTrack> {
+    let media = PathBuf::from(&path);
+    let artwork = row
+        .get::<_, Option<String>>("embedded_cover_sha256")?
+        .and_then(|digest| crate::acquisition::import::cover_locator(&media, &digest));
     Ok(PlaylistTrack {
-        media: Some(Media::File(PathBuf::from(&path))),
+        media: Some(Media::File(media)),
         id: path,
         title: row.get(1)?,
         artist: row.get(2)?,
@@ -895,7 +904,7 @@ pub(super) fn file_track_with_path(
         album: row.get(3)?,
         duration: row.get(4)?,
         added: row.get(5)?,
-        artwork: None,
+        artwork,
     })
 }
 

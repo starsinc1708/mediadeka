@@ -175,7 +175,14 @@ fn release_load_preserves_exact_origin_and_recovers_scoped_alternate_after_revoc
     let mut alternate = album(ProviderId::YandexMusic, "17");
     origin.barcode = Some(UPC.into());
     alternate.barcode = Some(UPC[1..].into());
+    let placeholder = &mut origin.tracks[0];
+    placeholder.title = crate::localization::base_text("catalog.unavailable-track-title").into();
+    placeholder.artist.clear();
+    placeholder.duration = None;
+    assert_eq!(verify(&origin, &alternate), None);
     origin.release_details.as_mut().unwrap().profile_links = vec![alternate.reference.clone()];
+    assert_eq!(verify(&origin, &alternate), Some(Evidence::CatalogueLink));
+    assert!(!verified_album_order(&origin, &alternate));
     let seed = |page: &MusicPage| {
         let account = store
             .preferred_account(page.reference.provider)

@@ -84,7 +84,7 @@ async fn exercise(output: &Path, reopened: bool, cx: &mut AsyncApp) -> gpui::Res
     })?;
     activate_accessibility(raw, cx)?;
     draw(raw, scene, None, cx)?;
-    activate_control(raw, "settings-library-shortcut", cx)?;
+    super::open_section(raw, "settings-library-shortcut", cx)?;
     let frame = |name| output.join(format!("{name}-a11y.json"));
     let tree = wait_for(raw, &frame("initial"), cx, |tree| {
         require_switch(tree, ENABLED, reopened).is_ok()
@@ -117,7 +117,9 @@ async fn exercise(output: &Path, reopened: bool, cx: &mut AsyncApp) -> gpui::Res
         })
         .await?;
         draw(raw, scene, Some(&output.join("restored.png")), cx)?;
+        super::open_section(raw, "settings-backup-shortcut", cx)?;
         activate_control(raw, "settings-language-en", cx)?;
+        super::open_section(raw, "settings-library-shortcut", cx)?;
         wait_for(raw, &frame("english"), cx, |tree| {
             node(tree, ENABLED).is_some_and(|control| {
                 control["aria"]["label"] == "Antislop"

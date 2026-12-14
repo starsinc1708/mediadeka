@@ -25,7 +25,7 @@ const MAX_RESIDENT_BYTES: usize = 16 * 1024 * 1024;
 const MINUTE_MS: u64 = 60 * 1_000;
 const HOUR_MS: u64 = 60 * MINUTE_MS;
 const DAY_MS: u64 = 24 * HOUR_MS;
-static PENDING: SharedReads<(Key, i64, ReadPhase), CachedPage> = SharedReads::new();
+static PENDING: SharedReads<(Key, i64), CachedPage> = SharedReads::new();
 static PENDING_ARTIST: SharedReads<(Key, i64), Option<CachedPage>> = SharedReads::new();
 const ESTIMATED_COUNT_ENTRY_BYTES: usize = size_of::<(String, u64)>() * 2;
 static NEGATIVE: NegativeCache<(Key, i64, ReadPhase)> = NegativeCache::new();
@@ -230,11 +230,14 @@ impl<'a> PageQuery<'a> {
         Ok(match stored {
             Some(MusicSnapshot::Unchanged) => resident,
             Some(MusicSnapshot::Changed {
-                value,
+                mut value,
                 saved_at_ms,
                 encoded_bytes,
                 generation,
-            }) => Some(self.remember(value, saved_at_ms, encoded_bytes, generation)),
+            }) => {
+                catalog::restore_cached_page(&self.key.object, &mut value);
+                Some(self.remember(value, saved_at_ms, encoded_bytes, generation))
+            }
             None => {
                 self.evict();
                 None
@@ -250,10 +253,17 @@ impl<'a> PageQuery<'a> {
         &self,
         cancelled: &AtomicBool,
     ) -> Result<Arc<MusicPage>, ProviderError> {
-        self.refresh_with_phase(cancelled, ReadPhase::ContentVersion, |credentials| {
-            catalog::read(&self.key.object, credentials, cancelled)
-        })
-        .map(|page| page.data)
+        let refresh = || {
+            self.refresh_with_phase(cancelled, ReadPhase::ContentVersion, |credentials| {
+                catalog::read(&self.key.object, credentials, cancelled)
+            })
+        };
+        let page = refresh()?;
+        if page.data.content_version.is_some() {
+            Ok(page.data)
+        } else {
+            refresh().map(|page| page.data)
+        }
     }
 
     pub(super) fn receipt(&self, page: &CachedPage) -> Option<PageReceipt> {
@@ -288,7 +298,7 @@ impl<'a> PageQuery<'a> {
         load: impl FnOnce(Option<&Credentials>) -> Result<MusicPage, ProviderError>,
     ) -> Result<CachedPage, ProviderError> {
         let generation = self.store.catalog_generation().map_err(storage_error)?;
-        PENDING.read(&(self.key.clone(), generation, phase), cancelled, || {
+        PENDING.read(&(self.key.clone(), generation), cancelled, || {
             let failure_key = (self.key.clone(), generation, ReadPhase::Page);
             let mut from_negative = false;
             let result = (|| {
@@ -367,19 +377,38 @@ impl<'a> PageQuery<'a> {
             let credentials = self.credentials()?;
             let mut page = Arc::unwrap_or_clone(current.data.clone());
             let preview = retained::artist_preview(&mut page);
+            let progress = |page: &MusicPage| {
+                page.artist_details
+                    .as_ref()
+                    .and_then(|details| details.release_progress.as_ref())
+                    .map(|progress| progress.next_page)
+            };
             if let Err(error) = self.read(cancelled, || fetch(&mut page, credentials.as_ref())) {
-                if !cancelled.load(std::sync::atomic::Ordering::Relaxed) {
-                    NEGATIVE.remember(failure_key, &error);
+                if cancelled.load(std::sync::atomic::Ordering::Relaxed) {
+                    return Err(error);
                 }
-                return Err(error);
+                NEGATIVE.remember(failure_key, &error);
+                if matches!(
+                    error.kind,
+                    ErrorKind::Cancelled | ErrorKind::Expired | ErrorKind::Revoked
+                ) || progress(&page) == progress(&current.data)
+                {
+                    return Err(error);
+                }
+            } else {
+                NEGATIVE.clear(&failure_key);
             }
-            NEGATIVE.clear(&failure_key);
             if !page
                 .artist_details
                 .as_ref()
                 .is_some_and(|details| details.releases_extended)
             {
-                if page.releases.len() > preview.len() {
+                if progress(&page).is_some() {
+                    page.artist_details
+                        .get_or_insert_with(ArtistDetails::default)
+                        .release_preview_ids =
+                        Some(page.releases.iter().map(|item| item.id.clone()).collect());
+                } else if page.releases.len() > preview.len() {
                     page.artist_details
                         .get_or_insert_with(ArtistDetails::default)
                         .release_preview_ids = Some(preview);

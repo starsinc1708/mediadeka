@@ -1,11 +1,15 @@
+mod download;
 mod object;
 mod organization;
+mod similar;
+mod track;
 
 use crate::{tr, trf};
 
 use gpui::{
-    AnyWindowHandle, ClipboardItem, Context, Div, ElementId, EntityId, FocusHandle, KeyDownEvent,
-    Role, ScrollHandle, SharedString, Stateful, Toggled, Window, div, prelude::*, px,
+    AnyWindowHandle, Bounds, ClipboardItem, Context, Div, ElementId, EntityId, FocusHandle,
+    KeyDownEvent, MouseButton, Pixels, Role, ScrollHandle, SharedString, Stateful, Toggled,
+    WeakEntity, Window, div, prelude::*, px,
 };
 use guise::IconName;
 
@@ -33,11 +37,12 @@ use super::{
     MainView,
     actions::{Edit, ImportPaths, QueueAction},
     membership::{PlaylistMembershipMenu, RemoteWrite, local_path, local_recording},
-    navigation::{self, Destination, track_links},
+    navigation::{self, Destination},
     spotify::{Action as SpotifyAction, EditCommand as SpotifyEdit},
     visibility::{VisibilityMenu, visibility_action, visibility_label},
 };
 use crate::ui::components::{Activate, button};
+use crate::ui::workspace::Route;
 
 const WIDTH: f32 = 235.;
 const LINKS_WIDTH: f32 = 278.;
@@ -46,17 +51,64 @@ const SUBMENU_MAX_HEIGHT: f32 = 360.;
 const MENU_VIEWPORT_FRACTION: f32 = 0.74;
 const LIBRARY_RADIO_PROVIDERS: [ProviderId; 2] = [ProviderId::Spotify, ProviderId::YandexMusic];
 
+pub(in crate::ui) fn track_context_menu(
+    row: Stateful<Div>,
+    kind: MenuKind,
+    view: WeakEntity<MainView>,
+    row_bounds: impl Fn() -> Option<Bounds<Pixels>> + 'static,
+) -> Stateful<Div> {
+    let pointer_view = view.clone();
+    row.aria_keyshortcuts("Shift+F10")
+        .on_mouse_down(MouseButton::Right, move |event, window, cx| {
+            cx.stop_propagation();
+            let anchor = TriggerBounds::default();
+            anchor.set(Bounds::new(event.position, gpui::size(px(1.), px(1.))));
+            let _ = pointer_view.update(cx, |view, cx| {
+                view.show_playlist_menu(kind, anchor, window, cx)
+            });
+        })
+        .on_key_down(move |event, window, cx| {
+            if !event.is_held
+                && ((event.keystroke.key == "f10" && event.keystroke.modifiers.shift)
+                    || event.keystroke.key == "menu")
+                && let Some(bounds) = row_bounds()
+            {
+                cx.stop_propagation();
+                let anchor = TriggerBounds::default();
+                anchor.set(bounds);
+                let _ = view.update(cx, |view, cx| {
+                    view.show_playlist_menu(kind, anchor, window, cx)
+                });
+            }
+        })
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::ui) enum MenuKind {
     Playlist,
     Track(usize),
     LibraryTrack(usize),
     ObjectTrack(usize),
-    ObjectLinks { can_search: bool },
-    ObjectHero { playable: bool },
+    SearchTrack(usize),
+    History(i64),
+    QueueTrack {
+        index: usize,
+        id: usize,
+        revision: u64,
+        removable: bool,
+    },
+    ObjectLinks {
+        can_search: bool,
+    },
+    ObjectHero {
+        playable: bool,
+    },
     NowPlaying,
     Import,
-    Columns { album: bool, date: bool },
+    Columns {
+        album: bool,
+        date: bool,
+    },
 }
 
 pub(super) struct Menu {
@@ -65,12 +117,13 @@ pub(super) struct Menu {
     bounds: TriggerBounds,
     restore: Option<FocusHandle>,
     selected: usize,
-    radio: Option<QueueEntry>,
     recording: Option<QueueEntry>,
+    download: Option<download::DownloadCheck>,
     submenu: Option<TrackSubmenu>,
     parent_selection: usize,
     scroll: ScrollHandle,
     submenu_scroll: ScrollHandle,
+    route: Route,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -83,6 +136,7 @@ enum PopupLevel {
 
 enum TrackSubmenu {
     Radio,
+    Similar(similar::SimilarTracks),
     Likes { recordings: Vec<LikeIdentity> },
     Playlists(Box<PlaylistMembershipMenu>),
 }
@@ -90,9 +144,12 @@ enum TrackSubmenu {
 #[derive(Clone)]
 enum Command {
     Queue(QueueAction, Option<usize>),
+    PlayTrack,
     TrackRadio,
+    LocalTrackWave,
     LibraryRadioMenu,
     LibraryRadio(ProviderId),
+    SimilarTracks,
     LibraryPlaylists,
     AddToPlaylist {
         menu: EntityId,
@@ -111,6 +168,7 @@ enum Command {
     Back,
     Unavailable,
     Details(usize),
+    OpenTrack(Destination),
     Navigate(Destination),
     LibraryLikeDestinations,
     LikeChoice {
@@ -129,14 +187,19 @@ enum Command {
     },
     ToggleMusicPlatformSearch,
     FindOriginal(OriginalRequest),
+    DownloadTrack,
     MakeAvailableOffline,
     AlbumAvailableOffline,
-    ObjectAppend,
+    ObjectQueue {
+        next: bool,
+    },
     ObjectRadio,
     PinObject(crate::ui::workspace::pins::PinRequest),
     Refresh,
     ChangeVisibility(PlaylistVisibility),
     RemoveLocalTrack(usize),
+    RemoveHistoryEntry(i64),
+    RemoveQueuedTrack,
     AddFiles(i64),
     ExportLocalPlaylist(i64),
     Import(ImportPaths),
@@ -167,7 +230,10 @@ impl Command {
     fn opens_submenu(&self) -> bool {
         matches!(
             self,
-            Self::LibraryPlaylists | Self::LibraryRadioMenu | Self::LibraryLikeDestinations
+            Self::LibraryPlaylists
+                | Self::LibraryRadioMenu
+                | Self::LibraryLikeDestinations
+                | Self::SimilarTracks
         )
     }
 
@@ -238,22 +304,17 @@ impl MainView {
             .menu
             .as_ref()
             .is_some_and(|menu| menu.kind == kind);
-        let recording = if let MenuKind::LibraryTrack(index) = kind {
-            self.library_recording(index)
-        } else {
-            None
-        };
+        let recording = self.menu_recording(kind, cx);
         let snapshot = self.library_action_token();
         let activate = cx.listener(move |view, _, window, cx| {
             cx.stop_propagation();
-            if let MenuKind::LibraryTrack(index) = kind
-                && (!view.accepts_library_action(snapshot.as_ref())
-                    || !recording.as_ref().is_some_and(|rendered| {
-                        view.library_recording(index).is_some_and(|current| {
-                            current.playlist == rendered.playlist
-                                && current.track.id == rendered.track.id
-                        })
-                    }))
+            if matches!(kind, MenuKind::LibraryTrack(_))
+                && !view.accepts_library_action(snapshot.as_ref())
+                || kind.is_track()
+                    && !recording.as_ref().is_some_and(|rendered| {
+                        view.menu_recording(kind, cx)
+                            .is_some_and(|current| track::same_menu_entry(&current, rendered))
+                    })
             {
                 return;
             }
@@ -281,10 +342,7 @@ impl MainView {
                 cx,
             )
         } else {
-            let row = matches!(
-                kind,
-                MenuKind::Track(_) | MenuKind::ObjectTrack(_) | MenuKind::LibraryTrack(_)
-            );
+            let row = kind.is_track();
             let size = if row {
                 playlist::metrics::CONTROL_SMALL
             } else {
@@ -337,24 +395,13 @@ impl MainView {
         if matches!(kind, MenuKind::ObjectLinks { .. }) {
             self.request_music_sources(cx);
         }
-        let radio = match kind {
-            MenuKind::Track(index) => self
-                .playlist
-                .open
-                .as_ref()
-                .and_then(|open| open.queue_entry(index)),
-            MenuKind::ObjectTrack(index) => self.object_radio_entry(index),
-            _ => None,
-        }
-        .filter(|entry| entry.is_playable() && self.can_start_track_radio(entry));
-        let recording = match kind {
-            MenuKind::NowPlaying => self.player.read(cx).current_entry().cloned(),
-            MenuKind::LibraryTrack(index) => self.library_recording(index),
-            _ => None,
-        };
-        if matches!(kind, MenuKind::NowPlaying | MenuKind::LibraryTrack(_)) && recording.is_none() {
+        let recording = self.menu_recording(kind, cx);
+        if kind.is_track() && recording.is_none() {
             return;
         }
+        let download = recording
+            .as_ref()
+            .and_then(|entry| self.check_track_download(entry, cx));
         self.dismiss_lyrics_picker(window, cx);
         self.close_track_like_destinations();
         self.close_playlist_visibility();
@@ -365,12 +412,13 @@ impl MainView {
             bounds,
             restore,
             selected: 0,
-            radio,
             recording,
+            download,
             submenu: None,
             parent_selection: 0,
             scroll: ScrollHandle::new(),
             submenu_scroll: ScrollHandle::new(),
+            route: self.workspace.routes.current().clone(),
         };
         menu.selected = self
             .root_menu_items(&menu)
@@ -486,20 +534,31 @@ impl MainView {
             return;
         };
         let restore = (index != *rank).then(|| self.library_row_fallback_focus().clone());
+        let changed_recording = !track::same_menu_entry(&updated, recording);
+        let download = if changed_recording {
+            self.check_track_download(&updated, cx)
+        } else {
+            None
+        };
         if let Some(menu) = self.playlist.menu.as_mut() {
             menu.kind = MenuKind::LibraryTrack(index);
             menu.recording = Some(updated);
+            if changed_recording {
+                menu.download = download;
+            }
             if let Some(restore) = restore {
                 menu.restore = Some(restore);
             }
         }
     }
 
-    pub(in crate::ui) fn now_playing_menu_open(&self) -> bool {
-        self.playlist
-            .menu
-            .as_ref()
-            .is_some_and(|menu| menu.kind == MenuKind::NowPlaying)
+    pub(in crate::ui) fn player_track_menu_open(&self) -> bool {
+        self.playlist.menu.as_ref().is_some_and(|menu| {
+            matches!(
+                menu.kind,
+                MenuKind::NowPlaying | MenuKind::QueueTrack { .. }
+            )
+        })
     }
 
     pub(in crate::ui) fn playlist_overlay(
@@ -508,23 +567,16 @@ impl MainView {
         cx: &Context<Self>,
     ) -> Option<Div> {
         let menu = self.playlist.menu.as_ref()?;
-        let width = if matches!(
-            menu.kind,
-            MenuKind::ObjectLinks { .. } | MenuKind::LibraryTrack(_)
-        ) {
+        let width = if menu.kind.is_track() || matches!(menu.kind, MenuKind::ObjectLinks { .. }) {
             LINKS_WIDTH
         } else {
             WIDTH
         };
-        let align_end = matches!(
-            menu.kind,
-            MenuKind::Track(_)
-                | MenuKind::LibraryTrack(_)
-                | MenuKind::ObjectTrack(_)
-                | MenuKind::ObjectLinks { .. }
-                | MenuKind::ObjectHero { .. }
-                | MenuKind::NowPlaying
-        );
+        let align_end = menu.kind.is_track()
+            || matches!(
+                menu.kind,
+                MenuKind::ObjectLinks { .. } | MenuKind::ObjectHero { .. }
+            );
         let anchor = menu.bounds.get();
         let layout = MenuLayout::new(window, width)
             .with_viewport_budget(MENU_VIEWPORT_FRACTION, px(MENU_MAX_HEIGHT));
@@ -645,6 +697,7 @@ impl MainView {
                 match (&menu.submenu, child, menu.kind) {
                     (Some(TrackSubmenu::Playlists(_)), true, _) => tr!("playlist.membership.title"),
                     (Some(TrackSubmenu::Radio), true, _) => tr!("playlist.track-radio"),
+                    (Some(TrackSubmenu::Similar(_)), true, _) => tr!("playlist.similar-tracks"),
                     (Some(TrackSubmenu::Likes { .. }), true, _) => tr!("likes.destinations"),
                     (_, _, MenuKind::Import) => tr!("playlist.import"),
                     _ => tr!("playlist.actions-short"),
@@ -718,13 +771,22 @@ impl MainView {
                         }
                         let actions = actions.clone();
                         let id: ElementId = match (menu.kind, &item.command) {
-                            (_, Command::TrackRadio | Command::LibraryRadioMenu) => {
-                                "track-radio-action".into()
-                            }
+                            (
+                                _,
+                                Command::TrackRadio
+                                | Command::LocalTrackWave
+                                | Command::LibraryRadioMenu,
+                            ) => "track-radio-action".into(),
                             (_, Command::LibraryRadio(provider)) => {
                                 format!("track-radio-{}", provider.as_str()).into()
                             }
                             (_, Command::LibraryPlaylists) => "track-playlist-action".into(),
+                            (_, Command::PlayTrack) => "track-play-action".into(),
+                            (_, Command::SimilarTracks) => "track-similar-action".into(),
+                            (_, Command::RemoveQueuedTrack) => "queue-track-remove-action".into(),
+                            (_, Command::RemoveHistoryEntry(id)) => {
+                                format!("history-remove-{id}").into()
+                            }
                             (_, Command::SetLocalMembership { id, .. }) => {
                                 format!("track-playlist-local-{id}").into()
                             }
@@ -749,7 +811,7 @@ impl MainView {
                             (_, Command::Density(density)) => {
                                 format!("playlist-density-{}", density.as_str()).into()
                             }
-                            (MenuKind::LibraryTrack(row), Command::Navigate(_)) => {
+                            (MenuKind::LibraryTrack(row), Command::OpenTrack(_)) => {
                                 format!("library-open-track-{row}").into()
                             }
                             _ => ("playlist-menu-action", index).into(),
@@ -943,289 +1005,92 @@ impl MainView {
 
     fn root_menu_items(&self, menu: &Menu) -> Vec<Item> {
         let kind = menu.kind;
-        let radio = menu.radio.as_ref().map(|_| {
-            Item::new(
-                tr!("playlist.track-radio"),
-                IconName::Radio,
-                Command::TrackRadio,
-            )
-        });
         let ui = &self.playlist;
-        let items = match (kind, &ui.open) {
-            (MenuKind::LibraryTrack(_), _) => menu
-                .recording
-                .iter()
-                .flat_map(|entry| {
-                    let destination = navigation::track_destination(&entry.playlist, &entry.track)
-                        .map(|destination| {
-                            Item::new(
-                                tr!("playlist.open-track-page"),
-                                IconName::AudioLines,
-                                Command::Navigate(destination),
-                            )
-                        });
-                    let like = Subject::new(&entry.playlist, &entry.track).map(|_| {
-                        Item::new(
-                            tr!("likes.destinations"),
-                            IconName::Heart,
-                            Command::LibraryLikeDestinations,
-                        )
-                    });
-                    let mut items = Vec::new();
-                    if self.is_tracks_table()
-                        && let MenuKind::LibraryTrack(index) = kind
-                    {
-                        if self
-                            .library_queue_recording(index)
-                            .is_some_and(|entry| entry.is_playable())
-                        {
-                            items.push(Item::new(
-                                tr!("playlist.play-next"),
-                                IconName::ListStart,
-                                Command::LibraryQueue { next: true },
-                            ));
-                            items.push(Item::new(
-                                tr!("playlist.queue-end"),
-                                IconName::ListEnd,
-                                Command::LibraryQueue { next: false },
-                            ));
-                        }
-                        if self.library_radio_providers().next().is_some() {
-                            items.push(Item::new(
-                                tr!("playlist.track-radio"),
-                                IconName::Radio,
-                                Command::LibraryRadioMenu,
-                            ));
-                        }
-                    }
-                    items.extend(destination);
-                    items.extend(original_track_item(&entry.track));
-                    if self.is_tracks_table() {
+        let items =
+            match (kind, &ui.open) {
+                (kind, _) if kind.is_track() => self.track_menu_items(menu),
+                (MenuKind::Import, _) => [
+                    (
+                        tr!("playlist.import.audio"),
+                        IconName::FileAudio,
+                        ImportPaths::Files,
+                    ),
+                    (
+                        tr!("playlist.import.folder"),
+                        IconName::FolderOpen,
+                        ImportPaths::Folder,
+                    ),
+                    (
+                        tr!("playlist.import.m3u"),
+                        IconName::ListMusic,
+                        ImportPaths::M3u,
+                    ),
+                ]
+                .into_iter()
+                .map(|(label, icon, kind)| Item::new(label, icon, Command::Import(kind)))
+                .collect(),
+                (MenuKind::ObjectLinks { can_search }, _) => object::links(self, can_search),
+                (MenuKind::ObjectHero { playable }, _) => object::hero(self, playable),
+                (MenuKind::Columns { album, date }, Some(_)) => {
+                    let (show_album, added) = (
+                        self.track_column_visibility.shows(TrackColumn::Album),
+                        self.track_column_visibility.shows(TrackColumn::Date),
+                    );
+                    let mut items = vec![Item::new(
+                        if self.playlist.playable_only {
+                            tr!("playlist.show-unavailable-tracks")
+                        } else {
+                            tr!("playlist.show-playable-tracks")
+                        },
+                        IconName::ListFilter,
+                        Command::PlayableOnly,
+                    )];
+                    if album {
                         items.push(Item::new(
-                            tr!("playlist.membership.title"),
-                            IconName::ListMusic,
-                            Command::LibraryPlaylists,
+                            if show_album {
+                                tr!("playlist.hide-album")
+                            } else {
+                                tr!("playlist.show-album")
+                            },
+                            IconName::LayoutGrid,
+                            Command::Album,
                         ));
                     }
-                    items.into_iter().chain(like)
-                })
-                .collect(),
-            (MenuKind::NowPlaying, _) => menu
-                .recording
-                .iter()
-                .flat_map(|entry| {
-                    let items = track_links(&entry.playlist, &entry.track).map(|link| {
-                        Item::new(link.label, link.glyph, Command::Navigate(link.destination))
-                    });
-                    let context = navigation::collection(&entry.playlist).map(|target| {
-                        Item::new(
-                            tr!("playlist.playback-context"),
-                            IconName::ListMusic,
-                            Command::Navigate(target),
-                        )
-                    });
-                    let source = navigation::track_target(&entry.playlist, &entry.track)
-                        .and_then(|target| target.object.url())
-                        .map(|url| {
-                            Item::new(
-                                tr!("playlist.open-provider"),
-                                IconName::ExternalLink,
-                                Command::OpenSource(url),
-                            )
-                        });
-                    items
-                        .chain(context)
-                        .chain(source)
-                        .chain(original_track_item(&entry.track))
-                })
-                .collect(),
-            (MenuKind::Import, _) => [
-                (
-                    tr!("playlist.import.audio"),
-                    IconName::FileAudio,
-                    ImportPaths::Files,
-                ),
-                (
-                    tr!("playlist.import.folder"),
-                    IconName::FolderOpen,
-                    ImportPaths::Folder,
-                ),
-                (
-                    tr!("playlist.import.m3u"),
-                    IconName::ListMusic,
-                    ImportPaths::M3u,
-                ),
-            ]
-            .into_iter()
-            .map(|(label, icon, kind)| Item::new(label, icon, Command::Import(kind)))
-            .collect(),
-            (MenuKind::ObjectLinks { can_search }, _) => object::links(self, can_search),
-            (MenuKind::ObjectHero { playable }, _) => object::hero(self, playable),
-            (MenuKind::ObjectTrack(index), _) => {
-                let mut items: Vec<_> = radio.into_iter().collect();
-                if let Some(entry) = self.object_radio_entry(index) {
-                    items.extend(track_links(&entry.playlist, &entry.track).map(|link| {
-                        Item::new(link.label, link.glyph, Command::Navigate(link.destination))
-                    }));
-                    items.extend(original_track_item(&entry.track));
-                }
-                items
-            }
-            (_, None) => radio.into_iter().collect(),
-            (MenuKind::Columns { album, date }, Some(_)) => {
-                let (show_album, added) = (
-                    self.track_column_visibility.shows(TrackColumn::Album),
-                    self.track_column_visibility.shows(TrackColumn::Date),
-                );
-                let mut items = vec![Item::new(
-                    if self.playlist.playable_only {
-                        tr!("playlist.show-unavailable-tracks")
-                    } else {
-                        tr!("playlist.show-playable-tracks")
-                    },
-                    IconName::ListFilter,
-                    Command::PlayableOnly,
-                )];
-                if album {
-                    items.push(Item::new(
-                        if show_album {
-                            tr!("playlist.hide-album")
-                        } else {
-                            tr!("playlist.show-album")
-                        },
-                        IconName::LayoutGrid,
-                        Command::Album,
-                    ));
-                }
-                if date {
-                    items.push(Item::new(
-                        if added {
-                            tr!("playlist.hide-date")
-                        } else {
-                            tr!("playlist.show-date")
-                        },
-                        IconName::LayoutGrid,
-                        Command::Date,
-                    ));
-                }
-                let separate = !items.is_empty();
-                items.extend(
-                    TrackDensity::ALL
-                        .into_iter()
-                        .enumerate()
-                        .map(|(index, density)| {
+                    if date {
+                        items.push(Item::new(
+                            if added {
+                                tr!("playlist.hide-date")
+                            } else {
+                                tr!("playlist.show-date")
+                            },
+                            IconName::LayoutGrid,
+                            Command::Date,
+                        ));
+                    }
+                    let separate = !items.is_empty();
+                    items.extend(TrackDensity::ALL.into_iter().enumerate().map(
+                        |(index, density)| {
                             Item::new(density.label(), IconName::List, Command::Density(density))
                                 .separated(index == 0 && separate)
-                        }),
-                );
-                items
-            }
-            (MenuKind::Playlist | MenuKind::Track(_), Some(open)) => {
-                let playlist = open.playlist();
-                let row = if let MenuKind::Track(index) = kind {
-                    Some(index)
-                } else {
-                    None
-                };
-                let playable = playlist.is_some_and(|playlist| {
-                    if let Some(index) = row {
-                        playlist
-                            .tracks
-                            .get(index)
-                            .is_some_and(|track| open.can_play_track(track))
-                    } else {
-                        open.visible_audio
-                    }
-                });
-                let mut items = Vec::new();
-                if playable {
-                    if row.is_some() {
-                        items.push(Item::new(
-                            tr!("action.listen"),
-                            IconName::Play,
-                            Command::Queue(QueueAction::Play, row),
-                        ));
-                    }
-                    items.push(Item::new(
-                        tr!("playlist.play-next"),
-                        IconName::ListStart,
-                        Command::Queue(QueueAction::Next, row),
+                        },
                     ));
-                    items.push(Item::new(
-                        tr!("playlist.queue-end"),
-                        IconName::ListEnd,
-                        Command::Queue(QueueAction::End, row),
-                    ));
+                    items
                 }
-                items.extend(radio);
-                if let Some(track) = row.and_then(|index| playlist?.tracks.get(index)) {
-                    if let Some(index) = row {
+                (MenuKind::Playlist, Some(open)) => {
+                    let playlist = open.playlist();
+                    let mut items = Vec::new();
+                    if open.visible_audio {
                         items.push(Item::new(
-                            tr!("playlist.details"),
-                            IconName::Info,
-                            Command::Details(index),
+                            tr!("playlist.play-next"),
+                            IconName::ListStart,
+                            Command::Queue(QueueAction::Next, None),
+                        ));
+                        items.push(Item::new(
+                            tr!("playlist.queue-end"),
+                            IconName::ListEnd,
+                            Command::Queue(QueueAction::End, None),
                         ));
                     }
-                    items.extend(track_links(&open.target.key, track).map(|link| {
-                        Item::new(link.label, link.glyph, Command::Navigate(link.destination))
-                    }));
-                    items.extend(original_track_item(track));
-                    if let Some(index) = row
-                        && matches!(open.target.key, PlaylistKey::Local(_))
-                        && matches!(track.media, Some(Media::File(_)))
-                        && !open.follows_folder()
-                        && !ui.local_busy
-                    {
-                        items.push(Item::new(
-                            tr!("playlist.remove-track"),
-                            IconName::Trash,
-                            Command::RemoveLocalTrack(index),
-                        ));
-                    }
-                    if let Some(index) = row
-                        && self.spotify_owned_playlist().is_some()
-                    {
-                        let positions = if ui.selection.contains(index) {
-                            ui.selection.ordered(open).collect::<Vec<_>>()
-                        } else {
-                            vec![index]
-                        };
-                        let label = if positions.len() > 1 {
-                            tr!("playlist.spotify.remove-selected")
-                        } else {
-                            tr!("playlist.remove-track")
-                        };
-                        if let Some(command) =
-                            self.spotify_edit_command(SpotifyAction::Remove(positions))
-                        {
-                            items.push(Item::new(
-                                label,
-                                IconName::Trash,
-                                Command::Spotify(command),
-                            ));
-                        }
-                        let moves = [
-                            (
-                                index.checked_sub(1),
-                                tr!("playlist.spotify.move-up"),
-                                IconName::ArrowUp,
-                            ),
-                            (
-                                index.checked_add(1),
-                                tr!("playlist.spotify.move-down"),
-                                IconName::ArrowDown,
-                            ),
-                        ];
-                        for (to, label, icon) in moves {
-                            if let Some(to) = to
-                                && let Some(command) = self
-                                    .spotify_edit_command(SpotifyAction::Move { from: index, to })
-                            {
-                                items.push(Item::new(label, icon, Command::Spotify(command)));
-                            }
-                        }
-                    }
-                } else if row.is_none() {
                     let mut remove = None;
                     if matches!(open.content, super::Content::Loaded(_))
                         && playlist
@@ -1352,10 +1217,10 @@ impl MainView {
                         }
                     }
                     items.extend(remove);
+                    items
                 }
-                items
-            }
-        };
+                _ => Vec::new(),
+            };
         match kind {
             MenuKind::Import | MenuKind::Columns { .. } => items,
             _ => organization::group_actions(items),
@@ -1363,10 +1228,20 @@ impl MainView {
     }
 
     fn execute_menu(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
+        if self
+            .playlist
+            .menu
+            .as_ref()
+            .is_some_and(|menu| menu.kind.is_track() && !self.current_track_menu(menu, cx))
+        {
+            self.dismiss_playlist_overlay(window, cx);
+            return;
+        }
         match command {
             Command::Unavailable => return,
             Command::Back => return self.close_track_submenu(window, cx),
             Command::LibraryPlaylists => return self.open_track_playlists(window, cx),
+            Command::SimilarTracks => return self.open_similar_tracks(window, cx),
             Command::AddToPlaylist {
                 menu,
                 target,
@@ -1374,10 +1249,10 @@ impl MainView {
             } => {
                 self.refresh_library_track_menu(cx);
                 let current = self.playlist.menu.as_ref().is_some_and(|open| {
-                    matches!((&open.kind, &open.submenu),
-                        (MenuKind::LibraryTrack(rank), Some(TrackSubmenu::Playlists(choices)))
+                    matches!(&open.submenu,
+                        Some(TrackSubmenu::Playlists(choices))
                         if choices.search.entity_id() == menu
-                            && choices.matches_recordings(&self.library_recordings(*rank)))
+                            && choices.matches_recordings(&self.track_menu_recordings(open)))
                 });
                 if !current {
                     if self
@@ -1450,36 +1325,30 @@ impl MainView {
             }
             _ => {}
         }
-        let library_queue_entry = self.playlist.menu.as_ref().and_then(|menu| {
-            let MenuKind::LibraryTrack(rank) = menu.kind else {
-                return None;
-            };
-            self.library_queue_recording(rank)
-                .filter(|entry| entry.is_playable())
+        let track = self.playlist.menu.as_ref().and_then(|menu| {
+            self.menu_queue_entry(menu.kind, menu.recording.as_ref())
+                .map(|entry| (menu.kind, entry))
         });
-        let radio = self
-            .playlist
-            .menu
-            .as_mut()
-            .and_then(|menu| menu.radio.take());
+        let kind = self.playlist.menu.as_ref().map(|menu| menu.kind);
+        let download = matches!(command, Command::DownloadTrack)
+            .then_some(self.playlist.menu.as_ref())
+            .flatten()
+            .filter(|menu| menu.download.as_ref().is_some_and(|check| check.ready))
+            .and_then(|menu| menu.recording.as_ref())
+            .map(|entry| entry.track.clone());
         self.dismiss_playlist_overlay(window, cx);
         match command {
             Command::Queue(action, row) => self.playlist_queue(action, row, cx),
+            Command::PlayTrack => {
+                if let Some((kind, entry)) = track {
+                    self.play_menu_track(kind, entry, window, cx);
+                }
+            }
             Command::LibraryQueue { next } => {
-                if let Some(entry) = library_queue_entry {
-                    if self.shared_room_accept_entries(std::slice::from_ref(&entry), None, next, cx)
-                    {
-                        return;
-                    }
-                    self.ensure_playlist_favorites(&entry.playlist, cx);
+                if let Some((_, entry)) = track
+                    && self.enqueue_tracks(vec![entry], next, cx) == Some(1)
+                {
                     self.player.update(cx, |bar, cx| {
-                        bar.command(cx, |playback| {
-                            if next {
-                                playback.insert_next(vec![entry]);
-                            } else {
-                                playback.append(vec![entry]);
-                            }
-                        });
                         bar.show_notice(
                             if next {
                                 tr!("playlist.queued-next")
@@ -1493,7 +1362,7 @@ impl MainView {
                 }
             }
             Command::LibraryRadio(provider) => {
-                if let Some(entry) = library_queue_entry {
+                if let Some((_, entry)) = track {
                     self.start_library_track_radio(entry, provider, window, cx);
                 }
             }
@@ -1505,19 +1374,32 @@ impl MainView {
             | Command::LibraryLikeDestinations
             | Command::SetLocalMembership { .. }
             | Command::LikeChoice { .. }
+            | Command::SimilarTracks
             | Command::LibraryRadioMenu => {}
             Command::TrackRadio => {
-                if let Some(entry) = radio {
+                if let Some((_, entry)) = track {
                     self.start_track_radio(entry, window, cx);
                 }
             }
+            Command::LocalTrackWave => {
+                if let Some((_, entry)) = track {
+                    self.start_local_track_radio(entry, window, cx);
+                }
+            }
             Command::Details(index) => self.show_playlist_details(index, window, cx),
-            Command::Navigate(destination) => self.follow_playlist_link(destination, window, cx),
+            Command::OpenTrack(destination) | Command::Navigate(destination) => {
+                self.follow_playlist_link(destination, window, cx)
+            }
             Command::OpenSource(url) => cx.open_url(&url),
             Command::CopyLink(link) => cx.write_to_clipboard(ClipboardItem::new_string(link)),
             Command::CopyMusicLink { platform, url } => self.copy_music_link(platform, url, cx),
             Command::ToggleMusicPlatformSearch => self.toggle_music_platform_search(cx),
             Command::FindOriginal(request) => self.open_original_acquisition(request, window, cx),
+            Command::DownloadTrack => {
+                if let Some(track) = download {
+                    self.open_bulk_acquisition(track.title.clone(), vec![track], window, cx);
+                }
+            }
             Command::AlbumAvailableOffline => {
                 if let Some((title, tracks)) = self.album_offline_info() {
                     self.open_bulk_acquisition(title.to_owned(), tracks.to_vec(), window, cx);
@@ -1539,11 +1421,27 @@ impl MainView {
                     );
                 }
             }
-            Command::ObjectAppend => self.enqueue_open_object(cx),
+            Command::ObjectQueue { next } => self.enqueue_open_object(next, cx),
             Command::ObjectRadio => self.start_open_object_radio(window, cx),
             Command::PinObject(pin) => self.toggle_pin(pin, cx),
             Command::Refresh => self.refresh_playlist(cx),
             Command::RemoveLocalTrack(index) => self.remove_local_playlist_track(index, cx),
+            Command::RemoveHistoryEntry(id) => {
+                if kind == Some(MenuKind::History(id)) {
+                    self.remove_history_entry(id, window, cx);
+                }
+            }
+            Command::RemoveQueuedTrack => {
+                if let Some(MenuKind::QueueTrack {
+                    index,
+                    id,
+                    revision,
+                    ..
+                }) = kind
+                {
+                    self.remove_queue_menu_entry(index, id, revision, window, cx);
+                }
+            }
             Command::AddFiles(id) => self.add_files_to_playlist(id, cx),
             Command::ExportLocalPlaylist(id) => self.export_local_playlist(id, cx),
             Command::Import(kind) => self.choose_playlist_paths(kind, cx),
@@ -1569,13 +1467,7 @@ impl MainView {
 }
 impl MainView {
     fn open_track_likes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(
-            menu @ Menu {
-                kind: MenuKind::LibraryTrack(rank),
-                ..
-            },
-        ) = &self.playlist.menu
-        else {
+        let Some(menu) = &self.playlist.menu else {
             return;
         };
         if matches!(menu.submenu, Some(TrackSubmenu::Likes { .. })) {
@@ -1594,7 +1486,7 @@ impl MainView {
             .position(|item| matches!(item.command, Command::LibraryLikeDestinations))
             .unwrap_or_default();
         let recordings: Vec<_> = self
-            .library_recordings(*rank)
+            .track_menu_recordings(menu)
             .iter()
             .filter_map(|entry| Subject::new(&entry.playlist, &entry.track))
             .collect();
@@ -1616,13 +1508,7 @@ impl MainView {
     }
 
     fn open_track_playlists(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(
-            menu @ Menu {
-                kind: MenuKind::LibraryTrack(rank),
-                ..
-            },
-        ) = &self.playlist.menu
-        else {
+        let Some(menu) = &self.playlist.menu else {
             return;
         };
         if matches!(menu.submenu, Some(TrackSubmenu::Playlists(_))) {
@@ -1633,13 +1519,17 @@ impl MainView {
             .iter()
             .position(|item| matches!(item.command, Command::LibraryPlaylists))
             .unwrap_or_default();
-        let recordings = self.library_recordings(*rank);
+        let recordings = self.track_menu_recordings(menu);
         let local = menu
             .recording
             .as_ref()
             .and_then(|recording| local_recording(recording, &recordings));
         self.close_track_like_destinations();
-        let choices = PlaylistMembershipMenu::new(local, recordings, cx);
+        let current_playlist = match self.workspace.routes.current() {
+            Route::Playlist(target) => Some(target.key.clone()),
+            _ => None,
+        };
+        let choices = PlaylistMembershipMenu::new(local, recordings, current_playlist, cx);
         let search = choices.search.clone();
         if let Some(menu) = &mut self.playlist.menu {
             menu.submenu = Some(TrackSubmenu::Playlists(Box::new(choices)));
@@ -1666,13 +1556,8 @@ impl MainView {
     }
 
     pub(super) fn track_playlist_local_recording(&self) -> Option<PlaylistTrack> {
-        let MenuKind::LibraryTrack(rank) = self.playlist.menu.as_ref()?.kind else {
-            return None;
-        };
-        local_recording(
-            &self.library_recording(rank)?,
-            &self.library_recordings(rank),
-        )
+        let menu = self.playlist.menu.as_ref()?;
+        local_recording(menu.recording.as_ref()?, &self.track_menu_recordings(menu))
     }
 
     fn back_from_track_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1721,6 +1606,28 @@ impl MainView {
                 },
             )),
             TrackSubmenu::Radio => {
+                if let Some(entry) = self
+                    .playlist
+                    .menu
+                    .as_ref()
+                    .and_then(|menu| self.menu_queue_entry(menu.kind, menu.recording.as_ref()))
+                    .filter(|entry| self.can_start_track_radio(entry))
+                {
+                    let local = self.local_track_wave_balance(&entry).is_some();
+                    items.push(Item::new(
+                        if local {
+                            tr!("home.wave-local")
+                        } else {
+                            tr!("settings.menu.auto")
+                        },
+                        IconName::Radio,
+                        if local {
+                            Command::LocalTrackWave
+                        } else {
+                            Command::TrackRadio
+                        },
+                    ));
+                }
                 items.extend(self.library_radio_providers().map(|provider| {
                     Item::new(
                         provider.display_name(),
@@ -1729,6 +1636,7 @@ impl MainView {
                     )
                 }));
             }
+            TrackSubmenu::Similar(related) => items.extend(related.items()),
             TrackSubmenu::Playlists(menu) => {
                 let menu_id = menu.search.entity_id();
                 if let Some(local) = &menu.local {

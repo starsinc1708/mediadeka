@@ -400,7 +400,7 @@ impl MainView {
             HomeContent::Fresh(snapshot)
             | HomeContent::Partial { snapshot, .. }
             | HomeContent::Cached { snapshot, .. } => Some(&snapshot.home),
-            HomeContent::Loading | HomeContent::Empty(_) => None,
+            HomeContent::Independent | HomeContent::Loading | HomeContent::Empty(_) => None,
         }
     }
 

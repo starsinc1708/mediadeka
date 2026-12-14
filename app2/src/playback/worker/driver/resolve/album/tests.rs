@@ -104,6 +104,7 @@ fn stream(source: SoundSource, quality: Option<AudioQuality>) -> Resolved {
         candidate: Candidate::Link,
         reason: String::new(),
         lease: None,
+        file_guard: None,
         account: None,
         metadata_account: None,
         statistics_eligible: true,

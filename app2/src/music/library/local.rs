@@ -74,7 +74,7 @@ pub(crate) fn read(store: &Store, kind: CollectionKind) -> Result<Vec<Entry>, St
                     LibraryGroup::Album { artist, .. } => artist.clone(),
                     LibraryGroup::Artist(_) => String::new(),
                 },
-                artwork: None,
+                artwork: tracks.iter().find_map(|track| track.artwork.clone()),
                 url: None,
             };
             Entry::item(

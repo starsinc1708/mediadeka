@@ -45,6 +45,46 @@ pub(super) fn matches_file(path: &Path, digest: &[u8; 32], expected: u64) -> Res
 }
 
 impl JobStore {
+    pub(in crate::acquisition) fn copy_verified_download(
+        &self,
+        id: i64,
+        folder: &Path,
+        check_current: impl Fn() -> Result<(), String>,
+    ) -> Result<(), String> {
+        let job = self.get(id)?;
+        let (source, digest) = job.published.ok_or("No verified download to save")?;
+        if folder.canonicalize().map_err(error)? != folder {
+            return Err("The selected download folder changed".into());
+        }
+        let name = source
+            .file_name()
+            .ok_or("Missing verified audio filename")?;
+        let target = folder.join(name);
+        if matches_file(&target, &digest, job.expected_bytes)? {
+            return Ok(());
+        }
+        if !files::regular_if_present(&source)? {
+            return Err("The verified file is no longer available".into());
+        }
+        let mut input = File::open(source).map_err(error)?;
+        let mut candidate = tempfile::NamedTempFile::new_in(folder).map_err(error)?;
+        if copy_hash(&mut input, candidate.as_file_mut(), job.expected_bytes)? != digest {
+            return Err("The file no longer matches the verified download".into());
+        }
+        candidate.as_file().sync_all().map_err(error)?;
+        check_current()?;
+        match candidate.persist_noclobber(&target) {
+            Ok(_) => Ok(()),
+            Err(failure)
+                if failure.error.kind() == std::io::ErrorKind::AlreadyExists
+                    && matches_file(&target, &digest, job.expected_bytes)? =>
+            {
+                Ok(())
+            }
+            Err(failure) => Err(error(failure.error)),
+        }
+    }
+
     pub(crate) fn already_published(&self, digest: &[u8; 32]) -> Result<Option<PathBuf>, String> {
         let ext: Option<String> = self
             .connect()?

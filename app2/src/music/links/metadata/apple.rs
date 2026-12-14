@@ -4,6 +4,8 @@ use serde_json::Value;
 use ureq::Agent;
 use url::Url;
 
+use crate::{model::qualified_track_title, music::links::itunes_catalog::explicit_edition};
+
 use super::{
     Album, Artist, LookupError, PublicLink, PublicMetadata, Result, Track, items, number,
     number_string, public_link, release, text, track_row, year,
@@ -86,6 +88,7 @@ fn apple_catalog_result(
                 year: year(&row["releaseDate"]),
                 duration: number(&row["trackTimeMillis"]),
                 isrc: text(&row["isrc"]),
+                version: explicit_edition(&row["trackExplicitness"]).map(str::to_owned),
                 ..PublicMetadata::default()
             },
             positions: Vec::new(),
@@ -162,7 +165,10 @@ fn apple_catalog_result(
         let candidate = (|| {
             Some(track_row(
                 row["trackId"].as_u64().filter(|id| *id != 0)?.to_string(),
-                text(&row["trackName"])?,
+                qualified_track_title(
+                    &text(&row["trackName"])?,
+                    explicit_edition(&row["trackExplicitness"]),
+                ),
                 text(&row["artistName"])?,
                 Vec::new(),
                 number(&row["trackTimeMillis"]).map(|value| value / 1_000),
@@ -195,6 +201,7 @@ fn apple_catalog_result(
             artists: text(&album["artistName"]).into_iter().collect(),
             year: year(&album["releaseDate"]),
             barcode: text(&album["upc"]),
+            version: explicit_edition(&album["collectionExplicitness"]).map(str::to_owned),
             artwork: text(&album["artworkUrl100"]),
             tracks,
             ..PublicMetadata::default()

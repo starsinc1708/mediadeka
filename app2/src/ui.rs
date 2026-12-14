@@ -455,8 +455,12 @@ pub struct MainView {
     pub_catalog_settings: settings::PublicCatalogSettings,
     integrations: gpui::Entity<Integrations>,
     integration_controls: settings::IntegrationControls,
-    settings_sections: [FocusHandle; settings::SETTINGS_SECTIONS.len()],
-    settings_connections_jump: bool,
+    settings_sections: [FocusHandle; settings::Section::ALL.len()],
+    settings_section: Option<settings::Section>,
+    settings_advanced: bool,
+    profile_controls: settings::ProfileControls,
+    settings_heading_focus: FocusHandle,
+    settings_advanced_focus: FocusHandle,
     transfer: settings::TransferUi,
     sound_settings: settings::SoundSettings,
     suppression: settings::SuppressionSettings,
@@ -739,7 +743,11 @@ impl MainView {
             integrations,
             integration_controls: settings::IntegrationControls::new(cx),
             settings_sections: std::array::from_fn(|_| cx.focus_handle()),
-            settings_connections_jump: false,
+            settings_section: None,
+            settings_advanced: false,
+            profile_controls: settings::ProfileControls::new(cx),
+            settings_heading_focus: cx.focus_handle(),
+            settings_advanced_focus: cx.focus_handle().tab_index(1_300),
             transfer: settings::TransferUi::new(window, cx),
             suppression: settings::SuppressionSettings::new(cx),
             antislop: settings::AntislopSettings::new(cx),
@@ -785,6 +793,7 @@ impl MainView {
             window.focus(&view.focus, cx);
             view.load_like_defaults(cx);
             view.load_sound_settings(cx);
+            view.load_profile_settings(cx);
             view.load_saved_panel(cx);
             view.load_pins(cx);
             cx.spawn(async move |view, cx| {
@@ -954,6 +963,7 @@ impl MainView {
         }
         Some(match home.content {
             HomeContent::Loading => return None,
+            HomeContent::Independent => "independent",
             HomeContent::Fresh(_) => "fresh",
             HomeContent::Partial { .. } => "partial",
             HomeContent::Cached { .. } => "cached",
@@ -1152,6 +1162,9 @@ impl Render for MainView {
             .flex()
             .flex_col()
             .child(closing_popovers)
+            .when_some(theme::interface_text_override(cx), |root, size| {
+                root.text_size(size)
+            })
             .text_color(gpui::Hsla::from(rgb(fluid_glass::tokens::PRIMARY)))
             .font_family(fluid_glass::tokens::FONT);
         if let Some(mode) = self.listening.mode() {

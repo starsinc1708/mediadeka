@@ -406,7 +406,7 @@ fn verify_stream(
             _ => None,
         });
     for id in candidates.take(5) {
-        match direct_stream(provider, Some(credentials), id, cancelled) {
+        match direct_stream(provider, Some(credentials), id, false, cancelled) {
             Ok(StreamOffer::Full(stream)) => {
                 let mut request = agent.get(&stream.url).header("Range", "bytes=0-1023");
                 for (name, value) in &stream.headers {

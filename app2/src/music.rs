@@ -54,8 +54,8 @@ pub(crate) use service::confirmed_music_pairs;
 #[cfg(test)]
 pub(crate) use service::load_page;
 pub(crate) use service::{
-    CATALOG_PAGE_EVIDENCE, PageSpace, PageUpdate, PublicInput, ReleaseProfile, ScopedPage,
-    is_soundcloud_set, load_catalog_page, load_spaced_page, prefetch_page, resolve_public_input,
+    PageSpace, PageUpdate, PublicInput, ReleaseProfile, ScopedPage, is_soundcloud_set,
+    load_catalog_page, load_spaced_page, prefetch_page, resolve_public_input,
 };
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

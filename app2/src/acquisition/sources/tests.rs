@@ -229,10 +229,16 @@ fn locator_finds_only_unambiguous_active_catalogs_without_network() {
     let by_magnet = RegisteredLocator::Magnet(&magnet);
     assert_eq!(
         resolve_catalog_source(profile.path(), by_magnet).unwrap(),
+        Some(match0.clone())
+    );
+    let extra =
+        format!("{magnet}&dn=Display+title&tr=http%3A%2F%2F127.0.0.1%3A9&x.pe=127.0.0.1%3A9");
+    assert_eq!(
+        resolve_catalog_source(profile.path(), RegisteredLocator::Magnet(&extra)).unwrap(),
         Some(match0)
     );
-    let extra = format!("{magnet}&tr=unused");
-    assert!(resolve_catalog_source(profile.path(), RegisteredLocator::Magnet(&extra)).is_err());
+    let ambiguous = format!("{magnet}&xt=urn:btih:{}", "a".repeat(40));
+    assert!(resolve_catalog_source(profile.path(), RegisteredLocator::Magnet(&ambiguous)).is_err());
 
     let (another_manifest, _, another_pin) = package(source.path(), "second");
     install_catalog(profile.path(), &another_manifest, &another_pin).unwrap();

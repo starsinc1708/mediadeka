@@ -343,9 +343,6 @@ impl MainView {
                 visible: &visible,
                 mode,
                 refreshing,
-                compact: layout.short
-                    || layout.content_width < 620.
-                    || inline_switch && layout.content_width < 900.,
             },
             heading,
             window,
@@ -419,7 +416,7 @@ impl MainView {
                 },
                 |source| {
                     let feed = self.home.feeds.get(source, &active, home, refreshing);
-                    self.music_content(home, FeedContext::new(source, false), feed, layout, cx)
+                    self.music_content(FeedContext::new(source, false), feed, layout, cx)
                         .into_any_element()
                 },
             );
@@ -432,7 +429,6 @@ impl MainView {
                 .child(content)
                 .into_any_element();
         }
-        let local = self.home.space.is_local();
         let has_service_content = visible.iter().any(|source| {
             self.home
                 .feeds
@@ -452,36 +448,42 @@ impl MainView {
                     })
                 })
         });
-        let content = (!local).then(|| {
-            if let [source] = visible.as_slice() {
-                let feed = self.home.feeds.get(source, &active, home, refreshing);
-                self.music_content(home, FeedContext::new(source, false), feed, layout, cx)
+        let content = if let [source] = visible.as_slice() {
+            let feed = self.home.feeds.get(source, &active, home, refreshing);
+            (!self.home.space.is_all()
+                || has_service_content
+                || feed.cold()
+                || feed.issue().is_some())
+            .then(|| {
+                self.music_content(FeedContext::new(source, false), feed, layout, cx)
                     .into_any_element()
-            } else {
-                let mut provider_counts = BTreeMap::<_, usize>::new();
-                for source in &visible {
-                    *provider_counts.entry(source.provider).or_default() += 1;
-                }
-                let feeds = visible
-                    .iter()
-                    .copied()
-                    .map(|source| {
-                        let context = FeedContext::new(source, true);
-                        let context = if provider_counts[&source.provider] > 1 {
-                            context.with_profile_key()
-                        } else {
-                            context
-                        };
-                        (
-                            context,
-                            self.home.feeds.get(source, &active, home, refreshing),
-                        )
-                    })
-                    .collect();
-                self.combined_music_content(home, feeds, layout, cx)
-                    .into_any_element()
+            })
+        } else if visible.is_empty() {
+            None
+        } else {
+            let mut provider_counts = BTreeMap::<_, usize>::new();
+            for source in &visible {
+                *provider_counts.entry(source.provider).or_default() += 1;
             }
-        });
+            let feeds = visible
+                .iter()
+                .copied()
+                .map(|source| {
+                    let context = FeedContext::new(source, true);
+                    let context = if provider_counts[&source.provider] > 1 {
+                        context.with_profile_key()
+                    } else {
+                        context
+                    };
+                    (
+                        context,
+                        self.home.feeds.get(source, &active, home, refreshing),
+                    )
+                })
+                .collect();
+            self.combined_music_content(feeds, has_service_content, layout, cx)
+                .map(IntoElement::into_any_element)
+        };
         if editorial {
             return self.home_editorial(
                 header.into_any_element(),
@@ -577,7 +579,21 @@ impl MainView {
         sources: &'a [FeedSource],
     ) -> Vec<&'a FeedSource> {
         match &self.home.space {
-            HomeSpace::All => sources.iter().collect(),
+            HomeSpace::All => {
+                let guest_snapshot = self.state.home_view().is_some_and(|(home, _)| {
+                    matches!(home.session, crate::state::ActiveSession::Guest)
+                        && matches!(
+                            home.content,
+                            crate::state::HomeContent::Fresh(_)
+                                | crate::state::HomeContent::Cached { .. }
+                                | crate::state::HomeContent::Empty(_)
+                        )
+                });
+                sources
+                    .iter()
+                    .filter(|source| source.profile.is_some() || guest_snapshot)
+                    .collect()
+            }
             HomeSpace::Local => Vec::new(),
             HomeSpace::Feed(selected) => sources
                 .iter()

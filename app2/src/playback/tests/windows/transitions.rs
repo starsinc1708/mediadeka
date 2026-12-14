@@ -269,6 +269,13 @@ fn windows_local_playlist_hands_off_the_actual_next_occurrence() {
         assert_eq!(started.entry.index, expected);
         assert_eq!(started.source, SoundSource::LocalFile);
         assert!(playback.take_sound_started().is_none());
+        let starts = playback.take_listening_starts();
+        assert_eq!(starts.len(), 2);
+        assert_eq!(starts[0].entry.index, entries[start].index);
+        assert_eq!(starts[1].entry.index, expected);
+        assert!(starts[0].started_at <= starts[1].started_at);
+        assert!(starts.iter().all(|s| s.source == SoundSource::LocalFile));
+        assert!(playback.take_listening_starts().is_empty());
     }
 
     let mut playback = Playback::new();

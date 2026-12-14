@@ -22,7 +22,8 @@ pub(crate) use lyrics::{
     Recording, Source, Timing, Word,
 };
 pub(crate) use page::{
-    ArtistDetails, ArtistReleaseMetadata, MusicPage, ReleaseDetails, ReleaseKind,
+    ArtistDetails, ArtistReleaseMetadata, ArtistReleaseProgress, MusicPage, ReleaseDetails,
+    ReleaseKind,
 };
 pub(crate) use playlist::PlaylistKey;
 pub use playlist::{ArtistCredit, Media, Playlist, PlaylistOwner, PlaylistTrack};

@@ -628,7 +628,7 @@ impl Asset for Artwork {
                                             content: entry.content,
                                             revalidation: entry.revalidation,
                                         }),
-                                        None => source::remote(
+                                        None => source::load(
                                             &request.source,
                                             profile_directory.as_deref(),
                                             prior.as_ref(),
@@ -636,7 +636,7 @@ impl Asset for Artwork {
                                             |image| decode_on_compute(image.clone()),
                                         ),
                                     },
-                                    None => source::remote(
+                                    None => source::load(
                                         &request.source,
                                         profile_directory.as_deref(),
                                         None,

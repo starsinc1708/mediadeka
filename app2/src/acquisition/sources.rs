@@ -188,7 +188,7 @@ impl ApprovedSource {
     }
 }
 
-fn read_local_file(path: &Path, max: usize) -> Result<Vec<u8>, String> {
+pub(super) fn read_local_file(path: &Path, max: usize) -> Result<Vec<u8>, String> {
     let printable = path.as_os_str().to_string_lossy();
     if printable.starts_with("\\\\") || printable.starts_with("//") {
         return Err("Only a local filesystem path is supported".into());

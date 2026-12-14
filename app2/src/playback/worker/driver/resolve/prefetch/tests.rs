@@ -73,6 +73,14 @@ fn failure_backs_off_without_blocking_the_second_occurrence_and_retries_are_boun
     }
     assert_eq!(first.ticket.snapshot(), PreparationStatus::Unavailable);
     assert!(!first.ticket.needs_work(Instant::now() + RETRY_DELAY));
+    prefetch.replace(
+        vec![recording(1), recording(2)],
+        true,
+        SourcePreference::Automatic,
+    );
+    assert!(prefetch.pending().is_empty());
+    assert_eq!(first.ticket.snapshot(), PreparationStatus::Unavailable);
+    assert!(!first.ticket.0.cancelled.load(Ordering::Acquire));
 }
 
 #[test]
@@ -113,18 +121,27 @@ fn keeps_two_actual_occurrences_and_reuses_one_ticket_for_duplicate_recordings()
 }
 
 #[test]
-fn completed_attempts_are_eligible_for_one_renewal_in_the_final_window() {
+fn expired_audio_is_eligible_for_renewal_in_the_final_window() {
     let (mut prefetch, _wake) = test_prefetch();
-    prefetch.replace(vec![recording(1)], false, SourcePreference::Automatic);
+    let file = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(file.path(), b"fixture audio").unwrap();
+    let entry = entry(1, Some(Media::File(file.path().to_path_buf())));
+    prefetch.replace(vec![entry.clone()], false, SourcePreference::Automatic);
     let initial = start_pending(&prefetch);
-    initial.ticket.state().completed = true;
+    initial.ticket.finish(prepare(
+        &entry,
+        &initial.ticket.0.cancelled,
+        &SourcePreference::Automatic,
+    ));
+    initial.ticket.state().value.as_mut().unwrap().expires = Instant::now();
+    assert_eq!(initial.ticket.snapshot(), PreparationStatus::Waiting);
 
-    prefetch.replace(vec![recording(1)], false, SourcePreference::Automatic);
+    prefetch.replace(vec![entry.clone()], false, SourcePreference::Automatic);
     assert!(prefetch.pending().is_empty());
-    prefetch.replace(vec![recording(1)], true, SourcePreference::Automatic);
+    prefetch.replace(vec![entry.clone()], true, SourcePreference::Automatic);
     assert_eq!(start_pending(&prefetch).entry.index, 1);
     assert!(initial.ticket.0.cancelled.load(Ordering::Acquire));
-    prefetch.replace(vec![recording(1)], true, SourcePreference::Automatic);
+    prefetch.replace(vec![entry], true, SourcePreference::Automatic);
     assert!(prefetch.pending().is_empty());
 }
 
@@ -174,6 +191,19 @@ fn warms_file_bytes_and_drops_expired_audio() {
     ticket.state().value.as_mut().unwrap().expires = Instant::now();
     assert!(ticket.ready().is_none());
     assert_eq!(ticket.snapshot(), PreparationStatus::Waiting);
+    assert!(ticket.state().value.is_none());
+
+    ticket.finish(prepare(
+        &entry,
+        &ticket.0.cancelled,
+        &SourcePreference::Automatic,
+    ));
+    Task {
+        entry: Arc::new(entry),
+        ticket: ticket.clone(),
+        preference: SourcePreference::Automatic,
+    }
+    .cancel();
     assert!(ticket.state().value.is_none());
 }
 

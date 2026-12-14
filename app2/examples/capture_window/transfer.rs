@@ -166,7 +166,7 @@ async fn exercise(
             node(tree, "transfer-step").is_none()
         })
         .await?;
-    activate_control(raw, "home-transfer", cx)?;
+    activate_control(raw, "workspace-transfer", cx)?;
     capture
         .wait("running-return", cx, |tree| {
             node(tree, "transfer-progress").is_some()
@@ -222,7 +222,7 @@ async fn exercise(
     capture
         .wait("away", cx, |tree| node(tree, "transfer-step").is_none())
         .await?;
-    activate_control(raw, "home-transfer", cx)?;
+    activate_control(raw, "workspace-transfer", cx)?;
     capture
         .wait("return", cx, |tree| {
             node(tree, "transfer-tab-history").is_some() && node(tree, "transfer-sync").is_none()

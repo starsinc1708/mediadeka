@@ -47,7 +47,8 @@ impl Store {
         if let Some((id, _, track)) = acquired_row(&connection, &root, path)? {
             return Ok((id, track));
         }
-        imports::stage_acquired_track(&mut connection, path, file, fallback_title, cancelled)?;
+        let cover =
+            imports::stage_acquired_track(&mut connection, path, file, fallback_title, cancelled)?;
         let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         imports::check_cancelled(cancelled)?;
         check_current()?;
@@ -78,11 +79,11 @@ impl Store {
             }
         };
         let inserted = tx.execute(
-            "INSERT INTO local_playlist_track(playlist_id, ordinal, path, title, artist, album, duration, added)
+            "INSERT INTO local_playlist_track(playlist_id, ordinal, path, title, artist, album, duration, added, embedded_cover_sha256)
              SELECT ?1, (SELECT COALESCE(MAX(ordinal) + 1, 0) FROM local_playlist_track WHERE playlist_id = ?1),
-                    path, title, artist, album, duration, ?2
+                    path, title, artist, album, duration, ?2, ?3
              FROM temp.import_track",
-            params![id, date_added()],
+            params![id, date_added(), cover],
         )?;
         if inserted != 1 {
             return Err(StoreError::InvalidData);
@@ -107,7 +108,7 @@ fn acquired_row(
     let path = imports::display_path(path);
     Ok(connection
         .query_row(
-            "SELECT track.path, title, artist, album, duration, added, track.playlist_id, track.ordinal
+            "SELECT track.path, title, artist, album, duration, added, track.playlist_id, track.ordinal, embedded_cover_sha256
          FROM local_playlist_folder AS folder JOIN local_playlist_track AS track USING (playlist_id)
          WHERE folder.path = ?1 AND track.path = ?2 ORDER BY ordinal LIMIT 1",
             params![

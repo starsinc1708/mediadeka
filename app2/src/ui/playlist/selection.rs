@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, sync::Arc};
 
 use gpui::{Context, Div, Role, div, prelude::*, px};
 use guise::{Icon, IconName};
@@ -22,6 +22,7 @@ pub(super) struct Selection {
     snapshot: Option<(PlaylistKey, Option<u64>)>,
     rows: BTreeSet<usize>,
     anchor: Option<usize>,
+    revision: Arc<()>,
 }
 
 impl Selection {
@@ -34,7 +35,11 @@ impl Selection {
             self.snapshot = snapshot;
         } else if !self.rows.is_empty() {
             let visible: BTreeSet<_> = open.visible.iter().copied().collect();
+            let before = self.rows.len();
             self.rows.retain(|row| visible.contains(row));
+            if before != self.rows.len() {
+                self.revision = Arc::new(());
+            }
             self.anchor = self.anchor.filter(|row| visible.contains(row));
         } else if self.anchor.is_some_and(|row| !open.visible.contains(&row)) {
             self.anchor = None;
@@ -50,17 +55,20 @@ impl Selection {
     }
 
     pub(super) fn reset(&mut self, row: usize) {
+        self.revision = Arc::new(());
         self.rows.clear();
         self.anchor = Some(row);
     }
 
     pub(super) fn clear(&mut self) {
+        self.revision = Arc::new(());
         self.rows.clear();
         self.anchor = None;
     }
 
     fn click(&mut self, visible: &[usize], row: usize, toggle: bool, range: bool) {
         if range && let Some(target) = visible.iter().position(|index| *index == row) {
+            self.revision = Arc::new(());
             let anchor = self
                 .anchor
                 .and_then(|anchor| visible.iter().position(|index| *index == anchor))
@@ -72,6 +80,7 @@ impl Selection {
             );
             self.anchor = Some(visible[anchor]);
         } else if toggle {
+            self.revision = Arc::new(());
             if !self.rows.remove(&row) {
                 self.rows.insert(row);
             }
@@ -163,12 +172,25 @@ impl MainView {
             .when(playable, |bar| {
                 bar.child(
                     action(
+                        "playlist-selection-next",
+                        tr!("playlist.play-next"),
+                        35,
+                        IconName::ListStart,
+                    )
+                    .on_activate(
+                        cx.listener(|view, _, _, cx| view.queue_playlist_selection(true, cx)),
+                    ),
+                )
+                .child(
+                    action(
                         "playlist-selection-queue",
                         tr!("library.selection-queue"),
                         36,
                         IconName::ListMusic,
                     )
-                    .on_activate(cx.listener(|view, _, _, cx| view.queue_playlist_selection(cx))),
+                    .on_activate(
+                        cx.listener(|view, _, _, cx| view.queue_playlist_selection(false, cx)),
+                    ),
                 )
             })
             .when((1..=256).contains(&count), |bar| {
@@ -199,12 +221,21 @@ impl MainView {
                     })),
                 )
             })
+            .child(
+                action(
+                    "playlist-selection-favorite",
+                    tr!("library.selection-favorite"),
+                    38,
+                    IconName::Heart,
+                )
+                .on_activate(cx.listener(|view, _, _, cx| view.save_playlist_selection(cx))),
+            )
             .when(remove, |bar| {
                 bar.child(
                     action(
                         "playlist-selection-remove-spotify",
                         tr!("playlist.spotify.remove-selected"),
-                        38,
+                        39,
                         IconName::Trash,
                     )
                     .on_activate(cx.listener(|view, _, window, cx| {
@@ -221,7 +252,7 @@ impl MainView {
                 action(
                     "playlist-selection-clear",
                     tr!("library.selection-clear"),
-                    if remove { 39 } else { 38 },
+                    if remove { 40 } else { 39 },
                     IconName::X,
                 )
                 .on_activate(cx.listener(|view, _, _, cx| {
@@ -230,7 +261,7 @@ impl MainView {
             )
     }
 
-    fn queue_playlist_selection(&mut self, cx: &mut Context<Self>) {
+    fn queue_playlist_selection(&mut self, next: bool, cx: &mut Context<Self>) {
         let Some(open) = &self.playlist.open else {
             return;
         };
@@ -241,21 +272,45 @@ impl MainView {
             .filter_map(|row| open.queue_entry(row))
             .collect::<Vec<_>>();
         let count = self.playlist.selection.rows.len();
-        let done = entries.len();
-        if done == 0 {
+        if let Some(done) = self.enqueue_tracks(entries, next, cx) {
+            let notice = trf!("library.selection-queued", done = done, total = count);
+            self.player
+                .update(cx, |bar, cx| bar.show_notice(notice, cx));
+            if done > 0 {
+                self.dismiss_playlist_selection(cx);
+            }
+        }
+    }
+
+    fn save_playlist_selection(&mut self, cx: &mut Context<Self>) {
+        let Some(open) = &self.playlist.open else {
             return;
-        }
-        if self.player.read(cx).in_shared_room() {
-            self.shared_room_accept_entries(&entries, None, false, cx);
-        } else {
-            self.player.update(cx, |bar, cx| {
-                bar.command(cx, |playback| playback.append(entries));
-            });
-        }
-        let notice = trf!("library.selection-queued", done = done, total = count);
-        self.player
-            .update(cx, |bar, cx| bar.show_notice(notice, cx));
-        self.dismiss_playlist_selection(cx);
+        };
+        let Some(playlist) = open.playlist() else {
+            return;
+        };
+        let selected = self
+            .playlist
+            .selection
+            .ordered(open)
+            .filter_map(|index| playlist.tracks.get(index))
+            .filter_map(|track| crate::music::likes::Subject::new(&open.target.key, track))
+            .map(|subject| (subject, Vec::new()))
+            .collect();
+        let route = self.workspace.routes.current().clone();
+        let revision = self.playlist.selection.revision.clone();
+        self.save_selected_favorites(
+            selected,
+            self.playlist.selection.rows.len(),
+            move |view, cx| {
+                if view.workspace.routes.current() == &route
+                    && Arc::ptr_eq(&view.playlist.selection.revision, &revision)
+                {
+                    view.dismiss_playlist_selection(cx);
+                }
+            },
+            cx,
+        );
     }
 }
 

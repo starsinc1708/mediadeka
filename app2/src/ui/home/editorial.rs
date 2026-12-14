@@ -140,17 +140,23 @@ impl MainView {
         let enabled = self.home_personalization_enabled();
         let settings = self.home_discovery_entry(layout, if enabled { 36 } else { 34 }, cx);
         let status = enabled.then(|| self.home.mix.status(cx)).flatten();
-        let heading = crate::tr!("home.wave-editorial");
-        let (action, detail, settings) = match (wave, settings) {
-            (Some((action, detail)), settings) => (action.into_any_element(), detail, settings),
+        let (heading, action, detail, settings) = match (wave, settings) {
+            (Some((action, detail)), settings) => (
+                crate::tr!("home.wave-editorial"),
+                action.into_any_element(),
+                detail,
+                settings,
+            ),
             (None, Some(settings)) if !enabled => (
+                crate::tr!("home.wave-editorial"),
                 settings.into_any_element(),
                 crate::tr!("home.wave-editorial-off"),
                 Some(self.home_library_action(layout, cx)),
             ),
             (None, settings) => (
+                crate::tr!("navigation.library"),
                 self.home_library_action(layout, cx).into_any_element(),
-                crate::tr!("home.wave-editorial-empty"),
+                crate::tr!("home.local-empty-help"),
                 settings,
             ),
         };
