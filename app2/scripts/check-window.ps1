@@ -3,7 +3,8 @@ param(
     [string]$Evidence = "$PSScriptRoot/../target/acceptance/stage-1",
     [string]$ExpectedSha256,
     [switch]$EnterGuest,
-    [string]$ExpectedElementId
+    [string]$ExpectedElementId,
+    [ValidateRange(1, 60)][int]$StartupTimeoutSeconds = 10
 )
 
 $ErrorActionPreference = 'Stop'
@@ -107,10 +108,12 @@ $startInfo.WorkingDirectory = $directory
 $startInfo.UseShellExecute = $false
 $startInfo.CreateNoWindow = $true
 $startInfo.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Hidden
+$startInfo.RedirectStandardError = $true
 $startInfo.EnvironmentVariables['MEDIADEKA_PROFILE_DIR'] = $profile
 $application = Start-MediadekaSmokeProcess $startInfo
+$stderr = $application.StandardError.ReadToEndAsync()
 try {
-    $deadline = [DateTime]::UtcNow.AddSeconds(10)
+    $deadline = [DateTime]::UtcNow.AddSeconds($StartupTimeoutSeconds)
     do {
         Start-Sleep -Milliseconds 100
         if ($application.HasExited) { throw "Mediadeka exited during startup ($($application.ExitCode))." }
@@ -149,4 +152,7 @@ try {
     $json
 } finally {
     if (!$application.HasExited) { Stop-Process -Id $application.Id -ErrorAction SilentlyContinue }
+    if ($application.WaitForExit(5000)) {
+        Set-Content -LiteralPath (Join-Path $directory 'application-stderr.log') -Encoding utf8 -Value $stderr.GetAwaiter().GetResult()
+    }
 }
