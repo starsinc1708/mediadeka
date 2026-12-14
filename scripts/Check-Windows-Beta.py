@@ -46,7 +46,7 @@ def launch(executable, profile, evidence, env, element, enter_guest=False):
         [shutil.which("pwsh") or "pwsh", "-NoProfile", "-File", ROOT / "app2/scripts/check-window.ps1",
          "-Executable", executable, "-Evidence", evidence.with_suffix(""),
          "-ExpectedElementId", element, "-StartupTimeoutSeconds", "30", *switches],
-        evidence, {**env, "MEDIADEKA_PROFILE_DIR": str(profile)},
+        evidence, {**env, "MEDIADEKA_PROFILE_DIR": str(profile)}, timeout=150,
     )
 
 

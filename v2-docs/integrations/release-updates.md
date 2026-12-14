@@ -94,7 +94,11 @@ libtorrent 2.0.11. Сборка приложения закрепляет SHA-25
 В чистом worktree нужной ревизии запустите PowerShell 7.2+ из x64-среды
 Visual Studio с CMake, Ninja, Python 3.11+, Rust 1.100.0,
 Inno Setup 6.7.3 (`ISCC.exe`) и vcpkg на ревизии `builtin-baseline` из
-`native/torrent-worker/vcpkg.json`. Установщик компилятора Inno 6.7.3
+`native/torrent-worker/vcpkg.json`. Для libtorrent 2.0.11 нужен объект
+дерева порта `f442bff5e6f8cc0a4a7b1226db0b7d8069b68b4c`.
+Используйте checkout vcpkg с историей. Для shallow checkout догрузите
+коммит порта `a11353c6c816809f7bcfb5b3cacc8be9c4bb6b62`, оставив
+`HEAD` на закреплённой ревизии vcpkg. Установщик компилятора Inno 6.7.3
 имеет SHA-256 `9c73c3bae7ed48d44112a0f48e66742c00090bdb5bef71d9d3c056c66e97b732`
 и поддерживает `/PORTABLE=1 /DIR=<каталог>`.
 [Inno Setup 6.7.3](https://github.com/jrsoftware/issrc/releases/tag/is-6_7_3).
