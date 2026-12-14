@@ -1302,6 +1302,9 @@ async fn capture_layout(output: &Path, high_contrast: bool, cx: &mut AsyncApp) -
                 let deadline = Instant::now() + HOME_TIMEOUT;
                 while node(&route_tree(raw, cx)?, action).is_none() {
                     if Instant::now() >= deadline {
+                        let stem = format!("settings-{}-{name}-missing-control", scene.name);
+                        draw(raw, scene, Some(&directory.join(format!("{stem}.png"))), cx)?;
+                        accessibility(raw, &directory.join(format!("{stem}-a11y.json")), cx)?;
                         return Err(io::Error::other(format!("Missing {action} in {name}")).into());
                     }
                     cx.background_executor().timer(POLL).await;
