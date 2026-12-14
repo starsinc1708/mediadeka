@@ -85,18 +85,57 @@ pub(in crate::providers) fn playlist(
     id: &str,
     cancelled: &AtomicBool,
 ) -> Result<PlaylistContent, ProviderError> {
+    let (mut playlist, revision, rows) = playlist_members(session, id, false, cancelled)?;
+    let tracks = hydrate(session, &rows, cancelled)?;
+    playlist.track_count = Some(tracks.len());
+    Ok(PlaylistContent {
+        playlist,
+        tracks,
+        revision,
+    })
+}
+
+#[cfg(all(test, windows))]
+pub(in crate::providers) fn playlist_for_audit(
+    session: &Session,
+    id: &str,
+    cancelled: &AtomicBool,
+) -> Result<
+    (
+        TransferPlaylist,
+        Option<String>,
+        Vec<crate::model::PlaylistTrack>,
+    ),
+    ProviderError,
+> {
+    let (header, revision, rows) = playlist_members(session, id, true, cancelled)?;
+    let tracks = rows
+        .iter()
+        .enumerate()
+        .map(|(index, row)| super::playlists::track(row, index))
+        .collect();
+    Ok((header, revision, tracks))
+}
+
+fn playlist_members(
+    session: &Session,
+    id: &str,
+    rich_tracks: bool,
+    cancelled: &AtomicBool,
+) -> Result<(TransferPlaylist, Option<String>, Vec<Value>), ProviderError> {
     let user = user(session)?;
     let path = playlist_endpoint(id).ok_or_else(|| transfer::invalid_input(PROVIDER))?;
     let requested_owner =
         crate::model::reference::yandex_user_playlist_parts(id).map(|(owner, _)| owner);
+    let rich_tracks = if rich_tracks { "true" } else { "false" };
     let query = if requested_owner.is_some() {
-        &[("richTracks", "false")][..]
+        &[("richTracks", rich_tracks)][..]
     } else {
         &[]
     };
     let data = get(session, &path, query, cancelled)?;
     let result = data.get("result").unwrap_or(&data);
-    let mut playlist = playlist_row(result, user, requested_owner, Some(id))
+    let playlist = playlist_row(result, user, requested_owner, Some(id))
         .ok_or_else(|| invalid_response(PROVIDER))?;
     if requested_owner.is_some_and(|owner| owner.bytes().all(|byte| byte.is_ascii_digit()))
         && playlist.id != id
@@ -119,13 +158,7 @@ pub(in crate::providers) fn playlist(
             Ok(())
         },
     )?;
-    let tracks = hydrate(session, &rows, cancelled)?;
-    playlist.track_count = Some(tracks.len());
-    Ok(PlaylistContent {
-        playlist,
-        tracks,
-        revision,
-    })
+    Ok((playlist, revision, rows))
 }
 
 pub(in crate::providers) fn search(
