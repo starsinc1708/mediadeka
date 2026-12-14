@@ -496,6 +496,55 @@ fn windows_verified_file_handoff_obeys_preparation_policy() {
     }
 }
 
+#[cfg(feature = "capture")]
+#[test]
+#[ignore = "requires libmpv null output, a fresh profile and explicit local FLAC fixtures"]
+fn windows_verified_preparation_blocks_replacement_until_queue_cancel() {
+    use std::{env, fs, path::PathBuf};
+
+    use crate::playback::{PreparationStatus, tests::entry};
+
+    assert_eq!(
+        env::var("MEDIADEKA_LOCALIZATION_CAPTURE").as_deref(),
+        Ok("1")
+    );
+    let profile = PathBuf::from(env::var_os("MEDIADEKA_PROFILE_DIR").unwrap());
+    assert!(profile.read_dir().unwrap().next().is_none());
+    let first = PathBuf::from(env::var_os("MEDIADEKA_GUARD_OUTGOING").unwrap());
+    let fixture = PathBuf::from(env::var_os("MEDIADEKA_EXPLICIT_INCOMING").unwrap());
+    let scratch = tempfile::tempdir().unwrap();
+    let scratch = scratch.path().canonicalize().unwrap();
+    let next = scratch.join("candidate.flac");
+    let replacement = scratch.join("replacement.flac");
+    fs::copy(fixture, &next).unwrap();
+
+    let mut playback = Playback::new();
+    playback.set_prefer_uncensored(true);
+    playback.play(
+        vec![
+            entry(0, Some(Media::File(first))),
+            entry(1, Some(Media::File(next.clone()))),
+        ],
+        0,
+    );
+    wait_until(&mut playback, START_DEADLINE, |p| {
+        p.preparation()
+            .first()
+            .is_some_and(|item| item.status == PreparationStatus::AudioReady)
+    });
+    assert!(playback.duration().unwrap() - playback.position() > 20.);
+    assert!(fs::rename(&next, &replacement).is_err());
+    assert!(next.is_file() && !replacement.exists());
+
+    assert!(playback.clear_upcoming(playback.queue_revision()));
+    wait_until(&mut playback, START_DEADLINE, |p| {
+        p.frame.preparation.is_empty()
+    });
+    assert_eq!(playback.current_index(), Some(0));
+    fs::rename(&next, &replacement).unwrap();
+    assert!(replacement.is_file() && !next.exists());
+}
+
 #[test]
 #[ignore = "requires an isolated profile with paired Spotify Soloist, SoundCloud, subscribed Yandex Music and WASAPI"]
 fn windows_cross_provider_next_and_natural_transition() {

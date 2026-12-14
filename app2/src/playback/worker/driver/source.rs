@@ -294,6 +294,7 @@ impl Driver {
             .and_then(|pending| pending.prefetched.as_ref())
             .is_some_and(|ticket| ticket.matches_remote(&input));
         let account = input.account;
+        let file_guard = input.file_guard;
         let started_at = Instant::now();
         #[cfg(all(test, windows))]
         let failed_stream = self
@@ -394,6 +395,7 @@ impl Driver {
             buffering: false,
             relay,
             quality_hint: input.quality,
+            file_guard,
         });
         self.frame.mode = Some(PlaybackMode::Internal);
         Ok(())

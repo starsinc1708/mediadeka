@@ -76,6 +76,14 @@ struct MpvFile {
     buffering: bool,
     relay: Option<Relay>,
     quality_hint: Option<AudioQuality>,
+    file_guard: Option<resolve::PreparedFileGuard>,
+}
+
+impl MpvFile {
+    fn mark_loaded(&mut self) {
+        self.loaded = true;
+        self.file_guard = None;
+    }
 }
 
 pub(super) fn run(
@@ -784,7 +792,7 @@ impl Driver {
                     self.finish();
                 }
             }
-            Event::Loaded if file.started => file.loaded = true,
+            Event::Loaded if file.started => file.mark_loaded(),
             Event::Restarted
                 if file.loaded
                     && self.opening.is_some()
