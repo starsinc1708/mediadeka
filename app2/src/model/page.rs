@@ -90,8 +90,17 @@ pub(crate) struct ArtistDetails {
     pub releases_extended: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub release_preview_ids: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release_progress: Option<ArtistReleaseProgress>,
     pub related: Vec<HomeItem>,
     pub release_is_single: BTreeMap<String, bool>,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub(crate) struct ArtistReleaseProgress {
+    pub next_page: usize,
+    pub received: usize,
+    pub total: Option<u64>,
 }
 
 impl ArtistDetails {

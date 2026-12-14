@@ -229,11 +229,14 @@ impl<'a> PageQuery<'a> {
         Ok(match stored {
             Some(MusicSnapshot::Unchanged) => resident,
             Some(MusicSnapshot::Changed {
-                value,
+                mut value,
                 saved_at_ms,
                 encoded_bytes,
                 generation,
-            }) => Some(self.remember(value, saved_at_ms, encoded_bytes, generation)),
+            }) => {
+                catalog::restore_cached_page(&self.key.object, &mut value);
+                Some(self.remember(value, saved_at_ms, encoded_bytes, generation))
+            }
             None => {
                 self.evict();
                 None
@@ -346,19 +349,37 @@ impl<'a> PageQuery<'a> {
             let credentials = self.credentials()?;
             let mut page = Arc::unwrap_or_clone(current.data.clone());
             let preview = retained::artist_preview(&mut page);
+            let progress = |page: &MusicPage| {
+                page.artist_details
+                    .as_ref()
+                    .and_then(|details| details.release_progress)
+            };
             if let Err(error) = self.read(cancelled, || fetch(&mut page, credentials.as_ref())) {
-                if !cancelled.load(std::sync::atomic::Ordering::Relaxed) {
-                    NEGATIVE.remember(failure_key, &error);
+                if cancelled.load(std::sync::atomic::Ordering::Relaxed) {
+                    return Err(error);
                 }
-                return Err(error);
+                NEGATIVE.remember(failure_key, &error);
+                if matches!(
+                    error.kind,
+                    ErrorKind::Cancelled | ErrorKind::Expired | ErrorKind::Revoked
+                ) || progress(&page) == progress(&current.data)
+                {
+                    return Err(error);
+                }
+            } else {
+                NEGATIVE.clear(&failure_key);
             }
-            NEGATIVE.clear(&failure_key);
             if !page
                 .artist_details
                 .as_ref()
                 .is_some_and(|details| details.releases_extended)
             {
-                if page.releases.len() > preview.len() {
+                if progress(&page).is_some() {
+                    page.artist_details
+                        .get_or_insert_with(ArtistDetails::default)
+                        .release_preview_ids =
+                        Some(page.releases.iter().map(|item| item.id.clone()).collect());
+                } else if page.releases.len() > preview.len() {
                     page.artist_details
                         .get_or_insert_with(ArtistDetails::default)
                         .release_preview_ids = Some(preview);
