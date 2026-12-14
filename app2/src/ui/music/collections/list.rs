@@ -1444,6 +1444,25 @@ impl MainView {
         Some(super::super::detail::object_entry(key, index, track))
     }
 
+    pub(in crate::ui) fn play_library_menu_track(
+        &mut self,
+        rank: usize,
+        entry: QueueEntry,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.music.collections.library_pages.is_some()
+            && !matches!(
+                self.music.collections.location.group,
+                Some(LibraryGroup::Album { .. })
+            )
+        {
+            self.play_library_row(rank, None, window, cx);
+        } else {
+            self.play_library_track(&entry.playlist, &entry.track, cx);
+        }
+    }
+
     pub(in crate::ui) fn library_recordings(&self, index: usize) -> Vec<QueueEntry> {
         self.music
             .collections

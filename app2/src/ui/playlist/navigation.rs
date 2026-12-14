@@ -331,6 +331,17 @@ fn related_to_track(
 }
 
 impl MainView {
+    pub(super) fn destination_is_current(&self, destination: &Destination) -> bool {
+        match (destination, self.workspace.routes.current()) {
+            (Destination::Object(target), _) => self.current_object_matches(target),
+            (Destination::Playlist(target), Route::Playlist(current)) => target.key == current.key,
+            (Destination::LocalTrack(target), Route::LocalTrack(current)) => {
+                target.key == current.key && target.track.id == current.track.id
+            }
+            _ => false,
+        }
+    }
+
     pub(in crate::ui) fn follow_playlist_link(
         &mut self,
         destination: Destination,

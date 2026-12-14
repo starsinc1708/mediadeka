@@ -6,6 +6,7 @@ enum Group {
     Queue,
     Navigate,
     Collection,
+    Discovery,
     Information,
     Destructive,
 }
@@ -14,10 +15,9 @@ impl Command {
     fn group(&self) -> Group {
         match self {
             Self::Queue(QueueAction::Play | QueueAction::Shuffle, _)
-            | Self::TrackRadio
-            | Self::LibraryRadioMenu
-            | Self::LibraryRadio(_)
+            | Self::PlayTrack
             | Self::ObjectRadio => Group::Playback,
+            Self::TrackRadio | Self::LibraryRadioMenu | Self::LibraryRadio(_) => Group::Discovery,
             Self::Queue(..) | Self::LibraryQueue { .. } | Self::ObjectAppend => Group::Queue,
             Self::Back | Self::Navigate(_) | Self::ToggleMusicPlatformSearch => Group::Navigate,
             Self::LibraryPlaylists
@@ -35,6 +35,7 @@ impl Command {
             | Self::Import(_)
             | Self::Edit(Edit::Create | Edit::Rename(_)) => Group::Collection,
             Self::Details(_)
+            | Self::OpenTrack(_)
             | Self::OpenSource(_)
             | Self::PlayableOnly
             | Self::Density(_)

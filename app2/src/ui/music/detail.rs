@@ -314,6 +314,25 @@ impl MainView {
         Some(object_entry(&playlist_key(data), index, track))
     }
 
+    pub(in crate::ui) fn play_object_menu_track(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.play_object(Some(index), PlaybackAction::Play, cx);
+    }
+
+    pub(in crate::ui) fn current_object_matches(&self, target: &MusicTarget) -> bool {
+        let matches = |object: &ObjectRef, profile: Option<&str>| {
+            target.object == *object
+                && (!object.provider.is_profile_scoped() || profile == target.profile.as_deref())
+        };
+        let route = self.workspace.routes.current();
+        route
+            .music_target()
+            .is_some_and(|current| matches(&current.object, current.profile.as_deref()))
+            || self
+                .displayed_music_object()
+                .and_then(|detail| detail.data.as_ref())
+                .is_some_and(|data| matches(&data.page.reference, data.profile.as_deref()))
+    }
+
     pub(in crate::ui) fn forget_artist_discography(&mut self) {
         self.music.artist_discography = None;
     }
