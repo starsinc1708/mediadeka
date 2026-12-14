@@ -173,6 +173,8 @@ def profile_state(profile, schema, allow_unset_guest=False):
             key = db.execute("SELECT name FROM pragma_table_info('liked_remote_change') WHERE pk > 0 ORDER BY pk")
             require([row[0] for row in key] == ["provider", "profile_id", "track_id", "state"],
                     "Pending likes must not replace confirmed likes")
+            confirmed = db.execute("SELECT type FROM pragma_table_info('liked_remote_change') WHERE name='confirmed_at_ms'")
+            require(confirmed.fetchone() == ("INTEGER",), "Missing remote like confirmation time")
         smart = "smart_playlist" if schema == 71 else "smart_playlist_rule"
         queries = {
             "local_playlist": "SELECT id, name FROM local_playlist ORDER BY id",
