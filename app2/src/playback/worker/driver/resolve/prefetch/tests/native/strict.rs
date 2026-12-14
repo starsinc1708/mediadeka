@@ -98,7 +98,9 @@ fn strict_refusal_then_explicit_fallback_preserves_queue_and_history() {
     poll_until(&mut player, "strict Jellyfin refusal", strict_failed);
     assert_original_queue(&player);
     assert_eq!(player.position(), position);
-    let refusal = player.error().expect("strict failure reason").to_owned();
+    let Status::Failed(refusal) = player.status().clone() else {
+        panic!("strict failure reason");
+    };
     assert!(refusal.contains(ProviderId::Jellyfin.display_name()));
     assert!(player.sound_source().is_none());
     assert!(player.take_sound_started().is_none());
