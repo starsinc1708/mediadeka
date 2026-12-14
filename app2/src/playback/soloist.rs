@@ -119,6 +119,11 @@ enum Control {
     Volume(u32),
 }
 
+#[cfg(all(test, windows, feature = "capture"))]
+fn muted_live_test() -> bool {
+    std::env::var("MEDIADEKA_MUTED_SOLOIST_TEST").as_deref() == Ok("1")
+}
+
 impl SoloistAudio {
     pub(super) fn prepare(
         uri: SpotifyUri,
@@ -145,6 +150,10 @@ impl SoloistAudio {
         position: f64,
         paused: bool,
     ) -> Result<SoloistPlayback, String> {
+        #[cfg(all(test, windows, feature = "capture"))]
+        if muted_live_test() && (volume != 0 || !self.session.owned_by_current_process()) {
+            return Err("The muted test requires an owned Soloist and zero volume.".into());
+        }
         let (commands, receiver) = mpsc::sync_channel(32);
         let stopped = Arc::new(AtomicBool::new(false));
         let update = Arc::new(Mutex::new(None));
@@ -294,6 +303,12 @@ impl SoloistAudio {
             return Err(command_error().into());
         }
         let volume = client.state.volume.ok_or(wire_error())?;
+        #[cfg(all(test, windows, feature = "capture"))]
+        if muted_live_test() && volume != 0 {
+            return Err(Failure::Track(
+                "The owned Soloist did not start at zero volume.".into(),
+            ));
+        }
         release
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -483,6 +498,10 @@ impl SoloistPlayback {
     }
 
     pub(super) fn set_volume(&self, volume: u32) -> Result<(), String> {
+        #[cfg(all(test, windows, feature = "capture"))]
+        if muted_live_test() && volume != 0 {
+            return Err("The muted test keeps Soloist at zero volume.".into());
+        }
         self.send(Control::Volume(volume.min(100)))
     }
 

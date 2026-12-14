@@ -327,7 +327,7 @@ impl Driver {
                 }
             })
         };
-        let Some(source) = source else {
+        let Some(mut source) = source else {
             return;
         };
         let Input::Mpv { url, headers } = &source.input else {
@@ -344,7 +344,7 @@ impl Driver {
                 handoff: None,
             })
         } else {
-            self.prepare_incoming(url, source.lease.clone())
+            self.prepare_incoming(url, source.lease.clone(), source.file_guard.take())
                 .map(|incoming| Prepared::Crossfade {
                     incoming: Box::new(incoming),
                     source,
@@ -392,7 +392,7 @@ impl Driver {
             return Ok(true);
         }
         let Some(Prepared::Sequential {
-            source,
+            mut source,
             handoff: Some(handoff),
             ..
         }) = self.transition.prepared.take()
@@ -407,6 +407,7 @@ impl Driver {
             buffering: false,
             relay: None,
             quality_hint: None,
+            file_guard: source.file_guard.take(),
         };
         if let Some(mpv) = &self.mpv {
             mpv.end_gapless_prefetch();
@@ -456,6 +457,7 @@ impl Driver {
         &self,
         input: &str,
         lease: Option<Arc<AudioStaging>>,
+        file_guard: Option<resolve::PreparedFileGuard>,
     ) -> Result<Incoming, String> {
         let mpv = Mpv::open()?;
         let _ = mpv.set_option(c"audio-exclusive", self.output_mode.mpv_exclusive());
@@ -480,6 +482,7 @@ impl Driver {
                 buffering: false,
                 relay: None,
                 quality_hint: None,
+                file_guard,
             },
             stage: Stage::Warming(Instant::now()),
             user_paused: false,
@@ -513,7 +516,7 @@ impl Driver {
         while let Some(event) = incoming.mpv.next_event() {
             match event {
                 Event::Start(id) => incoming.file.started = id == incoming.file.id,
-                Event::Loaded if incoming.file.started => incoming.file.loaded = true,
+                Event::Loaded if incoming.file.started => incoming.file.mark_loaded(),
                 Event::Buffering(buffering) => incoming.file.buffering = buffering,
                 Event::AudioChanged => audio_changed = true,
                 Event::Restarted
@@ -741,6 +744,7 @@ fn observed_local_seek_cancels_staged_transition_before_poll() {
         buffering: false,
         relay: None,
         quality_hint: None,
+        file_guard: None,
     });
     let staged = || Prepared::Sequential {
         id: 2,
