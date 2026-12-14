@@ -272,6 +272,9 @@ pub(super) async fn capture(
         output.join("local-acceptance.json"),
         serde_json::to_vec_pretty(&json!({
             "gpu": gpu,
+            "viewport_dip": [scene.width, scene.height],
+            "dpi": scene.dpi,
+            "audio_output": "null",
             "disabled_persisted": preference,
             "queue_before": before,
             "queue_when_disabled": disabled,

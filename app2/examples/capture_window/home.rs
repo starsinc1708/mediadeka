@@ -142,7 +142,7 @@ const SHELF_MOTION_SCENES: &[Scene] = &[
 ];
 
 pub(super) fn run(mut arguments: impl Iterator<Item = OsString>) -> gpui::Result<()> {
-    let usage = "--home <каталог кадров> <skeleton|fresh|workspace|cached|empty|scroll|cadence|soundcloud|soundcloud-partial|yandex|youtube-mixes|combined|combined-1920|listening|local-acceptance|mix|radio> [каталог тестового профиля или аудиофайл для listening]\n--home <каталог кадров> shelf-motion [--high-contrast]";
+    let usage = "--home <каталог кадров> <skeleton|fresh|workspace|cached|empty|scroll|cadence|soundcloud|soundcloud-partial|yandex|youtube-mixes|combined|combined-1920|listening|mix|radio> [каталог тестового профиля или аудиофайл для listening]\n--home <каталог кадров> local-acceptance [wide|compact]\n--home <каталог кадров> shelf-motion [--high-contrast]";
     let argument_error = || io::Error::new(io::ErrorKind::InvalidInput, usage);
     let output = arguments
         .next()
@@ -201,6 +201,8 @@ pub(super) fn run(mut arguments: impl Iterator<Item = OsString>) -> gpui::Result
         return Err(argument_error().into());
     }
     let temporary_profile = tempfile::tempdir()?;
+    #[cfg(windows)]
+    let mut local_scene = WORKSPACE_SCENES[2];
     if matches!(mode, CaptureMode::Listening(_)) {
         let fixture = fs::canonicalize(profile_path.take().ok_or_else(argument_error)?)?;
         let id = mediadeka::MainView::seed_home_listening_for_capture(
@@ -211,10 +213,17 @@ pub(super) fn run(mut arguments: impl Iterator<Item = OsString>) -> gpui::Result
     }
     #[cfg(windows)]
     if matches!(mode, CaptureMode::LocalAcceptance(_)) {
-        if profile_path.is_some()
-            || std::env::var("MEDIADEKA_LOCALIZATION_CAPTURE").as_deref() != Ok("1")
-        {
-            return Err(io::Error::other("Для local-acceptance нужен MEDIADEKA_LOCALIZATION_CAPTURE=1 и временный профиль без аргумента.").into());
+        local_scene = match profile_path.take().as_deref().map(Path::as_os_str) {
+            None => WORKSPACE_SCENES[2],
+            Some(mode) if mode == "wide" => SCENES[0],
+            Some(mode) if mode == "compact" => SCENES[1],
+            Some(_) => return Err(argument_error().into()),
+        };
+        if std::env::var("MEDIADEKA_LOCALIZATION_CAPTURE").as_deref() != Ok("1") {
+            return Err(io::Error::other(
+                "Для local-acceptance нужен MEDIADEKA_LOCALIZATION_CAPTURE=1.",
+            )
+            .into());
         }
         let fixture = temporary_profile.path().join("Локальная запись.wav");
         mediadeka::write_capture_silence(&fixture)?;
@@ -276,7 +285,7 @@ pub(super) fn run(mut arguments: impl Iterator<Item = OsString>) -> gpui::Result
                 CaptureMode::Workspace => WORKSPACE_SCENES,
                 CaptureMode::CombinedWide => COMBINED_WIDE_SCENES,
                 #[cfg(windows)]
-                CaptureMode::LocalAcceptance(_) => &SCALED_SCENES[2..],
+                CaptureMode::LocalAcceptance(_) => std::slice::from_ref(&local_scene),
                 CaptureMode::Scroll
                 | CaptureMode::Listening(_)
                 | CaptureMode::SoundCloudPartial => SCALED_SCENES,
