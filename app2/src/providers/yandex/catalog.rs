@@ -153,6 +153,19 @@ fn read_artist_release_pages(
             .as_ref()
             .and_then(|details| details.release_progress.as_ref());
         let saved_total = progress.and_then(|progress| progress.total);
+        let reported_size = pager_integer(&pager["perPage"])?;
+        let saved_size = progress.and_then(|progress| progress.page_size);
+        let page_size = reported_size
+            .or(saved_size)
+            .unwrap_or(ARTIST_RELEASE_PAGE_SIZE);
+        if page_size == 0
+            || releases.len() > page_size
+            || reported_size
+                .zip(saved_size)
+                .is_some_and(|(new, saved)| new != saved)
+        {
+            return Err(invalid_response(PROVIDER));
+        }
         let total = pager_integer(&pager["total"])?;
         if total
             .zip(saved_total)
@@ -174,9 +187,7 @@ fn read_artist_release_pages(
         }
         let total = total.or(saved_total);
         let received = progress.map_or(0, |progress| progress.seen.len()) + ids.len();
-        let end = total.map_or(ids.len() < ARTIST_RELEASE_PAGE_SIZE, |total| {
-            received == total
-        });
+        let end = total.map_or(ids.len() < page_size, |total| received == total);
         if total.is_some_and(|total| received > total) || (ids.is_empty() && !end) {
             return Err(invalid_response(PROVIDER));
         }
@@ -189,6 +200,7 @@ fn read_artist_release_pages(
             .get_or_insert_with(ArtistReleaseProgress::default);
         progress.next_page = number + 1;
         progress.total = total;
+        progress.page_size = reported_size.or(saved_size);
         details.releases_extended = end;
         if end {
             progress.seen.clear();
@@ -671,6 +683,36 @@ mod tests {
         let details = page.artist_details.unwrap();
         assert!(!details.releases_extended);
         assert_eq!(details.release_progress.unwrap().seen.len(), 50);
+    }
+
+    #[test]
+    fn artist_discography_uses_the_reported_page_size_when_total_is_absent() {
+        let cancelled = AtomicBool::new(false);
+        for repeat in [false, true] {
+            let reference = ObjectRef::native(PROVIDER, ObjectKind::Artist, "15".into()).unwrap();
+            let mut page = MusicPage::new(reference, "Artist".into());
+            let mut requested = Vec::new();
+            let result = read_artist_release_pages(&mut page, &cancelled, |number| {
+                requested.push(number);
+                let ids = if number == 0 || repeat {
+                    1..=50
+                } else {
+                    51..=54
+                };
+                let albums = ids
+                    .map(|id| serde_json::json!({"id": id, "title": "Edition"}))
+                    .collect::<Vec<_>>();
+                let mut pager = serde_json::json!({"page": number});
+                if number == 0 {
+                    pager["perPage"] = serde_json::json!("50");
+                }
+                Ok(serde_json::json!({"result": {"albums": albums, "pager": pager}}))
+            });
+            assert_eq!(requested, [0, 1]);
+            assert_eq!(result.is_err(), repeat);
+            assert_eq!(page.releases.len(), if repeat { 50 } else { 54 });
+            assert_eq!(page.artist_details.unwrap().releases_extended, !repeat);
+        }
     }
 
     #[test]

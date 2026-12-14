@@ -277,6 +277,7 @@ fn refreshed_artist_preview_keeps_cached_discography_until_a_full_replacement() 
                 Some(crate::model::ArtistReleaseProgress {
                     next_page: 1,
                     total: Some(2),
+                    page_size: Some(1),
                     seen: [3].into(),
                 });
             Err(access_error(ErrorKind::Network, "next page offline"))
