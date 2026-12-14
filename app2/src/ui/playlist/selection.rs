@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, sync::Arc};
 
 use gpui::{Context, Div, Role, div, prelude::*, px};
 use guise::{Icon, IconName};
@@ -22,6 +22,7 @@ pub(super) struct Selection {
     snapshot: Option<(PlaylistKey, Option<u64>)>,
     rows: BTreeSet<usize>,
     anchor: Option<usize>,
+    revision: Arc<()>,
 }
 
 impl Selection {
@@ -34,7 +35,11 @@ impl Selection {
             self.snapshot = snapshot;
         } else if !self.rows.is_empty() {
             let visible: BTreeSet<_> = open.visible.iter().copied().collect();
+            let before = self.rows.len();
             self.rows.retain(|row| visible.contains(row));
+            if before != self.rows.len() {
+                self.revision = Arc::new(());
+            }
             self.anchor = self.anchor.filter(|row| visible.contains(row));
         } else if self.anchor.is_some_and(|row| !open.visible.contains(&row)) {
             self.anchor = None;
@@ -50,17 +55,20 @@ impl Selection {
     }
 
     pub(super) fn reset(&mut self, row: usize) {
+        self.revision = Arc::new(());
         self.rows.clear();
         self.anchor = Some(row);
     }
 
     pub(super) fn clear(&mut self) {
+        self.revision = Arc::new(());
         self.rows.clear();
         self.anchor = None;
     }
 
     fn click(&mut self, visible: &[usize], row: usize, toggle: bool, range: bool) {
         if range && let Some(target) = visible.iter().position(|index| *index == row) {
+            self.revision = Arc::new(());
             let anchor = self
                 .anchor
                 .and_then(|anchor| visible.iter().position(|index| *index == anchor))
@@ -72,6 +80,7 @@ impl Selection {
             );
             self.anchor = Some(visible[anchor]);
         } else if toggle {
+            self.revision = Arc::new(());
             if !self.rows.remove(&row) {
                 self.rows.insert(row);
             }
@@ -288,7 +297,20 @@ impl MainView {
             .filter_map(|track| crate::music::likes::Subject::new(&open.target.key, track))
             .map(|subject| (subject, Vec::new()))
             .collect();
-        self.save_selected_favorites(selected, self.playlist.selection.rows.len(), cx);
+        let route = self.workspace.routes.current().clone();
+        let revision = self.playlist.selection.revision.clone();
+        self.save_selected_favorites(
+            selected,
+            self.playlist.selection.rows.len(),
+            move |view, cx| {
+                if view.workspace.routes.current() == &route
+                    && Arc::ptr_eq(&view.playlist.selection.revision, &revision)
+                {
+                    view.dismiss_playlist_selection(cx);
+                }
+            },
+            cx,
+        );
     }
 }
 

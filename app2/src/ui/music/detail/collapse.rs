@@ -355,6 +355,7 @@ impl MainView {
             return;
         };
         let key = super::playlist_key(data);
+        let total = data.page.tracks.len();
         let entries = data
             .page
             .tracks
@@ -362,7 +363,11 @@ impl MainView {
             .enumerate()
             .map(|(index, track)| super::object_entry(&key, index, track))
             .collect();
-        self.enqueue_tracks(entries, next, cx);
+        if let Some(done) = self.enqueue_tracks(entries, next, cx) {
+            let notice = crate::trf!("library.selection-queued", done = done, total = total);
+            self.player
+                .update(cx, |bar, cx| bar.show_notice(notice, cx));
+        }
     }
 
     pub(in crate::ui) fn object_radio_label(&self) -> Option<&'static str> {

@@ -204,6 +204,7 @@ pub(super) async fn verify_drag(
         "Локальная волна должна начаться выбранным треком и продолжиться другой записью исполнителя.",
     )?;
     frame(raw, scene, output, "queue-local-track-wave", cx)?;
+    let history = verify_history_action(window, scene, output, &wave, cx).await?;
     fs::write(
         output.join("queue-drag.json"),
         serde_json::to_vec_pretty(&json!({
@@ -219,9 +220,58 @@ pub(super) async fn verify_drag(
             "sound_before": initial_sound,
             "sound_after": current_sound,
             "local_track_wave": { "queue": wave, "sound": wave_sound },
+            "history_action": history,
         }))?,
     )?;
     Ok(())
+}
+
+async fn verify_history_action(
+    window: WindowHandle<MainView>,
+    scene: Scene,
+    output: &Path,
+    queue: &[(usize, String)],
+    cx: &mut AsyncApp,
+) -> gpui::Result<serde_json::Value> {
+    let raw = AnyWindowHandle::from(window);
+    pause(window, raw, cx).await?;
+    press(raw, &named("right-panel-close"), cx)?;
+    press(raw, &named("home-history"), cx)?;
+    let id = wait(cx, "записи истории", |cx| {
+        let tree = snapshot(raw, cx)?;
+        Ok(tree["nodes"]
+            .as_object()
+            .into_iter()
+            .flat_map(|nodes| nodes.values())
+            .filter_map(|row| {
+                row["element_id"]
+                    .as_str()?
+                    .strip_prefix("Name(\"history-item-")?
+                    .strip_suffix("\")")?
+                    .parse::<i64>()
+                    .ok()
+            })
+            .max())
+    })
+    .await?;
+    let row = format!("history-item-{id}");
+    focus(raw, &named(&row), cx)?;
+    key(raw, "shift-f10", cx)?;
+    frame(raw, scene, output, "history-track-actions", cx)?;
+    choose_track_action(raw, &format!("history-remove-{id}"), cx)?;
+    wait(
+        cx,
+        "удаление одного события истории",
+        |cx| Ok(node(&snapshot(raw, cx)?, &row).is_none().then_some(())),
+    )
+    .await?;
+    let after = window.update(cx, |view, _, cx| view.queue_order_for_capture(cx))?;
+    require(
+        after == queue,
+        "Удаление записи истории должно сохранить очередь.",
+    )?;
+    frame(raw, scene, output, "history-entry-removed", cx)?;
+    Ok(json!({ "removed": id, "queue_preserved": true }))
 }
 
 fn choose_track_action(raw: AnyWindowHandle, action: &str, cx: &mut AsyncApp) -> gpui::Result<()> {
