@@ -1281,21 +1281,17 @@ async fn capture_layout(output: &Path, high_contrast: bool, cx: &mut AsyncApp) -
             let window =
                 open_settings(scene, index > 0 || language == "en", high_contrast, cx).await?;
             let raw = AnyWindowHandle::from(window);
-            if language == "en" && index == 0 {
-                open_section(raw, "settings-backup-shortcut", cx)?;
-                activate_control(raw, "settings-language-en", cx)?;
-                let deadline = Instant::now() + HOME_TIMEOUT;
-                while require_node(&route_tree(raw, cx)?, "settings-language-en")?["aria"]["selected"]
-                    != true
-                {
-                    if Instant::now() >= deadline {
-                        return Err(io::Error::other("Could not switch settings to English").into());
-                    }
-                    cx.background_executor().timer(POLL).await;
-                }
-                activate_control(raw, "settings-back", cx)?;
+            let entry = capture_index(raw, scene, &directory, cx)?;
+            let title = if language == "ru" {
+                "Настройки"
+            } else {
+                "Settings"
+            };
+            if require_node(&entry, "settings-title")?["aria"]["label"] != title {
+                return Err(
+                    io::Error::other(format!("Settings did not reopen in {language}")).into(),
+                );
             }
-            capture_index(raw, scene, &directory, cx)?;
             for (name, heading, action) in ROUTES {
                 let shortcut = format!("{heading}-shortcut");
                 open_section(raw, &shortcut, cx)?;
@@ -1363,6 +1359,9 @@ async fn capture_layout(output: &Path, high_contrast: bool, cx: &mut AsyncApp) -
                 })?;
                 require_settings_focus(&route_tree(raw, cx)?, &format!("{heading}-shortcut"))?;
             }
+            if language == "ru" && index + 1 == SETTINGS_SCENES.len() {
+                select_english_from_profile(raw, cx).await?;
+            }
             raw.update(cx, |_, window, _| window.remove_window())?;
         }
     }
@@ -1374,7 +1373,7 @@ fn capture_index(
     scene: Scene,
     output: &Path,
     cx: &mut AsyncApp,
-) -> gpui::Result<()> {
+) -> gpui::Result<Value> {
     let stem = format!("settings-{}-index", scene.name);
     draw(raw, scene, Some(&output.join(format!("{stem}.png"))), cx)?;
     let tree = accessibility(raw, &output.join(format!("{stem}-a11y.json")), cx)?;
@@ -1390,7 +1389,41 @@ fn capture_index(
             .into());
         }
     }
-    Ok(())
+    Ok(tree)
+}
+
+async fn select_english_from_profile(raw: AnyWindowHandle, cx: &mut AsyncApp) -> gpui::Result<()> {
+    let english = "settings-language-en";
+    open_section(raw, "settings-backup-shortcut", cx)?;
+    let deadline = Instant::now() + HOME_TIMEOUT;
+    loop {
+        let tree = route_tree(raw, cx)?;
+        if node(&tree, "settings-backup").is_some() && node(&tree, english).is_some() {
+            require_settings_focus(&tree, "settings-backup")?;
+            break;
+        }
+        if Instant::now() >= deadline {
+            return Err(
+                io::Error::other("Could not reach language preferences from Profile").into(),
+            );
+        }
+        cx.background_executor().timer(POLL).await;
+    }
+
+    activate_control(raw, english, cx)?;
+    let deadline = Instant::now() + HOME_TIMEOUT;
+    loop {
+        let tree = route_tree(raw, cx)?;
+        if node(&tree, english).is_some_and(|choice| choice["aria"]["selected"] == true)
+            && require_node(&tree, "settings-backup")?["aria"]["label"] == "Profile"
+        {
+            return Ok(());
+        }
+        if Instant::now() >= deadline {
+            return Err(io::Error::other("Could not switch settings to English").into());
+        }
+        cx.background_executor().timer(POLL).await;
+    }
 }
 
 fn verify_download_tab_order(raw: AnyWindowHandle, cx: &mut AsyncApp) -> gpui::Result<()> {
