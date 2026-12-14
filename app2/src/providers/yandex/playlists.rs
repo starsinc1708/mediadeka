@@ -126,15 +126,17 @@ pub(super) fn walk_playlist_rows(
     mut read: impl FnMut(usize, usize) -> Result<Value, ProviderError>,
     mut visit: impl FnMut(&[Value], usize, Option<usize>, bool) -> Result<(), ProviderError>,
 ) -> Result<(), ProviderError> {
-    let count = playlist_count(&first["trackCount"]);
+    let count = playlist_count(&first["trackCount"])?;
     let pager = &first["pager"];
-    let pager_total = playlist_count(&pager["total"]);
-    if !pager["page"].is_null() && playlist_count(&pager["page"]) != Some(0) {
+    let pager_total = playlist_count(&pager["total"])?;
+    let total = count.or(pager_total);
+    if playlist_count(&pager["page"])?.is_some_and(|page| page != 0)
+        || (!pager.is_null() && (!pager.is_object() || total.is_none()))
+    {
         return Err(invalid_response(PROVIDER));
     }
-    let total = count.or(pager_total);
     let revision = numeric_id(&first["revision"]);
-    let size = playlist_count(&pager["perPage"]).filter(|size| *size > 0);
+    let size = playlist_count(&pager["perPage"])?.filter(|size| *size > 0);
     let rows = playlist_rows(first, total)?;
     if total.is_none_or(|total| total == rows.len()) {
         return visit(rows, 0, total, true);
@@ -154,10 +156,10 @@ pub(super) fn walk_playlist_rows(
         let response = read(index, size)?;
         let page = response.get("result").unwrap_or(&response);
         let pager = &page["pager"];
-        if playlist_count(&pager["page"]) != Some(index)
-            || playlist_count(&pager["perPage"]).is_some_and(|page_size| page_size != size)
-            || playlist_count(&pager["total"]) != Some(total)
-            || playlist_count(&page["trackCount"]).is_some_and(|count| count != total)
+        if playlist_count(&pager["page"])? != Some(index)
+            || playlist_count(&pager["perPage"])?.is_some_and(|page_size| page_size != size)
+            || playlist_count(&pager["total"])? != Some(total)
+            || playlist_count(&page["trackCount"])?.is_some_and(|count| count != total)
             || numeric_id(&page["revision"]).as_deref() != Some(&revision)
         {
             return Err(invalid_response(PROVIDER));
@@ -172,8 +174,14 @@ pub(super) fn walk_playlist_rows(
     Ok(())
 }
 
-fn playlist_count(value: &Value) -> Option<usize> {
-    value.as_u64().and_then(|value| usize::try_from(value).ok())
+fn playlist_count(value: &Value) -> Result<Option<usize>, ProviderError> {
+    if value.is_null() {
+        return Ok(None);
+    }
+    numeric_id(value)
+        .and_then(|value| value.parse().ok())
+        .map(Some)
+        .ok_or_else(|| invalid_response(PROVIDER))
 }
 
 fn playlist_rows(page: &Value, total: Option<usize>) -> Result<&[Value], ProviderError> {
@@ -263,9 +271,13 @@ mod tests {
                 })
                 .collect()
         };
-        let first = page(0, TOTAL, rows(0));
+        let mut first = page(0, TOTAL, rows(0));
+        first["revision"] = json!("8");
+        first["trackCount"] = json!("1003");
+        first["pager"] = json!({"perPage": "100", "total": "1003"});
         let mut previous = None;
-        for _ in 0..2 {
+        for page_index in [Value::Null, json!("0")] {
+            first["pager"]["page"] = page_index;
             let mut playlist = header(&first, "5:1000").unwrap();
             let mut requested = Vec::new();
             walk_playlist_rows(
@@ -273,7 +285,10 @@ mod tests {
                 |index, size| {
                     assert_eq!(size, 100);
                     requested.push(index);
-                    Ok(json!({"result": page(index, TOTAL, rows(index))}))
+                    let mut data = page(index, TOTAL, rows(index));
+                    data["pager"]["page"] = json!(index.to_string());
+                    data["pager"]["total"] = json!("1003");
+                    Ok(json!({"result": data}))
                 },
                 |rows, offset, total, last| {
                     assert_eq!(playlist.tracks.len(), offset);
@@ -332,6 +347,19 @@ mod tests {
         .unwrap();
 
         let first = page(0, 101, vec![Value::Null; 100]);
+        let mut malformed = first.clone();
+        malformed["trackCount"] = json!("unknown");
+        malformed["pager"]["total"] = json!(-1);
+        assert_eq!(
+            walk_playlist_rows(
+                &malformed,
+                |_, _| unreachable!(),
+                |_, _, _, _| unreachable!()
+            )
+            .unwrap_err()
+            .kind,
+            crate::providers::ErrorKind::InvalidResponse,
+        );
         let mut changed = page(1, 101, vec![Value::Null]);
         changed["revision"] = json!(9);
         for (next, expected) in [
