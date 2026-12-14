@@ -140,15 +140,22 @@ def profile_state(profile, schema, allow_unset_guest=False):
         if schema >= 72:
             require(not db.execute("SELECT name FROM sqlite_schema WHERE name='smart_playlist'").fetchall(),
                     "Legacy smart_playlist table survived migration")
+        if schema >= 73:
+            require(db.execute("""SELECT count(*) FROM local_playlist_track
+                                  WHERE embedded_cover_sha256 IS NOT NULL""").fetchone() == (0,),
+                    "Migration assigned an unverified embedded cover to a legacy track")
         smart = "smart_playlist" if schema == 71 else "smart_playlist_rule"
         queries = {
             "local_playlist": "SELECT id, name FROM local_playlist ORDER BY id",
-            "local_playlist_track": "SELECT * FROM local_playlist_track ORDER BY playlist_id, ordinal",
-            "favorite_track": "SELECT * FROM favorite_track ORDER BY track_id",
-            "listening_history": "SELECT * FROM listening_history ORDER BY id",
-            "interface_language": "SELECT * FROM interface_language",
-            "sound_preferences": "SELECT * FROM sound_preferences",
-            "smart_playlist": f"SELECT * FROM {smart} ORDER BY id",
+            "local_playlist_track": """SELECT playlist_id, ordinal, path, title, artist, album, duration, added
+                                      FROM local_playlist_track ORDER BY playlist_id, ordinal""",
+            "favorite_track": "SELECT kind, provider, profile_id, track_id FROM favorite_track ORDER BY track_id",
+            "listening_history": """SELECT id, started, playlist_kind, provider, profile_id, playlist_id,
+                                    platform, source_kind, source_provider, track, sound_details
+                                    FROM listening_history ORDER BY id""",
+            "interface_language": "SELECT singleton, language_tag FROM interface_language",
+            "sound_preferences": "SELECT singleton, payload FROM sound_preferences",
+            "smart_playlist": f"SELECT id, name, rules_version, rules FROM {smart} ORDER BY id",
             "smart_sequence": f"SELECT seq FROM sqlite_sequence WHERE name='{smart}'",
         }
         return {key: db.execute(query).fetchall() for key, query in queries.items()}
