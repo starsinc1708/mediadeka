@@ -7,6 +7,9 @@ sources:
   - app2/src/ui/settings.rs
   - app2/src/ui/settings/updates.rs
   - scripts/Build-Release.ps1
+  - scripts/Windows-Beta-Setup.iss
+  - scripts/Check-Windows-Beta.py
+  - app2/scripts/check-window.ps1
   - scripts/Build-Desktop-Release.sh
 depends_on:
   - integrations.http-transport
@@ -59,3 +62,89 @@ Cargo не указывает суффикс, Preview с теми же числ�
 файла ненулевого размера с точным именем и каноническим адресом. Команда
 помещается только в буфер обмена. Для обновления из репозитория APT нужен
 опубликованный канал.
+
+## Установщик 0.4.0 Beta для Windows x64
+
+Локальная сборка Beta выпускает `Mediadeka-0.4.0-beta-windows-x64-setup.exe`,
+ZIP с тем же payload и `SHA256SUMS-windows-x64-beta.txt`. Установщик работает
+без повышения прав и добавляет пункт «Mediadeka Beta» в меню «Пуск». По
+умолчанию файлы попадают в `%LOCALAPPDATA%\Programs\Mediadeka Beta`.
+Установщик и деинсталлятор управляют файлами приложения. Профиль хранится
+по обычному пути `%LOCALAPPDATA%\Mediadeka\app2` и открывается приложением
+при запуске. Установщик принимает Windows x64 со сборки 26100, а целевой
+клиентский стенд для Beta — Windows 11 25H2 x64.
+
+В комплект входят штатный Release EXE, `libmpv-2.dll`, `vulkan-1.dll`,
+`vcruntime140.dll`, `vcruntime140_1.dll` и статически собранный воркер
+libtorrent 2.0.11. Сборка приложения закрепляет SHA-256 соседнего воркера.
+`build-info.json` фиксирует версию, SHA коммита, флаги, target, хеши DLL и
+обоих EXE. Хеш установщика хранится во внешнем файле контрольных сумм.
+Пакет предназначен для ручной установки. Выпуск, подпись и доверие
+автообновления проходят отдельную приёмку.
+
+### Повторная сборка и проверка
+
+В чистом worktree нужной ревизии запустите PowerShell 7.2+ из x64-среды
+Visual Studio с CMake, Ninja, Python 3.11+, Rust 1.100.0,
+Inno Setup 6.7.3 (`ISCC.exe`) и vcpkg на ревизии `builtin-baseline` из
+`native/torrent-worker/vcpkg.json`. Установщик компилятора Inno 6.7.3
+имеет SHA-256 `9c73c3bae7ed48d44112a0f48e66742c00090bdb5bef71d9d3c056c66e97b732`
+и поддерживает `/PORTABLE=1 /DIR=<каталог>`.
+[Inno Setup 6.7.3](https://github.com/jrsoftware/issrc/releases/tag/is-6_7_3).
+
+```powershell
+$env:CARGO_TARGET_DIR = 'D:/mediadeka-build/beta-rebuild'
+$env:CARGO_BUILD_JOBS = '1'
+$env:CARGO_PROFILE_DEV_DEBUG = '0'
+$env:CARGO_PROFILE_TEST_DEBUG = '0'
+$env:CARGO_INCREMENTAL = '0'
+$env:RUSTUP_TOOLCHAIN = '1.100.0'
+$env:CMAKE_BUILD_PARALLEL_LEVEL = '1'
+$env:VCPKG_MAX_CONCURRENCY = '1'
+$env:TEMP = Join-Path $env:CARGO_TARGET_DIR 'temp'
+$env:TMP = $env:TEMP
+New-Item -ItemType Directory -Force $env:TEMP
+./scripts/Build-Release.ps1 -RequireClean -WithTorrentWorker `
+    -TorrentWorkerDependencyToolchain 'D:/toolchains/vcpkg/scripts/buildsystems/vcpkg.cmake' `
+    -BetaInstallerCompiler 'D:/toolchains/inno/ISCC.exe' `
+    -OutputDirectory (Join-Path $env:CARGO_TARGET_DIR 'dist')
+```
+
+Для проверки нужны интерактивный рабочий стол Windows и ZIP
+`Mediadeka-0.3.2-preview-windows-x64-paired-validation.zip` из опубликованного
+Preview. Скрипт проверяет закреплённый хеш ZIP, сверяет пакет Beta с текущим
+чистым checkout и требует новый каталог доказательств вне `LOCALAPPDATA`.
+Передайте SHA-256 setup из файла контрольных сумм.
+[Preview 0.3.2](https://github.com/starsinc1708/mediadeka/releases/tag/v0.3.2).
+
+```powershell
+$dist = Join-Path $env:CARGO_TARGET_DIR 'dist'
+$setup = Join-Path $dist 'Mediadeka-0.4.0-beta-windows-x64-setup.exe'
+$setupHash = ((Get-Content (Join-Path $dist 'SHA256SUMS-windows-x64-beta.txt') |
+    Where-Object { $_ -like '*-setup.exe' }) -split ' ')[0]
+python ./scripts/Check-Windows-Beta.py $setup $setupHash `
+    'D:/fixtures/Mediadeka-0.3.2-preview-windows-x64-paired-validation.zip' `
+    (Join-Path $env:CARGO_TARGET_DIR 'acceptance')
+```
+
+Проверка запускает тот же setup в режиме `/ISOLATED=1 /DIR=…`
+без пунктов меню и регистрации деинсталляции. Она открывает чистый профиль
+и повторно запускает гостевой режим через Windows UI Automation. Затем
+Preview создаёт схему 71, в которую сценарий помещает локальный плейлист с
+собственным FLAC, умный плейлист, избранное, историю и настройки.
+Beta открывает копию этого профиля и переносит правило умного плейлиста
+в схему 72. Сверяются записи, счётчик ID правила, целостность SQLite,
+отсутствие аккаунтов и повторный запуск. Воркер из установленного пакета
+получает выбранный FLAC по loopback и отклоняет неверную контрольную сумму.
+Сценарий не включает аудиовыход.
+Флаг `--headless` проверяет установку, повторное открытие профилей и
+откат через существующую команду резервного копирования. В этом режиме
+гостевой профиль задаётся тестом, а отчёт явно фиксирует ноль запусков GUI.
+
+Перед запуском Beta со своим профилем закройте приложение и сохраните
+копию всего каталога профиля. Preview отклоняет базу после повышения
+версии схемы. Для отката восстановите копию, сделанную до обновления, в
+отдельный каталог и проверьте запуск Preview с `MEDIADEKA_PROFILE_DIR`,
+указывающей на этот каталог. Изменения, сделанные в Beta после обновления,
+в такой копии отсутствуют. Локальная проверка использует собственные
+данные, установленное приложение и профиль пользователя в ней не участвуют.

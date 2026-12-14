@@ -5,7 +5,8 @@ param(
     [switch]$RequireClean,
     [switch]$BuildTorrentWorkerCandidate,
     [switch]$WithTorrentWorker,
-    [string]$TorrentWorkerDependencyToolchain
+    [string]$TorrentWorkerDependencyToolchain,
+    [string]$BetaInstallerCompiler
 )
 
 $ErrorActionPreference = 'Stop'
@@ -20,7 +21,13 @@ if ($LASTEXITCODE -ne 0) { throw 'A source commit is required to identify the pa
 $changes = & git -C $repository status --porcelain --untracked-files=normal
 if ($LASTEXITCODE -ne 0) { throw 'Could not inspect the source tree.' }
 $dirty = @($changes).Count -gt 0
-if ($RequireClean -and $dirty) { throw 'Commit the source changes before packaging.' }
+if (($RequireClean -or $BetaInstallerCompiler) -and $dirty) { throw 'Commit the source changes before packaging.' }
+if ($BetaInstallerCompiler -and !$WithTorrentWorker) {
+    throw 'The Beta installer requires -WithTorrentWorker.'
+}
+if ($BetaInstallerCompiler) {
+    $BetaInstallerCompiler = (Get-Item -LiteralPath $BetaInstallerCompiler).FullName
+}
 
 if ($WithTorrentWorker -and $BuildTorrentWorkerCandidate) {
     throw 'Choose the standalone candidate or the paired Windows validation package.'
@@ -88,9 +95,18 @@ try {
 $sourceExecutable = Join-Path $metadata.target_directory "$target/release/mediadeka.exe"
 if (!(Test-Path -LiteralPath $sourceExecutable -PathType Leaf)) { throw 'Build did not produce mediadeka.exe.' }
 
-$name = "Mediadeka-$version-preview-windows-x64"
-if ($WithTorrentWorker) { $name += "-paired-validation" }
-$package = (New-Item -ItemType Directory -Force -Path (Join-Path $output $name)).FullName
+$name = if ($BetaInstallerCompiler) {
+    "Mediadeka-$version-beta-windows-x64"
+} elseif ($WithTorrentWorker) {
+    "Mediadeka-$version-preview-windows-x64-paired-validation"
+} else {
+    "Mediadeka-$version-preview-windows-x64"
+}
+$packagePath = Join-Path $output $name
+if ($BetaInstallerCompiler -and (Test-Path -LiteralPath $packagePath)) {
+    throw 'Use a fresh output directory for the Beta installer.'
+}
+$package = (New-Item -ItemType Directory -Force -Path $packagePath).FullName
 $libmpv = & (Join-Path $PSScriptRoot 'Get-Libmpv.ps1') -OutputDirectory $package
 New-Item -ItemType Directory -Force -Path (Join-Path $package 'licenses') | Out-Null
 $files = [ordered]@{
@@ -148,6 +164,13 @@ if ($WithTorrentWorker) {
     }
     $provenance['bundled_runtime_sha256'] = $runtimeHashes
 }
+if ($BetaInstallerCompiler) {
+    $provenance['channel'] = 'beta'
+    $provenance['torrent_worker_status'] = 'bundled-beta'
+    $provenance['cargo_target_dir'] = $metadata.target_directory
+    $provenance['executable_built_at_utc'] = (Get-Item -LiteralPath $sourceExecutable).LastWriteTimeUtc.ToString('o')
+    $provenance['installer_compiler_sha256'] = (Get-FileHash -LiteralPath $BetaInstallerCompiler).Hash.ToLowerInvariant()
+}
 $provenance | ConvertTo-Json | Set-Content -LiteralPath $buildInfo -Encoding utf8
 
 $zipPath = Join-Path $output "$name.zip"
@@ -175,5 +198,15 @@ if ($WithTorrentWorker) {
     $checksums += "$workerHash *$name/mediadeka-torrent-worker.exe"
     $checksumName = 'SHA256SUMS-windows-x64-paired-validation.txt'
 }
+if ($BetaInstallerCompiler) {
+    $setupName = "$name-setup"
+    & $BetaInstallerCompiler "/DPayloadDir=$package" "/DProductVersion=$version" "/O$output" "/F$setupName" (Join-Path $PSScriptRoot 'Windows-Beta-Setup.iss') | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw 'Beta installer compilation failed.' }
+    $setup = Join-Path $output "$setupName.exe"
+    $setupHash = (Get-FileHash -LiteralPath $setup).Hash.ToLowerInvariant()
+    $checksums += "$setupHash *$setupName.exe"
+    $checksumName = 'SHA256SUMS-windows-x64-beta.txt'
+}
 $checksums | Set-Content -LiteralPath (Join-Path $output $checksumName) -Encoding ascii
 Write-Output $zipPath
+if ($BetaInstallerCompiler) { Write-Output $setup }
