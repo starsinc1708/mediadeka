@@ -236,6 +236,16 @@ pub(super) async fn capture(
         return Err(io::Error::other("Локальная волна не играет обе тестовые записи.").into());
     }
     activate_control(raw, "right-panel-close", cx)?;
+    wait_until(
+        raw,
+        cx,
+        "Возврат к главной после закрытия очереди",
+        |tree, _| {
+            (node(tree, "right-panel-close").is_none() && node(tree, "player-lyrics").is_some())
+                .then_some(())
+        },
+    )
+    .await?;
     activate_control(raw, "player-lyrics", cx)?;
     wait_until(
         raw,
