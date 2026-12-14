@@ -7,15 +7,20 @@ use std::{
 #[cfg(windows)]
 use std::{
     fs::{File, OpenOptions},
-    os::windows::{ffi::OsStringExt as _, fs::OpenOptionsExt as _, io::AsRawHandle as _},
+    os::windows::{
+        ffi::OsStringExt as _,
+        fs::{MetadataExt as _, OpenOptionsExt as _},
+        io::AsRawHandle as _,
+    },
 };
 
 use crate::storage::AudioStaging;
 
 #[cfg(windows)]
 use windows_sys::Win32::Storage::FileSystem::{
-    FILE_ID_INFO, FILE_NAME_NORMALIZED, FILE_SHARE_READ, FileIdInfo, GetFileInformationByHandleEx,
-    GetFinalPathNameByHandleW, VOLUME_NAME_GUID,
+    FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT, FILE_ID_INFO, FILE_NAME_NORMALIZED,
+    FILE_SHARE_READ, FileIdInfo, GetFileInformationByHandleEx, GetFinalPathNameByHandleW,
+    VOLUME_NAME_GUID,
 };
 
 #[derive(Clone, Debug)]
@@ -29,14 +34,32 @@ pub(in crate::playback::worker::driver) struct PreparedFileGuard {
 impl PreparedFileGuard {
     #[cfg(windows)]
     pub(in crate::playback::worker::driver) fn open(path: &Path) -> io::Result<Self> {
+        Self::open_file(path, None)
+    }
+
+    #[cfg(windows)]
+    pub(super) fn open_cached(path: &Path, byte_count: u64) -> io::Result<Self> {
+        Self::open_file(path, Some(byte_count))
+    }
+
+    #[cfg(windows)]
+    fn open_file(path: &Path, cached_size: Option<u64>) -> io::Result<Self> {
         if !path.is_absolute() {
             return Err(io::Error::from(io::ErrorKind::InvalidInput));
         }
-        let file = OpenOptions::new()
-            .read(true)
-            .share_mode(FILE_SHARE_READ)
-            .open(path)?;
-        if !file.metadata()?.is_file() {
+        let mut options = OpenOptions::new();
+        options.read(true).share_mode(FILE_SHARE_READ);
+        if cached_size.is_some() {
+            options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+        }
+        let file = options.open(path)?;
+        let metadata = file.metadata()?;
+        if !metadata.is_file()
+            || cached_size.is_some_and(|size| {
+                metadata.len() != size
+                    || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+            })
+        {
             return Err(io::Error::from(io::ErrorKind::InvalidInput));
         }
         let guard = Self {

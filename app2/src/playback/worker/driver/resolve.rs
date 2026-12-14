@@ -299,13 +299,14 @@ fn source_options(entry: &QueueEntry, store: Option<&Store>) -> Vec<SourceOption
                 .filter_map(|path| local_option(path, Some(store))),
         );
         if !is_opensubsonic_track(&entry.playlist, &entry.track)
-            && let Some(cache) = cached_selection(store, entry, &mut decision)
-            && let Candidate::Cached(path) = cache.candidate
+            && let Ok(Some(cache)) = store.cached_audio(entry)
+            && cache.path.is_absolute()
+            && cache.path.to_str().is_some()
         {
             options.push(SourceOption {
-                key: SourceKey::Cached(path),
+                key: SourceKey::Cached(cache.path),
                 source: SoundSource::Cached,
-                quality: cache.quality,
+                quality: Some(cache.quality),
                 label_detail: Some(version::label(ContentVersion::Unknown).into()),
                 readiness: SourceReadiness::Standard,
             });
@@ -815,11 +816,14 @@ fn cached_selection(
     if decision.rejected(&candidate) {
         return None;
     }
+    #[cfg(windows)]
+    let input = cached.path.to_str()?.to_owned();
+    #[cfg(not(windows))]
     let input = file_input(&cached.path).ok()?;
     let account = cached
         .owner
         .and_then(|(provider, profile)| active_account(store, provider, &profile));
-    Some(Resolved {
+    let selection = Resolved {
         input: Input::Mpv {
             url: input,
             headers: Vec::new(),
@@ -838,7 +842,22 @@ fn cached_selection(
         quality: Some(cached.quality),
         content_version: ContentVersion::Unknown,
         fallback: None,
-    })
+    };
+    #[cfg(windows)]
+    {
+        let result = PreparedFileGuard::open_cached(&cached.path, cached.byte_count)
+            .map_err(|_| crate::tr!("playback.source-file-unavailable").to_owned())
+            .and_then(|guard| selection.stabilize_file(guard));
+        match result {
+            Ok(selection) => Some(selection),
+            Err(error) => {
+                decision.note(error);
+                None
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    Some(selection)
 }
 
 fn active_account(store: &Store, provider: ProviderId, profile: &str) -> Option<Account> {
