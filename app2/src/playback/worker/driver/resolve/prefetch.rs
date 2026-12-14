@@ -90,11 +90,11 @@ impl Ticket {
 
     fn expires_before_track_end(&self) -> bool {
         let state = self.state();
-        state.completed
-            && state
+        state.expired
+            || state
                 .value
                 .as_ref()
-                .is_none_or(|prepared| prepared.expires <= Instant::now() + PREFETCH_TAIL)
+                .is_some_and(|prepared| prepared.expires <= Instant::now() + PREFETCH_TAIL)
     }
 
     fn snapshot(&self) -> PreparationStatus {
@@ -180,6 +180,8 @@ struct Task {
 impl Task {
     fn cancel(&self) {
         if !self.ticket.0.cancelled.swap(true, Ordering::AcqRel) {
+            let prepared = self.ticket.state().value.take();
+            drop(prepared);
             #[cfg(test)]
             tests::observe(tests::Event::Cancelled(self.entry.index));
         }
