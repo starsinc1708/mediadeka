@@ -537,7 +537,9 @@ pub(crate) fn set_remote(
             let subject = subject.clone();
             let target = target.clone();
             let account = account.clone();
-            move |store| store.remember_track_confirmation(&subject.identity, &target, &account)
+            move |store| {
+                store.remember_reviewed_track_confirmation(&subject.identity, &target, &account)
+            }
         })
         .map_err(message)?;
     }

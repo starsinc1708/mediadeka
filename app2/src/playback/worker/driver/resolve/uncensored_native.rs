@@ -11,9 +11,15 @@ use std::{
     time::{Duration, Instant},
 };
 
+use lofty::{
+    config::WriteOptions,
+    tag::{ItemKey, Tag, TagExt, TagType},
+};
 use serde_json::json;
 
 use crate::{
+    model::{ContentVersion, MusicPage, ObjectKind, ObjectRef},
+    music::likes::LikeIdentity,
     playback::{Playback, QueueEntry, SoundSource, SourceKey, Status, available_sources},
     playlist::{Media, PlaylistKey, PlaylistTrack},
     providers::{Capabilities, Credentials, Profile, ProviderId, Session, yandex::test_server},
@@ -22,15 +28,16 @@ use crate::{
 };
 
 const CHILD: &str = "MEDIADEKA_UNCENSORED_NATIVE_CHILD";
-const TEST: &str = "playback::worker::driver::resolve::uncensored_native::windows_uncensored_playback_keeps_queue_and_falls_back";
+const TEST: &str = "playback::worker::driver::resolve::uncensored_native::windows_uncensored_playback_keeps_queue_and_requires_manual_clean";
 const PROFILE: &str = "74371";
 const ORIGINAL: &str = "149360077";
 const ALTERNATE: &str = "149665384";
 const NEXT: &str = "149360078";
+const SPOTIFY_CLEAN: &str = "0000000000000000000001";
 
 #[test]
 #[ignore = "requires libmpv and isolated loopback audio fixtures"]
-fn windows_uncensored_playback_keeps_queue_and_falls_back() {
+fn windows_uncensored_playback_keeps_queue_and_requires_manual_clean() {
     let Ok(scenario) = env::var(CHILD) else {
         for scenario in [
             "disabled",
@@ -38,6 +45,9 @@ fn windows_uncensored_playback_keeps_queue_and_falls_back() {
             "unavailable",
             "ordered",
             "original",
+            "cross-provider",
+            "same-title-unreviewed",
+            "local-first",
             "badge",
         ] {
             let profile = tempfile::tempdir().unwrap();
@@ -56,6 +66,13 @@ fn windows_uncensored_playback_keeps_queue_and_falls_back() {
     let store = Store::open_default().unwrap();
     let account = ScopedAccount::seed(store);
     let fixture = Server::start(scenario == "unavailable");
+    let first = match scenario.as_str() {
+        "cross-provider" | "same-title-unreviewed" => {
+            cross_provider_entry(&account.0, scenario == "cross-provider")
+        }
+        "local-first" => local_first_entry(&account.0),
+        _ => entry(0, ORIGINAL),
+    };
     if scenario == "badge" {
         MainView::verify_uncensored_badge_for_capture([entry(0, ORIGINAL), entry(1, NEXT)]);
         let requests = fixture.events.lock().unwrap();
@@ -72,14 +89,73 @@ fn windows_uncensored_playback_keeps_queue_and_falls_back() {
         player.set_source_priority(crate::playback::SourcePriority::Original, None);
     }
     player.set_prefer_uncensored(scenario != "disabled");
-    player.play(vec![entry(0, ORIGINAL), entry(1, NEXT)], 0);
+    let mut next = entry(1, NEXT);
+    let next_source = if scenario == "cross-provider" {
+        let path = account.0.directory().join("unmarked-next.wav");
+        std::fs::write(&path, silent_wave(8_000)).unwrap();
+        next.playlist = PlaylistKey::Local(0);
+        next.track.media = Some(Media::File(path));
+        SoundSource::LocalFile
+    } else {
+        SoundSource::Stream(ProviderId::YandexMusic)
+    };
+    player.play(vec![first.clone(), next], 0);
+    if scenario == "same-title-unreviewed" {
+        poll_until(&mut player, &fixture, |player| {
+            matches!(player.status(), Status::Failed(error)
+                if error.contains(crate::tr!("playback.uncensored-version-unavailable")))
+        });
+        assert!(fixture.events.lock().unwrap().is_empty());
+        assert_eq!(player.current().unwrap().track.id, first.track.id);
+        assert!(player.take_sound_started().is_none());
+        return;
+    }
+    if scenario == "unavailable" {
+        poll_until(&mut player, &fixture, |player| {
+            matches!(
+                player.status(),
+                Status::Failed(error) if error.contains(crate::tr!("playback.uncensored-version-unavailable"))
+            )
+        });
+        assert!(player.take_sound_started().is_none());
+        assert!(
+            !fixture
+                .events
+                .lock()
+                .unwrap()
+                .contains(&Event::Media(ORIGINAL.into()))
+        );
+        let option = available_sources(player.current().unwrap())
+            .into_iter()
+            .find(|option| {
+                matches!(&option.key,
+                    SourceKey::Provider { provider: ProviderId::YandexMusic, profile, id, .. }
+                    if profile == PROFILE && id == ORIGINAL)
+            })
+            .expect("exact Clean source");
+        assert!(
+            option
+                .label()
+                .contains(crate::tr!("playback.version-clean"))
+        );
+        player.select_audio_option(option);
+    }
     poll_until(&mut player, &fixture, |player| {
         player.status() == &Status::Playing && player.position() > 0.02
     });
 
-    let expected = matches!(scenario.as_str(), "replacement" | "ordered" | "original");
-    assert_eq!(player.is_uncensored(), expected);
-    assert_eq!(player.current().unwrap().track.id, ORIGINAL);
+    let alternate = matches!(
+        scenario.as_str(),
+        "replacement" | "ordered" | "original" | "cross-provider"
+    );
+    let explicit = alternate || scenario == "local-first";
+    let expected_source = if scenario == "local-first" {
+        SoundSource::LocalFile
+    } else {
+        SoundSource::Stream(ProviderId::YandexMusic)
+    };
+    assert_eq!(player.is_uncensored(), explicit);
+    assert_eq!(player.current().unwrap().track.id, first.track.id);
     assert_eq!(
         player.current().unwrap().track.title,
         "Original queue title"
@@ -87,26 +163,25 @@ fn windows_uncensored_playback_keeps_queue_and_falls_back() {
     assert_eq!(player.queued(1).unwrap().1.track.id, NEXT);
     let started = player.take_sound_started().unwrap();
     assert_eq!(player.generation(), started.generation);
-    assert_eq!(started.entry.track.id, ORIGINAL);
-    assert_eq!(started.source, SoundSource::Stream(ProviderId::YandexMusic));
+    assert_eq!(started.entry.track.id, first.track.id);
+    assert_eq!(started.source, expected_source);
+    let sample_rate = if explicit { 16_000 } else { 8_000 };
     assert_eq!(
         started.details.quality.as_ref().unwrap().sample_rate_hz,
-        8_000
+        sample_rate
     );
     let decoded = started.details.decoded_signal.as_ref().unwrap();
-    assert_eq!((decoded.sample_rate_hz, decoded.channels), (8_000, 1));
+    assert_eq!((decoded.sample_rate_hz, decoded.channels), (sample_rate, 1));
     assert!(started.details.output_signal.is_some());
     let requests = fixture.events.lock().unwrap().clone();
-    assert!(
-        requests
-            .iter()
-            .any(|event| matches!(event, Event::Media(_)))
-    );
     assert_eq!(
         requests.contains(&Event::Media(ALTERNATE.into())),
-        scenario != "disabled"
+        alternate || scenario == "unavailable"
     );
-    assert_eq!(requests.contains(&Event::Media(ORIGINAL.into())), !expected);
+    assert_eq!(
+        requests.contains(&Event::Media(ORIGINAL.into())),
+        matches!(scenario.as_str(), "disabled" | "unavailable")
+    );
     if scenario == "unavailable" {
         let first = requests
             .iter()
@@ -116,10 +191,7 @@ fn windows_uncensored_playback_keeps_queue_and_falls_back() {
             .position(|event| *event == Event::Media(ORIGINAL.into()));
         assert!(first.unwrap() < fallback.unwrap());
     }
-    assert_eq!(
-        player.sound_source(),
-        Some(&SoundSource::Stream(ProviderId::YandexMusic))
-    );
+    assert_eq!(player.sound_source(), Some(&expected_source));
     let revision = player.queue_revision();
     if scenario == "disabled" {
         player.toggle_pause();
@@ -158,14 +230,17 @@ fn windows_uncensored_playback_keeps_queue_and_falls_back() {
             && player.position() > 0.02
     });
     assert!(!player.is_uncensored());
-    assert_eq!(player.queued(0).unwrap().1.track.id, ORIGINAL);
+    assert_eq!(player.sound_source(), Some(&next_source));
+    assert_eq!(player.queued(0).unwrap().1.track.id, first.track.id);
     println!(
         "{}",
         json!({
             "scenario": scenario,
-            "original_queue_entry": ORIGINAL,
+            "original_queue_entry": first.track.id,
             "next_queue_entry": NEXT,
-            "used_replacement": expected,
+            "explicit_started": explicit,
+            "first_source": expected_source.label(),
+            "next_source": next_source.label(),
             "played_after_next": player.position(),
             "old_queue_revision": revision,
             "audio_requests": requests.iter().filter_map(|event| match event {
@@ -178,6 +253,100 @@ fn windows_uncensored_playback_keeps_queue_and_falls_back() {
     drop(player);
     drop(fixture);
     drop(account);
+}
+
+fn cross_provider_entry(store: &Store, reviewed: bool) -> QueueEntry {
+    let mut entry = entry(0, SPOTIFY_CLEAN);
+    let provider = ProviderId::Spotify;
+    entry.playlist = PlaylistKey::Source {
+        provider,
+        profile: None,
+        id: "fixture".into(),
+    };
+    entry.track.media = Some(Media::Provider {
+        provider,
+        id: SPOTIFY_CLEAN.into(),
+    });
+    entry.track.album = Some("Fixture edition (Clean)".into());
+    entry.track.album_ref =
+        ObjectRef::native(provider, ObjectKind::Album, "0000000000000000000002".into());
+    let reference = ObjectRef::native(provider, ObjectKind::Track, SPOTIFY_CLEAN.into()).unwrap();
+    let mut page = MusicPage::new(reference, entry.track.title.clone());
+    page.content_version = ContentVersion::Clean;
+    page.tracks.push(entry.track.clone());
+    assert!(
+        store
+            .save_music_snapshot(
+                provider,
+                None,
+                &crate::model::region(),
+                &format!("track:{SPOTIFY_CLEAN}"),
+                &page,
+            )
+            .unwrap()
+    );
+    let source = LikeIdentity::from_track(&entry.playlist, &entry.track).unwrap();
+    let target = LikeIdentity {
+        provider: Some(ProviderId::YandexMusic),
+        profile: Some(PROFILE.into()),
+        id: format!("{ALTERNATE}:73"),
+    };
+    let account = store
+        .account(ProviderId::YandexMusic, PROFILE)
+        .unwrap()
+        .unwrap();
+    store
+        .remember_track_confirmation(&source, &target, &account)
+        .unwrap();
+    assert!(store.reviewed_track_pairs_for(&source).unwrap().is_empty());
+    if reviewed {
+        store
+            .remember_reviewed_track_confirmation(&source, &target, &account)
+            .unwrap();
+        store
+            .remember_track_confirmation(&source, &target, &account)
+            .unwrap();
+        assert_eq!(
+            store.reviewed_track_pairs_for(&source).unwrap(),
+            [(source, target)]
+        );
+    }
+    entry
+}
+
+fn local_first_entry(store: &Store) -> QueueEntry {
+    let mut entry = entry(0, ORIGINAL);
+    entry.track.album = Some("Fixture edition".into());
+    let folder = store.directory().join("owned");
+    std::fs::create_dir(&folder).unwrap();
+    let path = folder.join("explicit.wav");
+    std::fs::write(&path, silent_wave(16_000)).unwrap();
+    let mut tag = Tag::new(TagType::Id3v2);
+    tag.insert_text(ItemKey::TrackTitle, entry.track.title.clone());
+    tag.insert_text(ItemKey::TrackArtist, entry.track.artist.clone());
+    tag.insert_text(ItemKey::AlbumTitle, entry.track.album.clone().unwrap());
+    tag.insert_text(ItemKey::ParentalAdvisory, "1".into());
+    tag.save_to_path(&path, WriteOptions::default()).unwrap();
+    let cancelled = AtomicBool::new(false);
+    let (playlist, _) = store
+        .connect_local_folder(&folder, &cancelled, |_| {})
+        .unwrap();
+    let file = store
+        .local_playlist(playlist)
+        .unwrap()
+        .unwrap()
+        .tracks
+        .remove(0);
+    let source = LikeIdentity::from_track(&PlaylistKey::Local(playlist), &file).unwrap();
+    let target = LikeIdentity::from_track(&entry.playlist, &entry.track).unwrap();
+    let account = store
+        .account(ProviderId::YandexMusic, PROFILE)
+        .unwrap()
+        .unwrap();
+    store
+        .remember_reviewed_track_confirmation(&source, &target, &account)
+        .unwrap();
+    entry
 }
 
 fn entry(index: usize, id: &str) -> QueueEntry {
@@ -290,11 +459,19 @@ impl Server {
         let stopped = Arc::clone(&stop);
         let events = Arc::new(Mutex::new(Vec::new()));
         let seen = Arc::clone(&events);
-        let wave = silent_wave();
+        let wave = silent_wave(8_000);
+        let explicit_wave = silent_wave(16_000);
         let worker = thread::spawn(move || {
             while !stopped.load(Ordering::Acquire) {
                 match listener.accept() {
-                    Ok((socket, _)) => answer(socket, address, &seen, &wave, reject_replacement),
+                    Ok((socket, _)) => answer(
+                        socket,
+                        address,
+                        &seen,
+                        &wave,
+                        &explicit_wave,
+                        reject_replacement,
+                    ),
                     Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
                         thread::sleep(Duration::from_millis(4))
                     }
@@ -325,6 +502,7 @@ fn answer(
     server: SocketAddr,
     events: &Mutex<Vec<Event>>,
     wave: &[u8],
+    explicit_wave: &[u8],
     reject_replacement: bool,
 ) {
     socket.set_nonblocking(false).unwrap();
@@ -363,13 +541,26 @@ fn answer(
                 b"fixture unavailable",
             );
         } else {
-            reply(&mut socket, "200 OK", "audio/wav", wave);
+            reply(
+                &mut socket,
+                "200 OK",
+                "audio/wav",
+                if id == ALTERNATE { explicit_wave } else { wave },
+            );
         }
         return;
     }
 
     let body = match url.path() {
         "/account/status" => json!({"result":{"account":{"uid":74371},"plus":{"hasPlus":true}}}),
+        "/tracks/149360077" => {
+            json!({"result":[{"id":149360077,"title":"Original queue title","explicit":false}]})
+        }
+        "/tracks/149665384:73" => json!({"result":[{
+            "id":149665384, "title":"Original queue title", "explicit":true, "durationMs":5000,
+            "artists":[{"name":"Synthetic artist"}],
+            "albums":[{"id":73,"title":"Fixture edition (Explicit)"}]
+        }]}),
         "/get-file-info" => {
             let id = url
                 .query_pairs()
@@ -407,8 +598,7 @@ fn reply(socket: &mut TcpStream, status: &str, content_type: &str, body: &[u8]) 
     .and_then(|_| socket.write_all(body));
 }
 
-fn silent_wave() -> Vec<u8> {
-    let rate = 8_000u32;
+fn silent_wave(rate: u32) -> Vec<u8> {
     let data = rate * 2 * 5;
     let mut wave = Vec::new();
     wave.extend_from_slice(b"RIFF");

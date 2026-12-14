@@ -1,3 +1,4 @@
+mod content_version;
 mod home;
 mod link;
 mod lyrics;
@@ -8,6 +9,7 @@ pub(crate) mod reference;
 mod search;
 pub(crate) mod video_file;
 
+pub(crate) use content_version::ContentVersion;
 pub use home::{
     Home, HomeItem, HomeSection, HomeSectionPage, HomeSectionStyle, HomeTab, SoundCloudShelf,
 };

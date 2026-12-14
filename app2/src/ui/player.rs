@@ -1419,8 +1419,11 @@ impl PlayerBar {
             Status::Failed(error) => Some(Cow::Owned(crate::trf!("playback.failed", error))),
             Status::Loading => Some(Cow::Borrowed(crate::tr!("player.audio-loading"))),
             _ => self
-                .notice
-                .as_deref()
+                .playback
+                .sound_source()
+                .and(self.playback.sound_details().source_fallback)
+                .and_then(|fallback| fallback.version_label())
+                .or(self.notice.as_deref())
                 .or_else(|| self.playback.error())
                 .map(Cow::Borrowed),
         }?

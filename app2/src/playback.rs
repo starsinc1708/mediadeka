@@ -441,7 +441,7 @@ impl Playback {
     pub(crate) fn is_uncensored(&self) -> bool {
         self.frame.generation == self.generation
             && self.frame.uncensored
-            && self.frame.source == Some(SoundSource::Stream(ProviderId::YandexMusic))
+            && self.frame.source.is_some()
             && matches!(
                 self.frame.status,
                 Status::Playing | Status::Paused | Status::Loading
@@ -1579,7 +1579,10 @@ impl Playback {
             }
             let preference = self.profile_source_preference();
             self.send(Command::Prefetch {
-                entries: if !self.video_holds_audio && preference.allows_prefetch() {
+                entries: if !self.video_holds_audio
+                    && !self.prefer_uncensored
+                    && preference.allows_prefetch()
+                {
                     self.upcoming()
                         .take(self.prefetch_count())
                         .cloned()
@@ -1615,12 +1618,7 @@ impl Playback {
             return None;
         }
         let source_preference = self.profile_source_preference();
-        if !source_preference.uses_direct_local_file()
-            || (self.prefer_uncensored
-                && source_preference == SourcePreference::Automatic
-                && crate::music::sound::recording(&next.playlist, &next.track)
-                    .is_some_and(|track| track.provider == ProviderId::YandexMusic))
-        {
+        if self.prefer_uncensored || !source_preference.uses_direct_local_file() {
             return None;
         }
         Some(TransitionPlan {

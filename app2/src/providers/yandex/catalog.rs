@@ -331,6 +331,10 @@ fn track(value: &Value, requested_id: Option<&str>) -> Option<MusicPage> {
         .as_u64()
         .and_then(|ms| ms.try_into().ok());
     page.version = field(value, "version");
+    page.content_version = crate::model::ContentVersion::from_declarations(
+        value["explicit"].as_bool(),
+        value["contentWarning"].as_str(),
+    );
     page.isrc = field(value, "isrc");
     let mut row = playlists::track(value, 0);
     page.artists.clone_from(&row.artists);
@@ -638,6 +642,7 @@ mod tests {
             "albums": [{"id": 70, "title": "First edition"}, {"id": 73, "title": "Chosen edition"}]
         });
         let page = track(&recording, Some("10:73")).unwrap();
+        assert_eq!(page.content_version, crate::model::ContentVersion::Unknown);
         assert_eq!(page.album.as_deref(), Some("Chosen edition"));
         assert_eq!(page.album_ref.as_ref().unwrap().id, "73");
         assert_eq!(page.artist_credits[0].reference.as_ref().unwrap().id, "15");
@@ -646,6 +651,20 @@ mod tests {
         assert_eq!(page.artist_credits[2].reference.as_ref().unwrap().id, "17");
         assert_eq!(page.artist_credits, page.tracks[0].artist_credits);
         assert_eq!(page.album_ref, page.tracks[0].album_ref);
+
+        let mut rated = recording.clone();
+        rated["contentWarning"] = serde_json::json!("explicit");
+        let explicit = track(&rated, Some("10:73")).unwrap();
+        assert_eq!(
+            explicit.content_version,
+            crate::model::ContentVersion::Explicit
+        );
+        rated["explicit"] = serde_json::json!(false);
+        let conflict = track(&rated, Some("10:73")).unwrap();
+        assert_eq!(
+            conflict.content_version,
+            crate::model::ContentVersion::Unknown
+        );
 
         let playlist_row =
             playlists::track(&serde_json::json!({"track": recording, "albumId": 99}), 0);

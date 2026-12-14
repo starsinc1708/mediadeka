@@ -8,6 +8,7 @@ sources:
   - app2/src/model/video_file.rs
   - app2/src/model/provider.rs
   - app2/src/model/page.rs
+  - app2/src/model/content_version.rs
   - app2/src/model/home.rs
   - app2/src/model/playlist.rs
   - app2/src/model/lyrics.rs
@@ -34,7 +35,8 @@ used_by:
 ```rust
 pub enum ProviderId { Spotify, YouTubeMusic, YandexMusic, SoundCloud, Jellyfin, OpenSubsonic }
 pub struct ObjectRef { pub provider: ProviderId, pub kind: ObjectKind, pub id: String }
-pub struct MusicPage { pub reference: ObjectRef, pub title: String, .. }
+pub(crate) enum ContentVersion { Explicit, Clean, Unknown }
+pub(crate) struct MusicPage { pub reference: ObjectRef, pub title: String, pub content_version: ContentVersion, .. }
 pub struct Home { pub title: String, pub items: Vec<HomeItem>, .. }
 pub struct Playlist { pub name: String, pub tracks: Vec<PlaylistTrack>, .. }
 pub(crate) fn valid_id(provider: ProviderId, kind: ObjectKind, id: &str) -> bool;
@@ -63,6 +65,9 @@ pub(crate) fn parse_scoped_key(value: &str) -> Option<(ObjectKind, &str)>;
   У объектов OpenSubsonic нет публичного URL каталога.
 - Доменные типы не выполняют ввод-вывод; HTTP, SQLite и файлы остаются в
   `providers`, `storage` и `music`.
+- `MusicPage.content_version` хранит заявленную версию конкретной записи.
+  Старый снимок без поля читается как `Unknown`. Метка версии и соответствие
+  двух записей требуют отдельных доказательств.
 - `Line` хранит оригинальный `text`, необязательную `romanization` и один
   `time_ms`. `Word` содержит временные отметки и диапазоны UTF-16 в
   оригинальном тексте. Романизация не меняет диапазоны и не задаёт свою

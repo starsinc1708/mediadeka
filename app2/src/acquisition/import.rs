@@ -180,6 +180,11 @@ impl OriginalEvidence {
                 && !cancelled.load(Ordering::Acquire)
         })
     }
+
+    pub(crate) fn declared_version(&self, store: &Store) -> Option<crate::model::ContentVersion> {
+        let journal = super::jobs::offline::OfflineJournal::open(store.directory()).ok()??;
+        journal.imported_version(&self.hash).ok().flatten()
+    }
 }
 
 pub(crate) fn looks_like_managed_library_file(path: &Path) -> bool {

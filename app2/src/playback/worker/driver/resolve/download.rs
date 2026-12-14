@@ -141,6 +141,7 @@ impl Verified {
             metadata_account,
             statistics_eligible: self.account.is_some(),
             quality: Some(self.quality.clone()),
+            content_version: crate::model::ContentVersion::Unknown,
             fallback: None,
         })
     }
