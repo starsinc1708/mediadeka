@@ -281,6 +281,15 @@ impl MainView {
     pub(super) fn selection_save_favorites(&mut self, cx: &mut Context<Self>) {
         let selected = self.music.collections.selection_recordings();
         let total = self.music.collections.selection_len();
+        self.save_selected_favorites(selected, total, cx);
+    }
+
+    pub(in crate::ui) fn save_selected_favorites(
+        &mut self,
+        selected: Vec<(Subject, Vec<Subject>)>,
+        total: usize,
+        cx: &mut Context<Self>,
+    ) {
         let defaults = self.like_defaults();
         cx.spawn(async move |view, cx| {
             let result = crate::runtime::network()

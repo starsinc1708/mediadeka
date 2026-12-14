@@ -1,5 +1,7 @@
+mod download;
 mod object;
 mod organization;
+mod similar;
 mod track;
 
 use crate::{tr, trf};
@@ -117,6 +119,7 @@ pub(super) struct Menu {
     selected: usize,
     radio: Option<QueueEntry>,
     recording: Option<QueueEntry>,
+    download: Option<download::DownloadCheck>,
     submenu: Option<TrackSubmenu>,
     parent_selection: usize,
     scroll: ScrollHandle,
@@ -134,6 +137,7 @@ enum PopupLevel {
 
 enum TrackSubmenu {
     Radio,
+    Similar(similar::SimilarTracks),
     Likes { recordings: Vec<LikeIdentity> },
     Playlists(Box<PlaylistMembershipMenu>),
 }
@@ -143,8 +147,10 @@ enum Command {
     Queue(QueueAction, Option<usize>),
     PlayTrack,
     TrackRadio,
+    LocalTrackWave,
     LibraryRadioMenu,
     LibraryRadio(ProviderId),
+    SimilarTracks,
     LibraryPlaylists,
     AddToPlaylist {
         menu: EntityId,
@@ -182,9 +188,12 @@ enum Command {
     },
     ToggleMusicPlatformSearch,
     FindOriginal(OriginalRequest),
+    DownloadTrack,
     MakeAvailableOffline,
     AlbumAvailableOffline,
-    ObjectAppend,
+    ObjectQueue {
+        next: bool,
+    },
     ObjectRadio,
     PinObject(crate::ui::workspace::pins::PinRequest),
     Refresh,
@@ -221,7 +230,10 @@ impl Command {
     fn opens_submenu(&self) -> bool {
         matches!(
             self,
-            Self::LibraryPlaylists | Self::LibraryRadioMenu | Self::LibraryLikeDestinations
+            Self::LibraryPlaylists
+                | Self::LibraryRadioMenu
+                | Self::LibraryLikeDestinations
+                | Self::SimilarTracks
         )
     }
 
@@ -390,6 +402,9 @@ impl MainView {
         let radio = self
             .menu_queue_entry(kind, recording.as_ref())
             .filter(|entry| self.can_start_track_radio(entry));
+        let download = recording
+            .as_ref()
+            .and_then(|entry| self.check_track_download(entry, cx));
         self.dismiss_lyrics_picker(window, cx);
         self.close_track_like_destinations();
         self.close_playlist_visibility();
@@ -402,6 +417,7 @@ impl MainView {
             selected: 0,
             radio,
             recording,
+            download,
             submenu: None,
             parent_selection: 0,
             scroll: ScrollHandle::new(),
@@ -522,9 +538,18 @@ impl MainView {
             return;
         };
         let restore = (index != *rank).then(|| self.library_row_fallback_focus().clone());
+        let changed_recording = !track::same_menu_entry(&updated, recording);
+        let download = if changed_recording {
+            self.check_track_download(&updated, cx)
+        } else {
+            None
+        };
         if let Some(menu) = self.playlist.menu.as_mut() {
             menu.kind = MenuKind::LibraryTrack(index);
             menu.recording = Some(updated);
+            if changed_recording {
+                menu.download = download;
+            }
             if let Some(restore) = restore {
                 menu.restore = Some(restore);
             }
@@ -676,6 +701,7 @@ impl MainView {
                 match (&menu.submenu, child, menu.kind) {
                     (Some(TrackSubmenu::Playlists(_)), true, _) => tr!("playlist.membership.title"),
                     (Some(TrackSubmenu::Radio), true, _) => tr!("playlist.track-radio"),
+                    (Some(TrackSubmenu::Similar(_)), true, _) => tr!("playlist.similar-tracks"),
                     (Some(TrackSubmenu::Likes { .. }), true, _) => tr!("likes.destinations"),
                     (_, _, MenuKind::Import) => tr!("playlist.import"),
                     _ => tr!("playlist.actions-short"),
@@ -749,14 +775,19 @@ impl MainView {
                         }
                         let actions = actions.clone();
                         let id: ElementId = match (menu.kind, &item.command) {
-                            (_, Command::TrackRadio | Command::LibraryRadioMenu) => {
-                                "track-radio-action".into()
-                            }
+                            (
+                                _,
+                                Command::TrackRadio
+                                | Command::LocalTrackWave
+                                | Command::LibraryRadioMenu,
+                            ) => "track-radio-action".into(),
                             (_, Command::LibraryRadio(provider)) => {
                                 format!("track-radio-{}", provider.as_str()).into()
                             }
                             (_, Command::LibraryPlaylists) => "track-playlist-action".into(),
                             (_, Command::PlayTrack) => "track-play-action".into(),
+                            (_, Command::SimilarTracks) => "track-similar-action".into(),
+                            (_, Command::RemoveQueuedTrack) => "queue-track-remove-action".into(),
                             (_, Command::SetLocalMembership { id, .. }) => {
                                 format!("track-playlist-local-{id}").into()
                             }
@@ -1204,12 +1235,14 @@ impl MainView {
             .as_ref()
             .is_some_and(|menu| menu.kind.is_track() && !self.current_track_menu(menu, cx))
         {
-            return self.dismiss_playlist_overlay(window, cx);
+            self.dismiss_playlist_overlay(window, cx);
+            return;
         }
         match command {
             Command::Unavailable => return,
             Command::Back => return self.close_track_submenu(window, cx),
             Command::LibraryPlaylists => return self.open_track_playlists(window, cx),
+            Command::SimilarTracks => return self.open_similar_tracks(window, cx),
             Command::AddToPlaylist {
                 menu,
                 target,
@@ -1298,6 +1331,12 @@ impl MainView {
                 .map(|entry| (menu.kind, entry))
         });
         let kind = self.playlist.menu.as_ref().map(|menu| menu.kind);
+        let download = matches!(command, Command::DownloadTrack)
+            .then_some(self.playlist.menu.as_ref())
+            .flatten()
+            .filter(|menu| menu.download.as_ref().is_some_and(|check| check.ready))
+            .and_then(|menu| menu.recording.as_ref())
+            .map(|entry| entry.track.clone());
         self.dismiss_playlist_overlay(window, cx);
         match command {
             Command::Queue(action, row) => self.playlist_queue(action, row, cx),
@@ -1336,10 +1375,16 @@ impl MainView {
             | Command::LibraryLikeDestinations
             | Command::SetLocalMembership { .. }
             | Command::LikeChoice { .. }
+            | Command::SimilarTracks
             | Command::LibraryRadioMenu => {}
             Command::TrackRadio => {
                 if let Some((_, entry)) = track {
                     self.start_track_radio(entry, window, cx);
+                }
+            }
+            Command::LocalTrackWave => {
+                if let Some((_, entry)) = track {
+                    self.start_local_track_radio(entry, window, cx);
                 }
             }
             Command::Details(index) => self.show_playlist_details(index, window, cx),
@@ -1351,6 +1396,11 @@ impl MainView {
             Command::CopyMusicLink { platform, url } => self.copy_music_link(platform, url, cx),
             Command::ToggleMusicPlatformSearch => self.toggle_music_platform_search(cx),
             Command::FindOriginal(request) => self.open_original_acquisition(request, window, cx),
+            Command::DownloadTrack => {
+                if let Some(track) = download {
+                    self.open_bulk_acquisition(track.title.clone(), vec![track], window, cx);
+                }
+            }
             Command::AlbumAvailableOffline => {
                 if let Some((title, tracks)) = self.album_offline_info() {
                     self.open_bulk_acquisition(title.to_owned(), tracks.to_vec(), window, cx);
@@ -1372,7 +1422,7 @@ impl MainView {
                     );
                 }
             }
-            Command::ObjectAppend => self.enqueue_open_object(cx),
+            Command::ObjectQueue { next } => self.enqueue_open_object(next, cx),
             Command::ObjectRadio => self.start_open_object_radio(window, cx),
             Command::PinObject(pin) => self.toggle_pin(pin, cx),
             Command::Refresh => self.refresh_playlist(cx),
@@ -1552,16 +1602,25 @@ impl MainView {
                 },
             )),
             TrackSubmenu::Radio => {
-                if self
+                if let Some(entry) = self
                     .playlist
                     .menu
                     .as_ref()
-                    .is_some_and(|menu| menu.radio.is_some())
+                    .and_then(|menu| menu.radio.as_ref())
                 {
+                    let local = self.local_track_wave_balance(entry).is_some();
                     items.push(Item::new(
-                        tr!("settings.menu.auto"),
+                        if local {
+                            tr!("home.wave-local")
+                        } else {
+                            tr!("settings.menu.auto")
+                        },
                         IconName::Radio,
-                        Command::TrackRadio,
+                        if local {
+                            Command::LocalTrackWave
+                        } else {
+                            Command::TrackRadio
+                        },
                     ));
                 }
                 items.extend(self.library_radio_providers().map(|provider| {
@@ -1572,6 +1631,7 @@ impl MainView {
                     )
                 }));
             }
+            TrackSubmenu::Similar(related) => items.extend(related.items()),
             TrackSubmenu::Playlists(menu) => {
                 let menu_id = menu.search.entity_id();
                 if let Some(local) = &menu.local {

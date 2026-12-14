@@ -334,6 +334,12 @@ fn profile() -> Result<PathBuf, String> {
 }
 
 impl MainView {
+    pub(in crate::ui) fn original_quality_preference(
+        &self,
+    ) -> crate::acquisition::preferences::QualityPreference {
+        self.acquisition.quality_preference.quality()
+    }
+
     pub(in crate::ui) fn show_downloads(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.show_music_page(crate::ui::workspace::Page::Settings, window, cx);
         if self.workspace.on_settings() && !self.is_settings_login() {

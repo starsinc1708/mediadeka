@@ -45,6 +45,7 @@ pub(crate) struct Feed {
     sessions: StationSessions,
     policy: RankPolicy,
     access: Access,
+    local_track: Option<Arc<QueueEntry>>,
 }
 
 pub(crate) struct Batch {
@@ -102,6 +103,7 @@ pub(crate) fn start(
         sessions: StationSessions::default(),
         policy: RankPolicy::Mode(mode),
         access,
+        local_track: None,
     }
     .finish_batch(store, station_batch, queued, cancelled)
 }
@@ -112,14 +114,52 @@ pub(crate) fn start_local(
     access: Access,
     cancelled: &AtomicBool,
 ) -> Result<Batch, StoreError> {
+    local_feed(balance, access, None).refill(store, &[], cancelled)
+}
+
+pub(crate) fn start_local_track(
+    store: &Store,
+    track: QueueEntry,
+    balance: DiscoveryBalance,
+    access: Access,
+    cancelled: &AtomicBool,
+) -> Result<Batch, StoreError> {
+    let track = Arc::new(track);
+    local_feed(balance, access, Some(track.clone())).refill(
+        store,
+        std::slice::from_ref(track.as_ref()),
+        cancelled,
+    )
+}
+
+fn local_feed(
+    balance: DiscoveryBalance,
+    access: Access,
+    local_track: Option<Arc<QueueEntry>>,
+) -> Feed {
     Feed {
         personal: Arc::new(Mix::default()),
         stations: Vec::new().into(),
         sessions: StationSessions::default(),
         policy: RankPolicy::LocalWave(balance),
         access,
+        local_track,
     }
-    .refill(store, &[], cancelled)
+}
+
+fn artist_names(track: &crate::playlist::PlaylistTrack) -> impl Iterator<Item = &str> {
+    track
+        .artist_credits
+        .iter()
+        .map(|credit| credit.name.as_str())
+        .chain(track.artists.iter().map(String::as_str))
+        .chain(std::iter::once(track.artist.as_str()))
+        .filter(|name| !name.trim().is_empty())
+}
+
+pub(crate) fn supports_local_track(entry: &QueueEntry) -> bool {
+    matches!(&entry.track.media, Some(crate::playlist::Media::File(_)))
+        && artist_names(&entry.track).next().is_some()
 }
 
 impl Feed {
@@ -146,11 +186,21 @@ impl Feed {
     ) -> Result<Batch, StoreError> {
         if self.is_local() {
             let now = chrono::Utc::now().timestamp();
-            let candidates = if cancelled.load(Ordering::Acquire) {
+            let mut candidates = if cancelled.load(Ordering::Acquire) {
                 Vec::new()
             } else {
                 local_candidates(store, now, cancelled)?
             };
+            if let Some(seed) = &self.local_track {
+                let artists: BTreeSet<_> = artist_names(&seed.track)
+                    .map(crate::music::normalized)
+                    .collect();
+                candidates.retain(|candidate| {
+                    !candidate.same_recording(seed)
+                        && artist_names(&candidate.track)
+                            .any(|artist| artists.contains(&crate::music::normalized(artist)))
+                });
+            }
             let ranking = Ranking::load_with_policy(store, self.policy, Some(Scope::Local), now)?;
             let initial = ranking.picks_for_day(&candidates, queued, super::ranking::MIX_LENGTH);
             return Ok(Batch {

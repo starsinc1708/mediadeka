@@ -17,8 +17,12 @@ impl Command {
             Self::Queue(QueueAction::Play | QueueAction::Shuffle, _)
             | Self::PlayTrack
             | Self::ObjectRadio => Group::Playback,
-            Self::TrackRadio | Self::LibraryRadioMenu | Self::LibraryRadio(_) => Group::Discovery,
-            Self::Queue(..) | Self::LibraryQueue { .. } | Self::ObjectAppend => Group::Queue,
+            Self::TrackRadio
+            | Self::LocalTrackWave
+            | Self::LibraryRadioMenu
+            | Self::LibraryRadio(_)
+            | Self::SimilarTracks => Group::Discovery,
+            Self::Queue(..) | Self::LibraryQueue { .. } | Self::ObjectQueue { .. } => Group::Queue,
             Self::Back | Self::Navigate(_) | Self::ToggleMusicPlatformSearch => Group::Navigate,
             Self::LibraryPlaylists
             | Self::AddToPlaylist { .. }
@@ -30,6 +34,7 @@ impl Command {
             | Self::Unavailable
             | Self::AddFiles(_)
             | Self::FindOriginal(_)
+            | Self::DownloadTrack
             | Self::MakeAvailableOffline
             | Self::AlbumAvailableOffline
             | Self::Import(_)

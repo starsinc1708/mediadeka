@@ -25,6 +25,9 @@ pub(super) async fn verify_drag(
         view.play_fluid_glass_transition_fixture_for_capture(playlist, COVER, WARM_COVER, cx)
     })??;
     let initial_sound = sound(window, TITLE, cx).await?;
+    window.update(cx, |view, _, _| {
+        view.enable_home_personalization_for_capture()
+    })?;
     press(raw, &named("player-queue"), cx)?;
     settle_panel(raw, scene, cx).await?;
     let phase = |ms, name: &str, cx: &mut AsyncApp| {
@@ -118,9 +121,55 @@ pub(super) async fn verify_drag(
         restored == before && focused(&keyboard) == Some(moved_id.as_str()),
         "Alt+↑ должен вернуть трек и сохранить фокус на той же записи.",
     )?;
-    window.update(cx, |view, _, cx| {
-        view.append_playing_track_to_queue_for_capture(cx)
-    })?;
+    let playing_id = format!("NamedInteger(\"player-queue-entry\", {})", restored[0].0);
+    focus(raw, &playing_id, cx)?;
+    key(raw, "shift-f10", cx)?;
+    let menu = phase(660, "queue-current-actions", cx)?;
+    require(
+        node(&menu, "track-play-action").is_some()
+            && node(&menu, "library-track-next").is_some()
+            && node(&menu, "track-similar-action").is_some()
+            && node(&menu, "queue-track-remove-action").is_none(),
+        "Общее меню текущей записи предлагает действия очереди без удаления текущего трека.",
+    )?;
+    let similar = named("track-similar-action");
+    for _ in 0..14 {
+        let tree = snapshot(raw, cx)?;
+        if tree["active_descendant_focus"]
+            .as_str()
+            .is_some_and(|id| tree["nodes"][id]["element_id"] == similar)
+        {
+            break;
+        }
+        key(raw, "down", cx)?;
+    }
+    key(raw, "enter", cx)?;
+    wait(
+        cx,
+        "подборка других записей исполнителя",
+        |cx| {
+            let tree = snapshot(raw, cx)?;
+            Ok(tree["nodes"]
+                .as_object()
+                .is_some_and(|nodes| {
+                    nodes
+                        .values()
+                        .any(|node| node["aria"]["label"] == "Следы на стекле · Полярная линия")
+                })
+                .then_some(()))
+        },
+    )
+    .await?;
+    phase(660, "queue-similar-results", cx)?;
+    require(
+        window.update(cx, |view, _, cx| view.queue_order_for_capture(cx))? == restored,
+        "Просмотр похожих записей сохраняет очередь.",
+    )?;
+    key(raw, "escape", cx)?;
+    key(raw, "escape", cx)?;
+    key(raw, "shift-f10", cx)?;
+    key(raw, "down", cx)?;
+    key(raw, "enter", cx)?;
     phase(660, "queue-insert-0", cx)?;
     let inserted = window.update(cx, |view, _, cx| view.queue_order_for_capture(cx))?;
     require(
@@ -205,7 +254,14 @@ async fn verify_removal(
         })
     };
     let before = read(inserted[2].0, cx)?.1;
-    key(raw, "delete", cx)?;
+    key(raw, "shift-f10", cx)?;
+    let menu = frame(raw, scene, output, "queue-upcoming-actions", cx)?;
+    require(
+        node(&menu, "queue-track-remove-action").is_some(),
+        "В меню предстоящей записи есть удаление.",
+    )?;
+    key(raw, "up", cx)?;
+    key(raw, "enter", cx)?;
     let mut faded = Vec::new();
     let mut shift = Vec::new();
     for elapsed in [0, 55, 110, 165, 220] {
