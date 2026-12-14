@@ -123,9 +123,10 @@ fn keeps_two_actual_occurrences_and_reuses_one_ticket_for_duplicate_recordings()
 #[test]
 fn expired_audio_is_eligible_for_renewal_in_the_final_window() {
     let (mut prefetch, _wake) = test_prefetch();
-    let file = tempfile::NamedTempFile::new().unwrap();
-    std::fs::write(file.path(), b"fixture audio").unwrap();
-    let entry = entry(1, Some(Media::File(file.path().to_path_buf())));
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("renewed.wav");
+    std::fs::write(&path, b"fixture audio").unwrap();
+    let entry = entry(1, Some(Media::File(path)));
     prefetch.replace(vec![entry.clone()], false, SourcePreference::Automatic);
     let initial = start_pending(&prefetch);
     initial.ticket.finish(prepare(
@@ -178,9 +179,10 @@ fn foreground_load_cancels_running_work_and_keeps_unstarted_work_suspended() {
 
 #[test]
 fn warms_file_bytes_and_drops_expired_audio() {
-    let file = tempfile::NamedTempFile::new().unwrap();
-    std::fs::write(file.path(), b"fixture audio").unwrap();
-    let entry = entry(1, Some(Media::File(file.path().to_path_buf())));
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("prepared.wav");
+    std::fs::write(&path, b"fixture audio").unwrap();
+    let entry = entry(1, Some(Media::File(path.clone())));
     let ticket = Ticket::default();
     ticket.finish(prepare(
         &entry,
@@ -188,6 +190,19 @@ fn warms_file_bytes_and_drops_expired_audio() {
         &SourcePreference::Automatic,
     ));
     assert_eq!(ticket.snapshot(), PreparationStatus::AudioReady);
+    assert_eq!(ticket.ready().is_some(), cfg!(windows));
+    if !cfg!(windows) {
+        ticket.state().value.as_mut().unwrap().stream.source = SoundSource::Cached;
+        assert!(ticket.ready().is_some());
+        ticket
+            .state()
+            .value
+            .as_mut()
+            .unwrap()
+            .stream
+            .content_version = crate::model::ContentVersion::Explicit;
+        assert!(ticket.ready().is_none());
+    }
     ticket.state().value.as_mut().unwrap().expires = Instant::now();
     assert!(ticket.ready().is_none());
     assert_eq!(ticket.snapshot(), PreparationStatus::Waiting);
@@ -198,6 +213,8 @@ fn warms_file_bytes_and_drops_expired_audio() {
         &ticket.0.cancelled,
         &SourcePreference::Automatic,
     ));
+    #[cfg(windows)]
+    assert!(std::fs::OpenOptions::new().write(true).open(&path).is_err());
     Task {
         entry: Arc::new(entry),
         ticket: ticket.clone(),
@@ -205,6 +222,7 @@ fn warms_file_bytes_and_drops_expired_audio() {
     }
     .cancel();
     assert!(ticket.state().value.is_none());
+    assert!(std::fs::OpenOptions::new().write(true).open(&path).is_ok());
 }
 
 #[test]

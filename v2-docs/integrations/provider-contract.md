@@ -29,6 +29,7 @@ sources:
   - app2/src/providers/yandex/likes.rs
   - app2/src/providers/yandex/streams.rs
   - app2/src/providers/yandex/uncensored.rs
+  - app2/src/playback/worker/driver/resolve/tim36_live.rs
   - app2/src/providers/yandex/ai_credits.rs
 depends_on:
   - architecture.module-boundaries
@@ -320,6 +321,25 @@ Mediadeka использует только вручную подтверждё�
 [Добавление переадресации](https://github.com/Hazzz895/FckCensorData/commit/83c4bc31521dd111c296a3f92405c9a8a549338c) ·
 [Исходная запись](https://music.yandex.ru/album/41194644/track/149360077) ·
 [Кандидат в каталоге](https://music.yandex.ru/album/41329625/track/149665384).
+
+Для TIM-36 тестовая сборка Windows с `capture,embedded-dxbc` использует два
+отдельных сценария. `MEDIADEKA_SOUND_TEST_PROFILE` указывает на каталог с
+ранее авторизованным профилем. Сценарии работают на временном снимке БД.
+
+- `windows_tim36_discover_yandex_candidates` читает один точный ID из
+  `MEDIADEKA_TIM36_SEED_TRACK` и делает один каталоговый поиск. Он выводит
+  до пяти публичных ссылок для проверки версии по выбранному фрагменту.
+- `windows_tim36_confirmed_yandex_pair_starts` принимает уже подтверждённую
+  пару через `MEDIADEKA_TIM36_CONFIRMED_CLEAN` и
+  `MEDIADEKA_TIM36_CONFIRMED_EXPLICIT`. Только после сверки меток, полных
+  ID, связанного исполнителя и совместимости изданий проверка запускает
+  штатный плеер с `ao=null` и привязкой к исходному профилю Яндекса.
+  Проверка сопоставляет событие фактического старта
+  libmpv с ID открытого потока, версией и исходным вхождением очереди.
+
+Запускается ровно один именованный тест с `--ignored --nocapture`. Кандидат
+поиска допускается к нативной проверке после подтверждения пары. Источник
+звука и отметка на исходном аудио указываются в материалах проверки.
 
 Заявлено, что FckCensor распространяет код аддона под MIT. В отдельном
 репозитории FckCensorData лицензия не указана. Это непроверенные

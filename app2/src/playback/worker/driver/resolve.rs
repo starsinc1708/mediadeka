@@ -7,6 +7,8 @@ mod ranked;
 #[cfg(all(test, windows))]
 mod tests;
 #[cfg(all(test, windows, feature = "capture"))]
+pub(super) mod tim36_live;
+#[cfg(all(test, windows, feature = "capture"))]
 mod uncensored_native;
 mod version;
 #[cfg(test)]

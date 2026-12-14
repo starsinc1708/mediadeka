@@ -505,6 +505,8 @@ impl Driver {
         {
             self.frame.source = Some(source);
             self.frame.uncensored = content_version == ContentVersion::Explicit;
+            #[cfg(all(test, windows, feature = "capture"))]
+            resolve::tim36_live::observe_start(self.frame.generation, &candidate, content_version);
             self.frame.sound.time_to_sound_ms = Some(
                 pending
                     .started_at
