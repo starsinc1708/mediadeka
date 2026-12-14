@@ -52,7 +52,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Selected Ninja did not start.' }
 
 & $cmake -S (Join-Path $root 'native/torrent-worker') -B (Join-Path $output 'build') -G 'Ninja' '-DCMAKE_BUILD_TYPE=Release' "-DCMAKE_MAKE_PROGRAM=$ninja" "-DCMAKE_CXX_COMPILER=$compiler" "-DCMAKE_TOOLCHAIN_FILE=$toolchain" '-DVCPKG_TARGET_TRIPLET=x64-windows-static' '-DVCPKG_MANIFEST_MODE=ON' '-DMEDIADEKA_TORRENT_STATIC_WINDOWS_CANDIDATE=ON' | Out-Host
 if ($LASTEXITCODE -ne 0) { throw 'Native x64 worker configuration failed.' }
-& $cmake --build (Join-Path $output 'build') --config Release --parallel | Out-Host
+& $cmake --build (Join-Path $output 'build') --config Release | Out-Host
 if ($LASTEXITCODE -ne 0) { throw 'Native x64 worker compilation failed.' }
 & $cmake --install (Join-Path $output 'build') --config Release --prefix (Join-Path $output 'candidate') | Out-Host
 if ($LASTEXITCODE -ne 0) { throw 'Native x64 worker staging failed.' }
