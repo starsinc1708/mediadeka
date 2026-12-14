@@ -7,6 +7,7 @@ mod ranked;
 mod tests;
 #[cfg(all(test, windows, feature = "capture"))]
 mod uncensored_native;
+mod version;
 #[cfg(test)]
 mod version_fallback_tests;
 
@@ -25,6 +26,7 @@ use async_channel::Sender;
 use librespot_core::SpotifyUri;
 
 use crate::{
+    model::ContentVersion,
     music::sound::{self, AlternateStream},
     playback::{
         AudioQuality, ExternalPlayback, PlaybackMode, QueueEntry, SoundSource, SourceFallback,
@@ -94,6 +96,7 @@ pub(in crate::playback::worker) struct Resolved {
     pub(super) metadata_account: Option<Account>,
     pub(super) statistics_eligible: bool,
     pub(super) quality: Option<AudioQuality>,
+    pub(super) content_version: ContentVersion,
     pub(super) fallback: Option<SourceFallback>,
 }
 
@@ -233,6 +236,7 @@ fn local_selection(
         metadata_account: metadata_account(entry, store),
         statistics_eligible: true,
         quality: None,
+        content_version: ContentVersion::Unknown,
         fallback: None,
     })
 }
@@ -279,12 +283,12 @@ fn source_options(entry: &QueueEntry, store: Option<&Store>) -> Vec<SourceOption
                 key: SourceKey::Cached(path),
                 source: SoundSource::Cached,
                 quality: cache.quality,
-                label_detail: None,
+                label_detail: Some(version::label(ContentVersion::Unknown).into()),
                 readiness: SourceReadiness::Standard,
             });
         }
         options.extend(
-            known_sources(store, entry, &mut decision)
+            selectable_sources(store, entry, &mut decision)
                 .into_iter()
                 .filter_map(|(candidate, _)| {
                     let Candidate::Provider {
@@ -299,6 +303,8 @@ fn source_options(entry: &QueueEntry, store: Option<&Store>) -> Vec<SourceOption
                         return None;
                     }
                     let account = active_account(store, provider, &profile)?;
+                    let rating =
+                        version::label(version::catalog_version(store, provider, &profile, &id));
                     Some(SourceOption {
                         key: SourceKey::Provider {
                             provider,
@@ -308,7 +314,7 @@ fn source_options(entry: &QueueEntry, store: Option<&Store>) -> Vec<SourceOption
                         },
                         source: provider_source(provider),
                         quality: None,
-                        label_detail: Some(account.profile.name),
+                        label_detail: Some(format!("{} · {rating}", account.profile.name)),
                         readiness: SourceReadiness::Standard,
                     })
                 }),
@@ -319,11 +325,25 @@ fn source_options(entry: &QueueEntry, store: Option<&Store>) -> Vec<SourceOption
             key: SourceKey::Link,
             source: SoundSource::Link,
             quality: None,
-            label_detail: None,
+            label_detail: Some(version::label(ContentVersion::Unknown).into()),
             readiness: SourceReadiness::Standard,
         });
     }
     options
+}
+
+fn selectable_sources(
+    store: &Store,
+    entry: &QueueEntry,
+    decision: &mut Decision<'_>,
+) -> Vec<(Candidate, &'static str)> {
+    let mut sources = known_sources(store, entry, decision);
+    for (candidate, evidence) in version::reviewed_sources(store, entry) {
+        if !sources.iter().any(|(known, _)| *known == candidate) {
+            sources.push((candidate, evidence));
+        }
+    }
+    sources
 }
 
 fn local_option(path: PathBuf, store: Option<&Store>) -> Option<SourceOption> {
@@ -334,9 +354,10 @@ fn local_option(path: PathBuf, store: Option<&Store>) -> Option<SourceOption> {
     } else {
         SourceReadiness::Standard
     };
+    let rating = version::label(version::file_version(store, &path));
     let label_detail = path
         .file_name()
-        .map(|name| name.to_string_lossy().into_owned());
+        .map(|name| format!("{} · {rating}", name.to_string_lossy()));
     Some(SourceOption {
         key: SourceKey::Local(path),
         source: SoundSource::LocalFile,
@@ -397,7 +418,21 @@ fn resolve(
             key,
             request.prefetched.as_ref().and_then(Ticket::ready),
         )? {
-            return Ok(Route::Ready(Box::new(decision.accept(selection))));
+            let rating = match key {
+                SourceKey::Provider {
+                    provider,
+                    profile,
+                    id,
+                    ..
+                } => store.as_ref().map_or(ContentVersion::Unknown, |store| {
+                    version::catalog_version(store, *provider, profile, id)
+                }),
+                SourceKey::Local(path) => version::file_version(store.as_ref(), path),
+                SourceKey::Cached(_) | SourceKey::Link => ContentVersion::Unknown,
+            };
+            return Ok(Route::Ready(Box::new(
+                decision.accept(version::record(selection, rating)),
+            )));
         }
         decision.check_cancelled()?;
         if let Some(store) = store
@@ -422,18 +457,27 @@ fn resolve(
             Failure::Track(decision.notes.join(" · "))
         });
     }
+    decision.check_cancelled()?;
+    let store = open_store();
+    if request.prefer_uncensored
+        || request.preference.prefers_explicit()
+        || store.as_ref().is_ok_and(|store| {
+            version::cached_recording_version(store, &request.entry) == ContentVersion::Explicit
+        })
+    {
+        let store = store.map_err(|error| crate::trf!("playback.source-profile-error", error))?;
+        return version::resolve(request, &store, decision, download_started);
+    }
     if let Some((provider, profile)) = request.preference.strict_target() {
         return strict_route(
             request,
             decision,
-            open_store,
+            || store,
             provider,
             profile,
             download_started,
         );
     }
-    decision.check_cancelled()?;
-    let store = open_store();
     if matches!(request.preference, SourcePreference::Ranked { .. }) {
         let store = store.map_err(|error| crate::trf!("playback.source-profile-error", error))?;
         let prepared = request.prefetched.as_ref().and_then(Ticket::ready);
@@ -516,12 +560,6 @@ fn resolve(
             .or_else(|| cached_selection(store, &request.entry, &mut decision))
     {
         return Ok(Route::Ready(Box::new(decision.accept(local))));
-    }
-    if request.prefer_uncensored
-        && let Ok(store) = &store
-        && let Some(stream) = decision.uncensored(store, &request.entry, &mut None)?
-    {
-        return Ok(Route::Ready(Box::new(decision.accept(stream))));
     }
     let prefetched = request.prefetched.as_ref().and_then(Ticket::ready);
     if matches!(
@@ -676,7 +714,7 @@ fn explicit_selection(
                 id: id.clone(),
             };
             if let Some(store) = store
-                && let Some((_, reason)) = known_sources(store, entry, decision)
+                && let Some((_, reason)) = selectable_sources(store, entry, decision)
                     .into_iter()
                     .find(|(known, _)| known == &candidate)
             {
@@ -771,6 +809,7 @@ fn cached_selection(
         account,
         metadata_account: metadata_account(entry, Some(store)),
         quality: Some(cached.quality),
+        content_version: ContentVersion::Unknown,
         fallback: None,
     })
 }
@@ -800,7 +839,13 @@ fn speculative(
         crate::providers::yield_to_playback(cancelled).ok()?;
         let store = Store::open_default().ok()?;
         let mut decision = Decision::new(cancelled, &[], false, Preparation::Prefetch);
-        decision.prepare(&store, entry, preference).ok().flatten()
+        if preference.prefers_explicit()
+            || version::cached_recording_version(&store, entry) == ContentVersion::Explicit
+        {
+            version::prepare(&store, entry, preference, decision)
+        } else {
+            decision.prepare(&store, entry, preference).ok().flatten()
+        }
     })
     .0
 }
@@ -951,6 +996,7 @@ impl<'a> Decision<'a> {
                 metadata_account: metadata_account(entry, store),
                 statistics_eligible: true,
                 quality: None,
+                content_version: ContentVersion::Unknown,
                 fallback: None,
             }),
             Err(error) => {
@@ -988,9 +1034,6 @@ impl<'a> Decision<'a> {
             },
             None => None,
         };
-        if version.is_none() {
-            self.uncensored_unavailable();
-        }
         Ok(version)
     }
 
@@ -1203,19 +1246,21 @@ impl<'a> Decision<'a> {
                     .ok_or(crate::tr!("playback.source-profile-disconnected"))?
             };
             let credentials = bound_credentials(store, &account)?;
-            if let Some(stream) = prefetched.take_if(|stream| {
+            if let Some(mut stream) = prefetched.take_if(|stream| {
                 stream.candidate == candidate
                     && stream
                         .account
                         .as_ref()
                         .is_some_and(|prepared| account.same_binding(prepared))
             }) {
-                return Ok((stream.input, None, stream.quality, account));
+                stream.account = Some(account);
+                stream.metadata_account = metadata_account;
+                return Ok(stream);
             }
-            if provider == ProviderId::Spotify {
+            let (input, declared_format, quality, source) = if provider == ProviderId::Spotify {
                 let uri = SpotifyUri::from_uri(&format!("spotify:track:{id}"))
                     .map_err(|_| crate::tr!("playback.spotify-track-id-invalid"))?;
-                return SoloistAudio::prepare(
+                let audio = SoloistAudio::prepare(
                     uri,
                     entry
                         .track
@@ -1224,70 +1269,55 @@ impl<'a> Decision<'a> {
                     profile.to_owned(),
                     self.cancelled,
                     self.preparation,
-                )
-                .map(|audio| (Input::Soloist(audio), None, None, account));
-            }
-            let offer = if uncensored {
-                providers::yandex::uncensored_stream(
-                    &credentials,
-                    &account.profile,
-                    id,
-                    Instant::now() + UNCENSORED_RESOLVE_TIMEOUT,
-                    self.cancelled,
-                )
+                )?;
+                (Input::Soloist(audio), None, None, SoundSource::Soloist)
             } else {
-                providers::direct_stream(provider, Some(&credentials), id, self.cancelled)
-            }
-            .map_err(|error| error.to_string())?;
-            match offer {
-                StreamOffer::Full(stream) => {
-                    valid_url(&stream.url)?;
-                    let quality =
-                        declared_stream_quality(stream.codec.as_deref(), stream.bitrate_kbps);
-                    let mut format = stream.codec;
-                    if let Some(kbps) = stream.bitrate_kbps {
-                        let value = crate::localization::active().integer(u64::from(kbps));
-                        let bitrate = crate::trf!("units.kilobits-per-second", value);
-                        format = Some(
-                            format.map_or(bitrate.clone(), |codec| format!("{codec}, {bitrate}")),
-                        );
+                let offer = if uncensored {
+                    providers::yandex::uncensored_stream(
+                        &credentials,
+                        &account.profile,
+                        id,
+                        Instant::now() + UNCENSORED_RESOLVE_TIMEOUT,
+                        self.cancelled,
+                    )
+                } else {
+                    providers::direct_stream(provider, Some(&credentials), id, self.cancelled)
+                }
+                .map_err(|error| error.to_string())?;
+                let (input, format, quality) = match offer {
+                    StreamOffer::Full(stream) => {
+                        valid_url(&stream.url)?;
+                        let quality =
+                            declared_stream_quality(stream.codec.as_deref(), stream.bitrate_kbps);
+                        let mut format = stream.codec;
+                        if let Some(kbps) = stream.bitrate_kbps {
+                            let value = crate::localization::active().integer(u64::from(kbps));
+                            let bitrate = crate::trf!("units.kilobits-per-second", value);
+                            format =
+                                Some(format.map_or(bitrate.clone(), |codec| {
+                                    format!("{codec}, {bitrate}")
+                                }));
+                        }
+                        (
+                            Input::Mpv {
+                                url: stream.url,
+                                headers: stream.headers,
+                            },
+                            format,
+                            quality,
+                        )
                     }
-                    Ok((
-                        Input::Mpv {
-                            url: stream.url,
-                            headers: stream.headers,
-                        },
-                        format,
-                        quality,
-                        account,
-                    ))
-                }
-                StreamOffer::OpenSubsonic(stream) if !uncensored => {
-                    Ok((Input::OpenSubsonic(stream), None, None, account))
-                }
-                _ => Err(crate::tr!("playback.source-preview-only").into()),
-            }
-        })()
-        .and_then(|resolved| {
-            if store
-                .account_binding_is_current(&resolved.3)
-                .unwrap_or(false)
-            {
-                Ok(resolved)
-            } else {
-                Err(crate::tr!("playback.source-binding-changed").into())
-            }
-        });
-        self.check_cancelled()?;
-        let source = match &result {
-            Ok((Input::Soloist(_), ..)) => SoundSource::Soloist,
-            _ => SoundSource::Stream(provider),
-        };
-        match result {
-            Ok((input, declared_format, quality, account)) => Ok(Some(Resolved {
+                    StreamOffer::OpenSubsonic(stream) if !uncensored => {
+                        (Input::OpenSubsonic(stream), None, None)
+                    }
+                    _ => return Err(crate::tr!("playback.source-preview-only").into()),
+                };
+                (input, format, quality, SoundSource::Stream(provider))
+            };
+            Ok(Resolved {
                 input,
                 source,
-                candidate,
+                candidate: candidate.clone(),
                 reason: declared_format.map_or_else(
                     || reason.to_owned(),
                     |format| crate::trf!("playback.source-declared-format", reason, format),
@@ -1297,8 +1327,28 @@ impl<'a> Decision<'a> {
                 metadata_account,
                 statistics_eligible: true,
                 quality,
+                content_version: if uncensored {
+                    ContentVersion::Explicit
+                } else {
+                    ContentVersion::Unknown
+                },
                 fallback: None,
-            })),
+            })
+        })()
+        .and_then(|resolved| {
+            if resolved
+                .account
+                .as_ref()
+                .is_some_and(|account| store.account_binding_is_current(account).unwrap_or(false))
+            {
+                Ok(resolved)
+            } else {
+                Err(crate::tr!("playback.source-binding-changed").into())
+            }
+        });
+        self.check_cancelled()?;
+        match result {
+            Ok(resolved) => Ok(Some(resolved)),
             Err(_) if uncensored => Ok(None),
             Err(error) => {
                 self.setup_failure |= matches!(error, Failure::SoloistSetup(_));

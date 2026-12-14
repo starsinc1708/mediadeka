@@ -441,7 +441,7 @@ impl Playback {
     pub(crate) fn is_uncensored(&self) -> bool {
         self.frame.generation == self.generation
             && self.frame.uncensored
-            && self.frame.source == Some(SoundSource::Stream(ProviderId::YandexMusic))
+            && self.frame.source.is_some()
             && matches!(
                 self.frame.status,
                 Status::Playing | Status::Paused | Status::Loading
@@ -1485,7 +1485,7 @@ impl Playback {
     }
 
     fn profile_source_preference(&self) -> SourcePreference {
-        match self.source_priority {
+        let preference = match self.source_priority {
             SourcePriority::Automatic => SourcePreference::Automatic,
             SourcePriority::Original | SourcePriority::Ordered => SourcePreference::Ranked {
                 original: self.source_priority == SourcePriority::Original,
@@ -1502,6 +1502,11 @@ impl Playback {
                 SourcePreference::StrictProfile(provider, self.source_profile.clone())
             }
             priority => SourcePreference::Priority(priority),
+        };
+        if self.prefer_uncensored && !preference.prefers_explicit() {
+            SourcePreference::PreferExplicit(Box::new(preference))
+        } else {
+            preference
         }
     }
 
@@ -1615,12 +1620,7 @@ impl Playback {
             return None;
         }
         let source_preference = self.profile_source_preference();
-        if !source_preference.uses_direct_local_file()
-            || (self.prefer_uncensored
-                && source_preference == SourcePreference::Automatic
-                && crate::music::sound::recording(&next.playlist, &next.track)
-                    .is_some_and(|track| track.provider == ProviderId::YandexMusic))
-        {
+        if !source_preference.prefers_explicit() && !source_preference.uses_direct_local_file() {
             return None;
         }
         Some(TransitionPlan {

@@ -32,6 +32,7 @@ pub(crate) enum SourcePreference {
     },
     ProfilePriority(ProviderId, Option<String>),
     StrictProfile(ProviderId, Option<String>),
+    PreferExplicit(Box<SourcePreference>),
     Only(SourceKey),
 }
 
@@ -58,6 +59,24 @@ impl SourceFallback {
 }
 
 impl SourcePreference {
+    pub(super) fn prefers_explicit(&self) -> bool {
+        matches!(
+            self,
+            Self::PreferExplicit(_)
+                | Self::Ranked {
+                    uncensored: true,
+                    ..
+                }
+        )
+    }
+
+    pub(super) fn without_version(&self) -> &Self {
+        match self {
+            Self::PreferExplicit(preference) => preference,
+            _ => self,
+        }
+    }
+
     pub(super) fn allows_prepared_cache(&self) -> bool {
         matches!(
             self,
@@ -68,12 +87,12 @@ impl SourcePreference {
     pub(super) fn uses_direct_local_file(&self) -> bool {
         !matches!(
             self,
-            Self::StrictProfile(..) | Self::Only(_) | Self::Ranked { .. }
+            Self::StrictProfile(..) | Self::Only(_) | Self::Ranked { .. } | Self::PreferExplicit(_)
         )
     }
 
     pub(super) fn strict_target(&self) -> Option<(ProviderId, Option<&str>)> {
-        match self {
+        match self.without_version() {
             Self::StrictProfile(provider, profile) => Some((*provider, profile.as_deref())),
             _ => None,
         }

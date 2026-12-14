@@ -5,6 +5,8 @@ use std::{
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 
+use crate::model::ContentVersion;
+
 use super::{error, files};
 
 pub(in crate::acquisition) struct OfflineJournal {
@@ -49,5 +51,28 @@ impl OfflineJournal {
             [digest],
             |row| row.get::<_, String>(0),
         ).optional().map_err(error)?.map(|ext| files::destination(&self.library, digest, &ext)).transpose()
+    }
+
+    pub(in crate::acquisition) fn imported_version(
+        &self,
+        digest: &[u8; 32],
+    ) -> Result<Option<ContentVersion>, String> {
+        self.reader
+            .query_row(
+                "SELECT COUNT(DISTINCT version), MAX(version)
+                 FROM jobs
+                 WHERE digest = ?1 AND state = 'imported' AND version IN ('clean', 'explicit')",
+                [digest],
+                |row| {
+                    let count: u32 = row.get(0)?;
+                    let version: Option<String> = row.get(1)?;
+                    Ok(match count {
+                        0 => None,
+                        1 => Some(ContentVersion::from_manifest(version.as_deref())),
+                        _ => Some(ContentVersion::Unknown),
+                    })
+                },
+            )
+            .map_err(error)
     }
 }

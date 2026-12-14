@@ -4,10 +4,14 @@ use std::{
 };
 
 mod album;
+mod versions;
 pub(crate) use super::service::{
     aligned_recording as matching_album_track, verified_album_order as validated_album_peer,
 };
 pub(crate) use album::album_streams;
+pub(crate) use versions::{
+    compatible_version_row, confirmed_version_streams, content_page, tagged_content_version,
+};
 
 use crate::{
     playlist::{Media, PlaylistKey, PlaylistTrack},
@@ -93,6 +97,23 @@ pub(crate) fn confirmed_local_files(
     playlist: &PlaylistKey,
     track: &PlaylistTrack,
 ) -> Result<Vec<PathBuf>, String> {
+    local_files(store, playlist, track, false)
+}
+
+pub(crate) fn reviewed_local_files(
+    store: &Store,
+    playlist: &PlaylistKey,
+    track: &PlaylistTrack,
+) -> Result<Vec<PathBuf>, String> {
+    local_files(store, playlist, track, true)
+}
+
+fn local_files(
+    store: &Store,
+    playlist: &PlaylistKey,
+    track: &PlaylistTrack,
+    reviewed: bool,
+) -> Result<Vec<PathBuf>, String> {
     let Some(source) = LikeIdentity::from_track(playlist, track).filter(|identity| {
         identity.reference().is_some_and(|recording| {
             !recording.provider.is_profile_scoped()
@@ -105,9 +126,12 @@ pub(crate) fn confirmed_local_files(
         return Ok(Vec::new());
     };
     let mut paths = Vec::new();
-    let pairs = store
-        .confirmed_track_pairs_for(&source)
-        .map_err(|error| error.to_string())?;
+    let pairs = if reviewed {
+        store.reviewed_track_pairs_for(&source)
+    } else {
+        store.confirmed_track_pairs_for(&source)
+    }
+    .map_err(|error| error.to_string())?;
     for (left, right) in pairs {
         let target = if same_recording_identity(&source, &left) {
             right

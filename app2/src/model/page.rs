@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
-use super::{ArtistCredit, HomeItem, ObjectKind, ObjectRef, PlaylistTrack};
+use super::{ArtistCredit, ContentVersion, HomeItem, ObjectKind, ObjectRef, PlaylistTrack};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -36,6 +36,8 @@ pub(crate) struct MusicPage {
     pub year: Option<u32>,
     pub duration: Option<u32>,
     pub version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content_version: Option<ContentVersion>,
     pub isrc: Option<String>,
     pub barcode: Option<String>,
     pub tracks: Vec<PlaylistTrack>,
@@ -131,6 +133,7 @@ impl MusicPage {
             year: None,
             duration: None,
             version: None,
+            content_version: None,
             isrc: None,
             barcode: None,
             tracks: Vec::new(),
@@ -140,6 +143,10 @@ impl MusicPage {
             artist_details: None,
             release_details: None,
         }
+    }
+
+    pub(crate) fn content_version(&self) -> ContentVersion {
+        self.content_version.unwrap_or_default()
     }
 
     pub(crate) fn fill_missing_track_albums(&mut self) {

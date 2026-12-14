@@ -32,7 +32,7 @@ fn entry(provider: ProviderId, id: &str) -> QueueEntry {
 }
 
 #[test]
-fn unavailable_uncensored_version_preserves_the_ordinary_offline_source() {
+fn unverified_offline_audio_requires_an_explicit_source_choice() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path()).unwrap();
     let file = dir.path().join("fixture.wav");
@@ -76,29 +76,31 @@ fn unavailable_uncensored_version_preserves_the_ordinary_offline_source() {
         assert!(!result.candidate.is_uncensored());
         result.fallback
     };
-    let fallback = load(&request, &path).unwrap();
-    assert!(fallback.version_label().is_some());
-    assert!(fallback.profile_label().is_none());
+    let assert_unavailable = |request: &Resolve| {
+        assert!(matches!(
+            resolve(request, || Ok(store.clone()), || panic!("offline fixture must not start a download")),
+            Err(Failure::Track(message)) if message.contains(crate::tr!("playback.uncensored-version-unavailable"))
+        ));
+    };
+    assert_unavailable(&request);
 
     request.preference =
         SourcePreference::ProfilePriority(ProviderId::YandexMusic, Some("offline".into()));
-    let fallback = load(&request, &path).unwrap();
-    assert!(fallback.version_label().is_some());
-    assert!(fallback.profile_label().is_some());
+    assert_unavailable(&request);
 
     request.preference = SourcePreference::Only(SourceKey::Cached(path.clone()));
     assert_eq!(load(&request, &path), None);
 
     request.preference = SourcePreference::Priority(SourcePriority::PreferLocal);
-    assert_eq!(load(&request, &path), None);
+    assert_unavailable(&request);
 
     request.preference =
         SourcePreference::StrictProfile(ProviderId::YandexMusic, Some("offline".into()));
     assert!(matches!(
         resolve(&request, || Ok(store.clone()), || panic!("strict profile was absent")),
-        Err(Failure::Track(message)) if message == crate::trf!(
+        Err(Failure::Track(message)) if message.contains(&crate::trf!(
             "playback.strict-source-unavailable", provider = ProviderId::YandexMusic.display_name()
-        )
+        ))
     ));
 
     request.preference = SourcePreference::Automatic;
@@ -107,6 +109,6 @@ fn unavailable_uncensored_version_preserves_the_ordinary_offline_source() {
 
     request.prefer_uncensored = true;
     request.entry = entry(ProviderId::Spotify, "0000000000000000000001");
-    let other_path = seed_cache(&request.entry);
-    assert_eq!(load(&request, &other_path), None);
+    seed_cache(&request.entry);
+    assert_unavailable(&request);
 }
