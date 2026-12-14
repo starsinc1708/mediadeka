@@ -2,6 +2,8 @@ use std::path::Path;
 
 use sha2::{Digest, Sha256};
 
+use crate::acquisition::torrent::magnet_hash;
+
 use super::{
     MAX_METAINFO_BYTES, check_registered, list_catalogs, load_catalog, read_local_file,
     read_registered_metainfo,
@@ -40,7 +42,7 @@ pub(crate) fn resolve_catalog_source(
                 None,
             )
         }
-        RegisteredLocator::Magnet(url) => (None, Some(strict_magnet_hash(url)?)),
+        RegisteredLocator::Magnet(url) => (None, Some(magnet_hash(url)?)),
     };
     let mut matched = None;
     for saved in list_catalogs(profile_dir)? {
@@ -67,12 +69,4 @@ pub(crate) fn resolve_catalog_source(
         check_registered(profile_dir, &found.pin)?;
     }
     Ok(matched)
-}
-
-fn strict_magnet_hash(url: &str) -> Result<String, String> {
-    let hash = url
-        .strip_prefix("magnet:?xt=urn:btih:")
-        .filter(|value| value.len() == 40 && value.bytes().all(|b| b.is_ascii_hexdigit()))
-        .ok_or("Only an exact v1 magnet with one hexadecimal infohash is supported")?;
-    Ok(hash.to_ascii_lowercase())
 }

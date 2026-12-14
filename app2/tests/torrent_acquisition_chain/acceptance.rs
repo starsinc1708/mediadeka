@@ -337,6 +337,33 @@ fn paused_job_stays_paused_on_reopen_until_cancelled() {
 }
 
 #[test]
+fn polling_retries_recovery_after_the_previous_runner_releases_its_lease() {
+    let profile = tempfile::tempdir().unwrap();
+    let store = super::JobStore::open(profile.path()).unwrap();
+    let invalid_receipt = b"unreadable receipt fixture";
+    let id = store
+        .enqueue_approved(
+            [6; 20],
+            super::digest(invalid_receipt),
+            &[(0, 100)],
+            invalid_receipt,
+            &[],
+        )
+        .unwrap()[0];
+    let lease = store.claim(id).unwrap();
+    snapshot(profile.path()).unwrap();
+    wait_idle(profile.path());
+    assert_eq!(store.get(id).unwrap().state, JobState::Downloading);
+    drop(lease);
+    assert_eq!(
+        snapshot(profile.path()).unwrap()[0].state,
+        JobState::Downloading
+    );
+    wait(profile.path(), id, JobState::Failed);
+    wait_idle(profile.path());
+}
+
+#[test]
 #[ignore = "requires bundled libmpv for verification of both FLACs"]
 fn authorized_torrent_imports_full_album_once() {
     let profile = tempfile::tempdir().unwrap();

@@ -12,8 +12,9 @@ use std::{
 };
 
 use crate::acquisition::{
-    Action, JobState, TorrentSearchHit, accept_search_hit, command, digest, list_catalogs,
-    load_catalog, playable, release_picker, search_authorized_torrents, snapshot,
+    Action, JobState, RegisteredLocator, TorrentSearchHit, accept, accept_search_hit, command,
+    digest, list_catalogs, load_catalog, playable, preview_registered_source, release_picker,
+    search_authorized_torrents, snapshot,
     sources::{TestNetworkClient, save_network_catalog},
 };
 
@@ -115,6 +116,39 @@ fn enrolled_https_reaches_libtorrent_import_and_native_playback_after_seed_shutd
     let profile = tempfile::tempdir().unwrap();
     let path = profile.path();
     let (stand, selected) = approve_from_https(path);
+    let sources = tempfile::tempdir().unwrap();
+    let (catalog, _) = super::super::catalog(sources.path(), &stand.peer);
+    let torrent_file = catalog.with_file_name("tones.torrent");
+    let file_preview =
+        preview_registered_source(path, RegisteredLocator::TorrentFile(&torrent_file))
+            .unwrap()
+            .unwrap();
+    let ignored = TcpListener::bind("127.0.0.1:0").unwrap();
+    ignored.set_nonblocking(true).unwrap();
+    let magnet = format!(
+        "magnet:?xt=urn:btih:24W3KM7YDDU4NJXGRH3JIMGUKM2EGQWQ&dn=Fixture%20album&tr=http%3A%2F%2F{}&x.pe={}",
+        ignored.local_addr().unwrap(),
+        ignored.local_addr().unwrap(),
+    );
+    let magnet_preview = preview_registered_source(path, RegisteredLocator::Magnet(&magnet))
+        .unwrap()
+        .unwrap();
+    assert_eq!(file_preview.catalog_digest, selected.catalog_pin);
+    assert_eq!(magnet_preview.catalog_digest, selected.catalog_pin);
+    assert_eq!(file_preview.sources.len(), 1);
+    assert_eq!(magnet_preview.sources.len(), 1);
+    assert!(
+        accept(
+            path,
+            &magnet_preview,
+            &selected.source_id,
+            &selected.catalog_pin,
+            &[1],
+            false
+        )
+        .is_err()
+    );
+    stand.assert_idle();
     let (worker, observed) = seed_libtorrent(stand.peer, SeedMode::Serve);
     let ids = accept_search_hit(path, &selected, &[1], true).unwrap();
     let [id] = ids.as_slice() else {
@@ -138,6 +172,22 @@ fn enrolled_https_reaches_libtorrent_import_and_native_playback_after_seed_shutd
     assert_eq!(quality.codec, "flac");
     assert_eq!(quality.sample_rate_hz, 44_100);
     assert_eq!(quality.bit_depth, Some(16));
+    for locator_preview in [file_preview, magnet_preview] {
+        assert_eq!(
+            accept(
+                path,
+                &locator_preview,
+                &selected.source_id,
+                &selected.catalog_pin,
+                &[1],
+                true
+            )
+            .unwrap(),
+            ids
+        );
+    }
+    assert_eq!(snapshot(path).unwrap().len(), 1);
+    assert_eq!(ignored.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
 
     verify_native_playback(path, *id);
     #[cfg(windows)]

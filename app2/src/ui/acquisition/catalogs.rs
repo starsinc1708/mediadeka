@@ -181,15 +181,9 @@ impl MainView {
                             Some(path) => RegisteredLocator::TorrentFile(path),
                             None => RegisteredLocator::Magnet(&magnet),
                         };
-                        let matched = acquisition::resolve_catalog_source(&profile, locator)?
+                        let preview = acquisition::preview_registered_source(&profile, locator)?
                             .ok_or_else(|| crate::tr!("acq.unregistered-source").to_owned())?;
-                        let preview = acquisition::load_catalog(&profile, &matched.pin)?;
-                        let index = preview
-                            .sources
-                            .iter()
-                            .position(|source| source.id == matched.source_id)
-                            .ok_or_else(|| crate::tr!("acq.unregistered-source").to_owned())?;
-                        Ok(Some((preview, matched.pin, index)))
+                        Ok(Some(preview))
                     })
                     .await
             }
@@ -200,10 +194,11 @@ impl MainView {
                 pane.task = None;
                 if visible && pane.search_epoch == epoch {
                     match result {
-                        Ok(Some((preview, pin, index))) => {
+                        Ok(Some(preview)) => {
+                            pane.preview_pin = Some(preview.catalog_digest.clone());
                             pane.preview = Some(Arc::new(preview));
-                            pane.preview_pin = Some(pin);
-                            pane.reset_selection(index);
+                            pane.reset_selection(0);
+                            pane.selection_jump = true;
                             pane.locator.update(cx, |input, cx| input.set_text("", cx));
                         }
                         Ok(None) => {}

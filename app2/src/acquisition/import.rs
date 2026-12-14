@@ -1,16 +1,71 @@
 use std::{
     fs::{self, File, Metadata, OpenOptions},
-    io::Read,
+    io::{BufReader, Read, Seek},
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
 };
 
+use lofty::{config::ParseOptions, file::TaggedFileExt as _, picture::PictureType, probe::Probe};
 use sha2::{Digest, Sha256};
 
 use crate::{
     playlist::PlaylistTrack,
     storage::{Store, StoreError},
 };
+
+const COVER_SCHEME: &str = "mediadeka-original-cover:";
+
+pub(crate) fn cover_locator(path: &Path) -> Option<String> {
+    if !path.is_absolute() || !looks_like_managed_library_file(path) {
+        return None;
+    }
+    let name = path.file_name()?.to_str()?;
+    let locator = format!("{COVER_SCHEME}{name}");
+    cover_file_name(&locator)?;
+    Some(locator)
+}
+
+pub(crate) fn cover_file_name(locator: &str) -> Option<&str> {
+    let name = locator.strip_prefix(COVER_SCHEME)?;
+    let (hash, extension) = name.split_once('.')?;
+    super::decode_hash::<32>(hash).ok()?;
+    matches!(
+        extension,
+        "flac" | "wav" | "aiff" | "mp3" | "aac" | "opus" | "ogg"
+    )
+    .then_some(name)
+}
+
+pub(crate) fn embedded_cover(
+    profile: &Path,
+    locator: &str,
+    limit: usize,
+    stopped: &AtomicBool,
+) -> Option<Vec<u8>> {
+    let name = cover_file_name(locator)?;
+    let store = Store::open(profile).ok()?;
+    let root = store.acquired_library_root().ok()?;
+    let path = root.join(name);
+    let hash = super::decode_hash::<32>(path.file_stem()?.to_str()?).ok()?;
+    store.acquired_playlist_track(&path).ok()??;
+    let (file, before) = verified_file(&root, &path, &hash, stopped).ok()?;
+    let mut reader = BufReader::new(&file);
+    reader.rewind().ok()?;
+    let tagged = Probe::new(reader)
+        .guess_file_type()
+        .ok()?
+        .options(ParseOptions::new().read_properties(false))
+        .read()
+        .ok()?;
+    let cover = tagged
+        .tags()
+        .iter()
+        .flat_map(|tag| tag.pictures())
+        .filter(|picture| (1..=limit).contains(&picture.data().len()))
+        .min_by_key(|picture| picture.pic_type() != PictureType::CoverFront)?;
+    check_current(&root, &path, &file, &before).ok()?;
+    (!stopped.load(Ordering::Acquire)).then(|| cover.data().to_vec())
+}
 
 #[cfg(test)]
 pub(crate) fn import_published(
@@ -386,9 +441,63 @@ fn same_original(original: &Metadata, current: &Metadata) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::Cell;
+    use std::{cell::Cell, io::Cursor};
+
+    use lofty::{config::WriteOptions, picture::Picture, tag::TagExt as _};
 
     use super::*;
+
+    #[test]
+    fn indexed_original_exposes_its_embedded_cover_after_reopen() {
+        let profile = tempfile::tempdir().unwrap();
+        let store = Store::open(profile.path()).unwrap();
+        let root = store.acquired_library_root().unwrap();
+        fs::create_dir_all(&root).unwrap();
+        let audio = profile.path().join("source.flac");
+        fs::write(
+            &audio,
+            include_bytes!("../../tests/torrent_acquisition_chain/one.flac"),
+        )
+        .unwrap();
+        let mut png = Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(8, 8)
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        png.rewind().unwrap();
+        let mut cover = Picture::from_reader(&mut png).unwrap();
+        cover.set_pic_type(PictureType::CoverFront);
+        let file = Probe::open(&audio).unwrap().read().unwrap();
+        let mut tag = file.primary_tag().unwrap().clone();
+        tag.push_picture(cover);
+        tag.save_to_path(&audio, WriteOptions::default()).unwrap();
+
+        let hash = Sha256::digest(fs::read(&audio).unwrap());
+        let dest = root.join(format!("{hash:x}.flac"));
+        fs::rename(audio, &dest).unwrap();
+        let hash = hash.into();
+        let stop = AtomicBool::new(false);
+        let locator = cover_locator(&dest).unwrap();
+        assert!(embedded_cover(profile.path(), &locator, 1024, &stop).is_none());
+        let (_, track) = import_published(&store, &root, &dest, &hash, None, &stop).unwrap();
+        assert_eq!(track.artwork.as_deref(), Some(locator.as_str()));
+        assert_eq!(track.title, "Fixture one");
+        assert_eq!(track.artist, "Generated tones");
+        assert_eq!(track.album.as_deref(), Some("Mediadeka loopback"));
+        assert_eq!(
+            embedded_cover(profile.path(), &locator, 1024, &stop),
+            Some(png.into_inner())
+        );
+        assert!(embedded_cover(profile.path(), &locator, 1, &stop).is_none());
+        assert!(
+            cover_file_name(&format!(
+                "{COVER_SCHEME}../{}",
+                dest.file_name().unwrap().to_string_lossy()
+            ))
+            .is_none()
+        );
+        fs::write(&dest, b"changed").unwrap();
+        assert!(embedded_cover(profile.path(), &locator, 1024, &stop).is_none());
+    }
 
     #[test]
     fn withdrawn_authority_rolls_back_library_index_at_final_validation() {

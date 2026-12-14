@@ -91,8 +91,8 @@ fn check_kind(node: &Node<'_>) -> Result<(), String> {
     Ok(())
 }
 
-fn magnet_hash(uri: &str) -> Result<String, String> {
-    if uri.len() > 8192 {
+pub(super) fn magnet_hash(uri: &str) -> Result<String, String> {
+    if uri.len() > 8192 || uri.bytes().any(|byte| byte.is_ascii_control()) {
         return Err("magnet exceeds size policy".into());
     }
     let url = url::Url::parse(uri).map_err(|_| "invalid magnet URI")?;

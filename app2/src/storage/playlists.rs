@@ -884,8 +884,10 @@ pub(super) fn file_track_with_path(
     row: &rusqlite::Row<'_>,
     path: String,
 ) -> rusqlite::Result<PlaylistTrack> {
+    let media = PathBuf::from(&path);
+    let artwork = crate::acquisition::import::cover_locator(&media);
     Ok(PlaylistTrack {
-        media: Some(Media::File(PathBuf::from(&path))),
+        media: Some(Media::File(media)),
         id: path,
         title: row.get(1)?,
         artist: row.get(2)?,
@@ -895,7 +897,7 @@ pub(super) fn file_track_with_path(
         album: row.get(3)?,
         duration: row.get(4)?,
         added: row.get(5)?,
-        artwork: None,
+        artwork,
     })
 }
 

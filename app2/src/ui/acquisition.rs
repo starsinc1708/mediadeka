@@ -163,6 +163,7 @@ pub(in crate::ui) struct AcquisitionUi {
     discovery: discovery::DiscoveryUi,
     focus: FocusHandle,
     request: Option<OriginalRequest>,
+    manual_sources: bool,
     technical_details: bool,
     search: Option<search::SearchState>,
     search_memo: Option<search::SearchMemo>,
@@ -225,6 +226,7 @@ impl AcquisitionUi {
             discovery: discovery::DiscoveryUi::default(),
             focus: cx.focus_handle(),
             request: None,
+            manual_sources: false,
             technical_details: false,
             search: None,
             search_memo: None,
@@ -351,6 +353,7 @@ impl MainView {
         if self.workspace.on_settings() {
             self.acquisition.bulk.clear();
             self.acquisition.discovery.reset();
+            self.acquisition.manual_sources = false;
             self.acquisition.technical_details = false;
             self.acquisition.version_policy =
                 if request.kind == ObjectKind::Track && self.sound_settings.prefers_explicit() {
@@ -376,6 +379,7 @@ impl MainView {
             self.acquisition.catalog_page = 0;
             self.acquisition.revoke_pending = None;
             self.acquisition.request = None;
+            self.acquisition.manual_sources = false;
             self.acquisition.technical_details = false;
             self.acquisition.bulk.clear();
             self.acquisition.discovery.reset();
