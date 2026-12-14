@@ -33,7 +33,7 @@ fn windows_live_yandex_transitions_use_null_output() {
             "",
         ));
     }
-    verify_muted_journal(&store, entries);
+    verify_muted_journal(entries);
 }
 
 #[cfg(feature = "capture")]
@@ -78,7 +78,7 @@ fn windows_live_muted_spotify_local_yandex_journal() {
         assert!(!yandex.same_recording(&next_yandex));
         entries.extend([next_yandex, local, spotify, next_spotify, yandex]);
     }
-    verify_muted_journal(&store, entries);
+    verify_muted_journal(entries);
 }
 
 #[cfg(feature = "capture")]
@@ -92,6 +92,8 @@ fn open_live_transition_profile() -> Store {
     let profile = PathBuf::from(env::var_os(crate::profile::OVERRIDE).unwrap())
         .canonicalize()
         .unwrap();
+    let temp = env::temp_dir().canonicalize().unwrap();
+    assert!(profile != temp && profile.starts_with(&temp));
     let installed = crate::profile::directory_with(|name| {
         (name != crate::profile::OVERRIDE)
             .then(|| env::var_os(name))
@@ -111,18 +113,13 @@ fn live_local_fixture() -> QueueEntry {
 }
 
 #[cfg(feature = "capture")]
-fn verify_muted_journal(store: &Store, mut entries: Vec<QueueEntry>) {
+fn verify_muted_journal(mut entries: Vec<QueueEntry>) {
     use std::sync::atomic::Ordering;
 
     use crate::playback::SourcePriority;
 
-    let before = store
-        .listening_history()
-        .unwrap()
-        .iter()
-        .map(|record| record.id)
-        .max()
-        .unwrap_or_default();
+    let journal_profile = tempfile::tempdir().unwrap();
+    let journal_store = Store::open(journal_profile.path()).unwrap();
     for (index, entry) in entries.iter_mut().enumerate() {
         entry.index = index;
     }
@@ -139,7 +136,7 @@ fn verify_muted_journal(store: &Store, mut entries: Vec<QueueEntry>) {
     };
     let mut playback = Playback::new();
     playback.set_volume(0.);
-    wait_until(&mut playback, START_DEADLINE, |p| p.volume() == 0.);
+    wait_muted_transition(&mut playback, |p| p.volume() == 0.);
     choose(&mut playback, &entries[0]);
     let mut scheduled = Instant::now();
     playback.play(entries.clone(), 0);
@@ -149,7 +146,7 @@ fn verify_muted_journal(store: &Store, mut entries: Vec<QueueEntry>) {
             .playlist
             .provider()
             .map_or(SoundSource::LocalFile, |_| source(entry));
-        wait_until(&mut playback, START_DEADLINE, |p| {
+        wait_muted_transition(&mut playback, |p| {
             if let Some(meter) = &meter {
                 assert!(f32::from_bits(meter.peak.load(Ordering::Relaxed)) < AUDIBLE);
             }
@@ -167,7 +164,7 @@ fn verify_muted_journal(store: &Store, mut entries: Vec<QueueEntry>) {
         let start = starts.pop().unwrap();
         assert_eq!((start.entry.index, start.source), (index, expected));
         println!(
-            "occurrence={index} source={} started_at={} confirmed_after_ms={}",
+            "occurrence={index} source={} started_at={} transport_confirmation_ms={}",
             expected.label(),
             start.started_at.to_rfc3339(),
             scheduled.elapsed().as_millis(),
@@ -181,20 +178,43 @@ fn verify_muted_journal(store: &Store, mut entries: Vec<QueueEntry>) {
         }
     }
     assert!(playback.take_listening_starts().is_empty());
-    store.record_sounds(&journal).unwrap();
-    let mut records = store
-        .listening_history()
-        .unwrap()
-        .into_iter()
-        .filter(|record| record.id > before)
-        .collect::<Vec<_>>();
+    journal_store.record_sounds(&journal).unwrap();
+    let mut records = journal_store.listening_history().unwrap();
     records.sort_by_key(|record| record.id);
     assert_eq!(records.len(), journal.len());
     for (record, start) in records.iter().zip(journal) {
-        assert_eq!(record.key, start.entry.playlist);
-        assert_eq!(record.track.id, start.entry.track.id);
+        assert!(
+            record.key == start.entry.playlist,
+            "journal playlist mismatch"
+        );
+        assert!(
+            record.track.id == start.entry.track.id,
+            "journal track mismatch"
+        );
         assert_eq!(record.source, start.source);
         assert_eq!(record.started, start.started_at.timestamp());
+    }
+}
+
+#[cfg(feature = "capture")]
+fn wait_muted_transition(playback: &mut Playback, ready: impl Fn(&Playback) -> bool) {
+    let deadline = Instant::now() + START_DEADLINE;
+    loop {
+        playback.poll();
+        if ready(playback) {
+            return;
+        }
+        assert!(
+            !matches!(playback.status(), Status::Failed(_)),
+            "isolated playback failed at occurrence {:?}",
+            playback.current_index()
+        );
+        assert!(
+            Instant::now() < deadline,
+            "timeout at occurrence {:?}",
+            playback.current_index()
+        );
+        std::thread::sleep(Duration::from_millis(25));
     }
 }
 
