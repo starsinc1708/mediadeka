@@ -187,6 +187,7 @@ impl MainView {
         ControlVariant::TextAction
             .paint(
                 button("home-downloads", label, 19)
+                    .debug_selector(|| "home-downloads".into())
                     .h(px(layout.row()))
                     .w_full()
                     .flex_none()
@@ -387,7 +388,13 @@ impl MainView {
             .when(!video, |nav| {
                 nav.children(
                     self.sidebar_space_switcher(home, window, cx)
-                        .map(|switcher| div().flex_none().mt(px(space::XS)).child(switcher)),
+                        .map(|switcher| {
+                            div()
+                                .debug_selector(|| "sidebar-space-switcher".into())
+                                .flex_none()
+                                .mt(px(space::XS))
+                                .child(switcher)
+                        }),
                 )
             })
             .child(div().h(px(GAP)).flex_none())
@@ -721,8 +728,8 @@ mod tests {
         assert!(downloads_offset > px(0.));
         assert!(
             visual.debug_bounds("home-downloads").unwrap().bottom()
-                <= visual.debug_bounds("home-space-select").unwrap().top()
+                <= visual.debug_bounds("sidebar-space-switcher").unwrap().top()
         );
-        assert!(visible(&mut visual, "home-space-select"));
+        assert!(visible(&mut visual, "sidebar-space-switcher"));
     }
 }
