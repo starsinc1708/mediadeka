@@ -1250,7 +1250,8 @@ pub(super) fn open_section(
     for _ in 0..=2 {
         let tree = route_tree(raw, cx)?;
         if node(&tree, shortcut).is_some() {
-            return activate_control(raw, shortcut, cx);
+            activate_control(raw, shortcut, cx)?;
+            return raw.update(cx, |_, window, cx| window.draw(cx).clear(cx));
         }
         if shortcut
             .strip_suffix("-shortcut")
