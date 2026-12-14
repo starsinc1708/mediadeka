@@ -30,7 +30,7 @@ const FINAL: usize = 103;
 const AUDIBLE: f32 = 0.001;
 
 #[test]
-#[ignore = "requires libmpv, WASAPI and real local WAV / streamed FLAC media fixtures"]
+#[ignore = "requires libmpv and local WAV / streamed FLAC media fixtures"]
 fn windows_audio_prefetch_follows_queue_edits_and_reuses_the_ready_stream() {
     if env::var_os(CHILD).is_none() {
         let profile = tempfile::tempdir().unwrap();
@@ -56,7 +56,10 @@ fn windows_audio_prefetch_follows_queue_edits_and_reuses_the_ready_stream() {
     let (signal, events) = mpsc::channel();
     EVENTS.set(signal).unwrap();
     let fixture = Fixture::start(bytes);
-    let meter = Loopback::start();
+    let silent = cfg!(feature = "capture")
+        && env::var("MEDIADEKA_LOCALIZATION_CAPTURE").as_deref() == Ok("1");
+    let output = if silent { "null" } else { "wasapi" };
+    let meter = (!silent).then(Loopback::start);
     let mut player = Playback::new();
     player.set_volume(0.3);
     poll_until(&mut player, "volume", |player| {
@@ -78,8 +81,10 @@ fn windows_audio_prefetch_follows_queue_edits_and_reuses_the_ready_stream() {
         player.status() == &Status::Playing && player.position() > 0.20
     });
     assert_eq!(player.sound_source(), Some(&SoundSource::LocalFile));
-    assert_eq!(player.frame.output.as_deref(), Some("wasapi"));
-    let local_peak = meter.wait(|peak| peak > AUDIBLE);
+    assert_eq!(player.frame.output.as_deref(), Some(output));
+    let local_peak = meter
+        .as_ref()
+        .map(|meter| meter.wait(|peak| peak > AUDIBLE));
     assert!(fixture.requests.lock().unwrap().is_empty());
     let current = player.take_sound_started().unwrap();
     assert_eq!(current.entry.index, 0);
@@ -125,7 +130,9 @@ fn windows_audio_prefetch_follows_queue_edits_and_reuses_the_ready_stream() {
     assert_eq!(player.sound_source(), Some(&SoundSource::LocalFile));
     assert!(player.take_sound_started().is_none());
     assert_eq!(player.status(), &Status::Playing);
-    let continuous_peak = meter.wait(|peak| peak > AUDIBLE);
+    let continuous_peak = meter
+        .as_ref()
+        .map(|meter| meter.wait(|peak| peak > AUDIBLE));
     let local_position = player.position();
     let descriptors = [
         Request::Source(FIRST),
@@ -138,11 +145,14 @@ fn windows_audio_prefetch_follows_queue_edits_and_reuses_the_ready_stream() {
     poll_until(&mut player, "pause before transition", |player| {
         player.status() == &Status::Paused
     });
-    meter.wait(|peak| peak < 0.0001);
+    if let Some(meter) = &meter {
+        meter.wait(|peak| peak < 0.0001);
+    }
     let next = Instant::now();
     player.play_queued(2);
-    let stream_peak = meter.wait(|peak| peak > AUDIBLE);
-    let wasapi_time = next.elapsed();
+    let audible = meter
+        .as_ref()
+        .map(|meter| (meter.wait(|peak| peak > AUDIBLE), next.elapsed()));
     poll_until(&mut player, "prepared source becoming audible", |player| {
         player.status() == &Status::Playing && player.position() > 0.20
     });
@@ -152,7 +162,8 @@ fn windows_audio_prefetch_follows_queue_edits_and_reuses_the_ready_stream() {
         player.sound_source(),
         Some(&SoundSource::Stream(ProviderId::YandexMusic))
     );
-    assert_eq!(player.frame.output.as_deref(), Some("wasapi"));
+    let playing_at = next.elapsed();
+    assert_eq!(player.frame.output.as_deref(), Some(output));
     let media_requests = fixture.requests.lock().unwrap().clone();
     assert_eq!(&media_requests[..descriptors.len()], descriptors.as_slice());
     assert!(media_requests.len() > descriptors.len());
@@ -164,8 +175,8 @@ fn windows_audio_prefetch_follows_queue_edits_and_reuses_the_ready_stream() {
 
     let engine_time = player.sound_details().time_to_sound_ms.unwrap();
     let report = format!(
-        "WASAPI local peak={local_peak:.6}, after edits={continuous_peak:.6}, same generation at {local_position:.3}s\nPlayback candidates: no network requests behind the first two local WAVs; cancelled and discarded {FIRST}, {MOVED}; prepared {FINAL}\nHTTP order: {media_requests:?}\nExplicit selection: stream started using the prepared source, WASAPI {} ms, engine {engine_time} ms, peak={stream_peak:.6}\n",
-        wasapi_time.as_millis()
+        "Output {output}, local peak={local_peak:?}, after edits={continuous_peak:?}, same generation at {local_position:.3}s\nPlayback candidates: no network requests behind the first two local WAVs; cancelled and discarded {FIRST}, {MOVED}; prepared {FINAL}\nHTTP order: {media_requests:?}\nExplicit selection: stream started using the prepared source, Playing at {} ms, engine {engine_time} ms, measured audio peak and delay={audible:?}\n",
+        playing_at.as_millis()
     );
     fs::write(evidence.join("prepared-audio.txt"), &report).unwrap();
     print!("{report}");
