@@ -138,15 +138,21 @@ fn serve(
     stream.read_exact(&mut hello)?;
     assert_eq!(&hello[..20], b"\x13BitTorrent protocol");
     assert_eq!(super::hex(&hello[28..48]), hash);
+    hello[20..28].fill(0);
     hello[48..].copy_from_slice(b"-MD0001-localseed001");
     stream.write_all(&hello)?;
-    let mut interested = [0; 5];
-    stream.read_exact(&mut interested)?;
-    assert_eq!(interested, [0, 0, 0, 1, 2]);
-    stream.write_all(&[0, 0, 0, 1, 1])?;
+    let pieces = payload.len().div_ceil(PIECE);
+    let mut bitfield = vec![0_u8; pieces.div_ceil(8)];
+    for index in 0..pieces {
+        bitfield[index / 8] |= 0x80 >> (index % 8);
+    }
+    stream.write_all(&(bitfield.len() as u32 + 1).to_be_bytes())?;
+    stream.write_all(&[5])?;
+    stream.write_all(&bitfield)?;
+    let mut interested = false;
     loop {
         let mut frame = [0; 17];
-        if let Err(error) = stream.read_exact(&mut frame) {
+        if let Err(error) = stream.read_exact(&mut frame[..4]) {
             if matches!(
                 error.kind(),
                 std::io::ErrorKind::UnexpectedEof | std::io::ErrorKind::ConnectionReset
@@ -155,7 +161,30 @@ fn serve(
             }
             return Err(error);
         }
-        assert_eq!(&frame[..5], &[0, 0, 0, 13, 6]);
+        let length = u32::from_be_bytes(frame[..4].try_into().unwrap()) as usize;
+        if length == 0 {
+            continue;
+        }
+        assert!(length <= 65536);
+        stream.read_exact(&mut frame[4..5])?;
+        match (frame[4], length) {
+            (2, 1) => {
+                interested = true;
+                stream.write_all(&[0, 0, 0, 1, 1])?;
+                continue;
+            }
+            (3, 1) => {
+                interested = false;
+                continue;
+            }
+            (4, 5) | (5, _) | (8, 13) => {
+                stream.read_exact(&mut vec![0; length - 1])?;
+                continue;
+            }
+            (6, 13) => assert!(interested),
+            other => panic!("unexpected seed frame {other:?}"),
+        }
+        stream.read_exact(&mut frame[5..])?;
         let piece = u32::from_be_bytes(frame[5..9].try_into().unwrap()) as usize;
         let begin = u32::from_be_bytes(frame[9..13].try_into().unwrap()) as usize;
         let count = u32::from_be_bytes(frame[13..17].try_into().unwrap());
