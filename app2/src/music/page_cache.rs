@@ -229,11 +229,14 @@ impl<'a> PageQuery<'a> {
         Ok(match stored {
             Some(MusicSnapshot::Unchanged) => resident,
             Some(MusicSnapshot::Changed {
-                value,
+                mut value,
                 saved_at_ms,
                 encoded_bytes,
                 generation,
-            }) => Some(self.remember(value, saved_at_ms, encoded_bytes, generation)),
+            }) => {
+                catalog::restore_cached_page(&self.key.object, &mut value);
+                Some(self.remember(value, saved_at_ms, encoded_bytes, generation))
+            }
             None => {
                 self.evict();
                 None

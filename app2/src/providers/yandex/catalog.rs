@@ -373,8 +373,32 @@ pub(super) fn album(value: &Value) -> Option<MusicPage> {
             .or_else(|| volumes.map(|_| page.tracks.len())),
         ..Default::default()
     });
-    page.fill_missing_track_albums();
+    bind_album_tracks(&mut page);
     Some(page)
+}
+
+pub(in crate::providers) fn bind_album_tracks(page: &mut MusicPage) {
+    let album = &page.reference;
+    for row in &mut page.tracks {
+        row.album_ref = Some(album.clone());
+        row.album = Some(page.title.clone());
+        if let Some(id) = album_track_id(&row.id, &album.id) {
+            row.id = id;
+        }
+        if let Some(Media::Provider {
+            provider: PROVIDER,
+            id,
+        }) = &mut row.media
+            && let Some(bound) = album_track_id(id, &album.id)
+        {
+            *id = bound;
+        }
+    }
+}
+
+fn album_track_id(id: &str, album: &str) -> Option<String> {
+    let track = id.split_once(':').map_or(id, |(track, _)| track);
+    digits(track).then(|| format!("{track}:{album}"))
 }
 
 pub(super) fn artist(value: &Value) -> Option<MusicPage> {
@@ -500,6 +524,35 @@ mod tests {
         assert_eq!(details.label.as_deref(), Some("First label, Second label"));
         assert_eq!(details.genres, ["jazz"]);
         assert_eq!(details.track_count, Some(4));
+    }
+
+    #[test]
+    fn yandex_album_tracks_keep_the_opened_edition_and_volume_order() {
+        let release = serde_json::json!({
+            "id": 73, "title": "Chosen edition", "trackCount": 3,
+            "volumes": [
+                [
+                    {"id": 20, "title": "First", "albums": [{"id": 70, "title": "Other edition"}]},
+                    {"id": 10, "title": "Unavailable", "available": false, "albums": [{"id": 70}]}
+                ],
+                [{"id": 30, "title": "Second disc"}]
+            ]
+        });
+        let page = album(&release).unwrap();
+        let ids: Vec<_> = page.tracks.iter().map(|row| row.id.as_str()).collect();
+        assert_eq!(ids, ["20:73", "10:73", "30:73"]);
+        assert!(page.tracks.iter().all(|row| {
+            row.album_ref.as_ref() == Some(&page.reference)
+                && row.album.as_deref() == Some("Chosen edition")
+        }));
+        assert_eq!(
+            page.tracks[0].media,
+            Some(Media::Provider {
+                provider: PROVIDER,
+                id: "20:73".into(),
+            })
+        );
+        assert!(page.tracks[1].media.is_none());
     }
 
     #[test]

@@ -122,6 +122,15 @@ pub(crate) fn can_extend_artist_releases(provider: ProviderId) -> bool {
     matches!(provider, ProviderId::YandexMusic | ProviderId::SoundCloud)
 }
 
+pub(crate) fn restore_cached_page(expected: &ObjectRef, page: &mut MusicPage) {
+    if expected.provider == ProviderId::YandexMusic
+        && expected.kind == ObjectKind::Album
+        && *expected == page.reference
+    {
+        yandex::catalog::bind_album_tracks(page);
+    }
+}
+
 pub(crate) fn extend_artist_releases(
     page: &mut MusicPage,
     credentials: Option<&Credentials>,
