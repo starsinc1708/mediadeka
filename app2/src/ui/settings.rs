@@ -308,7 +308,9 @@ impl MainView {
                 Some(section) => self
                     .settings_content(section, home, interactive, compact, window, cx)
                     .into_any_element(),
-                None => self.settings_index(interactive, cx).into_any_element(),
+                None => self
+                    .settings_index(!self.is_settings_login() && !self.soloist.is_open(), cx)
+                    .into_any_element(),
             })
     }
 
@@ -379,6 +381,9 @@ impl MainView {
                                                     cx,
                                                 ))
                                                 .font_weight(FontWeight::SEMIBOLD)
+                                                .when(interactive, |title| {
+                                                    title.text_color(palette.text())
+                                                })
                                                 .child(title),
                                         )
                                         .child(
