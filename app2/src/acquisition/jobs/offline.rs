@@ -23,13 +23,7 @@ impl OfflineJournal {
             return Ok(None);
         }
         files::check_dirs(&root, &root.join("stage"), &library)?;
-        for sidecar in [
-            "journal.sqlite3-wal",
-            "journal.sqlite3-shm",
-            "journal.sqlite3-journal",
-        ] {
-            files::regular_if_present(&root.join(sidecar))?;
-        }
+        files::check_sidecars(&root)?;
         let reader = Connection::open_with_flags(
             journal,
             OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,

@@ -55,7 +55,32 @@ pub(super) fn check_dirs(root: &Path, stage: &Path, library: &Path) -> Result<()
 }
 
 pub(super) fn regular_if_present(path: &Path) -> Result<bool, String> {
-    match fs::symlink_metadata(path) {
+    regular_metadata(fs::symlink_metadata(path))
+}
+
+pub(super) fn check_sidecars(root: &Path) -> Result<(), String> {
+    for name in [
+        "journal.sqlite3-wal",
+        "journal.sqlite3-shm",
+        "journal.sqlite3-journal",
+    ] {
+        let path = root.join(name);
+        let metadata = fs::symlink_metadata(&path);
+        #[cfg(windows)]
+        let metadata = match metadata {
+            Err(e) if e.raw_os_error() == Some(5) => {
+                std::thread::sleep(std::time::Duration::from_millis(2));
+                fs::symlink_metadata(&path)
+            }
+            other => other,
+        };
+        regular_metadata(metadata).map_err(|e| format!("{name}: {e}"))?;
+    }
+    Ok(())
+}
+
+fn regular_metadata(metadata: io::Result<Metadata>) -> Result<bool, String> {
+    match metadata {
         Ok(m) if plain_file(&m) => Ok(true),
         Ok(_) => Err("Unsafe acquisition file".into()),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),

@@ -178,14 +178,8 @@ impl JobStore {
 
     fn connect(&self) -> Result<Connection, String> {
         files::check_dirs(&self.root, &self.stage, &self.library)?;
-        for name in [
-            "journal.sqlite3",
-            "journal.sqlite3-wal",
-            "journal.sqlite3-shm",
-            "journal.sqlite3-journal",
-        ] {
-            files::regular_if_present(&self.root.join(name))?;
-        }
+        files::regular_if_present(&self.root.join("journal.sqlite3"))?;
+        files::check_sidecars(&self.root)?;
         let flags = OpenFlags::SQLITE_OPEN_READ_WRITE
             | OpenFlags::SQLITE_OPEN_CREATE
             | OpenFlags::SQLITE_OPEN_NOFOLLOW;
