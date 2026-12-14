@@ -160,11 +160,13 @@ def main():
     parser.add_argument("setup_sha256")
     parser.add_argument("previous_zip", type=Path)
     parser.add_argument("evidence", type=Path)
+    parser.add_argument("--expected-schema", type=int, default=73, help="Expected current SQLite schema (default: 73)")
     parser.add_argument("--headless", action="store_true", help="Check migration via the backup CLI, without testing the desktop")
     parser.add_argument("--legacy-welcome", action="store_true",
                         help="Enter Guest on a packaging-only branch that predates the independent first launch")
     args = parser.parse_args()
     require(sys.platform == "win32", "Run on Windows x64")
+    require(args.expected_schema >= 72, "The Beta must support the schema 72 migration")
     evidence = args.evidence.resolve()
     require(not evidence.is_relative_to(Path(os.environ["LOCALAPPDATA"]).resolve()),
             "Use an isolated evidence root outside LOCALAPPDATA")
@@ -194,7 +196,7 @@ def main():
         launch(executable, clean, evidence / "clean-start.log", env, "home-space-header",
                enter_guest=args.legacy_welcome)
     schema = export(executable, clean, evidence / "clean-export.json", env, "0.4.0")
-    require(schema >= 72, f"Expected migration support starting at schema 72, found {schema}")
+    require(schema == args.expected_schema, f"Expected Beta schema {args.expected_schema}, found {schema}")
     allow_unset_guest = not args.legacy_welcome or args.headless
     empty = profile_state(clean, schema, allow_unset_guest=allow_unset_guest)
     require(not any(empty.values()), "A fresh guest profile already has user data")
