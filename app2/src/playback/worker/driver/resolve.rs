@@ -1,5 +1,6 @@
 mod album;
 mod download;
+mod file_guard;
 mod local_original;
 mod prefetch;
 mod ranked;
@@ -12,7 +13,7 @@ mod version;
 mod version_fallback_tests;
 
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -40,6 +41,8 @@ use crate::{
 };
 
 use super::{Failure, Message};
+
+pub(super) use file_guard::PreparedFileGuard;
 
 use album::sources as known_sources;
 pub(super) use prefetch::{Prefetch, Ticket};
@@ -92,6 +95,7 @@ pub(in crate::playback::worker) struct Resolved {
     pub(super) candidate: Candidate,
     pub(super) reason: String,
     pub(super) lease: Option<Arc<AudioStaging>>,
+    pub(super) file_guard: Option<PreparedFileGuard>,
     pub(super) account: Option<Account>,
     pub(super) metadata_account: Option<Account>,
     pub(super) statistics_eligible: bool,
@@ -101,6 +105,22 @@ pub(in crate::playback::worker) struct Resolved {
 }
 
 impl Resolved {
+    pub(super) fn stabilize_file(mut self, guard: PreparedFileGuard) -> Result<Self, String> {
+        let Input::Mpv { url, headers } = &mut self.input else {
+            return Err(crate::tr!("playback.source-file-unavailable").into());
+        };
+        if !headers.is_empty() || !guard.matches_path(Path::new(url)).unwrap_or(false) {
+            return Err(crate::tr!("playback.source-file-unavailable").into());
+        }
+        let stable_path = guard
+            .path()
+            .to_str()
+            .ok_or(crate::tr!("playback.source-file-unavailable"))?;
+        *url = stable_path.to_owned();
+        self.file_guard = Some(guard);
+        Ok(self)
+    }
+
     pub(super) fn revalidate_account(
         &mut self,
         strict: bool,
@@ -232,6 +252,7 @@ fn local_selection(
         candidate,
         reason: crate::tr!("playback.source-user-file").into(),
         lease: None,
+        file_guard: None,
         account: None,
         metadata_account: metadata_account(entry, store),
         statistics_eligible: true,
@@ -805,6 +826,7 @@ fn cached_selection(
             quality = cached.quality.label()
         ),
         lease: None,
+        file_guard: None,
         statistics_eligible: account.is_some(),
         account,
         metadata_account: metadata_account(entry, Some(store)),
@@ -997,6 +1019,7 @@ impl<'a> Decision<'a> {
                 candidate: Candidate::Link,
                 reason: crate::tr!("playback.source-audio-link").into(),
                 lease: None,
+                file_guard: None,
                 account: None,
                 metadata_account: metadata_account(entry, store),
                 statistics_eligible: true,
@@ -1339,6 +1362,7 @@ impl<'a> Decision<'a> {
                     |format| crate::trf!("playback.source-declared-format", reason, format),
                 ),
                 lease: None,
+                file_guard: None,
                 account: Some(account),
                 metadata_account,
                 statistics_eligible: true,
