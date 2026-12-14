@@ -100,7 +100,7 @@ fn live_saved_playlist_completeness() {
         .expect("collection favorites") else {
             panic!("expected favorite tracks");
         };
-        differences += print_audit_row(provider, "Любимые треки", expected.len(), &actual);
+        differences += print_audit_row(provider, "Любимые треки", Some(expected.len()), &actual);
         favorite_differences = expected
             .iter()
             .zip(&actual)
@@ -129,8 +129,14 @@ fn live_saved_playlist_completeness() {
                 differences += print_audit_row(
                     provider,
                     &format!("{label} ({class})"),
-                    audit.order.len(),
+                    audit.header.track_count,
                     &audit.actual.tracks,
+                );
+                differences += usize::from(
+                    audit
+                        .header
+                        .track_count
+                        .is_some_and(|reported| reported != audit.order.len()),
                 );
                 let mut seen = HashSet::new();
                 repeated_positions += audit
@@ -236,17 +242,21 @@ fn audit_playlist(
 fn print_audit_row(
     provider: ProviderId,
     title: &str,
-    expected: usize,
+    expected: Option<usize>,
     actual: &[crate::model::PlaylistTrack],
 ) -> usize {
     let unavailable = actual.iter().filter(|row| row.media.is_none()).count();
     let count = actual.len();
-    let difference = count as i128 - expected as i128;
+    let difference = expected.map_or_else(
+        || "—".into(),
+        |expected| (count as i128 - expected as i128).to_string(),
+    );
+    let source = expected.map_or_else(|| "—".into(), |expected| expected.to_string());
     println!(
-        "| {} | {title} | {expected} | {count} | {unavailable} | {difference} |",
+        "| {} | {title} | {source} | {count} | {unavailable} | {difference} |",
         provider.display_name()
     );
-    usize::from(expected != count)
+    usize::from(expected != Some(count))
 }
 
 #[test]
