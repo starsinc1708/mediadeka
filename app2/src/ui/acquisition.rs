@@ -345,7 +345,7 @@ impl MainView {
     }
 
     pub(in crate::ui) fn show_downloads(&mut self, window: &Window, cx: &mut Context<Self>) {
-        self.open_settings_section(super::settings::Section::Downloads, window, cx);
+        self.open_settings_section(super::Section::Downloads, window, cx);
         if self.workspace.on_settings() && !self.is_settings_login() {
             if self.panel_replaces_page(window) {
                 self.leave_panel_page(cx);
@@ -363,7 +363,7 @@ impl MainView {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_settings_section(super::settings::Section::Downloads, window, cx);
+        self.open_settings_section(super::Section::Downloads, window, cx);
         if self.workspace.on_settings() {
             self.acquisition.bulk.clear();
             self.acquisition.discovery.reset();

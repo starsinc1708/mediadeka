@@ -312,7 +312,7 @@ impl Request {
                 work.check_cancelled()?;
                 return Err(missing_account());
             }
-            Ok(work.home_with_content(store, ActiveSession::Guest, HomeContent::Independent))
+            Ok(work.home_with_content(&store, ActiveSession::Guest, HomeContent::Independent))
         })
         .await
     }
@@ -323,7 +323,7 @@ impl Request {
                 self.on_database(store, |work, store| {
                     work.check_cancelled()?;
                     Ok(work.home_with_content(
-                        store,
+                        &store,
                         ActiveSession::Guest,
                         HomeContent::Independent,
                     ))

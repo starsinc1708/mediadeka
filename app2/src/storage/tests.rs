@@ -1625,7 +1625,10 @@ fn disconnecting_last_provider_preserves_local_data_and_live_catalog_redirects()
     ));
     let store = Store::open(directory.path()).unwrap();
     assert_eq!(std::fs::read(&local_file).unwrap(), file_contents);
-    assert_eq!(store.local_playlist(playlist_id).unwrap(), Some(playlist));
+    assert_eq!(
+        store.local_playlist(playlist_id).unwrap().as_ref(),
+        Some(&playlist)
+    );
     assert_eq!(store.listening_history().unwrap(), history);
     for identity in [&local_like, &remote_like] {
         assert!(store.local_like(identity).unwrap());

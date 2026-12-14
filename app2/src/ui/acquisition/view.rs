@@ -10,7 +10,7 @@ mod quality_view;
 mod search_view;
 
 use gpui::{Context, Div, div, prelude::*};
-use guise::{Button, Size, Variant};
+use guise::{Button, Chip, Size, Variant};
 
 use super::{
     PAGE, SelectionScope, may_accept,

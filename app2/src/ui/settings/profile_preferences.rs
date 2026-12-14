@@ -101,7 +101,7 @@ fn write_profile(
             |change| match store.save_profile_preference(change.clone()) {
                 Ok(()) => true,
                 Err(error) => {
-                    tracing::warn!(%error, "Profile preference could not be saved");
+                    eprintln!("Profile preference could not be saved: {error}");
                     false
                 }
             },
@@ -185,7 +185,7 @@ impl MainView {
                         controls.snapshot = Some(readback.snapshot);
                         controls.folders = readback.folders;
                     }
-                    Err(error) => tracing::warn!(%error, "Profile preferences could not be read"),
+                    Err(error) => eprintln!("Profile preferences could not be read: {error}"),
                 }
                 if !completed.is_empty() {
                     view.settings_saved = true;
@@ -407,7 +407,7 @@ impl MainView {
                         complete
                     }
                     Err(error) => {
-                        tracing::warn!(%error, "Manual library refresh failed");
+                        eprintln!("Manual library refresh failed: {error}");
                         false
                     }
                 };
