@@ -168,13 +168,7 @@ impl Decision<'_> {
                         self.check_cancelled()?;
                         if managed
                             && candidate != Candidate::File
-                            && !store
-                                .acquired_playlist_track(path)
-                                .ok()
-                                .flatten()
-                                .is_some_and(|(_, _, local)| {
-                                    sound::same_managed_edition(&entry.track, &local)
-                                })
+                            && !local_original::has_matching_edition(store, entry, path)
                         {
                             continue;
                         }

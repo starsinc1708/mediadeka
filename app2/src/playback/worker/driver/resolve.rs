@@ -902,10 +902,15 @@ impl<'a> Decision<'a> {
             .take(limit)
             .filter_map(move |path| {
                 let candidate = Candidate::MatchedFile(path.clone());
-                if self.rejected(&candidate)
-                    || local_original::requires_current_profile_proof(Some(store), &path)
-                {
+                if self.rejected(&candidate) || self.cancelled.load(Ordering::Acquire) {
                     return None;
+                }
+                if local_original::requires_current_profile_proof(Some(store), &path) {
+                    return local_original::has_matching_edition(store, entry, &path)
+                        .then(|| {
+                            local_original::select(store, entry, &path, candidate, self.cancelled)
+                        })
+                        .and_then(Result::ok);
                 }
                 local_selection(entry, &path, candidate, Some(store)).ok()
             })

@@ -141,6 +141,35 @@ fn shared_group_does_not_collapse_original_and_remaster_across_catalogs() {
 }
 
 #[test]
+fn shared_recording_id_preserves_conflicting_public_versions() {
+    let source = |id, edition: Option<&str>| {
+        let mut hit = CatalogHit::new(
+            public_link(&format!("https://music.apple.com/us/album/499?i={id}")).unwrap(),
+            "Test track".into(),
+        );
+        hit.identities.push((
+            IdentityScheme::RecordingMbid,
+            "644e4490-9751-4ad0-88ce-569b836a00b6".into(),
+        ));
+        hit.edition = edition.map(str::to_owned);
+        hit
+    };
+    let rows = rank::aggregate(
+        vec![
+            (0, source(500, Some("Explicit"))),
+            (1, source(501, Some("Explicit"))),
+            (2, source(502, Some("Clean"))),
+            (3, source(503, Some("Live"))),
+            (4, source(504, None)),
+        ],
+        &SearchQuery::parse("test track").unwrap(),
+    );
+    assert_eq!(rows.len(), 4);
+    assert_eq!(rows[0].sources.len(), 1);
+    assert_eq!(rows[0].edition.as_deref(), Some("Explicit"));
+}
+
+#[test]
 #[ignore = "opt-in: live public iTunes search and lookup requests"]
 fn guest_live_itunes_adapter_finds_artists_and_opens_details_without_accounts() {
     let stop = AtomicBool::new(false);

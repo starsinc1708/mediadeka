@@ -712,6 +712,15 @@ impl MainView {
     pub(in crate::ui) fn catalog_search_accounts_changed(&mut self, cx: &mut Context<Self>) {
         self.music.catalog_address = None;
         if let Route::Search { kind, query } = self.workspace.routes.current().clone() {
+            if let PageState::Search(location) = self.workspace.routes.state()
+                && location.independent_scope
+                && location.session != self.catalog_search_session()
+            {
+                let mut location = location.clone();
+                location.session = self.catalog_search_session();
+                location.sources = Some(SearchSources::Only(vec![Scope::Local]));
+                self.workspace.routes.remember(PageState::Search(location));
+            }
             self.restart_catalog_search(kind, query, cx);
         }
         self.retarget_search_palette(cx);
