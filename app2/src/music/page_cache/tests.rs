@@ -273,16 +273,32 @@ fn refreshed_artist_preview_keeps_cached_discography_until_a_full_replacement() 
     let partial = query
         .extend_artist_with(&fresh, generation, |page, _| {
             page.releases.push(card("album:3"));
-            Ok(())
+            page.artist_details.as_mut().unwrap().release_progress =
+                Some(crate::model::ArtistReleaseProgress {
+                    next_page: 1,
+                    received: 1,
+                    total: Some(2),
+                });
+            Err(access_error(ErrorKind::Network, "next page offline"))
         })
         .unwrap()
         .unwrap();
     assert_eq!(ids(&partial.data), ["album:2", "album:3", "album:1"]);
+    NEGATIVE.clear(&(query.key.clone(), generation, ReadPhase::ArtistReleases));
     let reopened = Store::open(directory.path()).unwrap();
     let query = PageQuery::resolve(&reopened, &object, None, REGION).unwrap();
     let replaced = query
         .extend_artist_with(&fresh, generation, |page, _| {
-            assert_eq!(ids(page), ["album:2"]);
+            assert_eq!(ids(page), ["album:2", "album:3"]);
+            assert_eq!(
+                page.artist_details
+                    .as_ref()
+                    .unwrap()
+                    .release_progress
+                    .unwrap()
+                    .next_page,
+                1
+            );
             assert!(
                 !page
                     .artist_details
@@ -297,7 +313,7 @@ fn refreshed_artist_preview_keeps_cached_discography_until_a_full_replacement() 
         })
         .unwrap()
         .unwrap();
-    assert_eq!(ids(&replaced.data), ["album:2", "album:4"]);
+    assert_eq!(ids(&replaced.data), ["album:2", "album:3", "album:4"]);
     let warm = query
         .extend_artist_with(&fresh, generation, |_, _| {
             panic!("complete discography was downloaded again")
