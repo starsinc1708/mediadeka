@@ -8,6 +8,7 @@ use std::{
 
 use crate::{
     playback::Status,
+    playlist::library::prefetch_playlist,
     providers::{Capabilities, Credentials, Profile, Session},
 };
 
@@ -71,6 +72,13 @@ fn native_jellyfin_playlist_shows_received_rows() {
     let stop = Arc::clone(&stopped);
     let (held, requests) = mpsc::channel();
     let server = thread::spawn(move || serve(listener, &stop, &held));
+    let before = telemetry::received().api_requests;
+    assert!(
+        prefetch_playlist(&key(PLAYLIST), &stopped)
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(telemetry::received().api_requests, before);
     let result = Arc::new(Mutex::new(None));
     let completion = Arc::clone(&result);
     application().run(move |cx| {
