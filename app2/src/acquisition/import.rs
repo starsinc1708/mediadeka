@@ -175,8 +175,26 @@ pub(crate) struct OriginalEvidence {
 
 impl OriginalEvidence {
     pub(crate) fn verify(self, cancelled: &AtomicBool) -> bool {
+        self.verify_file(cancelled, |_| true)
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn verify_bound(self, path: &Path, cancelled: &AtomicBool) -> bool {
+        let Ok(bound) = File::open(path) else {
+            return false;
+        };
+        self.verify_file(cancelled, |original| {
+            native_file_id(original)
+                .ok()
+                .zip(native_file_id(&bound).ok())
+                .is_some_and(|(original, bound)| original == bound)
+        })
+    }
+
+    fn verify_file(self, cancelled: &AtomicBool, same_file: impl FnOnce(&File) -> bool) -> bool {
         verified_file(&self.root, &self.path, &self.hash, cancelled).is_ok_and(|(file, before)| {
-            check_current(&self.root, &self.path, &file, &before).is_ok()
+            same_file(&file)
+                && check_current(&self.root, &self.path, &file, &before).is_ok()
                 && !cancelled.load(Ordering::Acquire)
         })
     }
