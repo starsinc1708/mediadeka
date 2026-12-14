@@ -309,13 +309,11 @@ async fn check_paging(
             .is_some(),
         "Replacing the loopback credentials failed",
     )?;
+    fixture.hold(PLAYLIST, "reconnected open").reply(true);
     window.update(cx, |view, window, cx| {
         view.show_music_page(crate::ui::workspace::Page::Home, window, cx);
     })?;
-    let final_page = fixture.hold(PLAYLIST, "reconnected open");
     open(window, PLAYLIST, cx)?;
-    wait_for_page(&final_page, cx).await?;
-    final_page.reply(true);
     prefetch::wait_for_playlist(window, cx, |open| open.complete_snapshot().is_some()).await?;
     let reconnected = inspect(window, cx)?;
     check(
