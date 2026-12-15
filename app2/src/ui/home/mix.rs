@@ -41,6 +41,8 @@ mod save;
 
 const MIX_EMPTY: &str = "home.mix-empty";
 const MIX_STATUS: &str = "home-mix-status";
+const LOCAL_WAVE_EMPTY: &str = "home.wave-local-no-new";
+const LOCAL_WAVE_REFILL_FAILED: &str = "home.wave-local-replenish-failed";
 
 type Reasons = Vec<(LikeIdentity, Vec<Basis>)>;
 
@@ -139,7 +141,13 @@ impl MixUi {
     }
 
     fn wave_notice_in_heading(&self, short: bool) -> bool {
-        short && self.notice.as_deref() == Some(crate::tr!("home.wave-local-no-new"))
+        short && self.local_wave_notice_key().is_some()
+    }
+
+    fn local_wave_notice_key(&self) -> Option<&'static str> {
+        [LOCAL_WAVE_EMPTY, LOCAL_WAVE_REFILL_FAILED]
+            .into_iter()
+            .find(|&key| self.notice.as_deref() == Some(key))
     }
 
     pub(super) fn status_below_wave(
@@ -174,7 +182,7 @@ impl MixUi {
     }
 
     fn status(&self, cx: &Context<MainView>) -> Option<Stateful<Div>> {
-        let message = self.notice.as_ref()?;
+        let message = self.notice.as_deref()?;
         if message == MIX_EMPTY {
             return Some(crate::ui::components::content_state::empty_state(
                 MIX_STATUS,
@@ -184,7 +192,12 @@ impl MixUi {
                 cx,
             ));
         }
-        let text = message.clone();
+        let message = if let Some(key) = self.local_wave_notice_key() {
+            crate::localization::text(key)
+        } else {
+            message
+        };
+        let text = message.to_owned();
         #[cfg(feature = "capture")]
         let text = crate::ui::music::detail::hero_motion::painted_fragment(
             text,
@@ -196,7 +209,7 @@ impl MixUi {
                 .id(MIX_STATUS)
                 .accessibility_id(MIX_STATUS)
                 .role(Role::Status)
-                .aria_label(message.clone())
+                .aria_label(message.to_owned())
                 .text_size(px(12.))
                 .text_color(secondary())
                 .child(text),

@@ -11,7 +11,9 @@ use crate::{
     ui::MainView,
 };
 
-use super::{Job, Start, ranked_entries, unavailable_notice};
+use super::{
+    Job, LOCAL_WAVE_EMPTY, LOCAL_WAVE_REFILL_FAILED, Start, ranked_entries, unavailable_notice,
+};
 
 #[derive(Default)]
 pub(super) struct WaveUi {
@@ -264,7 +266,7 @@ impl MainView {
                                     if kind == Start::Radio {
                                         crate::tr!("home.radio-no-new")
                                     } else if local {
-                                        crate::tr!("home.wave-local-no-new")
+                                        LOCAL_WAVE_EMPTY
                                     } else {
                                         crate::tr!("home.wave-no-new")
                                     }
@@ -303,7 +305,7 @@ impl MainView {
                         } else {
                             view.home.mix.notice = Some(
                                 if local {
-                                    crate::tr!("home.wave-local-replenish-failed")
+                                    LOCAL_WAVE_REFILL_FAILED
                                 } else {
                                     crate::tr!("home.wave-replenish-failed")
                                 }

@@ -333,7 +333,10 @@ fn check_wave_notice(
     let fully_visible = geometry.is_some_and(|(text, clip)| {
         text.size.width > gpui::px(0.)
             && text.size.height > gpui::px(0.)
-            && text.intersect(&clip) == text
+            && text.left() >= clip.left()
+            && text.top() >= clip.top()
+            && text.right() <= clip.right()
+            && text.bottom() <= clip.bottom()
     });
     let rect = |bounds: Bounds<Pixels>| {
         [bounds.left(), bounds.top(), bounds.right(), bounds.bottom()].map(f32::from)
