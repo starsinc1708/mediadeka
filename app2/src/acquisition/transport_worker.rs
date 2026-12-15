@@ -45,6 +45,7 @@ pub(crate) struct WorkerTransfer<'a> {
     pub(crate) stopped: &'a AtomicBool,
     pub(crate) scratch_dir: &'a Path,
     pub(crate) runner: &'a File,
+    pub(crate) rate: u8,
 }
 
 pub(crate) fn download_selected(
