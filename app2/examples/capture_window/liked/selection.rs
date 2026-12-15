@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use super::{
     super::sound::{accessibility, node, node_label},
-    Scene, ctrl_click, filters, focus_element, frame, pointer_click,
+    Scene, ctrl_click, filters, focus_element, frame, pointer_click, wheel,
 };
 
 const QUERY: &str = "кассетная";
@@ -105,6 +105,34 @@ pub(super) async fn capture(
     filters::key(raw, "escape", cx)?;
     record(view, scene, &directory, "cleared", &[], &before, cx)?;
 
+    let partial = if scene.name == "800x400" {
+        let viewport = view.update(cx, |view, _, _| view.liked_viewport_for_capture())?;
+        wheel(raw, viewport.center(), -18., cx)?;
+        let visible = view.update(cx, |view, window, _| {
+            view.library_visible_ranks_for_capture(window)
+        })?;
+        if visible != [0, 1, 2] {
+            return Err(io::Error::other(format!(
+                "Прокрутка должна частично открыть третью строку: {visible:?}."
+            ))
+            .into());
+        }
+        filters::key(raw, "ctrl-a", cx)?;
+        record(
+            view,
+            scene,
+            &directory,
+            "ctrl-a-partial",
+            &[0, 1, 2],
+            &before,
+            cx,
+        )?;
+        filters::key(raw, "escape", cx)?;
+        record(view, scene, &directory, "partial-cleared", &[], &before, cx)?;
+        Some(visible)
+    } else {
+        None
+    };
     let after = view.update(cx, |view, _, cx| {
         view.playback_command_state_for_capture(cx)
     })?;
@@ -116,6 +144,7 @@ pub(super) async fn capture(
         "shift_click_ranks": range,
         "focus_before_ctrl_a": focus,
         "ctrl_a_visible_ranks": visible,
+        "ctrl_a_ranks_after_partial_scroll": partial,
         "before_playback": before,
         "after_playback": after,
     });

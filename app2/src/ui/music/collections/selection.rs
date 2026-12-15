@@ -165,7 +165,7 @@ impl Library {
                 self.row_at(rank).is_some_and(|row| {
                     let entry = row.entry(self.row_sources());
                     window
-                        .rendered_span(cover_span(("library-row", &entry.key)))
+                        .rendered_span(cover_span(("library", &entry.key)))
                         .is_some()
                 })
             })
