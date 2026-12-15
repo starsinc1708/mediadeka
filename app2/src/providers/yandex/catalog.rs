@@ -387,9 +387,14 @@ fn track(value: &Value, requested_id: Option<&str>) -> Option<MusicPage> {
         .as_u64()
         .and_then(|ms| ms.try_into().ok());
     page.version = field(value, "version");
+    let label = value["contentWarning"].as_str();
+    let explicit = value["explicit"].as_bool().filter(|explicit| {
+        *explicit
+            || requested_id.is_some()
+            || label.is_some_and(|label| label.eq_ignore_ascii_case("explicit"))
+    });
     page.content_version = Some(crate::model::ContentVersion::from_declarations(
-        value["explicit"].as_bool(),
-        value["contentWarning"].as_str(),
+        explicit, label,
     ));
     page.isrc = field(value, "isrc");
     let mut row = playlists::track(value, 0);
@@ -808,6 +813,35 @@ mod tests {
             playlists::track(&serde_json::json!({"track": recording, "albumId": 99}), 0);
         assert_eq!(playlist_row.album_ref.unwrap().id, "99");
         assert!(playlist_row.album.is_none());
+    }
+
+    #[test]
+    fn yandex_search_keeps_unmarked_versions_unknown() {
+        use crate::model::ContentVersion;
+
+        let mut recording = serde_json::json!({"id": 10, "title": "Recording", "explicit": false});
+        assert_eq!(
+            track(&recording, None).unwrap().content_version(),
+            ContentVersion::Unknown
+        );
+
+        recording["contentWarning"] = serde_json::json!("clean");
+        assert_eq!(
+            track(&recording, None).unwrap().content_version(),
+            ContentVersion::Clean
+        );
+
+        recording["contentWarning"] = serde_json::json!("explicit");
+        assert_eq!(
+            track(&recording, None).unwrap().content_version(),
+            ContentVersion::Unknown
+        );
+
+        recording["explicit"] = serde_json::json!(true);
+        assert_eq!(
+            track(&recording, None).unwrap().content_version(),
+            ContentVersion::Explicit
+        );
     }
 
     #[test]
