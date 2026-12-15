@@ -406,6 +406,45 @@ fn transition_playback() -> (
 }
 
 #[test]
+fn video_stop_is_queued_after_adopting_the_transition() {
+    use super::super::transitions::TransitionHandoff;
+    use super::{Command, Duration, Message};
+
+    let (mut playback, requests, output) = transition_playback();
+    output
+        .try_send(Frame {
+            handoff: Some(TransitionHandoff {
+                entry_id: playback.queue.at(1).unwrap().0,
+                outgoing_position: 20.,
+                outgoing_listened: Duration::from_secs(12),
+                source_revision: 0,
+            }),
+            position: 3.5,
+            ..Frame::default()
+        })
+        .unwrap();
+    playback.poll();
+    assert_eq!(playback.current().unwrap().index, 1);
+    let _stopped = playback.suspend_for_video().unwrap();
+    assert!(matches!(
+        requests.try_recv(),
+        Ok(Message::Request {
+            generation: 1,
+            command: Command::AdoptTransition,
+            ..
+        })
+    ));
+    assert!(matches!(
+        requests.try_iter().last(),
+        Some(Message::Request {
+            generation: 1,
+            command: Command::StopForVideo(_),
+            ..
+        })
+    ));
+}
+
+#[test]
 fn completed_handoff_reports_both_tracks_and_advances_after_adoption() {
     use super::super::{ListeningPhase, transitions::TransitionHandoff};
     use super::{Command, Duration, Message, PollChange, SoundSource};
