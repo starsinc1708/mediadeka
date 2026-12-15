@@ -1,7 +1,7 @@
 use std::{
     env, fs,
-    io::{ErrorKind, Read, Write},
-    net::{TcpListener, TcpStream},
+    io::{Cursor, ErrorKind, Read, Write},
+    net::{SocketAddr, TcpListener, TcpStream},
     path::Path,
     sync::{
         atomic::AtomicBool,
@@ -10,6 +10,15 @@ use std::{
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
+
+use lofty::{
+    config::WriteOptions,
+    file::TaggedFileExt as _,
+    picture::{Picture, PictureType},
+    probe::Probe,
+    tag::TagExt as _,
+};
+use sha1::{Digest as _, Sha1};
 
 use crate::acquisition::{
     Action, JobState, RegisteredLocator, TorrentSearchHit, accept, accept_search_hit, command,
@@ -206,19 +215,81 @@ fn enrolled_https_reaches_libtorrent_import_and_native_playback_after_seed_shutd
     }
 }
 
+struct CoveredAlbum {
+    package: crate::acquisition::ExportedCatalog,
+    second_audio: Vec<u8>,
+    cover: Vec<u8>,
+    info_hash: String,
+}
+
+fn author_covered_album(peer: SocketAddr, destination: &Path) -> CoveredAlbum {
+    let source = tempfile::tempdir().unwrap();
+    let album = source.path().join("Generated tones");
+    fs::create_dir(&album).unwrap();
+    fs::write(album.join("one.flac"), FIRST).unwrap();
+    let second = album.join("two.flac");
+    fs::write(&second, SECOND).unwrap();
+
+    let mut image = Cursor::new(Vec::new());
+    image::DynamicImage::new_rgb8(8, 8)
+        .write_to(&mut image, image::ImageFormat::Png)
+        .unwrap();
+    let cover = image.into_inner();
+    let mut picture = Picture::from_reader(&mut Cursor::new(&cover)).unwrap();
+    picture.set_pic_type(PictureType::CoverFront);
+    let audio = Probe::open(&second).unwrap().read().unwrap();
+    let mut tag = audio.primary_tag().unwrap().clone();
+    tag.push_picture(picture);
+    tag.save_to_path(&second, WriteOptions::default()).unwrap();
+
+    let second_audio = fs::read(&second).unwrap();
+    let payload = [FIRST, second_audio.as_slice()].concat();
+    let mut info = b"d5:filesl".to_vec();
+    for (name, audio) in [("one.flac", FIRST), ("two.flac", second_audio.as_slice())] {
+        let file = format!("d6:lengthi{}e4:pathl{}:{name}ee", audio.len(), name.len());
+        info.extend_from_slice(file.as_bytes());
+    }
+    let piece_bytes = payload.len().div_ceil(PIECE) * 20;
+    let fields = format!("e4:name15:Generated tones12:piece lengthi{PIECE}e6:pieces{piece_bytes}:");
+    info.extend_from_slice(fields.as_bytes());
+    for bytes in payload.chunks(PIECE) {
+        info.extend_from_slice(&Sha1::digest(bytes));
+    }
+    info.extend_from_slice(b"7:privatei1ee");
+    let info_hash = format!("{:x}", Sha1::digest(&info));
+    let torrent = source.path().join("original.torrent");
+    fs::write(&torrent, [b"d4:info", info.as_slice(), b"e"].concat()).unwrap();
+    let package = crate::acquisition::export_owned_catalog(
+        &torrent,
+        source.path(),
+        destination,
+        peer,
+        "Fixture author",
+        true,
+        &AtomicBool::new(false),
+    )
+    .unwrap();
+    CoveredAlbum {
+        package,
+        second_audio,
+        cover,
+        info_hash,
+    }
+}
+
 #[test]
 #[ignore = "requires a trusted sibling libtorrent worker and libmpv for the full loopback album"]
 fn reviewed_torrent_file_imports_a_full_album_through_the_bundled_worker() {
     let profile = tempfile::tempdir().unwrap();
     let delivery = tempfile::tempdir().unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let package = super::super::author_album(listener.local_addr().unwrap(), delivery.path());
-    let pin = package.pin;
-    let manifest = package.directory.join("catalog.json");
+    let album = author_covered_album(listener.local_addr().unwrap(), delivery.path());
+    let pin = album.package.pin;
+    let manifest = album.package.directory.join("catalog.json");
     let initial = crate::acquisition::preview(&manifest).unwrap();
     crate::acquisition::install_catalog(profile.path(), &initial, &pin).unwrap();
     assert!(!profile.path().join("torrent-acquisition").exists());
-    let torrent = package.directory.join("album.torrent");
+    let torrent = album.package.directory.join("album.torrent");
     let reviewed =
         preview_registered_source(profile.path(), RegisteredLocator::TorrentFile(&torrent))
             .unwrap()
@@ -228,7 +299,13 @@ fn reviewed_torrent_file_imports_a_full_album_through_the_bundled_worker() {
     };
     let files: Vec<_> = release.files.iter().map(|file| file.index).collect();
     assert_eq!(files, [0, 1]);
-    let (first, first_peer) = seed_libtorrent(listener.try_clone().unwrap(), SeedMode::Serve);
+    let payload = [FIRST, album.second_audio.as_slice()].concat();
+    let (first, first_peer) = seed_libtorrent_payload(
+        listener.try_clone().unwrap(),
+        SeedMode::Serve,
+        payload.clone(),
+        album.info_hash.clone(),
+    );
     let ids = accept(profile.path(), &reviewed, &release.id, &pin, &files, true).unwrap();
     assert_eq!(ids.len(), files.len());
     assert!(
@@ -238,7 +315,9 @@ fn reviewed_torrent_file_imports_a_full_album_through_the_bundled_worker() {
             .starts_with(b"-LT")
     );
     first.join().unwrap();
-    let (second, second_peer) = seed_libtorrent(listener, SeedMode::Serve);
+
+    let (second, second_peer) =
+        seed_libtorrent_payload(listener, SeedMode::Serve, payload, album.info_hash);
     assert!(
         second_peer
             .recv_timeout(Duration::from_secs(8))
@@ -247,7 +326,11 @@ fn reviewed_torrent_file_imports_a_full_album_through_the_bundled_worker() {
     );
     second.join().unwrap();
 
-    for (id, expected) in ids.iter().copied().zip([FIRST, SECOND]) {
+    for (id, expected) in ids
+        .iter()
+        .copied()
+        .zip([FIRST, album.second_audio.as_slice()])
+    {
         wait(profile.path(), id, JobState::Imported);
         let item = playable(profile.path(), id).unwrap();
         assert_eq!(fs::read(item.library_file().unwrap()).unwrap(), expected);
@@ -259,6 +342,23 @@ fn reviewed_torrent_file_imports_a_full_album_through_the_bundled_worker() {
     );
     let store = crate::storage::Store::open(profile.path()).unwrap();
     assert_eq!(store.local_library_tracks().unwrap().len(), files.len());
+    let albums = crate::music::library::read_local_library(
+        &store,
+        crate::providers::collections::CollectionKind::Albums,
+    )
+    .unwrap();
+    let [indexed] = albums.as_slice() else {
+        panic!("both files must be indexed as one album");
+    };
+    let locator = indexed.artwork.as_deref().unwrap();
+    assert_eq!(
+        crate::acquisition::import::embedded_cover(
+            profile.path(),
+            locator,
+            &AtomicBool::new(false)
+        ),
+        Some(album.cover),
+    );
 }
 
 #[cfg(windows)]
@@ -445,27 +545,48 @@ enum SeedMode {
 }
 
 fn seed_libtorrent(listener: TcpListener, mode: SeedMode) -> (JoinHandle<()>, Receiver<[u8; 20]>) {
+    seed_libtorrent_payload(listener, mode, [FIRST, SECOND].concat(), HASH.into())
+}
+
+fn seed_libtorrent_payload(
+    listener: TcpListener,
+    mode: SeedMode,
+    payload: Vec<u8>,
+    info_hash: String,
+) -> (JoinHandle<()>, Receiver<[u8; 20]>) {
     let (report, observed) = mpsc::channel();
     let worker = thread::spawn(move || {
         let stream = connection(&listener);
-        serve(stream, mode, report).unwrap();
+        serve(stream, mode, report, &payload, &info_hash).unwrap();
     });
     (worker, observed)
 }
 
-fn serve(mut stream: TcpStream, mode: SeedMode, report: Sender<[u8; 20]>) -> std::io::Result<()> {
+fn serve(
+    mut stream: TcpStream,
+    mode: SeedMode,
+    report: Sender<[u8; 20]>,
+    payload: &[u8],
+    info_hash: &str,
+) -> std::io::Result<()> {
     stream.set_read_timeout(Some(Duration::from_secs(8)))?;
     stream.set_write_timeout(Some(Duration::from_secs(3)))?;
-    let payload = [FIRST, SECOND].concat();
     let mut hello = [0; 68];
     stream.read_exact(&mut hello)?;
     assert_eq!(&hello[..20], b"\x13BitTorrent protocol");
-    assert_eq!(crate::acquisition::hex(&hello[28..48]), HASH);
+    assert_eq!(crate::acquisition::hex(&hello[28..48]), info_hash);
     let peer_id: [u8; 20] = hello[48..].try_into().unwrap();
     hello[20..28].fill(0);
     hello[48..].copy_from_slice(b"-MD0001-localseed001");
     stream.write_all(&hello)?;
-    stream.write_all(&[0, 0, 0, 2, 5, 0xf0])?;
+    let pieces = payload.len().div_ceil(PIECE);
+    let mut bitfield = vec![0_u8; pieces.div_ceil(8)];
+    for index in 0..pieces {
+        bitfield[index / 8] |= 0x80 >> (index % 8);
+    }
+    stream.write_all(&(bitfield.len() as u32 + 1).to_be_bytes())?;
+    stream.write_all(&[5])?;
+    stream.write_all(&bitfield)?;
     stream.write_all(&[0, 0, 0, 1, 1])?;
     let mut report = Some(report);
     loop {
