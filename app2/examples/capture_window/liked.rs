@@ -210,6 +210,7 @@ async fn capture_library(
     }
     capture_selection(view, scene, &directory, cx).await?;
     capture_current_track(view, scene, &directory, cx).await?;
+    selection::capture(view, scene, &directory, sound, cx).await?;
     view.update(cx, |view, window, cx| {
         view.reset_player_probe_focus_for_capture(window, cx);
     })?;
@@ -222,7 +223,6 @@ async fn capture_library(
         "{}: unified tracks, 5 source counts, wheel, resizable columns, keyboard menus, search and playlist writes",
         scene.name
     );
-    selection::capture(view, scene, &directory, sound, cx).await?;
     if let Some(profile) = spotify_profile {
         capture_spotify_albums(view, scene, &directory, profile, cx).await?;
     }

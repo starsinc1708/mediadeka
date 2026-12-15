@@ -108,9 +108,11 @@ pub(super) async fn capture(
         directory.join("filtered-selection.json"),
         serde_json::to_vec_pretty(&steps)?,
     )?;
-    view.update(cx, |view, _, cx| {
-        view.reset_library_location_for_capture(cx)
+    view.update(cx, |view, window, cx| {
+        view.reset_library_location_for_capture(cx);
+        view.sample_library_for_capture(sound, window, cx);
     })?;
+    wait_projection(view, "", |count| count == 14, cx).await?;
     println!(
         "{}: Ctrl/Shift+Click, Ctrl+A по фильтру, Escape, без команд плеера",
         scene.name
@@ -177,11 +179,10 @@ async fn wait_projection(
     cx: &mut AsyncApp,
 ) -> gpui::Result<Value> {
     let deadline = Instant::now() + Duration::from_secs(5);
+    let raw = AnyWindowHandle::from(view);
     loop {
-        let state = view.update(cx, |view, window, cx| {
-            window.draw(cx).clear(cx);
-            view.liked_audit_for_capture()
-        })?;
+        raw.update(cx, |_, window, cx| window.draw(cx).clear(cx))?;
+        let state = view.update(cx, |view, _, _| view.liked_audit_for_capture())?;
         if state["pending"] == false
             && state["query"] == query
             && state["tracks"]
@@ -202,10 +203,10 @@ async fn wait_projection(
 }
 
 pub(super) fn expose_rows(view: WindowHandle<MainView>, cx: &mut AsyncApp) -> gpui::Result<()> {
-    view.update(cx, |view, window, cx| {
-        view.reveal_album_rows_for_capture(true, cx);
-        window.draw(cx).clear(cx);
-    })
+    view.update(cx, |view, _, cx| {
+        view.reveal_album_rows_for_capture(true, cx)
+    })?;
+    AnyWindowHandle::from(view).update(cx, |_, window, cx| window.draw(cx).clear(cx))
 }
 
 fn track_point(
