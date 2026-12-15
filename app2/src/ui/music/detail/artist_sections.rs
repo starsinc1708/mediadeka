@@ -125,7 +125,7 @@ impl MainView {
         let mut available = [
             true,
             !data.page.tracks.is_empty(),
-            releases || self.has_artist_release_cards(data),
+            releases || self.has_artist_release_cards(data) || detail.spotify_discography_partial(),
             information.is_some() || !related.is_empty(),
         ];
         if self.music_request_pending() {

@@ -378,10 +378,17 @@ impl<'a> PageQuery<'a> {
             let mut page = Arc::unwrap_or_clone(current.data.clone());
             let preview = retained::artist_preview(&mut page);
             let progress = |page: &MusicPage| {
-                page.artist_details
+                let details = page.artist_details.as_ref()?;
+                details
+                    .release_progress
                     .as_ref()
-                    .and_then(|details| details.release_progress.as_ref())
                     .map(|progress| progress.next_page)
+                    .or_else(|| {
+                        details
+                            .spotify_discography
+                            .as_ref()
+                            .map(|progress| progress.next_offset)
+                    })
             };
             if let Err(error) = self.read(cancelled, || fetch(&mut page, credentials.as_ref())) {
                 if cancelled.load(std::sync::atomic::Ordering::Relaxed) {

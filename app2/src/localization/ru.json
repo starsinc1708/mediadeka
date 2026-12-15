@@ -563,6 +563,7 @@
   "catalog.link-copied": "Действия со ссылками · ссылка на {service} скопирована",
   "catalog.loading-page": "Загружаем страницу…",
   "catalog.loading-releases": "Загружаем релизы…",
+  "catalog.partial-spotify-discography": "Дискография Spotify загружена частично",
   "catalog.local-track": "Локальный трек",
   "catalog.monthly-listeners": "{count} слушателей за месяц",
   "catalog.monthly-listeners-unit": "слушателей за месяц",

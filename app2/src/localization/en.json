@@ -563,6 +563,7 @@
   "catalog.link-copied": "Link actions · {service} link copied",
   "catalog.loading-page": "Loading page…",
   "catalog.loading-releases": "Loading releases…",
+  "catalog.partial-spotify-discography": "Spotify discography loaded in part",
   "catalog.local-track": "Local track",
   "catalog.monthly-listeners": "{count} monthly listeners",
   "catalog.monthly-listeners-unit": "monthly listeners",

@@ -13,6 +13,8 @@ sources:
   - app2/src/providers/playlist_edit.rs
   - app2/src/providers/spotify.rs
   - app2/src/providers/spotify/catalog.rs
+  - app2/src/providers/spotify/catalog/discography.rs
+  - app2/src/providers/spotify/catalog/discography/tests.rs
   - app2/src/providers/spotify/catalog/tests/live.rs
   - app2/src/providers/spotify/catalog_session.rs
   - app2/src/providers/spotify/catalog_session/flight.rs
@@ -26,6 +28,7 @@ sources:
   - app2/src/providers/spotify/radio.rs
   - app2/src/providers/spotify/pathfinder.rs
   - app2/src/providers/spotify/pathfinder/feed.rs
+  - app2/src/providers/spotify/pathfinder/hashes.rs
   - app2/src/providers/yandex.rs
   - app2/src/providers/yandex/catalog.rs
   - app2/src/music/page_cache.rs
@@ -555,16 +558,39 @@ ID в обходе. Если общего количества нет, посл�
 
 ### Проверка чтения изданий по сохранённой выборке
 
-`live_spotify_discography_and_availability` сравнивает дискографию
-Mediadeka с числом групп, которое Spotify сообщает для того же артиста
-в каталоге подключённого аккаунта. Для проверки доступности
+Обзор артиста Spotify даёт начальные группы альбомов, синглов и сборников.
+Веб-плеер Spotify получает границу полной дискографии отдельным вызовом
+`queryArtistDiscographyOverview`, а содержимое читает операцией
+`queryArtistDiscographyAll` со смещением и размером страницы 20. Mediadeka
+использует обе операции через тот же Pathfinder-сеанс. Их хеши берутся из
+публичного модуля маршрута артиста. Остальные подключения и каталоги не
+нужны для продолжения чтения. [Маршрут артиста Spotify Web Player](https://open.spotifycdn.com/cdn/build/web-player/xpui-routes-artist.07804647.js).
+
+Mediadeka сохраняет смещение и ID фактически прочитанных изданий.
+За один пакет загружается до трёх страниц. По мере чтения открытая карточка
+получает новые издания. При временной ошибке, повторе страниц или неполной
+группе карточка сохраняет ранее загруженные релизы и показывает признак
+частичной дискографии при видимом источнике Spotify. Если пройдены все
+страницы групп, следующее открытие может перечитать одну страницу с
+неполной группой. Противоречащие друг другу составы групп останавливают
+загрузку. После подтверждённой
+последней страницы полная выборка заменяет предыдущий снимок. Число групп
+задаёт границу пагинации, а издания учитываются по точным Spotify ID.
+
+Для проверки `live_spotify_album_availability`
 `MEDIADEKA_SPOTIFY_ALBUM_REFERENCE` задаёт до четырёх публичных изданий
 с полем `id` и упорядоченным массивом пар `[id, playable]`
 в `recordings`. Публичная доступность служит ориентиром, поскольку она
 может отличаться от доступности для страны аккаунта. В отчёте сохраняются
-число групп, число уникальных ID изданий, признак частичной дискографии,
 порядок и номера недоступных дорожек. Альбомы обозначаются номерами
 входных примеров.
+
+`live_spotify_discography_continues_to_exact_terminal_page` читает до
+двенадцати страниц одного публичного артиста через сохранённое подключение
+из того же изолированного профиля. Проверка сверяет оба направления разницы
+между списком изданий Mediadeka и ID в последовательных исходных страницах.
+Транспортная ошибка или отсутствие последней страницы фиксируется как
+частичный результат. После первой ошибки аккаунт повторно не используется.
 
 `live_catalog_release_sample` читает до 16 изданий через сохранённые
 подключения из изолированного снимка профиля. `MEDIADEKA_CATALOG_TEST_PROFILE`
