@@ -26,6 +26,7 @@ pub(super) struct CatalogServer {
 }
 
 pub(super) enum Response {
+    RejectCertificate,
     Immediate(Vec<u8>),
     Rss {
         bytes: Vec<u8>,
@@ -119,6 +120,13 @@ fn accept(listener: &TcpListener) -> TcpStream {
 
 fn serve(socket: TcpStream, config: &Arc<ServerConfig>, response: Response) {
     let (body, mime, target_sender, gate) = match response {
+        Response::RejectCertificate => {
+            let mut socket = socket;
+            let mut session = ServerConnection::new(Arc::clone(config)).unwrap();
+            let error = session.complete_io(&mut socket).unwrap_err();
+            assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+            return;
+        }
         Response::Immediate(bytes) => (bytes, "application/json", None, None),
         Response::Rss {
             bytes,

@@ -489,6 +489,7 @@ fn http_original_retries_in_a_fresh_process_and_imports_exactly_once() {
 #[test]
 #[ignore = "live HTTPS transfer of the project's generated tone with bundled libmpv"]
 fn https_original_imports_the_pinned_public_fixture_and_survives_revocation() {
+    assert_eq!(env::var("MEDIADEKA_ACCEPT_NATIVE_AUDIO").as_deref(), Ok("1"));
     let profile = tempfile::tempdir().unwrap();
     let manifest = profile.path().join("approved.json");
     let mut document = grant(&witness(), 1);
@@ -516,4 +517,6 @@ fn https_original_imports_the_pinned_public_fixture_and_survives_revocation() {
     assert_eq!(store.local_library_tracks().unwrap().len(), 1);
     let track = playable(profile.path(), ids[0]).unwrap();
     assert_eq!(fs::read(track.library_file().unwrap()).unwrap(), FLAC);
+    drop(store);
+    acceptance::verify_native_playback(profile.path(), ids[0]);
 }
