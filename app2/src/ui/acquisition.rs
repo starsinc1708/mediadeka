@@ -276,6 +276,7 @@ impl AcquisitionUi {
     }
 
     fn clear_preview(&mut self) {
+        self.selection_jump = false;
         self.preview = None;
         self.preview_pin = None;
         self.reset_selection(0);
@@ -499,6 +500,7 @@ impl MainView {
             &pane.pin.read(cx).text(),
         ) else {
             pane.notice = Some((crate::tr!("acq.bad-pin").to_owned(), Tone::ValidationError));
+            pane.selection_jump = true;
             cx.notify();
             return;
         };

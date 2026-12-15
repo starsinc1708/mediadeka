@@ -60,6 +60,9 @@ impl MainView {
                     .children(self.acquisition_connected_catalog_options(editable, cx))
             })
             .child(self.acquisition_sources(editable, false, cx))
+            .when(pane.preview.is_some(), |section| {
+                section.child(self.acquisition_selection_anchor(cx))
+            })
             .when_some(pane.notice.as_ref(), |section, (message, tone)| {
                 let message = if matches!(tone, Tone::Error)
                     && !pane.technical_details
@@ -72,9 +75,7 @@ impl MainView {
                 section.child(presentation::state("acq-notice", message, *tone, cx))
             })
             .when_some(pane.preview.as_deref(), |section, preview| {
-                section
-                    .child(self.acquisition_selection_anchor(cx))
-                    .child(self.acquisition_selection(preview, editable, cx))
+                section.child(self.acquisition_selection(preview, editable, cx))
             })
             .child(self.acquisition_queue(editable, cx))
     }
@@ -88,6 +89,14 @@ impl MainView {
         let editable = interactive && pane.task.is_none() && !pane.network.approving;
         presentation::subgroup(cx)
             .child(presentation::note(crate::tr!("acq.description"), cx))
+            .when(pane.request.is_some(), |section| {
+                section.child(self.acquisition_discovery(interactive, cx))
+            })
+            .child(self.acquisition_network_catalogs(interactive, cx))
+            .child(self.acquisition_sources(editable, true, cx))
+            .when(pane.preview.is_some(), |section| {
+                section.child(self.acquisition_selection_anchor(cx))
+            })
             .when_some(pane.notice.as_ref(), |section, (message, tone)| {
                 section.child(presentation::state(
                     "acq-notice",
@@ -96,15 +105,8 @@ impl MainView {
                     cx,
                 ))
             })
-            .when(pane.request.is_some(), |section| {
-                section.child(self.acquisition_discovery(interactive, cx))
-            })
-            .child(self.acquisition_network_catalogs(interactive, cx))
-            .child(self.acquisition_sources(editable, true, cx))
             .when_some(pane.preview.as_deref(), |section, preview| {
-                section
-                    .child(self.acquisition_selection_anchor(cx))
-                    .child(self.acquisition_selection(preview, editable, cx))
+                section.child(self.acquisition_selection(preview, editable, cx))
             })
             .child(self.acquisition_queue(editable, cx))
             .child(
