@@ -155,6 +155,20 @@ GO/NO-GO. Владелец проверяет следующие вопросы;
 локально, workspace и 11 проектов Mediadeka доступны, TIM-28 обновлён
 результатами PR #91 без закрытия внешних критериев.
 
+## Измерение вывода кадров Windows
+
+[TIM-30](https://linear.app/timofey-argus/issue/TIM-30) · [#30](https://github.com/starsinc1708/mediadeka/issues/30) ·
+[методика](quality/performance-baseline.md#фактическое-предъявление-кадров).
+
+`WAITING_FOR_ACCESS` только для фактического предъявления. На 15 декабря
+2026 доступна Radeon RX 6600M, драйвер 32.0.21036.18, 144 Гц. PresentMon
+отсутствует в PATH. Текущий процесс не имеет прав администратора или группы
+Performance Log Users для [записи системной трассы ETW](https://learn.microsoft.com/en-us/windows/win32/api/evntrace/nf-evntrace-starttracew).
+Для проверки нужен стенд с разрешённым сбором PresentMon либо запись
+PresentMon владельцем для того же EXE и прогона. Для сравнения частот нужны
+доступные режимы 60 и 120 Гц. Права и режим экрана не менялись.
+Локальные измерения GPUI, памяти и работы в фоне выполняются отдельно.
+
 ## Получение разрешённой музыки без подписки
 
 [TIM-186](https://linear.app/timofey-argus/issue/TIM-186) · [#60](https://github.com/starsinc1708/mediadeka/issues/60) · [Контракт](media/torrent-acquisition.md).
