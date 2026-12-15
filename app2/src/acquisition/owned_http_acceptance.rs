@@ -680,13 +680,18 @@ fn guest_catalog_imports_the_reviewed_goldberg_recording() {
             .count(),
         31
     );
-    let track = release
+    let row = release
         .related
         .iter()
         .find(|row| row.disc_track == Some((1, 5)))
         .unwrap();
+    assert_eq!(row.year, Some(2016));
+    let track = crate::music::independent::detail(&row.link, "US", &AtomicBool::new(false))
+        .unwrap()
+        .item;
     assert_eq!(track.link.id, "1162186116");
     assert_eq!(track.title, TITLE);
+    assert_eq!(track.year, Some(2012));
     let query = TorrentSearchQuery {
         artist: track.artists.first().cloned(),
         album: track.album.clone(),
@@ -703,6 +708,15 @@ fn guest_catalog_imports_the_reviewed_goldberg_recording() {
     let preview = preview(&manifest).unwrap();
     assert!(install_catalog(profile, &preview, &"0".repeat(64)).is_err());
     install_catalog(profile, &preview, &pin).unwrap();
+    let different_year = TorrentSearchQuery {
+        year: Some(2016),
+        ..query.clone()
+    };
+    assert!(
+        search_authorized_tracks(profile, &different_year)
+            .unwrap()
+            .is_empty()
+    );
     let hits = search_authorized_tracks(profile, &query).unwrap();
     let [hit] = hits.as_slice() else {
         panic!("Expected one reviewed original for the exact Goldberg track");
@@ -713,7 +727,9 @@ fn guest_catalog_imports_the_reviewed_goldberg_recording() {
     assert!(picker.preview.is_owned_http());
     assert!(accept_search_hit(profile, hit, &[0], false).is_err());
     assert!(snapshot(profile).unwrap().is_empty());
-    println!("Guest edition 1162185845, position 1/5, wrong pin and missing consent rejected");
+    println!(
+        "Guest position 1/5, recording 1162186116 (2012); 2016 edition label, wrong pin and missing consent rejected"
+    );
 
     let accepted = accept_search_hit(profile, hit, &[0], true).unwrap();
     let [id] = accepted.as_slice() else {
