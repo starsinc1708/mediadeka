@@ -90,6 +90,21 @@ impl Filter {
     }
 }
 
+impl Detail {
+    pub(in crate::ui::music) fn spotify_discography_partial(&self) -> bool {
+        self.artist.as_ref().is_some_and(|profile| {
+            profile.sources.iter().any(|source| {
+                source.page.reference.provider == ProviderId::Spotify
+                    && !source
+                        .page
+                        .artist_details
+                        .as_ref()
+                        .is_some_and(|details| details.releases_extended)
+            })
+        })
+    }
+}
+
 impl MainView {
     pub(in crate::ui::music) fn artist_releases(
         &self,
@@ -100,21 +115,13 @@ impl MainView {
         cx: &Context<Self>,
     ) -> Option<Div> {
         let profile = detail.artist.as_ref()?;
-        if profile.releases.is_empty() {
-            return None;
-        }
         let filters = &detail.release_filters;
         let spotify_partial = !self.music_request_pending()
             && (filters.sources.is_empty() || filters.sources.contains(&ProviderId::Spotify))
-            && profile.sources.iter().any(|source| {
-                source.page.reference.provider == ProviderId::Spotify
-                    && !source.page.releases.is_empty()
-                    && !source
-                        .page
-                        .artist_details
-                        .as_ref()
-                        .is_some_and(|details| details.releases_extended)
-            });
+            && detail.spotify_discography_partial();
+        if profile.releases.is_empty() && !spotify_partial {
+            return None;
+        }
         let providers = detail.discography.sources.union(&filters.sources).copied();
         let show_sources = detail.discography.sources.len() > 1 || !filters.sources.is_empty();
         let source_controls = std::iter::once((
@@ -243,7 +250,7 @@ impl MainView {
                                 .child(label),
                         )
                     })
-                    .when(release_count == 0, |section| {
+                    .when(release_count == 0 && !spotify_partial, |section| {
                         let message = if profile.releases.is_empty() && self.music_request_pending()
                         {
                             crate::tr!("catalog.loading-releases")

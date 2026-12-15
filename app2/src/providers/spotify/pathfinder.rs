@@ -36,6 +36,7 @@ enum Operation {
     BrowsePage,
     Search,
     Artist,
+    ArtistDiscographyOverview,
     ArtistDiscography { offset: usize },
     Album { offset: usize },
 }
@@ -47,6 +48,7 @@ impl Operation {
             Self::BrowsePage => "browsePage",
             Self::Search => "searchDesktop",
             Self::Artist => "queryArtistOverview",
+            Self::ArtistDiscographyOverview => "queryArtistDiscographyOverview",
             Self::ArtistDiscography { .. } => "queryArtistDiscographyAll",
             Self::Album { .. } => "getAlbum",
         }
@@ -89,6 +91,9 @@ impl Operation {
                 "uri": format!("spotify:artist:{argument}"),
                 "locale": "",
                 "preReleaseV2": true,
+            }),
+            Self::ArtistDiscographyOverview => json!({
+                "uri": format!("spotify:artist:{argument}"),
             }),
             Self::ArtistDiscography { offset } => json!({
                 "uri": format!("spotify:artist:{argument}"),
@@ -141,6 +146,13 @@ pub(super) async fn search(session: &Session, term: &str) -> Result<Value, Provi
 
 pub(super) async fn artist(session: &Session, id: &str) -> Result<Value, ProviderError> {
     catalog_query(session, Operation::Artist, id).await
+}
+
+pub(super) async fn artist_discography_overview(
+    session: &Session,
+    id: &str,
+) -> Result<Value, ProviderError> {
+    catalog_query(session, Operation::ArtistDiscographyOverview, id).await
 }
 
 pub(super) async fn artist_discography_page(

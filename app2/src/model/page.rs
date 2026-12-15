@@ -110,9 +110,9 @@ pub(crate) struct ArtistReleaseProgress {
 pub(crate) struct SpotifyDiscographyProgress {
     pub next_offset: usize,
     pub total_groups: usize,
-    pub group_ids: BTreeSet<String>,
     pub release_ids: BTreeSet<String>,
-    pub incomplete_releases: bool,
+    pub incomplete_pages: BTreeMap<usize, Vec<BTreeSet<String>>>,
+    pub last_retried_offset: Option<usize>,
 }
 
 impl ArtistDetails {

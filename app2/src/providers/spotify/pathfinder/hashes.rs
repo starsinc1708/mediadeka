@@ -24,10 +24,12 @@ const REGISTRY_MAX_OPERATIONS: usize = 32;
 
 static DISCOVERY: Semaphore = Semaphore::const_new(1);
 static BUNDLE: Mutex<Option<(Instant, Arc<String>)>> = Mutex::new(None);
+static ARTIST_BUNDLE: Mutex<Option<(Instant, Arc<String>)>> = Mutex::new(None);
 static HOME: Mutex<Option<Discovered>> = Mutex::new(None);
 static BROWSE: Mutex<Option<Discovered>> = Mutex::new(None);
 static SEARCH: Mutex<Option<Discovered>> = Mutex::new(None);
 static ARTIST: Mutex<Option<Discovered>> = Mutex::new(None);
+static ARTIST_DISCOGRAPHY_OVERVIEW: Mutex<Option<Discovered>> = Mutex::new(None);
 static ARTIST_DISCOGRAPHY: Mutex<Option<Discovered>> = Mutex::new(None);
 static ALBUM: Mutex<Option<Discovered>> = Mutex::new(None);
 
@@ -43,6 +45,7 @@ pub(super) async fn get(operation: Operation, rejected: Option<String>) -> Optio
         Operation::BrowsePage => &BROWSE,
         Operation::Search => &SEARCH,
         Operation::Artist => &ARTIST,
+        Operation::ArtistDiscographyOverview => &ARTIST_DISCOGRAPHY_OVERVIEW,
         Operation::ArtistDiscography { .. } => &ARTIST_DISCOGRAPHY,
         Operation::Album { .. } => &ALBUM,
     };
@@ -100,13 +103,19 @@ async fn run_discovery<T: Send + 'static>(
 
 fn discover(operation: Operation) -> Option<String> {
     let agent = crate::providers::transport::agent();
-    if matches!(operation, Operation::ArtistDiscography { .. }) {
-        let page = public_text(&agent, SPOTIFY_WEB, PAGE_LIMIT)?;
-        let route = public_text(&agent, &artist_routes_bundle(&page)?, PAGE_LIMIT)?;
+    if matches!(
+        operation,
+        Operation::ArtistDiscographyOverview | Operation::ArtistDiscography { .. }
+    ) {
+        let route = bundle_script(&agent, &ARTIST_BUNDLE, artist_routes_bundle, PAGE_LIMIT)?;
         return query_hash(&route, operation.name()).map(str::to_owned);
     }
-    if let Some(script) = bundle_script(&agent)
-        && let Some(hash) = query_hash(&script, operation.name())
+    if let Some(script) = bundle_script(
+        &agent,
+        &BUNDLE,
+        |page| desktop_bundle(page).map(str::to_owned),
+        BUNDLE_LIMIT,
+    ) && let Some(hash) = query_hash(&script, operation.name())
     {
         return Some(hash.to_owned());
     }
@@ -118,17 +127,19 @@ fn discover(operation: Operation) -> Option<String> {
     registry_hash(&value, operation.name())
 }
 
-fn bundle_script(agent: &Agent) -> Option<Arc<String>> {
-    let cached = BUNDLE
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .clone();
+fn bundle_script(
+    agent: &Agent,
+    slot: &Mutex<Option<(Instant, Arc<String>)>>,
+    find: impl FnOnce(&str) -> Option<String>,
+    limit: u64,
+) -> Option<Arc<String>> {
+    let cached = slot.lock().unwrap_or_else(PoisonError::into_inner).clone();
     if let Some((_when, script)) = cached.filter(|(when, _)| when.elapsed() < MAX_AGE) {
         return Some(script);
     }
     let page = public_text(agent, SPOTIFY_WEB, PAGE_LIMIT)?;
-    let script = Arc::new(public_text(agent, desktop_bundle(&page)?, BUNDLE_LIMIT)?);
-    *BUNDLE.lock().unwrap_or_else(PoisonError::into_inner) =
+    let script = Arc::new(public_text(agent, &find(&page)?, limit)?);
+    *slot.lock().unwrap_or_else(PoisonError::into_inner) =
         Some((Instant::now(), Arc::clone(&script)));
     Some(script)
 }

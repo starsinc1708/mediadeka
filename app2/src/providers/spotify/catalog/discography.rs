@@ -21,6 +21,15 @@ pub(in crate::providers) fn extend_artist_releases(
     credentials: Option<&Credentials>,
     cancelled: &AtomicBool,
 ) -> Result<(), ProviderError> {
+    extend_observed(page, credentials, cancelled, |_, _| {})
+}
+
+pub(super) fn extend_observed(
+    page: &mut MusicPage,
+    credentials: Option<&Credentials>,
+    cancelled: &AtomicBool,
+    mut observe: impl FnMut(Option<usize>, &Value),
+) -> Result<(), ProviderError> {
     let Some(Credentials::Spotify {
         client_id,
         librespot: Some(saved),
@@ -34,12 +43,21 @@ pub(in crate::providers) fn extend_artist_releases(
     }
     let id = page.reference.id.clone();
     with_session(client_id, saved, cancelled, async |session| {
-        timeout(
-            BATCH_TIMEOUT,
-            extend_with(page, async |offset| {
-                pathfinder::artist_discography_page(session, &id, offset).await
-            }),
-        )
+        timeout(BATCH_TIMEOUT, async {
+            let total = if let Some(cursor) = progress(page) {
+                cursor.total_groups
+            } else {
+                let data = pathfinder::artist_discography_overview(session, &id).await?;
+                observe(None, &data);
+                overview_total(&page.reference, &data)?
+            };
+            extend_with(page, total, async |offset| {
+                let data = pathfinder::artist_discography_page(session, &id, offset).await?;
+                observe(Some(offset), &data);
+                Ok(data)
+            })
+            .await
+        })
         .await
         .map_err(|_| {
             ProviderError::new(
@@ -50,16 +68,32 @@ pub(in crate::providers) fn extend_artist_releases(
     })
 }
 
-pub(super) async fn extend_with(
+async fn extend_with(
     page: &mut MusicPage,
+    total_groups: usize,
     mut load: impl AsyncFnMut(usize) -> Result<Value, ProviderError>,
 ) -> Result<(), ProviderError> {
+    if let Some(cursor) = progress(page).filter(|cursor| cursor.next_offset == cursor.total_groups)
+    {
+        let next = cursor
+            .incomplete_pages
+            .keys()
+            .copied()
+            .find(|offset| cursor.last_retried_offset.is_none_or(|last| *offset > last))
+            .or_else(|| cursor.incomplete_pages.keys().next().copied());
+        if let Some(offset) = next {
+            let response = load(offset).await?;
+            apply_page(page, total_groups, offset, &response)?;
+        }
+        return Ok(());
+    }
     for _ in 0..PAGES_PER_BATCH {
         if progress(page).is_some_and(|cursor| cursor.next_offset == cursor.total_groups) {
             break;
         }
-        let response = load(progress(page).map_or(0, |cursor| cursor.next_offset)).await?;
-        apply_page(page, &response)?;
+        let offset = progress(page).map_or(0, |cursor| cursor.next_offset);
+        let response = load(offset).await?;
+        apply_page(page, total_groups, offset, &response)?;
     }
     Ok(())
 }
@@ -80,25 +114,47 @@ fn progress(page: &MusicPage) -> Option<&SpotifyDiscographyProgress> {
     page.artist_details.as_ref()?.spotify_discography.as_ref()
 }
 
-fn apply_page(page: &mut MusicPage, response: &Value) -> Result<(), ProviderError> {
+fn bound_all<'a>(reference: &ObjectRef, response: &'a Value) -> Result<&'a Value, ProviderError> {
     let artist = &response["artistUnion"];
-    if bound_artist_overview(response, &page.reference).is_none()
+    if bound_artist_overview(response, reference).is_none()
         && !(artist["__typename"] == "Artist" && artist["id"].is_null() && artist["uri"].is_null())
     {
         return Err(invalid_response(PROVIDER));
     }
-    let all = &artist["discography"]["all"];
-    let total_groups = count(all).ok_or_else(|| invalid_response(PROVIDER))?;
+    Ok(&artist["discography"]["all"])
+}
+
+fn count(value: &Value) -> Option<usize> {
+    value.as_u64()?.try_into().ok()
+}
+
+fn overview_total(reference: &ObjectRef, response: &Value) -> Result<usize, ProviderError> {
+    count(&bound_all(reference, response)?["totalCount"]).ok_or_else(|| invalid_response(PROVIDER))
+}
+
+fn apply_page(
+    page: &mut MusicPage,
+    total_groups: usize,
+    offset: usize,
+    response: &Value,
+) -> Result<(), ProviderError> {
+    let all = bound_all(&page.reference, response)?;
     let groups = all["items"]
         .as_array()
         .ok_or_else(|| invalid_response(PROVIDER))?;
     let prior = progress(page);
-    let offset = prior.map_or(0, |cursor| cursor.next_offset);
+    let rereading = prior
+        .and_then(|cursor| cursor.incomplete_pages.get(&offset))
+        .filter(|_| prior.is_some_and(|cursor| cursor.next_offset == total_groups));
     let end = offset.saturating_add(groups.len());
     if all
-        .get("offset")
-        .is_some_and(|value| value.as_u64() != Some(offset as u64))
+        .get("totalCount")
+        .is_some_and(|value| count(value) != Some(total_groups))
+        || all
+            .get("offset")
+            .is_some_and(|value| value.as_u64() != Some(offset as u64))
         || prior.is_some_and(|cursor| cursor.total_groups != total_groups)
+        || rereading.is_some_and(|previous| previous.len() != groups.len())
         || end > total_groups
         || (end < total_groups && groups.len() != pathfinder::ARTIST_DISCOGRAPHY_PAGE_SIZE)
         || groups.len() > pathfinder::ARTIST_DISCOGRAPHY_PAGE_SIZE
@@ -106,11 +162,11 @@ fn apply_page(page: &mut MusicPage, response: &Value) -> Result<(), ProviderErro
     {
         return Err(invalid_response(PROVIDER));
     }
-    let mut group_ids = BTreeSet::new();
+    let mut page_groups = Vec::new();
     let mut release_ids = BTreeSet::new();
     let mut releases = Vec::new();
-    let mut incomplete = prior.is_some_and(|cursor| cursor.incomplete_releases);
-    for group in groups {
+    let mut incomplete = false;
+    for (index, group) in groups.iter().enumerate() {
         let editions = &group["releases"];
         let items = editions["items"]
             .as_array()
@@ -123,27 +179,28 @@ fn apply_page(page: &mut MusicPage, response: &Value) -> Result<(), ProviderErro
             incomplete |= total > items.len() as u64;
         }
         incomplete |= editions.get("next").is_some_and(|next| !next.is_null());
+        let previous_group = rereading.map(|previous| &previous[index]);
         let mut ids = BTreeSet::new();
         for item in items {
             let (card, metadata) =
                 artist_release(item, &page.title).ok_or_else(|| invalid_response(PROVIDER))?;
-            if !ids.insert(card.id.clone()) {
+            if prior.is_some_and(|cursor| cursor.release_ids.contains(&card.id))
+                && !previous_group.is_some_and(|previous| previous.contains(&card.id))
+            {
                 return Err(invalid_response(PROVIDER));
             }
-            if release_ids.insert(card.id.clone()) {
-                releases.push((card, metadata));
+            if !release_ids.insert(card.id.clone()) {
+                return Err(invalid_response(PROVIDER));
             }
+            ids.insert(card.id.clone());
+            releases.push((card, metadata));
         }
-        let group_id = ids
-            .into_iter()
-            .next()
-            .ok_or_else(|| invalid_response(PROVIDER))?;
-        if prior.is_some_and(|cursor| cursor.group_ids.contains(&group_id))
-            || !group_ids.insert(group_id)
-        {
+        if ids.is_empty() || previous_group.is_some_and(|previous| !previous.is_subset(&ids)) {
             return Err(invalid_response(PROVIDER));
         }
+        page_groups.push(ids);
     }
+    let rereading = rereading.is_some();
     let details = page
         .artist_details
         .get_or_insert_with(ArtistDetails::default);
@@ -153,10 +210,17 @@ fn apply_page(page: &mut MusicPage, response: &Value) -> Result<(), ProviderErro
             total_groups,
             ..Default::default()
         });
-    cursor.next_offset = end;
-    cursor.group_ids.append(&mut group_ids);
+    if rereading {
+        cursor.last_retried_offset = Some(offset);
+    } else {
+        cursor.next_offset = end;
+    }
     cursor.release_ids.append(&mut release_ids);
-    cursor.incomplete_releases = incomplete;
+    if incomplete {
+        cursor.incomplete_pages.insert(offset, page_groups);
+    } else {
+        cursor.incomplete_pages.remove(&offset);
+    }
     let mut present: HashSet<_> = page.releases.iter().map(|card| card.id.clone()).collect();
     for (card, metadata) in releases {
         merge_metadata(&mut details.release_metadata, &card, metadata);
@@ -169,7 +233,8 @@ fn apply_page(page: &mut MusicPage, response: &Value) -> Result<(), ProviderErro
             page.releases.push(card);
         }
     }
-    details.releases_extended = end == total_groups && !incomplete;
+    details.releases_extended =
+        cursor.next_offset == total_groups && cursor.incomplete_pages.is_empty();
     if details.releases_extended {
         let ids = &cursor.release_ids;
         page.releases.retain(|card| ids.contains(&card.id));
@@ -182,10 +247,6 @@ fn apply_page(page: &mut MusicPage, response: &Value) -> Result<(), ProviderErro
 
 #[cfg(test)]
 mod tests;
-
-fn count(value: &Value) -> Option<usize> {
-    value["totalCount"].as_u64()?.try_into().ok()
-}
 
 fn merge_metadata(
     metadata: &mut std::collections::BTreeMap<String, ArtistReleaseMetadata>,

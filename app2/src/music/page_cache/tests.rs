@@ -386,15 +386,12 @@ fn spotify_artist_fallback_keeps_discography_until_confirmed_full_scan() {
             let mut release = fallback.data.releases[0].clone();
             release.id = "spotify:album:0000000000000000000001".into();
             page.releases.push(release);
-            let mut group_ids = std::collections::BTreeSet::new();
-            group_ids.insert(page.releases[0].id.clone());
             page.artist_details.as_mut().unwrap().spotify_discography =
                 Some(crate::model::SpotifyDiscographyProgress {
                     next_offset: 20,
                     total_groups: 21,
-                    release_ids: group_ids.clone(),
-                    group_ids,
-                    incomplete_releases: false,
+                    release_ids: [page.releases[0].id.clone()].into(),
+                    ..Default::default()
                 });
             Err(access_error(ErrorKind::Network, "fixture offline"))
         })
