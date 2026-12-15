@@ -11,6 +11,7 @@ pub(super) enum Tone {
     Neutral,
     Good,
     Caution,
+    ValidationError,
     Error,
 }
 
@@ -88,16 +89,13 @@ pub(super) fn state(
         Tone::Neutral => palette.dimmed().hsla(),
         Tone::Good => rgb(tokens::SUCCESS).into(),
         Tone::Caution => rgb(tokens::WARNING).into(),
-        Tone::Error => rgb(tokens::ERROR).into(),
+        Tone::Error | Tone::ValidationError => rgb(tokens::ERROR).into(),
     };
+    let alert = matches!(tone, Tone::Error | Tone::ValidationError);
     div()
         .id(gpui::ElementId::Name(id.clone()))
         .accessibility_id(id)
-        .role(if matches!(tone, Tone::Error) {
-            Role::Alert
-        } else {
-            Role::Status
-        })
+        .role(if alert { Role::Alert } else { Role::Status })
         .aria_label(label.clone())
         .flex()
         .min_w_0()
@@ -105,7 +103,7 @@ pub(super) fn state(
         .gap(px(space::SM))
         .text_size(px(text::CAPTION))
         .line_height(px(text::CAPTION * 1.4))
-        .text_color(if matches!(tone, Tone::Error) {
+        .text_color(if alert {
             palette.text()
         } else {
             palette.dimmed()

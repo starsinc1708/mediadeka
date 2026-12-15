@@ -59,21 +59,9 @@ impl MainView {
                     .children(self.acquisition_index_options(editable, cx))
                     .children(self.acquisition_connected_catalog_options(editable, cx))
             })
-            .child(
-                Chip::new("acq-manual-sources", crate::tr!("acq.manual-sources"))
-                    .size(Size::Sm)
-                    .tab_order(710)
-                    .checked(pane.manual_sources)
-                    .when(interactive, |chip| {
-                        chip.on_change(cx.listener(|view, _, _, cx| {
-                            let pane = &mut view.acquisition;
-                            pane.manual_sources = !pane.manual_sources;
-                            cx.notify();
-                        }))
-                    }),
-            )
-            .when(pane.manual_sources, |section| {
-                section.child(self.acquisition_manual_sources(editable, cx))
+            .child(self.acquisition_sources(editable, false, cx))
+            .when(pane.preview.is_some(), |section| {
+                section.child(self.acquisition_selection_anchor(cx))
             })
             .when_some(pane.notice.as_ref(), |section, (message, tone)| {
                 let message = if matches!(tone, Tone::Error)
@@ -87,9 +75,7 @@ impl MainView {
                 section.child(presentation::state("acq-notice", message, *tone, cx))
             })
             .when_some(pane.preview.as_deref(), |section, preview| {
-                section
-                    .child(self.acquisition_selection_anchor(cx))
-                    .child(self.acquisition_selection(preview, editable, cx))
+                section.child(self.acquisition_selection(preview, editable, cx))
             })
             .child(self.acquisition_queue(editable, cx))
     }
@@ -103,6 +89,14 @@ impl MainView {
         let editable = interactive && pane.task.is_none() && !pane.network.approving;
         presentation::subgroup(cx)
             .child(presentation::note(crate::tr!("acq.description"), cx))
+            .when(pane.request.is_some(), |section| {
+                section.child(self.acquisition_discovery(interactive, cx))
+            })
+            .child(self.acquisition_network_catalogs(interactive, cx))
+            .child(self.acquisition_sources(editable, true, cx))
+            .when(pane.preview.is_some(), |section| {
+                section.child(self.acquisition_selection_anchor(cx))
+            })
             .when_some(pane.notice.as_ref(), |section, (message, tone)| {
                 section.child(presentation::state(
                     "acq-notice",
@@ -111,15 +105,8 @@ impl MainView {
                     cx,
                 ))
             })
-            .when(pane.request.is_some(), |section| {
-                section.child(self.acquisition_discovery(interactive, cx))
-            })
-            .child(self.acquisition_network_catalogs(interactive, cx))
-            .child(self.acquisition_manual_sources(editable, cx))
             .when_some(pane.preview.as_deref(), |section, preview| {
-                section
-                    .child(self.acquisition_selection_anchor(cx))
-                    .child(self.acquisition_selection(preview, editable, cx))
+                section.child(self.acquisition_selection(preview, editable, cx))
             })
             .child(self.acquisition_queue(editable, cx))
             .child(
@@ -132,6 +119,46 @@ impl MainView {
                 )
                 .on_click(cx.listener(|view, _, _, cx| view.refresh_acquisition(cx))),
             )
+    }
+
+    fn acquisition_sources(&self, editable: bool, advanced: bool, cx: &Context<Self>) -> Div {
+        let pane = &self.acquisition;
+        let glass = self.glass_controls(cx);
+        let expanded = pane.manual_sources;
+        let actions = presentation::actions()
+            .child(
+                action(
+                    glass,
+                    "acq-open".into(),
+                    crate::tr!("acq.choose"),
+                    710,
+                    editable,
+                )
+                .on_click(cx.listener(|view, _, _, cx| view.choose_acquisition(cx))),
+            )
+            .when(!advanced, |row| {
+                let label = if expanded {
+                    crate::tr!("acq.hide-manual-sources")
+                } else {
+                    crate::tr!("acq.manual-sources")
+                };
+                row.child(
+                    action(glass, "acq-manual-sources".into(), label, 710, editable).on_click(
+                        cx.listener(move |view, _, _, cx| {
+                            view.acquisition.manual_sources = !expanded;
+                            cx.notify();
+                        }),
+                    ),
+                )
+            });
+        presentation::stack()
+            .child(actions)
+            .when(advanced || expanded, |section| {
+                section.child(self.acquisition_manual_sources(editable, cx))
+            })
+            .when(advanced || !pane.catalogs.is_empty(), |section| {
+                section.child(self.acquisition_catalogs(editable, advanced, cx))
+            })
     }
 
     fn acquisition_manual_sources(&self, editable: bool, cx: &Context<Self>) -> Div {
@@ -165,19 +192,8 @@ impl MainView {
                         .on_click(
                             cx.listener(|view, _, _, cx| view.intake_registered_source(true, cx)),
                         ),
-                    )
-                    .child(
-                        action(
-                            glass,
-                            "acq-open".into(),
-                            crate::tr!("acq.choose"),
-                            713,
-                            editable,
-                        )
-                        .on_click(cx.listener(|view, _, _, cx| view.choose_acquisition(cx))),
                     ),
             )
-            .child(self.acquisition_catalogs(editable, cx))
             .child(self.acquisition_catalog_export(editable, cx))
     }
 

@@ -74,6 +74,7 @@ impl MainView {
                             pane.preview = Some(Arc::new(preview));
                             pane.preview_pin = Some(pin);
                             pane.reset_selection(0);
+                            pane.selection_jump = true;
                             pane.pin.update(cx, |input, cx| input.set_text("", cx));
                         }
                         Ok(None) => {
@@ -104,7 +105,8 @@ impl MainView {
         };
         let Some(pin) = approved_pin(&preview.catalog_digest, None, &pane.pin.read(cx).text())
         else {
-            pane.notice = Some((crate::tr!("acq.bad-pin").into(), Tone::Error));
+            pane.notice = Some((crate::tr!("acq.bad-pin").into(), Tone::ValidationError));
+            pane.selection_jump = true;
             cx.notify();
             return;
         };
@@ -129,6 +131,7 @@ impl MainView {
                             pane.preview = Some(Arc::new(saved));
                             pane.preview_pin = Some(catalog.pin);
                             pane.reset_selection(0);
+                            pane.selection_jump = true;
                             pane.pin.update(cx, |input, cx| input.set_text("", cx));
                             pane.notice =
                                 Some((crate::tr!("acq.catalog-saved").into(), Tone::Good));
@@ -250,6 +253,7 @@ impl MainView {
                             pane.preview = Some(Arc::new(preview));
                             pane.preview_pin = None;
                             pane.reset_selection(0);
+                            pane.selection_jump = true;
                             pane.pin.update(cx, |input, cx| input.set_text("", cx));
                         }
                         Err(error) => {
