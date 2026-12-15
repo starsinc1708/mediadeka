@@ -11,6 +11,29 @@ sources:
 
 ## 0.4.0 Beta · 15 декабря 2026
 
+TIM-165 / TIM-149 · LEAD · `codex/TIM-165-beta-local-library`.
+База [PR #152](https://github.com/starsinc1708/mediadeka/pull/152) в main
+`b2e4f749`, дерево установщика `eebc69ab` совпало с main. Сборка для
+нативной приёмки ниже использует capture,embedded-dxbc и libmpv/null.
+
+- На `8d9cba61` после открытия импорта из пустой медиатеки фокус получала
+  страница. В `16c1791b` клавиатура открывает меню, выбирает папку и
+  возвращает фокус кнопке импорта. Проверены обе геометрии гостевой оболочки
+  и три геометрии каталога. Статическое ревью APPROVED, строгий Clippy,
+  fmt, architecture/docs/comments прошли. Изолированные профили и отчёт
+  в `~/.codex/mediadeka-build/beta040-integration/evidence/16c1791b225dd825e67302092be848509872fbd5/TIM-165`.
+  SHA-256 capture-window.exe при проверке
+  `9aa5dc0af462594c6c1300a9ff0efed7cb5814fe9bfe27d4c1ca467d310f671a`.
+- На базе статус локальной волны был за пределами окна при 800×400.
+  В `c59f868d` проверены видимые границы сообщения и фокус на «Для вас»
+  при 96 и 144 DPI, в широком окне и на компактном «Обзоре». Кадры и
+  provenance в `E:/mediadeka-build/beta040-c1/evidence/tim149-wave-notice-c59f868d`.
+  Сценарий проверяет исчерпание на двух WAV. Ошибка пополнения и смена
+  языка в момент сообщения требуют отдельной проверки.
+
+Объединено в `f07e3337`. Дальше проверить совместную сборку и CI.
+Установщик на `eebc69ab` не содержит этих изменений.
+
 TIM-64 · LEAD · `codex/TIM-64-beta-profile` в
 `~/.codex/worktrees/beta-64-smoke/mediadeka-open` на базе
 [PR #151](https://github.com/starsinc1708/mediadeka/pull/151) `b50c45b2`.
