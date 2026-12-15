@@ -5,7 +5,7 @@ use mediadeka::MainView;
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde_json::{Value, json};
 
-use super::super::render_image;
+use super::super::{render_image, sound::accessibility};
 use super::{
     QUEUE_LIST, Scene, activate_accessibility, by_element, focus, focused, luminance, named,
     native_dpi_change, node, node_label, press, queue_candidate, require, snapshot, wait,
@@ -271,12 +271,12 @@ async fn exercise(
     }
     require(
         footer.iter().all(|item| {
-            item["focus_changes_above_player"]
+            item["focus_changes_in_sidebar"]
                 .as_u64()
                 .is_some_and(|count| count > 0)
                 && item["focus_changes_inside_player"] == 0
         }),
-        &format!("Фокус нижних пунктов меню должен оставаться выше плеера: {footer:?}"),
+        &format!("Фокус нижних пунктов меню должен оставаться в боковой панели: {footer:?}"),
     )?;
     require(
         // At the fractional width, a few blended pixels on the translucent
@@ -513,40 +513,71 @@ fn inspect_sidebar_footer(
     cx: &mut AsyncApp,
 ) -> gpui::Result<Vec<Value>> {
     let raw = window.into();
-    let geometry = Geometry::from(window.update(cx, |view, window, _| {
-        view.fluid_glass_geometry_for_capture(window)
-    })?);
-    let sidebar_right = (geometry.inset + geometry.rail).floor() as u32;
-    let player_top = (scene.height - geometry.inset - geometry.player).ceil() as u32;
-    let base = render_image(raw, scene, cx)?;
     let mut observations = Vec::new();
     for (id, label) in [
-        ("home-space-select", "Источники музыки"),
+        ("library-source-select", "Источники музыки"),
         ("home-settings", "Настройки"),
     ] {
-        focus(raw, &named(id), cx)?;
-        let tree = snapshot(raw, cx)?;
+        let stem = format!("resize-{}x{}-focused-{id}", scene.width, scene.height);
+        window.update(cx, |_, window, cx| window.blur(cx))?;
         require(
-            node_label(&tree, id).is_some_and(|name| name.contains(label)),
-            &format!("Отсутствует доступное имя нижнего пункта меню {id}."),
+            focused(&snapshot(raw, cx)?).is_none(),
+            "Кадр для сравнения должен быть без клавиатурного фокуса.",
         )?;
-        let frame = render_image(raw, scene, cx)?;
-        let changed = |rows| {
-            changed_pixels(
-                &base,
-                &frame,
-                geometry.inset.ceil() as u32..sidebar_right,
-                rows,
+        let base = render_image(raw, scene, cx)?;
+        let (geometry, player) = window.update(cx, |view, window, cx| {
+            (
+                Geometry::from(view.fluid_glass_geometry_for_capture(window)),
+                view.player_layout_for_capture(cx).0,
             )
-        };
-        let name = format!("resize-{}x{}-focused-{id}.png", scene.width, scene.height);
+        })?;
+        let bounds = [player.left(), player.top(), player.right(), player.bottom()].map(f32::from);
+        let sidebar_right = geometry.inset + geometry.rail;
+        let expected = [
+            sidebar_right,
+            scene.height - geometry.inset - geometry.player,
+            scene.width - geometry.inset,
+            scene.height - geometry.inset,
+        ];
+        require(
+            bounds
+                .into_iter()
+                .zip(expected)
+                .all(|(value, expected)| (value - expected).abs() <= 1.),
+            &format!("Границы плеера {bounds:?} должны совпасть с геометрией окна {expected:?}."),
+        )?;
+        let [left, top, right, bottom] = bounds;
+        let base_name = format!("{stem}-before.png");
+        base.save(output.join(&base_name))?;
+        let target = named(id);
+        focus(raw, &target, cx)?;
+        let frame = render_image(raw, scene, cx)?;
+        let tree = accessibility(raw, &output.join(format!("{stem}-a11y.json")), cx)?;
+        require(
+            node_label(&tree, id).is_some_and(|name| name.contains(label))
+                && focused(&tree) == Some(target.as_str()),
+            &format!("Нижний пункт меню {id} должен сохранить фокус и доступное имя."),
+        )?;
+        let name = format!("{stem}.png");
         frame.save(output.join(&name))?;
         observations.push(json!({
             "client_px": [scene.width as u32, scene.height as u32],
             "element": id,
+            "unfocused_frame": base_name,
             "frame": name,
-            "focus_changes_above_player": changed(0..player_top),
-            "focus_changes_inside_player": changed(player_top..frame.height()),
+            "player_bounds_dip": bounds,
+            "focus_changes_in_sidebar": changed_pixels(
+                &base,
+                &frame,
+                geometry.inset.ceil() as u32..sidebar_right.floor() as u32,
+                0..frame.height(),
+            ),
+            "focus_changes_inside_player": changed_pixels(
+                &base,
+                &frame,
+                left.ceil() as u32..right.floor() as u32,
+                top.ceil() as u32..bottom.floor() as u32,
+            ),
         }));
     }
     let albums = if scene.height >= FULL_NAV_HEIGHT {
