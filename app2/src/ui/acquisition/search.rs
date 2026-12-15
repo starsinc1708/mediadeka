@@ -334,7 +334,7 @@ mod tests {
         for hit in hits {
             let picker = acquisition::release_picker(dir, &hit).unwrap();
             assert_eq!(
-                picker.preview.is_owned_http(),
+                picker.preview.owned_http.is_some(),
                 hit.catalog_pin == source.catalog_digest
             );
             assert!(acquisition::accept_search_hit(dir, &hit, &hit.file_indices, false).is_err());
