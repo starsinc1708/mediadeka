@@ -285,6 +285,7 @@ async fn capture_settings(
     view.update(cx, |view, window, cx| {
         view.show_settings_for_capture(window, cx)
     })?;
+    super::settings::open_section(raw, "settings-downloads-shortcut", cx)?;
     let first = scene.name == SCENES[0].name;
     let changed = if first {
         ProviderId::SoundCloud

@@ -73,6 +73,14 @@ fn failure_backs_off_without_blocking_the_second_occurrence_and_retries_are_boun
     }
     assert_eq!(first.ticket.snapshot(), PreparationStatus::Unavailable);
     assert!(!first.ticket.needs_work(Instant::now() + RETRY_DELAY));
+    prefetch.replace(
+        vec![recording(1), recording(2)],
+        true,
+        SourcePreference::Automatic,
+    );
+    assert!(prefetch.pending().is_empty());
+    assert_eq!(first.ticket.snapshot(), PreparationStatus::Unavailable);
+    assert!(!first.ticket.0.cancelled.load(Ordering::Acquire));
 }
 
 #[test]
@@ -113,18 +121,28 @@ fn keeps_two_actual_occurrences_and_reuses_one_ticket_for_duplicate_recordings()
 }
 
 #[test]
-fn completed_attempts_are_eligible_for_one_renewal_in_the_final_window() {
+fn expired_audio_is_eligible_for_renewal_in_the_final_window() {
     let (mut prefetch, _wake) = test_prefetch();
-    prefetch.replace(vec![recording(1)], false, SourcePreference::Automatic);
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("renewed.wav");
+    std::fs::write(&path, b"fixture audio").unwrap();
+    let entry = entry(1, Some(Media::File(path)));
+    prefetch.replace(vec![entry.clone()], false, SourcePreference::Automatic);
     let initial = start_pending(&prefetch);
-    initial.ticket.state().completed = true;
+    initial.ticket.finish(prepare(
+        &entry,
+        &initial.ticket.0.cancelled,
+        &SourcePreference::Automatic,
+    ));
+    initial.ticket.state().value.as_mut().unwrap().expires = Instant::now();
+    assert_eq!(initial.ticket.snapshot(), PreparationStatus::Waiting);
 
-    prefetch.replace(vec![recording(1)], false, SourcePreference::Automatic);
+    prefetch.replace(vec![entry.clone()], false, SourcePreference::Automatic);
     assert!(prefetch.pending().is_empty());
-    prefetch.replace(vec![recording(1)], true, SourcePreference::Automatic);
+    prefetch.replace(vec![entry.clone()], true, SourcePreference::Automatic);
     assert_eq!(start_pending(&prefetch).entry.index, 1);
     assert!(initial.ticket.0.cancelled.load(Ordering::Acquire));
-    prefetch.replace(vec![recording(1)], true, SourcePreference::Automatic);
+    prefetch.replace(vec![entry], true, SourcePreference::Automatic);
     assert!(prefetch.pending().is_empty());
 }
 
@@ -161,9 +179,10 @@ fn foreground_load_cancels_running_work_and_keeps_unstarted_work_suspended() {
 
 #[test]
 fn warms_file_bytes_and_drops_expired_audio() {
-    let file = tempfile::NamedTempFile::new().unwrap();
-    std::fs::write(file.path(), b"fixture audio").unwrap();
-    let entry = entry(1, Some(Media::File(file.path().to_path_buf())));
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("prepared.wav");
+    std::fs::write(&path, b"fixture audio").unwrap();
+    let entry = entry(1, Some(Media::File(path.clone())));
     let ticket = Ticket::default();
     ticket.finish(prepare(
         &entry,
@@ -171,10 +190,39 @@ fn warms_file_bytes_and_drops_expired_audio() {
         &SourcePreference::Automatic,
     ));
     assert_eq!(ticket.snapshot(), PreparationStatus::AudioReady);
+    assert_eq!(ticket.ready().is_some(), cfg!(windows));
+    if !cfg!(windows) {
+        ticket.state().value.as_mut().unwrap().stream.source = SoundSource::Cached;
+        assert!(ticket.ready().is_some());
+        ticket
+            .state()
+            .value
+            .as_mut()
+            .unwrap()
+            .stream
+            .content_version = crate::model::ContentVersion::Explicit;
+        assert!(ticket.ready().is_none());
+    }
     ticket.state().value.as_mut().unwrap().expires = Instant::now();
     assert!(ticket.ready().is_none());
     assert_eq!(ticket.snapshot(), PreparationStatus::Waiting);
     assert!(ticket.state().value.is_none());
+
+    ticket.finish(prepare(
+        &entry,
+        &ticket.0.cancelled,
+        &SourcePreference::Automatic,
+    ));
+    #[cfg(windows)]
+    assert!(std::fs::OpenOptions::new().write(true).open(&path).is_err());
+    Task {
+        entry: Arc::new(entry),
+        ticket: ticket.clone(),
+        preference: SourcePreference::Automatic,
+    }
+    .cancel();
+    assert!(ticket.state().value.is_none());
+    assert!(std::fs::OpenOptions::new().write(true).open(&path).is_ok());
 }
 
 #[test]

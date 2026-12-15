@@ -195,6 +195,13 @@ fn source_profile_label(provider: ProviderId, profile: &str) -> String {
 }
 
 impl MainView {
+    pub(super) fn ensure_sound_settings(&mut self, cx: &mut Context<Self>) {
+        let sound = &self.sound_settings;
+        if sound.preferences.is_none() && sound.task.is_none() && sound.pending.is_none() {
+            self.load_sound_settings(cx);
+        }
+    }
+
     pub(in crate::ui) fn load_sound_settings(&mut self, cx: &mut Context<Self>) {
         self.run_sound_settings(Work::Load, cx);
         self.refresh_sound_source_accounts(cx);
@@ -365,6 +372,7 @@ impl MainView {
     pub(super) fn sound_settings(
         &self,
         interactive: bool,
+        advanced: bool,
         window: &Window,
         cx: &Context<Self>,
     ) -> Div {
@@ -376,6 +384,12 @@ impl MainView {
             .flex_col()
             .gap(px(space::MD))
             .when_some(settings.preferences.as_ref(), |section, preferences| {
+                if advanced {
+                    return section
+                        .child(self.sound_signal_summary(cx))
+                        .child(self.source_priority_setting(preferences, enabled, glass, cx))
+                        .child(self.playback_policy_settings(preferences, enabled, glass, cx));
+                }
                 section
                     .child(presentation::intro(
                         crate::tr!("settings.sound.output-heading"),
@@ -383,7 +397,6 @@ impl MainView {
                         cx,
                     ))
                     .child(self.sound_device_controls(interactive, glass, window, cx))
-                    .child(self.sound_signal_summary(cx))
                     .child(self.output_mode_setting(preferences, enabled, glass, cx))
                     .child(
                         div()
@@ -399,8 +412,7 @@ impl MainView {
                                 crate::tr!("settings.sound.playback-description"),
                                 cx,
                             ))
-                            .child(self.source_priority_setting(preferences, enabled, glass, cx))
-                            .child(self.playback_policy_settings(preferences, enabled, glass, cx))
+                            .child(self.playback_quality_setting(preferences, enabled, glass, cx))
                             .child(self.transition_settings(preferences, enabled, glass, cx))
                             .child(self.normalization_setting(preferences, enabled, glass, cx))
                             .child(self.uncensored_setting(preferences, enabled, glass, cx)),
@@ -1032,6 +1044,59 @@ impl MainView {
                     .text_size(px(text::METADATA))
                     .text_color(secondary())
                     .child(description),
+            )
+    }
+
+    fn playback_quality_setting(
+        &self,
+        preferences: &SoundPreferences,
+        enabled: bool,
+        glass: Material,
+        cx: &Context<Self>,
+    ) -> Div {
+        presentation::stack()
+            .child(presentation::intro(
+                crate::tr!("settings.playback.quality"),
+                crate::tr!("settings.playback.quality-help"),
+                cx,
+            ))
+            .child(
+                presentation::actions().children(
+                    [
+                        (
+                            false,
+                            "settings-playback-quality-auto",
+                            crate::tr!("settings.playback.quality-auto"),
+                        ),
+                        (
+                            true,
+                            "settings-playback-quality-economy",
+                            crate::tr!("settings.playback.quality-economy"),
+                        ),
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, (choice, id, label))| {
+                        option(
+                            glass,
+                            id,
+                            label,
+                            1_119 + index as isize,
+                            Some(preferences.playback.economical_streaming == choice),
+                            enabled,
+                        )
+                        .when(enabled, |row| {
+                            row.on_activate(cx.listener(move |view, _, _, cx| {
+                                if let Some(mut preferences) =
+                                    view.sound_settings.preferences.clone()
+                                {
+                                    preferences.playback.economical_streaming = choice;
+                                    view.save_sound_settings(preferences, cx);
+                                }
+                            }))
+                        })
+                    }),
+                ),
             )
     }
 

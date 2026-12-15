@@ -45,7 +45,8 @@ pub(super) async fn verify_settings(
         Ok(node_label(&snapshot(raw, cx)?, "settings-appearance-shortcut").map(|_| ()))
     })
     .await?;
-    press(raw, &named("settings-appearance-shortcut"), cx)?;
+    super::super::settings::open_section(raw, "settings-appearance-shortcut", cx)?;
+    press(raw, &named("settings-show-advanced"), cx)?;
     press(raw, &named("appearance-audio-calm"), cx)?;
     focus(raw, &named("appearance-audio-sensitivity-input"), cx)?;
     key(raw, "ctrl-a", cx)?;

@@ -48,6 +48,42 @@ fn loading_fresh_album_again_reuses_one_resident_model() {
 }
 
 #[test]
+fn cached_yandex_album_rebinds_tracks_without_requiring_network_or_account() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::open(directory.path()).unwrap();
+    let provider = ProviderId::YandexMusic;
+    let object = ObjectRef::native(provider, ObjectKind::Album, "73".into()).unwrap();
+    let mut previous = MusicPage::new(object.clone(), "Chosen edition".into());
+    previous.tracks.push(PlaylistTrack {
+        id: "20:70".into(),
+        title: "Recording".into(),
+        artist: String::new(),
+        artists: Vec::new(),
+        artist_credits: Vec::new(),
+        album: Some("Other edition".into()),
+        album_ref: ObjectRef::native(provider, ObjectKind::Album, "70".into()),
+        artwork: None,
+        added: None,
+        duration: None,
+        media: None,
+    });
+    store
+        .save_music_snapshot(provider, None, REGION, "album:73", &previous)
+        .unwrap();
+    let query = PageQuery::resolve(&store, &object, None, REGION).unwrap();
+    let cached = query
+        .refresh_with(&AtomicBool::new(false), |_| {
+            panic!("unexpected network read")
+        })
+        .unwrap();
+    let row = &cached.data.tracks[0];
+    assert_eq!(row.id, "20:73");
+    assert_eq!(row.album_ref.as_ref(), Some(&object));
+    assert_eq!(row.album.as_deref(), Some("Chosen edition"));
+    assert!(row.media.is_none());
+}
+
+#[test]
 fn stale_snapshot_remains_available_when_revalidation_fails() {
     let directory = tempfile::tempdir().unwrap();
     let store = Store::open(directory.path()).unwrap();
@@ -237,16 +273,34 @@ fn refreshed_artist_preview_keeps_cached_discography_until_a_full_replacement() 
     let partial = query
         .extend_artist_with(&fresh, generation, |page, _| {
             page.releases.push(card("album:3"));
-            Ok(())
+            page.artist_details.as_mut().unwrap().release_progress =
+                Some(crate::model::ArtistReleaseProgress {
+                    next_page: 1,
+                    total: Some(2),
+                    page_size: Some(1),
+                    seen: [3].into(),
+                });
+            Err(access_error(ErrorKind::Network, "next page offline"))
         })
         .unwrap()
         .unwrap();
     assert_eq!(ids(&partial.data), ["album:2", "album:3", "album:1"]);
+    NEGATIVE.clear(&(query.key.clone(), generation, ReadPhase::ArtistReleases));
     let reopened = Store::open(directory.path()).unwrap();
     let query = PageQuery::resolve(&reopened, &object, None, REGION).unwrap();
     let replaced = query
         .extend_artist_with(&fresh, generation, |page, _| {
-            assert_eq!(ids(page), ["album:2"]);
+            assert_eq!(ids(page), ["album:2", "album:3"]);
+            assert_eq!(
+                page.artist_details
+                    .as_ref()
+                    .unwrap()
+                    .release_progress
+                    .as_ref()
+                    .unwrap()
+                    .next_page,
+                1
+            );
             assert!(
                 !page
                     .artist_details
@@ -261,7 +315,7 @@ fn refreshed_artist_preview_keeps_cached_discography_until_a_full_replacement() 
         })
         .unwrap()
         .unwrap();
-    assert_eq!(ids(&replaced.data), ["album:2", "album:4"]);
+    assert_eq!(ids(&replaced.data), ["album:2", "album:3", "album:4"]);
     let warm = query
         .extend_artist_with(&fresh, generation, |_, _| {
             panic!("complete discography was downloaded again")
@@ -272,7 +326,7 @@ fn refreshed_artist_preview_keeps_cached_discography_until_a_full_replacement() 
 }
 
 #[test]
-fn spotify_artist_fallback_keeps_discography_until_confirmed_overview() {
+fn spotify_artist_fallback_keeps_discography_until_confirmed_full_scan() {
     let directory = tempfile::tempdir().unwrap();
     let store = Store::open(directory.path()).unwrap();
     let object = ObjectRef::native(
@@ -284,6 +338,10 @@ fn spotify_artist_fallback_keeps_discography_until_confirmed_overview() {
     let query = PageQuery::resolve(&store, &object, None, REGION).unwrap();
     let cancel = AtomicBool::new(false);
     let mut old = MusicPage::new(object.clone(), "Known artist".into());
+    old.artist_details = Some(ArtistDetails {
+        releases_extended: true,
+        ..Default::default()
+    });
     old.releases.push(HomeItem {
         id: "album".into(),
         title: "Starlight".into(),
@@ -292,6 +350,18 @@ fn spotify_artist_fallback_keeps_discography_until_confirmed_overview() {
         artwork: None,
     });
     query.refresh_with(&cancel, |_| Ok(old)).unwrap();
+    query.evict();
+    assert!(
+        !query
+            .cached()
+            .unwrap()
+            .unwrap()
+            .data
+            .artist_details
+            .as_ref()
+            .unwrap()
+            .releases_extended
+    );
     age_catalog_snapshots(directory.path());
     let fallback = query
         .refresh_with(&cancel, |_| {
@@ -299,14 +369,48 @@ fn spotify_artist_fallback_keeps_discography_until_confirmed_overview() {
         })
         .unwrap();
     assert_eq!(fallback.data.releases.len(), 1);
-    assert!(
+    assert_eq!(
         fallback
             .data
             .artist_details
             .as_ref()
             .unwrap()
             .release_preview_ids
-            .is_none()
+            .as_deref(),
+        Some(&[][..]),
+    );
+
+    let generation = fallback.generation;
+    let partial = query
+        .extend_artist_with(&cancel, generation, |page, _| {
+            let mut release = fallback.data.releases[0].clone();
+            release.id = "spotify:album:0000000000000000000001".into();
+            page.releases.push(release);
+            page.artist_details.as_mut().unwrap().spotify_discography =
+                Some(crate::model::SpotifyDiscographyProgress {
+                    next_offset: 20,
+                    total_groups: 21,
+                    release_ids: [page.releases[0].id.clone()].into(),
+                    ..Default::default()
+                });
+            Err(access_error(ErrorKind::Network, "fixture offline"))
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(partial.data.releases.len(), 2);
+    let saved = query.cached().unwrap().unwrap();
+    assert_eq!(saved.data, partial.data);
+    assert_eq!(
+        saved
+            .data
+            .artist_details
+            .as_ref()
+            .unwrap()
+            .spotify_discography
+            .as_ref()
+            .unwrap()
+            .next_offset,
+        20
     );
 
     age_catalog_snapshots(directory.path());
@@ -315,6 +419,7 @@ fn spotify_artist_fallback_keeps_discography_until_confirmed_overview() {
             let mut page = MusicPage::new(object.clone(), "Updated artist".into());
             page.artist_details = Some(ArtistDetails {
                 releases_extended: true,
+                spotify_discography: Some(crate::model::SpotifyDiscographyProgress::default()),
                 ..Default::default()
             });
             Ok(page)

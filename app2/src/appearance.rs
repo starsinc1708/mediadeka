@@ -219,6 +219,7 @@ pub struct Appearance {
 pub(crate) struct StartupPreferences {
     pub(crate) appearance: Appearance,
     pub(crate) language: Locale,
+    pub(crate) interface_size: Option<u8>,
 }
 
 static PRELOADED: std::sync::OnceLock<StartupPreferences> = std::sync::OnceLock::new();
@@ -240,9 +241,15 @@ impl StartupPreferences {
             eprintln!("Не удалось прочитать язык интерфейса: {error}");
             Locale::default()
         });
+        let interface_size = store
+            .profile_preferences()
+            .map(|profile| profile.interface_size)
+            .inspect_err(|error| eprintln!("Не удалось прочитать размер интерфейса: {error}"))
+            .ok();
         Self {
             appearance: appearance.unwrap_or_default(),
             language,
+            interface_size,
         }
     }
 

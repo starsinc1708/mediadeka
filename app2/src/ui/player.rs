@@ -53,9 +53,9 @@ use crate::{
     music::{ObjectRef, likes::Subject, recording::Recording},
     playback::{
         AudioDevice, AudioQuality, CollectionProgressUpdate, ContinuationPoint,
-        ListeningCheckpoint, ListeningSample, ListeningStop, Playback, PollChange, QueueEntry,
-        Repeat, SoundCacheChanged, SoundPreferences, SoundSource, SoundStarted, StationTrackEnded,
-        Status, VideoAudioStop,
+        ListeningCheckpoint, ListeningEvent, ListeningSample, ListeningStop, Playback, PollChange,
+        QueueEntry, Repeat, SoundCacheChanged, SoundPreferences, SoundSource, SoundStarted,
+        StationTrackEnded, Status, VideoAudioStop,
     },
     playlist::{PlaylistKey, PlaylistTrack},
 };
@@ -118,7 +118,10 @@ pub(super) struct TrackMenuRequested(pub gpui::Bounds<gpui::Pixels>);
 pub(super) struct SeekRequested(pub f64);
 pub(super) struct PositionChanged(pub f64);
 pub(super) struct ListeningChanged(pub Option<ListeningSample>);
-pub(super) struct ListeningCheckpoints(pub Arc<[ListeningCheckpoint]>);
+pub(super) struct ListeningJournalChanged {
+    pub events: Arc<[ListeningEvent]>,
+    pub checkpoints: Arc<[ListeningCheckpoint]>,
+}
 
 struct CoverTransition {
     started: Option<Instant>,
@@ -144,6 +147,7 @@ pub(super) struct PlayerBar {
     spotify_connect: spotify_connect::Panel,
     sound_popover: SoundPopover,
     queue_focus: FocusHandle,
+    lyrics_focus: FocusHandle,
     skip_focus: [FocusHandle; 2],
     rail_width: Option<f32>,
     queue_active: bool,
@@ -175,7 +179,7 @@ impl EventEmitter<TrackMenuRequested> for PlayerBar {}
 impl EventEmitter<SeekRequested> for PlayerBar {}
 impl EventEmitter<PositionChanged> for PlayerBar {}
 impl EventEmitter<ListeningChanged> for PlayerBar {}
-impl EventEmitter<ListeningCheckpoints> for PlayerBar {}
+impl EventEmitter<ListeningJournalChanged> for PlayerBar {}
 impl EventEmitter<SoundCacheChanged> for PlayerBar {}
 impl EventEmitter<SoundStarted> for PlayerBar {}
 impl EventEmitter<StationTrackEnded> for PlayerBar {}
@@ -224,6 +228,7 @@ impl PlayerBar {
             spotify_connect: spotify_connect::Panel::default(),
             sound_popover: SoundPopover::new(cx),
             queue_focus: cx.focus_handle().tab_index(610).tab_stop(true),
+            lyrics_focus: cx.focus_handle().tab_index(612).tab_stop(true),
             skip_focus: [602, 604].map(|order| cx.focus_handle().tab_index(order).tab_stop(true)),
             rail_width: None,
             queue_active: false,
@@ -546,17 +551,17 @@ impl PlayerBar {
         self.playback.release_listening_checkpoint();
     }
 
-    pub(super) fn settle_listening_checkpoint(
-        &mut self,
-        cx: &mut Context<Self>,
-    ) -> Option<SoundStarted> {
+    pub(super) fn settle_listening_checkpoint(&mut self, cx: &mut Context<Self>) {
         if self.playback.poll() != PollChange::None {
             self.sync_progress(cx);
             self.refresh_cover();
             self.publish_media_snapshot();
             cx.notify();
         }
-        self.playback.take_sound_started()
+    }
+
+    pub(super) fn take_listening_events(&mut self) -> Vec<ListeningEvent> {
+        self.playback.take_listening_events()
     }
 
     pub(super) fn take_listening_checkpoints(&mut self) -> Vec<ListeningCheckpoint> {
@@ -945,9 +950,6 @@ impl PlayerBar {
                         if bar.playback.cache_revision() != cache_revision {
                             cx.emit(SoundCacheChanged);
                         }
-                        if let Some(started) = bar.playback.take_sound_started() {
-                            cx.emit(started);
-                        }
                         bar.publish_listening(cx);
                         if let Some(ended) = bar.playback.take_station_ended() {
                             cx.emit(ended);
@@ -983,12 +985,19 @@ impl PlayerBar {
     }
 
     fn publish_listening(&mut self, cx: &mut Context<Self>) {
+        let events = self.take_listening_events();
         let checkpoints = self.take_listening_checkpoints();
-        if !checkpoints.is_empty() {
-            cx.emit(ListeningCheckpoints(checkpoints.into()));
+        if !events.is_empty() || !checkpoints.is_empty() {
+            cx.emit(ListeningJournalChanged {
+                events: events.into(),
+                checkpoints: checkpoints.into(),
+            });
         }
         if let Some(completed) = self.playback.take_completed_listening() {
             cx.emit(ListeningChanged(Some(completed)));
+        }
+        if let Some(started) = self.playback.take_sound_started() {
+            cx.emit(started);
         }
         let sample = self.playback.listening_sample();
         if self.listening != sample {
@@ -1026,9 +1035,7 @@ impl PlayerBar {
             entry.track.title.as_str()
         });
         let title_label = current.map_or(idle_label, |_| title);
-        let detail = current.map_or(crate::tr!("player.pick-track"), |entry| {
-            entry.track.artist.as_str()
-        });
+        let detail = current.map_or("", |entry| entry.track.artist.as_str());
         let frame = self.fluid_cover.render(
             fluid_cover::Source {
                 revision: self.cover_revision,
@@ -1412,8 +1419,11 @@ impl PlayerBar {
             Status::Failed(error) => Some(Cow::Owned(crate::trf!("playback.failed", error))),
             Status::Loading => Some(Cow::Borrowed(crate::tr!("player.audio-loading"))),
             _ => self
-                .notice
-                .as_deref()
+                .playback
+                .sound_source()
+                .and(self.playback.sound_details().source_fallback)
+                .and_then(|fallback| fallback.version_label())
+                .or(self.notice.as_deref())
                 .or_else(|| self.playback.error())
                 .map(Cow::Borrowed),
         }?
@@ -1501,6 +1511,10 @@ impl PlayerBar {
     ) -> Stateful<Div> {
         let active_panel =
             self.queue_active && (!self.compact_suspended || super::panel::inline(window));
+        let active_lyrics = self.lyrics_active
+            && (self.listening_presentation
+                || !self.compact_suspended
+                || super::panel::inline(window));
         let volume = self.playback.volume();
         let audio_available = self.playback.can_set_volume();
         let icon_size = if compact {
@@ -1565,9 +1579,10 @@ impl PlayerBar {
             IconName::Captions,
             612,
             true,
-            self.lyrics_active,
+            active_lyrics,
         )
-        .toggled(self.lyrics_active)
+        .toggled(active_lyrics)
+        .track_focus(&self.lyrics_focus)
         .on_click(cx.listener(|_, _, _, cx| cx.emit(LyricsRequested)));
         let volume_width = layout.volume_width();
         div()
@@ -1631,11 +1646,11 @@ impl PlayerBar {
                 !active_panel,
                 active_panel,
             ))
-            .when(self.listening_presentation, |dock| {
+            .when(self.current().is_some(), |dock| {
                 dock.child(style(
-                    glyph(lyrics, "player-lyrics", Glyph::Lyrics, self.lyrics_active),
-                    !self.lyrics_active,
-                    self.lyrics_active,
+                    glyph(lyrics, "player-lyrics", Glyph::Lyrics, active_lyrics),
+                    !active_lyrics,
+                    active_lyrics,
                 ))
             })
             .when(listening_tool, |tools| {
@@ -1671,6 +1686,7 @@ impl Render for PlayerBar {
         let layout = Layout::for_window(window, self.rail_width);
         let compact = layout.compact;
         let listening_tool = self.place_listening_control(window);
+        let idle = !self.listening_presentation && self.current().is_none();
         let row = div()
             .relative()
             .flex()
@@ -1682,10 +1698,11 @@ impl Render for PlayerBar {
             .child(self.transport_section(compact, layout, cx))
             .child(
                 self.tools(compact, layout, listening_tool, window, cx)
-                    .when(!self.listening_presentation && !layout.tight, |tools| {
-                        tools.flex_basis(px(geometry.rail()))
-                    })
-                    .when(layout.tight, |tools| tools.flex_none()),
+                    .when(
+                        !self.listening_presentation && !layout.tight && !idle,
+                        |tools| tools.flex_basis(px(geometry.rail())),
+                    )
+                    .when(layout.tight || idle, |tools| tools.flex_none()),
             );
         #[cfg(feature = "capture")]
         let row = self.layout_probe.record(row);

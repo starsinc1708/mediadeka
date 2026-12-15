@@ -17,6 +17,16 @@ const MAX_SAMPLE_GAP: Duration = Duration::from_secs(3);
 const CHECKPOINT_INTERVAL: Duration = Duration::from_secs(5);
 static NEXT_PLAY: AtomicU64 = AtomicU64::new(0);
 
+pub(super) fn playback_id() -> String {
+    let time = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let process = std::process::id();
+    let occurrence = NEXT_PLAY.fetch_add(1, Ordering::Relaxed);
+    format!("{time}-{process}-{occurrence}")
+}
+
 #[derive(Default)]
 pub(super) struct ListeningClock {
     anchor: Option<(f64, Instant)>,
@@ -105,8 +115,8 @@ impl ListeningClock {
             let elapsed = now.duration_since(at);
             if let Ok(progress) = Duration::try_from_secs_f64(delta) {
                 if progress <= elapsed + POSITION_JITTER {
-                    frame.listened += progress;
                     if !progress.is_zero() && !elapsed.is_zero() && elapsed <= MAX_SAMPLE_GAP {
+                        frame.listened += progress;
                         measured = Some(Progress { elapsed, progress });
                     }
                 } else {
@@ -197,6 +207,7 @@ mod tests {
 
         frame.position = 87.;
         assert!(clock.sample(&mut frame, start + seconds(14)).is_none());
+        assert_eq!(frame.listened, seconds(4));
         frame.position = 88.;
         assert_eq!(
             clock
@@ -205,6 +216,7 @@ mod tests {
                 .progress,
             seconds(1)
         );
+        assert_eq!(frame.listened, seconds(5));
     }
 
     #[test]
@@ -280,14 +292,8 @@ impl MeasuredPlay {
         metadata_account: Option<Account>,
         now: Instant,
     ) -> Self {
-        let time = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos();
-        let process = std::process::id();
-        let occurrence = NEXT_PLAY.fetch_add(1, Ordering::Relaxed);
         Self {
-            id: format!("{time}-{process}-{occurrence}"),
+            id: playback_id(),
             entry,
             account,
             metadata_account,

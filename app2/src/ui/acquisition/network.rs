@@ -345,7 +345,8 @@ impl MainView {
             .peer
             .update(cx, |input, cx| input.set_text("", cx));
         pane.network.status = None;
-        cx.notify();
+        pane.selection_jump = true;
+        self.open_advanced_settings(crate::ui::settings::Section::Downloads, cx);
     }
 
     pub(super) fn approve_network_claim(&mut self, cx: &mut Context<Self>) {

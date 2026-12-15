@@ -10,7 +10,7 @@ use crate::{
     acquisition::{self, OfflineCollectionPlan, preferences::QualityPreference},
     playlist::PlaylistTrack,
     runtime,
-    ui::{MainView, settings::offline_storage::bytes, workspace::Page},
+    ui::{MainView, settings::offline_storage::bytes},
 };
 
 use super::{
@@ -57,7 +57,7 @@ impl MainView {
         if tracks.is_empty() || tracks.len() > 256 {
             return;
         }
-        self.show_music_page(Page::Settings, window, cx);
+        self.open_settings_section(crate::ui::settings::Section::Downloads, window, cx);
         if !self.workspace.on_settings() {
             return;
         }

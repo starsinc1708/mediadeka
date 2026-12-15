@@ -50,13 +50,13 @@ impl MainView {
         });
     }
 
-    pub(super) fn reload_local_folder_watch(&self) {
+    pub(in crate::ui) fn reload_local_folder_watch(&self) {
         if let Some(watch) = &self.playlist.folder_watch {
             let _ = watch.reload.try_send(());
         }
     }
 
-    fn local_folders_updated(&mut self, changed: &[i64], cx: &mut Context<Self>) {
+    pub(in crate::ui) fn local_folders_updated(&mut self, changed: &[i64], cx: &mut Context<Self>) {
         self.refresh_folder_playlists(changed, cx);
         self.refresh_local_folder_library(cx);
         if self.music_page() == Page::Playlists {

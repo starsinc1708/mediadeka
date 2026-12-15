@@ -69,7 +69,7 @@ fn resumes_partial_transfer_in_a_new_attempt_with_a_verified_range() {
             &AtomicBool::new(false),
         );
         assert!(first.is_err());
-        let downloaded = transfer::fetch(
+        let (downloaded, _guard) = transfer::fetch(
             directory.path(),
             "fixture",
             &candidate,
@@ -133,6 +133,7 @@ fn result(directory: &Path, codec: &str, bitrate: u32) -> Verified {
     std::fs::File::create(path.path()).unwrap();
     Verified {
         path: Arc::new(path),
+        guard: None,
         quality: AudioQuality::new(codec.into(), Some(bitrate), 48_000),
         declared: Vec::new(),
         account: None,

@@ -238,6 +238,7 @@ impl Reviewed {
         &self,
         staged: &mut File,
         stopped: &AtomicBool,
+        mib_per_second: u8,
         check: impl Fn() -> Result<(), String>,
         mut progress: impl FnMut(u64),
     ) -> Result<(), String> {
@@ -292,6 +293,8 @@ impl Reviewed {
         let mut buffer = vec![0_u8; 64 * 1024];
         let mut size = 0;
         let mut body = response.body_mut().as_reader();
+        let start = std::time::Instant::now();
+        let bytes_per_second = f64::from(mib_per_second) * 1024.0 * 1024.0;
         loop {
             check()?;
             let count = body
@@ -307,6 +310,13 @@ impl Reviewed {
             }
             staged.write_all(&buffer[..count]).map_err(err)?;
             progress(size);
+            if mib_per_second != 0 {
+                let elapsed = Duration::from_secs_f64(size as f64 / bytes_per_second);
+                while let Some(left) = elapsed.checked_sub(start.elapsed()) {
+                    check()?;
+                    std::thread::sleep(left.min(Duration::from_millis(25)));
+                }
+            }
         }
         if size != self.grant.bytes {
             return Err("The HTTP original is incomplete".into());

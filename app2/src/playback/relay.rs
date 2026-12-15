@@ -631,6 +631,7 @@ mod tests {
                 },
             }),
             "fixture-track",
+            false,
             &AtomicBool::new(false),
         )
         .unwrap() else {

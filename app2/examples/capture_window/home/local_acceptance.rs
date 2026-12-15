@@ -19,6 +19,7 @@ const SPACE: &str = "home-space-select";
 const MODE: &str = "home-mode-select";
 const WAVE: &str = "home-general-wave";
 const TRACK_MENU: &str = r#"NamedInteger("playlist-row-menu", 0)"#;
+const TRACK_LIKE: &str = r#"NamedInteger("playlist-like", 0)"#;
 const WAVE_EXHAUSTED: &str = "Для локальной волны пока нет новых треков.";
 
 pub(super) async fn capture(
@@ -60,11 +61,17 @@ pub(super) async fn capture(
     activate_element(raw, TRACK_MENU, cx)?;
     let menu = frame(raw, scene, output, "local-track-menu", cx)?;
     if !node(&menu, "playlist-menu").is_some_and(|entry| entry["aria"]["role"] == "Menu")
+        || node(&menu, "library-track-like-destinations").is_none()
         || node(&menu, "track-radio-action").is_some()
+        || node(&menu, "track-similar-action").is_some()
     {
-        return Err(io::Error::other("У локального трека доступно контекстное радио.").into());
+        return Err(io::Error::other(
+            "У записи без исполнителя доступны лайки без радио и похожих треков.",
+        )
+        .into());
     }
     key(raw, "escape", cx)?;
+    check_direct_local_like(raw, scene, output, cx).await?;
     activate_control(raw, "home-page", cx)?;
     wait_until(
         raw,
@@ -80,7 +87,9 @@ pub(super) async fn capture(
         raw,
         cx,
         "Локальное пространство",
-        |tree, _| (node_label(tree, SPACE) == Some("Пространство · На компьютере")).then_some(()),
+        |tree, _| {
+            (node_label(tree, SPACE) == Some("Источники музыки · На компьютере")).then_some(())
+        },
     )
     .await?;
     activate_control(raw, MODE, cx)?;
@@ -204,6 +213,12 @@ pub(super) async fn capture(
     let wave = view.update(cx, |view, _, cx| {
         view.home_listening_playback_for_capture(cx)
     })?;
+    let sound = view
+        .update(cx, |view, _, cx| view.sound_state_for_capture(cx))?
+        .ok_or_else(|| io::Error::other("Нет данных об аудиовыходе."))?;
+    if sound["audio_output"] != "null" {
+        return Err(io::Error::other("Ожидался изолированный аудиовыход null.").into());
+    }
     let wave_queue = view.update(cx, |view, _, cx| view.home_mix_queue_for_capture(cx))?;
     if wave["playing"] != true
         || wave["length"] != 2
@@ -228,6 +243,45 @@ pub(super) async fn capture(
         return Err(io::Error::other("Локальная волна не играет обе тестовые записи.").into());
     }
     activate_control(raw, "right-panel-close", cx)?;
+    wait_until(
+        raw,
+        cx,
+        "Возврат к главной после закрытия очереди",
+        |tree, _| {
+            (node(tree, "right-panel-close").is_none() && node(tree, "player-lyrics").is_some())
+                .then_some(())
+        },
+    )
+    .await?;
+    activate_control(raw, "player-lyrics", cx)?;
+    wait_until(
+        raw,
+        cx,
+        "Текст песни из нижнего плеера",
+        |tree, _| {
+            (node(tree, "playback-lyrics").is_some()
+                && node_label(tree, "lyrics-line-0")
+                    .is_some_and(|label| label.contains("Тихий вечер за окном")))
+            .then_some(())
+        },
+    )
+    .await?;
+    let lyrics = frame(raw, scene, output, "local-player-lyrics", cx)?;
+    key(raw, "escape", cx)?;
+    let closed = frame(raw, scene, output, "local-player-lyrics-closed", cx)?;
+    let focus_returned = closed["gpui_focus"]
+        .as_str()
+        .is_some_and(|id| closed["nodes"][id]["element_id"] == "Name(\"player-lyrics\")");
+    let after_lyrics = view.update(cx, |view, _, cx| {
+        view.home_listening_playback_for_capture(cx)
+    })?;
+    if node(&closed, "playback-lyrics").is_some()
+        || !focus_returned
+        || node_label(&lyrics, "player-track") != node_label(&closed, "player-track")
+        || after_lyrics != wave
+    {
+        return Err(io::Error::other("Текст песни изменил очередь или не вернул фокус.").into());
+    }
     let exhausted = wait_until(raw, cx, WAVE_EXHAUSTED, |tree, _| {
         (node_label(tree, "home-mix-status") == Some(WAVE_EXHAUSTED)).then_some(())
     })
@@ -241,6 +295,9 @@ pub(super) async fn capture(
         output.join("local-acceptance.json"),
         serde_json::to_vec_pretty(&json!({
             "gpu": gpu,
+            "viewport_dip": [scene.width, scene.height],
+            "dpi": scene.dpi,
+            "audio_output": sound["audio_output"],
             "disabled_persisted": preference,
             "queue_before": before,
             "queue_when_disabled": disabled,
@@ -249,9 +306,53 @@ pub(super) async fn capture(
             "track_radio_available": false,
             "wave_queue": wave,
             "wave_position_seconds": position,
+            "lyrics_returned_focus": focus_returned,
+            "queue_after_lyrics": after_lyrics,
             "wave_exhausted_status": WAVE_EXHAUSTED,
         }))?,
     )?;
+    Ok(())
+}
+
+async fn check_direct_local_like(
+    raw: AnyWindowHandle,
+    scene: Scene,
+    output: &Path,
+    cx: &mut AsyncApp,
+) -> gpui::Result<()> {
+    let wait_action = |tree: &Value, label: &str| {
+        let control = tree["nodes"]
+            .as_object()?
+            .values()
+            .find(|item| item["element_id"] == TRACK_LIKE)?;
+        (control["aria"]["label"] == label && node(tree, "like-destinations-menu").is_none())
+            .then_some(())
+    };
+    wait_until(
+        raw,
+        cx,
+        "локальное назначение лайка",
+        |tree, _| wait_action(tree, "Добавить в избранное"),
+    )
+    .await?;
+    activate_element(raw, TRACK_LIKE, cx)?;
+    wait_until(
+        raw,
+        cx,
+        "локальный лайк сохранён",
+        |tree, _| wait_action(tree, "Убрать из избранного"),
+    )
+    .await?;
+    frame(raw, scene, output, "local-track-direct-like", cx)?;
+    activate_element(raw, TRACK_LIKE, cx)?;
+    wait_until(
+        raw,
+        cx,
+        "локальный лайк снят",
+        |tree, _| wait_action(tree, "Добавить в избранное"),
+    )
+    .await?;
+    frame(raw, scene, output, "local-track-direct-unlike", cx)?;
     Ok(())
 }
 

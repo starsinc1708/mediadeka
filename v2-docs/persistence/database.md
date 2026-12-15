@@ -18,6 +18,7 @@ sources:
   - app2/src/storage/music/budget.rs
   - app2/src/storage/history.rs
   - app2/src/storage/interface_language.rs
+  - app2/src/storage/profile_preferences.rs
   - app2/src/storage/library_projection.rs
   - app2/src/storage/listening_stats.rs
   - app2/src/storage/listening_integrations.rs
@@ -60,7 +61,8 @@ used_by:
 ## Responsibility
 
 Хранить аккаунты, маршрут, историю, плейлисты, избранное, панель, кэш аудио
-и настройки оформления, языка, звука и Антислопа в одном профиле SQLite.
+и настройки локального профиля, оформления, языка, звука и Антислопа
+в одном профиле SQLite.
 
 ## Contracts
 
@@ -147,6 +149,9 @@ journal_mode = WAL;
   Представление сверяет оба профиля с `listening_stats_active_profile`.
   Отключение аккаунта удаляет воспроизведения по обеим ролям, дневные
   накопления и кредиты удаляются каскадно.
+- Журнал `listening_history` хранит подтверждённые запуски локального профиля
+  Mediadeka вместе с происхождением записи. Выход из аккаунта музыкальной
+  площадки сохраняет эти строки для области «Все».
 - `recommendation_reaction` хранит последнее действие по известному
   идентификатору. `visible_hidden_recommendation` включает только скрытия
   без профиля и скрытия действующей привязки `account_source`. Пометка
@@ -177,7 +182,7 @@ journal_mode = WAL;
   по тем же ограничениям, что и обычная запись кэша. SQLite-триггеры
   защищают эти ограничения и для открытых связей прежней версии.
 - `liked_remote_change.state`: `1` — подтверждено площадкой, `0` — намерение
-  записано до сети и ждёт повтора. Чтения накладывают только `state=1`.
+  записано до сети и ждёт повтора. Чтения накладывают только `state=1`. С версии 75 состояние входит в ключ. Новое намерение не вытесняет подтверждённое значение до успешного ответа. Перенос сохраняет существующие строки и каскад удаления аккаунта.
 - `Store::open_default` кэширует открытый профиль на процесс: повторные
   вызовы не повторяют проверку схемы и очистку `.part`.
 - SQLite защищает допуск и вытеснение производных снимков каталога и
@@ -285,7 +290,7 @@ journal_mode = WAL;
 
 ## Резервирование миграций
 
-Текущая длина `MIGRATIONS` — 72. Номера резервируются до реализации, чтобы
+Текущая длина `MIGRATIONS` — 75. Номера резервируются до реализации, чтобы
 независимые контракты не занимали одну версию.
 
 | Версия | Владелец | Изменение | Статус |
@@ -300,14 +305,15 @@ journal_mode = WAL;
 | 70 | `gui.interaction` | ширина колонок плейлиста в `track_density` | implemented |
 | 71 | `integrations.provider-contract` | журнал переноса и сверки лайков `transfer_journal` | implemented |
 | 72 | `media.smart-playlists` | `smart_playlist_rule`, версии v1/v2 и точная привязка | implemented (TIM-153) |
-| 73–75 | `domain.canonical-identity` | claims/aliases/release track, перестройка `catalog_entity` | proposed |
+| 73 | `media.torrent-acquisition` | `local_playlist_track.embedded_cover_sha256` | implemented |
+| 74 | `gui.interaction` | компактные настройки и автоматические значения профиля | implemented (TIM-66) |
+| 75 | TIM-70 | Раздельное хранение подтверждения и намерения в `liked_remote_change` | implemented |
 | 76 | `media.personalization` | `listening_outbox`, `listenbrainz_dispatch`, `listenbrainz_receipt`, `listenbrainz_remote_snapshot` | DDL подготовлен (TIM-71), не зарегистрирован |
 | 77 | `media.madok-wave` | `track_audio`, `track_embedding`, `track_analysis_attempt`, `recommendation_event` | proposed |
 
 Следующий свободный номер — 85. Позиции 78–84 зарезервированы за
 `media.device-sync` ([ADR-019](../decisions/ADR-019-device-sync.md), контракт принят, DDL не зарегистрирован).
-Интеграционный шаг владельца реестра: после настоящих версий 73–75
-добавить `&[crate::integrations::personalization::OUTBOX_MIGRATION]` на позицию 76
+Следующий шаг владельца реестра — добавить `&[crate::integrations::personalization::OUTBOX_MIGRATION]` на позицию 76
 в `app2/src/storage.rs::MIGRATIONS` только в миграционной волне с
 отдельным закрытым барьером отправки. Не переписывать применённые миграции
 и не вводить пустые версии. Точный порядок, условия и список проверок —

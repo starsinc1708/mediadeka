@@ -1,3 +1,4 @@
+pub(super) mod authoring;
 mod bencode;
 mod peer;
 
@@ -34,14 +35,6 @@ pub(crate) struct TorrentManifest {
     info_hash: [u8; 20],
     metainfo_sha256: String,
     total: u64,
-    #[cfg(any(
-        all(target_os = "linux", feature = "bundled-torrent-worker"),
-        all(
-            target_os = "windows",
-            target_arch = "x86_64",
-            feature = "windows-torrent-worker"
-        )
-    ))]
     native_closed: bool,
     peer: SocketAddr,
 }
@@ -91,8 +84,8 @@ fn check_kind(node: &Node<'_>) -> Result<(), String> {
     Ok(())
 }
 
-fn magnet_hash(uri: &str) -> Result<String, String> {
-    if uri.len() > 8192 {
+pub(super) fn magnet_hash(uri: &str) -> Result<String, String> {
+    if uri.len() > 8192 || uri.bytes().any(|byte| byte.is_ascii_control()) {
         return Err("magnet exceeds size policy".into());
     }
     let url = url::Url::parse(uri).map_err(|_| "invalid magnet URI")?;
@@ -143,21 +136,11 @@ impl TorrentManifest {
         magnet: Option<&str>,
     ) -> Result<Self, String> {
         source.check_current()?;
-        if raw.is_empty()
-            || raw.len() > MAX_META
-            || !source.peer().ip().is_loopback()
-            || source.peer().port() == 0
-        {
-            return Err("unsupported torrent metadata or peer".into());
-        }
-        let metainfo_sha256 = format!("{:x}", Sha256::digest(raw));
-        if metainfo_sha256 != source.metainfo_sha256() {
+        let torrent = Self::inspect(raw, source.peer())?;
+        if torrent.metainfo_sha256 != source.metainfo_sha256() {
             return Err("metainfo does not match the grant".into());
         }
-        let document = bencode::decode(raw)?;
-        let info = document.required(b"info")?;
-        let hash = Sha1::digest(info.encoded);
-        let id = format!("{hash:x}");
+        let id = torrent.info_hash_hex();
         if id != source.info_hash()
             || magnet
                 .map(magnet_hash)
@@ -166,6 +149,21 @@ impl TorrentManifest {
         {
             return Err("torrent identity does not match the grant".into());
         }
+        Ok(torrent)
+    }
+
+    pub(super) fn info_hash_hex(&self) -> String {
+        super::hex(&self.info_hash)
+    }
+
+    pub(super) fn inspect(raw: &[u8], peer: SocketAddr) -> Result<Self, String> {
+        if raw.is_empty() || raw.len() > MAX_META || !peer.ip().is_loopback() || peer.port() == 0 {
+            return Err("unsupported torrent metadata or peer".into());
+        }
+        let metainfo_sha256 = format!("{:x}", Sha256::digest(raw));
+        let document = bencode::decode(raw)?;
+        let info = document.required(b"info")?;
+        let hash = Sha1::digest(info.encoded);
         check_kind(info)?;
         let root = path_part(info.required(b"name")?)?;
         let piece_size = info.required(b"piece length")?.integer()?;
@@ -236,30 +234,14 @@ impl TorrentManifest {
             info_hash: hash.into(),
             metainfo_sha256,
             total,
-            #[cfg(any(
-                all(target_os = "linux", feature = "bundled-torrent-worker"),
-                all(
-                    target_os = "windows",
-                    target_arch = "x86_64",
-                    feature = "windows-torrent-worker"
-                )
-            ))]
             native_closed: raw.len() == info.encoded.len() + 8
                 && raw.starts_with(b"d4:info")
                 && raw.ends_with(b"e")
                 && info.get(b"private").and_then(|node| node.integer().ok()) == Some(1),
-            peer: source.peer(),
+            peer,
         })
     }
 
-    #[cfg(any(
-        all(target_os = "linux", feature = "bundled-torrent-worker"),
-        all(
-            target_os = "windows",
-            target_arch = "x86_64",
-            feature = "windows-torrent-worker"
-        )
-    ))]
     pub(crate) fn check_bundled_policy(&self) -> Result<(), String> {
         if !self.native_closed {
             return Err("The bundled torrent worker requires private v1 metainfo with only an info dictionary".into());

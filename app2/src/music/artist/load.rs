@@ -164,9 +164,9 @@ pub(in crate::music) fn load(
                     }
                 }
             };
-            if let Some(page) = request.extend(primary_scope.requested, query, &latest) {
-                let _ = primary_sender.send(Update::Origin(page));
-            }
+            let _ = request.extend(primary_scope.requested, query, &latest, |page| {
+                let _ = primary_sender.send(Update::Origin(page.clone()));
+            });
         });
 
         let mut started = HashSet::new();
@@ -194,12 +194,13 @@ pub(in crate::music) fn load(
                     }
                     Err(_) => {}
                 });
-                if let Some(mut page) = latest.into_inner() {
+                if let Some(page) = latest.into_inner() {
                     let query = source.query(store, region);
-                    if let Some(extended) = request.extend(&source.object, &query, &page) {
-                        publish(extended.clone());
-                        page = extended;
-                    }
+                    let page = request
+                        .extend(&source.object, &query, &page, |extended| {
+                            publish(extended.clone())
+                        })
+                        .unwrap_or(page);
                     if let Some(origin) = canonical_origin
                         && let Some(account) = query.account()
                     {

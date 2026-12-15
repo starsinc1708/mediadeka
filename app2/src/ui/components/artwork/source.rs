@@ -1,9 +1,12 @@
 use std::{
     path::{Path, PathBuf},
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
-use gpui::Image;
+use gpui::{Image, ImageFormat};
 use image::DynamicImage;
 
 #[cfg(test)]
@@ -76,13 +79,40 @@ pub(super) fn cached(source: &ArtworkSource, profile: Option<&Path>) -> Option<F
     })
 }
 
-pub(super) fn remote(
+fn embedded(profile: &Path, locator: &str, cancelled: &AtomicBool) -> Option<Image> {
+    let bytes = crate::acquisition::import::embedded_cover(profile, locator, cancelled)?;
+    let format = match image::guess_format(&bytes).ok()? {
+        image::ImageFormat::Jpeg => ImageFormat::Jpeg,
+        image::ImageFormat::Png => ImageFormat::Png,
+        image::ImageFormat::WebP => ImageFormat::Webp,
+        _ => return None,
+    };
+    Some(Image::from_bytes(format, bytes))
+}
+
+pub(super) fn load(
     source: &ArtworkSource,
     profile: Option<&Path>,
     prior: Option<&disk::Receipt>,
-    cancelled: &AtomicBool,
+    cancelled: &Arc<AtomicBool>,
     prepare: impl Fn(&Image) -> Option<DynamicImage>,
 ) -> Option<Ready> {
+    if crate::acquisition::import::cover_file_name(&source.url).is_some() {
+        let profile = profile?.to_path_buf();
+        let locator = source.url.clone();
+        let stop = Arc::clone(cancelled);
+        let image = crate::runtime::wait(
+            crate::runtime::disk().spawn_with(crate::runtime::Priority::Interactive, move || {
+                embedded(&profile, &locator, &stop)
+            }),
+        )?;
+        return Some(Ready {
+            decoded: prepare(&image)?,
+            content: disk::image_content(&image)?,
+            image,
+            revalidation: None,
+        });
+    }
     let path =
         profile.and_then(|directory| disk::path(directory, &source.url, source.larger.as_deref()));
     let location = path

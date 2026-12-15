@@ -143,6 +143,9 @@ impl Playback {
             if self.output_mode.exclusive() {
                 capabilities.crossfade = AudioSupport::Unavailable;
             }
+            if self.output_mode.bypasses_dsp() {
+                capabilities.gapless = AudioSupport::Unavailable;
+            }
             if self.bit_perfect() {
                 capabilities.dsp = AudioSupport::Unavailable;
                 capabilities.equalizer = AudioSupport::Unavailable;
@@ -238,6 +241,7 @@ mod tests {
         assert_eq!(bypassed.equalizer, Unavailable);
         assert!(playback.equalizer_output().is_some());
         assert_eq!(bypassed.crossfade, Unavailable);
+        assert_eq!(bypassed.gapless, Unavailable);
         assert!(!playback.can_set_volume());
         assert_eq!(playback.output_mode, OutputMode::BitPerfect);
         playback.frame.output = None;

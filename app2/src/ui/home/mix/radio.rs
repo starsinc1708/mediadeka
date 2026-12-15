@@ -40,6 +40,11 @@ enum PreparedRadio {
     Ready(Vec<QueueEntry>),
 }
 
+enum RadioSource {
+    Providers(Option<crate::providers::ProviderId>),
+    Local(crate::music::recommendations::wave::DiscoveryBalance),
+}
+
 fn first_radio_queue(
     previous: RadioQueue,
     current: RadioQueue,
@@ -73,7 +78,19 @@ impl MainView {
     }
 
     pub(in crate::ui) fn can_start_track_radio(&self, entry: &QueueEntry) -> bool {
-        entry.is_playable() && self.has_radio_connections()
+        entry.is_playable()
+            && (self.has_radio_connections() || self.local_track_wave_balance(entry).is_some())
+    }
+
+    pub(in crate::ui) fn local_track_wave_balance(
+        &self,
+        entry: &QueueEntry,
+    ) -> Option<crate::music::recommendations::wave::DiscoveryBalance> {
+        let balance = &self.home.mix.local_wave_balance;
+        (self.home_personalization_enabled()
+            && balance.ready
+            && crate::music::recommendations::wave::supports_local_track(entry))
+        .then_some(balance.value)
     }
 
     pub(in crate::ui) fn can_start_artist_radio(&self, data: &ScopedPage) -> bool {
@@ -105,7 +122,28 @@ impl MainView {
         cx: &mut Context<Self>,
     ) {
         if self.can_start_track_radio(&entry) {
-            self.start_contextual_radio(Seed::Track(Box::new(entry)), None, window, cx);
+            let source = self
+                .local_track_wave_balance(&entry)
+                .map_or(RadioSource::Providers(None), RadioSource::Local);
+            self.start_contextual_radio(Seed::Track(Box::new(entry)), source, window, cx);
+        }
+    }
+
+    pub(in crate::ui) fn start_local_track_radio(
+        &mut self,
+        entry: QueueEntry,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if entry.is_playable()
+            && let Some(balance) = self.local_track_wave_balance(&entry)
+        {
+            self.start_contextual_radio(
+                Seed::Track(Box::new(entry)),
+                RadioSource::Local(balance),
+                window,
+                cx,
+            );
         }
     }
 
@@ -116,7 +154,12 @@ impl MainView {
         cx: &mut Context<Self>,
     ) {
         if self.can_start_artist_radio(&data) {
-            self.start_contextual_radio(Seed::Artist(data), None, window, cx);
+            self.start_contextual_radio(
+                Seed::Artist(data),
+                RadioSource::Providers(None),
+                window,
+                cx,
+            );
         }
     }
 
@@ -127,7 +170,12 @@ impl MainView {
         cx: &mut Context<Self>,
     ) {
         if self.can_start_collection_radio(&data) {
-            self.start_contextual_radio(Seed::Collection(data), None, window, cx);
+            self.start_contextual_radio(
+                Seed::Collection(data),
+                RadioSource::Providers(None),
+                window,
+                cx,
+            );
         }
     }
 
@@ -167,7 +215,7 @@ impl MainView {
                 if let Ok((entry, true)) = result {
                     view.start_contextual_radio(
                         Seed::Track(Box::new(entry)),
-                        Some(provider),
+                        RadioSource::Providers(Some(provider)),
                         window,
                         cx,
                     );
@@ -203,23 +251,28 @@ impl MainView {
     fn start_contextual_radio(
         &mut self,
         seed: Seed,
-        provider: Option<crate::providers::ProviderId>,
+        source: RadioSource,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.home.mix.starting = None;
-        let focus_queue = !crate::ui::panel::inline(window);
+        let focus_queue = !crate::ui::panel::inline(window)
+            || (self.panel_is_open_on_queue() && self.panel_contains_focus(window, cx));
         self.open_panel(PanelTab::Queue, focus_queue, window, cx);
         let player = self.player.read(cx);
         let queue = player.queue_replacement_revision();
         let previous = RadioQueue::capture(player);
         let access = self.home.mix.access();
         let mode = self.home.mix.mode;
+        let pool = match source {
+            RadioSource::Local(_) => crate::runtime::disk(),
+            RadioSource::Providers(_) => crate::runtime::network(),
+        };
         let cancelled = Arc::new(AtomicBool::new(false));
         let work = cancelled.clone();
         let applying = cancelled.clone();
         let task = cx.spawn(async move |view, cx| {
-            let result = crate::runtime::network()
+            let result = pool
                 .spawn(move || {
                     let store = Store::open_default()?;
                     let track = match &seed {
@@ -227,11 +280,25 @@ impl MainView {
                         _ => None,
                     };
                     let queued = track.as_slice();
-                    let mut batch = match provider {
-                        Some(provider) => {
+                    let mut batch = match source {
+                        RadioSource::Local(balance) => {
+                            let track = track
+                                .as_ref()
+                                .ok_or(crate::storage::StoreError::InvalidData)?;
+                            crate::music::recommendations::wave::start_local_track(
+                                &store,
+                                track.clone(),
+                                balance,
+                                access,
+                                &work,
+                            )?
+                        }
+                        RadioSource::Providers(Some(provider)) => {
                             radio::start_on(&store, &seed, provider, mode, access, queued, &work)?
                         }
-                        None => radio::start(&store, &seed, mode, access, queued, &work)?,
+                        RadioSource::Providers(None) => {
+                            radio::start(&store, &seed, mode, access, queued, &work)?
+                        }
                     };
                     let picks = batch.take_initial_picks();
                     Ok::<_, crate::storage::StoreError>((batch, track, picks))

@@ -113,7 +113,7 @@ async fn capture(scene: Scene, output: &Path, cx: &mut AsyncApp) -> gpui::Result
 
     activate(raw, "home-space-select", cx)?;
     let sources = frame(raw, scene, output, "guest-sources", cx)?;
-    require_label(&sources, "home-space-guest", "Гостевая витрина")?;
+    require_label(&sources, "home-space-guest", "YouTube Music")?;
     let escape = gpui::Keystroke::parse("escape")?;
     raw.update(cx, |_, window, cx| window.dispatch_keystroke(escape, cx))?;
     if node(&sources, "home-liked").is_some() {
@@ -129,7 +129,7 @@ async fn capture(scene: Scene, output: &Path, cx: &mut AsyncApp) -> gpui::Result
         "music-search-empty",
         "В доступных источниках совпадений не найдено. Не все каталоги вернули результат.",
     )?;
-    require_node(&search, "public-catalog-status")?;
+    require_absent(&search, "public-catalog-status")?;
     require_absent(&search, "music-search-connect")?;
     activate(raw, "home-settings", cx)?;
     require_node(&snapshot(raw, cx)?, "settings-page")?;

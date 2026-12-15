@@ -586,6 +586,7 @@ impl MainView {
             || self.panel.is_saving()
             || self.appearance_writes.is_saving()
             || self.language_settings.is_saving()
+            || self.profile_controls.is_saving()
             || self.likes.is_writing_local()
             || self.sound_download_settings.saving
             || self.sound_settings.is_saving()

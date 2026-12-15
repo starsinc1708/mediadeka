@@ -159,11 +159,10 @@ impl MainView {
                     .window_control_area(WindowControlArea::Drag),
             )
             .when(
-                self.music_page().library_tab().is_some()
-                    || matches!(
-                        self.music_page(),
-                        Page::Playlist | Page::SmartPlaylist | Page::Settings
-                    ),
+                matches!(
+                    self.music_page(),
+                    Page::Playlists | Page::Playlist | Page::Settings
+                ),
                 |toolbar| toolbar.child(self.transfer_toolbar_action(cx)),
             )
             .when(self.workspace.routes.video_section(), |toolbar| {
@@ -248,7 +247,8 @@ impl MainView {
     }
 
     pub(super) fn workspace_history_enabled(&self, forward: bool) -> bool {
-        self.workspace.routes.can_step(forward)
+        (self.workspace.routes.can_step(forward)
+            || (!forward && self.workspace.on_settings() && self.settings_section.is_some()))
             && !self.is_settings_login()
             && !self.disconnecting()
     }

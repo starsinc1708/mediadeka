@@ -23,7 +23,7 @@ use crate::{
     },
 };
 
-use super::{MainView, Route, SHUTDOWN_GRACE, Store};
+use super::{LibraryTab, MainView, Route, SHUTDOWN_GRACE, Store};
 
 mod queue_resume;
 
@@ -83,6 +83,99 @@ fn tray_transport_preserves_the_pending_queue_restore() {
             })
             .unwrap();
     });
+}
+
+#[test]
+#[ignore = "uses a fresh MEDIADEKA_PROFILE_DIR and an offscreen Windows window"]
+fn native_first_launch_opens_all_music_without_a_provider() {
+    let profile = PathBuf::from(env::var_os("MEDIADEKA_PROFILE_DIR").unwrap());
+    assert!(!profile.join("mediadeka.sqlite3").exists());
+    let outcome = Arc::new(Mutex::new(None));
+    let completed = Arc::clone(&outcome);
+    application()
+        .with_quit_mode(QuitMode::Explicit)
+        .run(move |cx| {
+            cx.spawn(async move |cx| {
+                let result = check_independent_startup(cx).await;
+                *completed.lock().unwrap() = Some(result);
+                cx.update(|cx| cx.quit());
+            })
+            .detach();
+        });
+    outcome.lock().unwrap().take().unwrap().unwrap();
+    let saved_accounts = crate::runtime::wait(
+        crate::runtime::database().spawn(move || Store::open(&profile)?.accounts()),
+    )
+    .unwrap();
+    assert!(saved_accounts.is_empty());
+}
+
+async fn check_independent_startup(cx: &mut AsyncApp) -> gpui::Result<()> {
+    let began = Instant::now();
+    let requests = telemetry::received().api_requests;
+    let window = cx.update(|cx| {
+        open_capture_window(
+            cx,
+            CaptureLayout {
+                width: 900.0,
+                height: 600.0,
+                reduced_motion: true,
+            },
+        )
+    })?;
+    window.update(cx, |view, window, cx| view.start_desktop(began, window, cx))?;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        AnyWindowHandle::from(window).update(cx, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            window.simulate_next_frame(cx);
+        })?;
+        let (ready, diagnostic) = window.update(cx, |view, _, cx| {
+            let player = view.player.read(cx);
+            let home = view.home_status_for_capture();
+            let frame_drawn = view.startup_screen_timing_for_capture().is_some();
+            let library_tab = view.music_page().library_tab();
+            let source = view.sidebar_home_source();
+            let independent_search = view.independent_search_scope(cx);
+            let queue_restore_pending = player.queue_restore_pending();
+            let queue_len = player.queue_len();
+            let current_track = player.current().is_some();
+            let status = &view.player_snapshot.status;
+            let ready = home == Some("independent")
+                && frame_drawn
+                && library_tab == Some(LibraryTab::Tracks)
+                && source == (None, None)
+                && independent_search
+                && !queue_restore_pending
+                && queue_len == 0
+                && !current_track
+                && matches!(status, crate::playback::Status::Idle);
+            let diagnostic = (ready || Instant::now() >= deadline).then(|| {
+                let dormant = player.dormant();
+                format!(
+                    "home={home:?}, frame_drawn={frame_drawn}, library_tab={library_tab:?}, source={source:?}, \
+                     independent_search={independent_search}, queue_restore_pending={queue_restore_pending}, \
+                     queue_len={queue_len}, current_track={current_track}, status={status:?}, dormant={dormant}"
+                )
+            });
+            (ready, diagnostic)
+        })?;
+        if let Some(diagnostic) = diagnostic {
+            if !ready {
+                return Err(io::Error::other(format!(
+                    "Independent workspace did not open ({diagnostic})"
+                ))
+                .into());
+            }
+            println!("Independent startup ({diagnostic})");
+            assert_eq!(telemetry::received().api_requests, requests);
+            window.update(cx, |_, window, _| window.remove_window())?;
+            return Ok(());
+        }
+        cx.background_executor()
+            .timer(Duration::from_millis(20))
+            .await;
+    }
 }
 
 #[test]

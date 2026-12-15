@@ -106,7 +106,7 @@ impl MainView {
                                     ))
                                     .left_section(provider_mark(provider, 14.))
                                     .size(Size::Sm)
-                                    .tab_order(700 + index as isize)
+                                    .tab_order(index as isize)
                                     .checked(checked)
                                     .when(
                                         interactive,
@@ -153,7 +153,7 @@ impl MainView {
                                 crate::tr!("settings.downloads.retry"),
                             )
                             .variant(Variant::Default)
-                            .tab_order(700)
+                            .tab_order(0)
                             .disabled(!interactive)
                             .on_click(cx.listener(|view, _, _, cx| {
                                 view.load_sound_download_settings(cx);

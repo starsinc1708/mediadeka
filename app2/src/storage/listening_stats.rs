@@ -714,7 +714,8 @@ impl Store {
                  SELECT DISTINCT recording FROM per_play
              ), files AS MATERIALIZED (
                  SELECT track.path, track.title, track.artist, track.album, track.duration,
-                        track.added, track.playlist_id, track.ordinal, measured.recording
+                        track.added, track.playlist_id, track.ordinal, measured.recording,
+                        track.embedded_cover_sha256
                  FROM local_playlist_track track
                  JOIN measured ON measured.recording = local_file_recording(track.path)
                  WHERE track.duration > 0 AND NOT EXISTS (
@@ -730,7 +731,8 @@ impl Store {
                  WHERE listened_ms >= CAST(files.duration AS INTEGER) * 500
                  GROUP BY files.recording HAVING COUNT(*) >= 2
              )
-             SELECT path, title, artist, album, duration, added, playlist_id, ordinal, plays
+             SELECT path, title, artist, album, duration, added, playlist_id, ordinal, plays,
+                    embedded_cover_sha256
              FROM qualified JOIN files USING (recording)
              ORDER BY plays DESC, qualified.last_day DESC, qualified.listened_ms DESC, path
              LIMIT ?3",
@@ -804,7 +806,7 @@ impl Store {
                    AND json_type(identity, '$.profile') = 'null'
              ), files AS MATERIALIZED (
                  SELECT track.path, track.title, track.artist, track.album, track.duration,
-                        track.added, track.playlist_id, track.ordinal,
+                        track.added, track.playlist_id, track.ordinal, track.embedded_cover_sha256,
                         local_file_recording(track.path) AS recording
                  FROM local_playlist_track track JOIN liked ON liked.path = track.path
                  WHERE track.duration > 0
@@ -826,7 +828,8 @@ impl Store {
                  SELECT recording, MAX(day) AS last_day
                  FROM local_days GROUP BY recording HAVING MAX(day) < ?3
              )
-             SELECT path, title, artist, album, duration, added, playlist_id, ordinal, last_day
+             SELECT path, title, artist, album, duration, added, playlist_id, ordinal, last_day,
+                    embedded_cover_sha256
              FROM files JOIN last_seen USING (recording)
              WHERE EXISTS (SELECT 1 FROM sufficient WHERE sufficient.recording = files.recording)
                AND EXISTS (SELECT 1 FROM local_days WHERE day >= ?3)

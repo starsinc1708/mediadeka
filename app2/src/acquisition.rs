@@ -57,8 +57,9 @@ pub(crate) use sources::{
     save_network_catalog, save_torznab_index, search_archive_torrents, search_knaben_index,
     search_network_catalogs, search_torrents_csv, search_torznab_indexes,
 };
-pub(crate) use sources::{RegisteredLocator, SavedCatalog, resolve_catalog_source};
+pub(crate) use sources::{RegisteredLocator, SavedCatalog};
 pub(crate) use sources::{TorrentSearchHit, TorrentSearchQuery, search_authorized_torrents};
+pub(crate) use torrent::authoring::{ExportedCatalog, export_owned_catalog};
 
 #[derive(Clone)]
 pub(crate) struct Preview {
@@ -212,6 +213,50 @@ pub(crate) fn load_catalog(profile_dir: &Path, pin: &str) -> Result<Preview, Str
     }
     let (catalog, _) = sources::load_catalog(profile_dir, pin)?;
     Ok(catalog_preview(&catalog, PreviewOrigin::Registered))
+}
+
+pub(crate) fn preview_registered_source(
+    profile_dir: &Path,
+    locator: RegisteredLocator<'_>,
+) -> Result<Option<Preview>, String> {
+    let Some(found) = sources::resolve_catalog_source(profile_dir, locator)? else {
+        return Ok(None);
+    };
+    let (catalog, _) = sources::load_catalog(profile_dir, &found.pin)?;
+    let source = catalog
+        .entries()
+        .iter()
+        .find(|source| source.source_id == found.source_id)
+        .ok_or("The selected source no longer exists")?;
+    let approved = catalog.approve(&found.pin, &source.source_id, true, false)?;
+    let bytes = sources::read_registered_metainfo(profile_dir, &found.pin, &approved)?;
+    let torrent = TorrentManifest::admit(&approved, &bytes, source.magnet.as_deref())?;
+    for file in &source.files {
+        reviewed_file_size(&torrent, &approved, file.index)?;
+    }
+    let mut preview = catalog_preview(&catalog, PreviewOrigin::Registered);
+    preview
+        .sources
+        .retain(|source| source.id == found.source_id);
+    Ok(Some(preview))
+}
+
+fn reviewed_file_size(
+    torrent: &TorrentManifest,
+    approved: &ApprovedSource,
+    index: usize,
+) -> Result<u64, &'static str> {
+    let file = torrent
+        .files()
+        .get(index)
+        .ok_or("The selected file is not in this torrent")?;
+    let evidence = approved
+        .file(index)
+        .ok_or("The selected file has no reviewed evidence")?;
+    if file.index != index || file.length != evidence.bytes {
+        return Err("The size differs from the reviewed catalog");
+    }
+    Ok(evidence.bytes)
 }
 
 pub(crate) fn list_catalogs(profile_dir: &Path) -> Result<Vec<SavedCatalog>, String> {
@@ -402,18 +447,7 @@ fn accept_with_receipt(
     let selection = files
         .iter()
         .map(|&index| {
-            let at = index as usize;
-            let file = torrent
-                .files()
-                .get(at)
-                .ok_or("The selected file is not in this torrent")?;
-            let evidence = approved
-                .file(at)
-                .ok_or("The selected file has no reviewed evidence")?;
-            if file.index != at || file.length != evidence.bytes {
-                return Err("The size differs from the reviewed catalog");
-            }
-            Ok((index, evidence.bytes))
+            reviewed_file_size(&torrent, &approved, index as usize).map(|size| (index, size))
         })
         .collect::<Result<Vec<_>, _>>()?;
     let backend = TransferBackend::for_new_admission(registered);
@@ -553,11 +587,13 @@ fn requeue_missing_imports(
 
 pub(crate) fn snapshot(profile_dir: &Path) -> Result<Vec<JobView>, String> {
     let jobs = JobStore::open_without_recovery(profile_dir)?.list()?;
-    if jobs
-        .iter()
-        .any(|job| matches!(job.state, JobState::Queued | JobState::Published))
-    {
-        let _ = kick(profile_dir);
+    if jobs.iter().any(|job| {
+        matches!(
+            job.state,
+            JobState::Queued | JobState::Downloading | JobState::Verifying | JobState::Published
+        )
+    }) {
+        let _ = start_worker(profile_dir, false);
     }
     Ok(jobs.into_iter().map(download_row).collect())
 }
@@ -652,13 +688,17 @@ pub(crate) fn playable(profile_dir: &Path, id: i64) -> Result<QueueEntry, String
 }
 
 pub(crate) fn kick(profile_dir: &Path) -> Result<(), String> {
+    start_worker(profile_dir, true)
+}
+
+fn start_worker(profile_dir: &Path, wake_existing: bool) -> Result<(), String> {
     let directory = profile_dir.canonicalize().map_err(err)?;
     if !directory.join("torrent-acquisition").is_dir() {
         return Ok(());
     }
     let mut workers = active().lock().map_err(err)?;
     if let Some(worker) = workers.get_mut(&directory) {
-        worker.pending = true;
+        worker.pending |= wake_existing;
         return Ok(());
     }
     workers.insert(
@@ -881,11 +921,15 @@ fn transfer_owned_http(
         return store.reuse_published_checked(lease, &hash, &path, check_registration);
     }
     store.progress(lease, 0)?;
+    let rate = Store::open(directory)
+        .and_then(|store| store.profile_preferences())
+        .map_err(err)?
+        .download_mib_per_second;
     let checked_at = Cell::new(None::<Instant>);
     let check_lease = || check_transfer_lease(store, lease, &checked_at, &check_registration);
     let on_progress = download_progress(store, lease, stopped, job.expected_bytes);
     let mut staged = lease.data.try_clone().map_err(err)?;
-    reviewed.download(&mut staged, stopped, check_lease, on_progress)?;
+    reviewed.download(&mut staged, stopped, rate, check_lease, on_progress)?;
     publish_download(
         store,
         job,
@@ -1076,6 +1120,10 @@ fn import_verified_job(
         || check_registration().map_err(|_| crate::storage::StoreError::LocalChangeRejected),
     )
     .map_err(err)?;
+    let preferences = database.profile_preferences().map_err(err)?;
+    if let Some(folder) = preferences.download_folder {
+        store.copy_verified_download(job.id, &folder, check_registration)?;
+    }
     store.mark_imported(job.id)
 }
 

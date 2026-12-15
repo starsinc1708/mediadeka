@@ -69,6 +69,10 @@ impl FolderMonitor {
     }
 
     fn reload(&mut self) -> Result<(), StoreError> {
+        if !self.store.profile_preferences()?.auto_refresh {
+            self.folders.clear();
+            return Ok(());
+        }
         let folders = self.store.connected_local_folders()?;
         self.folders = folders
             .into_iter()

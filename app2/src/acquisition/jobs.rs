@@ -28,14 +28,6 @@ const MAX_FILES: usize = 4096;
 const MAX_FILE_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_RESERVED_BYTES: u64 = 16 * 1024 * 1024 * 1024;
 pub(crate) const PCM_RESERVATION: u64 = 384 * 1024 * 1024;
-#[cfg(any(
-    all(target_os = "linux", feature = "bundled-torrent-worker"),
-    all(
-        target_os = "windows",
-        target_arch = "x86_64",
-        feature = "windows-torrent-worker"
-    )
-))]
 pub(super) const BUNDLED_MAX_TORRENT_BYTES: u64 = MAX_FILE_BYTES;
 #[cfg(any(
     target_os = "linux",
@@ -186,14 +178,8 @@ impl JobStore {
 
     fn connect(&self) -> Result<Connection, String> {
         files::check_dirs(&self.root, &self.stage, &self.library)?;
-        for name in [
-            "journal.sqlite3",
-            "journal.sqlite3-wal",
-            "journal.sqlite3-shm",
-            "journal.sqlite3-journal",
-        ] {
-            files::regular_if_present(&self.root.join(name))?;
-        }
+        files::regular_if_present(&self.root.join("journal.sqlite3"))?;
+        files::check_sidecars(&self.root)?;
         let flags = OpenFlags::SQLITE_OPEN_READ_WRITE
             | OpenFlags::SQLITE_OPEN_CREATE
             | OpenFlags::SQLITE_OPEN_NOFOLLOW;

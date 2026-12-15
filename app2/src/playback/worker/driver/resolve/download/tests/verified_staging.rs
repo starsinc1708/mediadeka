@@ -120,6 +120,10 @@ fn full_ready_budget_resumes_a_verified_original_after_release() {
         let path = verified.path.path().to_path_buf();
         drop(verified);
         assert!(path.exists());
+        assert!(resolved.file_guard.is_some());
+        let replacement = path.with_extension("bak");
+        assert!(std::fs::rename(&path, &replacement).is_err());
+        assert!(std::fs::OpenOptions::new().write(true).open(&path).is_err());
         assert!(AudioStaging::try_ready(&partial).unwrap().is_none());
         drop(resolved);
         assert!(!path.exists());

@@ -1,5 +1,8 @@
 use super::*;
 
+#[cfg(windows)]
+mod live;
+
 #[test]
 fn spotify_track_search_exposes_a_playable_row() {
     let entry = serde_json::json!({"item": {"data": {
@@ -13,9 +16,14 @@ fn spotify_track_search_exposes_a_playable_row() {
             "uri": "spotify:album:0000000000000000000003",
             "coverArt": {"sources": []}
         },
-        "duration": {"totalMilliseconds": 123000}
+        "duration": {"totalMilliseconds": 123000},
+        "contentRating": {"label": "EXPLICIT"}
     }}});
     let page = search_entry(&entry, ObjectKind::Track).expect("track search page");
+    assert_eq!(
+        page.content_version,
+        Some(crate::model::ContentVersion::Explicit)
+    );
     assert_eq!(page.tracks.len(), 1);
     let track = &page.tracks[0];
     assert_eq!(track.id, "0000000000000000000001");
@@ -143,6 +151,17 @@ fn spotify_track_metadata_retains_album_and_individual_artist_ids() {
     let reference = ObjectRef::native(PROVIDER, ObjectKind::Track, id).unwrap();
     let uri = SpotifyUri::from_uri(&super::uri(&reference)).unwrap();
     let page = decode_track_metadata(&reference, &uri, &track.write_to_bytes().unwrap()).unwrap();
+    assert_eq!(
+        page.content_version,
+        Some(crate::model::ContentVersion::Unknown)
+    );
+    track.set_explicit(false);
+    let unmarked =
+        decode_track_metadata(&reference, &uri, &track.write_to_bytes().unwrap()).unwrap();
+    assert_eq!(
+        unmarked.content_version,
+        Some(crate::model::ContentVersion::Unknown)
+    );
 
     assert_eq!(
         page.artists,

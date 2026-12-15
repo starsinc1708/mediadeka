@@ -25,6 +25,7 @@ mod music;
 mod panel;
 mod pins;
 mod playlists;
+mod profile_preferences;
 mod queue_resume;
 mod recommendations;
 mod smart_playlists;
@@ -59,6 +60,8 @@ use rusqlite::{
 
 use crate::providers::{Capabilities, Credentials, Profile, ProviderId, Session};
 
+pub(crate) use profile_preferences::{ProfilePreferenceChange, ProfilePreferences};
+
 pub(crate) use antislop::AntislopTrack;
 pub(crate) use backup::cli as run_backup_cli;
 pub(crate) use backup::{
@@ -76,7 +79,7 @@ pub(crate) use credential_cleanup::{
 #[cfg(test)]
 pub(crate) use genius::GENIUS_BUSY_OBSERVED;
 pub(crate) use genius::{GeniusSession, GeniusSnapshot, GeniusSnapshotKind};
-pub(crate) use history::{HistoryRecord, LIMIT as HISTORY_LIMIT, LocalTimestamp};
+pub(crate) use history::{HistoryPlayback, HistoryRecord, LIMIT as HISTORY_LIMIT, LocalTimestamp};
 #[cfg(test)]
 pub(crate) use home_cache::{CONNECTED_FEED_TEST_CHILD, HOME_CACHE_BUSY_OBSERVED};
 pub(crate) use home_cache::{CacheScope, Snapshot};
@@ -282,6 +285,9 @@ const MIGRATIONS: &[&[&str]] = &[
     &[collection_layout::PLAYLIST_COLUMN_WIDTHS_MIGRATION],
     &[transfer::MIGRATION],
     &[smart_playlists::ACCOUNT_BINDING_MIGRATION],
+    &[playlists::EMBEDDED_COVER_MIGRATION],
+    &[profile_preferences::MIGRATION],
+    &[likes::SEPARATE_PENDING_MIGRATION],
 ];
 
 #[derive(Clone, Debug)]
@@ -771,30 +777,8 @@ impl Store {
     pub(crate) fn use_guest<T>(&self, permit: impl FnOnce() -> Option<T>) -> Result<bool> {
         let mut connection = self.connect()?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let changed = transaction.execute(
-            "INSERT INTO startup (id, kind)
-             SELECT 1, 'guest' WHERE NOT EXISTS (SELECT 1 FROM account_source WHERE provider = ?1)
-             ON CONFLICT (id) DO UPDATE SET kind = 'guest', provider = NULL, profile_id = NULL",
-            [ProviderId::YouTubeMusic.as_str()],
-        )?;
-        if changed == 0 {
-            return Ok(false);
-        }
+        set_guest_route(&transaction)?;
         commit_if_current(transaction, permit)
-    }
-
-    pub(crate) fn upgrade_guest_route<T>(&self, permit: impl FnOnce() -> Option<T>) -> Result<()> {
-        let mut connection = self.connect()?;
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        transaction.execute(
-            "UPDATE startup SET kind = 'account', provider = ?1,
-                 profile_id = (SELECT profile_id FROM account_source WHERE provider = ?1)
-             WHERE id = 1 AND kind = 'guest'
-                 AND EXISTS (SELECT 1 FROM account_source WHERE provider = ?1)",
-            [ProviderId::YouTubeMusic.as_str()],
-        )?;
-        commit_if_current(transaction, permit)?;
-        Ok(())
     }
 
     #[cfg(test)]
@@ -1028,9 +1012,8 @@ impl Store {
                         activate_account(&transaction, account.provider, &account.profile.id)?;
                     }
                     Some(Startup::Guest) => {}
-                    Some(Startup::Welcome) | None => {
-                        activate_account(&transaction, provider, &profile.id)?
-                    }
+                    Some(Startup::Welcome) => set_guest_route(&transaction)?,
+                    None => activate_account(&transaction, provider, &profile.id)?,
                 }
             }
             if let Some(previous) = &previous_ref {
@@ -1106,11 +1089,7 @@ impl Store {
                 activate_account(&transaction, account.provider, &account.profile.id)?;
                 Startup::Account(account)
             } else {
-                transaction.execute(
-                    "INSERT INTO startup (id, kind) VALUES (1, 'guest')
-                     ON CONFLICT (id) DO UPDATE SET kind = 'guest', provider = NULL, profile_id = NULL",
-                    [],
-                )?;
+                set_guest_route(&transaction)?;
                 Startup::Guest
             }
         } else {
@@ -1129,10 +1108,7 @@ impl Store {
             "DELETE FROM collection_listening WHERE provider = ?1 AND profile_id = ?2",
             params![provider.as_str(), id],
         )?;
-        transaction.execute(
-            "DELETE FROM listening_history WHERE provider = ?1 AND profile_id = ?2",
-            params![provider.as_str(), id],
-        )?;
+        Self::redact_account_history(&transaction, provider, id)?;
         listening_stats::delete_account_listening_stats(&transaction, &provider, id)?;
         transaction.execute(
             "DELETE FROM recommendation_reaction
@@ -1249,6 +1225,15 @@ fn account_from_columns(
         capabilities: serde_json::from_str(&capabilities)?,
         credential_ref,
     })
+}
+
+fn set_guest_route(connection: &Connection) -> Result<()> {
+    connection.execute(
+        "INSERT INTO startup (id, kind) VALUES (1, 'guest')
+         ON CONFLICT (id) DO UPDATE SET kind = 'guest', provider = NULL, profile_id = NULL",
+        [],
+    )?;
+    Ok(())
 }
 
 fn activate_account(connection: &Connection, provider: ProviderId, id: &str) -> Result<()> {

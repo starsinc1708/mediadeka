@@ -33,6 +33,7 @@ static NEGATIVE: NegativeCache<(Key, i64, ReadPhase)> = NegativeCache::new();
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum ReadPhase {
     Page,
+    ContentVersion,
     ArtistReleases,
 }
 
@@ -229,11 +230,14 @@ impl<'a> PageQuery<'a> {
         Ok(match stored {
             Some(MusicSnapshot::Unchanged) => resident,
             Some(MusicSnapshot::Changed {
-                value,
+                mut value,
                 saved_at_ms,
                 encoded_bytes,
                 generation,
-            }) => Some(self.remember(value, saved_at_ms, encoded_bytes, generation)),
+            }) => {
+                catalog::restore_cached_page(&self.key.object, &mut value);
+                Some(self.remember(value, saved_at_ms, encoded_bytes, generation))
+            }
             None => {
                 self.evict();
                 None
@@ -243,6 +247,23 @@ impl<'a> PageQuery<'a> {
 
     pub(super) fn refresh(&self, cancelled: &AtomicBool) -> Result<Arc<MusicPage>, ProviderError> {
         self.refresh_cached(cancelled).map(|page| page.data)
+    }
+
+    pub(super) fn refresh_content_version(
+        &self,
+        cancelled: &AtomicBool,
+    ) -> Result<Arc<MusicPage>, ProviderError> {
+        let refresh = || {
+            self.refresh_with_phase(cancelled, ReadPhase::ContentVersion, |credentials| {
+                catalog::read(&self.key.object, credentials, cancelled)
+            })
+        };
+        let page = refresh()?;
+        if page.data.content_version.is_some() {
+            Ok(page.data)
+        } else {
+            refresh().map(|page| page.data)
+        }
     }
 
     pub(super) fn receipt(&self, page: &CachedPage) -> Option<PageReceipt> {
@@ -267,6 +288,15 @@ impl<'a> PageQuery<'a> {
         cancelled: &AtomicBool,
         load: impl FnOnce(Option<&Credentials>) -> Result<MusicPage, ProviderError>,
     ) -> Result<CachedPage, ProviderError> {
+        self.refresh_with_phase(cancelled, ReadPhase::Page, load)
+    }
+
+    fn refresh_with_phase(
+        &self,
+        cancelled: &AtomicBool,
+        phase: ReadPhase,
+        load: impl FnOnce(Option<&Credentials>) -> Result<MusicPage, ProviderError>,
+    ) -> Result<CachedPage, ProviderError> {
         let generation = self.store.catalog_generation().map_err(storage_error)?;
         PENDING.read(&(self.key.clone(), generation), cancelled, || {
             let failure_key = (self.key.clone(), generation, ReadPhase::Page);
@@ -275,6 +305,7 @@ impl<'a> PageQuery<'a> {
                 let previous = self.cached().ok().flatten();
                 if let Some(page) = &previous
                     && page.fresh(self.key.object.kind)
+                    && (phase != ReadPhase::ContentVersion || page.data.content_version.is_some())
                 {
                     return Ok(page.clone());
                 }
@@ -346,19 +377,45 @@ impl<'a> PageQuery<'a> {
             let credentials = self.credentials()?;
             let mut page = Arc::unwrap_or_clone(current.data.clone());
             let preview = retained::artist_preview(&mut page);
+            let progress = |page: &MusicPage| {
+                let details = page.artist_details.as_ref()?;
+                details
+                    .release_progress
+                    .as_ref()
+                    .map(|progress| progress.next_page)
+                    .or_else(|| {
+                        details
+                            .spotify_discography
+                            .as_ref()
+                            .map(|progress| progress.next_offset)
+                    })
+            };
             if let Err(error) = self.read(cancelled, || fetch(&mut page, credentials.as_ref())) {
-                if !cancelled.load(std::sync::atomic::Ordering::Relaxed) {
-                    NEGATIVE.remember(failure_key, &error);
+                if cancelled.load(std::sync::atomic::Ordering::Relaxed) {
+                    return Err(error);
                 }
-                return Err(error);
+                NEGATIVE.remember(failure_key, &error);
+                if matches!(
+                    error.kind,
+                    ErrorKind::Cancelled | ErrorKind::Expired | ErrorKind::Revoked
+                ) || progress(&page) == progress(&current.data)
+                {
+                    return Err(error);
+                }
+            } else {
+                NEGATIVE.clear(&failure_key);
             }
-            NEGATIVE.clear(&failure_key);
             if !page
                 .artist_details
                 .as_ref()
                 .is_some_and(|details| details.releases_extended)
             {
-                if page.releases.len() > preview.len() {
+                if progress(&page).is_some() {
+                    page.artist_details
+                        .get_or_insert_with(ArtistDetails::default)
+                        .release_preview_ids =
+                        Some(page.releases.iter().map(|item| item.id.clone()).collect());
+                } else if page.releases.len() > preview.len() {
                     page.artist_details
                         .get_or_insert_with(ArtistDetails::default)
                         .release_preview_ids = Some(preview);

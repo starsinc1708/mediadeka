@@ -47,6 +47,9 @@ pub(super) fn validate_root(
 
 pub(crate) type Occurrence = (String, Option<String>);
 
+#[cfg(all(test, windows))]
+pub(crate) type AuditedOccurrence = (String, Option<bool>);
+
 pub(super) enum Read {
     Header,
     Order,
@@ -134,9 +137,115 @@ fn positions(
     })
 }
 
+#[cfg(all(test, windows))]
+pub(super) async fn audit(
+    session: &Session,
+    id: &str,
+) -> Result<(PlaylistContent, Vec<AuditedOccurrence>), ProviderError> {
+    let (header, occurrences) = read(session, id, Read::Order).await?;
+    let uris = occurrences
+        .iter()
+        .map(|(id, _)| id)
+        .filter(|id| valid_id(PROVIDER, ObjectKind::Track, id))
+        .map(|id| format!("spotify:track:{id}"))
+        .collect::<HashSet<_>>();
+    let distinct = uris.into_iter().collect::<Vec<_>>();
+    let mut availability = HashMap::new();
+    for batch in distinct.chunks(super::super::collection::METADATA_BATCH) {
+        let metadata = metadata::read_batch(
+            session,
+            batch.iter().map(String::as_str),
+            ExtensionKind::TRACK_V4,
+        )
+        .await?;
+        for entry in metadata {
+            if let Some(id) = track_id(&entry.entity_uri) {
+                availability.insert(id, reported_availability(&entry)?);
+            }
+        }
+    }
+    let positions = occurrences
+        .into_iter()
+        .map(|(id, _)| {
+            let available = if valid_id(PROVIDER, ObjectKind::Track, &id) {
+                availability.get(&id).copied().flatten()
+            } else {
+                Some(false)
+            };
+            (id, available)
+        })
+        .collect();
+    Ok((header, positions))
+}
+
+#[cfg(all(test, windows))]
+fn reported_availability(metadata: &EntityExtensionData) -> Result<Option<bool>, ProviderError> {
+    match metadata.header.status_code {
+        403 | 404 | 410 => Ok(Some(false)),
+        0 | 200..=299 => metadata
+            .extension_data
+            .as_ref()
+            .map(|data| {
+                Track::parse_from_bytes(&data.value)
+                    .map(|track| !(track.file.is_empty() && track.alternative.is_empty()))
+                    .map_err(|_| invalid_response(PROVIDER))
+            })
+            .transpose(),
+        401 => Err(ProviderError::new(
+            ErrorKind::Expired,
+            crate::tr!("provider.spotify.reconnect"),
+        )),
+        _ => Err(ProviderError::new(
+            ErrorKind::Network,
+            crate::tr!("provider.spotify.metadata-read-error"),
+        )),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn spotify_audit_matches_explicit_track_availability() {
+        use librespot_protocol::entity_extension_data::EntityExtensionDataHeader;
+        use protobuf::{MessageField, well_known_types::any::Any};
+
+        let response = |status_code, track: Option<&Track>| EntityExtensionData {
+            header: MessageField::some(EntityExtensionDataHeader {
+                status_code,
+                ..Default::default()
+            }),
+            extension_data: MessageField::from_option(track.map(|track| Any {
+                value: track.write_to_bytes().unwrap(),
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+        let mut track = Track::default();
+        assert_eq!(
+            reported_availability(&response(200, Some(&track))).unwrap(),
+            Some(false)
+        );
+        track.file.push(Default::default());
+        assert_eq!(
+            reported_availability(&response(200, Some(&track))).unwrap(),
+            Some(true)
+        );
+        assert_eq!(
+            reported_availability(&response(404, None)).unwrap(),
+            Some(false)
+        );
+        assert_eq!(reported_availability(&response(200, None)).unwrap(), None);
+        assert_eq!(
+            reported_availability(&response(503, None))
+                .unwrap_err()
+                .kind,
+            ErrorKind::Network,
+        );
+    }
+
     #[test]
     fn unavailable_positions_and_repeated_ids_survive() {
         let id = Some("a".to_owned());

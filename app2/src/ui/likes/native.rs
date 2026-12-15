@@ -21,7 +21,10 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{SendMessageW, WM_GETOBJECT};
 use crate::{
     music::{ObjectKind, ObjectRef},
     playlist::{Media, PlaylistKey, PlaylistTrack},
-    providers::{Capabilities, Credentials, Profile, ProviderId, Session, yandex::test_server},
+    providers::{
+        Capabilities, Credentials, Profile, ProviderId, Session, SpotifySessionCredentials,
+        epoch_seconds, use_spotify_loopback_for_test, yandex::test_server,
+    },
     state::{ActiveSession, HomeContent, HomeView, Intent, Screen},
     storage::{Account, Store},
     ui::{CaptureLayout, MainView, application, open_capture_window, workspace::MusicTarget},
@@ -41,6 +44,12 @@ const TITLE: &str = "Трек для проверки лайков";
 const HEART: &str = "music-object-track-like";
 const LOCAL: &str = "like-destination-mediadeka";
 const REMOTE: &str = "like-destination-yandex-music";
+const JELLYFIN_USER: &str = "11111111111111111111111111111111";
+const JELLYFIN_TRACK: &str = "22222222222222222222222222222222";
+const JELLYFIN: &str = "like-destination-jellyfin";
+const SPOTIFY_TRACK: &str = "4uLU6hMCjMI75M1A2tKUQC";
+const SPOTIFY: &str = "like-destination-spotify";
+const DEFAULTS: [Option<ProviderId>; 3] = [None, Some(PROVIDER), Some(ProviderId::Jellyfin)];
 
 #[test]
 #[ignore = "uses a native GPUI window and a delayed loopback for real Yandex writes"]
@@ -51,6 +60,7 @@ fn optimistic_like_follows_delayed_native_yandex_writes() {
             Command::new(env::current_exe().unwrap())
                 .args(["--exact", TEST, "--ignored", "--nocapture"])
                 .env(CHILD, "1")
+                .env("MEDIADEKA_NATIVE_E2E", "1")
                 .env("MEDIADEKA_PROFILE_DIR", profile.path())
                 .status()
                 .unwrap()
@@ -80,8 +90,7 @@ fn optimistic_like_follows_delayed_native_yandex_writes() {
     };
     store.connect_account(&session, || Some(()), || {}).unwrap();
     let account = store.account(PROVIDER, PROFILE).unwrap().unwrap();
-    let accounts = store.accounts().unwrap();
-    store.set_like_defaults(&[None, Some(PROVIDER)]).unwrap();
+    store.set_like_defaults(&DEFAULTS).unwrap();
     let key = PlaylistKey::Source {
         provider: PROVIDER,
         profile: Some(PROFILE.into()),
@@ -107,29 +116,112 @@ fn optimistic_like_follows_delayed_native_yandex_writes() {
     store
         .set_local_like(&identity, &track, true, &AtomicBool::new(false))
         .unwrap();
-    let written = store
-        .record_remote_like_intent(&account, &track, false)
-        .unwrap();
-    assert!(
-        store
-            .confirm_pending_like(&account, &track.id, written)
-            .unwrap()
-    );
+    seed_unliked(&store, &account, &track);
 
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    listener.set_nonblocking(true).unwrap();
-    test_server::use_loopback(listener.local_addr().unwrap());
+    let yandex = loopback();
+    test_server::use_loopback(yandex.local_addr().unwrap());
+    let other = loopback();
+    let address = format!("http://{}/", other.local_addr().unwrap());
+    use_spotify_loopback_for_test(address.trim_end_matches('/').into());
+    let spotify_profile = "spotify-unselected-fixture";
+    let capabilities = Capabilities {
+        device_code: false,
+        ..session.capabilities
+    };
+    let [successful, untouched] = [
+        (
+            Session {
+                provider: ProviderId::Jellyfin,
+                profile: Profile {
+                    id: format!("{address}#{JELLYFIN_USER}"),
+                    name: "Successful fixture".into(),
+                },
+                credentials: Credentials::Jellyfin {
+                    server: address,
+                    device: "fixture".into(),
+                    access_token: "fixture".into(),
+                },
+                capabilities,
+            },
+            JELLYFIN_TRACK,
+        ),
+        (
+            Session {
+                provider: ProviderId::Spotify,
+                profile: Profile {
+                    id: spotify_profile.into(),
+                    name: "Unselected fixture".into(),
+                },
+                credentials: Credentials::Spotify {
+                    client_id: "fixture-client".into(),
+                    access_token: "fixture-access".into(),
+                    refresh_token: "fixture-refresh".into(),
+                    access_expires_at: Some(epoch_seconds().unwrap() + 3600),
+                    scope: None,
+                    librespot: Some(SpotifySessionCredentials {
+                        username: spotify_profile.into(),
+                        auth_data: vec![1],
+                        binding: None,
+                    }),
+                },
+                capabilities,
+            },
+            SPOTIFY_TRACK,
+        ),
+    ]
+    .map(|(session, id)| {
+        store.connect_account(&session, || Some(()), || {}).unwrap();
+        let account = store
+            .account(session.provider, &session.profile.id)
+            .unwrap()
+            .unwrap();
+        let target = LikeIdentity {
+            provider: Some(session.provider),
+            profile: Some(session.profile.id),
+            id: id.into(),
+        };
+        store
+            .remember_track_confirmation(&identity, &target, &account)
+            .unwrap();
+        seed_unliked(
+            &store,
+            &account,
+            &PlaylistTrack {
+                id: id.into(),
+                media: Some(Media::Provider {
+                    provider: session.provider,
+                    id: id.into(),
+                }),
+                ..track.clone()
+            },
+        );
+        account
+    });
+    let accounts = store.accounts().unwrap();
     let (writes, requests) = mpsc::channel();
     let stopped = Arc::new(AtomicBool::new(false));
-    let stop = stopped.clone();
-    let server = thread::spawn(move || serve(listener, &stop, &writes));
+    let mutations = Arc::new(Mutex::new(Vec::new()));
+    let servers = [yandex, other].map(|listener| {
+        let stop = stopped.clone();
+        let writes = writes.clone();
+        let mutations = mutations.clone();
+        thread::spawn(move || serve(listener, &stop, &writes, &mutations))
+    });
     let result = Arc::new(Mutex::new(None));
     let outcome = result.clone();
+    let cleanup = [
+        (account.provider, account.profile.id.clone()),
+        (successful.provider, successful.profile.id.clone()),
+        (untouched.provider, untouched.profile.id.clone()),
+    ];
     let native = Fixture {
         store: store.clone(),
         account,
+        successful,
+        untouched,
         identity,
         requests,
+        mutations,
         evidence,
     };
     application().run(move |cx| {
@@ -179,18 +271,42 @@ fn optimistic_like_follows_delayed_native_yandex_writes() {
         .detach();
     });
     stopped.store(true, Ordering::Relaxed);
-    server.join().unwrap();
-    store
-        .disconnect_account(PROVIDER, PROFILE, || Some(()))
-        .unwrap();
+    for server in servers {
+        server.join().unwrap();
+    }
+    for (provider, id) in cleanup {
+        store
+            .disconnect_account(provider, &id, || Some(()))
+            .unwrap();
+    }
     result.lock().unwrap().take().unwrap().unwrap();
+}
+
+fn seed_unliked(store: &Store, account: &Account, track: &PlaylistTrack) {
+    let written = store
+        .record_remote_like_intent(account, track, false)
+        .unwrap();
+    assert!(
+        store
+            .confirm_pending_like(account, &track.id, written)
+            .unwrap()
+    );
+}
+
+fn loopback() -> TcpListener {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    listener
 }
 
 struct Fixture {
     store: Store,
     account: Account,
+    successful: Account,
+    untouched: Account,
     identity: LikeIdentity,
     requests: Receiver<WriteRequest>,
+    mutations: Arc<Mutex<Vec<String>>>,
     evidence: PathBuf,
 }
 
@@ -199,10 +315,15 @@ struct WriteRequest {
     response: Sender<bool>,
 }
 
-fn serve(listener: TcpListener, stopped: &AtomicBool, writes: &Sender<WriteRequest>) {
+fn serve(
+    listener: TcpListener,
+    stopped: &AtomicBool,
+    writes: &Sender<WriteRequest>,
+    mutations: &Mutex<Vec<String>>,
+) {
     while !stopped.load(Ordering::Relaxed) {
         match listener.accept() {
-            Ok((stream, _)) => respond(stream, writes).unwrap(),
+            Ok((stream, _)) => respond(stream, writes, mutations).unwrap(),
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
                 thread::sleep(Duration::from_millis(5));
             }
@@ -211,7 +332,11 @@ fn serve(listener: TcpListener, stopped: &AtomicBool, writes: &Sender<WriteReque
     }
 }
 
-fn respond(mut stream: TcpStream, writes: &Sender<WriteRequest>) -> io::Result<()> {
+fn respond(
+    mut stream: TcpStream,
+    writes: &Sender<WriteRequest>,
+    mutations: &Mutex<Vec<String>>,
+) -> io::Result<()> {
     stream.set_nonblocking(false)?;
     stream.set_read_timeout(Some(Duration::from_secs(3)))?;
     let mut reader = BufReader::new(&stream);
@@ -233,6 +358,12 @@ fn respond(mut stream: TcpStream, writes: &Sender<WriteRequest>) -> io::Result<(
     let mut received = vec![0; length];
     reader.read_exact(&mut received)?;
     let path = request.split_whitespace().nth(1).unwrap_or_default();
+    if matches!(
+        request.split_whitespace().next(),
+        Some("POST" | "PUT" | "PATCH" | "DELETE")
+    ) {
+        mutations.lock().unwrap().push(request.clone());
+    }
     let mutation_path = format!("/users/{PROFILE}/likes/tracks/");
     let (status, value) = if let Some(action) = path.strip_prefix(&mutation_path) {
         assert!(request.starts_with("POST "));
@@ -250,6 +381,15 @@ fn respond(mut stream: TcpStream, writes: &Sender<WriteRequest>) -> io::Result<(
         } else {
             ("503 Service Unavailable", json!({}))
         }
+    } else if request.starts_with("GET ") && path == "/Users/Me" {
+        (
+            "200 OK",
+            json!({"Id":JELLYFIN_USER,"Name":"Successful fixture"}),
+        )
+    } else if request.starts_with("POST ")
+        && path == format!("/UserFavoriteItems/{JELLYFIN_TRACK}?userId={JELLYFIN_USER}")
+    {
+        ("200 OK", json!({"IsFavorite":true}))
     } else if path == "/account/status" {
         (
             "200 OK",
@@ -288,11 +428,17 @@ async fn check(
         Ok(())
     })??;
     wait_tree(raw, cx, |tree| !node(tree, HEART).is_null()).await?;
-    assert!(main.update(cx, |view, _, _| view.likes.defaults
-        == [None, Some(PROVIDER)])?);
+    assert!(main.update(cx, |view, _, _| {
+        view.likes.defaults == DEFAULTS && view.sidebar_home_source() == (None, None)
+    })?);
     focus(raw, HEART, cx)?;
     press(raw, "shift-f10", cx)?;
-    wait_tree(raw, cx, |tree| node(tree, REMOTE)["toggled"] == "False").await?;
+    wait_tree(raw, cx, |tree| {
+        [REMOTE, JELLYFIN, SPOTIFY]
+            .into_iter()
+            .all(|id| node(tree, id)["toggled"] == "False")
+    })
+    .await?;
     press(raw, "escape", cx)?;
     focus(raw, HEART, cx)?;
     press(raw, "enter", cx)?;
@@ -345,11 +491,17 @@ async fn check(
         };
         wait_tree(raw, cx, |tree| {
             node(tree, LOCAL)["toggled"] == "True"
+                && node(tree, JELLYFIN)["toggled"] == "True"
+                && node(tree, JELLYFIN)["label"]
+                    .as_str()
+                    .is_some_and(|label| label.ends_with(crate::tr!("likes.saved")))
+                && node(tree, SPOTIFY)["toggled"] == "False"
                 && node(tree, REMOTE)["toggled"] == state
                 && node(tree, REMOTE)["label"]
                     .as_str()
                     .is_some_and(|text| text.contains(verb))
-                && node(tree, HEART)["toggled"] == state
+                && node(tree, HEART)["toggled"] == "True"
+                && node(tree, HEART)["label"] == crate::tr!("likes.pending")
         })
         .await?;
         capture(raw, cx, &fixture.evidence, &format!("{caption}-pending"))?;
@@ -363,11 +515,17 @@ async fn check(
         let state = if committed { "True" } else { "False" };
         wait_tree(raw, cx, |tree| {
             node(tree, LOCAL)["toggled"] == "True"
+                && node(tree, JELLYFIN)["toggled"] == "True"
+                && node(tree, SPOTIFY)["toggled"] == "False"
                 && node(tree, REMOTE)["toggled"] == state
-                && node(tree, HEART)["toggled"] == state
+                && node(tree, HEART)["toggled"] == "True"
+                && node(tree, HEART)["label"] != crate::tr!("likes.pending")
                 && !node(tree, REMOTE)["label"]
                     .as_str()
                     .is_some_and(|text| text.contains(verb))
+                && node(tree, REMOTE)["label"]
+                    .as_str()
+                    .is_some_and(|label| label.ends_with(crate::tr!("action.retry")) != accepted)
                 && node(tree, "like-error-yandex-music").is_null() == accepted
         })
         .await?;
@@ -378,12 +536,59 @@ async fn check(
                 .remote_like_override(&fixture.account, TRACK)?,
             Some(committed)
         );
+        assert_eq!(
+            fixture
+                .store
+                .remote_like_override(&fixture.successful, JELLYFIN_TRACK)?,
+            Some(true)
+        );
+        assert_eq!(
+            fixture
+                .store
+                .remote_like_override(&fixture.untouched, SPOTIFY_TRACK)?,
+            Some(false)
+        );
+        assert!(
+            fixture
+                .store
+                .pending_remote_likes(&fixture.untouched)?
+                .is_empty()
+        );
         assert!(fixture.store.local_like(&fixture.identity)?);
     }
     assert!(fixture.requests.try_recv().is_err());
+    let mutations = fixture.mutations.lock().unwrap();
+    let yandex = format!("POST /users/{PROFILE}/likes/tracks/");
+    let jellyfin =
+        format!("POST /UserFavoriteItems/{JELLYFIN_TRACK}?userId={JELLYFIN_USER} HTTP/1.1");
+    let yandex_actions = mutations
+        .iter()
+        .filter_map(|request| request.strip_prefix(&yandex))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        yandex_actions,
+        [
+            "add-multiple HTTP/1.1",
+            "add-multiple HTTP/1.1",
+            "remove HTTP/1.1",
+            "remove HTTP/1.1"
+        ]
+    );
+    assert_eq!(mutations.len(), 5);
+    assert_eq!(
+        mutations
+            .iter()
+            .filter(|request| **request == jellyfin)
+            .count(),
+        1
+    );
+    fs::write(
+        fixture.evidence.join("like-http-mutations.json"),
+        serde_json::to_string_pretty(&*mutations)?,
+    )?;
     fs::write(
         fixture.evidence.join("optimistic-likes.txt"),
-        "Yandex POST: add → 503, retry add → 200, remove → 503, retry remove → 200.\nEach blocked response exposed the requested state before SQLite commit; failures restored the previous mark. The Mediadeka mark stayed enabled throughout. No repeated POST.\n",
+        "All: Jellyfin added once (200), Yandex add and remove each failed first (503) then succeeded on explicit retry (200). Each failure rolled back its optimistic mark. The Mediadeka mark and the successful Jellyfin mark stayed enabled. Unselected Spotify stayed unmarked without a write or pending intent. Only the failed profile was retried.\n",
     )?;
     Ok(())
 }

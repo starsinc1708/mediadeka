@@ -54,9 +54,15 @@ integrity       = { algorithm: "sha256", digest: <hex> }
 
 ## Разделы
 
+Запись о локальном треке может содержать SHA-256 встроенной обложки
+управляемой загрузки, начиная со схемы 73. Это необязательное поле.
+При отсутствии поля восстановленный трек остаётся без указателя на
+изображение. При показе обложки нужны исходный файл в активном профиле и
+совпадение SHA-256 извлечённого изображения.
+
 | Раздел | Источник | Содержимое |
 | --- | --- | --- |
-| `settings` | `appearance`, `interface_language`, `workspace_route`, `right_panel`, `collection_layout`, `track_density`, `mini_player_geometry`, `sound_preferences`, `listening_preferences`, `like_destinations`, `sound_download_disabled`, `antislop_*` | Оформление, язык, маршрут, панель, вид альбомов, плейлистов и исполнителей, мини-плеер, звук, назначения лайков и фильтр Антислоп |
+| `settings` | `appearance`, `interface_language`, `local_preferences`, `workspace_route`, `right_panel`, `collection_layout`, `track_density`, `mini_player_geometry`, `sound_preferences`, `listening_preferences`, `like_destinations`, `sound_download_disabled`, `antislop_*` | Оформление, язык, имя профиля, размер интерфейса, автообновление папок, скорость прямых загрузок, маршрут, панель, вид альбомов, плейлистов и исполнителей, мини-плеер, звук, назначения лайков и фильтр Антислоп |
 | `playlists` | `local_playlist`, `local_playlist_track`, `local_playlist_folder` | Локальные плейлисты с порядком, метаданными и путями |
 | `likes` | `favorite_track`, `liked_local_record` | Избранное и локальные лайки |
 | `pins` | `pinned_object` | Закреплённые плейлисты, альбомы, исполнители и станции |
@@ -69,6 +75,10 @@ integrity       = { algorithm: "sha256", digest: <hex> }
 В таблице указаны имена JSON-полей раздела. В отчёте preview/import и в поле
 `omitted` используются kebab-case имена разделов: `listening-history`,
 `video-history`, `smart-playlists`, `recommendations`.
+
+Архив включает переносимые поля `settings.local_preferences`. Папка для копий
+загрузок привязана к диску этого компьютера и сохраняется при восстановлении
+или слиянии. Архивы прежних версий допускают отсутствие `settings.local_preferences`.
 
 `source_id` плейлиста и умного плейлиста сохраняется для восстановления
 закреплений и маршрута. В режиме замены идентификаторы сохраняются, в режиме
@@ -249,7 +259,7 @@ mediadeka --profile-backup import <file> [--replace] [--profile <dir>]
 `MEDIADEKA_PROFILE_DIR`. Команда печатает JSON-отчёт и возвращает код `0`
 при успехе и `2` при ошибке.
 
-Страница «Резервная копия» в настройках (`app2/src/ui/settings/backup.rs`)
+Блок «Резервная копия» в разделе «Профиль» (`app2/src/ui/settings/backup.rs`)
 использует те же `Store::export_profile_backup`, `preview_profile_backup_with`
 и `import_profile_backup` в фоновом пуле базы: экспорт через диалог
 сохранения, выбор архива через диалог открытия, отчёт о разделах и

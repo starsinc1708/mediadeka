@@ -72,6 +72,11 @@ pub(crate) struct PlaybackSession {
 }
 
 impl PlaybackSession {
+    #[cfg(all(test, windows, feature = "capture"))]
+    pub(crate) fn owned_by_current_process(&self) -> bool {
+        self.owner.is_some() && !self.owned_exited()
+    }
+
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     fn managed(data: PathBuf, daemon: &daemon::Daemon) -> Self {
         Self {

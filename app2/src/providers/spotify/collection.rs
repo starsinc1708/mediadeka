@@ -32,7 +32,7 @@ pub(super) const CONTENT: &str = "application/vnd.collection-v2.spotify.proto";
 const COLLECTION_SET: &str = "collection";
 const ARTIST_SET: &str = "artist";
 const PAGE_SIZE: i32 = 300;
-const METADATA_BATCH: usize = 30;
+pub(super) const METADATA_BATCH: usize = 30;
 const PAGE_TIMEOUT: Duration = Duration::from_secs(15);
 const SPOTIFY_FOUNDING_YEAR: i32 = 2006;
 

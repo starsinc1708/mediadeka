@@ -446,8 +446,8 @@ pub(super) async fn check(
         require(node(&actions, id).is_some(), "Не найдена команда трека.")?;
     }
     require(
-        active_menu_item(&actions, "track-radio-action"),
-        "Первый пункт меню должен открывать радио.",
+        active_menu_item(&actions, "track-play-action"),
+        "Первый пункт меню должен запускать выбранный трек.",
     )?;
     key(raw, "down", cx)?;
     let next = accessibility(raw, &directory.join("tracks-menu-next-a11y.json"), cx)?;
@@ -997,12 +997,10 @@ async fn check_like_submenu(
         "Escape не закрыл подменю лайков.",
     )?;
     key(raw, "right", cx)?;
-    let parent = parent.ok_or_else(|| io::Error::other("Не измерено меню трека."))?;
-    click(
-        raw,
-        point(parent.left() + px(56.), parent.bottom() - px(20.)),
-        cx,
-    )?;
+    let likes = view
+        .update(cx, |view, _, _| view.track_like_menu_position_for_capture())?
+        .ok_or_else(|| io::Error::other("Не измерена команда лайка в меню трека."))?;
+    click(raw, likes, cx)?;
     let actions = accessibility(
         raw,
         &directory.join("tracks-liked-menu-toggle-a11y.json"),
@@ -1026,7 +1024,7 @@ async fn check_like_submenu(
         "Клик за пределами меню лайков не закрыл обе панели.",
     )?;
     key(raw, "enter", cx)?;
-    key(raw, "up", cx)?;
+    focus_menu_item(raw, "library-track-like-destinations", cx)?;
     key(raw, "right", cx)?;
     wait_saved_like(raw, directory, cx).await?;
     key(raw, "enter", cx)?;

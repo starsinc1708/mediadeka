@@ -1,8 +1,8 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use serde::{Deserialize, Serialize};
 
-use super::{ArtistCredit, HomeItem, ObjectKind, ObjectRef, PlaylistTrack};
+use super::{ArtistCredit, ContentVersion, HomeItem, ObjectKind, ObjectRef, PlaylistTrack};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -36,6 +36,8 @@ pub(crate) struct MusicPage {
     pub year: Option<u32>,
     pub duration: Option<u32>,
     pub version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content_version: Option<ContentVersion>,
     pub isrc: Option<String>,
     pub barcode: Option<String>,
     pub tracks: Vec<PlaylistTrack>,
@@ -90,8 +92,36 @@ pub(crate) struct ArtistDetails {
     pub releases_extended: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub release_preview_ids: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release_progress: Option<ArtistReleaseProgress>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spotify_discography: Option<SpotifyDiscographyProgress>,
     pub related: Vec<HomeItem>,
     pub release_is_single: BTreeMap<String, bool>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub(crate) struct ArtistReleaseProgress {
+    pub next_page: usize,
+    pub total: Option<usize>,
+    pub page_size: Option<usize>,
+    pub seen: BTreeSet<u64>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub(crate) struct SpotifyDiscographyProgress {
+    pub next_offset: usize,
+    pub total_groups: usize,
+    pub release_ids: BTreeSet<String>,
+    pub incomplete_pages: BTreeMap<usize, Vec<SpotifyEditionProgress>>,
+    pub last_retried_offset: Option<usize>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub(crate) struct SpotifyEditionProgress {
+    pub ids: BTreeSet<String>,
+    pub lower_bound: usize,
+    pub needs_terminal_marker: bool,
 }
 
 impl ArtistDetails {
@@ -131,6 +161,7 @@ impl MusicPage {
             year: None,
             duration: None,
             version: None,
+            content_version: None,
             isrc: None,
             barcode: None,
             tracks: Vec::new(),
@@ -140,6 +171,10 @@ impl MusicPage {
             artist_details: None,
             release_details: None,
         }
+    }
+
+    pub(crate) fn content_version(&self) -> ContentVersion {
+        self.content_version.unwrap_or_default()
     }
 
     pub(crate) fn fill_missing_track_albums(&mut self) {

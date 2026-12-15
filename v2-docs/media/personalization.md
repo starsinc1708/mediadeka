@@ -79,11 +79,11 @@ used_by: []
 
 | Факт | Путь и символ |
 |---|---|
-| Прослушивание для отправки | `app2/src/integrations/scrobble.rs`: `Play { artist, title, album, duration, at }`; MBID, `provider` и `play_id` отсутствуют |
+| Прослушивание для отправки | `app2/src/integrations/scrobble.rs`: `Play { artist, title, album, duration, at }`, где `at` — время первого звука. MBID, `provider` и `play_id` отсутствуют |
 | Порог зачёта | `app2/src/integrations/scrobble.rs`: `Play::earned` — ≥30 с и (≥240 с или половина) |
 | Настройка | `app2/src/integrations.rs`: `Preferences.listenbrainz`/`lastfm: Consent`; legacy ListenBrainz → только `scrobble`, legacy Last.fm → `scrobble` и `now_playing`; UI — два переключателя на сервис |
 | Адресация сервиса | `app2/src/integrations.rs`: `Service::{LastFm, ListenBrainz}`, `Service::ALL` |
-| Диспетчеризация | `app2/src/integrations/playback.rs`: `Current::report` — now playing при первой возможности в `generation` (`Playing/Paused`), scrobble после `earned` независимо от now playing; `Row::allows` проверяет согласие, признак отправки не допускает второй попытки |
+| Диспетчеризация | `app2/src/integrations/playback.rs`: `Current::report` отправляет now playing при первой возможности в `generation` (`Playing/Paused`) и scrobble после `earned`. При переходе итог завершённого трека обрабатывается до старта нового. Каждый сервис сверяет время старта со своим согласием и сменой подключения. Признак отправки исключает повторную постановку из очередного замера того же воспроизведения |
 | Очередь | `app2/src/integrations/submission.rs`: `Row`, `QUEUE_CAPACITY = 16`, `async_channel::bounded`, поток `mediadeka-<service>`, без сохранения и повтора |
 | Отправка ListenBrainz | `app2/src/integrations/scrobble/listenbrainz.rs`: `ListenBrainzAccount::submit` → `POST /1/submit-listens`, `Idempotency::NonIdempotent`; payload без `recording_mbid`, `music_service`, `origin_url` |
 | Отправка Last.fm | `app2/src/integrations/scrobble/audioscrobbler.rs`: `LastFmAccount::scrobble` → `track.scrobble`; ответ без идентификатора записи |

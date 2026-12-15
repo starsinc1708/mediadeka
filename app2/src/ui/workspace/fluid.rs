@@ -147,7 +147,7 @@ impl MainView {
             )
             .child(player)
             .children(self.sidebar_splitter(layout, window, cx))
-            .when(!page_panel || self.now_playing_menu_open(), |workspace| {
+            .when(!page_panel || self.player_track_menu_open(), |workspace| {
                 workspace.children(self.playlist_overlay(window, cx))
             })
     }

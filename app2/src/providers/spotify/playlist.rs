@@ -9,6 +9,7 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use image::{ImageReader, Limits, codecs::jpeg::JpegEncoder, imageops::FilterType};
 use librespot_core::{Error, Session, SpotifyId, SpotifyUri};
 use librespot_protocol::{
+    entity_extension_data::EntityExtensionData,
     extension_kind::ExtensionKind,
     metadata::Track,
     playlist4_external::{Item, ListAttributes, SelectedListContent},
@@ -347,20 +348,42 @@ pub(super) async fn metadata_for_page<'a>(
     if missing.is_empty() {
         return Ok(());
     }
-    let mut rows = metadata::read_batch(session, missing.iter().copied(), ExtensionKind::TRACK_V4)
-        .await?
-        .filter_map(|entry| {
-            let track = Track::parse_from_bytes(&entry.extension_data.as_ref()?.value).ok()?;
-            Some((
-                entry.entity_uri.clone(),
-                metadata_track(&entry.entity_uri, &track)?,
-            ))
-        })
-        .collect::<HashMap<_, _>>();
+    let response =
+        metadata::read_batch(session, missing.iter().copied(), ExtensionKind::TRACK_V4).await?;
+    let mut rows = HashMap::new();
+    for entry in response.filter(|entry| missing.contains(entry.entity_uri.as_str())) {
+        if let Some(track) = decode_metadata_track(&entry)? {
+            rows.insert(entry.entity_uri, track);
+        }
+    }
     for uri in missing {
         cache.insert(uri.to_owned(), rows.remove(uri));
     }
     Ok(())
+}
+
+fn decode_metadata_track(
+    entry: &EntityExtensionData,
+) -> Result<Option<PlaylistTrack>, ProviderError> {
+    let (kind, message) = match entry.header.status_code {
+        401 => (ErrorKind::Expired, crate::tr!("provider.spotify.reconnect")),
+        403 | 404 | 410 => return Ok(None),
+        429 => (
+            ErrorKind::Network,
+            crate::tr!("provider.spotify.metadata-rate-limited"),
+        ),
+        400..=599 => (
+            ErrorKind::Network,
+            crate::tr!("provider.spotify.metadata-read-error"),
+        ),
+        _ => {
+            return Ok(entry.extension_data.as_ref().and_then(|data| {
+                let track = Track::parse_from_bytes(&data.value).ok()?;
+                metadata_track(&entry.entity_uri, &track)
+            }));
+        }
+    };
+    Err(ProviderError::new(kind, message))
 }
 
 fn added_at(entry: &Item) -> Option<String> {
@@ -477,10 +500,35 @@ pub(super) fn service_error(error: Error) -> ProviderError {
 
 #[cfg(test)]
 mod tests {
+    use librespot_protocol::entity_extension_data::EntityExtensionDataHeader;
     use librespot_protocol::playlist4_external::{ItemAttributes, ListItems};
     use protobuf::{CodedOutputStream, MessageField};
 
     use super::*;
+
+    #[test]
+    fn metadata_batch_distinguishes_removed_tracks_from_temporary_failures() {
+        let response = |status_code| EntityExtensionData {
+            entity_uri: "spotify:track:0000000000000000000001".into(),
+            header: MessageField::some(EntityExtensionDataHeader {
+                status_code,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert!(decode_metadata_track(&response(404)).unwrap().is_none());
+        assert!(decode_metadata_track(&response(410)).unwrap().is_none());
+        for status in [408, 429, 503] {
+            assert_eq!(
+                decode_metadata_track(&response(status)).unwrap_err().kind,
+                ErrorKind::Network,
+            );
+        }
+        assert_eq!(
+            decode_metadata_track(&response(401)).unwrap_err().kind,
+            ErrorKind::Expired,
+        );
+    }
 
     #[test]
     fn playlist_rows_keep_non_catalog_positions_unplayable() {

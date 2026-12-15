@@ -25,7 +25,7 @@ use crate::ui::theme::playlist::metrics::{CONTROL, CONTROL_SMALL, GAP, NAV_INSET
 #[cfg(feature = "capture")]
 use crate::ui::theme::playlist::metrics::{NAV_COMPACT, NAV_WIDTH};
 pub(super) use layout::SidebarLayout;
-use layout::{Destination, PRIMARY, SETTINGS, TRANSFER};
+use layout::{Destination, PRIMARY, SETTINGS};
 
 const FULL_NAV_TOP_PADDING: f32 = space::LG;
 const FULL_NAV_LINK_MARGIN: f32 = space::SM;
@@ -187,12 +187,13 @@ impl MainView {
         ControlVariant::TextAction
             .paint(
                 button("home-downloads", label, 19)
+                    .debug_selector(|| "home-downloads".into())
                     .h(px(layout.row()))
                     .w_full()
                     .flex_none()
                     .gap(px(NAV_LABEL_GAP))
                     .rounded(px(radius::CONTROL))
-                    .text_size(px(text::NAVIGATION))
+                    .text_size(crate::ui::theme::interface_px(text::NAVIGATION, cx))
                     .when(compact, |button| {
                         button.justify_center().tooltip(guise::tooltip(label))
                     })
@@ -272,16 +273,6 @@ impl MainView {
             .when(full, |nav| nav.pt(px(FULL_NAV_TOP_PADDING)))
             .child(brand)
             .child(self.global_section_tabs(compact, cx))
-            .when(!video, |nav| {
-                nav.child(
-                    div()
-                        .h(px(fluid::size::SM))
-                        .flex_none()
-                        .mt(px(space::SM))
-                        .mb(px(space::SM))
-                        .children(self.sidebar_space_switcher(home, window, cx)),
-                )
-            })
             .when(video, |nav| {
                 nav.child(
                     self.video_sidebar(
@@ -391,20 +382,19 @@ impl MainView {
                             self.downloads_link(compact, sidebar, cx),
                         ))
                         .when_some(pinned, |nav, pinned| nav.child(pinned))
-                        .when(!self.has_pins(), |nav| nav.child(div().flex_1().min_h_0()))
-                        .when(full && home.is_some(), |nav| {
-                            nav.child(section_label(crate::tr!("navigation.connections")))
-                        })
-                        .when(home.is_some(), |nav| {
-                            nav.child(div().flex_none().child(self.reveal_sidebar_focus(
-                                "home-accounts",
-                                self.accounts_card(home, compact, cx),
-                            )))
-                        })
-                        .child(self.reveal_sidebar_focus(
-                            TRANSFER.id,
-                            self.music_nav_link(TRANSFER, 20, compact, sidebar, cx),
-                        )),
+                        .when(!self.has_pins(), |nav| nav.child(div().flex_1().min_h_0())),
+                )
+            })
+            .when(!video, |nav| {
+                nav.children(
+                    self.sidebar_space_switcher(home, window, cx)
+                        .map(|switcher| {
+                            div()
+                                .debug_selector(|| "sidebar-space-switcher".into())
+                                .flex_none()
+                                .mt(px(space::XS))
+                                .child(switcher)
+                        }),
                 )
             })
             .child(div().h(px(GAP)).flex_none())
@@ -464,7 +454,7 @@ impl MainView {
                             .min_h_0()
                             .justify_center()
                             .gap(px(space::SM))
-                            .text_size(px(text::NAVIGATION))
+                            .text_size(crate::ui::theme::interface_px(text::NAVIGATION, cx))
                             .when(compact, |tab| tab.w_full().tooltip(guise::tooltip(label)))
                             .when(!compact, |tab| tab.h_full()),
                         material,
@@ -583,10 +573,9 @@ impl MainView {
                 link.justify_center().tooltip(guise::tooltip(label))
             })
             .when(!compact, |link| link.px(px(NAV_INSET)))
-            .when(
-                selected && matches!(page, Page::Settings | Page::Transfer),
-                |link| selection_surface(link, high_contrast),
-            )
+            .when(selected && page == Page::Settings, |link| {
+                selection_surface(link, high_contrast)
+            })
             .text_color(if selected {
                 if high_contrast {
                     gpui::Hsla::from(rgb(fluid::contrast::PRIMARY))
@@ -598,7 +587,7 @@ impl MainView {
             } else {
                 gpui::Hsla::from(rgb(fluid::SECONDARY))
             })
-            .text_size(px(text::NAVIGATION))
+            .text_size(crate::ui::theme::interface_px(text::NAVIGATION, cx))
             .font_weight(if selected {
                 FontWeight::SEMIBOLD
             } else {
@@ -723,26 +712,24 @@ mod tests {
             visual.debug_bounds(target).unwrap().bottom()
                 <= visual.debug_bounds("home-settings").unwrap().top()
         };
-        assert!(!visible(&mut visual, "home-playlists"));
+        assert!(visual.debug_bounds("home-accounts").is_none());
         let start = visual.debug_bounds("home-history").unwrap().center();
         visual.simulate_click(start, Modifiers::default());
         visual.simulate_keystrokes("tab tab");
         context.run_until_parked();
         assert!(visible(&mut visual, "home-playlists"));
-        let playlist_offset = window
-            .update(&mut context, |view, _, _| {
-                scroll_offset(&view.workspace.nav_scroll)
-            })
-            .unwrap();
-        assert!(playlist_offset > px(0.));
         visual.simulate_keystrokes("tab");
         context.run_until_parked();
-        assert!(visible(&mut visual, "home-accounts"));
-        let accounts_offset = window
+        let downloads_offset = window
             .update(&mut context, |view, _, _| {
                 scroll_offset(&view.workspace.nav_scroll)
             })
             .unwrap();
-        assert!(accounts_offset > playlist_offset);
+        assert!(downloads_offset > px(0.));
+        assert!(
+            visual.debug_bounds("home-downloads").unwrap().bottom()
+                <= visual.debug_bounds("sidebar-space-switcher").unwrap().top()
+        );
+        assert!(visible(&mut visual, "sidebar-space-switcher"));
     }
 }
