@@ -199,7 +199,7 @@ async fn exercise(
         view.sample_fluid_glass_track_change_for_capture(WALL, PHASE, cx);
     })?;
 
-    let initial = inspect(window, original, output, false, cx)?;
+    let initial = inspect(window, original, &output.join("resize-initial.png"), cx)?;
     let mut widths = Vec::with_capacity(WIDTHS.len());
     let mut heights = Vec::with_capacity(HEIGHTS.len());
     for width in WIDTHS {
@@ -209,7 +209,7 @@ async fn exercise(
             ..original
         };
         resize(raw, scene, cx)?;
-        widths.push(inspect(window, scene, output, true, cx)?);
+        widths.push(inspect(window, scene, &output.join(frame_name(scene)), cx)?);
     }
     for height in HEIGHTS {
         let scene = Scene {
@@ -218,7 +218,7 @@ async fn exercise(
             ..original
         };
         resize(raw, scene, cx)?;
-        heights.push(inspect(window, scene, output, true, cx)?);
+        heights.push(inspect(window, scene, &output.join(frame_name(scene)), cx)?);
     }
     let mut footer = Vec::new();
     for height in [HEIGHTS[0], HEIGHTS[5], FULL_NAV_HEIGHT] {
@@ -238,7 +238,24 @@ async fn exercise(
     resize(raw, fractional, cx)?;
     let (different_rgba, max_channel_delta) = compare_edges(window, fractional, output, cx)?;
     resize(raw, original, cx)?;
-    let returned = inspect(window, original, output, false, cx)?;
+    wait(
+        cx,
+        "завершение перестройки медиатеки после возврата размера",
+        |cx| {
+            snapshot(raw, cx)?;
+            Ok(window
+                .update(cx, |view, _, _| {
+                    view.collection_reflow_settled_for_capture()
+                })?
+                .then_some(()))
+        },
+    )
+    .await?;
+    window.update(cx, |view, _, cx| {
+        view.sample_fluid_glass_track_change_for_capture(WALL, PHASE, cx)
+    })?;
+    render_image(raw, original, cx)?;
+    let returned = inspect(window, original, &output.join("resize-restored.png"), cx)?;
 
     let capture = json!({
         "forced_shader_phase_ms": PHASE.as_millis(),
@@ -344,16 +361,13 @@ async fn await_saved_section(
 fn inspect(
     window: WindowHandle<MainView>,
     scene: Scene,
-    output: &Path,
-    save: bool,
+    path: &Path,
     cx: &mut AsyncApp,
 ) -> gpui::Result<Observation> {
     let raw = window.into();
     let tree = snapshot(raw, cx)?;
     let image = render_image(raw, scene, cx)?;
-    if save {
-        image.save(output.join(frame_name(scene)))?;
-    }
+    image.save(path)?;
     let geometry = Geometry::from(window.update(cx, |view, window, _| {
         view.fluid_glass_geometry_for_capture(window)
     })?);
@@ -404,12 +418,15 @@ fn compare_edges(
     let compared = (|| -> gpui::Result<_> {
         // Both passes must sample the same resized layout and cover positions.
         snapshot(raw, cx)?;
-        let optimized = render_image(raw, scene, cx)?;
-        window.update(cx, |view, _, cx| {
-            view.set_fluid_glass_full_edge_for_capture(true, cx)
-        })?;
-        let full = render_image(raw, scene, cx)?;
-        Ok((optimized, full))
+        let frame = |full, cx: &mut AsyncApp| -> gpui::Result<_> {
+            window.update(cx, |view, _, cx| {
+                view.set_fluid_glass_full_edge_for_capture(full, cx)
+            })?;
+            render_image(raw, scene, cx)
+        };
+        frame(false, cx)?;
+        frame(true, cx)?;
+        Ok((frame(false, cx)?, frame(true, cx)?))
     })();
     window.update(cx, |view, _, cx| {
         view.set_fluid_glass_full_edge_for_capture(false, cx);
