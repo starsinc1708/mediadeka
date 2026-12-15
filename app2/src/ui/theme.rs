@@ -131,6 +131,12 @@ struct InterfaceScale(u8);
 
 impl Global for InterfaceScale {}
 
+pub(super) fn install_startup_size(percentage: Option<u8>, cx: &mut App) {
+    if cx.try_global::<InterfaceScale>().is_none() {
+        cx.set_global(InterfaceScale(percentage.unwrap_or(100)));
+    }
+}
+
 fn interface_scale(cx: &App) -> f32 {
     cx.try_global::<InterfaceScale>()
         .map_or(1.0, |scale| f32::from(scale.0) / 100.0)
