@@ -90,6 +90,23 @@ fn public_origin_label(hit: &CatalogHit, link: &PublicLink) -> Option<&'static s
     })
 }
 
+fn public_origin_links(
+    hit: &CatalogHit,
+    related: bool,
+) -> impl Iterator<Item = (&PublicLink, &'static str)> {
+    let mut seen = Vec::new();
+    std::iter::once(&hit.link)
+        .chain(hit.sources.iter())
+        .filter_map(move |link| {
+            let label = public_origin_label(hit, link)?;
+            if (related && label != DISCOGS_DATA_CREDIT) || seen.contains(&link.url.as_str()) {
+                return None;
+            }
+            seen.push(link.url.as_str());
+            Some((link, label))
+        })
+}
+
 fn usable_hint(hit: &CatalogHit) -> bool {
     CatalogSource::from_link(&hit.link).is_some() && !limited_hit(hit)
 }
@@ -430,35 +447,34 @@ impl MainView {
     }
 
     pub(super) fn public_origins(&self, hit: &CatalogHit, index: usize, cx: &Context<Self>) -> Div {
-        let mut seen = Vec::new();
+        self.public_origin_actions(hit, index, false, cx)
+    }
+
+    fn public_origin_actions(
+        &self,
+        hit: &CatalogHit,
+        index: usize,
+        related: bool,
+        cx: &Context<Self>,
+    ) -> Div {
         div()
             .flex()
             .flex_wrap()
             .items_center()
             .gap(px(4.))
             .children(
-                std::iter::once(&hit.link)
-                    .chain(hit.sources.iter())
-                    .filter_map(|link| {
-                        let label = public_origin_label(hit, link)?;
-                        if seen.contains(&link.url) {
-                            return None;
-                        }
-                        seen.push(link.url.clone());
+                public_origin_links(hit, related)
+                    .enumerate()
+                    .map(|(i, (link, label))| {
                         let url = link.url.clone();
-                        Some(
-                            ControlVariant::TextAction
-                                .text_button(
-                                    Button::new(
-                                        format!("public-origin-{index}-{}", seen.len()),
-                                        label,
-                                    )
+                        ControlVariant::TextAction
+                            .text_button(
+                                Button::new(format!("public-origin-{index}-{}", i + 1), label)
                                     .variant(Variant::Light)
                                     .size(Size::Xs),
-                                    self.glass_controls(cx),
-                                )
-                                .on_click(move |_, _, cx| cx.open_url(&url)),
-                        )
+                                self.glass_controls(cx),
+                            )
+                            .on_click(move |_, _, cx| cx.open_url(&url))
                     }),
             )
     }
@@ -544,7 +560,7 @@ impl MainView {
                         )
                     })),
             )
-            .child(self.public_origins(hit, index, cx))
+            .child(self.public_origin_actions(hit, index, related, cx))
     }
 
     pub(super) fn public_music_card(

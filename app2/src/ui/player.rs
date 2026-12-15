@@ -1035,9 +1035,7 @@ impl PlayerBar {
             entry.track.title.as_str()
         });
         let title_label = current.map_or(idle_label, |_| title);
-        let detail = current.map_or(crate::tr!("player.pick-track"), |entry| {
-            entry.track.artist.as_str()
-        });
+        let detail = current.map_or("", |entry| entry.track.artist.as_str());
         let frame = self.fluid_cover.render(
             fluid_cover::Source {
                 revision: self.cover_revision,
@@ -1688,6 +1686,7 @@ impl Render for PlayerBar {
         let layout = Layout::for_window(window, self.rail_width);
         let compact = layout.compact;
         let listening_tool = self.place_listening_control(window);
+        let idle = !self.listening_presentation && self.current().is_none();
         let row = div()
             .relative()
             .flex()
@@ -1699,10 +1698,11 @@ impl Render for PlayerBar {
             .child(self.transport_section(compact, layout, cx))
             .child(
                 self.tools(compact, layout, listening_tool, window, cx)
-                    .when(!self.listening_presentation && !layout.tight, |tools| {
-                        tools.flex_basis(px(geometry.rail()))
-                    })
-                    .when(layout.tight, |tools| tools.flex_none()),
+                    .when(
+                        !self.listening_presentation && !layout.tight && !idle,
+                        |tools| tools.flex_basis(px(geometry.rail())),
+                    )
+                    .when(layout.tight || idle, |tools| tools.flex_none()),
             );
         #[cfg(feature = "capture")]
         let row = self.layout_probe.record(row);

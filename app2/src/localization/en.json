@@ -111,7 +111,7 @@
   "independent.unavailable": "Source unavailable",
   "independent.loading": "Loading catalog details…",
   "independent.detail-partial": "Only part of this catalog entry is available. Open the source for more.",
-  "independent.metadata-only": "Catalog information only. Audio availability and download permission are checked separately.",
+  "independent.metadata-only": "Music information only",
   "independent.canonical": "Open library entry",
   "independent.related": "Related catalog entries · selection",
   "independent.tracklist": "Tracklist preview",

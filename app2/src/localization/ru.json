@@ -111,7 +111,7 @@
   "independent.unavailable": "Источник недоступен",
   "independent.loading": "Загрузка сведений из каталога…",
   "independent.detail-partial": "Показана часть данных каталога. Подробности доступны в источнике.",
-  "independent.metadata-only": "Здесь только сведения о музыке. Наличие аудиофайлов и право на их получение проверяются отдельно.",
+  "independent.metadata-only": "Только сведения о музыке",
   "independent.canonical": "Открыть в медиатеке",
   "independent.related": "Связанные записи каталога · подборка",
   "independent.tracklist": "Треки издания · обзор",
