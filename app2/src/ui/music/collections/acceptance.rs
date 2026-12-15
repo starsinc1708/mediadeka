@@ -767,6 +767,21 @@ impl MainView {
             .await
     }
 
+    pub async fn select_jellyfin_stand_for_capture(profile: String) -> Result<(), String> {
+        crate::runtime::database()
+            .spawn(move || {
+                let store =
+                    crate::storage::Store::open_default().map_err(|error| error.to_string())?;
+                let selected = store
+                    .select_account(ProviderId::Jellyfin, &profile, || Some(()))
+                    .map_err(|error| error.to_string())?;
+                selected
+                    .then_some(())
+                    .ok_or_else(|| "Не выбрано подключение стенда Jellyfin.".to_owned())
+            })
+            .await
+    }
+
     pub async fn connect_opensubsonic_stand_for_capture(
         server: String,
         user: String,

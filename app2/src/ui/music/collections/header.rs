@@ -186,7 +186,7 @@ impl MainView {
                         .flex()
                         .items_center()
                         .child(if selected {
-                            self.selection_actions(width < 620., cx).into_any_element()
+                            self.selection_actions(width < 760., cx).into_any_element()
                         } else {
                             self.track_table_controls(width, window, cx)
                                 .into_any_element()
@@ -338,7 +338,7 @@ impl MainView {
             div()
                 .relative()
                 .w_full()
-                .child(self.selection_actions(width < 620., cx))
+                .child(self.selection_actions(width < 760., cx))
                 .when(library.selection_playlists_open, |actions| {
                     actions.child(
                         deferred(
@@ -734,22 +734,15 @@ impl MainView {
                 ControlState::default(),
             )
         };
-        div()
-            .w_full()
+        let actions = div()
+            .id("library-selection-actions")
+            .flex_1()
             .min_w_0()
             .flex()
             .items_center()
+            .overflow_x_scroll()
             .gap(px(space::XS))
-            .child(
-                status("library-selection-count", label)
-                    .min_w_0()
-                    .flex_1()
-                    .truncate()
-                    .text_size(px(text::CAPTION))
-                    .a11y_synthetic_children(|builder| {
-                        builder.parent_node().set_live(Live::Polite);
-                    }),
-            )
+            .child(div().flex_1().min_w_0())
             .when((1..=256).contains(&count), |bar| {
                 bar.child(
                     action(
@@ -822,7 +815,22 @@ impl MainView {
                     view.music.collections.selection_clear();
                     cx.notify();
                 })),
+            );
+        div()
+            .w_full()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .gap(px(space::XS))
+            .child(
+                status("library-selection-count", label)
+                    .flex_none()
+                    .text_size(px(text::CAPTION))
+                    .a11y_synthetic_children(|builder| {
+                        builder.parent_node().set_live(Live::Polite);
+                    }),
             )
+            .child(actions)
     }
 
     fn selection_playlist_overlay(&self, cx: &Context<Self>) -> Stateful<Div> {

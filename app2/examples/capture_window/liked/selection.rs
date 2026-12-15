@@ -87,6 +87,19 @@ pub(super) async fn capture(
             io::Error::other(format!("У Ctrl+A нет строк за пределами окна: {visible:?}")).into(),
         );
     }
+    let expected_rows = match scene.name {
+        "1500x850" => Some(10),
+        "800x400" => Some(2),
+        _ => None,
+    };
+    if let Some(count) = expected_rows
+        && !visible.iter().copied().eq(0..count)
+    {
+        return Err(io::Error::other(format!(
+            "Геометрия кадра изменилась: видимые ранги {visible:?}, ожидается 0..{count}."
+        ))
+        .into());
+    }
     filters::key(raw, "ctrl-a", cx)?;
     record(view, scene, &directory, "ctrl-a", &visible, &before, cx)?;
     filters::key(raw, "escape", cx)?;

@@ -1120,10 +1120,10 @@ impl MainView {
                     .aria_description(track_row::current_description(&self.player_snapshot.status))
             })
             .aria_selected(selected)
-            .on_key_down(cx.listener(|view, event: &KeyDownEvent, _window, cx| {
+            .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
                 let keystroke = &event.keystroke;
                 if keystroke.key == "a" && keystroke.modifiers.control {
-                    view.music.collections.selection_all_visible();
+                    view.music.collections.selection_all_visible(window);
                     cx.notify();
                     cx.stop_propagation();
                 }
