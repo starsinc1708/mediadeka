@@ -387,6 +387,7 @@ impl MainView {
                         &profile, &endpoint, &hit, peer, true, &stop,
                     )?;
                     let hit = Arc::new(TorrentSearchHit {
+                        direct_recording: None,
                         catalog_pin: saved.pin,
                         source_id: hit.source_id,
                         title: hit.title,

@@ -15,7 +15,7 @@ use super::*;
 
 const FLAC: &[u8] = include_bytes!("../../tests/torrent_acquisition_chain/two.flac");
 
-fn grant(listener: &TcpListener, epoch: i64) -> Value {
+pub(crate) fn grant(listener: &TcpListener, epoch: i64) -> Value {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
@@ -282,6 +282,87 @@ fn http_original_denies_unpinned_expired_or_missing_rights_without_a_connection(
     let saved = install_catalog(profile.path(), &approved, &approved.catalog_digest).unwrap();
     let approved = load_catalog(profile.path(), &saved.pin).unwrap();
     assert!(submit(other_profile.path(), &approved).is_err());
+    let mut query = TorrentSearchQuery {
+        track: Some("fixture two".into()),
+        artist: Some("generated tones".into()),
+        ..Default::default()
+    };
+    let hits = search_authorized_tracks(profile.path(), &query).unwrap();
+    let [hit] = hits.as_slice() else {
+        panic!("Expected exactly one registered recording");
+    };
+    assert_eq!(hit.direct_recording.as_deref(), Some("fixture-two"));
+    assert_eq!(hit.catalog_pin, saved.pin);
+    assert!(
+        search_authorized_tracks(other_profile.path(), &query)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        search_authorized_torrents(profile.path(), &query)
+            .unwrap()
+            .is_empty()
+    );
+    let picker = release_picker(profile.path(), hit).unwrap();
+    assert!(picker.preview.is_owned_http() && !picker.complete);
+    assert!(accept_search_hit(profile.path(), hit, &[0], false).is_err());
+    assert!(accept_search_hit(profile.path(), hit, &[1], true).is_err());
+    let mut altered = hit.clone();
+    altered.direct_recording = Some("other-recording".into());
+    assert!(accept_search_hit(profile.path(), &altered, &[0], true).is_err());
+    query.album = Some("Generated album".into());
+    assert!(
+        search_authorized_tracks(profile.path(), &query)
+            .unwrap()
+            .is_empty()
+    );
+    let mut replacement = grant(&listener, 2);
+    replacement["album"] = json!("Generated album");
+    replacement["year"] = json!(2026);
+    let next = load_preview(&manifest, &replacement);
+    install_catalog(profile.path(), &next, &next.catalog_digest).unwrap();
+    assert!(accept_search_hit(profile.path(), hit, &[0], true).is_err());
+    query.year = Some(2025);
+    assert!(
+        search_authorized_tracks(profile.path(), &query)
+            .unwrap()
+            .is_empty()
+    );
+    query.year = Some(2026);
+    for mismatch in [
+        TorrentSearchQuery {
+            track: Some("Fixture tw".into()),
+            ..query.clone()
+        },
+        TorrentSearchQuery {
+            album: Some("Generated".into()),
+            ..query.clone()
+        },
+        TorrentSearchQuery {
+            artist: Some("Generated".into()),
+            ..query.clone()
+        },
+        TorrentSearchQuery {
+            edition: Some("Authored loopback".into()),
+            ..query.clone()
+        },
+    ] {
+        assert!(
+            search_authorized_tracks(profile.path(), &mismatch)
+                .unwrap()
+                .is_empty()
+        );
+    }
+    assert_eq!(
+        search_authorized_tracks(profile.path(), &query).unwrap()[0].catalog_pin,
+        next.catalog_digest
+    );
+    query.track = None;
+    assert!(
+        search_authorized_tracks(profile.path(), &query)
+            .unwrap()
+            .is_empty()
+    );
     assert!(list_catalogs(other_profile.path()).unwrap().is_empty());
     assert!(snapshot(profile.path()).unwrap().is_empty());
     assert_idle(&listener);
@@ -501,6 +582,8 @@ fn https_original_imports_the_pinned_public_fixture_and_survives_revocation() {
         "https://raw.githubusercontent.com/starsinc1708/mediadeka/ef540d412bb715f255e47408ebf2c9a32dd6d6d2/app2/tests/torrent_acquisition_chain/two.flac"
     );
     document["edition"] = json!("Mediadeka loopback");
+    document["artist"] = json!("Mediadeka fixture");
+    document["album"] = json!("Generated tones");
     assert_eq!(
         document["sha256"],
         "e5127a805fffac941db13dbcead4a97dd3ae4ffc1b3fdb5351d4aa3dc9f431c9"
@@ -510,10 +593,31 @@ fn https_original_imports_the_pinned_public_fixture_and_survives_revocation() {
     let saved = install_catalog(profile.path(), &reviewed, &pin).unwrap();
     fs::remove_file(manifest).unwrap();
     let approved = load_catalog(profile.path(), &saved.pin).unwrap();
-    let ids = submit(profile.path(), &approved).unwrap();
+    let query = TorrentSearchQuery {
+        artist: Some("Mediadeka fixture".into()),
+        album: Some("Generated tones".into()),
+        track: Some("Fixture two".into()),
+        ..Default::default()
+    };
+    let hits = search_authorized_tracks(profile.path(), &query).unwrap();
+    let [hit] = hits.as_slice() else {
+        panic!("Expected one saved HTTPS recording");
+    };
+    let picker = release_picker(profile.path(), hit).unwrap();
+    assert_eq!(picker.preview.catalog_digest, saved.pin);
+    assert!(picker.preview.is_owned_http());
+    assert!(accept_search_hit(profile.path(), hit, &[0], false).is_err());
+    assert!(snapshot(profile.path()).unwrap().is_empty());
+    let ids = accept_search_hit(profile.path(), hit, &[0], true).unwrap();
     wait_for(profile.path(), ids[0], JobState::Imported);
     assert_eq!(submit(profile.path(), &approved).unwrap(), ids);
     revoke_catalog(profile.path(), &saved.pin).unwrap();
+    assert!(
+        search_authorized_tracks(profile.path(), &query)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(accept_search_hit(profile.path(), hit, &[0], true).is_err());
     assert!(submit(profile.path(), &approved).is_err());
     let store = Store::open(profile.path()).unwrap();
     assert!(store.accounts().unwrap().is_empty());

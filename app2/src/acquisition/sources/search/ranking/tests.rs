@@ -3,6 +3,7 @@ use super::*;
 
 fn hit(pin: &str, id: &str, selections: &[u32]) -> TorrentSearchHit {
     TorrentSearchHit {
+        direct_recording: None,
         catalog_pin: pin.into(),
         source_id: id.into(),
         title: "Test audio source".into(),

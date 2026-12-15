@@ -471,7 +471,7 @@ fn guest_track_search_uses_owned_originals_registry_and_preserves_consent() {
     assert_eq!(query.artist.as_deref(), Some("Mediadeka fixture"));
     assert_eq!(query.album.as_deref(), Some("Generated tones"));
     assert!(
-        acquisition::search_authorized_torrents(dir, &query)
+        acquisition::search_authorized_tracks(dir, &query)
             .unwrap()
             .is_empty()
     );
@@ -511,7 +511,7 @@ fn fixture_track() -> OriginalRequest {
 }
 
 fn reviewed_track(dir: &std::path::Path) -> acquisition::TorrentSearchHit {
-    let hits = acquisition::search_authorized_torrents(dir, &fixture_track().query()).unwrap();
+    let hits = acquisition::search_authorized_tracks(dir, &fixture_track().query()).unwrap();
     let [hit] = hits.as_slice() else {
         panic!("one reviewed fixture recording should be available");
     };

@@ -61,6 +61,7 @@ fn search_field(value: &str) -> Option<String> {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::ui) struct OriginalRequest {
     kind: ObjectKind,
+    exact_metadata: bool,
     title: String,
     artist: Option<String>,
     release: Option<String>,
@@ -76,9 +77,11 @@ impl OriginalRequest {
         ) {
             return None;
         }
+        let label = search_field(title)?;
         Some(Self {
             kind,
-            title: search_field(title)?,
+            exact_metadata: label == title.trim(),
+            title: label,
             artist: None,
             release: None,
             edition: None,
@@ -102,6 +105,14 @@ impl OriginalRequest {
         self.year = year
             .filter(|year| *year != 0)
             .and_then(|year| year.try_into().ok());
+        self.exact_metadata &= [
+            (artist, self.artist.as_deref()),
+            (release, self.release.as_deref()),
+            (edition, self.edition.as_deref()),
+        ]
+        .into_iter()
+        .all(|(original, field)| original.map(str::trim).filter(|s| !s.is_empty()) == field)
+            && year.filter(|year| *year != 0) == self.year.map(u32::from);
         self
     }
 
@@ -611,6 +622,11 @@ mod tests {
         let request = OriginalRequest::new(ObjectKind::Track, &cjk)
             .unwrap()
             .with_metadata(Some("Artist\nname"), Some(&emoji), Some("Live"), Some(1999));
+        assert!(!request.exact_metadata);
+        assert_ne!(
+            OriginalRequest::new(ObjectKind::Track, &cjk),
+            OriginalRequest::new(ObjectKind::Track, &cjk[..510])
+        );
         let query = request.query();
         assert_eq!(query.track.unwrap().len(), 510);
         assert_eq!(query.album.unwrap().len(), 512);

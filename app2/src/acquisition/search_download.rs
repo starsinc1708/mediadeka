@@ -66,6 +66,18 @@ fn checked_preview(
     verify_metainfo: bool,
 ) -> Result<(Preview, bool), String> {
     let offered = file_indices(&hit.file_indices)?;
+    if hit.direct_recording.is_some() {
+        let reviewed = sources::owned_http::load(profile_dir, &hit.catalog_pin)?
+            .ok_or("The HTTP original is no longer registered")?;
+        reviewed.check_current(profile_dir)?;
+        if reviewed.search_hit() != *hit {
+            return Err("The selected original no longer matches the saved grant".into());
+        }
+        return Ok((
+            super::owned_http_preview(&reviewed, PreviewOrigin::Registered),
+            false,
+        ));
+    }
     let (catalog, _) = sources::load_catalog(profile_dir, &hit.catalog_pin)?;
     if catalog.digest() != hit.catalog_pin {
         return Err("The search result no longer matches the saved catalog".into());
@@ -108,7 +120,7 @@ pub(crate) fn accept_search_hit(
     consent: bool,
 ) -> Result<Vec<i64>, String> {
     if !consent {
-        return Err("BitTorrent participation has not been approved".into());
+        return Err("The download has not been approved".into());
     }
     let selected = file_indices(files)?;
     let (preview, _) = checked_preview(profile_dir, hit, false)?;
