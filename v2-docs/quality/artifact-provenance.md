@@ -6,6 +6,8 @@ sources:
   - scripts/Get-BinaryProvenance.ps1
   - scripts/Test-BinaryProvenance.ps1
   - app2/scripts/check-window.ps1
+  - app2/scripts/test-check-window.ps1
+  - scripts/Check-Windows-Beta.py
   - scripts/Build-Desktop-Release.sh
   - scripts/Check-Desktop-Release.sh
   - scripts/Linux-Torrent-Worker-Release.sh
@@ -103,12 +105,28 @@ worktree, неверный или отсутствующий эталон иск
 `app2/scripts/check-window.ps1 -Executable <EXE> -ExpectedSha256 <SHA-256>
 -Evidence <новый каталог>` применяет этот режим до запуска приложения.
 Target берётся из Cargo metadata. Успешная сверка оставляет
-`window-binary.json` рядом с результатом smoke; без `-ExpectedSha256`
-поведение обычного smoke не меняется. Эталон получают из независимо
+`window-binary.json` рядом с результатом smoke. Сверка хеша отключена только
+при отсутствии и `-ExpectedSha256`, и `MEDIADEKA_SMOKE_SHA256`.
+Эталон получают из независимо
 проверенного результата сборки, не хешируют сам кандидат для его же допуска.
 Проверка удостоверяет совпадение байтов и местоположение, а не соответствие
 features или исходному SHA без внешней записи сборки. Изолированная регрессия
 для PowerShell: `pwsh -NoProfile -File scripts/Test-BinaryProvenance.ps1`.
+
+Для того же допуска через `cargo xtask quality --smoke` передайте проверенный
+SHA-256 через `MEDIADEKA_SMOKE_SHA256` в окружении запуска. В этом режиме
+штатная сборка использует набор возможностей `default`. При явном пути
+укажите фактические флаги сборки в `-Features`. Запись фиксирует переданные
+флаги, текущую ревизию и изменения рабочего дерева, а не извлекает их из EXE.
+
+Проверка окна по умолчанию требует чистого старта. Явный
+`MEDIADEKA_PROFILE_DIR` должен быть абсолютным путём к новой или пустой
+папке. При наличии файлов проверка прекращается до запуска процесса.
+Для повторного открытия существующей изолированной копии нужен
+`-ReuseProfile`. Проверка установщика указывает этот режим при перезапуске,
+обновлении и откате. Режим отражён в `window-uia.json`.
+Проверка изоляции запускается командой
+`pwsh -NoProfile -File app2/scripts/test-check-window.ps1`.
 
 Проверка воспроизводима в смысле повторного чтения: повторный запуск скрипта
 на том же неизменённом файле даёт тот же `binary.sha256`. Пересборка создаёт

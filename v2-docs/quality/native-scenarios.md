@@ -6,12 +6,17 @@ sources:
   - app2/examples/capture_window.rs
   - app2/examples/capture_window/settings.rs
   - app2/examples/capture_window/player.rs
+  - app2/examples/capture_window/liked.rs
+  - app2/examples/capture_window/liked/mass.rs
+  - app2/examples/capture_window/liked/selection.rs
   - app2/examples/capture_window/studio.rs
   - app2/examples/capture_window/studio/contrast.rs
   - app2/examples/capture_window/studio/native_fullscreen.rs
   - app2/examples/capture_window/studio/smart_selection.rs
   - app2/examples/capture_window/studio/details/album/atmosphere.rs
   - app2/src/ui/playlist/loading/tests/paging.rs
+  - app2/src/ui/music/collections/acceptance.rs
+  - app2/src/ui/player/acceptance.rs
   - app2/scripts/check-native-e2e.ps1
   - app2/scripts/check-window.ps1
   - app2/scripts/check-player.ps1
@@ -88,6 +93,42 @@ Jellyfin на loopback и звук через `ao=null`. Стенд привяз
 | N15 | 10 000 локальных треков в UI | `cargo test --locked --features capture --lib local_library_ten_thousand_tracks -- --ignored --nocapture` | Отчёт времени и памяти, кадры прокрутки | NOT VERIFIED в этой ветке |
 | N16 | Монитор локальных папок и импорт | `.\target\debug\examples\capture-window.exe --library-stage4 target\acceptance\matrix-library wide` | Кадры, A11y, журнал наблюдателя | NOT VERIFIED в этой ветке |
 | N17 | Шапка и множественный выбор умного плейлиста на 801×401 и 1279×719 (TIM-143) | `.\target\debug\examples\capture-window.exe --fluid-glass target\acceptance\matrix-smart-selection --smart-selection` | PNG + A11y `smart-selection-*` и `smart-selection.json`: две строки по Tab/Space, одно меню по Enter, прежняя геометрия столбцов и первой строки после открытия, закрытия и Escape. | PASS на `47b93c18` в обоих размерах; дельта ожидает интеграции. |
+| N18 | Выделение отфильтрованных треков и повтор записи в Jellyfin (TIM-28) | `& "$env:CARGO_TARGET_DIR\debug\examples\capture-window.exe" --library-stage4 <каталог-доказательств> selection-retry` | PNG, A11y и JSON в `filtered-selection/` и `mass-remote/` для обычного и компактного окон. Критерии приведены ниже. | Доказательства фиксируются для SHA фактически запущенного EXE. |
+
+## TIM-28. Выделение и частичная запись
+
+`--library-stage4` без аргумента профиля использует временную базу, тишину
+через `ao=null` на Windows и отдельный Jellyfin на loopback для каждого из
+окон 1500×850 и 800×400. После сверки журнала стендовое подключение закрывается,
+чтобы следующее окно создало собственную привязку провайдера во временном
+профиле. Ввод доставляется в окно через GPUI.
+Аргумент `selection-retry` выполняет эти проверки без остальной матрицы
+медиатеки и сам запускает локальную запись перед проверкой паузы. Запись
+длится 90 секунд, чтобы пауза и переход к текущему треку успели провериться
+даже при медленном сохранении кадров. Если проверка выделения выдаёт ошибку,
+стенд снимает выделение, сбрасывает поиск и продолжает проверку Jellyfin.
+Код выхода сохраняет итоговый сбой выделения.
+
+- `filtered-selection/` показывает Ctrl+Click, диапазон Shift+Click и
+  Ctrl+A после фильтрации по названию. Проекция содержит строки за пределами
+  окна. На двух фиксированных размерах геометрия кадра сверяется с ожидаемыми
+  рангами 0–9 и 0–1 соответственно. В компактном окне короткая прокрутка
+  частично открывает содержимое третьей строки, после чего Ctrl+A выбирает
+  ранги 0–2. Пустой край строки до прокрутки в выделение не попадает.
+  Проверяются `selected` у доступных строк, счётчик в кадре и дереве доступности,
+  снятие выделения по Escape. Во время ввода сохраняются
+  счётчик вызовов команд плеера, поколение воспроизведения, ревизия очереди,
+  текущая запись и позиция на паузе.
+- `mass-remote/` проверяет выбор назначения и подтверждение через элементы
+  интерфейса. Перед активацией элемента стенд начинает обход Tab с основного
+  окна, поэтому этот шаг покрывает операцию записи, а передачу фокуса между
+  состояниями панели следует проверять отдельно. После отмены предпросмотра
+  стенд не получает записи. При сбое второго запроса отчёт и доступное
+  уведомление показывают 1 из 2.
+  Порядок запросов и итоговый плейлист совпадают с порядком строк при
+  обратном порядке кликов. Повтор отправляет только недостающую запись и
+  получает 2 из 2. После следующего подтверждения проверка дожидается снятия
+  нового выделения и сверяет прежний журнал запросов и состав плейлиста.
 
 ## TIM-144: проверка стенда PowerShell UIA
 

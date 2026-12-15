@@ -5,7 +5,7 @@ use std::{
     sync::{Arc, atomic::AtomicBool},
 };
 
-use gpui::Context;
+use gpui::{Context, Window};
 
 use crate::{
     music::{
@@ -158,9 +158,9 @@ impl Library {
         }
     }
 
-    pub(super) fn selection_all_visible(&mut self) {
+    pub(super) fn selection_all_visible(&mut self, window: &Window) {
         let rows: Vec<_> = self
-            .visible_window()
+            .painted_track_ranks(window)
             .filter_map(|rank| self.selected_track(rank))
             .collect();
         if let Some((first, _)) = rows.first() {

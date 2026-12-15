@@ -4,11 +4,14 @@ mod filters;
 mod jump;
 #[path = "liked/mass.rs"]
 mod mass;
+#[path = "liked/selection.rs"]
+mod selection;
 
 use std::{
     env,
     ffi::OsString,
     fs, io,
+    io::{Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
@@ -51,10 +54,19 @@ const SCENES: [Scene; 2] = [
 ];
 
 pub(super) fn run_stage_four(mut arguments: impl Iterator<Item = OsString>) -> gpui::Result<()> {
-    let usage = || io::Error::other("--library-stage4 <каталог кадров> [профиль Spotify] [wide]");
+    let usage = || {
+        io::Error::other(
+            "--library-stage4 <каталог кадров> [[профиль Spotify] [wide] | selection-retry]",
+        )
+    };
     let output = arguments.next().map(PathBuf::from).ok_or_else(usage)?;
     let profile_or_size = arguments.next();
-    let (spotify_profile, wide) = if profile_or_size
+    let selection_retry = profile_or_size
+        .as_deref()
+        .is_some_and(|value| value == "selection-retry");
+    let (spotify_profile, wide) = if selection_retry {
+        (None, false)
+    } else if profile_or_size
         .as_deref()
         .is_some_and(|value| value == "wide")
     {
@@ -81,14 +93,13 @@ pub(super) fn run_stage_four(mut arguments: impl Iterator<Item = OsString>) -> g
     let sound = profile.path().join("local.wav");
     let stale_playlist = profile.path().join("stale-playlist.wav");
     let stale_liked = profile.path().join("stale-liked.wav");
-    super::shell::write_silence(&sound)?;
+    write_library_silence(&sound)?;
     super::shell::write_silence(&stale_playlist)?;
     super::shell::write_silence(&stale_liked)?;
-    let stand = Stand::start(&[super::stand::ALPHA, super::stand::BETA]);
-    stand.release(usize::MAX);
     unsafe {
         env::set_var("MEDIADEKA_PROFILE_DIR", profile.path());
         env::set_var("NO_PROXY", "127.0.0.1,localhost");
+        env::set_var("MEDIADEKA_LOCALIZATION_CAPTURE", "1");
     }
     mediadeka::application().run(move |cx| {
         let anchor = mediadeka::open_capture_window(cx, layout(SCENES[0]))
@@ -109,12 +120,15 @@ pub(super) fn run_stage_four(mut arguments: impl Iterator<Item = OsString>) -> g
                 },
             ];
             for (index, scene) in scenes.into_iter().enumerate() {
+                let stand = Stand::start(&[super::stand::ALPHA, super::stand::BETA]);
+                stand.release(usize::MAX);
                 if let Err(error) = capture_library(
                     scene,
                     &output,
                     &sound,
                     spotify_profile.as_deref(),
                     &stand,
+                    selection_retry,
                     cx,
                 )
                 .await
@@ -139,12 +153,24 @@ pub(super) fn run_stage_four(mut arguments: impl Iterator<Item = OsString>) -> g
     Ok(())
 }
 
+fn write_library_silence(path: &Path) -> io::Result<()> {
+    super::shell::write_silence(path)?;
+    let data_len = 8_000u32 * 2 * 90;
+    let mut wav = fs::OpenOptions::new().write(true).open(path)?;
+    wav.seek(SeekFrom::Start(4))?;
+    wav.write_all(&(36 + data_len).to_le_bytes())?;
+    wav.seek(SeekFrom::Start(40))?;
+    wav.write_all(&data_len.to_le_bytes())?;
+    wav.set_len(u64::from(44 + data_len))
+}
+
 async fn capture_library(
     scene: Scene,
     output: &Path,
     sound: &Path,
     spotify_profile: Option<&Path>,
     stand: &Stand,
+    selection_retry: bool,
     cx: &mut AsyncApp,
 ) -> gpui::Result<()> {
     let directory = output.join(scene.name);
@@ -184,6 +210,22 @@ async fn capture_library(
             .timer(Duration::from_millis(25))
             .await;
     }
+    if selection_retry {
+        let selection_result = selection::capture(view, scene, &directory, sound, cx).await;
+        if selection_result.is_err() {
+            filters::key(raw, "escape", cx)?;
+            selection::clear_filter(view, cx)?;
+        }
+        let write_result =
+            mass::capture_remote_partial(view, scene, &directory, sound, stand, cx).await;
+        view.update(cx, |_, window, _| window.remove_window())?;
+        if let (Err(selection), Err(write)) = (&selection_result, &write_result) {
+            return Err(
+                io::Error::other(format!("Выделение: {selection}. Плейлист: {write}.")).into(),
+            );
+        }
+        return selection_result.and(write_result);
+    }
     raw.update(cx, |_, window, cx| {
         window.dispatch_event(
             MouseMoveEvent {
@@ -207,6 +249,7 @@ async fn capture_library(
     }
     capture_selection(view, scene, &directory, cx).await?;
     capture_current_track(view, scene, &directory, cx).await?;
+    selection::capture(view, scene, &directory, sound, cx).await?;
     view.update(cx, |view, window, cx| {
         view.reset_player_probe_focus_for_capture(window, cx);
     })?;
@@ -226,8 +269,8 @@ async fn capture_library(
         jump::capture_smart(view, scene, &directory, sound, cx).await?;
         jump::capture_hero(view, scene, &directory, sound, cx).await?;
         mass::capture_local_playlist(view, scene, &directory, sound, stand, cx).await?;
-        mass::capture_remote_partial(view, scene, &directory, sound, stand, cx).await?;
     }
+    mass::capture_remote_partial(view, scene, &directory, sound, stand, cx).await?;
     view.update(cx, |_, window, _| window.remove_window())?;
     Ok(())
 }

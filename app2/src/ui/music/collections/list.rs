@@ -308,6 +308,21 @@ impl Library {
         self.list.visible_rows()
     }
 
+    pub(super) fn painted_track_ranks<'a>(
+        &'a self,
+        window: &'a Window,
+    ) -> impl Iterator<Item = usize> + 'a {
+        let viewport = self.list.state.viewport_bounds();
+        self.visible_window().filter(move |&rank| {
+            self.row_at(rank).is_some_and(|row| {
+                let entry = row.entry(self.row_sources());
+                window
+                    .rendered_span(cover_span(("library", &entry.key)))
+                    .is_some_and(|painted| painted.intersects(&viewport))
+            })
+        })
+    }
+
     pub(super) fn absolute_index(&self, offset: ListOffset) -> usize {
         offset
             .item_ix
@@ -1120,10 +1135,10 @@ impl MainView {
                     .aria_description(track_row::current_description(&self.player_snapshot.status))
             })
             .aria_selected(selected)
-            .on_key_down(cx.listener(|view, event: &KeyDownEvent, _window, cx| {
+            .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
                 let keystroke = &event.keystroke;
                 if keystroke.key == "a" && keystroke.modifiers.control {
-                    view.music.collections.selection_all_visible();
+                    view.music.collections.selection_all_visible(window);
                     cx.notify();
                     cx.stop_propagation();
                 }

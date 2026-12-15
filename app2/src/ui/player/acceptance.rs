@@ -303,6 +303,20 @@ impl MainView {
         self.player.read(cx).notice.clone()
     }
 
+    pub fn playback_command_state_for_capture(&self, cx: &gpui::App) -> serde_json::Value {
+        let player = self.player.read(cx);
+        serde_json::json!({
+            "commands": player.capture_command_count,
+            "generation": player.playback_generation(),
+            "queue_revision": player.queue_revision(),
+            "index": player.current_index(),
+            "track": player.current_entry().map(|entry| &entry.track.id),
+            "position": player.position(),
+            "paused": matches!(player.snapshot().status, crate::playback::Status::Paused),
+            "audio_output": player.playback.observed_audio_output(),
+        })
+    }
+
     pub fn player_state_for_capture(
         &self,
         cx: &gpui::App,

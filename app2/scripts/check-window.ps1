@@ -1,7 +1,9 @@
 param(
     [string]$Executable,
     [string]$Evidence = "$PSScriptRoot/../target/acceptance/stage-1",
-    [string]$ExpectedSha256,
+    [string]$ExpectedSha256 = $env:MEDIADEKA_SMOKE_SHA256,
+    [string]$Features = '',
+    [switch]$ReuseProfile,
     [switch]$EnterGuest,
     [string]$ExpectedElementId,
     [ValidateRange(1, 60)][int]$StartupTimeoutSeconds = 10,
@@ -10,7 +12,23 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $explicitExe = $PSBoundParameters.ContainsKey('Executable')
-$verify = $PSBoundParameters.ContainsKey('ExpectedSha256')
+$verify = $PSBoundParameters.ContainsKey('ExpectedSha256') -or $null -ne $env:MEDIADEKA_SMOKE_SHA256
+$profile = $env:MEDIADEKA_PROFILE_DIR
+if ($ReuseProfile -and !$profile) { throw 'Profile reuse requires an explicit profile directory.' }
+if ($profile) {
+    if ($profile -notmatch '^(?:[A-Za-z]:[\\/]|\\\\[^\\]+\\[^\\]+\\)') { throw 'Smoke profile path must be absolute.' }
+    if (Test-Path -LiteralPath $profile) {
+        $item = Get-Item -LiteralPath $profile -Force
+        if (!$item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw 'Smoke requires a regular profile directory.'
+        }
+        if (!$ReuseProfile -and (Get-ChildItem -LiteralPath $profile -Force | Select-Object -First 1)) {
+            throw 'Clean smoke requires an empty profile directory.'
+        }
+    } elseif ($ReuseProfile) {
+        throw 'Requested smoke profile does not exist.'
+    }
+}
 if (!$explicitExe -or $verify) {
     $app = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
     Push-Location $app
@@ -26,7 +44,8 @@ if (!$explicitExe -or $verify) {
 }
 if ($verify) {
     $provenance = Join-Path $PSScriptRoot '../../scripts/Get-BinaryProvenance.ps1'
-    $null = & $provenance -Binary $Executable -TargetDir $target -ExpectedSha256 $ExpectedSha256 -VerifyArtifact -OutputFile (Join-Path $Evidence 'window-binary.json')
+    if (!$explicitExe -and !$Features) { $Features = 'default' }
+    $null = & $provenance -Binary $Executable -TargetDir $target -Features $Features -ExpectedSha256 $ExpectedSha256 -VerifyArtifact -OutputFile (Join-Path $Evidence 'window-binary.json')
 }
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 if (!('MediadekaWindowProbe' -as [type])) {
@@ -81,10 +100,8 @@ public static class MediadekaWindowProbe
 
 $exe = (Resolve-Path -LiteralPath $Executable).ProviderPath
 $directory = (New-Item -ItemType Directory -Force -Path $Evidence).FullName
-$profile = if ($env:MEDIADEKA_PROFILE_DIR) {
-    $env:MEDIADEKA_PROFILE_DIR
-} else {
-    (New-Item -ItemType Directory -Path (Join-Path $directory ('profile-' + [guid]::NewGuid().ToString('N')))).FullName
+if (!$profile) {
+    $profile = (New-Item -ItemType Directory -Path (Join-Path $directory ('profile-' + [guid]::NewGuid().ToString('N')))).FullName
 }
 function Start-MediadekaSmokeProcess([System.Diagnostics.ProcessStartInfo]$StartInfo) {
     [System.Diagnostics.Process]::Start($StartInfo)
@@ -158,7 +175,7 @@ try {
 
     $report = [ordered]@{
         title = $title; role = $role; closedByWindows = $true; exitCode = $application.ExitCode; profile = $profile
-        enteredGuest = [bool]$EnterGuest; observedElement = $ExpectedElementId
+        enteredGuest = [bool]$EnterGuest; observedElement = $ExpectedElementId; reusedProfile = [bool]$ReuseProfile
     }
     if ($Interactive) { $report['windowVisible'] = $visible }
     $json = $report | ConvertTo-Json

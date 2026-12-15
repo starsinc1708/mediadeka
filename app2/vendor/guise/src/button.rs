@@ -230,7 +230,9 @@ impl RenderOnce for Button {
     }
 
     let element = if self.disabled {
-      el.tab_stop(false).opacity(0.6)
+      el.tab_stop(false)
+        .opacity(0.6)
+        .a11y_synthetic_children(|tree| tree.parent_node().set_disabled())
     } else {
       el = el.tab_index(self.tab_order).hover(move |st| st.bg(hovered));
       if self.backgrounds.is_some() {
