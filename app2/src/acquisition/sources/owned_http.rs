@@ -390,11 +390,11 @@ pub(super) fn visit_searchable(
     let mut statement = db
         .prepare(
             "SELECT owner, grant_id, epoch, pin, manifest FROM owned_http_grants
-         WHERE manifest IS NOT NULL AND length(manifest) <= ?1 ORDER BY pin LIMIT ?2",
+             WHERE manifest IS NOT NULL AND length(manifest) <= ?1 ORDER BY pin LIMIT ?2",
         )
         .map_err(err)?;
     let mut rows = statement
-        .query(params![MAX_GRANT_BYTES, registry::MAX_ACTIVE])
+        .query(params![MAX_GRANT_BYTES as i64, registry::MAX_ACTIVE])
         .map_err(err)?;
     while let Some(row) = rows.next().map_err(err)? {
         let Ok(reviewed) = Reviewed::parse(row.get(4).map_err(err)?) else {
