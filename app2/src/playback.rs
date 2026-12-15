@@ -329,11 +329,11 @@ pub(crate) enum Repeat {
 
 #[derive(Default)]
 pub(crate) struct Playback {
-    #[cfg(feature = "capture")]
+    #[cfg(any(test, feature = "capture"))]
     silent_capture: bool,
-    #[cfg(feature = "capture")]
+    #[cfg(any(test, feature = "capture"))]
     silent_pause_attempts: u64,
-    #[cfg(feature = "capture")]
+    #[cfg(any(test, feature = "capture"))]
     silent_volume_commands: Vec<f64>,
     worker: Option<Worker>,
     listening_events: Vec<ListeningEvent>,
@@ -375,6 +375,14 @@ pub(crate) struct Playback {
 impl Playback {
     pub(crate) fn new() -> Self {
         Self::default()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn without_audio_worker() -> Self {
+        Self {
+            silent_capture: true,
+            ..Self::default()
+        }
     }
 
     #[cfg(feature = "capture")]
@@ -1730,7 +1738,7 @@ impl Playback {
     }
 
     fn send(&mut self, command: Command) {
-        #[cfg(feature = "capture")]
+        #[cfg(any(test, feature = "capture"))]
         if self.silent_capture {
             assert!(self.worker.is_none());
             match command {
