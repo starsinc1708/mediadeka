@@ -50,7 +50,7 @@ pub(in super::super) async fn verify(
     })?;
     if wide_rail {
         require(
-            rail >= 319. && f32::from(idle_zones[0].size.width) >= idle_artwork[2] + 108.,
+            rail >= 319. && f32::from(idle_zones[0].size.width) >= idle_artwork[2] + 110.,
             &format!(
                 "При широкой навигации метаданные должны сохранить место для подписи. Рейл {rail}, левая зона {:?}, обложка {idle_artwork:?}.",
                 rect(idle_zones[0]),

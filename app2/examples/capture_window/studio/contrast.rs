@@ -55,7 +55,7 @@ const WIDE: Probes = Probes {
 const COMPACT: Probes = Probes {
     // The reserved refresh slot leaves the filter control at the right of this sample.
     body: [500, 88, 625, 111],
-    rail: [53, 145, 70, 166],
+    rail: [60, 186, 73, 230],
     player: [260, 336, 305, 365],
     queue: [615, 310, 760, 325],
     seam: [3, 135, 13, 170],
