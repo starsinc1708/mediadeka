@@ -1,4 +1,5 @@
 use super::{AdmissionDisposition, JobState, JobStore};
+use rusqlite::TransactionBehavior;
 use sha2::{Digest, Sha256};
 use std::{
     fs,
@@ -65,6 +66,36 @@ fn repeated_confirmation_classifies_existing_jobs_without_resuming_them() {
     assert_eq!(store.get(failed).unwrap().state, JobState::Failed);
     assert_eq!(store.get(cancelled).unwrap().state, JobState::Queued);
     assert_eq!(store.list().unwrap().len(), 5);
+}
+
+#[test]
+fn queue_snapshot_reads_committed_progress_while_a_writer_is_active() {
+    let profile = tempfile::tempdir().unwrap();
+    let store = JobStore::open(profile.path()).unwrap();
+    let id = store.enqueue([1; 20], [2; 32], &[(0, 8)]).unwrap()[0];
+    store.pause(id).unwrap();
+    let mut connection = store.connect().unwrap();
+    let writer = connection
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .unwrap();
+    assert_eq!(
+        writer
+            .execute("UPDATE jobs SET received=4 WHERE id=?1", [id])
+            .unwrap(),
+        1
+    );
+
+    let rows = super::super::snapshot(profile.path()).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].id, id);
+    assert_eq!(rows[0].state, JobState::Paused);
+    assert_eq!(rows[0].received, 0);
+
+    writer.commit().unwrap();
+    let rows = super::super::snapshot(profile.path()).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].id, id);
+    assert_eq!(rows[0].received, 4);
 }
 
 #[test]

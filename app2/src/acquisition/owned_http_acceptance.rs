@@ -662,8 +662,28 @@ fn guest_catalog_imports_the_reviewed_goldberg_recording() {
 
     let profile = PathBuf::from(env::var_os(crate::profile::OVERRIDE).unwrap());
     let profile = profile.as_path();
-    assert!(!profile.join("mediadeka.sqlite3").exists());
-    assert!(!profile.join("torrent-acquisition").exists());
+    let interrupted = if env::var("MEDIADEKA_EXTERNAL_HTTPS_RESUME").as_deref() == Ok("1") {
+        let jobs = JobStore::open_without_recovery(profile)
+            .unwrap()
+            .list()
+            .unwrap();
+        let [job] = jobs.as_slice() else {
+            panic!("Expected one interrupted Goldberg download");
+        };
+        assert_eq!(job.info_hash, reviewed.delivery_id());
+        assert_eq!(job.approval_sha256, digest(&reviewed.receipt()));
+        assert_eq!(job.state, JobState::Downloading);
+        assert!((1..job.expected_bytes).contains(&job.received_bytes));
+        println!(
+            "Reopening interrupted job {}, {}/{} bytes before restart",
+            job.id, job.received_bytes, job.expected_bytes
+        );
+        Some(job.id)
+    } else {
+        assert!(!profile.join("mediadeka.sqlite3").exists());
+        assert!(!profile.join("torrent-acquisition").exists());
+        None
+    };
     let store = Store::open(profile).unwrap();
     assert!(store.accounts().unwrap().is_empty());
     assert!(store.local_library_tracks().unwrap().is_empty());
@@ -700,11 +720,13 @@ fn guest_catalog_imports_the_reviewed_goldberg_recording() {
         year: track.year.map(|year| u16::try_from(year).unwrap()),
     };
 
-    assert!(
-        search_authorized_tracks(profile, &query)
-            .unwrap()
-            .is_empty()
-    );
+    if interrupted.is_none() {
+        assert!(
+            search_authorized_tracks(profile, &query)
+                .unwrap()
+                .is_empty()
+        );
+    }
     let preview = preview(&manifest).unwrap();
     assert!(install_catalog(profile, &preview, &"0".repeat(64)).is_err());
     install_catalog(profile, &preview, &pin).unwrap();
@@ -726,7 +748,9 @@ fn guest_catalog_imports_the_reviewed_goldberg_recording() {
     assert_eq!(picker.preview.catalog_digest, pin);
     assert!(picker.preview.is_owned_http());
     assert!(accept_search_hit(profile, hit, &[0], false).is_err());
-    assert!(snapshot(profile).unwrap().is_empty());
+    if interrupted.is_none() {
+        assert!(snapshot(profile).unwrap().is_empty());
+    }
     println!(
         "Guest position 1/5, recording 1162186116 (2012); 2016 edition label, wrong pin and missing consent rejected"
     );
@@ -735,6 +759,9 @@ fn guest_catalog_imports_the_reviewed_goldberg_recording() {
     let [id] = accepted.as_slice() else {
         panic!("Expected one accepted Goldberg track");
     };
+    if let Some(interrupted) = interrupted {
+        assert_eq!(*id, interrupted);
+    }
     let deadline = Instant::now() + Duration::from_secs(90);
     let quality = loop {
         let rows = snapshot(profile).unwrap();
