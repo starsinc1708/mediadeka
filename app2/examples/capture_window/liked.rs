@@ -539,7 +539,8 @@ async fn capture_current_track(
         "{}: текущая запись {} на строке {rank}, прокрутка и подсветка подтверждены",
         scene.name, LOCAL_TRACK
     );
-    view.update(cx, |view, _, cx| {
+    view.update(cx, |view, window, cx| {
+        view.reset_player_probe_focus_for_capture(window, cx);
         view.reveal_album_rows_for_capture(false, cx);
         view.sort_library_by_date_for_capture(cx);
     })?;
