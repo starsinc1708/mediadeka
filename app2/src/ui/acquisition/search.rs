@@ -47,7 +47,10 @@ fn check_options(
     query: TorrentSearchQuery,
     selection: ReleaseSelection,
 ) -> Result<SearchMemo, String> {
-    let hits = acquisition::search_authorized_torrents(&profile, &query)?;
+    let hits = match selection {
+        ReleaseSelection::Track => acquisition::search_authorized_tracks(&profile, &query),
+        ReleaseSelection::WholeRelease => acquisition::search_authorized_torrents(&profile, &query),
+    }?;
     let checked = hits
         .into_iter()
         .enumerate()

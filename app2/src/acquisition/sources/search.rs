@@ -20,6 +20,7 @@ pub(crate) struct TorrentSearchQuery {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct TorrentSearchHit {
+    pub(crate) direct_recording: Option<String>,
     pub(crate) catalog_pin: String,
     pub(crate) source_id: String,
     pub(crate) title: String,
@@ -39,6 +40,13 @@ pub(crate) fn search_authorized_torrents(
     query: &TorrentSearchQuery,
 ) -> Result<Vec<TorrentSearchHit>, String> {
     search_adapters(profile_dir, query, &[&RegisteredCatalogs])
+}
+
+pub(crate) fn search_authorized_tracks(
+    profile_dir: &Path,
+    query: &TorrentSearchQuery,
+) -> Result<Vec<TorrentSearchHit>, String> {
+    search_adapters(profile_dir, query, &[&RegisteredCatalogs, &DirectOriginals])
 }
 
 fn search_adapters(
@@ -82,6 +90,54 @@ impl TorrentSearchAdapter for RegisteredCatalogs {
             }));
         })?;
         Ok(results)
+    }
+}
+
+struct DirectOriginals;
+
+impl TorrentSearchAdapter for DirectOriginals {
+    fn search(
+        &self,
+        profile_dir: &Path,
+        query: &PreparedSearch,
+    ) -> Result<Vec<TorrentSearchHit>, String> {
+        let mut results = Vec::new();
+        if query.track.is_none() {
+            return Ok(results);
+        }
+        super::owned_http::visit_searchable(profile_dir, |reviewed| {
+            let grant = &reviewed.grant;
+            if matches(&query.track, Some(&grant.title))
+                && matches(&query.artist, Some(&grant.artist))
+                && matches(&query.album, grant.album.as_deref())
+                && matches(&query.edition, Some(&grant.edition))
+                && query.year.is_none_or(|year| grant.year == Some(year))
+            {
+                results.push(reviewed.search_hit());
+            }
+        })?;
+        Ok(results)
+    }
+}
+
+impl super::owned_http::Reviewed {
+    pub(in crate::acquisition) fn search_hit(&self) -> TorrentSearchHit {
+        let grant = &self.grant;
+        TorrentSearchHit {
+            direct_recording: Some(grant.recording.clone()),
+            catalog_pin: self.pin.clone(),
+            source_id: grant.grant_id.clone(),
+            title: grant.title.clone(),
+            artist: grant.artist.clone(),
+            authority: format!("{} · {}", grant.owner, grant.reference),
+            album: grant.album.clone(),
+            track: Some(grant.title.clone()),
+            edition: Some(grant.edition.clone()),
+            year: grant.year,
+            file_indices: vec![0],
+            size_bytes: grant.bytes,
+            declared_formats: vec![grant.format],
+        }
     }
 }
 
@@ -154,6 +210,7 @@ impl PreparedSearch {
         declared_formats.sort_unstable();
         declared_formats.dedup();
         Some(TorrentSearchHit {
+            direct_recording: None,
             catalog_pin: catalog_pin.to_owned(),
             source_id: source.source_id.clone(),
             title: source.title.clone(),

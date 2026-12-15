@@ -58,7 +58,9 @@ pub(crate) use sources::{
     search_network_catalogs, search_torrents_csv, search_torznab_indexes,
 };
 pub(crate) use sources::{RegisteredLocator, SavedCatalog};
-pub(crate) use sources::{TorrentSearchHit, TorrentSearchQuery, search_authorized_torrents};
+pub(crate) use sources::{
+    TorrentSearchHit, TorrentSearchQuery, search_authorized_torrents, search_authorized_tracks,
+};
 pub(crate) use torrent::authoring::{ExportedCatalog, export_owned_catalog};
 
 #[derive(Clone)]
@@ -310,9 +312,9 @@ fn owned_http_preview(reviewed: &owned_http::Reviewed, origin: PreviewOrigin) ->
             id: grant.grant_id.clone(),
             label: grant.title.clone(),
             artist: grant.artist.clone(),
-            album: None,
+            album: grant.album.clone(),
             edition: Some(grant.edition.clone()),
-            year: None,
+            year: grant.year,
             authority: format!("{} · {}", grant.owner, grant.reference),
             allows_participation: reviewed.check_grant().is_ok(),
             files: vec![PreviewFile {

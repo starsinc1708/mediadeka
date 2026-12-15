@@ -24,7 +24,9 @@ pub(crate) use registry::{
     list_catalogs, load_catalog, read_registered_metainfo, revoke_catalog,
 };
 pub(crate) use resolve::{RegisteredLocator, resolve_catalog_source};
-pub(crate) use search::{TorrentSearchHit, TorrentSearchQuery, search_authorized_torrents};
+pub(crate) use search::{
+    TorrentSearchHit, TorrentSearchQuery, search_authorized_torrents, search_authorized_tracks,
+};
 
 use std::fs::{File, symlink_metadata};
 use std::io::Read;

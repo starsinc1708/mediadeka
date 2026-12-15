@@ -42,6 +42,8 @@ pub(in crate::acquisition) struct Grant {
     pub(in crate::acquisition) recording: String,
     pub(in crate::acquisition) title: String,
     pub(in crate::acquisition) artist: String,
+    pub(in crate::acquisition) album: Option<String>,
+    pub(in crate::acquisition) year: Option<u16>,
     pub(in crate::acquisition) edition: String,
     pub(in crate::acquisition) version: ContentVersion,
     pub(in crate::acquisition) format: Option<DeclaredAudioFormat>,
@@ -108,6 +110,11 @@ impl Reviewed {
             || !valid_text(&grant.recording, 256)
             || !valid_text(&grant.title, 512)
             || !valid_text(&grant.artist, 512)
+            || grant
+                .album
+                .as_ref()
+                .is_some_and(|album| !valid_text(album, 512))
+            || grant.year.is_some_and(|year| !(1..=9999).contains(&year))
             || !valid_text(&grant.edition, 512)
         {
             return Err("The HTTP grant has invalid identity, validity or media evidence".into());
@@ -371,6 +378,38 @@ pub(in crate::acquisition) fn load(profile: &Path, pin: &str) -> Result<Option<R
         Some(None) => Err("The HTTP grant was revoked".into()),
         None => Ok(None),
     }
+}
+
+pub(super) fn visit_searchable(
+    profile: &Path,
+    mut visit: impl FnMut(&Reviewed),
+) -> Result<(), String> {
+    let Some(db) = open_registry(profile)? else {
+        return Ok(());
+    };
+    let mut statement = db
+        .prepare(
+            "SELECT owner, grant_id, epoch, pin, manifest FROM owned_http_grants
+         WHERE manifest IS NOT NULL AND length(manifest) <= ?1 ORDER BY pin LIMIT ?2",
+        )
+        .map_err(err)?;
+    let mut rows = statement
+        .query(params![MAX_GRANT_BYTES, registry::MAX_ACTIVE])
+        .map_err(err)?;
+    while let Some(row) = rows.next().map_err(err)? {
+        let Ok(reviewed) = Reviewed::parse(row.get(4).map_err(err)?) else {
+            continue;
+        };
+        if reviewed.grant.owner == row.get::<_, String>(0).map_err(err)?
+            && reviewed.grant.grant_id == row.get::<_, String>(1).map_err(err)?
+            && reviewed.grant.epoch == row.get::<_, i64>(2).map_err(err)?
+            && reviewed.pin == row.get::<_, String>(3).map_err(err)?
+            && reviewed.check_grant().is_ok()
+        {
+            visit(&reviewed);
+        }
+    }
+    Ok(())
 }
 
 pub(in crate::acquisition) fn list(profile: &Path) -> Result<Vec<SavedCatalog>, String> {

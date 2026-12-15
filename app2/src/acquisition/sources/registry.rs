@@ -17,7 +17,7 @@ use crate::acquisition::torrent::TorrentManifest;
 
 const DIRECTORY: &str = "torrent-source-catalogs";
 const DATABASE: &str = "catalogs.sqlite3";
-const MAX_ACTIVE: i64 = 8;
+pub(super) const MAX_ACTIVE: i64 = 8;
 const MAX_RECORDS: i64 = 256;
 const MAX_SOURCES: usize = 128;
 const MAX_PACKAGE_BYTES: usize = 8 * 1024 * 1024;
