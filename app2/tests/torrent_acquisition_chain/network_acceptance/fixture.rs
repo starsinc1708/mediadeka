@@ -123,8 +123,9 @@ fn serve(socket: TcpStream, config: &Arc<ServerConfig>, response: Response) {
         Response::RejectCertificate => {
             let mut socket = socket;
             let mut session = ServerConnection::new(Arc::clone(config)).unwrap();
-            let error = session.complete_io(&mut socket).unwrap_err();
-            assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+            session.complete_io(&mut socket).unwrap_err();
+            assert_eq!(session.server_name(), Some("other.example"));
+            assert!(session.is_handshaking());
             return;
         }
         Response::Immediate(bytes) => (bytes, "application/json", None, None),
