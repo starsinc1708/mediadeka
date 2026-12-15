@@ -164,9 +164,10 @@ pub(super) async fn capture_remote_partial(
     }
     let targets = open_targets(view, cx, 1).await?;
     frame(view, scene, &directory, "panel", cx)?;
-    filters::activate(raw(view), JELLYFIN_PLAYLIST, cx)?;
+    activate_selection_control(view, JELLYFIN_PLAYLIST, cx)?;
     frame(view, scene, &directory, "confirmation", cx)?;
-    filters::activate(raw(view), CANCEL, cx)?;
+    accessibility(raw(view), &directory.join("confirmation-a11y.json"), cx)?;
+    activate_selection_control(view, CANCEL, cx)?;
     view.update(cx, |view, _, cx| {
         view.selection_confirm_remote_playlist_for_capture(cx);
     })?;
@@ -321,7 +322,7 @@ async fn open_targets(
     cx: &mut AsyncApp,
     expected: usize,
 ) -> gpui::Result<usize> {
-    filters::activate(raw(view), DESTINATIONS, cx)?;
+    activate_selection_control(view, DESTINATIONS, cx)?;
     let deadline = Instant::now() + Duration::from_secs(15);
     loop {
         let choices = view.update(cx, |view, _, _| view.remote_playlist_choices_for_capture())?;
@@ -348,8 +349,19 @@ async fn open_targets(
 }
 
 fn confirm_remote_playlist(view: WindowHandle<MainView>, cx: &mut AsyncApp) -> gpui::Result<()> {
-    filters::activate(raw(view), JELLYFIN_PLAYLIST, cx)?;
-    filters::activate(raw(view), CONFIRM, cx)
+    activate_selection_control(view, JELLYFIN_PLAYLIST, cx)?;
+    activate_selection_control(view, CONFIRM, cx)
+}
+
+fn activate_selection_control(
+    view: WindowHandle<MainView>,
+    id: &str,
+    cx: &mut AsyncApp,
+) -> gpui::Result<()> {
+    view.update(cx, |view, window, cx| {
+        view.reset_player_probe_focus_for_capture(window, cx);
+    })?;
+    filters::activate(raw(view), id, cx)
 }
 
 async fn select_tracks(
