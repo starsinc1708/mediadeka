@@ -424,7 +424,10 @@ mod focus_tests {
             .detach();
         });
         assert!(passed.load(std::sync::atomic::Ordering::Acquire));
-        let rows = store.listening_history().unwrap();
+        let rows = std::thread::spawn(move || store.listening_history())
+            .join()
+            .unwrap()
+            .unwrap();
         assert_eq!(rows.len(), 89);
         assert!(rows.iter().all(|row| row.id != removed));
     }

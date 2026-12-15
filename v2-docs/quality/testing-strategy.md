@@ -415,6 +415,10 @@ cargo build --locked --features capture,embedded-dxbc --example capture-window
 
 ## Медиатека, история и рекомендации
 
+- В `native_history_tab_crosses_both_viewport_edges` после закрытия окна
+  отдельный поток перечитывает 89 оставшихся записей и проверяется отсутствие
+  удалённого ID. Метка потока GPUI действует и после выхода из цикла событий.
+
 - `storage::smart_playlists::tests` проверяет сохранение правил и чтение после
   перезапуска, подтверждённые лайки и текущую привязку. Тесты
   `music::library::index::smart::tests` проверяют совпадение источника
