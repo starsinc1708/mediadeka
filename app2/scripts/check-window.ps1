@@ -7,7 +7,8 @@ param(
     [switch]$EnterGuest,
     [string]$ExpectedElementId,
     [ValidateRange(1, 60)][int]$StartupTimeoutSeconds = 10,
-    [switch]$Interactive
+    [switch]$Interactive,
+    [switch]$RequireAppLocalVCRuntime
 )
 
 $ErrorActionPreference = 'Stop'
@@ -168,6 +169,18 @@ try {
         $null = Wait-WindowElement $root $ExpectedElementId $application
     }
 
+    if ($RequireAppLocalVCRuntime) {
+        $runtimeModules = [ordered]@{}
+        foreach ($name in @('vcruntime140.dll', 'vcruntime140_1.dll')) {
+            $expected = Join-Path (Split-Path -LiteralPath $exe) $name
+            $paths = @($application.Modules | Where-Object ModuleName -eq $name | ForEach-Object FileName)
+            if ($paths.Count -ne 1 -or $paths[0] -ne $expected) {
+                throw "Expected $name next to the executable at '$expected'. Loaded: $($paths -join ', ')."
+            }
+            $runtimeModules[$name] = $paths[0]
+        }
+    }
+
     if (![MediadekaWindowProbe]::Close($window) -or !$application.WaitForExit(5000)) {
         throw 'The application did not exit after the Windows close message.'
     }
@@ -178,6 +191,7 @@ try {
         enteredGuest = [bool]$EnterGuest; observedElement = $ExpectedElementId; reusedProfile = [bool]$ReuseProfile
     }
     if ($Interactive) { $report['windowVisible'] = $visible }
+    if ($RequireAppLocalVCRuntime) { $report['appLocalVCRuntime'] = $runtimeModules }
     $json = $report | ConvertTo-Json
     Set-Content -LiteralPath (Join-Path $directory 'window-uia.json') -Encoding utf8 -Value $json
     $json
