@@ -45,7 +45,7 @@ const WIDE: Probes = Probes {
     queue: [1650, 264, 1840, 770],
     seam: [15, 480, 25, 780],
     body_text: [308, 112, 499, 145],
-    library_artist: [1369, 186, 1460, 205],
+    library_artist: [1369, 234, 1460, 253],
     player_title: [373, 984, 465, 1001],
     player_artist: [373, 1007, 470, 1022],
     queue_text: [1642, 279, 1745, 299],
@@ -60,7 +60,7 @@ const COMPACT: Probes = Probes {
     queue: [615, 310, 760, 325],
     seam: [3, 135, 13, 170],
     body_text: [96, 72, 228, 100],
-    library_artist: [289, 188, 380, 206],
+    library_artist: [305, 236, 389, 253],
     player_title: [142, 334, 230, 349],
     player_artist: [142, 353, 236, 369],
     queue_text: [142, 226, 233, 242],
@@ -82,6 +82,12 @@ pub(super) fn verify(
         &COMPACT
     };
     let library = read_image(output, "library")?;
+    let library_tree = read_tree(output, "library")?;
+    let library_artist = node_label(&library_tree, "library-track-artist-0-0");
+    require(
+        library_artist.is_some_and(|name| name.ends_with("Лунный свет")),
+        "Проверяемый артист должен присутствовать в первой строке медиатеки.",
+    )?;
     let search_without_focus = read_image(output, "search-before-play-focus")?;
     let search = read_image(output, "search")?;
     let playing = read_image(output, "playing")?;
@@ -115,7 +121,6 @@ pub(super) fn verify(
     let focus = focus_line(&search_without_focus, &search, probes.search_focus);
     let queue_junction = compact.then(|| junction_stroke(&queue, COMPACT_INNER_CURVE));
     let filters = if compact {
-        let library_tree = read_tree(output, "library")?;
         Some(FilterSample {
             accessible_label: node_label(&library_tree, "tracks-sort-trigger").map(str::to_owned),
             label: ContrastSample::sample(
@@ -139,6 +144,7 @@ pub(super) fn verify(
             "palette": { "canvas_rgb": CANVAS, "opaque_material_rgb": SHELL },
             "native_fill_samples": surfaces,
             "text_samples": text,
+            "library_artist_accessible_label": library_artist,
             "shell_outline": seam,
             "compact_queue_junction": queue_junction,
             "compact_filters": filters,

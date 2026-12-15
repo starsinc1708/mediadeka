@@ -513,35 +513,49 @@ fn inspect_sidebar_footer(
     cx: &mut AsyncApp,
 ) -> gpui::Result<Vec<Value>> {
     let raw = window.into();
-    let (geometry, player) = window.update(cx, |view, window, cx| {
-        (
-            Geometry::from(view.fluid_glass_geometry_for_capture(window)),
-            view.player_layout_for_capture(cx).0,
-        )
-    })?;
-    let sidebar_right = (geometry.inset + geometry.rail).floor() as u32;
-    let player_x = f32::from(player.left()).ceil() as u32..f32::from(player.right()).floor() as u32;
-    let player_y = f32::from(player.top()).ceil() as u32..f32::from(player.bottom()).floor() as u32;
-    let base = render_image(raw, scene, cx)?;
-    require(
-        !player_x.is_empty()
-            && !player_y.is_empty()
-            && player_x.end <= base.width()
-            && player_y.end <= base.height(),
-        "Границы плеера должны попадать в кадр.",
-    )?;
     let mut observations = Vec::new();
     for (id, label) in [
         ("library-source-select", "Источники музыки"),
         ("home-settings", "Настройки"),
     ] {
-        focus(raw, &named(id), cx)?;
-        let frame = render_image(raw, scene, cx)?;
         let stem = format!("resize-{}x{}-focused-{id}", scene.width, scene.height);
+        window.update(cx, |_, window, cx| window.blur(cx))?;
+        require(
+            focused(&snapshot(raw, cx)?).is_none(),
+            "Кадр для сравнения должен быть без клавиатурного фокуса.",
+        )?;
+        let base = render_image(raw, scene, cx)?;
+        let (geometry, player) = window.update(cx, |view, window, cx| {
+            (
+                Geometry::from(view.fluid_glass_geometry_for_capture(window)),
+                view.player_layout_for_capture(cx).0,
+            )
+        })?;
+        let bounds = [player.left(), player.top(), player.right(), player.bottom()].map(f32::from);
+        let sidebar_right = geometry.inset + geometry.rail;
+        let expected = [
+            sidebar_right,
+            scene.height - geometry.inset - geometry.player,
+            scene.width - geometry.inset,
+            scene.height - geometry.inset,
+        ];
+        require(
+            bounds
+                .into_iter()
+                .zip(expected)
+                .all(|(value, expected)| (value - expected).abs() <= 1.),
+            &format!("Границы плеера {bounds:?} должны совпасть с геометрией окна {expected:?}."),
+        )?;
+        let [left, top, right, bottom] = bounds;
+        let base_name = format!("{stem}-before.png");
+        base.save(output.join(&base_name))?;
+        let target = named(id);
+        focus(raw, &target, cx)?;
+        let frame = render_image(raw, scene, cx)?;
         let tree = accessibility(raw, &output.join(format!("{stem}-a11y.json")), cx)?;
         require(
             node_label(&tree, id).is_some_and(|name| name.contains(label))
-                && focused(&tree) == Some(named(id).as_str()),
+                && focused(&tree) == Some(target.as_str()),
             &format!("Нижний пункт меню {id} должен сохранить фокус и доступное имя."),
         )?;
         let name = format!("{stem}.png");
@@ -549,14 +563,21 @@ fn inspect_sidebar_footer(
         observations.push(json!({
             "client_px": [scene.width as u32, scene.height as u32],
             "element": id,
+            "unfocused_frame": base_name,
             "frame": name,
+            "player_bounds_dip": bounds,
             "focus_changes_in_sidebar": changed_pixels(
                 &base,
                 &frame,
-                geometry.inset.ceil() as u32..sidebar_right,
+                geometry.inset.ceil() as u32..sidebar_right.floor() as u32,
                 0..frame.height(),
             ),
-            "focus_changes_inside_player": changed_pixels(&base, &frame, player_x.clone(), player_y.clone()),
+            "focus_changes_inside_player": changed_pixels(
+                &base,
+                &frame,
+                left.ceil() as u32..right.floor() as u32,
+                top.ceil() as u32..bottom.floor() as u32,
+            ),
         }));
     }
     let albums = if scene.height >= FULL_NAV_HEIGHT {
