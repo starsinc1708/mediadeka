@@ -26,9 +26,6 @@ pub(super) async fn verify_drag(
     })??;
     let initial_sound = sound(window, TITLE, cx).await?;
     pause(window, raw, cx).await?;
-    window.update(cx, |view, _, _| {
-        view.enable_home_personalization_for_capture()
-    })?;
     press(raw, &named("player-queue"), cx)?;
     settle_panel(raw, scene, cx).await?;
     let phase = |ms, name: &str, cx: &mut AsyncApp| {
@@ -125,13 +122,23 @@ pub(super) async fn verify_drag(
     let playing_id = format!("NamedInteger(\"player-queue-entry\", {})", restored[0].0);
     focus(raw, &playing_id, cx)?;
     key(raw, "shift-f10", cx)?;
+    wait(
+        cx,
+        "команда поиска похожих треков",
+        |cx| {
+            let tree = snapshot(raw, cx)?;
+            Ok(node(&tree, "track-similar-action").is_some().then_some(()))
+        },
+    )
+    .await?;
     let menu = phase(660, "queue-current-actions", cx)?;
     require(
         node(&menu, "track-play-action").is_some()
             && node(&menu, "library-track-next").is_some()
             && node(&menu, "track-similar-action").is_some()
+            && node(&menu, "track-radio-action").is_none()
             && node(&menu, "queue-track-remove-action").is_none(),
-        "Общее меню текущей записи предлагает действия очереди без удаления текущего трека.",
+        "Общее меню текущей записи предлагает похожие треки без включённой персонализации.",
     )?;
     choose_track_action(raw, "track-similar-action", cx)?;
     wait(
@@ -192,6 +199,9 @@ pub(super) async fn verify_drag(
     let removal = verify_removal(window, scene, output, &inserted, cx).await?;
     let current_sound = removal["sound_after"].clone();
     let clear = verify_clear(window, scene, output, cx).await?;
+    window.update(cx, |view, _, _| {
+        view.enable_home_personalization_for_capture()
+    })?;
     focus(raw, &playing_id, cx)?;
     key(raw, "shift-f10", cx)?;
     choose_track_action(raw, "track-radio-action", cx)?;

@@ -72,7 +72,9 @@ impl MainView {
                 {
                     check.ready = true;
                 }
-                view.keep_menu_selection_after_download_check();
+                view.keep_menu_selection_after_insert(|command| {
+                    matches!(command, Command::DownloadTrack)
+                });
                 cx.notify();
             });
         });
@@ -81,25 +83,5 @@ impl MainView {
             _task: task,
             ready: false,
         })
-    }
-
-    fn keep_menu_selection_after_download_check(&mut self) {
-        let Some(index) = self.playlist.menu.as_ref().and_then(|menu| {
-            self.root_menu_items(menu)
-                .iter()
-                .position(|item| matches!(item.command, Command::DownloadTrack))
-        }) else {
-            return;
-        };
-        if let Some(menu) = &mut self.playlist.menu {
-            let selection = if menu.submenu.is_some() {
-                &mut menu.parent_selection
-            } else {
-                &mut menu.selected
-            };
-            if *selection >= index {
-                *selection += 1;
-            }
-        }
     }
 }

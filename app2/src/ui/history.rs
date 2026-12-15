@@ -1602,6 +1602,13 @@ impl MainView {
                     })
                     .children(outcome.map(|outcome| div().truncate().child(outcome))),
             )
+            .child(self.like_control(
+                ("history-like", history_id as usize),
+                order,
+                &key,
+                &track,
+                cx,
+            ))
             .on_activate(cx.listener(move |view, _, _, cx| {
                 view.play_history_entry(key.clone(), track.clone(), cx)
             }))
