@@ -4,10 +4,13 @@ use serde_json::Value;
 use ureq::Agent;
 use url::Url;
 
-use crate::{model::qualified_track_title, music::links::itunes_catalog::explicit_edition};
+use crate::{
+    model::qualified_track_title, music::links::itunes_catalog::explicit_edition,
+    playlist::PlaylistTrack,
+};
 
 use super::{
-    Album, Artist, LookupError, PublicLink, PublicMetadata, Result, Track, items, number,
+    Album, Artist, LookupError, PublicLink, PublicMetadata, Result, Track, http, items, number,
     number_string, public_link, release, text, track_row, year,
 };
 
@@ -32,13 +35,22 @@ pub(in crate::music::links) fn apple_collection(
     link: &PublicLink,
     cancelled: &AtomicBool,
 ) -> Result<PublicMetadata> {
-    apple_catalog_detail(agent, link, cancelled).map(AppleCatalogDetail::strict)
+    read_catalog(agent, link, cancelled, false).map(AppleCatalogDetail::strict)
 }
 
 pub(in crate::music::links) fn apple_catalog_detail(
     agent: &Agent,
     link: &PublicLink,
     cancelled: &AtomicBool,
+) -> Result<AppleCatalogDetail> {
+    read_catalog(agent, link, cancelled, true)
+}
+
+fn read_catalog(
+    agent: &Agent,
+    link: &PublicLink,
+    cancelled: &AtomicBool,
+    load_empty_tracklist: bool,
 ) -> Result<AppleCatalogDetail> {
     let url = Url::parse(&link.url).map_err(|_| LookupError::Unsupported)?;
     let region = url
@@ -64,7 +76,94 @@ pub(in crate::music::links) fn apple_catalog_detail(
         lookup.query_pairs_mut().append_pair("entity", entity);
     }
     let data = crate::music::links::itunes_catalog::request(agent, &lookup, cancelled)?;
-    apple_catalog_result(&data, link, region).ok_or(LookupError::Missing)
+    let mut detail = apple_catalog_result(&data, link, region).ok_or(LookupError::Missing)?;
+    if load_empty_tracklist
+        && link.kind == Album
+        && !items(&data["results"]).any(|row| album_track(row, link))
+        && let Some(album) = album_row(&data["results"], link)
+        && let Some(track_count) = number(&album["trackCount"]).filter(|n| (1..=200).contains(n))
+        && let Ok(slots) = http::html(agent, link, cancelled, |body| {
+            public_album_tracks(body, link, track_count).ok_or(LookupError::Missing)
+        })
+    {
+        let (positions, tracks): (Vec<_>, Vec<_>) = slots.into_iter().unzip();
+        if complete_positions(&positions, number(&album["discCount"])) {
+            detail.positions = positions;
+            detail.meta.tracks = tracks;
+            detail.partial = false;
+        }
+    }
+    Ok(detail)
+}
+
+fn public_album_tracks(
+    html: &str,
+    link: &PublicLink,
+    track_count: u32,
+) -> Option<BTreeMap<(u32, u32), PlaylistTrack>> {
+    let source = html.split("<script").skip(1).find_map(|tag| {
+        let (attributes, body) = tag.split_once('>')?;
+        if !attributes
+            .split_ascii_whitespace()
+            .any(|attr| attr == r#"id="serialized-server-data""#)
+        {
+            return None;
+        }
+        Some(body.split_once("</script>")?.0)
+    })?;
+    let document: Value = serde_json::from_str(source).ok()?;
+    let page = items(&document)
+        .map(|row| &row["data"]["data"])
+        .find(|page| page["canonicalURL"].as_str().and_then(public_link).as_ref() == Some(link))?;
+    let section_id = format!("track-list - {}", link.id);
+    let section = items(&page["sections"])
+        .find(|section| section["id"] == section_id && section["itemKind"] == "trackLockup")?;
+    let rows = section["items"].as_array()?;
+    if rows.len() != track_count as usize {
+        return None;
+    }
+    let mut slots = BTreeMap::new();
+    for row in rows {
+        let descriptor = &row["contentDescriptor"];
+        let song = public_link(descriptor["url"].as_str()?)?;
+        let id = song.url.strip_prefix(&link.url)?.strip_prefix("?i=")?;
+        if descriptor["kind"] != "song"
+            || song.kind != Track
+            || id != song.id
+            || !id
+                .parse::<u64>()
+                .is_ok_and(|value| value != 0 && value.to_string() == id)
+        {
+            return None;
+        }
+        let position = (number(&row["discNumber"])?, number(&row["trackNumber"])?);
+        let version = (row["showExplicitBadge"] == true).then_some("Explicit");
+        let track = track_row(
+            id.to_owned(),
+            qualified_track_title(&text(&row["title"])?, version),
+            text(&row["artistName"])?,
+            Vec::new(),
+            number(&row["duration"]).map(|duration| duration / 1_000),
+        );
+        if slots.insert(position, track).is_some() {
+            return None;
+        }
+    }
+    Some(slots)
+}
+
+fn album_row<'a>(results: &'a Value, link: &PublicLink) -> Option<&'a Value> {
+    items(results).find(|row| {
+        row["wrapperType"] == "collection"
+            && row["collectionType"] == "Album"
+            && number_string(&row["collectionId"]).as_ref() == Some(&link.id)
+    })
+}
+
+fn album_track(row: &Value, link: &PublicLink) -> bool {
+    row["wrapperType"] == "track"
+        && row["kind"] == "song"
+        && number_string(&row["collectionId"]).as_ref() == Some(&link.id)
 }
 
 fn apple_catalog_result(
@@ -138,20 +237,12 @@ fn apple_catalog_result(
             partial,
         });
     }
-    let album = items(results).find(|row| {
-        row["wrapperType"] == "collection"
-            && row["collectionType"] == "Album"
-            && number_string(&row["collectionId"]).as_ref() == Some(&link.id)
-    })?;
+    let album = album_row(results, link)?;
     let title = text(&album["collectionName"])?;
     let mut slots = BTreeMap::new();
     let mut partial = false;
     let mut disc_count = number(&album["discCount"]);
-    for row in items(results).filter(|row| {
-        row["wrapperType"] == "track"
-            && row["kind"] == "song"
-            && number_string(&row["collectionId"]).as_ref() == Some(&link.id)
-    }) {
+    for row in items(results).filter(|row| album_track(row, link)) {
         if let Some(declared) = number(&row["discCount"]) {
             partial |= *disc_count.get_or_insert(declared) != declared;
         }
@@ -252,6 +343,49 @@ fn apple_parents(row: &Value, region: &str, album: bool) -> Vec<(PublicLink, Str
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn public_page_recovers_only_the_ordered_tracks_of_the_exact_storefront_edition() {
+        let link = public_link("https://music.apple.com/fr/album/1234").unwrap();
+        let track = |id, disc, position| {
+            json!({
+                "discNumber":disc, "trackNumber":position, "title":"Track", "artistName":"Artist",
+                "contentDescriptor":{"kind":"song", "url":format!("{}?i={id}", link.url)}
+            })
+        };
+        let mut page = json!({
+            "canonicalURL":"https://music.apple.com/fr/album/title/1234",
+            "sections":[{"id":"track-list - 1234", "itemKind":"trackLockup",
+                        "items":[track(9, 2, 1), track(8, 1, 1)]}]
+        });
+        let html = |page: &Value| {
+            let response = json!([{"data":{"data":page}}]);
+            format!(
+                "<script type=\"application/json\" id=\"serialized-server-data\">{response}</script>"
+            )
+        };
+        let slots = public_album_tracks(&html(&page), &link, 2).unwrap();
+        let positions: Vec<_> = slots.keys().copied().collect();
+        assert!(complete_positions(&positions, Some(2)));
+        assert_eq!(positions, [(1, 1), (2, 1)]);
+        assert_eq!(
+            slots
+                .into_values()
+                .map(|track| track.id)
+                .collect::<Vec<_>>(),
+            ["8", "9"]
+        );
+        assert!(public_album_tracks(&html(&page), &link, 3).is_none());
+        let same_title_other_region = public_link("https://music.apple.com/us/album/1234").unwrap();
+        assert!(public_album_tracks(&html(&page), &same_title_other_region, 2).is_none());
+        let row = &mut page["sections"][0]["items"][0];
+        row["contentDescriptor"]["url"] = json!("https://music.apple.com/fr/album/9876?i=9");
+        assert!(public_album_tracks(&html(&page), &link, 2).is_none());
+        let row = &mut page["sections"][0]["items"][0];
+        row["contentDescriptor"]["url"] = json!("https://music.apple.com/fr/album/1234?i=9");
+        row["discNumber"] = json!(1);
+        assert!(public_album_tracks(&html(&page), &link, 2).is_none());
+    }
 
     #[test]
     fn incomplete_disc_cannot_be_used_as_edition_evidence() {
