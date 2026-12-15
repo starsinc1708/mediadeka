@@ -20,8 +20,8 @@ const TEXT_CONTRAST: f64 = 7.;
 const CONTROL_CONTRAST: f64 = 3.;
 const FOCUS_CONTRAST: f64 = 4.5;
 const COMPACT_INNER_CURVE: Region = [76, 310, 106, 326];
-const COMPACT_FILTER_GLYPH: Region = [692, 73, 712, 89];
-const COMPACT_FILTER_OUTLINE: Region = [698, 63, 725, 67];
+const COMPACT_FILTER_GLYPH: Region = [749, 161, 770, 177];
+const COMPACT_FILTER_OUTLINE: Region = [749, 151, 771, 158];
 
 struct Probes {
     body: Region,
@@ -63,7 +63,7 @@ const COMPACT: Probes = Probes {
     library_artist: [289, 188, 380, 206],
     player_title: [142, 334, 230, 349],
     player_artist: [142, 353, 236, 369],
-    queue_text: [142, 266, 233, 285],
+    queue_text: [142, 226, 233, 242],
     search_field_border: [205, 8, 309, 14],
     search_focus: [92, 130, 151, 221],
 };
