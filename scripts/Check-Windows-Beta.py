@@ -230,8 +230,9 @@ def main():
     run([sys.executable, ROOT / "native/torrent-worker/verify_worker.py", install / "mediadeka-torrent-worker.exe",
          "--startup-timeout", "45"], evidence / "installed-worker.log", env, timeout=160)
     clean = evidence / "clean"
+    clean_element = "home-space-header" if args.legacy_welcome else "music-liked-title"
     if not args.headless:
-        launch(executable, clean, evidence / "clean-start.log", env, "home-space-header",
+        launch(executable, clean, evidence / "clean-start.log", env, clean_element,
                enter_guest=args.legacy_welcome)
     schema = export(executable, clean, evidence / "clean-export.json", env, "0.4.0")
     require(schema == args.expected_schema, f"Expected Beta schema {args.expected_schema}, found {schema}")
@@ -242,7 +243,7 @@ def main():
         require(export(executable, clean, evidence / "clean-reopen.json", env, "0.4.0") == schema,
                 "Could not reopen the clean profile")
     else:
-        launch(executable, clean, evidence / "clean-restart.log", env, "home-space-header")
+        launch(executable, clean, evidence / "clean-restart.log", env, clean_element)
     require(profile_state(clean, schema, allow_unset_guest=allow_unset_guest) == empty,
             "The fresh profile changed after restart")
 
