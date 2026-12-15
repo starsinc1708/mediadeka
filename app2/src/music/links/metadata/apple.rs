@@ -132,8 +132,8 @@ fn public_album_tracks(
         Some(body.split_once("</script>")?.0)
     })?;
     let document: Value = serde_json::from_str(source).ok()?;
-    let page = items(&document)
-        .map(|row| &row["data"]["data"])
+    let page = items(&document["data"])
+        .map(|row| &row["data"])
         .find(|page| page["canonicalURL"].as_str().and_then(public_link).as_ref() == Some(link))?;
     let section_id = format!("track-list - {}", link.id);
     let section = items(&page["sections"])
@@ -379,7 +379,7 @@ mod tests {
                         "items":[track(9, 2, 1), track(8, 1, 1)]}]
         });
         let html = |page: &Value| {
-            let response = json!([{"data":{"data":page}}]);
+            let response = json!({"data":[{"data":page}]});
             format!(
                 "<script type=\"application/json\" id=\"serialized-server-data\">{response}</script>"
             )
