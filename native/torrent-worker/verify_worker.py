@@ -151,15 +151,27 @@ def socket_inventory(pid):
 
 
 def request(port, stage, *, fixture=ALBUM, rate=0, ip=b"\x7f\0\0\1", digest=None,
-            index=None, meta=None, extra=b""):
+            index=None, meta=None, extra=b"", wire_path=None):
     data = fixture.metainfo if meta is None else meta
     target_hash = hashlib.sha256(fixture.selected).digest() if digest is None else digest
     index = fixture.index if index is None else index
-    scratch = str(Path(stage).resolve(strict=True)).encode("utf-8")
+    scratch = (str(Path(stage).resolve(strict=True)) if wire_path is None else wire_path).encode("utf-8")
     fields = struct.pack("!8s20s32s32s4sHBIIQH", b"MDLT0003", fixture.infohash,
         hashlib.sha256(data).digest(), target_hash, ip, port, rate,
         len(data), index, len(fixture.selected), len(scratch))
     return fields + scratch + data + extra
+
+
+def completed_progress(stdout, expected):
+    lines = stdout.splitlines()
+    if len(lines) < 2 or lines[-1] != b"D" or any(
+        not line.startswith(b"P ") or not line[2:].isdigit() for line in lines[:-1]
+    ):
+        return False
+    counts = [int(line[2:]) for line in lines[:-1]]
+    return 0 < counts[0] and counts[-1] == expected and all(
+        before < after for before, after in zip(counts, counts[1:])
+    )
 
 
 def verify_denials(binary, legacy_binary):
@@ -242,11 +254,7 @@ def verify(binary, mode, startup_timeout, *, fixture=ALBUM, rate=0):
             else:
                 assert requested_upload
                 assert payload.read_bytes() == fixture.selected
-                lines = stdout.splitlines()
-                assert lines[-1:] == [b"D"] and all(line.startswith(b"P ") for line in lines[:-1]), stdout
-                counts = [int(line[2:]) for line in lines[:-1]]
-                assert counts and counts[-1] == len(fixture.selected), stdout
-                assert 0 < counts[0] and all(a < b for a, b in zip(counts, counts[1:])), stdout
+                assert completed_progress(stdout, len(fixture.selected)), stdout
                 assert payload.stat().st_nlink == 1
                 print(f"selected FLAC: {len(fixture.selected)} matching bytes, no upload, no decoy")
             return elapsed
