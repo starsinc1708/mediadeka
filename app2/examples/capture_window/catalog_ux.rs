@@ -167,10 +167,11 @@ async fn capture(scene: Scene, output: &Path, cx: &mut AsyncApp) -> gpui::Result
         check_empty_library(&tree, true)?;
     }
     activate(raw, "library-empty-import", cx)?;
-    require_node(
-        &frame(raw, scene, output, "library-import", cx)?,
-        "playlist-import",
-    )?;
+    wait_node(raw, "playlist-menu", cx).await?;
+    let import = frame(raw, scene, output, "library-import", cx)?;
+    require_node(&import, "playlist-import")?;
+    require_label(&import, "playlist-menu", "Импорт")?;
+    key(raw, "escape", cx)?;
 
     view.update(cx, |view, window, cx| {
         view.show_station_for_capture(window, cx)
