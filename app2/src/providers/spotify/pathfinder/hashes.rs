@@ -18,6 +18,7 @@ const ARTIST_ROUTES_BUNDLE: &str =
 const QUERY_REGISTRY: &str = "https://billowing-resonance-da83.johnwatson.workers.dev/hashes";
 const DESKTOP_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36";
 const MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
+const REJECTION_COOLDOWN: Duration = Duration::from_secs(60);
 const PAGE_LIMIT: u64 = 1024 * 1024;
 const BUNDLE_LIMIT: u64 = 12 * 1024 * 1024;
 const REGISTRY_MAX_OPERATIONS: usize = 32;
@@ -37,10 +38,26 @@ static ALBUM: Mutex<Option<Discovered>> = Mutex::new(None);
 struct Discovered {
     when: Instant,
     value: String,
+    rejected: bool,
 }
 
-pub(super) async fn get(operation: Operation, rejected: Option<String>) -> Option<String> {
-    let slot = match operation {
+impl Discovered {
+    fn fresh(&self) -> bool {
+        self.when.elapsed()
+            < if self.rejected {
+                REJECTION_COOLDOWN
+            } else {
+                MAX_AGE
+            }
+    }
+
+    fn usable(self) -> Option<String> {
+        (!self.rejected).then_some(self.value)
+    }
+}
+
+fn operation_slot(operation: Operation) -> &'static Mutex<Option<Discovered>> {
+    match operation {
         Operation::Home => &HOME,
         Operation::BrowsePage => &BROWSE,
         Operation::Search => &SEARCH,
@@ -48,45 +65,80 @@ pub(super) async fn get(operation: Operation, rejected: Option<String>) -> Optio
         Operation::ArtistDiscographyOverview => &ARTIST_DISCOGRAPHY_OVERVIEW,
         Operation::ArtistDiscography { .. } => &ARTIST_DISCOGRAPHY,
         Operation::Album { .. } => &ALBUM,
-    };
-    get_with(slot, rejected, move || discover(operation)).await
+    }
+}
+
+pub(super) async fn get(operation: Operation, rejected: Option<String>) -> Option<String> {
+    let slot = operation_slot(operation);
+    if let Some(rejected) = rejected.as_deref() {
+        mark_rejected(slot, rejected, Instant::now() - REJECTION_COOLDOWN);
+    }
+    get_with(slot, rejected, move |rejected| {
+        discover(operation, rejected)
+    })
+    .await
+}
+
+pub(super) fn reject(operation: Operation, rejected: &str) {
+    mark_rejected(operation_slot(operation), rejected, Instant::now());
+}
+
+fn mark_rejected(slot: &Mutex<Option<Discovered>>, rejected: &str, when: Instant) {
+    let mut slot = slot.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(hash) = slot
+        .as_mut()
+        .filter(|hash| hash.value == rejected && !hash.rejected)
+    {
+        hash.when = when;
+        hash.rejected = true;
+    }
 }
 
 async fn get_with(
     slot: &'static Mutex<Option<Discovered>>,
     rejected: Option<String>,
-    discover: impl FnOnce() -> Option<String> + Send + 'static,
+    discover: impl FnOnce(Option<&str>) -> Option<String> + Send + 'static,
 ) -> Option<String> {
-    if let Some(hash) = reusable(slot, &rejected).filter(|hash| hash.when.elapsed() < MAX_AGE) {
-        return Some(hash.value);
+    if let Some(hash) = cached(slot, rejected.as_deref()).filter(Discovered::fresh) {
+        return hash.usable();
     }
 
     run_discovery(move || {
-        let reusable = reusable(slot, &rejected);
-        if let Some(hash) = reusable
-            .as_ref()
-            .filter(|hash| hash.when.elapsed() < MAX_AGE)
-        {
-            return Some(hash.value.clone());
+        let cached = cached(slot, rejected.as_deref());
+        if let Some(hash) = cached.clone().filter(Discovered::fresh) {
+            return hash.usable();
         }
-        if let Some(value) = discover().filter(|value| rejected.as_ref() != Some(value)) {
-            *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(Discovered {
-                when: Instant::now(),
-                value: value.clone(),
-            });
-            return Some(value);
-        }
-        reusable.map(|hash| hash.value)
+        let rejected = rejected.or_else(|| {
+            cached
+                .as_ref()
+                .filter(|hash| hash.rejected)
+                .map(|hash| hash.value.clone())
+        });
+        let (value, rejected) =
+            match discover(rejected.as_deref()).filter(|value| rejected.as_ref() != Some(value)) {
+                Some(value) => (value, false),
+                None => match rejected {
+                    Some(rejected) => (rejected, true),
+                    None => return cached.and_then(Discovered::usable),
+                },
+            };
+        let hash = Discovered {
+            when: Instant::now(),
+            value,
+            rejected,
+        };
+        *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(hash.clone());
+        hash.usable()
     })
     .await
     .flatten()
 }
 
-fn reusable(slot: &Mutex<Option<Discovered>>, rejected: &Option<String>) -> Option<Discovered> {
+fn cached(slot: &Mutex<Option<Discovered>>, rejected: Option<&str>) -> Option<Discovered> {
     slot.lock()
         .unwrap_or_else(PoisonError::into_inner)
         .clone()
-        .filter(|hash| rejected.as_ref() != Some(&hash.value))
+        .filter(|hash| hash.rejected || rejected != Some(&hash.value))
 }
 
 async fn run_discovery<T: Send + 'static>(
@@ -101,13 +153,20 @@ async fn run_discovery<T: Send + 'static>(
     .ok()
 }
 
-fn discover(operation: Operation) -> Option<String> {
+fn discover(operation: Operation, rejected: Option<&str>) -> Option<String> {
     let agent = crate::providers::transport::agent();
     if matches!(
         operation,
         Operation::ArtistDiscographyOverview | Operation::ArtistDiscography { .. }
     ) {
-        let route = bundle_script(&agent, &ARTIST_BUNDLE, artist_routes_bundle, PAGE_LIMIT)?;
+        let route = bundle_script(
+            &agent,
+            &ARTIST_BUNDLE,
+            artist_routes_bundle,
+            PAGE_LIMIT,
+            operation.name(),
+            rejected,
+        )?;
         return query_hash(&route, operation.name()).map(str::to_owned);
     }
     if let Some(script) = bundle_script(
@@ -115,6 +174,8 @@ fn discover(operation: Operation) -> Option<String> {
         &BUNDLE,
         |page| desktop_bundle(page).map(str::to_owned),
         BUNDLE_LIMIT,
+        operation.name(),
+        rejected,
     ) && let Some(hash) = query_hash(&script, operation.name())
     {
         return Some(hash.to_owned());
@@ -132,9 +193,10 @@ fn bundle_script(
     slot: &Mutex<Option<(Instant, Arc<String>)>>,
     find: impl FnOnce(&str) -> Option<String>,
     limit: u64,
+    operation: &str,
+    rejected: Option<&str>,
 ) -> Option<Arc<String>> {
-    let cached = slot.lock().unwrap_or_else(PoisonError::into_inner).clone();
-    if let Some((_when, script)) = cached.filter(|(when, _)| when.elapsed() < MAX_AGE) {
+    if let Some(script) = cached_bundle(slot, operation, rejected) {
         return Some(script);
     }
     let page = public_text(agent, SPOTIFY_WEB, PAGE_LIMIT)?;
@@ -142,6 +204,24 @@ fn bundle_script(
     *slot.lock().unwrap_or_else(PoisonError::into_inner) =
         Some((Instant::now(), Arc::clone(&script)));
     Some(script)
+}
+
+fn cached_bundle(
+    slot: &Mutex<Option<(Instant, Arc<String>)>>,
+    operation: &str,
+    rejected: Option<&str>,
+) -> Option<Arc<String>> {
+    let mut slot = slot.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(rejected) = rejected
+        && slot
+            .as_ref()
+            .is_some_and(|(_, script)| query_hash(script, operation) == Some(rejected))
+    {
+        *slot = None;
+    }
+    slot.as_ref()
+        .filter(|(when, _)| when.elapsed() < MAX_AGE)
+        .map(|(_, script)| Arc::clone(script))
 }
 
 fn registry_hash(value: &Value, operation: &str) -> Option<String> {
@@ -253,7 +333,7 @@ mod tests {
         let (entered, started) = tokio::sync::oneshot::channel();
         let (release, blocked) = std::sync::mpsc::channel();
         let first_calls = Arc::clone(&calls);
-        let first = tokio::spawn(get_with(&SLOT, None, move || {
+        let first = tokio::spawn(get_with(&SLOT, None, move |_| {
             first_calls.fetch_add(1, Ordering::Relaxed);
             entered.send(()).unwrap();
             blocked.recv_timeout(Duration::from_secs(3)).unwrap();
@@ -261,7 +341,7 @@ mod tests {
         }));
         started.await.unwrap();
         let second_calls = Arc::clone(&calls);
-        let second = get_with(&SLOT, None, move || {
+        let second = get_with(&SLOT, None, move |_| {
             second_calls.fetch_add(1, Ordering::Relaxed);
             Some("ab".repeat(32))
         });
@@ -282,7 +362,7 @@ mod tests {
         static SLOT: Mutex<Option<Discovered>> = Mutex::new(None);
         let (entered, started) = tokio::sync::oneshot::channel();
         let (release, blocked) = std::sync::mpsc::channel();
-        let first = tokio::spawn(get_with(&SLOT, None, move || {
+        let first = tokio::spawn(get_with(&SLOT, None, move |_| {
             entered.send(()).unwrap();
             blocked.recv_timeout(Duration::from_secs(3)).unwrap();
             Some("cd".repeat(32))
@@ -290,7 +370,7 @@ mod tests {
         started.await.unwrap();
         first.abort();
         assert!(first.await.unwrap_err().is_cancelled());
-        let second = get_with(&SLOT, None, || {
+        let second = get_with(&SLOT, None, |_| {
             panic!("the completed blocking discovery must publish before releasing its permit")
         });
         tokio::pin!(second);
@@ -309,21 +389,51 @@ mod tests {
         *SLOT.lock().unwrap() = Some(Discovered {
             when: Instant::now() - MAX_AGE,
             value: "ef".repeat(32),
+            rejected: false,
         });
-        assert_eq!(get_with(&SLOT, None, || None).await, Some("ef".repeat(32)));
+        assert_eq!(get_with(&SLOT, None, |_| None).await, Some("ef".repeat(32)));
         assert!(
-            get_with(&SLOT, Some("ef".repeat(32)), || Some("ef".repeat(32)))
+            get_with(&SLOT, Some("ef".repeat(32)), |_| Some("ef".repeat(32)))
                 .await
                 .is_none()
         );
         assert_eq!(
-            get_with(&SLOT, Some("ef".repeat(32)), || Some("ab".repeat(32))).await,
+            get_with(&SLOT, None, |_| panic!(
+                "cooldown must prevent another discovery"
+            ))
+            .await,
+            None
+        );
+        SLOT.lock().unwrap().as_mut().unwrap().when -= REJECTION_COOLDOWN;
+        assert_eq!(
+            get_with(&SLOT, None, |rejected| {
+                assert_eq!(rejected, Some("ef".repeat(32).as_str()));
+                Some("ab".repeat(32))
+            })
+            .await,
             Some("ab".repeat(32))
         );
         assert_eq!(
-            get_with(&SLOT, Some("ef".repeat(32)), || panic!("reuse fresh hash")).await,
+            get_with(&SLOT, Some("ef".repeat(32)), |_| panic!("reuse fresh hash")).await,
             Some("ab".repeat(32))
         );
+    }
+
+    #[test]
+    fn rejection_invalidates_only_the_bundle_containing_the_rejected_operation_hash() {
+        let operation = Operation::ArtistDiscography { offset: 0 }.name();
+        let old = "ab".repeat(32);
+        let new = "cd".repeat(32);
+        let entry = |digest: &str| {
+            (
+                Instant::now(),
+                Arc::new(format!("\"{operation}\",\"query\",\"{digest}\"")),
+            )
+        };
+        let slot = Mutex::new(Some(entry(&old)));
+        assert!(cached_bundle(&slot, operation, Some(&old)).is_none());
+        *slot.lock().unwrap() = Some(entry(&new));
+        assert!(cached_bundle(&slot, operation, Some(&old)).is_some());
     }
 
     #[tokio::test]
@@ -410,7 +520,7 @@ mod tests {
             Operation::Artist,
             Operation::Album { offset: 0 },
         ] {
-            assert!(discover(operation).is_some(), "{}", operation.name());
+            assert!(discover(operation, None).is_some(), "{}", operation.name());
         }
     }
 }

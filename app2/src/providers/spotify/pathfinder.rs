@@ -230,7 +230,7 @@ async fn query(
             .await
             .ok_or_else(unavailable)?;
         retries = 1;
-        send(
+        if let Some(data) = send(
             session,
             operation,
             argument,
@@ -240,7 +240,11 @@ async fn query(
             (trace.as_ref(), retries),
         )
         .await?
-        .ok_or_else(unavailable)
+        {
+            return Ok(data);
+        }
+        hashes::reject(operation, &updated);
+        Err(unavailable())
     })
     .await;
     if let Some(trace) = trace {

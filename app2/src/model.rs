@@ -23,7 +23,7 @@ pub(crate) use lyrics::{
 };
 pub(crate) use page::{
     ArtistDetails, ArtistReleaseMetadata, ArtistReleaseProgress, MusicPage, ReleaseDetails,
-    ReleaseKind, SpotifyDiscographyProgress,
+    ReleaseKind, SpotifyDiscographyProgress, SpotifyEditionProgress,
 };
 pub(crate) use playlist::PlaylistKey;
 pub use playlist::{ArtistCredit, Media, Playlist, PlaylistOwner, PlaylistTrack};
