@@ -1535,7 +1535,7 @@ async fn capture_profile_actions(
     let window = open_settings(scene, true, high_contrast, cx).await?;
     let raw = AnyWindowHandle::from(window);
     submit_profile_name(raw, "studio", cx).await?;
-    settings_save_frame(
+    let updated = settings_save_frame(
         window,
         scene,
         output,
@@ -1544,6 +1544,7 @@ async fn capture_profile_actions(
         cx,
     )
     .await?;
+    require_settings_focus(&updated, "settings-profile-display-name")?;
     for (shortcut, action, artifact) in [
         (
             "settings-appearance-shortcut",
@@ -1633,7 +1634,7 @@ async fn capture_profile_actions(
     }
     database.execute_batch("DROP TRIGGER reject_rate; DROP TRIGGER reject_name;")?;
     activate_control(raw, SAVE_RETRY, cx)?;
-    settings_save_frame(
+    let restored = settings_save_frame(
         window,
         scene,
         output,
@@ -1642,6 +1643,7 @@ async fn capture_profile_actions(
         cx,
     )
     .await?;
+    require_settings_focus(&restored, "settings-backup")?;
     let retried: (String, u8, u8) = database.query_row(
         "SELECT display_name, download_mib_per_second, interface_size FROM profile_preferences",
         [],
