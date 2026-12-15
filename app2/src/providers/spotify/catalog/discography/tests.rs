@@ -134,6 +134,23 @@ async fn spotify_discography_rejects_overlaps_and_retries_only_the_incomplete_pa
     .unwrap();
     assert_eq!(calls, [0]);
     assert!(!page.artist_details.as_ref().unwrap().releases_extended);
+    for total in [None, Some(1)] {
+        let mut incomplete = response(0, 41);
+        let editions = &mut incomplete["artistUnion"]["discography"]["all"]["items"][0]["releases"];
+        if let Some(total) = total {
+            editions["totalCount"] = json!(total);
+        } else {
+            editions.as_object_mut().unwrap().remove("totalCount");
+        }
+        extend_with(&mut page, overview_total, async |offset| {
+            calls.push(offset);
+            Ok(incomplete.clone())
+        })
+        .await
+        .unwrap();
+        assert!(!page.artist_details.as_ref().unwrap().releases_extended);
+        assert!(page.releases.iter().any(|card| card.id == release_uri(99)));
+    }
     let mut recovered = response(0, 41);
     recovered["artistUnion"]["discography"]["all"]["items"][0]["releases"] = json!({
         "totalCount": 2,
@@ -148,7 +165,7 @@ async fn spotify_discography_rejects_overlaps_and_retries_only_the_incomplete_pa
     })
     .await
     .unwrap();
-    assert_eq!(calls, [0, 0]);
+    assert_eq!(calls, [0, 0, 0, 0]);
     assert!(page.artist_details.as_ref().unwrap().releases_extended);
     assert!(!page.releases.iter().any(|card| card.id == release_uri(99)));
     assert!(page.releases.iter().any(|card| card.id == release_uri(101)));

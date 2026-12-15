@@ -244,6 +244,8 @@ impl MainView {
                         let label = crate::tr!("catalog.partial-spotify-discography");
                         section.child(
                             div()
+                                .id("artist-discography-spotify-partial")
+                                .accessibility_id("artist-discography-spotify-partial")
                                 .role(Role::Label)
                                 .aria_label(label)
                                 .text_color(secondary())

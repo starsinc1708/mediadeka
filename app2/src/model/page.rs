@@ -111,8 +111,15 @@ pub(crate) struct SpotifyDiscographyProgress {
     pub next_offset: usize,
     pub total_groups: usize,
     pub release_ids: BTreeSet<String>,
-    pub incomplete_pages: BTreeMap<usize, Vec<BTreeSet<String>>>,
+    pub incomplete_pages: BTreeMap<usize, Vec<SpotifyEditionProgress>>,
     pub last_retried_offset: Option<usize>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub(crate) struct SpotifyEditionProgress {
+    pub ids: BTreeSet<String>,
+    pub lower_bound: usize,
+    pub needs_terminal_marker: bool,
 }
 
 impl ArtistDetails {

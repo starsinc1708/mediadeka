@@ -5,7 +5,7 @@ use std::{
 
 use tokio::time::timeout;
 
-use crate::model::SpotifyDiscographyProgress;
+use crate::model::{SpotifyDiscographyProgress, SpotifyEditionProgress};
 
 use super::{
     ArtistDetails, ArtistReleaseMetadata, AtomicBool, Credentials, ErrorKind, HomeItem, MusicPage,
@@ -171,21 +171,31 @@ fn apply_page(
         let items = editions["items"]
             .as_array()
             .ok_or_else(|| invalid_response(PROVIDER))?;
-        if let Some(total) = editions.get("totalCount") {
-            let total = total.as_u64().ok_or_else(|| invalid_response(PROVIDER))?;
-            if total < items.len() as u64 {
-                return Err(invalid_response(PROVIDER));
-            }
-            incomplete |= total > items.len() as u64;
-        }
-        incomplete |= editions.get("next").is_some_and(|next| !next.is_null());
         let previous_group = rereading.map(|previous| &previous[index]);
+        let total = editions
+            .get("totalCount")
+            .map(|value| {
+                count(value)
+                    .filter(|total| *total >= items.len())
+                    .ok_or_else(|| invalid_response(PROVIDER))
+            })
+            .transpose()?;
+        let minimum = previous_group.map_or(0, |previous| previous.lower_bound);
+        let lower_bound = minimum.max(total.unwrap_or(items.len()));
+        let needs_terminal_marker = match editions.get("next") {
+            Some(marker) => !marker.is_null(),
+            None => {
+                previous_group.is_some_and(|previous| previous.needs_terminal_marker)
+                    && !total.is_some_and(|total| total >= minimum && total == items.len())
+            }
+        };
+        incomplete |= items.len() < lower_bound || needs_terminal_marker;
         let mut ids = BTreeSet::new();
         for item in items {
             let (card, metadata) =
                 artist_release(item, &page.title).ok_or_else(|| invalid_response(PROVIDER))?;
             if prior.is_some_and(|cursor| cursor.release_ids.contains(&card.id))
-                && !previous_group.is_some_and(|previous| previous.contains(&card.id))
+                && !previous_group.is_some_and(|previous| previous.ids.contains(&card.id))
             {
                 return Err(invalid_response(PROVIDER));
             }
@@ -195,10 +205,14 @@ fn apply_page(
             ids.insert(card.id.clone());
             releases.push((card, metadata));
         }
-        if ids.is_empty() || previous_group.is_some_and(|previous| !previous.is_subset(&ids)) {
+        if ids.is_empty() || previous_group.is_some_and(|previous| !previous.ids.is_subset(&ids)) {
             return Err(invalid_response(PROVIDER));
         }
-        page_groups.push(ids);
+        page_groups.push(SpotifyEditionProgress {
+            ids,
+            lower_bound,
+            needs_terminal_marker,
+        });
     }
     let rereading = rereading.is_some();
     let details = page
