@@ -5,7 +5,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use gpui::{AsyncApp, QuitMode, WindowHandle};
+use gpui::{AsyncApp, QuitMode, WindowHandle, px, size};
 use serde_json::{Value, json};
 
 use crate::{
@@ -13,12 +13,15 @@ use crate::{
     music::{ObjectKind, independent::CatalogDetail},
     storage::Store,
     telemetry::diagnostics,
-    ui::{CaptureLayout, MainView, application, open_capture_window},
+    ui::{
+        CaptureLayout, MainView, application, components::artwork::cover_revision,
+        open_capture_window_for_native_resize,
+    },
 };
 
 use super::{
     draw_evidence, enable_accessibility,
-    unified_artist::{named, node, press, snapshot},
+    unified_artist::{focus_control, named, node, nodes, press, snapshot},
 };
 
 const RELATED_ID: &str = "public-music-related-";
@@ -82,7 +85,7 @@ fn native_guest_search_opens_public_artist_and_edition() {
 
 async fn verify(evidence: &Path, cx: &mut AsyncApp) -> gpui::Result<Value> {
     let window = cx.update(|cx| {
-        open_capture_window(
+        open_capture_window_for_native_resize(
             cx,
             CaptureLayout {
                 width: 1200.0,
@@ -115,7 +118,9 @@ async fn verify(evidence: &Path, cx: &mut AsyncApp) -> gpui::Result<Value> {
     window.update(cx, |view, native, cx| {
         view.submit_catalog(ObjectKind::Artist, artist_url, native, cx);
     })?;
-    let (artist, artist_tree) = wait_card(window, &artist_link, evidence, "artist", cx).await?;
+    let (artist, artist_tree, artist_artwork) =
+        wait_card(window, &artist_link, evidence, "artist", cx).await?;
+    verify_controls(&artist_tree)?;
     let albums = artist
         .related
         .iter()
@@ -140,8 +145,9 @@ async fn verify(evidence: &Path, cx: &mut AsyncApp) -> gpui::Result<Value> {
     }
     println!("Opening native discography row {target}");
     press(window, &target, cx)?;
-    let (release, edition_tree) =
+    let (release, edition_tree, edition_artwork) =
         wait_card(window, &edition.link, evidence, "edition-tracklist", cx).await?;
+    verify_controls(&edition_tree)?;
     let tracks: Vec<_> = release
         .related
         .iter()
@@ -191,12 +197,31 @@ async fn verify(evidence: &Path, cx: &mut AsyncApp) -> gpui::Result<Value> {
         ))
         .into());
     }
+    window.update(cx, |_, native, _| {
+        native.resize(size(px(800.), px(620.)));
+        native.refresh();
+    })?;
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        let viewport = window.update(cx, |_, native, _| native.viewport_size())?;
+        if (f32::from(viewport.width) - 800.).abs() <= 2.
+            && (f32::from(viewport.height) - 620.).abs() <= 2.
+        {
+            break;
+        }
+        delay_until(deadline, "Resizing guest edition to 800 × 620 DIP", cx).await?;
+    }
+    let narrow_tree = capture(window, evidence, "edition-tracklist-800", cx)?;
+    verify_controls(&narrow_tree)?;
+    focus_control(window, &expected_ids[0], cx)?;
     window.update(cx, |_, native, _| native.remove_window())?;
     Ok(json!({
         "accounts": 0,
-        "artist": {"title": artist.item.title, "url": artist.item.link.url, "album_count": albums, "partial": artist.partial},
+        "artist": {"title": artist.item.title, "url": artist.item.link.url, "album_count": albums,
+                   "partial": artist.partial, "artwork": artist_artwork},
         "edition": {"title": release.item.title, "url": release.item.link.url, "edition": release.item.edition, "year": release.item.year,
                     "selected_row_id": target, "track_count": tracks.len(), "native_track_ids": native_tracks,
+                    "narrow_keyboard_track": expected_ids[0], "artwork": edition_artwork,
                     "tracks": tracks.iter().map(|(_, hit)| json!({"title": hit.title, "position": hit.disc_track, "url": hit.link.url})).collect::<Vec<_>>()},
         "caa": {"advertised_url": caa_url}
     }))
@@ -208,11 +233,16 @@ async fn wait_card(
     evidence: &Path,
     frame: &str,
     cx: &mut AsyncApp,
-) -> gpui::Result<(CatalogDetail, Value)> {
+) -> gpui::Result<(CatalogDetail, Value, &'static str)> {
     let deadline = Instant::now() + Duration::from_secs(35);
     loop {
         snapshot(window, cx)?;
         if let Some(detail) = window.update(cx, |view, _, _| view.music.public_detail.clone())? {
+            let url = detail
+                .as_ref()
+                .ok()
+                .and_then(|detail| detail.item.artwork.as_deref());
+            let artwork = artwork_source_state(window, url, cx).await?;
             let tree = capture(window, evidence, frame, cx)?;
             let detail = detail.map_err(|error| {
                 io::Error::other(format!("Opening {}: {error:?}", selected.url))
@@ -224,13 +254,70 @@ async fn wait_card(
                 ))
                 .into());
             }
-            return Ok((detail, tree));
+            return Ok((detail, tree, artwork));
         }
         if Instant::now() >= deadline {
             capture(window, evidence, frame, cx)?;
         }
         delay_until(deadline, &selected.url, cx).await?;
     }
+}
+
+async fn artwork_source_state(
+    window: WindowHandle<MainView>,
+    url: Option<&str>,
+    cx: &mut AsyncApp,
+) -> gpui::Result<&'static str> {
+    let Some(url) = url else {
+        return Ok("no_catalog_url");
+    };
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        snapshot(window, cx)?;
+        if window.update(cx, |_, _, cx| cover_revision(url, cx).is_some())? {
+            return Ok("source_ready");
+        }
+        if Instant::now() >= deadline {
+            return Ok("source_unresolved_after_wait");
+        }
+        cx.background_executor()
+            .timer(Duration::from_millis(100))
+            .await;
+    }
+}
+
+fn verify_controls(tree: &Value) -> gpui::Result<()> {
+    let apple = crate::tr!("independent.apple-link");
+    let header = format!("public-origin-{}-1", usize::MAX);
+    if node(tree, &header).is_none_or(|node| node["aria"]["label"] != apple)
+        || nodes(tree)
+            .filter(|node| node["aria"]["label"] == apple)
+            .count()
+            != 1
+    {
+        return Err(io::Error::other("Expected one Apple Music link in the card header").into());
+    }
+    let notice = crate::tr!("independent.metadata-only");
+    if node(tree, "public-music-rights").is_none_or(|node| node["aria"]["label"] != notice) {
+        return Err(io::Error::other("Missing the short catalog notice").into());
+    }
+    let idle = crate::tr!("player.nothing-playing");
+    let hint = crate::tr!("player.pick-track");
+    if node(tree, "player-track").is_none_or(|node| {
+        node["aria"]["label"] != idle
+            || node["aria"]["value"] != idle
+            || node["aria"]["description"] != hint
+    }) {
+        return Err(io::Error::other("Missing accessible idle player information").into());
+    }
+    let scope = crate::tr!("space.all-sources");
+    if node(tree, "library-source-select")
+        .and_then(|node| node["aria"]["label"].as_str())
+        .is_none_or(|label| !label.contains(scope))
+    {
+        return Err(io::Error::other("Missing unified music scope").into());
+    }
+    Ok(())
 }
 
 fn capture(
