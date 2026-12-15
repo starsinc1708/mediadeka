@@ -1677,6 +1677,21 @@ impl MainView {
         cx.notify();
     }
 
+    pub fn reveal_library_track_for_capture(
+        &mut self,
+        title: &str,
+        cx: &mut Context<Self>,
+    ) -> Option<usize> {
+        let rank = self.library_rank_of_title_for_capture(title)?;
+        self.music
+            .collections
+            .list
+            .state
+            .scroll_to_reveal_item(HEADER_ITEMS + rank);
+        cx.notify();
+        Some(rank)
+    }
+
     pub fn reveal_album_rows_for_capture(&mut self, rows: bool, cx: &mut Context<Self>) {
         let library = &mut self.music.collections;
         library.reveal();

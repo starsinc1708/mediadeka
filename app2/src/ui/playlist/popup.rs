@@ -494,7 +494,26 @@ impl MainView {
         Some(row.center() + menu.scroll.offset())
     }
 
+    #[cfg(feature = "capture")]
+    pub fn refresh_library_track_actions_for_capture(&mut self, cx: &mut Context<Self>) {
+        if let Some(recording) = self
+            .playlist
+            .menu
+            .as_mut()
+            .and_then(|menu| menu.recording.as_mut())
+        {
+            recording.track.artist.clear();
+            recording.track.artists.clear();
+            recording.track.artist_credits.clear();
+            self.refresh_library_track_menu(cx);
+        }
+    }
+
     pub(in crate::ui) fn dismiss_library_track_menu(&mut self, cx: &mut Context<Self>) {
+        self.close_library_track_menu(false, cx);
+    }
+
+    fn close_library_track_menu(&mut self, restore_origin: bool, cx: &mut Context<Self>) {
         let Some(menu) = self
             .playlist
             .menu
@@ -504,6 +523,7 @@ impl MainView {
         };
         self.close_track_like_destinations();
         let owner = menu.window;
+        let restore = menu.restore.filter(|_| restore_origin);
         let search = match menu.submenu {
             Some(TrackSubmenu::Playlists(choices)) => Some(choices.search),
             _ => None,
@@ -518,11 +538,17 @@ impl MainView {
                                 .as_ref()
                                 .is_some_and(|field| field.read(cx).is_focused(window)))
                     {
-                        window.focus(view.library_row_fallback_focus(), cx);
+                        window.focus(
+                            restore
+                                .as_ref()
+                                .unwrap_or_else(|| view.library_row_fallback_focus()),
+                            cx,
+                        );
                     }
                 });
             });
         });
+        cx.notify();
     }
 
     pub(in crate::ui) fn refresh_library_track_menu(&mut self, cx: &mut Context<Self>) {
@@ -571,7 +597,31 @@ impl MainView {
         };
         let restore = (index != *rank).then(|| self.library_row_fallback_focus().clone());
         let changed_recording = !track::same_menu_entry(&updated, recording);
-        let changed_subject = changed_recording || updated.track != recording.track;
+        let previous = &recording.track;
+        let next = &updated.track;
+        let changed_subject = changed_recording
+            || next.title != previous.title
+            || next.artist != previous.artist
+            || next.artists != previous.artists
+            || next.artist_credits != previous.artist_credits
+            || next.album != previous.album
+            || next.album_ref != previous.album_ref;
+        let parent: Option<fn(&Command) -> bool> = match submenu {
+            Some(TrackSubmenu::Likes { .. }) => {
+                Some(|command| matches!(command, Command::LibraryLikeDestinations))
+            }
+            Some(TrackSubmenu::Playlists(_)) => {
+                Some(|command| matches!(command, Command::LibraryPlaylists))
+            }
+            Some(TrackSubmenu::Radio) => {
+                Some(|command| matches!(command, Command::LibraryRadioMenu))
+            }
+            None | Some(TrackSubmenu::Similar(_)) => None,
+        };
+        if changed_subject && parent.is_none() {
+            self.close_library_track_menu(restore.is_none() && !changed_recording, cx);
+            return;
+        }
         let download = if changed_recording {
             self.check_track_download(&updated, cx)
         } else {
@@ -592,6 +642,20 @@ impl MainView {
             }
             if let Some(restore) = restore {
                 menu.restore = Some(restore);
+            }
+        }
+        if changed_subject && let Some(parent) = parent {
+            let position = self.playlist.menu.as_ref().and_then(|menu| {
+                self.root_menu_items(menu)
+                    .iter()
+                    .position(|item| parent(&item.command))
+            });
+            if let Some(position) = position
+                && let Some(menu) = self.playlist.menu.as_mut()
+            {
+                menu.parent_selection = position;
+            } else {
+                self.close_library_track_menu(!changed_recording, cx);
             }
         }
     }
