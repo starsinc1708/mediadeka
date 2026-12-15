@@ -50,9 +50,9 @@ def run(command, evidence, env, expected=0, timeout=120):
 def launch(executable, profile, evidence, env, element, enter_guest=False):
     switches = ["-EnterGuest"] if enter_guest else []
     run(
-        [shutil.which("pwsh") or "pwsh", "-NoProfile", "-File", ROOT / "app2/scripts/check-window.ps1",
+        ["powershell.exe", "-STA", "-NoProfile", "-File", ROOT / "app2/scripts/check-window.ps1",
          "-Executable", executable, "-Evidence", evidence.with_suffix(""),
-         "-ExpectedElementId", element, "-StartupTimeoutSeconds", "30", *switches],
+         "-ExpectedElementId", element, "-StartupTimeoutSeconds", "30", "-Interactive", *switches],
         evidence, {**env, "MEDIADEKA_PROFILE_DIR": str(profile)}, timeout=150,
     )
 
@@ -122,7 +122,7 @@ def seed_previous(profile, track):
     with sqlite_connection(profile, writable=True) as db, db:
         db.execute("INSERT INTO startup (id, kind) VALUES (1, 'guest')")
         db.execute("INSERT INTO interface_language VALUES (1, 'en')")
-        db.execute("INSERT INTO workspace_route VALUES (1, ?)", (json.dumps("history"),))
+        db.execute("INSERT INTO workspace_route VALUES (1, ?)", (json.dumps("History"),))
         db.execute("INSERT INTO sound_preferences VALUES (1, ?)", ('{"prefer_uncensored":true}',))
         db.execute("INSERT INTO local_playlist (id, name) VALUES (1, 'Upgrade playlist')")
         db.execute("""INSERT INTO local_playlist_track
@@ -184,6 +184,7 @@ def profile_state(profile, schema, allow_unset_guest=False):
             "listening_history": """SELECT id, started, playlist_kind, provider, profile_id, playlist_id,
                                     platform, source_kind, source_provider, track, sound_details
                                     FROM listening_history ORDER BY id""",
+            "workspace_route": "SELECT id, payload FROM workspace_route",
             "interface_language": "SELECT singleton, language_tag FROM interface_language",
             "sound_preferences": "SELECT singleton, payload FROM sound_preferences",
             "smart_playlist": f"SELECT id, name, rules_version, rules FROM {smart} ORDER BY id",
@@ -230,7 +231,7 @@ def main():
     run([sys.executable, ROOT / "native/torrent-worker/verify_worker.py", install / "mediadeka-torrent-worker.exe",
          "--startup-timeout", "45"], evidence / "installed-worker.log", env, timeout=160)
     clean = evidence / "clean"
-    clean_element = "home-space-header" if args.legacy_welcome else "music-liked-title"
+    clean_element = "home-space-header" if args.legacy_welcome else "music-liked-page"
     if not args.headless:
         launch(executable, clean, evidence / "clean-start.log", env, clean_element,
                enter_guest=args.legacy_welcome)
@@ -238,7 +239,15 @@ def main():
     require(schema == args.expected_schema, f"Expected Beta schema {args.expected_schema}, found {schema}")
     allow_unset_guest = not args.legacy_welcome or args.headless
     empty = profile_state(clean, schema, allow_unset_guest=allow_unset_guest)
-    require(not any(empty.values()), "A fresh guest profile already has user data")
+    require(empty["smart_sequence"] in ([], [(0,)]), "Unexpected clean smart playlist sequence")
+    if args.headless:
+        require(not empty["workspace_route"], "A fresh command-line profile already has a workspace route")
+    elif not args.legacy_welcome:
+        route = empty["workspace_route"]
+        require(len(route) == 1 and route[0][0] == 1 and json.loads(route[0][1]) == {"Library": "Tracks"},
+                "Independent startup did not persist the Tracks route")
+    require(not any(rows for name, rows in empty.items() if name not in {"smart_sequence", "workspace_route"}),
+            "A fresh guest profile already has user data")
     if args.headless:
         require(export(executable, clean, evidence / "clean-reopen.json", env, "0.4.0") == schema,
                 "Could not reopen the clean profile")
@@ -262,11 +271,13 @@ def main():
     audio_hash = digest(audio)
     seed_previous(upgrade, audio)
     before = profile_state(upgrade, old_schema)
-    require(all(before.values()), "The previous profile fixture lacks data")
+    require(all(before.values()) and before["smart_sequence"] == [(77,)],
+            "The previous profile fixture lacks data or has the wrong smart playlist sequence")
     require(export(old, upgrade, evidence / "preview-seeded.json", env, "0.3.2") == old_schema,
             "The previous application could not read the populated profile")
     backup = evidence / "before-upgrade"
     shutil.copytree(upgrade, backup)
+    require(profile_state(backup, old_schema) == before, "The backup copy differs from the original profile")
     if args.headless:
         require(export(executable, upgrade, evidence / "upgrade-first.json", env, "0.4.0") == schema,
                 "The Beta could not migrate the previous profile")
@@ -292,6 +303,7 @@ def main():
     else:
         launch(old, rollback, evidence / "rollback-start.log", env, "history-title")
     require(profile_state(rollback, old_schema) == before, "Rollback lost previous profile data")
+    require(profile_state(backup, old_schema) == before, "The backup copy changed during migration or rollback")
     require(digest(audio) == audio_hash, "The original media file changed")
 
     report = dict(passed=True, mode="headless" if args.headless else "desktop", windows_build=sys.getwindowsversion().build,
