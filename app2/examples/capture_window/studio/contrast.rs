@@ -7,8 +7,8 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::{
-    QUEUE_LIST, SAVED_RESULT, Scene, focused, frame, luminance, node_label, queue_entry, require,
-    snapshot,
+    QUEUE_LIST, SAVED_PLAY, Scene, focused, frame, luminance, named, node_label, queue_entry,
+    require, snapshot,
 };
 
 type Rgb = [u8; 3];
@@ -41,7 +41,7 @@ struct Probes {
 const WIDE: Probes = Probes {
     body: [1450, 650, 1840, 860],
     rail: [74, 545, 224, 730],
-    player: [605, 985, 695, 1040],
+    player: [685, 971, 775, 1026],
     queue: [1650, 264, 1840, 770],
     seam: [15, 480, 25, 780],
     body_text: [308, 112, 499, 145],
@@ -50,12 +50,12 @@ const WIDE: Probes = Probes {
     player_artist: [373, 1007, 470, 1022],
     queue_text: [1642, 279, 1745, 299],
     search_field_border: [550, 23, 820, 34],
-    search_focus: [700, 191, 1060, 205],
+    search_focus: [310, 187, 360, 237],
 };
 const COMPACT: Probes = Probes {
     // The reserved refresh slot leaves the filter control at the right of this sample.
     body: [500, 88, 625, 111],
-    rail: [53, 145, 70, 166],
+    rail: [60, 186, 73, 230],
     player: [260, 336, 305, 365],
     queue: [615, 310, 760, 325],
     seam: [3, 135, 13, 170],
@@ -65,7 +65,7 @@ const COMPACT: Probes = Probes {
     player_artist: [142, 353, 236, 369],
     queue_text: [142, 266, 233, 285],
     search_field_border: [205, 8, 309, 14],
-    search_focus: [370, 158, 670, 169],
+    search_focus: [92, 130, 151, 221],
 };
 
 pub(super) fn verify(
@@ -82,6 +82,7 @@ pub(super) fn verify(
         &COMPACT
     };
     let library = read_image(output, "library")?;
+    let search_without_focus = read_image(output, "search-before-play-focus")?;
     let search = read_image(output, "search")?;
     let playing = read_image(output, "playing")?;
     let queue = read_image(output, "queue")?;
@@ -111,7 +112,7 @@ pub(super) fn verify(
         SHELL,
         CONTROL_CONTRAST,
     );
-    let focus = horizontal_line(&search, probes.search_focus, CANVAS, FOCUS_CONTRAST);
+    let focus = focus_line(&search_without_focus, &search, probes.search_focus);
     let queue_junction = compact.then(|| junction_stroke(&queue, COMPACT_INNER_CURVE));
     let filters = if compact {
         let library_tree = read_tree(output, "library")?;
@@ -181,7 +182,7 @@ pub(super) fn verify(
         ),
     )?;
     require(
-        search_focus == Some(SAVED_RESULT) && focus.is_visible(),
+        search_focus == Some(named(SAVED_PLAY).as_str()) && focus.changed_run >= 24,
         &format!(
             "Строка поиска должна сохранять доступный и видимый клавиатурный фокус: {focus:?}."
         ),
@@ -191,6 +192,37 @@ pub(super) fn verify(
         scene.name
     );
     Ok(())
+}
+
+#[derive(Debug, Serialize)]
+struct FocusLine {
+    region_exclusive: Region,
+    changed_run: usize,
+}
+
+fn focus_line(before: &RgbImage, after: &RgbImage, region: Region) -> FocusLine {
+    let [left, top, right, bottom] = region;
+    let mut changed_run = 0;
+    for y in top..bottom {
+        let mut run = 0;
+        for x in left..right {
+            let old = luminance(before.get_pixel(x, y).0);
+            let new = luminance(after.get_pixel(x, y).0);
+            let background = luminance(CANVAS);
+            if color_contrast(old, background) < FOCUS_CONTRAST
+                && color_contrast(new, background) >= FOCUS_CONTRAST
+            {
+                run += 1;
+                changed_run = changed_run.max(run);
+            } else {
+                run = 0;
+            }
+        }
+    }
+    FocusLine {
+        region_exclusive: region,
+        changed_run,
+    }
 }
 
 fn read_image(output: &Path, stem: &str) -> gpui::Result<RgbImage> {

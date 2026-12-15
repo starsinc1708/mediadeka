@@ -862,7 +862,7 @@ impl MainView {
         let playlists = &self.playlist.local;
         let remote = &self.music.collections.selection_remote;
         let epoch = remote.epoch();
-        if let Some(target) = remote.destination() {
+        if let Some((target, focus)) = remote.destination() {
             let playlist = crate::trf!(
                 "library.selection-playlist-source",
                 title = target.title,
@@ -898,6 +898,7 @@ impl MainView {
                     .variant(Variant::Default)
                     .size(Size::Xs)
                     .tab_order(45)
+                    .track_focus(&focus.clone().tab_index(45))
                     .on_click(cx.listener(move |view, _, _, cx| {
                         view.selection_cancel_remote_playlist(epoch, cx);
                     })),
@@ -1003,6 +1004,9 @@ impl MainView {
                         .variant(Variant::Default)
                         .size(Size::Xs)
                         .tab_order(46)
+                        .when_some(remote.choice_focus(index), |button, focus| {
+                            button.track_focus(focus)
+                        })
                         .on_click(cx.listener(move |view, _, _, cx| {
                             view.selection_choose_remote_playlist(epoch, index, cx);
                         }))

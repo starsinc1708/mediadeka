@@ -141,7 +141,7 @@ const SCENES: [Scene; 3] = [
         reduced: true,
     },
 ];
-const PLAYER_LAYOUT_SCENES: [Scene; 4] = [
+const PLAYER_LAYOUT_SCENES: [Scene; 5] = [
     SCENES[0],
     Scene {
         name: "1100x700",
@@ -152,6 +152,13 @@ const PLAYER_LAYOUT_SCENES: [Scene; 4] = [
     },
     SCENES[1],
     SCENES[2],
+    Scene {
+        name: "1200x800-wide-rail",
+        width: 1200.,
+        height: 800.,
+        dpi: 96,
+        reduced: true,
+    },
 ];
 const HERO_SCENES: [Scene; 3] = [
     SCENES[0],
@@ -165,6 +172,7 @@ const SEARCH_QUERY: &str = "тихая гавань";
 const TITLE: &str = "Тихая гавань";
 const COVER: &str = "https://i.scdn.co/image/mediadeka-fluid-glass-fixture";
 const SAVED_RESULT: &str = "NamedInteger(\"music-search-saved\", 0)";
+const SAVED_PLAY: &str = "music-search-saved-play-0";
 const QUEUE_BUTTON: &str = "player-queue";
 const QUEUE_LIST: &str = "player-queue-list";
 
@@ -539,7 +547,10 @@ async fn flow(
         },
     )
     .await?;
-    focus(raw, &named("music-search-saved-play-0"), cx)?;
+    if high_contrast {
+        frame(raw, scene, output, "search-before-play-focus", cx)?;
+    }
+    focus(raw, &named(SAVED_PLAY), cx)?;
     frame(raw, scene, output, "search", cx)?;
     key(raw, "enter", cx)?;
     let first = sound(window, TITLE, cx).await?;
