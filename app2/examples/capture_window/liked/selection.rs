@@ -9,11 +9,8 @@ use mediadeka::MainView;
 use serde_json::{Value, json};
 
 use super::{
-    super::{
-        sound::{accessibility, node, node_label},
-        studio::focus,
-    },
-    Scene, ctrl_click, filters, frame, pointer_click,
+    super::sound::{accessibility, node, node_label},
+    Scene, ctrl_click, filters, focus_element, frame, pointer_click,
 };
 
 const QUERY: &str = "кассетная";
@@ -79,9 +76,15 @@ pub(super) async fn capture(
         cx,
     )?;
     filters::key(raw, "escape", cx)?;
-    record(view, scene, &directory, "range-cleared", &[], &before, cx)?;
-
-    focus(raw, &format!("library-row-{first}"), cx)?;
+    let cleared = record(view, scene, &directory, "range-cleared", &[], &before, cx)?;
+    let focus = focus_element(&cleared);
+    let expected_focus = format!("Name(\"library-row-{third}\")");
+    if focus.as_deref() != Some(&expected_focus) {
+        return Err(io::Error::other(format!(
+            "После Escape фокус {focus:?} вместо {expected_focus}."
+        ))
+        .into());
+    }
     let visible = view.update(cx, |view, window, _| {
         view.library_visible_ranks_for_capture(window)
     })?;
@@ -104,6 +107,7 @@ pub(super) async fn capture(
         "filtered_tracks": filtered["tracks"],
         "ctrl_click_ranks": [first],
         "shift_click_ranks": [first, second, third],
+        "focus_before_ctrl_a": focus,
         "ctrl_a_visible_ranks": visible,
         "before_playback": before,
         "after_playback": after,
@@ -264,7 +268,7 @@ fn record(
     expected: &[usize],
     before: &Value,
     cx: &mut AsyncApp,
-) -> gpui::Result<()> {
+) -> gpui::Result<Value> {
     frame(view, scene, directory, step, cx)?;
     let tree = accessibility(
         view.into(),
@@ -288,5 +292,5 @@ fn record(
             "{step}: строки {selected:?} вместо {expected:?}, счётчик {label:?}, отметки строк {marked}, плеер {before} → {playback}"
         )).into());
     }
-    Ok(())
+    Ok(tree)
 }
