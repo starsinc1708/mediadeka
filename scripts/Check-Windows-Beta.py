@@ -47,8 +47,10 @@ def run(command, evidence, env, expected=0, timeout=120):
     require(result.returncode == expected, f"Exit {result.returncode}, expected {expected}. See {evidence}")
 
 
-def launch(executable, profile, evidence, env, element, enter_guest=False):
+def launch(executable, profile, evidence, env, element, enter_guest=False, *, reuse=False):
     switches = ["-EnterGuest"] if enter_guest else []
+    if reuse:
+        switches.append("-ReuseProfile")
     run(
         ["powershell.exe", "-STA", "-NoProfile", "-File", ROOT / "app2/scripts/check-window.ps1",
          "-Executable", executable, "-Evidence", evidence.with_suffix(""),
@@ -252,7 +254,7 @@ def main():
         require(export(executable, clean, evidence / "clean-reopen.json", env, "0.4.0") == schema,
                 "Could not reopen the clean profile")
     else:
-        launch(executable, clean, evidence / "clean-restart.log", env, clean_element)
+        launch(executable, clean, evidence / "clean-restart.log", env, clean_element, reuse=True)
     require(profile_state(clean, schema, allow_unset_guest=allow_unset_guest) == empty,
             "The fresh profile changed after restart")
 
@@ -282,10 +284,10 @@ def main():
         require(export(executable, upgrade, evidence / "upgrade-first.json", env, "0.4.0") == schema,
                 "The Beta could not migrate the previous profile")
     else:
-        launch(executable, upgrade, evidence / "upgrade-start.log", env, "history-title")
+        launch(executable, upgrade, evidence / "upgrade-start.log", env, "history-title", reuse=True)
     require(profile_state(upgrade, schema) == before, "Migration changed previous profile data")
     if not args.headless:
-        launch(executable, upgrade, evidence / "upgrade-restart.log", env, "history-title")
+        launch(executable, upgrade, evidence / "upgrade-restart.log", env, "history-title", reuse=True)
     require(export(executable, upgrade, evidence / "upgrade-export.json", env, "0.4.0") == schema,
             "The Beta could not export the upgraded profile")
     require(profile_state(upgrade, schema) == before, "The upgraded profile changed after restart")
@@ -301,7 +303,7 @@ def main():
         require(export(old, rollback, evidence / "rollback-export.json", env, "0.3.2") == old_schema,
                 "The previous application could not open the rollback copy")
     else:
-        launch(old, rollback, evidence / "rollback-start.log", env, "history-title")
+        launch(old, rollback, evidence / "rollback-start.log", env, "history-title", reuse=True)
     require(profile_state(rollback, old_schema) == before, "Rollback lost previous profile data")
     require(profile_state(backup, old_schema) == before, "The backup copy changed during migration or rollback")
     require(digest(audio) == audio_hash, "The original media file changed")
