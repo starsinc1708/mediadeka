@@ -4,7 +4,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use gpui::{AnyWindowHandle, AsyncApp, WindowHandle, px};
+use gpui::{AnyWindowHandle, AsyncApp, WindowHandle};
 use mediadeka::MainView;
 use serde_json::json;
 
@@ -378,15 +378,7 @@ async fn select_tracks(
                 view.library_rank_of_title_for_capture(title)
             })?
             .ok_or_else(|| io::Error::other(format!("Нет строки «{title}» для выбора.")))?;
-        let (row, cover) = view
-            .update(cx, |view, window, _| {
-                view.library_track_geometry_for_capture(rank, window)
-            })?
-            .ok_or_else(|| io::Error::other(format!("Строка «{title}» вне окна.")))?;
-        positions.push(gpui::point(
-            cover.right() + px(17.),
-            row.center().y - px(5.),
-        ));
+        positions.push(selection::track_point(view, rank, cx)?);
     }
     for position in positions {
         ctrl_click(raw, position, cx)?;

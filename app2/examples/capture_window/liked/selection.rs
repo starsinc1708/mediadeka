@@ -39,11 +39,13 @@ pub(super) async fn capture(
     let visible = view.update(cx, |view, window, _| {
         view.library_visible_ranks_for_capture(window)
     })?;
-    let [first, second, third, ..] = visible.as_slice() else {
+    let range = &visible[..visible.len().min(3)];
+    let [first, _, ..] = range else {
         return Err(
             io::Error::other(format!("Для Ctrl/Shift+Click мало строк: {visible:?}")).into(),
         );
     };
+    let last = range[range.len() - 1];
 
     let first_point = track_point(view, *first, cx)?;
     ctrl_click(raw, first_point, cx)?;
@@ -56,29 +58,21 @@ pub(super) async fn capture(
         &before,
         cx,
     )?;
-    let third_point = track_point(view, *third, cx)?;
+    let last_point = track_point(view, last, cx)?;
     pointer_click(
         raw,
-        third_point,
+        last_point,
         Modifiers {
             shift: true,
             ..Default::default()
         },
         cx,
     )?;
-    record(
-        view,
-        scene,
-        &directory,
-        "shift-click",
-        &[*first, *second, *third],
-        &before,
-        cx,
-    )?;
+    record(view, scene, &directory, "shift-click", range, &before, cx)?;
     filters::key(raw, "escape", cx)?;
     let cleared = record(view, scene, &directory, "range-cleared", &[], &before, cx)?;
     let focus = focus_element(&cleared);
-    let expected_focus = format!("Name(\"library-row-{third}\")");
+    let expected_focus = format!("Name(\"library-row-{last}\")");
     if focus.as_deref() != Some(&expected_focus) {
         return Err(io::Error::other(format!(
             "После Escape фокус {focus:?} вместо {expected_focus}."
@@ -106,7 +100,7 @@ pub(super) async fn capture(
         "unfiltered_tracks": unfiltered["tracks"],
         "filtered_tracks": filtered["tracks"],
         "ctrl_click_ranks": [first],
-        "shift_click_ranks": [first, second, third],
+        "shift_click_ranks": range,
         "focus_before_ctrl_a": focus,
         "ctrl_a_visible_ranks": visible,
         "before_playback": before,
@@ -248,17 +242,24 @@ pub(super) fn expose_rows(view: WindowHandle<MainView>, cx: &mut AsyncApp) -> gp
     AnyWindowHandle::from(view).update(cx, |_, window, cx| window.draw(cx).clear(cx))
 }
 
-fn track_point(
+pub(super) fn track_point(
     view: WindowHandle<MainView>,
     rank: usize,
     cx: &mut AsyncApp,
 ) -> gpui::Result<gpui::Point<gpui::Pixels>> {
     let point = view.update(cx, |view, window, _| {
         let (row, cover) = view.library_track_geometry_for_capture(rank, window)?;
-        let point = point(cover.right() + px(17.), row.center().y - px(5.));
-        view.liked_viewport_for_capture()
-            .contains(&point)
-            .then_some(point)
+        let viewport = view.liked_viewport_for_capture();
+        let top = row.top().max(viewport.top());
+        let bottom = row.bottom().min(viewport.bottom());
+        let preferred = row.center().y - px(5.);
+        let y = if preferred > top && preferred < bottom {
+            preferred
+        } else {
+            (top + bottom) / 2.
+        };
+        let point = point(cover.right() + px(17.), y);
+        (top < bottom && viewport.contains(&point)).then_some(point)
     })?;
     point.ok_or_else(|| io::Error::other(format!("Строка {rank} вне окна для указателя.")).into())
 }
