@@ -11,6 +11,24 @@ sources:
 
 ## 0.4.0 Beta · 15 декабря 2026
 
+TIM-28 / TIM-38 · LEAD · `codex/TIM-28-player-keyboard` · #64 / #10.
+База [PR #153](https://github.com/starsinc1708/mediadeka/pull/153) в main
+`98308aef`, дерево установщика `ed83bba5` совпало с main. Менялся стенд.
+На `ed83bba5` фиксированное число Shift+Tab оставляло фокус на устройствах.
+На `a3cf0837` и `9b61a62e` проверка реального фокуса открыла очередь в трёх
+геометриях. Переход к текущей записи различает 24 повтора. На `9b61a62e`
+два запуска мини-плеера восстановили в новом процессе размер 360×152 DIP,
+положение с отклонением до 0,34 DIP и закрепление. Использованы сообщения
+окна и проверка областей перетаскивания, без физической мыши.
+Ревью APPROVED, fmt, Clippy примера, architecture/docs/comments прошли.
+Артефакты capture,embedded-dxbc с libmpv/null в
+`~/.codex/mediadeka-build/beta040-integration/evidence/9b61a62ea30a0a0c7e6cac6094f6470f82abe9a7/TIM-38`.
+SHA-256 capture-window.exe
+`1e1656faa0e3e4fbf83e256d0a5ecfab5a5baefa701a00f962dd0e4f6b35b371`.
+Режим `--keep-system-motion` пропустил изменение системной анимации.
+Отдельно проверять системный трей, смену настройки анимации на выделенном
+стенде и подписанное обновление. Контракты в desktop-controls и testing-strategy.
+
 TIM-165 / TIM-149 · LEAD · `codex/TIM-165-beta-local-library`.
 База [PR #152](https://github.com/starsinc1708/mediadeka/pull/152) в main
 `b2e4f749`, дерево установщика `eebc69ab` совпало с main. Сборка для
