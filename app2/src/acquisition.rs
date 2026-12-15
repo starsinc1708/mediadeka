@@ -153,20 +153,23 @@ enum TransferBackend {
 
 impl TransferBackend {
     fn for_new_admission(registered: bool) -> Self {
-        if cfg!(any(
-            all(target_os = "linux", feature = "bundled-torrent-worker"),
-            all(
-                target_os = "windows",
-                target_arch = "x86_64",
-                feature = "windows-torrent-worker"
-            )
-        )) && registered
-        {
+        if uses_bundled_torrent_worker() && registered {
             Self::BundledLoopback
         } else {
             Self::LegacyLoopback
         }
     }
+}
+
+pub(crate) const fn uses_bundled_torrent_worker() -> bool {
+    cfg!(any(
+        all(target_os = "linux", feature = "bundled-torrent-worker"),
+        all(
+            target_os = "windows",
+            target_arch = "x86_64",
+            feature = "windows-torrent-worker"
+        )
+    ))
 }
 
 struct Admission {
@@ -855,6 +858,10 @@ fn transfer(
                     return Err(torrent::CANCELLED.into());
                 }
                 torrent.check_bundled_policy()?;
+                let rate = Store::open(directory)
+                    .and_then(|store| store.profile_preferences())
+                    .map_err(err)?
+                    .download_mib_per_second;
                 let scratch_dir = store.prepare_worker_scratch(lease, job)?;
                 let result = download_selected(
                     WorkerTransfer {
@@ -866,6 +873,7 @@ fn transfer(
                         stopped,
                         scratch_dir: &scratch_dir,
                         runner: lease.worker_lock(),
+                        rate,
                     },
                     check_lease,
                     on_progress,

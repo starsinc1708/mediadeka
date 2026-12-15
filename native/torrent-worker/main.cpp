@@ -35,7 +35,8 @@ void stop(int) {
     cancelled = 1;
 }
 
-lt::session_params closed_options(lt::tcp::endpoint const& allowed) {
+lt::session_params closed_options(Request const& request) {
+    auto const allowed = request.peer;
     lt::settings_pack settings;
     for (auto option : {lt::settings_pack::enable_dht, lt::settings_pack::enable_lsd,
             lt::settings_pack::enable_upnp, lt::settings_pack::enable_natpmp,
@@ -48,7 +49,7 @@ lt::session_params closed_options(lt::tcp::endpoint const& allowed) {
     settings.set_int(lt::settings_pack::connections_limit, 1);
     settings.set_int(lt::settings_pack::unchoke_slots_limit, 0);
     settings.set_int(lt::settings_pack::num_optimistic_unchoke_slots, 0);
-    settings.set_int(lt::settings_pack::download_rate_limit, 8 << 20);
+    settings.set_int(lt::settings_pack::download_rate_limit, request.download_limit);
     settings.set_int(lt::settings_pack::max_out_request_queue, 8);
     settings.set_int(lt::settings_pack::max_peerlist_size, 8);
     settings.set_int(lt::settings_pack::alert_mask, lt::alert_category::all);
@@ -77,7 +78,12 @@ public:
 
 void download(Request const& request) {
     require(!cancelled);
-    lt::session session(closed_options(request.peer));
+    lt::session session(closed_options(request));
+    auto const local_class_id = lt::session_handle::local_peer_class_id;
+    auto local_class = session.get_peer_class(local_class_id);
+    local_class.download_limit = request.download_limit;
+    session.set_peer_class(local_class_id, local_class);
+    require(session.get_peer_class(local_class_id).download_limit == request.download_limit);
     lt::port_filter ports;
     ports.add_rule(0, 65535, lt::port_filter::blocked);
     ports.add_rule(request.peer.port(), request.peer.port(), 0);

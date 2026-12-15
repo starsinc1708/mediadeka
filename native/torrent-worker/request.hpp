@@ -54,6 +54,7 @@ struct Request {
     lt::file_index_t file;
     std::uint64_t bytes;
     Digest digest;
+    int download_limit;
 };
 
 inline void read_exact(char* output, std::size_t length) {
@@ -161,7 +162,7 @@ inline bool is_canonical_stage(fs::path const& path) {
 }
 
 inline Request read_request() {
-    require(read_text(8) == "MDLT0001");
+    require(read_text(8) == "MDLT0003");
     InfoHash info{};
     Digest metadata_hash{}, file_hash{};
     read_exact(info.data(), info.size());
@@ -169,6 +170,9 @@ inline Request read_request() {
     read_exact(reinterpret_cast<char*>(file_hash.data()), file_hash.size());
     auto const ip = read_unsigned<4>();
     auto const port = read_unsigned<2>();
+    auto const rate = read_unsigned<1>();
+    require(rate == 0 || rate == 1 || rate == 4);
+    auto const download_limit = static_cast<int>(rate == 0 ? 8 : rate) << 20;
     auto const metadata_bytes = read_unsigned<4>();
     auto const index = read_unsigned<4>();
     auto const file_bytes = read_unsigned<8>();
@@ -204,7 +208,7 @@ inline Request read_request() {
     }
     validate_checkpoint(stage, *torrent, info, file, file_bytes);
     return {lt::tcp::endpoint(lt::address_v4(static_cast<std::uint32_t>(ip)), static_cast<unsigned short>(port)),
-        stage, std::move(torrent), file, file_bytes, file_hash};
+        stage, std::move(torrent), file, file_bytes, file_hash, download_limit};
 }
 
 inline std::string utf8(fs::path const& path) {
