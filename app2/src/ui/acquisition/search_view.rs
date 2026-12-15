@@ -378,7 +378,13 @@ fn option_summary(hit: &TorrentSearchHit, cx: &Context<MainView>) -> Div {
             artist = &hit.artist
         )
     };
-    let mut details: Vec<String> = hit.edition.iter().cloned().collect();
+    let mut details = Vec::new();
+    if let Some(album) = &hit.album
+        && album != &hit.title
+    {
+        details.push(album.clone());
+    }
+    details.extend(hit.edition.iter().cloned());
     details.extend(hit.year.map(|year| year.to_string()));
     let mut formats = hit
         .declared_formats

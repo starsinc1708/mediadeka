@@ -329,6 +329,30 @@ fn http_original_denies_unpinned_expired_or_missing_rights_without_a_connection(
             .is_empty()
     );
     query.year = Some(2026);
+    for mismatch in [
+        TorrentSearchQuery {
+            track: Some("Fixture tw".into()),
+            ..query.clone()
+        },
+        TorrentSearchQuery {
+            album: Some("Generated".into()),
+            ..query.clone()
+        },
+        TorrentSearchQuery {
+            artist: Some("Generated".into()),
+            ..query.clone()
+        },
+        TorrentSearchQuery {
+            edition: Some("Authored loopback".into()),
+            ..query.clone()
+        },
+    ] {
+        assert!(
+            search_authorized_tracks(profile.path(), &mismatch)
+                .unwrap()
+                .is_empty()
+        );
+    }
     assert_eq!(
         search_authorized_tracks(profile.path(), &query).unwrap()[0].catalog_pin,
         next.catalog_digest

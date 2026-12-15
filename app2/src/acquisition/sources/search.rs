@@ -46,7 +46,11 @@ pub(crate) fn search_authorized_tracks(
     profile_dir: &Path,
     query: &TorrentSearchQuery,
 ) -> Result<Vec<TorrentSearchHit>, String> {
-    search_adapters(profile_dir, query, &[&RegisteredCatalogs, &DirectOriginals])
+    search_adapters(
+        profile_dir,
+        query,
+        &[&RegisteredCatalogs, &DirectOriginals(query)],
+    )
 }
 
 fn search_adapters(
@@ -93,9 +97,9 @@ impl TorrentSearchAdapter for RegisteredCatalogs {
     }
 }
 
-struct DirectOriginals;
+struct DirectOriginals<'a>(&'a TorrentSearchQuery);
 
-impl TorrentSearchAdapter for DirectOriginals {
+impl TorrentSearchAdapter for DirectOriginals<'_> {
     fn search(
         &self,
         profile_dir: &Path,
@@ -107,10 +111,10 @@ impl TorrentSearchAdapter for DirectOriginals {
         }
         super::owned_http::visit_searchable(profile_dir, |reviewed| {
             let grant = &reviewed.grant;
-            if matches(&query.track, Some(&grant.title))
-                && matches(&query.artist, Some(&grant.artist))
-                && matches(&query.album, grant.album.as_deref())
-                && matches(&query.edition, Some(&grant.edition))
+            if exact_field(&self.0.track, Some(&grant.title))
+                && exact_field(&self.0.artist, Some(&grant.artist))
+                && exact_field(&self.0.album, grant.album.as_deref())
+                && exact_field(&self.0.edition, Some(&grant.edition))
                 && query.year.is_none_or(|year| grant.year == Some(year))
             {
                 results.push(reviewed.search_hit());
@@ -118,6 +122,16 @@ impl TorrentSearchAdapter for DirectOriginals {
         })?;
         Ok(results)
     }
+}
+
+fn exact_field(query: &Option<String>, candidate: Option<&str>) -> bool {
+    query
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .is_none_or(|value| {
+            candidate.is_some_and(|text| value.to_lowercase() == text.trim().to_lowercase())
+        })
 }
 
 impl super::owned_http::Reviewed {
