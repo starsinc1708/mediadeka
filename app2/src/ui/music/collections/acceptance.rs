@@ -767,17 +767,19 @@ impl MainView {
             .await
     }
 
-    pub async fn select_jellyfin_stand_for_capture(profile: String) -> Result<(), String> {
+    pub async fn disconnect_jellyfin_stand_for_capture(profile: String) -> Result<(), String> {
+        if !profile.starts_with("http://127.0.0.1:") {
+            return Err("Ожидалось подключение к стенду Jellyfin на loopback.".into());
+        }
         crate::runtime::database()
             .spawn(move || {
                 let store =
                     crate::storage::Store::open_default().map_err(|error| error.to_string())?;
-                let selected = store
-                    .select_account(ProviderId::Jellyfin, &profile, || Some(()))
-                    .map_err(|error| error.to_string())?;
-                selected
-                    .then_some(())
-                    .ok_or_else(|| "Не выбрано подключение стенда Jellyfin.".to_owned())
+                store
+                    .disconnect_account(ProviderId::Jellyfin, &profile, || Some(()))
+                    .map_err(|error| error.to_string())?
+                    .map(|_| ())
+                    .ok_or_else(|| "Не закрыто подключение стенда Jellyfin.".to_owned())
             })
             .await
     }
