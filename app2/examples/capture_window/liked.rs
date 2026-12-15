@@ -4,6 +4,8 @@ mod filters;
 mod jump;
 #[path = "liked/mass.rs"]
 mod mass;
+#[path = "liked/selection.rs"]
+mod selection;
 
 use std::{
     env,
@@ -84,11 +86,10 @@ pub(super) fn run_stage_four(mut arguments: impl Iterator<Item = OsString>) -> g
     super::shell::write_silence(&sound)?;
     super::shell::write_silence(&stale_playlist)?;
     super::shell::write_silence(&stale_liked)?;
-    let stand = Stand::start(&[super::stand::ALPHA, super::stand::BETA]);
-    stand.release(usize::MAX);
     unsafe {
         env::set_var("MEDIADEKA_PROFILE_DIR", profile.path());
         env::set_var("NO_PROXY", "127.0.0.1,localhost");
+        env::set_var("MEDIADEKA_LOCALIZATION_CAPTURE", "1");
     }
     mediadeka::application().run(move |cx| {
         let anchor = mediadeka::open_capture_window(cx, layout(SCENES[0]))
@@ -109,6 +110,8 @@ pub(super) fn run_stage_four(mut arguments: impl Iterator<Item = OsString>) -> g
                 },
             ];
             for (index, scene) in scenes.into_iter().enumerate() {
+                let stand = Stand::start(&[super::stand::ALPHA, super::stand::BETA]);
+                stand.release(usize::MAX);
                 if let Err(error) = capture_library(
                     scene,
                     &output,
@@ -219,6 +222,7 @@ async fn capture_library(
         "{}: unified tracks, 5 source counts, wheel, resizable columns, keyboard menus, search and playlist writes",
         scene.name
     );
+    selection::capture(view, scene, &directory, sound, cx).await?;
     if let Some(profile) = spotify_profile {
         capture_spotify_albums(view, scene, &directory, profile, cx).await?;
     }
@@ -226,8 +230,8 @@ async fn capture_library(
         jump::capture_smart(view, scene, &directory, sound, cx).await?;
         jump::capture_hero(view, scene, &directory, sound, cx).await?;
         mass::capture_local_playlist(view, scene, &directory, sound, stand, cx).await?;
-        mass::capture_remote_partial(view, scene, &directory, sound, stand, cx).await?;
     }
+    mass::capture_remote_partial(view, scene, &directory, sound, stand, cx).await?;
     view.update(cx, |_, window, _| window.remove_window())?;
     Ok(())
 }

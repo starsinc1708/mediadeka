@@ -22,7 +22,7 @@ use super::{
 
 const SORT: &str = "tracks-sort-trigger";
 const FILTERS: &str = "tracks-filters-trigger";
-const SEARCH: &str = "tracks-search-trigger";
+pub(super) const SEARCH: &str = "tracks-search-trigger";
 const LOCAL: &str = "liked-source-local";
 const SPOTIFY: &str = "liked-source-spotify";
 const YANDEX: &str = "liked-source-yandex-music";
@@ -1102,13 +1102,13 @@ fn choose_filter(
     activate(raw, id, cx)
 }
 
-fn activate(raw: AnyWindowHandle, id: &str, cx: &mut AsyncApp) -> gpui::Result<()> {
+pub(super) fn activate(raw: AnyWindowHandle, id: &str, cx: &mut AsyncApp) -> gpui::Result<()> {
     raw.update(cx, |_, window, cx| window.draw(cx).clear(cx))?;
     activate_control(raw, id, cx)?;
     raw.update(cx, |_, window, cx| window.draw(cx).clear(cx))
 }
 
-fn key(raw: AnyWindowHandle, value: &str, cx: &mut AsyncApp) -> gpui::Result<()> {
+pub(super) fn key(raw: AnyWindowHandle, value: &str, cx: &mut AsyncApp) -> gpui::Result<()> {
     let keystroke = Keystroke::parse(value)?;
     raw.update(cx, |_, window, cx| {
         window.dispatch_keystroke(keystroke.clone(), cx);

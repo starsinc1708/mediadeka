@@ -45,6 +45,21 @@ impl MainView {
         )
     }
 
+    pub fn library_selection_ranks_for_capture(&self) -> Vec<usize> {
+        let library = &self.music.collections;
+        (0..library.row_len())
+            .filter(|&rank| library.row_is_selected(rank))
+            .collect()
+    }
+
+    pub fn library_visible_ranks_for_capture(&self) -> Vec<usize> {
+        let library = &self.music.collections;
+        library
+            .visible_window()
+            .filter(|&rank| library.row_at(rank).is_some())
+            .collect()
+    }
+
     pub fn library_track_geometry_for_capture(
         &self,
         index: usize,

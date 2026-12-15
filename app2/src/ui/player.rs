@@ -168,6 +168,8 @@ pub(super) struct PlayerBar {
     fluid_motion: bool,
     #[cfg(feature = "capture")]
     layout_probe: acceptance::LayoutProbe,
+    #[cfg(feature = "capture")]
+    capture_command_count: u64,
 }
 
 impl EventEmitter<FavoriteRequested> for PlayerBar {}
@@ -249,6 +251,8 @@ impl PlayerBar {
             fluid_motion,
             #[cfg(feature = "capture")]
             layout_probe: acceptance::LayoutProbe::default(),
+            #[cfg(feature = "capture")]
+            capture_command_count: 0,
         });
         cx.observe_release(&player, |bar, cx| bar.fluid_cover.release(cx))
             .detach();
@@ -569,6 +573,10 @@ impl PlayerBar {
     }
 
     pub(super) fn command(&mut self, cx: &mut Context<Self>, action: impl FnOnce(&mut Playback)) {
+        #[cfg(feature = "capture")]
+        {
+            self.capture_command_count = self.capture_command_count.wrapping_add(1);
+        }
         if self.in_shared_room() {
             return;
         }

@@ -6,12 +6,17 @@ sources:
   - app2/examples/capture_window.rs
   - app2/examples/capture_window/settings.rs
   - app2/examples/capture_window/player.rs
+  - app2/examples/capture_window/liked.rs
+  - app2/examples/capture_window/liked/mass.rs
+  - app2/examples/capture_window/liked/selection.rs
   - app2/examples/capture_window/studio.rs
   - app2/examples/capture_window/studio/contrast.rs
   - app2/examples/capture_window/studio/native_fullscreen.rs
   - app2/examples/capture_window/studio/smart_selection.rs
   - app2/examples/capture_window/studio/details/album/atmosphere.rs
   - app2/src/ui/playlist/loading/tests/paging.rs
+  - app2/src/ui/music/collections/acceptance.rs
+  - app2/src/ui/player/acceptance.rs
   - app2/scripts/check-native-e2e.ps1
   - app2/scripts/check-window.ps1
   - app2/scripts/check-player.ps1
@@ -88,6 +93,25 @@ Jellyfin на loopback и звук через `ao=null`. Стенд привяз
 | N15 | 10 000 локальных треков в UI | `cargo test --locked --features capture --lib local_library_ten_thousand_tracks -- --ignored --nocapture` | Отчёт времени и памяти, кадры прокрутки | NOT VERIFIED в этой ветке |
 | N16 | Монитор локальных папок и импорт | `.\target\debug\examples\capture-window.exe --library-stage4 target\acceptance\matrix-library wide` | Кадры, A11y, журнал наблюдателя | NOT VERIFIED в этой ветке |
 | N17 | Шапка и множественный выбор умного плейлиста на 801×401 и 1279×719 (TIM-143) | `.\target\debug\examples\capture-window.exe --fluid-glass target\acceptance\matrix-smart-selection --smart-selection` | PNG + A11y `smart-selection-*` и `smart-selection.json`: две строки по Tab/Space, одно меню по Enter, прежняя геометрия столбцов и первой строки после открытия, закрытия и Escape. | PASS на `47b93c18` в обоих размерах; дельта ожидает интеграции. |
+| N18 | Выделение отфильтрованных треков и повтор записи в Jellyfin (TIM-28) | `& "$env:CARGO_TARGET_DIR\debug\examples\capture-window.exe" --library-stage4 <каталог-доказательств>` | PNG, A11y и JSON в `filtered-selection/` и `mass-remote/` для обычного и компактного окон. Критерии приведены ниже. | Доказательства фиксируются для SHA фактически запущенного EXE. |
+
+## TIM-28. Выделение и частичная запись
+
+`--library-stage4` без аргумента профиля использует временную базу, тишину
+через `ao=null` на Windows и отдельный Jellyfin на loopback для каждого из
+окон 1500×850 и 800×400. Ввод доставляется в окно через GPUI.
+
+- `filtered-selection/` показывает Ctrl+Click, диапазон Shift+Click и
+  Ctrl+A после фильтрации по названию. Проекция содержит строки за пределами
+  окна. Проверяются ранги выделения, `selected` у доступных строк, счётчик в
+  дереве доступности и снятие выделения по Escape. Во время ввода сохраняются
+  счётчик вызовов команд плеера, поколение воспроизведения, ревизия очереди,
+  текущая запись и позиция на паузе.
+- `mass-remote/` проверяет выбор назначения и подтверждение через элементы
+  интерфейса. После отмены предпросмотра стенд не получает записи. При
+  сбое второго запроса отчёт и доступное уведомление показывают 1 из 2.
+  Повтор отправляет только недостающую запись, получает 2 из 2 и сохраняет
+  обе записи без дублей. Следующее подтверждение не отправляет новых записей.
 
 ## TIM-144: проверка стенда PowerShell UIA
 

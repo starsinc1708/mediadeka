@@ -13,11 +13,15 @@ use super::super::{
     sound::{accessibility, node},
     stand::{ALPHA, BETA, Stand},
 };
-use super::{ctrl_click, frame, wait_library_snapshot};
+use super::{ctrl_click, filters, frame, selection, wait_library_snapshot};
 
 const LOCAL_PLAYLIST: &str = "Стендовая копия";
 const STAND_TRACKS: [&str; 2] = [ALPHA, BETA];
 const STAND_TITLES: [&str; 2] = ["Стендовая запись 00", "Стендовая запись 01"];
+const DESTINATIONS: &str = "library-selection-playlist";
+const JELLYFIN_PLAYLIST: &str = "library-selection-playlist-remote-0";
+const CANCEL: &str = "library-selection-playlist-cancel";
+const CONFIRM: &str = "library-selection-playlist-confirm";
 
 pub(super) async fn capture_local_playlist(
     view: WindowHandle<MainView>,
@@ -134,9 +138,8 @@ pub(super) async fn capture_remote_partial(
     view.update(cx, |view, _, cx| {
         view.sample_jellyfin_for_capture(&profile, &STAND_TRACKS, cx)
     })?;
-    wait_library_snapshot(view, cx).await?;
-    view.update(cx, |view, _, cx| view.scroll_library_home_for_capture(cx))?;
-    draw(AnyWindowHandle::from(view), scene, None, cx)?;
+    selection::filter_matching(view, "стендовая", STAND_TITLES.len(), cx).await?;
+    selection::expose_rows(view, cx)?;
     capture_remote_favorites(view, scene, output, stand, cx).await?;
     wait_library_snapshot(view, cx).await?;
     stand.fail_append_for(STAND_TRACKS[1]);
@@ -150,12 +153,10 @@ pub(super) async fn capture_remote_partial(
     }
     let targets = open_targets(view, cx, 1).await?;
     frame(view, scene, &directory, "panel", cx)?;
-    view.update(cx, |view, _, cx| {
-        view.selection_choose_remote_playlist_for_capture(0, cx);
-    })?;
+    filters::activate(raw(view), JELLYFIN_PLAYLIST, cx)?;
     frame(view, scene, &directory, "confirmation", cx)?;
+    filters::activate(raw(view), CANCEL, cx)?;
     view.update(cx, |view, _, cx| {
-        view.selection_cancel_remote_playlist_for_capture(cx);
         view.selection_confirm_remote_playlist_for_capture(cx);
     })?;
     if !stand.appends().is_empty() {
@@ -163,10 +164,7 @@ pub(super) async fn capture_remote_partial(
             io::Error::other("Предпросмотр или отмена отправили запись в плейлист.").into(),
         );
     }
-    view.update(cx, |view, _, cx| {
-        view.selection_choose_remote_playlist_for_capture(0, cx);
-        view.selection_confirm_remote_playlist_for_capture(cx);
-    })?;
+    confirm_remote_playlist(view, cx)?;
     let notice = await_notice_prefix(view, cx, "Добавлено в плейлист: 1 из 2").await?;
     frame(view, scene, &directory, "partial", cx)?;
     let tree = accessibility(raw(view), &directory.join("partial-a11y.json"), cx)?;
@@ -204,16 +202,15 @@ pub(super) async fn capture_remote_partial(
     stand.clear_append_failure();
     select_tracks(view, scene, &STAND_TITLES, cx).await?;
     open_targets(view, cx, 1).await?;
-    view.update(cx, |view, _, cx| {
-        view.selection_choose_remote_playlist_for_capture(0, cx);
-        view.selection_confirm_remote_playlist_for_capture(cx);
-    })?;
+    confirm_remote_playlist(view, cx)?;
     let repeat = await_notice(view, cx, "Добавлено в плейлист: 2 из 2").await?;
     let repeat_appends = stand.appends();
-    if repeat_appends.len() != 3 {
+    if repeat_appends.len() != 3
+        || !repeat_appends.starts_with(&appends)
+        || repeat_appends[2].1 != STAND_TRACKS[1]
+    {
         return Err(io::Error::other(format!(
-            "Повтор отправил {} добавлений вместо одного недостающего.",
-            repeat_appends.len()
+            "Повтор отправил {repeat_appends:?} вместо одного недостающего поверх {appends:?}."
         ))
         .into());
     }
@@ -228,12 +225,10 @@ pub(super) async fn capture_remote_partial(
         .into());
     }
     frame(view, scene, &directory, "repeated", cx)?;
+    accessibility(raw(view), &directory.join("repeated-a11y.json"), cx)?;
     select_tracks(view, scene, &STAND_TITLES, cx).await?;
     open_targets(view, cx, 1).await?;
-    view.update(cx, |view, _, cx| {
-        view.selection_choose_remote_playlist_for_capture(0, cx);
-        view.selection_confirm_remote_playlist_for_capture(cx);
-    })?;
+    confirm_remote_playlist(view, cx)?;
     let idempotent = await_notice(view, cx, "Добавлено в плейлист: 2 из 2").await?;
     if stand.appends().len() != 3 || stand.playlist().len() != 2 {
         return Err(io::Error::other(format!(
@@ -256,7 +251,10 @@ pub(super) async fn capture_remote_partial(
             "playlist": playlist,
         }))?,
     )?;
-    println!("площадочный плейлист: частичный успех 1 из 2, повтор без дублей");
+    println!(
+        "{}: площадочный плейлист, частичный успех 1 из 2, повтор без дублей",
+        scene.name
+    );
     Ok(())
 }
 
@@ -316,9 +314,7 @@ async fn open_targets(
     cx: &mut AsyncApp,
     expected: usize,
 ) -> gpui::Result<usize> {
-    view.update(cx, |view, _, cx| {
-        view.selection_playlists_open_for_capture(cx)
-    })?;
+    filters::activate(raw(view), DESTINATIONS, cx)?;
     let deadline = Instant::now() + Duration::from_secs(15);
     loop {
         let choices = view.update(cx, |view, _, _| view.remote_playlist_choices_for_capture())?;
@@ -342,6 +338,11 @@ async fn open_targets(
             .timer(Duration::from_millis(25))
             .await;
     }
+}
+
+fn confirm_remote_playlist(view: WindowHandle<MainView>, cx: &mut AsyncApp) -> gpui::Result<()> {
+    filters::activate(raw(view), JELLYFIN_PLAYLIST, cx)?;
+    filters::activate(raw(view), CONFIRM, cx)
 }
 
 async fn select_tracks(
