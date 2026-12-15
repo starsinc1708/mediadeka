@@ -350,6 +350,7 @@ fn spotify_artist_fallback_keeps_discography_until_confirmed_full_scan() {
         artwork: None,
     });
     query.refresh_with(&cancel, |_| Ok(old)).unwrap();
+    query.evict();
     assert!(
         !query
             .cached()
