@@ -3,7 +3,9 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-use gpui::{Context, Div, IntoElement, Role, Stateful, Task, Window, div, prelude::*, px};
+use gpui::{
+    AnyElement, Context, Div, IntoElement, Role, Stateful, Task, Window, div, prelude::*, px,
+};
 use guise::{Button, Size, Variant};
 
 use crate::{
@@ -23,6 +25,7 @@ use crate::{
             slider::{Slider, SliderDrag, slider_with_live_drag},
         },
         design_system::controls::{ControlState, ControlVariant, control_availability},
+        fluid_glass::tokens::space,
         theme::secondary,
     },
 };
@@ -37,6 +40,9 @@ mod radio;
 mod save;
 
 const MIX_EMPTY: &str = "home.mix-empty";
+const MIX_STATUS: &str = "home-mix-status";
+const LOCAL_WAVE_EMPTY: &str = "home.wave-local-no-new";
+const LOCAL_WAVE_REFILL_FAILED: &str = "home.wave-local-replenish-failed";
 
 type Reasons = Vec<(LikeIdentity, Vec<Basis>)>;
 
@@ -134,31 +140,103 @@ impl MixUi {
         wave::Access::Live
     }
 
-    pub(super) fn status(&self, cx: &Context<MainView>) -> Option<Stateful<Div>> {
-        let message = self.notice.as_ref()?;
+    fn wave_notice_in_heading(&self, short: bool) -> bool {
+        short && self.local_wave_notice_key().is_some()
+    }
+
+    fn local_wave_notice_key(&self) -> Option<&'static str> {
+        [LOCAL_WAVE_EMPTY, LOCAL_WAVE_REFILL_FAILED]
+            .into_iter()
+            .find(|&key| self.notice.as_deref() == Some(key))
+    }
+
+    pub(super) fn status_below_wave(
+        &self,
+        short_hero: bool,
+        cx: &Context<MainView>,
+    ) -> Option<Stateful<Div>> {
+        if self.wave_notice_in_heading(short_hero) {
+            return None;
+        }
+        self.status(cx)
+    }
+
+    pub(super) fn wave_heading(
+        &self,
+        heading: Stateful<Div>,
+        short: bool,
+        cx: &Context<MainView>,
+    ) -> AnyElement {
+        if !self.wave_notice_in_heading(short) {
+            return heading.into_any_element();
+        }
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .min_w_0()
+            .gap(px(space::SM))
+            .child(heading)
+            .children(self.status(cx))
+            .into_any_element()
+    }
+
+    fn status(&self, cx: &Context<MainView>) -> Option<Stateful<Div>> {
+        let message = self.notice.as_deref()?;
         if message == MIX_EMPTY {
             return Some(crate::ui::components::content_state::empty_state(
-                "home-mix-status",
+                MIX_STATUS,
                 crate::tr!("home.mix-empty"),
                 None,
                 guise::IconName::Music2,
                 cx,
             ));
         }
+        let message = if let Some(key) = self.local_wave_notice_key() {
+            crate::localization::text(key)
+        } else {
+            message
+        };
+        let text = message.to_owned();
+        #[cfg(feature = "capture")]
+        let text = crate::ui::music::detail::hero_motion::painted_fragment(
+            text,
+            crate::ui::music::detail::hero_motion::cover_span(MIX_STATUS),
+            None,
+        );
         Some(
             div()
-                .id("home-mix-status")
-                .accessibility_id("home-mix-status")
+                .id(MIX_STATUS)
+                .accessibility_id(MIX_STATUS)
                 .role(Role::Status)
-                .aria_label(message.clone())
+                .aria_label(message.to_owned())
                 .text_size(px(12.))
                 .text_color(secondary())
-                .child(message.clone()),
+                .child(text),
         )
     }
 }
 
 impl MainView {
+    #[cfg(feature = "capture")]
+    pub fn home_mix_status_geometry_for_capture(
+        &self,
+        window: &Window,
+    ) -> Option<(gpui::Bounds<gpui::Pixels>, gpui::Bounds<gpui::Pixels>)> {
+        let status = window.rendered_span(crate::ui::music::detail::hero_motion::cover_span(
+            MIX_STATUS,
+        ))?;
+        let shell = crate::ui::fluid_glass::ShellGeometry::for_workspace(
+            window,
+            self.docked_panel_width(window),
+        );
+        Some((
+            status,
+            self.home_scroll_bounds_for_capture()
+                .intersect(&shell.content_bounds()),
+        ))
+    }
+
     fn home_recommendation_feed<'a>(
         &'a self,
         source: &FeedSource,
@@ -511,24 +589,31 @@ impl MainView {
                 .flex()
                 .flex_col()
                 .gap(px(if short { 8. } else { 12. }))
-                .when(can_mix || wave || running, |body| {
-                    let heading = if can_mix {
-                        crate::tr!("home.personal-mix")
-                    } else {
-                        crate::tr!("home.wave-editorial")
-                    };
-                    body.child(
-                        div()
-                            .id("home-for-you-title")
-                            .accessibility_id("home-for-you-title")
-                            .role(Role::Heading)
-                            .aria_label(heading)
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_size(px(if short { 26. } else { 34. }))
-                            .line_height(px(if short { 32. } else { 40. }))
-                            .child(heading),
-                    )
-                })
+                .when(
+                    can_mix || wave || running || self.home.mix.wave_notice_in_heading(short),
+                    |body| {
+                        let heading = if can_mix {
+                            crate::tr!("home.personal-mix")
+                        } else {
+                            crate::tr!("home.wave-editorial")
+                        };
+                        body.child(
+                            self.home.mix.wave_heading(
+                                div()
+                                    .id("home-for-you-title")
+                                    .accessibility_id("home-for-you-title")
+                                    .role(Role::Heading)
+                                    .aria_label(heading)
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_size(px(if short { 26. } else { 34. }))
+                                    .line_height(px(if short { 32. } else { 40. }))
+                                    .child(heading),
+                                short,
+                                cx,
+                            ),
+                        )
+                    },
+                )
                 .children(modes)
                 .child(actions)
                 .children(wave_balance)

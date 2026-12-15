@@ -1,11 +1,11 @@
 use std::{fs, io, path::Path};
 
-use gpui::{AnyWindowHandle, AsyncApp, WindowHandle};
+use gpui::{AnyWindowHandle, AsyncApp, Bounds, Pixels, WindowHandle};
 use mediadeka::MainView;
 use serde_json::{Value, json};
 
 use super::{
-    Scene, activate_control, draw,
+    Scene, activate_control, draw, focus_control,
     mix::{activate_element, frame, wait_until},
     move_menu_cursor,
 };
@@ -18,6 +18,8 @@ const TOGGLE: &str = "home-personalization-toggle";
 const SPACE: &str = "home-space-select";
 const MODE: &str = "home-mode-select";
 const WAVE: &str = "home-general-wave";
+const MIX: &str = "home-build-mix";
+const STATUS: &str = "home-mix-status";
 const TRACK_MENU: &str = r#"NamedInteger("playlist-row-menu", 0)"#;
 const TRACK_LIKE: &str = r#"NamedInteger("playlist-like", 0)"#;
 const WAVE_EXHAUSTED: &str = "Для локальной волны пока нет новых треков.";
@@ -283,11 +285,24 @@ pub(super) async fn capture(
         return Err(io::Error::other("Текст песни изменил очередь или не вернул фокус.").into());
     }
     let exhausted = wait_until(raw, cx, WAVE_EXHAUSTED, |tree, _| {
-        (node_label(tree, "home-mix-status") == Some(WAVE_EXHAUSTED)).then_some(())
+        (node_label(tree, STATUS) == Some(WAVE_EXHAUSTED)).then_some(())
     })
     .await;
-    frame(raw, scene, output, "local-wave-exhausted", cx)?;
+    let notice_frame = frame(raw, scene, output, "local-wave-exhausted", cx)?;
     exhausted?;
+    let notice = check_wave_notice(
+        view,
+        &notice_frame,
+        &output.join("local-wave-exhausted-geometry.json"),
+        [MIX, WAVE],
+        "player-lyrics",
+        cx,
+    )?;
+    let overview_notice = if scene.width == 800. && scene.dpi == 96 {
+        Some(capture_overview_notice(view, raw, scene, output, cx).await?)
+    } else {
+        None
+    };
     let gpu = raw.update(cx, |_, window, _| {
         window.gpu_specs().map(|gpu| format!("{gpu:?}"))
     })?;
@@ -309,9 +324,143 @@ pub(super) async fn capture(
             "lyrics_returned_focus": focus_returned,
             "queue_after_lyrics": after_lyrics,
             "wave_exhausted_status": WAVE_EXHAUSTED,
+            "wave_notice": notice,
+            "overview_wave_notice": overview_notice,
         }))?,
     )?;
     Ok(())
+}
+
+async fn capture_overview_notice(
+    view: WindowHandle<MainView>,
+    raw: AnyWindowHandle,
+    scene: Scene,
+    output: &Path,
+    cx: &mut AsyncApp,
+) -> gpui::Result<Value> {
+    activate_control(raw, SPACE, cx)?;
+    draw(raw, scene, None, cx)?;
+    move_menu_cursor(raw, "up", 1, cx)?;
+    wait_until(
+        raw,
+        cx,
+        "Редакционный обзор с локальной волной",
+        |tree, _| {
+            (node_label(tree, SPACE) == Some("Источники музыки · Вся музыка")
+                && node_label(tree, MODE) == Some("Режим главной · Обзор")
+                && node(tree, "home-editorial-wave").is_some()
+                && node(tree, WAVE).is_some())
+            .then_some(())
+        },
+    )
+    .await?;
+    activate_control(raw, WAVE, cx)?;
+    wait_until(
+        raw,
+        cx,
+        "Очередь локальной волны из Обзора",
+        |tree, _| node(tree, "right-panel-close").is_some().then_some(()),
+    )
+    .await?;
+    activate_control(raw, "right-panel-close", cx)?;
+    wait_until(
+        raw,
+        cx,
+        "Возврат к волне в Обзоре",
+        |tree, _| {
+            (node(tree, "right-panel-close").is_none() && node(tree, WAVE).is_some()).then_some(())
+        },
+    )
+    .await?;
+    focus_control(raw, WAVE, cx)?;
+    let exhausted = wait_until(
+        raw,
+        cx,
+        "Исчерпание локальной волны в Обзоре",
+        |tree, _| (node_label(tree, STATUS) == Some(WAVE_EXHAUSTED)).then_some(()),
+    )
+    .await;
+    let tree = frame(raw, scene, output, "local-overview-wave-exhausted", cx)?;
+    exhausted?;
+    check_wave_notice(
+        view,
+        &tree,
+        &output.join("local-overview-wave-exhausted-geometry.json"),
+        [WAVE, "home-open-for-you"],
+        WAVE,
+        cx,
+    )
+}
+
+fn check_wave_notice(
+    view: WindowHandle<MainView>,
+    tree: &Value,
+    report_path: &Path,
+    expected_controls: [&str; 2],
+    expected_focus: &str,
+    cx: &mut AsyncApp,
+) -> gpui::Result<Value> {
+    let (geometry, scroll) = view.update(cx, |view, window, _| {
+        (
+            view.home_mix_status_geometry_for_capture(window),
+            view.home_scroll_offset_for_capture(),
+        )
+    })?;
+    let fully_visible = geometry.is_some_and(|(text, clip)| {
+        text.size.width > gpui::px(0.)
+            && text.size.height > gpui::px(0.)
+            && text.left() >= clip.left()
+            && text.top() >= clip.top()
+            && text.right() <= clip.right()
+            && text.bottom() <= clip.bottom()
+    });
+    let rect = |bounds: Bounds<Pixels>| {
+        [bounds.left(), bounds.top(), bounds.right(), bounds.bottom()].map(f32::from)
+    };
+    let count = tree["nodes"].as_object().map_or(0, |nodes| {
+        nodes
+            .values()
+            .filter(|item| item["aria"]["label"] == WAVE_EXHAUSTED)
+            .count()
+    });
+    let is_status = node(tree, STATUS).is_some_and(|node| node["aria"]["role"] == "Status");
+    let focus = tree["gpui_focus"]
+        .as_str()
+        .and_then(|id| tree["nodes"][id]["element_id"].as_str());
+    let controls = expected_controls.map(|id| {
+        node(tree, id).is_some_and(|node| {
+            node["aria"]["role"] == "Button"
+                && node["aria"]["on_action"]
+                    .as_array()
+                    .is_some_and(|actions| actions.iter().any(|action| action == "Click"))
+        })
+    });
+    let expected_focus = format!("Name({expected_focus:?})");
+    let report = json!({
+        "text_bounds_dip": geometry.map(|(text, _)| rect(text)),
+        "first_viewport_dip": geometry.map(|(_, clip)| rect(clip)),
+        "fully_visible": fully_visible,
+        "scroll_dip": scroll,
+        "status_count": count,
+        "status_role": is_status,
+        "focus": focus,
+        "action_ids": expected_controls,
+        "actions_available": controls,
+    });
+    fs::write(report_path, serde_json::to_vec_pretty(&report)?)?;
+    if !fully_visible
+        || scroll.abs() >= 0.5
+        || count != 1
+        || !is_status
+        || focus != Some(expected_focus.as_str())
+        || controls != [true, true]
+    {
+        return Err(io::Error::other(format!(
+            "Сообщение волны не прошло проверку первого экрана: {report}"
+        ))
+        .into());
+    }
+    Ok(report)
 }
 
 async fn check_direct_local_like(
