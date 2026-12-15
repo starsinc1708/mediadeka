@@ -258,6 +258,25 @@ fn http_original_denies_unpinned_expired_or_missing_rights_without_a_connection(
     external["url"] = json!("http://192.0.2.1/original");
     fs::write(&manifest, serde_json::to_vec(&external).unwrap()).unwrap();
     assert!(preview(&manifest).is_err());
+    external["url"] = json!("https://example.org/track.flac");
+    assert!(owned_http::Reviewed::parse(serde_json::to_vec(&external).unwrap()).is_err());
+    external["transport"] = json!("owned-https");
+    let remote = load_preview(&manifest, &external);
+    assert!(!remote.sources.is_empty());
+    assert!(submit(profile.path(), &approved).is_err());
+    for rejected in [
+        "http://example.org/track.flac",
+        "https://127.0.0.1/track.flac",
+        "https://media.local/track.flac",
+        "https://example.org:8080/track.flac",
+        "https://user@example.org/track.flac",
+        "https://example.org/track.flac?key=private",
+        "https://example.org/track.flac#fragment",
+        "https://example.org/one/../track.flac",
+    ] {
+        external["url"] = json!(rejected);
+        assert!(owned_http::Reviewed::parse(serde_json::to_vec(&external).unwrap()).is_err());
+    }
 
     let approved = load_preview(&manifest, &current);
     let saved = install_catalog(profile.path(), &approved, &approved.catalog_digest).unwrap();
@@ -376,10 +395,7 @@ fn http_original_retries_in_a_fresh_process_and_imports_exactly_once() {
         let [saved] = saved.as_slice() else {
             panic!("Expected one saved HTTP source");
         };
-        assert_eq!(
-            saved.label,
-            "HTTP · Mediadeka fixture author · generated-original"
-        );
+        assert_eq!(saved.label, "Mediadeka fixture author · generated-original");
         let preview = load_catalog(&profile, &saved.pin).unwrap();
         let origin = preview.owned_http.as_ref().unwrap();
         assert_eq!(
@@ -468,4 +484,36 @@ fn http_original_retries_in_a_fresh_process_and_imports_exactly_once() {
     assert!(list_catalogs(profile.path()).unwrap().is_empty());
     assert!(playable(profile.path(), id).is_ok());
     assert_idle(&listener);
+}
+
+#[test]
+#[ignore = "live HTTPS transfer of the project's generated tone with bundled libmpv"]
+fn https_original_imports_the_pinned_public_fixture_and_survives_revocation() {
+    let profile = tempfile::tempdir().unwrap();
+    let manifest = profile.path().join("approved.json");
+    let mut document = grant(&witness(), 1);
+    document["transport"] = json!("owned-https");
+    document["url"] = json!(
+        "https://raw.githubusercontent.com/starsinc1708/mediadeka/ef540d412bb715f255e47408ebf2c9a32dd6d6d2/app2/tests/torrent_acquisition_chain/two.flac"
+    );
+    document["edition"] = json!("Mediadeka loopback");
+    assert_eq!(
+        document["sha256"],
+        "e5127a805fffac941db13dbcead4a97dd3ae4ffc1b3fdb5351d4aa3dc9f431c9"
+    );
+    let pin = hex(&digest(&serde_json::to_vec(&document).unwrap()));
+    let reviewed = load_preview(&manifest, &document);
+    let saved = install_catalog(profile.path(), &reviewed, &pin).unwrap();
+    fs::remove_file(manifest).unwrap();
+    let approved = load_catalog(profile.path(), &saved.pin).unwrap();
+    let ids = submit(profile.path(), &approved).unwrap();
+    wait_for(profile.path(), ids[0], JobState::Imported);
+    assert_eq!(submit(profile.path(), &approved).unwrap(), ids);
+    revoke_catalog(profile.path(), &saved.pin).unwrap();
+    assert!(submit(profile.path(), &approved).is_err());
+    let store = Store::open(profile.path()).unwrap();
+    assert!(store.accounts().unwrap().is_empty());
+    assert_eq!(store.local_library_tracks().unwrap().len(), 1);
+    let track = playable(profile.path(), ids[0]).unwrap();
+    assert_eq!(fs::read(track.library_file().unwrap()).unwrap(), FLAC);
 }

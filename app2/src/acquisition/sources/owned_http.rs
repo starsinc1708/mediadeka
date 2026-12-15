@@ -24,6 +24,7 @@ const MAX_AUDIO_BYTES: u64 = 512 * 1024 * 1024;
 #[serde(rename_all = "kebab-case")]
 enum Transport {
     OwnedHttp,
+    OwnedHttps,
 }
 
 #[derive(Deserialize)]
@@ -71,22 +72,31 @@ impl Reviewed {
         }
         let grant: Grant =
             serde_json::from_slice(&document).map_err(|_| "Invalid HTTP original grant")?;
-        let Transport::OwnedHttp = grant.transport;
         let endpoint = Url::parse(&grant.url).map_err(|_| "Invalid HTTP original URL")?;
-        if endpoint.scheme() != "http"
-            || !matches!(endpoint.host(), Some(Host::Ipv4(ip)) if ip == Ipv4Addr::LOCALHOST)
-            || endpoint
-                .port_or_known_default()
-                .is_none_or(|port| port == 0)
-            || !endpoint.username().is_empty()
-            || endpoint.password().is_some()
-            || endpoint.query().is_some()
-            || endpoint.fragment().is_some()
-            || endpoint.as_str() != grant.url
-        {
-            return Err(
-                "Use an exact 127.0.0.1 HTTP URL without credentials or URL parameters".into(),
-            );
+        if endpoint.as_str() != grant.url {
+            return Err("Supply the exact canonical URL of the original".into());
+        }
+        match grant.transport {
+            Transport::OwnedHttps => {
+                super::NetworkCatalogEndpoint::parse(&grant.url)?;
+            }
+            Transport::OwnedHttp => {
+                if endpoint.scheme() != "http"
+                    || !matches!(endpoint.host(), Some(Host::Ipv4(ip)) if ip == Ipv4Addr::LOCALHOST)
+                    || endpoint
+                        .port_or_known_default()
+                        .is_none_or(|port| port == 0)
+                    || !endpoint.username().is_empty()
+                    || endpoint.password().is_some()
+                    || endpoint.query().is_some()
+                    || endpoint.fragment().is_some()
+                {
+                    return Err(
+                        "Use an exact 127.0.0.1 HTTP URL without credentials or URL parameters"
+                            .into(),
+                    );
+                }
+            }
         }
         if grant.schema != 1
             || grant.epoch <= 0
@@ -249,17 +259,20 @@ impl Reviewed {
             check()
         };
         check()?;
-        let agent: Agent = Agent::config_builder()
+        let config = Agent::config_builder()
             .proxy(None)
             .max_redirects(0)
             .max_idle_connections(0)
             .max_response_header_size(16 * 1024)
+            .timeout_resolve(Some(Duration::from_secs(2)))
             .timeout_connect(Some(Duration::from_secs(3)))
             .timeout_recv_response(Some(Duration::from_secs(5)))
             .timeout_per_read(Some(Duration::from_secs(3)))
-            .timeout_recv_body(Some(Duration::from_secs(600)))
-            .build()
-            .into();
+            .timeout_recv_body(Some(Duration::from_secs(600)));
+        let agent = match self.grant.transport {
+            Transport::OwnedHttp => Agent::new_with_config(config.build()),
+            Transport::OwnedHttps => super::network::public_agent(config.https_only(true).build()),
+        };
         let mut response = agent
             .get(self.endpoint.as_str())
             .header("accept-encoding", "identity")
@@ -393,7 +406,7 @@ pub(in crate::acquisition) fn revoke(profile: &Path, pin: &str) -> Result<bool, 
 }
 
 fn grant_label(owner: &str, grant_id: &str) -> String {
-    format!("HTTP · {owner} · {grant_id}")
+    format!("{owner} · {grant_id}")
 }
 
 fn valid_text(value: &str, limit: usize) -> bool {
