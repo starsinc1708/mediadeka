@@ -116,6 +116,9 @@ pub(super) async fn capture(
         directory.join("filtered-selection.json"),
         serde_json::to_vec_pretty(&steps)?,
     )?;
+    filters::activate(raw, filters::SEARCH, cx)?;
+    filters::activate(raw, "music-filter-clear", cx)?;
+    filters::key(raw, "escape", cx)?;
     view.update(cx, |view, window, cx| {
         view.reset_library_location_for_capture(cx);
         view.sample_library_for_capture(sound, window, cx);
