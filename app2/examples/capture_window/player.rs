@@ -664,6 +664,35 @@ async fn verify_mini_scene(
     )?;
     println!("мини-плеер{suffix}: режимы {modes:?}");
     if restart {
+        let mut placement = mini.update(cx, |_, window, _| {
+            native_dpi_change(
+                window,
+                Scene {
+                    width: 360.,
+                    height: 152.,
+                    ..scene
+                },
+            )
+        })??;
+        placement.rect.left -= 42;
+        placement.rect.right -= 42;
+        placement.rect.top -= 24;
+        placement.rect.bottom -= 24;
+        placement.apply();
+        let deadline = Instant::now() + Duration::from_secs(6);
+        let moved = loop {
+            let (_, bounds) = window
+                .update(cx, |view, _, cx| view.mini_player_state_for_capture(cx))?
+                .ok_or_else(|| io::Error::other("Мини-плеер закрылся при перемещении."))?;
+            if bounds.size == gpui::size(px(360.), px(152.)) && bounds.origin != origin {
+                break [f32::from(bounds.origin.x), f32::from(bounds.origin.y)];
+            }
+            require(
+                Instant::now() < deadline,
+                &format!("Мини-плеер не принял новые координаты и размер: {bounds:?}"),
+            )?;
+            timer.timer(Duration::from_millis(20)).await;
+        };
         window.update(cx, |view, _, cx| {
             view.toggle_mini_player_pin_for_capture(cx)
         })?;
@@ -686,13 +715,20 @@ async fn verify_mini_scene(
             reopened["mode"] == "minimal"
                 && reopened["pinned"] == true
                 && reopened["topmost"] == true
-                && reopened["size"] == json!([320., 128.]),
-            &format!("Перезапуск не восстановил режим и закрепление: {reopened}"),
+                && reopened["size"] == json!([360., 152.])
+                && moved.iter().enumerate().all(|(axis, value)| {
+                    reopened["origin"][axis]
+                        .as_f64()
+                        .is_some_and(|actual| (actual - f64::from(*value)).abs() <= 1.)
+                }),
+            &format!("Не восстановлены режим, закрепление или геометрия {moved:?}: {reopened}"),
         )?;
         std::fs::write(
             output.join("mini-restart.json"),
             serde_json::to_vec_pretty(&json!({
                 "pin_before_restart": pin,
+                "moved_origin": moved,
+                "resized_dip": [360, 152],
                 "restored": reopened,
             }))?,
         )?;
