@@ -1,4 +1,7 @@
-use std::{collections::BTreeMap, sync::atomic::AtomicBool};
+use std::{
+    collections::BTreeMap,
+    sync::atomic::{AtomicBool, Ordering},
+};
 
 use serde_json::Value;
 use ureq::Agent;
@@ -22,6 +25,25 @@ pub(in crate::music::links) struct AppleCatalogDetail {
 }
 
 impl AppleCatalogDetail {
+    fn fill_from_public_page(
+        &mut self,
+        slots: Result<BTreeMap<(u32, u32), PlaylistTrack>>,
+        disc_count: Option<u32>,
+    ) -> Result<()> {
+        let slots = match slots {
+            Ok(slots) => slots,
+            Err(error @ LookupError::Cancelled) => return Err(error),
+            Err(_) => return Ok(()),
+        };
+        let (positions, tracks): (Vec<_>, Vec<_>) = slots.into_iter().unzip();
+        if complete_positions(&positions, disc_count) {
+            self.positions = positions;
+            self.meta.tracks = tracks;
+            self.partial = false;
+        }
+        Ok(())
+    }
+
     fn strict(mut self) -> PublicMetadata {
         if self.partial {
             self.meta.tracks.clear();
@@ -82,16 +104,14 @@ fn read_catalog(
         && !items(&data["results"]).any(|row| album_track(row, link))
         && let Some(album) = album_row(&data["results"], link)
         && let Some(track_count) = number(&album["trackCount"]).filter(|n| (1..=200).contains(n))
-        && let Ok(slots) = http::html(agent, link, cancelled, |body| {
-            public_album_tracks(body, link, track_count).ok_or(LookupError::Missing)
-        })
     {
-        let (positions, tracks): (Vec<_>, Vec<_>) = slots.into_iter().unzip();
-        if complete_positions(&positions, number(&album["discCount"])) {
-            detail.positions = positions;
-            detail.meta.tracks = tracks;
-            detail.partial = false;
-        }
+        let slots = http::html(agent, link, cancelled, |body| {
+            public_album_tracks(body, link, track_count).ok_or(LookupError::Missing)
+        });
+        detail.fill_from_public_page(slots, number(&album["discCount"]))?;
+    }
+    if cancelled.load(Ordering::Relaxed) {
+        return Err(LookupError::Cancelled);
     }
     Ok(detail)
 }
@@ -311,7 +331,7 @@ fn complete_positions(positions: &[(u32, u32)], declared_discs: Option<u32>) -> 
         } else {
             disc.checked_add(1) == Some(next_disc) && next_track == 1
         };
-        if !consecutive {
+        if next_disc == 0 || !consecutive {
             return false;
         }
         (disc, track) = (next_disc, next_track);
@@ -364,13 +384,30 @@ mod tests {
                 "<script type=\"application/json\" id=\"serialized-server-data\">{response}</script>"
             )
         };
-        let slots = public_album_tracks(&html(&page), &link, 2).unwrap();
-        let positions: Vec<_> = slots.keys().copied().collect();
-        assert!(complete_positions(&positions, Some(2)));
-        assert_eq!(positions, [(1, 1), (2, 1)]);
+        let lookup = json!({"results":[{
+            "wrapperType":"collection", "collectionType":"Album", "collectionId":1234,
+            "collectionName":"Album", "artistName":"Artist", "trackCount":2
+        }]});
+        let mut detail = apple_catalog_result(&lookup, &link, "fr").unwrap();
         assert_eq!(
-            slots
-                .into_values()
+            detail.fill_from_public_page(Err(LookupError::Cancelled), Some(2)),
+            Err(LookupError::Cancelled)
+        );
+        assert!(detail.partial);
+        assert!(detail.meta.tracks.is_empty());
+        detail
+            .fill_from_public_page(
+                public_album_tracks(&html(&page), &link, 2).ok_or(LookupError::Missing),
+                Some(2),
+            )
+            .unwrap();
+        assert!(!detail.partial);
+        assert_eq!(detail.positions, [(1, 1), (2, 1)]);
+        assert_eq!(
+            detail
+                .meta
+                .tracks
+                .into_iter()
                 .map(|track| track.id)
                 .collect::<Vec<_>>(),
             ["8", "9"]
@@ -463,6 +500,7 @@ mod tests {
     #[test]
     fn apple_track_count_cannot_prove_missing_slots_or_discs() {
         let link = public_link("https://music.apple.com/fr/album/1234").unwrap();
+        assert!(!complete_positions(&[(0, 1), (1, 1)], Some(1)));
         let response = |second: (u32, u32), discs: Option<u32>| {
             json!({"results": [
                 {"wrapperType":"collection", "collectionType":"Album", "collectionId":1234,
