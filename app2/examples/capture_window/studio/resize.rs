@@ -550,6 +550,13 @@ fn inspect_sidebar_footer(
         let base_name = format!("{stem}-before.png");
         base.save(output.join(&base_name))?;
         let target = named(id);
+        window.update(cx, |_, window, cx| window.focus_next(cx))?;
+        let entry = snapshot(raw, cx)?;
+        let entry = focused(&entry)
+            .filter(|entry| *entry != target)
+            .ok_or_else(|| {
+                io::Error::other("Перед переходом по Tab нужен отдельный элемент с фокусом.")
+            })?;
         focus(raw, &target, cx)?;
         let frame = render_image(raw, scene, cx)?;
         let tree = accessibility(raw, &output.join(format!("{stem}-a11y.json")), cx)?;
@@ -563,6 +570,7 @@ fn inspect_sidebar_footer(
         observations.push(json!({
             "client_px": [scene.width as u32, scene.height as u32],
             "element": id,
+            "keyboard_entry": entry,
             "unfocused_frame": base_name,
             "frame": name,
             "player_bounds_dip": bounds,
