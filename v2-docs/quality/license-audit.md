@@ -16,6 +16,7 @@ sources:
   - scripts/Build-Desktop-Release.sh
   - scripts/Check-Desktop-Release.sh
   - scripts/Check-Desktop-Runtime-Sources.py
+  - scripts/Check-Windows-Beta.py
   - scripts/Build-Release.ps1
   - scripts/Relocate-MacOS-Libraries.py
   - .github/workflows/linux-macos.yml
@@ -72,9 +73,9 @@ used_by: []
 | Mediadeka | `842d9c52` | MIT | `linked` | `LICENSE` в корне | Подтвердить выбранную лицензию продукта |
 | FFmpeg, macOS | 7.1.5, `--disable-gpl --disable-nonfree --disable-version3` | LGPL-2.1-or-later | `bundled` dylibs | В пакете есть LGPL-текст, `ffmpeg-source.json` и исходники | Подтвердить полноту уведомлений и исходников |
 | FFmpeg, Linux | 6.1.1 из Ubuntu 24.04 `libav*-dev` | Заявлено GPL-2.0-or-later, пакет собран с `--enable-gpl` | `linked` в `libmpv.so.2` | DEB не содержит FFmpeg; зависит от системных `libav*` | Какие условия применяются к динамической зависимости и что писать в release notes |
-| FFmpeg, Windows | Внутри `libmpv-2.dll` из `mpv-dev-lgpl` | Заявлено LGPL; версия и configure flags не зафиксированы | `bundled` внутри DLL | ZIP не содержит лицензию и исходники FFmpeg | Подтвердить версию, flags, уведомления и исходники |
+| FFmpeg, Windows | `N-129133-g1328c5613` внутри `libmpv-2.dll` | Заявлено LGPL; флаги зафиксированы для соседнего upstream EXE | `bundled` внутри DLL | Beta включает уведомления и отдельный архив исходников | Подтвердить достаточность уведомлений, исходников и рецептов |
 | mpv / libmpv, Linux и macOS | 0.40.0, `-Dgpl=false` | LGPL-2.1-or-later | `bundled` shared library | Есть `libmpv-LICENSE.LGPL` и tarball mpv | Подтвердить достаточность исходников и возможности замены |
-| mpv / libmpv, Windows | git `b7339522cd` из `zhongfly/mpv-winbuild`, ассет `mpv-dev-lgpl` | Заявлено LGPL | `bundled` DLL | Только SHA-256 архива и DLL; лицензии нет | Подтвердить источник, уведомления и исходники |
+| mpv / libmpv, Windows | git `b7339522cd` из `zhongfly/mpv-winbuild`, ассет `mpv-dev-lgpl` | Заявлено LGPL | `bundled` DLL | Beta включает upstream-тексты и отдельные исходники mpv и двух рецептов сборки | Подтвердить достаточность комплекта |
 | Aubio | 0.4.9 | Заявлено GPL-3.0-or-later | Не включён; предлагается | Технически возможно `linked` или `subprocess` | Допустимо ли использование и на каких условиях |
 | Essentia | 2.1-beta | Заявлено AGPL-3.0-or-later | Не включён; предлагается | Технически возможно `bundled`/`subprocess` | Допустимо ли использование в продукте |
 | MusiCNN / MTG weights | Артефакты `essentia-models` | Заявлено CC BY-NC-SA 4.0 | `weights` | Нужна атрибуция UPF/MTG | Допустима ли поставка и для какого использования |
@@ -102,6 +103,8 @@ used_by: []
   пакет не входит: `Depends` указывает на системные `libavcodec60`,
   `libavfilter9`, `libavformat60`, `libavutil58`, `libswresample4` и
   `libswscale7` Ubuntu 24.04, собранные с `--enable-gpl`.
+  Флаг присутствует в `debian/rules` исходного пакета Ubuntu 6.1.1.
+  [Исходный пакет Ubuntu Noble](https://packages.ubuntu.com/noble/video/ffmpeg).
 - Windows Beta использует закреплённый `libmpv-2.dll` из ассета
   `mpv-dev-lgpl`. Из DLL извлекается строка версии FFmpeg
   `N-129133-g1328c5613`. В том же upstream-job для упаковки извлечён
@@ -154,17 +157,28 @@ python3 scripts/Check-Desktop-Runtime-Sources.py macos <распакованны
   проверяются `--disable-gpl --disable-nonfree --disable-version3` без
   противоречащих флагов включения. Это проверка сохранённых параметров, не
   новая аттестация бинарников.
-- Windows: [сценарий Beta](../integrations/release-updates.md#повторная-сборка-и-проверка)
-  сверяет хеш DLL и наличие уведомлений в установленном комплекте.
-  `build-info.json` указывает SHA-256 архивов и URL соседнего артефакта
-  FFmpeg. Для измерения configure flags скачайте этот артефакт,
-  сверьте хеш, распакуйте в отдельный каталог и запустите
-  `ffmpeg.exe -version`.
+- Windows: [проверка дистрибутива Beta](../integrations/release-updates.md#повторная-сборка-и-проверка)
+  сверяет ZIP, setup, хеш DLL, четыре архива исходников и байты семи
+  upstream-текстов с исходными архивами. После изолированной установки
+  `verify-dist --installed` сверяет весь payload setup с ZIP.
+  `build-info.json` содержит версию
+  и наблюдавшиеся флаги соседнего артефакта FFmpeg и указывает его URL и
+  хеш. Для повтора измерения на согласованном стенде сверяют хеш этого
+  артефакта и сохраняют вывод `ffmpeg.exe -version`.
 
 На синтетических распакованных деревьях проверены оба формата, изменённый
 SHA-256, отсутствующие и нулевые файлы, символьная ссылка вместо уведомления,
-невалидные манифесты и конфликтующие флаги. Реальные пакеты в этом срезе не
-пересобирались и не проверялись.
+невалидные манифесты и конфликтующие флаги. Для предварительного Windows
+пакета `17897b35c6c9e2ee7f572d11c47bcd6bc26e70a9` сверены восемь сумм,
+включая четыре исходных архива, и семь upstream-текстов. В самой DLL
+найдена версия `N-129133-g1328c5613`. Реальные Linux DEB и macOS ZIP
+из [CI PR #156](https://github.com/starsinc1708/mediadeka/actions/runs/49476131847)
+на `f4e4ce660a10e9a5043aefd27a7d18ac42f6b49c` прошли проверку источников
+и хешей. В закреплённом соседнем Windows EXE та же строка версии и флаги
+проверены чтением встроенной конфигурации. DEB содержит шесть зависимостей `libav*` и
+`libsw*` в `Depends`, а ZIP macOS содержит FFmpeg 7.1.5 с сохранённой
+командой сборки и исходным архивом. Повтор на итоговом RC2 остаётся
+критерием TIM-176.
 
 Эти проверки подтверждают наличие файлов и совпадение архивов с записанными
 хешами, но не полноту уведомлений, соответствие исходников установленным

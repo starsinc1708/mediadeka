@@ -329,11 +329,11 @@ pub(crate) enum Repeat {
 
 #[derive(Default)]
 pub(crate) struct Playback {
-    #[cfg(feature = "capture")]
+    #[cfg(any(test, feature = "capture"))]
     silent_capture: bool,
-    #[cfg(feature = "capture")]
+    #[cfg(any(test, feature = "capture"))]
     silent_pause_attempts: u64,
-    #[cfg(feature = "capture")]
+    #[cfg(any(test, feature = "capture"))]
     silent_volume_commands: Vec<f64>,
     worker: Option<Worker>,
     listening_events: Vec<ListeningEvent>,
@@ -375,6 +375,14 @@ pub(crate) struct Playback {
 impl Playback {
     pub(crate) fn new() -> Self {
         Self::default()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn without_audio_worker() -> Self {
+        Self {
+            silent_capture: true,
+            ..Self::default()
+        }
     }
 
     #[cfg(feature = "capture")]
@@ -886,6 +894,9 @@ impl Playback {
         plan: Arc<CollectionPlan>,
         progress: CollectionProgress,
     ) {
+        if self.video_holds_audio {
+            return;
+        }
         let Some(index) = progress.resume_index(&plan) else {
             self.frame.error = Some(crate::tr!("playback.audio-unavailable").into());
             return;
@@ -911,6 +922,9 @@ impl Playback {
         collection: Option<CollectionListening>,
         position: f64,
     ) {
+        if self.video_holds_audio {
+            return;
+        }
         if entries.get(index).is_none_or(|entry| !entry.is_playable()) {
             self.frame.error = Some(crate::tr!("playback.audio-unavailable").into());
             return;
@@ -937,6 +951,9 @@ impl Playback {
     }
 
     fn shuffle_inner(&mut self, entries: Vec<QueueEntry>, collection: Option<CollectionListening>) {
+        if self.video_holds_audio {
+            return;
+        }
         if entries.iter().all(|entry| !entry.is_playable()) {
             self.frame.error = Some(crate::tr!("playback.audio-unavailable").into());
             return;
@@ -963,6 +980,9 @@ impl Playback {
         automatic_from: Option<usize>,
         launch: ListeningLaunch,
     ) -> bool {
+        if self.video_holds_audio {
+            return false;
+        }
         self.report_collection_progress(false, true);
         if !self.queue.select(index) {
             return false;
@@ -1090,6 +1110,9 @@ impl Playback {
     }
 
     pub(crate) fn next(&mut self) {
+        if self.video_holds_audio {
+            return;
+        }
         if let Some(next) = self.queue.next(self.repeat == Repeat::All) {
             if !self.frame.completed {
                 if self.reported_generation == Some(self.generation)
@@ -1129,7 +1152,7 @@ impl Playback {
     }
 
     pub(crate) fn seek(&mut self, seconds: f64) {
-        if seconds.is_finite() && self.seekable() {
+        if !self.video_holds_audio && seconds.is_finite() && self.seekable() {
             let seconds = seconds.max(0.).min(self.duration().unwrap_or(f64::MAX));
             self.send(Command::Seek(seconds));
         }
@@ -1715,7 +1738,7 @@ impl Playback {
     }
 
     fn send(&mut self, command: Command) {
-        #[cfg(feature = "capture")]
+        #[cfg(any(test, feature = "capture"))]
         if self.silent_capture {
             assert!(self.worker.is_none());
             match command {

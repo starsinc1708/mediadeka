@@ -53,18 +53,26 @@ const SCENES: [Scene; 2] = [
     },
 ];
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SelectionCheck {
+    Retry,
+    Preview,
+}
+
 pub(super) fn run_stage_four(mut arguments: impl Iterator<Item = OsString>) -> gpui::Result<()> {
     let usage = || {
         io::Error::other(
-            "--library-stage4 <каталог кадров> [[профиль Spotify] [wide] | selection-retry]",
+            "--library-stage4 <каталог кадров> [[профиль Spotify] [wide] | selection-retry | selection-preview]",
         )
     };
     let output = arguments.next().map(PathBuf::from).ok_or_else(usage)?;
     let profile_or_size = arguments.next();
-    let selection_retry = profile_or_size
-        .as_deref()
-        .is_some_and(|value| value == "selection-retry");
-    let (spotify_profile, wide) = if selection_retry {
+    let selection_check = match profile_or_size.as_deref().and_then(|value| value.to_str()) {
+        Some("selection-retry") => Some(SelectionCheck::Retry),
+        Some("selection-preview") => Some(SelectionCheck::Preview),
+        _ => None,
+    };
+    let (spotify_profile, wide) = if selection_check.is_some() {
         (None, false)
     } else if profile_or_size
         .as_deref()
@@ -119,7 +127,14 @@ pub(super) fn run_stage_four(mut arguments: impl Iterator<Item = OsString>) -> g
                     ..SCENES[0]
                 },
             ];
-            for (index, scene) in scenes.into_iter().enumerate() {
+            let preview_scenes = [scenes[0], scenes[1], SCENES[1]];
+            let preview_only = selection_check == Some(SelectionCheck::Preview);
+            let scenes: &[Scene] = if preview_only {
+                &preview_scenes
+            } else {
+                &scenes
+            };
+            for (index, &scene) in scenes.iter().enumerate() {
                 let stand = Stand::start(&[super::stand::ALPHA, super::stand::BETA]);
                 stand.release(usize::MAX);
                 if let Err(error) = capture_library(
@@ -128,14 +143,14 @@ pub(super) fn run_stage_four(mut arguments: impl Iterator<Item = OsString>) -> g
                     &sound,
                     spotify_profile.as_deref(),
                     &stand,
-                    selection_retry,
+                    selection_check,
                     cx,
                 )
                 .await
                 {
                     fail(error);
                 }
-                if index + 1 < scenes.len() {
+                if !preview_only && index + 1 < scenes.len() {
                     let seeded = MainView::seed_stale_local_state_for_capture(
                         stale_playlist.clone(),
                         stale_liked.clone(),
@@ -170,7 +185,7 @@ async fn capture_library(
     sound: &Path,
     spotify_profile: Option<&Path>,
     stand: &Stand,
-    selection_retry: bool,
+    selection_check: Option<SelectionCheck>,
     cx: &mut AsyncApp,
 ) -> gpui::Result<()> {
     let directory = output.join(scene.name);
@@ -210,7 +225,12 @@ async fn capture_library(
             .timer(Duration::from_millis(25))
             .await;
     }
-    if selection_retry {
+    if selection_check == Some(SelectionCheck::Preview) {
+        let result = mass::capture_remote_preview(view, scene, &directory, sound, stand, cx).await;
+        view.update(cx, |_, window, _| window.remove_window())?;
+        return result;
+    }
+    if selection_check == Some(SelectionCheck::Retry) {
         let selection_result = selection::capture(view, scene, &directory, sound, cx).await;
         if selection_result.is_err() {
             filters::key(raw, "escape", cx)?;

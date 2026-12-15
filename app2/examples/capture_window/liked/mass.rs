@@ -6,12 +6,13 @@ use std::{
 
 use gpui::{AnyWindowHandle, AsyncApp, WindowHandle};
 use mediadeka::MainView;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::super::{
     Scene, draw,
     sound::{accessibility, node},
     stand::{ALPHA, BETA, Stand},
+    studio::{focused, named},
 };
 use super::{ctrl_click, filters, frame, selection, wait_library_snapshot};
 
@@ -23,6 +24,7 @@ const DESTINATIONS: &str = "library-selection-playlist";
 const JELLYFIN_PLAYLIST: &str = "library-selection-playlist-remote-0";
 const CANCEL: &str = "library-selection-playlist-cancel";
 const CONFIRM: &str = "library-selection-playlist-confirm";
+const PREVIEW: &str = "library-selection-playlist-preview";
 
 pub(super) async fn capture_local_playlist(
     view: WindowHandle<MainView>,
@@ -110,16 +112,13 @@ pub(super) async fn capture_local_playlist(
     Ok(())
 }
 
-pub(super) async fn capture_remote_partial(
+async fn prepare_remote_selection(
     view: WindowHandle<MainView>,
     scene: Scene,
-    output: &Path,
     sound: &Path,
     stand: &Stand,
     cx: &mut AsyncApp,
-) -> gpui::Result<()> {
-    let directory = output.join("mass-remote");
-    fs::create_dir_all(&directory)?;
+) -> gpui::Result<String> {
     view.update(cx, |view, window, cx| {
         view.reset_library_location_for_capture(cx);
         view.sample_library_for_capture(sound, window, cx)
@@ -151,6 +150,104 @@ pub(super) async fn capture_remote_partial(
         ))
         .into());
     }
+    Ok(profile)
+}
+
+pub(super) async fn capture_remote_preview(
+    view: WindowHandle<MainView>,
+    scene: Scene,
+    output: &Path,
+    sound: &Path,
+    stand: &Stand,
+    cx: &mut AsyncApp,
+) -> gpui::Result<()> {
+    let profile = prepare_remote_selection(view, scene, sound, stand, cx).await?;
+    let directory = output.join("mass-preview");
+    fs::create_dir_all(&directory)?;
+    let raw = raw(view);
+    select_tracks(view, scene, &STAND_TITLES, cx).await?;
+    let before = view.update(cx, |view, _, cx| {
+        view.playback_command_state_for_capture(cx)
+    })?;
+    let playlist = stand.playlist();
+    open_targets(view, cx, 1).await?;
+    activate_selection_control(view, JELLYFIN_PLAYLIST, cx)?;
+    let capture = |phase: &str, cx: &mut AsyncApp| -> gpui::Result<Value> {
+        frame(view, scene, &directory, phase, cx)?;
+        accessibility(raw, &directory.join(format!("{phase}-a11y.json")), cx)
+    };
+    let preview = capture("preview-open", cx)?;
+    if focused(&preview) != Some(named(CANCEL).as_str())
+        || !node(&preview, PREVIEW).is_some_and(|node| {
+            node["aria"]["label"]
+                .as_str()
+                .is_some_and(|label| label.ends_with("К добавлению: 2."))
+        })
+    {
+        return Err(io::Error::other(format!(
+            "Enter должен показать назначение двух записей и перенести фокус на «Отмена». Фокус: {:?}.",
+            focused(&preview)
+        ))
+        .into());
+    }
+    filters::key(raw, "tab", cx)?;
+    let confirmation = capture("preview-confirm-focused", cx)?;
+    if focused(&confirmation) != Some(named(CONFIRM).as_str()) {
+        return Err(io::Error::other("Tab не дошёл до подтверждения предпросмотра.").into());
+    }
+    filters::key(raw, "shift-tab", cx)?;
+    let cancel = capture("preview-cancel-focused", cx)?;
+    if focused(&cancel) != Some(named(CANCEL).as_str()) {
+        return Err(io::Error::other("Shift+Tab не вернул фокус кнопке отмены.").into());
+    }
+    filters::key(raw, "enter", cx)?;
+    let returned = capture("preview-canceled", cx)?;
+    let unchanged = view.update(cx, |view, _, cx| {
+        view.library_selection_for_capture(cx).0 == STAND_TITLES.len()
+            && view.playback_command_state_for_capture(cx) == before
+    })?;
+    let no_write = stand.appends().is_empty() && stand.playlist() == playlist;
+    if node(&returned, PREVIEW).is_some()
+        || focused(&returned) != Some(named(JELLYFIN_PLAYLIST).as_str())
+        || !no_write
+        || !unchanged
+    {
+        return Err(io::Error::other(format!(
+            "Отмена должна вернуть фокус назначению и сохранить выбор, очередь и плейлист. Фокус: {:?}, выбор и плеер: {unchanged}, записи отсутствуют: {no_write}.",
+            focused(&returned)
+        ))
+        .into());
+    }
+    fs::write(
+        directory.join("preview.json"),
+        serde_json::to_vec_pretty(&json!({
+            "scene": scene.name,
+            "dpi": scene.dpi,
+            "playlist_appends": stand.appends(),
+            "playback": before,
+            "selected": STAND_TITLES.len(),
+            "opened_focus": focused(&preview),
+            "confirm_focus": focused(&confirmation),
+            "returned_focus": focused(&returned),
+        }))?,
+    )?;
+    MainView::disconnect_jellyfin_stand_for_capture(profile)
+        .await
+        .map_err(io::Error::other)?;
+    Ok(())
+}
+
+pub(super) async fn capture_remote_partial(
+    view: WindowHandle<MainView>,
+    scene: Scene,
+    output: &Path,
+    sound: &Path,
+    stand: &Stand,
+    cx: &mut AsyncApp,
+) -> gpui::Result<()> {
+    let directory = output.join("mass-remote");
+    fs::create_dir_all(&directory)?;
+    let profile = prepare_remote_selection(view, scene, sound, stand, cx).await?;
     capture_remote_favorites(view, scene, output, stand, cx).await?;
     wait_library_snapshot(view, cx).await?;
     stand.fail_append_for(STAND_TRACKS[1]);

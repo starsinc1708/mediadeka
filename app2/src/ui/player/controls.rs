@@ -7,7 +7,10 @@ use gpui::{
 };
 use guise::{ActionIcon, IconName};
 
-use super::{ListeningRequested, PlayerBar, TrackMenuRequested, layout::Layout};
+use super::{
+    ListeningRequested, PlayerBar, TrackMenuRequested,
+    layout::{COVER_CONTROL_EXTRA, Layout},
+};
 use crate::ui::{
     components::{Activate, button, music::compact_control},
     design_system::{
@@ -171,7 +174,7 @@ impl PlayerBar {
             .on_activate(cx.listener(|_, _, _, cx| cx.emit(ListeningRequested)))
         };
         cover
-            .size(px(edge + 2.))
+            .size(px(edge + COVER_CONTROL_EXTRA))
             .flex_none()
             .rounded(px(7.))
             .justify_center()

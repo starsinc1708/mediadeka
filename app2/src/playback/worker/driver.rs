@@ -532,13 +532,23 @@ impl Driver {
                 self.clear_preparation();
                 self.frame.sleep_timer = None;
                 self.frame.sleep_halted = false;
-                let position = (self.opening.is_some()
-                    || self.file.is_some()
-                    || self.soloist.is_some()
-                    || self.dlna.active.is_some())
-                .then_some(self.frame.position);
+                let handoff = self.frame.handoff.take();
+                let position = handoff
+                    .map(|handoff| handoff.outgoing_position)
+                    .or_else(|| {
+                        (self.opening.is_some()
+                            || self.file.is_some()
+                            || self.soloist.is_some()
+                            || self.dlna.active.is_some())
+                        .then_some(self.frame.position)
+                    });
                 let stopped_remotely = self.stop_cast_for_video(reply.clone(), position);
                 let stopped = self.stop();
+                if let Some(handoff) = handoff {
+                    self.frame.position = handoff.outgoing_position;
+                    self.frame.duration = Some(handoff.outgoing_position).filter(|time| *time > 0.);
+                    self.frame.listened = handoff.outgoing_listened;
+                }
                 self.frame.renderer = None;
                 self.mpv = None;
                 self.frame.status = Status::Idle;
@@ -1193,6 +1203,45 @@ fn audio_observation_drops_unavailable_values_and_accepts_recovery() {
     assert_eq!(frame.sound.decoded_signal.as_ref(), Some(&signal));
     assert_eq!(frame.sound.output_signal, Some(signal));
     assert_eq!(frame.output.as_deref(), Some("wasapi"));
+}
+
+#[cfg(test)]
+#[test]
+fn video_stop_returns_the_position_of_the_adopted_occurrence() {
+    use crate::playback::transitions::TransitionHandoff;
+
+    for (adopted, expected) in [(true, 3.5), (false, 20.)] {
+        let mut driver = Driver {
+            frame: Frame {
+                handoff: Some(TransitionHandoff {
+                    entry_id: 2,
+                    outgoing_position: 20.,
+                    outgoing_listened: Duration::from_secs(12),
+                    source_revision: 0,
+                }),
+                position: 3.5,
+                duration: Some(90.),
+                ..Frame::default()
+            },
+            opening: Some(Instant::now()),
+            ..Driver::default()
+        };
+        let (commands, _) = mpsc::channel();
+        if adopted {
+            driver.handle(Command::AdoptTransition, &commands);
+        }
+        let (reply, stopped) = async_channel::bounded(1);
+        driver.handle(Command::StopForVideo(reply), &commands);
+
+        assert_eq!(
+            stopped.try_recv().unwrap().unwrap(),
+            Some(expected),
+            "adopted={adopted}"
+        );
+        assert!(driver.frame.handoff.is_none());
+        assert_eq!(driver.frame.position, expected);
+        assert_eq!(driver.frame.duration, Some(if adopted { 90. } else { 20. }));
+    }
 }
 
 #[cfg(test)]

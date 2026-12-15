@@ -1090,16 +1090,23 @@ async fn capture_combined(
     activate_control(raw, TOGGLE, cx)?;
     draw(raw, scene, None, cx)?;
     move_menu_cursor(raw, "end", 1, cx)?;
+    let heading = super::studio::named("settings-connections");
     let deadline = Instant::now() + Duration::from_secs(3);
     loop {
-        draw(raw, scene, None, cx)?;
-        if window.update(cx, |view, _, _| view.home_scroll_offset_for_capture())? < -124. {
+        let tree = super::studio::snapshot(raw, cx)?;
+        let offset = window.update(cx, |view, _, _| view.home_scroll_offset_for_capture())?;
+        if super::studio::focused(&tree) == Some(heading.as_str())
+            && node(&tree, "settings-connections")
+                .is_some_and(|node| node["aria"]["role"] == "Heading")
+            && offset.abs() <= 0.5
+        {
             break;
         }
         if Instant::now() >= deadline {
-            return Err(
-                io::Error::other("Раздел подключений остался вне области просмотра.").into(),
-            );
+            return Err(io::Error::other(
+                "Меню источников не открыло раздел подключений с фокусом на заголовке.",
+            )
+            .into());
         }
         cx.background_executor()
             .timer(Duration::from_millis(25))

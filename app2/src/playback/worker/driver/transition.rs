@@ -624,10 +624,14 @@ impl Driver {
             self.cancel_failed_incoming(error);
             return Ok(false);
         }
+        self.record_overlap_start(0.);
         let Some(Prepared::Crossfade { incoming, .. }) = &self.transition.prepared else {
             return Ok(false);
         };
-        if incoming.mpv.flag(c"paused-for-cache") == Some(true) {
+        let published_start = incoming.published_start();
+        if incoming.mpv.flag(c"paused-for-cache") == Some(true)
+            || (published_start.is_none() && !incoming.user_paused)
+        {
             self.cancel_transition();
             self.transition.attempted = true;
             return Ok(false);
@@ -650,11 +654,9 @@ impl Driver {
             self.cancel_transition();
             return Ok(false);
         }
-        self.record_overlap_start(0.);
         let Some(Prepared::Crossfade { incoming, source }) = self.transition.prepared.take() else {
             return Ok(false);
         };
-        let published_start = incoming.published_start();
         self.mpv = Some(incoming.mpv);
         self.promote(incoming.file, source, handoff, published_start);
         self.file_event(Event::Restarted)?;
@@ -775,4 +777,71 @@ fn observed_local_seek_cancels_staged_transition_before_poll() {
     driver.event(Event::Restarted).unwrap();
     assert!(driver.transition_current());
     assert!(driver.frame.handoff.is_none());
+}
+
+#[cfg(all(test, windows, feature = "capture"))]
+#[test]
+#[ignore = "requires libmpv null output and a local WAV fixture"]
+fn windows_crossfade_eof_before_incoming_progress_falls_back_without_history() {
+    use crate::{playback::tests::entry, playlist::Media};
+    use std::{env, path::PathBuf};
+
+    assert_eq!(
+        env::var("MEDIADEKA_LOCALIZATION_CAPTURE").as_deref(),
+        Ok("1")
+    );
+    let path = PathBuf::from(env::var_os("MEDIADEKA_CROSSFADE_INCOMING").unwrap());
+    assert!(path.is_absolute() && path.is_file());
+    let input = path.to_str().unwrap();
+    let wait_restarted = |mpv: &Mpv| {
+        let deadline = Instant::now() + Duration::from_secs(8);
+        while !matches!(mpv.wait_event(0.02), Some(Event::Restarted)) {
+            assert!(
+                Instant::now() < deadline,
+                "libmpv did not prime the fixture"
+            );
+        }
+        assert_eq!(mpv.playback_output().as_deref(), Some("null"));
+    };
+
+    let mut driver = Driver::default();
+    let outgoing = Mpv::open().unwrap();
+    outgoing.set_option(c"pause", c"yes").unwrap();
+    outgoing.enqueue(input, 0.).unwrap();
+    wait_restarted(&outgoing);
+    driver.mpv = Some(outgoing);
+    driver.frame.status = Status::Playing;
+    let entry = entry(1, Some(Media::File(path.clone())));
+    let mut source = resolve::local_file(&entry).unwrap().unwrap();
+    let mut incoming = driver
+        .prepare_incoming(input, source.lease.clone(), source.file_guard.take())
+        .unwrap();
+    wait_restarted(&incoming.mpv);
+    incoming.file.started = true;
+    incoming.file.mark_loaded();
+    incoming.confirm_output(driver.mpv.as_ref()).unwrap();
+    incoming.stage = Stage::Mixing {
+        start: 3.,
+        duration: 3.,
+        held: true,
+    };
+    assert!(incoming.mpv.double(c"time-pos").unwrap_or(0.) <= 0.);
+    driver.transition.prepared = Some(Prepared::Crossfade {
+        incoming: Box::new(incoming),
+        source,
+    });
+    driver.transition.plan = Some(Box::new(TransitionPlan {
+        id: 2,
+        entry,
+        preserve_boundary: false,
+        repeated: false,
+        source_preference: Default::default(),
+        source_revision: 0,
+    }));
+
+    assert!(!driver.transition_end().unwrap());
+    assert!(driver.transition.prepared.is_none());
+    assert!(driver.frame.handoff.is_none());
+    assert!(driver.history_start.is_none());
+    assert!(driver.signals.history.lock().unwrap().is_empty());
 }

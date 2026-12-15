@@ -193,8 +193,8 @@ pub(super) async fn verify(
     let glyph_pressed = if scene.reduced {
         pressed.glyph_pixels == idle.glyph_pixels
     } else {
-        pressed.glyph_pixels * 100 < idle.glyph_pixels * 99
-            && pressed.glyph_pixels * 100 > idle.glyph_pixels * 75
+        pressed.glyph_pixels * 100 < hover.glyph_pixels * 99
+            && pressed.glyph_pixels * 100 > hover.glyph_pixels * 75
     };
     println!(
         "{} Play fill luma {:.4} → {:.4} → {:.4}, pressed {:.4}, canceled {:.4}; glyph pixels {} → {} (hover intermediate {hover_intermediate}, scaled {glyph_pressed})",
@@ -204,7 +204,7 @@ pub(super) async fn verify(
         hover.luma,
         pressed.luma,
         released.luma,
-        idle.glyph_pixels,
+        hover.glyph_pixels,
         pressed.glyph_pixels,
     );
     require(

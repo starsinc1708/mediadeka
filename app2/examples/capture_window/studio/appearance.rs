@@ -291,8 +291,13 @@ async fn verify_menus_only(
     })
     .await?;
     super::super::settings::open_section(raw, "settings-appearance-shortcut", cx)?;
+    draw(raw, scene, None, cx)?;
     window.update(cx, |view, _, cx| {
-        view.set_home_scroll_offset_for_capture(100_000., cx)
+        let gallery = view.editorial_menu_anchor_for_capture().center();
+        let viewport = view.home_scroll_bounds_for_capture();
+        let current = -view.home_scroll_offset_for_capture();
+        let adjustment = f32::from(gallery.y - viewport.center().y);
+        view.set_home_scroll_offset_for_capture((current + adjustment).max(0.), cx);
     })?;
     draw(
         raw,
@@ -410,10 +415,17 @@ async fn verify_menus(
     const SELECT: &str = "editorial-select";
     const OPTIONS: &str = "editorial-select-options";
     let raw = AnyWindowHandle::from(window);
-    let anchor = window.update(cx, |view, _, _| view.editorial_menu_anchor_for_capture())?;
+    let (anchor, viewport) = window.update(cx, |view, _, _| {
+        (
+            view.editorial_menu_anchor_for_capture(),
+            view.home_scroll_bounds_for_capture(),
+        )
+    })?;
     require(
-        anchor.size.width > px(0.) && anchor.size.height > px(0.),
-        "Галерея не измерила кнопку действий.",
+        anchor.size.width > px(0.)
+            && anchor.size.height > px(0.)
+            && viewport.contains(&anchor.center()),
+        "Кнопка действий галереи должна быть в видимой области.",
     )?;
     let rest = if probe_ghost_hover {
         events(raw, [mouse_move(point(px(8.), px(8.)), false)], cx)?;

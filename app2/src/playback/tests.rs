@@ -645,6 +645,37 @@ fn video_audio_hold_blocks_volume_and_device_commands() {
     assert!(playback.can_select_device());
 }
 
+#[test]
+fn video_audio_hold_preserves_the_resume_entry_during_play_commands() {
+    let local = |index| {
+        entry(
+            index,
+            Some(Media::File(format!("track-{index}.wav").into())),
+        )
+    };
+    let mut playback = Playback::new();
+    playback.queue.replace((0..3).map(local).collect(), 1);
+    let current_id = playback.current_queue_id();
+    let revision = playback.queue.replacement_revision();
+
+    assert!(playback.suspend_for_video().is_none());
+    playback.finish_video_suspend(Some(23.5));
+    playback.previous();
+    assert_eq!(playback.current_queue_id(), current_id);
+    playback.next();
+    assert_eq!(playback.current_queue_id(), current_id);
+    playback.play_queued(2);
+    assert_eq!(playback.current_queue_id(), current_id);
+    assert_eq!(playback.queued_selection_revision, 0);
+    playback.play(vec![local(10)], 0);
+    playback.play_shuffled(vec![local(11)]);
+    assert_eq!(playback.queue.replacement_revision(), revision);
+    assert_eq!(playback.current_queue_id(), current_id);
+    assert_eq!(playback.resume_position, Some(23.5));
+    assert!(playback.worker.is_none());
+    assert!(playback.take_listening_events().is_empty());
+}
+
 #[cfg(feature = "capture")]
 #[test]
 fn synthetic_capture_never_starts_an_audio_worker() {

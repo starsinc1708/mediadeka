@@ -35,11 +35,28 @@ pub(in super::super) async fn verify(
     cx: &mut AsyncApp,
 ) -> gpui::Result<()> {
     let raw = AnyWindowHandle::from(window);
+    let wide_rail = scene.name == "1200x800-wide-rail";
+    if wide_rail {
+        focus(raw, &named("navigation-toggle"), cx)?;
+        for _ in 0..10 {
+            key(raw, "right", cx)?;
+        }
+    }
     let idle = frame(raw, scene, output, "player-idle", cx)?;
     let (idle_body, idle_zones, _, _) = layout(window, cx)?;
+    let idle_artwork = super::artwork_extent(window, cx)?;
     let [inset, rail, height, ..] = window.update(cx, |view, window, _| {
         view.fluid_glass_geometry_for_capture(window)
     })?;
+    if wide_rail {
+        require(
+            rail >= 319. && f32::from(idle_zones[0].size.width) >= idle_artwork[2] + 110.,
+            &format!(
+                "При широкой навигации метаданные должны сохранить место для подписи. Рейл {rail}, левая зона {:?}, обложка {idle_artwork:?}.",
+                rect(idle_zones[0]),
+            ),
+        )?;
+    }
     let expected_body = [
         inset + rail,
         scene.height - inset - height,
@@ -102,7 +119,9 @@ pub(in super::super) async fn verify(
         node(&queue, QUEUE_LIST).is_some()
             && [idle_zones, active_zones, queue_zones]
                 .iter()
-                .all(|zones| in_order(*zones, scene.width) && zones[1] == active_zones[1]),
+                .all(|zones| in_order(*zones) && zones[1] == active_zones[1])
+            && (wide_rail
+                || (f32::from(active_zones[1].center().x) - scene.width * 0.5).abs() <= 1.),
         "Три зоны плеера должны сохранять центр при появлении метаданных и открытии очереди.",
     )?;
     key(raw, "escape", cx)?;
@@ -183,21 +202,48 @@ pub(in super::super) async fn verify(
         seek.center().y,
     );
     let expected = f64::from(SEEK_FRACTION) * duration;
-    let before_hover = seek_value(&snapshot(raw, cx)?);
+    let before_seek = window.update(cx, |view, _, cx| {
+        view.playback_command_state_for_capture(cx)
+    })?;
+    let before_hover = seek_value(&snapshot(raw, cx)?)
+        .ok_or_else(|| io::Error::other("У ползунка отсутствует текущая позиция."))?;
     events(raw, [mouse_move(cursor, false)], cx)?;
     let hover = frame(raw, scene, output, "player-seek-preview", cx)?;
     let preview = layout(window, cx)?.3;
     require(
         seek.size.height >= px(22.)
             && preview.is_some_and(|seconds| (seconds - expected).abs() < 0.75)
-            && seek_value(&hover) == before_hover,
+            && seek_value(&hover) == Some(before_hover),
         "Наведение должно показать цель перемотки, сохранив текущую позицию.",
     )?;
+    events(raw, [mouse_down(cursor)], cx)?;
+    let held = frame(raw, scene, output, "player-seek-pressed", cx)?;
+    let held_state = window.update(cx, |view, _, cx| {
+        view.playback_command_state_for_capture(cx)
+    })?;
+    let outside = point(cursor.x, seek.top() - px(25.));
+    events(raw, [mouse_move(outside, true), mouse_up(outside)], cx)?;
+    let canceled = frame(raw, scene, output, "player-seek-release-outside", cx)?;
+    let canceled_state = window.update(cx, |view, _, cx| {
+        view.playback_command_state_for_capture(cx)
+    })?;
+    require(
+        seek_value(&held) == Some(before_hover)
+            && seek_value(&canceled) == Some(before_hover)
+            && held_state == before_seek
+            && canceled_state == before_seek
+            && layout(window, cx)?.3.is_none(),
+        "Нажатие и отпускание за пределами ползунка не должны послать Seek или оставить предпросмотр.",
+    )?;
+    events(raw, [mouse_move(cursor, false)], cx)?;
     events(raw, [mouse_down(cursor), mouse_up(cursor)], cx)?;
     let clicked = wait(cx, "перемотка мышью", |cx| {
         Ok(seek_value(&snapshot(raw, cx)?).filter(|position| (position - expected).abs() < 0.75))
     })
     .await?;
+    let clicked_state = window.update(cx, |view, _, cx| {
+        view.playback_command_state_for_capture(cx)
+    })?;
     events(
         raw,
         [mouse_move(point(px(scene.width * 0.5), px(80.)), false)],
@@ -210,9 +256,23 @@ pub(in super::super) async fn verify(
             .filter(|position| (*position - (clicked - 5.)).abs() < 0.5))
     })
     .await?;
+    let keyboard_tree = frame(raw, scene, output, "player-seek-keyboard", cx)?;
+    let keyboard_state = window.update(cx, |view, _, cx| {
+        view.playback_command_state_for_capture(cx)
+    })?;
+    let commands = |state: &Value| state["commands"].as_u64();
     require(
-        layout(window, cx)?.3.is_none(),
-        "Предпросмотр должен сброситься при уходе указателя.",
+        layout(window, cx)?.3.is_none()
+            && focused(&keyboard_tree) == Some(named(SEEK).as_str())
+            && matches!(
+                (commands(&before_seek), commands(&clicked_state), commands(&keyboard_state)),
+                (Some(initial), Some(mouse), Some(keyboard))
+                    if mouse == initial.wrapping_add(1) && keyboard == mouse.wrapping_add(1)
+            )
+            && keyboard_state["track"] == before_seek["track"]
+            && keyboard_state["queue_revision"] == before_seek["queue_revision"]
+            && keyboard_state["paused"] == true,
+        "Клик и стрелка должны отправить по одному Seek, сохранить фокус и оставить трек на паузе.",
     )?;
 
     // Keep the shader phase fixed across timing samples.
@@ -227,13 +287,25 @@ pub(in super::super) async fn verify(
             "dpi": scene.dpi,
             "workspace_body_dip": rect(active_body),
             "expected_workspace_body_dip": expected_body,
+            "rail_width_dip": rail,
+            "idle_artwork": idle_artwork,
             "artwork_origin_size_dip": cover,
             "zones": {
                 "idle": idle_zones.map(rect),
                 "with_track": active_zones.map(rect),
                 "with_queue": queue_zones.map(rect),
             },
-            "seek": {"bounds_dip": rect(seek), "preview": preview, "mouse": clicked, "keyboard": keyboard},
+            "seek": {
+                "bounds_dip": rect(seek),
+                "preview": preview,
+                "initial": before_seek,
+                "held": held_state,
+                "released_outside": canceled_state,
+                "mouse": clicked,
+                "after_click": clicked_state,
+                "keyboard": keyboard,
+                "after_keyboard": keyboard_state,
+            },
             "quality_focus_restored": true,
             "inspector_focus_restored": true,
             "timing": timing,
@@ -281,12 +353,11 @@ fn rect(bounds: Bounds<Pixels>) -> [f32; 4] {
     [bounds.left(), bounds.top(), bounds.right(), bounds.bottom()].map(f32::from)
 }
 
-fn in_order([track, transport, tools]: [Bounds<Pixels>; 3], width: f32) -> bool {
+fn in_order([track, transport, tools]: [Bounds<Pixels>; 3]) -> bool {
     track.size.width > px(0.)
         && tools.size.width > px(0.)
         && track.right() <= transport.left()
         && transport.right() <= tools.left()
-        && (f32::from(transport.center().x) - width * 0.5).abs() <= 1.
 }
 
 fn seek_value(tree: &serde_json::Value) -> Option<f64> {

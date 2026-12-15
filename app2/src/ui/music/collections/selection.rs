@@ -5,7 +5,7 @@ use std::{
     sync::{Arc, atomic::AtomicBool},
 };
 
-use gpui::{Context, Window};
+use gpui::{Context, FocusHandle, Window};
 
 use crate::{
     music::{
@@ -41,7 +41,8 @@ impl SelectedTrack {
 
 #[derive(Default)]
 pub(super) struct Remote {
-    preview: preview::Preview<playlist_destinations::BatchTarget>,
+    preview: preview::Preview<(playlist_destinations::BatchTarget, FocusHandle)>,
+    choice_focus: Vec<FocusHandle>,
     pub(super) loading: bool,
     pub(super) choices: Option<Result<playlist_destinations::BatchChoices, String>>,
 }
@@ -51,13 +52,22 @@ impl Remote {
         self.preview.epoch()
     }
 
-    pub(super) fn destination(&self) -> Option<&playlist_destinations::BatchTarget> {
-        self.preview.selected()
+    pub(super) fn destination(
+        &self,
+    ) -> Option<(&playlist_destinations::BatchTarget, &FocusHandle)> {
+        self.preview
+            .selected()
+            .map(|(target, focus)| (target, focus))
+    }
+
+    pub(super) fn choice_focus(&self, index: usize) -> Option<&FocusHandle> {
+        self.choice_focus.get(index)
     }
 
     fn begin(&mut self) -> (u64, Arc<AtomicBool>) {
         self.loading = true;
         self.choices = None;
+        self.choice_focus.clear();
         self.preview.begin()
     }
 
@@ -65,6 +75,7 @@ impl Remote {
         self.preview.cancel();
         self.loading = false;
         self.choices = None;
+        self.choice_focus.clear();
     }
 }
 
@@ -373,6 +384,16 @@ impl MainView {
                     return;
                 }
                 remote.loading = false;
+                remote.choice_focus = result.as_ref().map_or_else(
+                    |_| Vec::new(),
+                    |choices| {
+                        choices
+                            .targets
+                            .iter()
+                            .map(|_| cx.focus_handle().tab_index(46).tab_stop(true))
+                            .collect()
+                    },
+                );
                 remote.choices = Some(result);
                 cx.notify();
             });
@@ -392,8 +413,10 @@ impl MainView {
             .as_ref()
             .and_then(|choices| choices.as_ref().ok())
             .and_then(|choices| choices.targets.get(index));
-        if let Some(target) = target {
-            remote.preview.choose(epoch, target.clone());
+        if let Some((target, focus)) = target.zip(remote.choice_focus.get(index)) {
+            remote
+                .preview
+                .choose(epoch, (target.clone(), focus.clone()));
             cx.notify();
         }
     }
@@ -404,7 +427,7 @@ impl MainView {
     }
 
     pub(super) fn selection_confirm_remote_playlist(&mut self, epoch: u64, cx: &mut Context<Self>) {
-        let Some(target) = self.music.collections.selection_remote.preview.take(epoch) else {
+        let Some((target, _)) = self.music.collections.selection_remote.preview.take(epoch) else {
             return;
         };
         let total = target.total();

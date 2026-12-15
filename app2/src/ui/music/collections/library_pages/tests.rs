@@ -219,7 +219,7 @@ fn failed_group_projection_cannot_plan_from_the_previous_filter() {
 
 #[test]
 fn newer_queue_playback_supersedes_group_start_without_fencing_append() {
-    let mut playback = Playback::default();
+    let mut playback = Playback::without_audio_worker();
     let scheduled = playback.queue_playback_revision();
     let entry = QueueEntry {
         playlist: PlaylistKey::Local(1),
@@ -263,6 +263,12 @@ fn newer_queue_playback_supersedes_group_start_without_fencing_append() {
     assert_ne!(scheduled, replacement);
     let replacement_revision = playback.queue_replacement_revision();
     assert!(playback.suspend_for_video().is_none());
+    playback.play_queued(1);
+    assert_eq!(playback.current_index(), Some(0));
+    assert_eq!(playback.queue_playback_revision(), replacement);
+    assert_eq!(playback.position(), 1.);
+    playback.finish_video_suspend(None);
+    playback.release_video();
     playback.play_queued(1);
     assert_eq!(playback.current_index(), Some(1));
     assert_eq!(playback.queue_replacement_revision(), replacement_revision);

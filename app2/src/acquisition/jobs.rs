@@ -155,6 +155,12 @@ impl JobStore {
             library,
         };
         let mut connection = store.connect()?;
+        let version: u32 = connection
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .map_err(error)?;
+        if version == 1 {
+            return Ok(store);
+        }
         let tx = connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(error)?;
