@@ -55,15 +55,18 @@ const SCENES: [Scene; 3] = [
 ];
 
 pub(super) fn run(args: impl Iterator<Item = OsString>, mini_only: bool) -> gpui::Result<()> {
+    let mut args = args.peekable();
+    let keep_motion = !mini_only && args.next_if(|arg| arg == "--keep-system-motion").is_some();
     let arguments = args.collect::<Vec<_>>();
     let (output, wav, artwork_directory) = match arguments.as_slice() {
         [output] => (output, None, None),
         [output, wav] => (output, Some(wav), None),
         [output, wav, artwork] => (output, Some(wav), Some(artwork)),
         _ => {
-            return Err(
-                io::Error::other("--player <кадры> [<WAV> [<каталог кэша artwork>]]").into(),
-            );
+            return Err(io::Error::other(
+                "--player [--keep-system-motion] <кадры> [<WAV> [<каталог кэша artwork>]]",
+            )
+            .into());
         }
     };
     let output = PathBuf::from(output);
@@ -106,7 +109,11 @@ pub(super) fn run(args: impl Iterator<Item = OsString>, mini_only: bool) -> gpui
                     for scene in SCENES {
                         verify_scene(scene, id, &output, cx).await?;
                     }
-                    verify_live_motion(id, &output.join("live-motion"), cx).await?;
+                    if keep_motion {
+                        println!("SKIP live-motion (--keep-system-motion)");
+                    } else {
+                        verify_live_motion(id, &output.join("live-motion"), cx).await?;
+                    }
                 }
                 verify_mini_player(id, &output, &profile_path, cx).await?;
                 if !mini_only {
@@ -184,23 +191,14 @@ async fn verify_scene(scene: Scene, id: i64, output: &Path, cx: &mut AsyncApp) -
 
     focus(window, cx)?;
     draw(raw, scene, None, cx)?;
-    let tool_tabs = if scene.width >= 1400. { 4 } else { 3 };
-    for _ in 0..tool_tabs + 2 {
-        key(raw, "shift-tab", cx)?;
-        draw(raw, scene, None, cx)?;
-    }
+    focus_player(raw, "player-volume", cx)?;
     draw(raw, scene, Some(&output.join("volume-focus.png")), cx)?;
-    key(raw, "shift-tab", cx)?;
-    draw(raw, scene, None, cx)?;
-    key(raw, "shift-tab", cx)?;
+    focus_player(raw, "player-progress", cx)?;
     capture_progress(raw, scene, &output.join("progress-focus.png"), cx)?;
 
     focus(window, cx)?;
     draw(raw, scene, None, cx)?;
-    for _ in 0..tool_tabs {
-        key(raw, "shift-tab", cx)?;
-        draw(raw, scene, None, cx)?;
-    }
+    focus_player(raw, "player-queue", cx)?;
     draw(raw, scene, Some(&output.join("queue-button-focus.png")), cx)?;
     key(raw, "enter", cx)?;
     require(
@@ -241,14 +239,7 @@ async fn verify_scene(scene: Scene, id: i64, output: &Path, cx: &mut AsyncApp) -
     draw(raw, scene, Some(&output.join("device-row-focus.png")), cx)?;
     key(raw, "escape", cx)?;
     draw(raw, scene, None, cx)?;
-    for _ in 0..3 {
-        key(raw, "shift-tab", cx)?;
-        draw(raw, scene, None, cx)?;
-    }
-    key(raw, "shift-tab", cx)?;
-    draw(raw, scene, None, cx)?;
-    key(raw, "shift-tab", cx)?;
-    draw(raw, scene, None, cx)?;
+    focus_player(raw, "player-next", cx)?;
     key(raw, "enter", cx)?;
     await_seekable(window, 1, cx).await?;
     await_sleeve_artwork(raw, scene, cx).await?;
@@ -399,12 +390,8 @@ async fn verify_live_motion(id: i64, output: &Path, cx: &mut AsyncApp) -> gpui::
     window.update(cx, |view, window, cx| {
         view.reset_player_probe_focus_for_capture(window, cx)
     })?;
-    for _ in 0..9 {
-        key(raw, "shift-tab", cx)?;
-        raw.update(cx, |_, window, cx| {
-            window.draw(cx).clear(cx);
-        })?;
-    }
+    activate_accessibility(raw, cx)?;
+    focus_player(raw, "player-next", cx)?;
     // Observe a full preference cycle to align the next switch with Mediadeka's one-second
     // observer. Otherwise a natural fade could finish before Windows' change reaches the view.
     MotionSetting::write(false)?;
@@ -866,11 +853,7 @@ async fn capture_queue_jump(id: i64, output: &Path, cx: &mut AsyncApp) -> gpui::
         view.reset_player_probe_focus_for_capture(window, cx)
     })?;
     draw(raw, scene, None, cx)?;
-    let tool_tabs = if scene.width >= 1400. { 4 } else { 3 };
-    for _ in 0..tool_tabs {
-        key(raw, "shift-tab", cx)?;
-        draw(raw, scene, None, cx)?;
-    }
+    focus_player(raw, "player-queue", cx)?;
     key(raw, "enter", cx)?;
     require(
         state(window, cx)?.4 == Some("queue"),
@@ -1057,6 +1040,10 @@ fn click(
         }
     })?;
     Ok(())
+}
+
+fn focus_player(raw: AnyWindowHandle, id: &str, cx: &mut AsyncApp) -> gpui::Result<()> {
+    super::studio::focus_with_tab(raw, &format!("Name({id:?})"), "shift-tab", cx)
 }
 
 fn focus_element(tree: &serde_json::Value) -> Option<String> {
