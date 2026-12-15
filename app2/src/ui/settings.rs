@@ -646,6 +646,7 @@ impl MainView {
             .child(presentation::state(id, label, tone, cx));
         if matches!(state, SaveStatus::Failed | SaveStatus::Deferred) {
             let glass = self.glass_controls(cx);
+            let retry_enabled = !self.profile_controls.retry_blocked();
             row = row.child(
                 glass
                     .paint_enabled(
@@ -655,17 +656,22 @@ impl MainView {
                             .rounded(px(radius::CONTROL))
                             .text_size(px(text::METADATA)),
                         Tone::Quiet,
-                        true,
+                        retry_enabled,
                     )
-                    .on_activate(
-                        cx.listener(|view, _, window, cx| view.retry_settings_save(window, cx)),
-                    ),
+                    .when(retry_enabled, |control| {
+                        control.on_activate(
+                            cx.listener(|view, _, window, cx| view.retry_settings_save(window, cx)),
+                        )
+                    }),
             );
         }
         Some(row)
     }
 
     fn retry_settings_save(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self.profile_controls.retry_blocked() {
+            return;
+        }
         self.request_workspace_focus(self.settings_heading_focus.clone());
         if self.profile_controls.has_failed() {
             self.retry_profile_settings(cx);

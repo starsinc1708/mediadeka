@@ -1634,7 +1634,7 @@ async fn capture_profile_actions(
         .into());
     }
     database.execute_batch("DROP TRIGGER reject_rate; DROP TRIGGER reject_name;")?;
-    activate_control(raw, SAVE_RETRY, cx)?;
+    activate_ready_setting(raw, SAVE_RETRY, cx).await?;
     let restored = settings_save_frame(
         window,
         scene,

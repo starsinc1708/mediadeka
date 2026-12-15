@@ -67,6 +67,10 @@ impl ProfileControls {
         !self.writing && !self.pending.is_empty()
     }
 
+    pub(super) fn retry_blocked(&self) -> bool {
+        self.has_failed() && (self.query.is_some() || self.selecting)
+    }
+
     fn editable(&self, interactive: bool) -> bool {
         interactive && self.snapshot.is_some() && self.query.is_none() && !self.selecting
     }
