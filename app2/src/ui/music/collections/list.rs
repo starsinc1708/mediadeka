@@ -308,6 +308,21 @@ impl Library {
         self.list.visible_rows()
     }
 
+    pub(super) fn painted_track_ranks<'a>(
+        &'a self,
+        window: &'a Window,
+    ) -> impl Iterator<Item = usize> + 'a {
+        let viewport = self.list.state.viewport_bounds();
+        self.visible_window().filter(move |&rank| {
+            self.row_at(rank).is_some_and(|row| {
+                let entry = row.entry(self.row_sources());
+                window
+                    .rendered_span(cover_span(("library", &entry.key)))
+                    .is_some_and(|painted| painted.intersects(&viewport))
+            })
+        })
+    }
+
     pub(super) fn absolute_index(&self, offset: ListOffset) -> usize {
         offset
             .item_ix
