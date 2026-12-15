@@ -45,6 +45,25 @@ impl MainView {
         )
     }
 
+    pub fn library_selection_ranks_for_capture(&self) -> Vec<usize> {
+        let library = &self.music.collections;
+        (0..library.row_len())
+            .filter(|&rank| library.row_is_selected(rank))
+            .collect()
+    }
+
+    pub fn library_visible_ranks_for_capture(&self, window: &Window) -> Vec<usize> {
+        let viewport = self.liked_viewport_for_capture();
+        (0..self.music.collections.row_len())
+            .filter(|&rank| {
+                self.library_track_geometry_for_capture(rank, window)
+                    .is_some_and(|(row, _)| {
+                        row.top() < viewport.bottom() && row.bottom() > viewport.top()
+                    })
+            })
+            .collect()
+    }
+
     pub fn library_track_geometry_for_capture(
         &self,
         index: usize,
@@ -744,6 +763,21 @@ impl MainView {
                     );
                 }
                 Ok(profile_id)
+            })
+            .await
+    }
+
+    pub async fn select_jellyfin_stand_for_capture(profile: String) -> Result<(), String> {
+        crate::runtime::database()
+            .spawn(move || {
+                let store =
+                    crate::storage::Store::open_default().map_err(|error| error.to_string())?;
+                let selected = store
+                    .select_account(ProviderId::Jellyfin, &profile, || Some(()))
+                    .map_err(|error| error.to_string())?;
+                selected
+                    .then_some(())
+                    .ok_or_else(|| "Не выбрано подключение стенда Jellyfin.".to_owned())
             })
             .await
     }

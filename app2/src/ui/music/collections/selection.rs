@@ -5,7 +5,7 @@ use std::{
     sync::{Arc, atomic::AtomicBool},
 };
 
-use gpui::Context;
+use gpui::{Context, Window};
 
 use crate::{
     music::{
@@ -15,7 +15,7 @@ use crate::{
     playback::QueueEntry,
     playlist::{PlaylistKey, PlaylistTrack},
     storage::Store,
-    ui::{MainView, workspace::Route},
+    ui::{MainView, music::detail::hero_motion::cover_span, workspace::Route},
 };
 
 use super::Library;
@@ -158,9 +158,17 @@ impl Library {
         }
     }
 
-    pub(super) fn selection_all_visible(&mut self) {
+    pub(super) fn selection_all_visible(&mut self, window: &Window) {
         let rows: Vec<_> = self
             .visible_window()
+            .filter(|&rank| {
+                self.row_at(rank).is_some_and(|row| {
+                    let entry = row.entry(self.row_sources());
+                    window
+                        .rendered_span(cover_span(("library-row", &entry.key)))
+                        .is_some()
+                })
+            })
             .filter_map(|rank| self.selected_track(rank))
             .collect();
         if let Some((first, _)) = rows.first() {
