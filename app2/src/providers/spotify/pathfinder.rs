@@ -28,6 +28,7 @@ const MADE_FOR_YOU_SHELVES: usize = 20;
 const QUERY_TIMEOUT: Duration = Duration::from_secs(15);
 const RESPONSE_LIMIT: usize = 8 * 1024 * 1024;
 pub(super) const ALBUM_TRACK_PAGE_SIZE: usize = 50;
+pub(super) const ARTIST_DISCOGRAPHY_PAGE_SIZE: usize = 20;
 
 #[derive(Clone, Copy)]
 enum Operation {
@@ -35,6 +36,7 @@ enum Operation {
     BrowsePage,
     Search,
     Artist,
+    ArtistDiscography { offset: usize },
     Album { offset: usize },
 }
 
@@ -45,6 +47,7 @@ impl Operation {
             Self::BrowsePage => "browsePage",
             Self::Search => "searchDesktop",
             Self::Artist => "queryArtistOverview",
+            Self::ArtistDiscography { .. } => "queryArtistDiscographyAll",
             Self::Album { .. } => "getAlbum",
         }
     }
@@ -86,6 +89,12 @@ impl Operation {
                 "uri": format!("spotify:artist:{argument}"),
                 "locale": "",
                 "preReleaseV2": true,
+            }),
+            Self::ArtistDiscography { offset } => json!({
+                "uri": format!("spotify:artist:{argument}"),
+                "order": "DATE_DESC",
+                "offset": offset,
+                "limit": ARTIST_DISCOGRAPHY_PAGE_SIZE,
             }),
             Self::Album { offset } => json!({
                 "uri": format!("spotify:album:{argument}"),
@@ -132,6 +141,14 @@ pub(super) async fn search(session: &Session, term: &str) -> Result<Value, Provi
 
 pub(super) async fn artist(session: &Session, id: &str) -> Result<Value, ProviderError> {
     catalog_query(session, Operation::Artist, id).await
+}
+
+pub(super) async fn artist_discography_page(
+    session: &Session,
+    id: &str,
+    offset: usize,
+) -> Result<Value, ProviderError> {
+    catalog_query(session, Operation::ArtistDiscography { offset }, id).await
 }
 
 pub(super) async fn album_track_page(

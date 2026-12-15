@@ -104,6 +104,17 @@ impl MainView {
             return None;
         }
         let filters = &detail.release_filters;
+        let spotify_partial = !self.music_request_pending()
+            && (filters.sources.is_empty() || filters.sources.contains(&ProviderId::Spotify))
+            && profile.sources.iter().any(|source| {
+                source.page.reference.provider == ProviderId::Spotify
+                    && !source.page.releases.is_empty()
+                    && !source
+                        .page
+                        .artist_details
+                        .as_ref()
+                        .is_some_and(|details| details.releases_extended)
+            });
         let providers = detail.discography.sources.union(&filters.sources).copied();
         let show_sources = detail.discography.sources.len() > 1 || !filters.sources.is_empty();
         let source_controls = std::iter::once((
@@ -222,6 +233,16 @@ impl MainView {
                         cx,
                     ))
                     .child(controls)
+                    .when(spotify_partial, |section| {
+                        let label = crate::tr!("catalog.partial-spotify-discography");
+                        section.child(
+                            div()
+                                .role(Role::Label)
+                                .aria_label(label)
+                                .text_color(secondary())
+                                .child(label),
+                        )
+                    })
                     .when(release_count == 0, |section| {
                         let message = if profile.releases.is_empty() && self.music_request_pending()
                         {

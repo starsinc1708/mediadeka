@@ -3,6 +3,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::Value;
 use tokio::sync::Semaphore;
 use ureq::Agent;
@@ -11,6 +12,8 @@ use super::Operation;
 
 const SPOTIFY_WEB: &str = "https://open.spotify.com/";
 const DESKTOP_BUNDLE: &str = "https://open.spotifycdn.com/cdn/build/web-player/web-player.";
+const ARTIST_ROUTES_BUNDLE: &str =
+    "https://open.spotifycdn.com/cdn/build/web-player/xpui-routes-artist.";
 // Browse and search live outside the main desktop bundle.
 const QUERY_REGISTRY: &str = "https://billowing-resonance-da83.johnwatson.workers.dev/hashes";
 const DESKTOP_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36";
@@ -25,6 +28,7 @@ static HOME: Mutex<Option<Discovered>> = Mutex::new(None);
 static BROWSE: Mutex<Option<Discovered>> = Mutex::new(None);
 static SEARCH: Mutex<Option<Discovered>> = Mutex::new(None);
 static ARTIST: Mutex<Option<Discovered>> = Mutex::new(None);
+static ARTIST_DISCOGRAPHY: Mutex<Option<Discovered>> = Mutex::new(None);
 static ALBUM: Mutex<Option<Discovered>> = Mutex::new(None);
 
 #[derive(Clone)]
@@ -39,6 +43,7 @@ pub(super) async fn get(operation: Operation, rejected: Option<String>) -> Optio
         Operation::BrowsePage => &BROWSE,
         Operation::Search => &SEARCH,
         Operation::Artist => &ARTIST,
+        Operation::ArtistDiscography { .. } => &ARTIST_DISCOGRAPHY,
         Operation::Album { .. } => &ALBUM,
     };
     get_with(slot, rejected, move || discover(operation)).await
@@ -95,6 +100,11 @@ async fn run_discovery<T: Send + 'static>(
 
 fn discover(operation: Operation) -> Option<String> {
     let agent = crate::providers::transport::agent();
+    if matches!(operation, Operation::ArtistDiscography { .. }) {
+        let page = public_text(&agent, SPOTIFY_WEB, PAGE_LIMIT)?;
+        let route = public_text(&agent, &artist_routes_bundle(&page)?, PAGE_LIMIT)?;
+        return query_hash(&route, operation.name()).map(str::to_owned);
+    }
     if let Some(script) = bundle_script(&agent)
         && let Some(hash) = query_hash(&script, operation.name())
     {
@@ -170,6 +180,28 @@ fn desktop_bundle(html: &str) -> Option<&str> {
     })
 }
 
+fn artist_routes_bundle(html: &str) -> Option<String> {
+    let (_, tag) = html.split_once("id=\"__CDN_FILE_URLS__\"")?;
+    let (_, content) = tag.split_once('>')?;
+    let (encoded, _) = content.split_once("</script>")?;
+    let manifest: Value = serde_json::from_slice(&STANDARD.decode(encoded.trim()).ok()?).ok()?;
+    let mut bundles = manifest
+        .as_object()?
+        .values()
+        .filter_map(Value::as_str)
+        .filter(|url| {
+            url.strip_prefix(ARTIST_ROUTES_BUNDLE)
+                .and_then(|path| path.strip_suffix(".js"))
+                .is_some_and(|hash| {
+                    hash.len() == 8 && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
+                })
+        });
+    let bundle = bundles.next()?;
+    bundles
+        .all(|other| other == bundle)
+        .then(|| bundle.to_owned())
+}
+
 fn query_hash<'a>(script: &'a str, operation: &str) -> Option<&'a str> {
     let marker = format!("\"{operation}\",\"query\",\"");
     let (_, tail) = script.split_once(&marker)?;
@@ -186,6 +218,22 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::*;
+
+    #[test]
+    fn artist_discography_digest_comes_from_the_artist_route() {
+        let manifest = serde_json::json!({
+            "1": format!("{DESKTOP_BUNDLE}a7dfa184.js"),
+            "2": "/xpui-routes-artist.07804647.js",
+            "3": format!("{ARTIST_ROUTES_BUNDLE}07804647.js")
+        });
+        let encoded = STANDARD.encode(manifest.to_string());
+        let page =
+            format!("<script id=\"__CDN_FILE_URLS__\" type=\"text/plain\">{encoded}</script>");
+        assert_eq!(
+            artist_routes_bundle(&page).as_deref(),
+            manifest["3"].as_str()
+        );
+    }
 
     #[tokio::test]
     async fn queued_hash_read_reuses_the_completed_discovery() {

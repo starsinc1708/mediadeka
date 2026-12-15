@@ -92,6 +92,8 @@ pub(crate) struct ArtistDetails {
     pub release_preview_ids: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub release_progress: Option<ArtistReleaseProgress>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spotify_discography: Option<SpotifyDiscographyProgress>,
     pub related: Vec<HomeItem>,
     pub release_is_single: BTreeMap<String, bool>,
 }
@@ -102,6 +104,15 @@ pub(crate) struct ArtistReleaseProgress {
     pub total: Option<usize>,
     pub page_size: Option<usize>,
     pub seen: BTreeSet<u64>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub(crate) struct SpotifyDiscographyProgress {
+    pub next_offset: usize,
+    pub total_groups: usize,
+    pub group_ids: BTreeSet<String>,
+    pub release_ids: BTreeSet<String>,
+    pub incomplete_releases: bool,
 }
 
 impl ArtistDetails {
