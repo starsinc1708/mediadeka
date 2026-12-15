@@ -39,7 +39,9 @@ pub(super) async fn capture(
     let unfiltered = wait_projection(view, "", |count| count > MATCHES, cx).await?;
     let filtered = filter_matching(view, QUERY, MATCHES, cx).await?;
     expose_rows(view, cx)?;
-    let visible = view.update(cx, |view, _, _| view.library_visible_ranks_for_capture())?;
+    let visible = view.update(cx, |view, window, _| {
+        view.library_visible_ranks_for_capture(window)
+    })?;
     let [first, second, third, ..] = visible.as_slice() else {
         return Err(
             io::Error::other(format!("Для Ctrl/Shift+Click мало строк: {visible:?}")).into(),
@@ -80,7 +82,9 @@ pub(super) async fn capture(
     record(view, scene, &directory, "range-cleared", &[], &before, cx)?;
 
     focus(raw, &format!("library-row-{first}"), cx)?;
-    let visible = view.update(cx, |view, _, _| view.library_visible_ranks_for_capture())?;
+    let visible = view.update(cx, |view, window, _| {
+        view.library_visible_ranks_for_capture(window)
+    })?;
     if visible.is_empty() || visible.len() >= MATCHES {
         return Err(
             io::Error::other(format!("У Ctrl+A нет строк за пределами окна: {visible:?}")).into(),

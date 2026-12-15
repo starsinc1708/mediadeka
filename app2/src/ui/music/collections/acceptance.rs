@@ -52,11 +52,15 @@ impl MainView {
             .collect()
     }
 
-    pub fn library_visible_ranks_for_capture(&self) -> Vec<usize> {
-        let library = &self.music.collections;
-        library
-            .visible_window()
-            .filter(|&rank| library.row_at(rank).is_some())
+    pub fn library_visible_ranks_for_capture(&self, window: &Window) -> Vec<usize> {
+        let viewport = self.liked_viewport_for_capture();
+        (0..self.music.collections.row_len())
+            .filter(|&rank| {
+                self.library_track_geometry_for_capture(rank, window)
+                    .is_some_and(|(row, _)| {
+                        row.top() < viewport.bottom() && row.bottom() > viewport.top()
+                    })
+            })
             .collect()
     }
 
