@@ -168,16 +168,26 @@ def verify_media_sources(dist, payload, build):
     return checksums
 
 
-def verify_dist(dist, revision):
+def verify_dist(dist, revision, installed=None):
     require(re.fullmatch(r"[a-f0-9]{40}", revision), "Expected a full Git commit SHA")
     archive_name = f"{PACKAGE}.zip"
     setup_name = f"{PACKAGE}-setup.exe"
     with zipfile.ZipFile(dist / archive_name) as archive:
-        names = [name.casefold() for name in archive.namelist()]
+        names = [member.filename.casefold() for member in archive.infolist()]
         require(len(names) == len(set(names)), "Duplicate Windows ZIP member")
         payload = zipfile.Path(archive)
         build = verify_package(payload, revision)
         verified = verify_media_sources(dist, payload, build)
+        installed_members = None
+        if installed is not None:
+            files = {path.relative_to(installed).as_posix(): path
+                     for path in installed.rglob("*") if path.is_file()}
+            members = {member.filename for member in archive.infolist() if not member.is_dir()}
+            require(files.keys() == members, "Installed file inventory differs from the Windows ZIP")
+            for name, path in sorted(files.items()):
+                require(not path.is_symlink() and digest(path) == digest(payload / name),
+                        f"Installed {name} differs from the Windows ZIP")
+            installed_members = len(files)
     verified.update({
         archive_name: digest(dist / archive_name),
         setup_name: digest(dist / setup_name),
@@ -194,7 +204,8 @@ def verify_dist(dist, revision):
     require(recorded.keys() == verified.keys(), "Windows checksum file differs from the dist inventory")
     for name, sha256 in verified.items():
         require(recorded[name] == sha256, f"Windows checksum file differs for {name}")
-    return dict(passed=True, revision=revision, mode="distribution", sha256=verified, build=build)
+    return dict(passed=True, revision=revision, mode="distribution", sha256=verified, build=build,
+                installed_members_verified=installed_members)
 
 
 def check_windows_runtime(evidence, env):
@@ -226,7 +237,7 @@ def check_windows_runtime(evidence, env):
                 registered[arch] = winreg.QueryValueEx(runtime, "Installed")[0]
         except FileNotFoundError:
             registered[arch] = None
-    snapshot = dict(platform=list(version.platform_version), architecture="AMD64", edition=edition,
+    snapshot = dict(windows_version=[version.major, version.minor, version.build], architecture="AMD64", edition=edition,
                     display_version=display_version, update_revision=update_revision,
                     registered=registered, dlls=found)
     evidence.write_text(json.dumps(snapshot, indent=2), encoding="utf-8")
@@ -325,8 +336,9 @@ def main():
         parser = argparse.ArgumentParser(prog=f"{Path(__file__).name} verify-dist")
         parser.add_argument("dist", type=Path)
         parser.add_argument("revision")
+        parser.add_argument("--installed", type=Path, help="Compare the isolated setup payload with all ZIP files")
         args = parser.parse_args(sys.argv[2:])
-        print(json.dumps(verify_dist(args.dist, args.revision), indent=2))
+        print(json.dumps(verify_dist(args.dist, args.revision, args.installed), indent=2))
         return
     parser = argparse.ArgumentParser(epilog="Use verify-dist DIST REVISION to check files without launching Windows setup.")
     parser.add_argument("setup", type=Path)

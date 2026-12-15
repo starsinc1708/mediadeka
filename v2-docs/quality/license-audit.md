@@ -159,7 +159,9 @@ python3 scripts/Check-Desktop-Runtime-Sources.py macos <распакованны
   новая аттестация бинарников.
 - Windows: [проверка дистрибутива Beta](../integrations/release-updates.md#повторная-сборка-и-проверка)
   сверяет ZIP, setup, хеш DLL, четыре архива исходников и байты семи
-  upstream-текстов с исходными архивами. `build-info.json` содержит версию
+  upstream-текстов с исходными архивами. После изолированной установки
+  `verify-dist --installed` сверяет весь payload setup с ZIP.
+  `build-info.json` содержит версию
   и наблюдавшиеся флаги соседнего артефакта FFmpeg и указывает его URL и
   хеш. Для повтора измерения на согласованном стенде сверяют хеш этого
   артефакта и сохраняют вывод `ffmpeg.exe -version`.
