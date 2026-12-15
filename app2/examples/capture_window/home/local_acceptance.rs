@@ -363,6 +363,15 @@ async fn capture_overview_notice(
     )
     .await?;
     activate_control(raw, "right-panel-close", cx)?;
+    wait_until(
+        raw,
+        cx,
+        "Возврат к волне в Обзоре",
+        |tree, _| {
+            (node(tree, "right-panel-close").is_none() && node(tree, WAVE).is_some()).then_some(())
+        },
+    )
+    .await?;
     focus_control(raw, WAVE, cx)?;
     let exhausted = wait_until(
         raw,
