@@ -4,10 +4,12 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import sqlite3
 import subprocess
 import sys
+import tarfile
 import zipfile
 
 
@@ -15,6 +17,16 @@ ROOT = Path(__file__).resolve().parents[1]
 PREVIOUS_SHA256 = "b7a34e20d484949146df6472fa256ff823f6b5d82188c32f13d046a476d0faea"
 PREVIOUS_REVISION = "119bbc70ff35348d5a5563a6cd2af700fe7d9377"
 DATABASE = "mediadeka.sqlite3"
+PACKAGE = "Mediadeka-0.4.0-beta-windows-x64"
+VC_RUNTIME = ("vcruntime140.dll", "vcruntime140_1.dll")
+MEDIA_SOURCES = {
+    "libmpv": ("mpv-player/mpv", ("LICENSE.LGPL", "LICENSE.GPL")),
+    "FFmpeg": ("FFmpeg/FFmpeg", (
+        "COPYING.LGPLv2.1", "COPYING.LGPLv3", "COPYING.GPLv2", "COPYING.GPLv3", "LICENSE.md",
+    )),
+    "zhongfly-mpv-winbuild": ("zhongfly/mpv-winbuild", ()),
+    "shinchiro-mpv-winbuild-cmake": ("shinchiro/mpv-winbuild-cmake", ()),
+}
 PROFILE_PREFERENCES_DEFAULTS = {
     "display_name": "",
     "auto_refresh": 1,
@@ -47,10 +59,12 @@ def run(command, evidence, env, expected=0, timeout=120):
     require(result.returncode == expected, f"Exit {result.returncode}, expected {expected}. See {evidence}")
 
 
-def launch(executable, profile, evidence, env, element, enter_guest=False, *, reuse=False):
+def launch(executable, profile, evidence, env, element, enter_guest=False, *, reuse=False, app_local=False):
     switches = ["-EnterGuest"] if enter_guest else []
     if reuse:
         switches.append("-ReuseProfile")
+    if app_local:
+        switches.append("-RequireAppLocalVCRuntime")
     run(
         ["powershell.exe", "-STA", "-NoProfile", "-File", ROOT / "app2/scripts/check-window.ps1",
          "-Executable", executable, "-Evidence", evidence.with_suffix(""),
@@ -83,8 +97,13 @@ def verify_package(install, revision):
          info["git_commit"], info["working_tree_dirty"], set(info["features"])) ==
         ("0.4.0", "beta", "x86_64-pc-windows-msvc", "release",
          revision, False, {"embedded-dxbc", "windows-torrent-worker"}),
-        "Installed executable provenance differs from the clean test checkout",
+        "Windows package provenance differs from the expected clean revision",
     )
+    lock = subprocess.check_output(["git", "-C", ROOT, "show", f"{revision}:app2/Cargo.lock"])
+    lf = lock.replace(b"\r\n", b"\n")
+    checkout_hashes = {hashlib.sha256(data).hexdigest() for data in (lf, lf.replace(b"\n", b"\r\n"))}
+    require(info["cargo_lock_sha256"] in checkout_hashes,
+            "Windows package Cargo.lock differs from the expected revision")
     worker = read_json(install / "torrent-worker-build-info.json")
     require(
         (worker["git_commit"], worker["working_tree_dirty"], worker["worker_sha256"]) ==
@@ -97,15 +116,121 @@ def verify_package(install, revision):
         "mediadeka-torrent-worker.exe": info["torrent_worker_sha256"],
         **info["bundled_runtime_sha256"],
     }
-    require({"vulkan-1.dll", "vcruntime140.dll", "vcruntime140_1.dll"} <= hashes.keys(),
-            "Bundled runtime inventory is incomplete")
+    require(set(info["bundled_runtime_sha256"]) == {"vulkan-1.dll", *VC_RUNTIME},
+            "Unexpected bundled runtime inventory")
     for member, sha256 in hashes.items():
-        require(digest(install / member) == sha256, f"Installed {member} differs from build metadata")
+        require(digest(install / member) == sha256, f"{member} differs from build metadata")
     for name in ("torrent-worker-libtorrent.txt", "torrent-worker-openssl.txt", "Vulkan-Loader.txt",
                  "libmpv-LICENSE.LGPL", "FFmpeg-COPYING.LGPLv3"):
-        require((install / "licenses" / name).stat().st_size > 0, f"Missing notice {name}")
-    require(not list(install.glob("unins*.exe")), "Isolated installation registered uninstallation support")
+        with (install / "licenses" / name).open("rb") as notice:
+            require(notice.read(1), f"Empty notice {name}")
     return info
+
+
+def verify_media_sources(dist, payload, build):
+    sources = build["media_sources"]
+    require(sorted(entry["component"] for entry in sources) == sorted(MEDIA_SOURCES),
+            "Unexpected Windows media source inventory")
+    checksums = {}
+    for entry in sources:
+        component = entry["component"]
+        repository, notices = MEDIA_SOURCES[component]
+        revision = entry["revision"]
+        archive_name = f"{component}-source.tar.gz"
+        require(re.fullmatch(r"[a-f0-9]{40}", revision) and entry["source_archive"] == archive_name and
+                entry["source_url"] == f"https://codeload.github.com/{repository}/tar.gz/{revision}",
+                f"Invalid {component} source metadata")
+        if component == "FFmpeg":
+            ffmpeg = build["ffmpeg_upstream_build"]
+            require(re.fullmatch(rf"N-[0-9]+-g{revision[:9]}", ffmpeg["version"]) and
+                    re.fullmatch(r"[a-f0-9]{64}", ffmpeg["companion_sha256"]) and
+                    ffmpeg["companion_configure_version3"] is True and
+                    ffmpeg["companion_configure_gpl"] is False and
+                    ffmpeg["companion_configure_nonfree"] is False,
+                    "Windows FFmpeg companion provenance differs from the recorded LGPL build")
+        name = f"{PACKAGE}-media-sources/{archive_name}"
+        path = dist / name
+        sha256 = digest(path)
+        require(sha256 == entry["source_sha256"], f"{component} source archive differs from build metadata")
+        checksums[name] = sha256
+        prefix = f"{repository.split('/')[-1]}-{revision}"
+        with tarfile.open(path, "r:gz") as archive:
+            for notice in notices:
+                member = archive.getmember(f"{prefix}/{notice}")
+                require(member.isfile() and member.size > 0, f"Missing upstream {component} {notice}")
+                with archive.extractfile(member) as original:
+                    packed = payload / "licenses" / f"{component}-{notice}"
+                    with packed.open("rb") as bundled:
+                        require(bundled.read() == original.read(), f"{packed.name} differs from upstream archive")
+            if component == "zhongfly-mpv-winbuild":
+                patch = archive.getmember(f"{prefix}/compile-lgpl-libmpv.patch")
+                require(patch.isfile() and patch.size > 0, "Missing upstream LGPL build patch")
+    return checksums
+
+
+def verify_dist(dist, revision):
+    require(re.fullmatch(r"[a-f0-9]{40}", revision), "Expected a full Git commit SHA")
+    archive_name = f"{PACKAGE}.zip"
+    setup_name = f"{PACKAGE}-setup.exe"
+    with zipfile.ZipFile(dist / archive_name) as archive:
+        names = [name.casefold() for name in archive.namelist()]
+        require(len(names) == len(set(names)), "Duplicate Windows ZIP member")
+        payload = zipfile.Path(archive)
+        build = verify_package(payload, revision)
+        verified = verify_media_sources(dist, payload, build)
+    verified.update({
+        archive_name: digest(dist / archive_name),
+        setup_name: digest(dist / setup_name),
+        f"{PACKAGE}/mediadeka.exe": build["executable_sha256"],
+        f"{PACKAGE}/mediadeka-torrent-worker.exe": build["torrent_worker_sha256"],
+    })
+    recorded = {}
+    for line in (dist / "SHA256SUMS-windows-x64-beta.txt").read_text(encoding="ascii").splitlines():
+        match = re.fullmatch(r"([a-f0-9]{64}) \*(.+)", line)
+        require(match, "Invalid Windows checksum entry")
+        checksum, name = match.groups()
+        require(name not in recorded, f"Duplicate checksum entry: {name}")
+        recorded[name] = checksum
+    require(recorded.keys() == verified.keys(), "Windows checksum file differs from the dist inventory")
+    for name, sha256 in verified.items():
+        require(recorded[name] == sha256, f"Windows checksum file differs for {name}")
+    return dict(passed=True, revision=revision, mode="distribution", sha256=verified, build=build)
+
+
+def check_windows_runtime(evidence, env):
+    import winreg
+
+    version = sys.getwindowsversion()
+    require(sys.maxsize > 2**32 and env.get("PROCESSOR_ARCHITECTURE", "").upper() == "AMD64" and
+            version.product_type == 1 and version.build >= 26200,
+            "Use x64 Python on client Windows 11 25H2 x64 or newer")
+    current_version = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion"
+    with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, current_version) as key:
+        edition = winreg.QueryValueEx(key, "EditionID")[0]
+        display_version = winreg.QueryValueEx(key, "DisplayVersion")[0]
+        update_revision = winreg.QueryValueEx(key, "UBR")[0]
+    windows = Path(env["SYSTEMROOT"])
+    search_dirs = {windows, windows / "System32", windows / "SysWOW64"}
+    for item in env.get("PATH", "").split(os.pathsep):
+        if item:
+            directory = Path(item.strip('"'))
+            require(directory.is_absolute(), "Use an absolute PATH on the clean Windows stand")
+            search_dirs.add(directory)
+    found = sorted(str(folder / name) for folder in search_dirs for name in VC_RUNTIME
+                   if (folder / name).is_file())
+    registered = {}
+    for arch, view in (("x64", winreg.KEY_WOW64_64KEY), ("x86", winreg.KEY_WOW64_32KEY)):
+        key = rf"SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\{arch}"
+        try:
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, key, access=winreg.KEY_READ | view) as runtime:
+                registered[arch] = winreg.QueryValueEx(runtime, "Installed")[0]
+        except FileNotFoundError:
+            registered[arch] = None
+    snapshot = dict(platform=list(version.platform_version), architecture="AMD64", edition=edition,
+                    display_version=display_version, update_revision=update_revision,
+                    registered=registered, dlls=found)
+    evidence.write_text(json.dumps(snapshot, indent=2), encoding="utf-8")
+    require(not found and not any(registered.values()), f"VC++ runtime detected. See {evidence}")
 
 
 def sqlite_connection(profile, writable=False):
@@ -196,7 +321,14 @@ def profile_state(profile, schema, allow_unset_guest=False):
 
 
 def main():
-    parser = argparse.ArgumentParser()
+    if sys.argv[1:2] == ["verify-dist"]:
+        parser = argparse.ArgumentParser(prog=f"{Path(__file__).name} verify-dist")
+        parser.add_argument("dist", type=Path)
+        parser.add_argument("revision")
+        args = parser.parse_args(sys.argv[2:])
+        print(json.dumps(verify_dist(args.dist, args.revision), indent=2))
+        return
+    parser = argparse.ArgumentParser(epilog="Use verify-dist DIST REVISION to check files without launching Windows setup.")
     parser.add_argument("setup", type=Path)
     parser.add_argument("setup_sha256")
     parser.add_argument("previous_zip", type=Path)
@@ -205,8 +337,11 @@ def main():
     parser.add_argument("--headless", action="store_true", help="Check migration via the backup CLI, without testing the desktop")
     parser.add_argument("--legacy-welcome", action="store_true",
                         help="Enter Guest on a packaging-only branch that predates the independent first launch")
+    parser.add_argument("--require-no-vc-runtime", action="store_true",
+                        help="Check system and PATH runtime before installing and observe app-local DLLs at startup")
     args = parser.parse_args()
     require(sys.platform == "win32", "Run on Windows x64")
+    require(not (args.require_no_vc_runtime and args.headless), "Clean Windows runtime acceptance requires a desktop")
     require(args.expected_schema >= 72, "The Beta must support the schema 72 migration")
     evidence = args.evidence.resolve()
     require(not evidence.is_relative_to(Path(os.environ["LOCALAPPDATA"]).resolve()),
@@ -225,10 +360,13 @@ def main():
     require(digest(setup) == args.setup_sha256.lower(), "The setup SHA-256 differs")
     previous_zip = args.previous_zip.resolve(strict=True)
     require(digest(previous_zip) == PREVIOUS_SHA256, "Expected the published 0.3.2 Windows paired Preview")
+    if args.require_no_vc_runtime:
+        check_windows_runtime(evidence / "windows-runtime-before.json", env)
 
     run([setup, "/ISOLATED=1", "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-",
          f"/DIR={install}", f"/LOG={evidence / 'setup-native.log'}"], evidence / "setup.log", env)
     build = verify_package(install, revision)
+    require(not list(install.glob("unins*.exe")), "Isolated installation registered uninstallation support")
     executable = install / "mediadeka.exe"
     run([sys.executable, ROOT / "native/torrent-worker/verify_worker.py", install / "mediadeka-torrent-worker.exe",
          "--startup-timeout", "45"], evidence / "installed-worker.log", env, timeout=160)
@@ -236,7 +374,7 @@ def main():
     clean_element = "home-space-header" if args.legacy_welcome else "music-liked-page"
     if not args.headless:
         launch(executable, clean, evidence / "clean-start.log", env, clean_element,
-               enter_guest=args.legacy_welcome)
+               enter_guest=args.legacy_welcome, app_local=args.require_no_vc_runtime)
     schema = export(executable, clean, evidence / "clean-export.json", env, "0.4.0")
     require(schema == args.expected_schema, f"Expected Beta schema {args.expected_schema}, found {schema}")
     allow_unset_guest = not args.legacy_welcome or args.headless
@@ -307,9 +445,12 @@ def main():
     require(profile_state(rollback, old_schema) == before, "Rollback lost previous profile data")
     require(profile_state(backup, old_schema) == before, "The backup copy changed during migration or rollback")
     require(digest(audio) == audio_hash, "The original media file changed")
+    if args.require_no_vc_runtime:
+        check_windows_runtime(evidence / "windows-runtime-after.json", env)
 
     report = dict(passed=True, mode="headless" if args.headless else "desktop", windows_build=sys.getwindowsversion().build,
                   revision=revision, setup_sha256=digest(setup), build=build,
+                  app_local_vc_runtime_verified=args.require_no_vc_runtime,
                   legacy_welcome_used=args.legacy_welcome and not args.headless,
                   previous_archive_sha256=PREVIOUS_SHA256, previous_executable_sha256=digest(old),
                   migration=[old_schema, schema], preserved_sections=list(before), media_sha256=audio_hash,
