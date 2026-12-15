@@ -3,6 +3,7 @@ pub(crate) use torrents_csv::search_torrents_csv;
 mod archive_discovery;
 pub(crate) use archive_discovery::{ArchiveTorrentHit, search_archive_torrents};
 mod http;
+pub(super) use http::public_agent;
 mod knaben;
 mod public_index;
 pub(crate) use knaben::search_knaben_index;

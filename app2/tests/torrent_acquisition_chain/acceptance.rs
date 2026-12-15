@@ -304,7 +304,7 @@ fn authorized_torrent_native_playback_advances_with_seed_offline() {
     complete_transfer(true);
 }
 
-fn verify_native_playback(profile: &Path, id: i64) {
+pub(super) fn verify_native_playback(profile: &Path, id: i64) {
     const TEST: &str = "acquisition::acceptance::native_playback_from_imported_fixture";
     let output = Command::new(env::current_exe().unwrap())
         .args(["--ignored", "--exact", TEST, "--test-threads=1"])

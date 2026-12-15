@@ -57,11 +57,7 @@ impl ResponseKind {
 impl Client {
     pub(super) fn new() -> Self {
         Self {
-            agent: Agent::with_parts(
-                config(TlsConfig::default()),
-                DefaultConnector::default(),
-                PublicResolver,
-            ),
+            agent: public_agent(config(TlsConfig::default())),
             #[cfg(test)]
             fixture_url: None,
         }
@@ -246,6 +242,10 @@ impl Client {
             fixture_url: Some(endpoint.clone()),
         })
     }
+}
+
+pub(in crate::acquisition::sources) fn public_agent(config: Config) -> Agent {
+    Agent::with_parts(config, DefaultConnector::default(), PublicResolver)
 }
 
 fn config(tls_config: TlsConfig) -> Config {

@@ -202,10 +202,22 @@ fn changed_catalog_snapshot_requires_new_review_before_it_can_be_saved() {
     let profile = tempfile::tempdir().unwrap();
     let path = profile.path();
     let stand = ReleaseFixture::new();
-    let server = CatalogServer::start(vec![stand.body.clone(), stand.changed.clone()]);
+    let server = CatalogServer::start_script(vec![
+        Response::RejectCertificate,
+        Response::Immediate(stand.body.clone()),
+        Response::Immediate(stand.changed.clone()),
+    ]);
+    let stop = AtomicBool::new(false);
+    let wrong = save_network_catalog(path, "https://other.example/catalog").unwrap();
+    let mismatch = TestNetworkClient::new(&wrong, server.address, &server.root).unwrap();
+    let refused = mismatch
+        .search(&stand.query, std::slice::from_ref(&wrong), &stop)
+        .unwrap();
+    assert!(refused.hits.is_empty());
+    assert_eq!(refused.failures.len(), 1);
+    remove_network_catalog(path, &wrong).unwrap();
     let endpoint = save_network_catalog(path, URL).unwrap();
     let client = TestNetworkClient::new(&endpoint, server.address, &server.root).unwrap();
-    let stop = AtomicBool::new(false);
     let found = client
         .search(&stand.query, std::slice::from_ref(&endpoint), &stop)
         .unwrap();
@@ -217,7 +229,7 @@ fn changed_catalog_snapshot_requires_new_review_before_it_can_be_saved() {
             .approve(path, &endpoint, &found.hits[0], peer, true, &stop)
             .is_err()
     );
-    assert_eq!(server.requests(), 1);
+    assert_eq!(server.requests(), 2);
     let endpoint = save_network_catalog(path, URL).unwrap();
     assert!(
         client
@@ -231,7 +243,7 @@ fn changed_catalog_snapshot_requires_new_review_before_it_can_be_saved() {
             )
             .is_err()
     );
-    assert_eq!(server.requests(), 2);
+    assert_eq!(server.requests(), 3);
     server.finish();
     assert!(list_catalogs(path).unwrap().is_empty());
     assert!(!path.join("torrent-acquisition/journal.sqlite3").exists());

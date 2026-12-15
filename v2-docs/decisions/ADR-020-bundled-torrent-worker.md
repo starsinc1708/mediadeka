@@ -8,6 +8,10 @@ sources:
   - app2/src/acquisition/sources.rs
   - app2/src/acquisition/torrent.rs
   - app2/src/acquisition/import.rs
+  - app2/src/acquisition/transport_worker/wire.rs
+  - native/torrent-worker/main.cpp
+  - native/torrent-worker/request.hpp
+  - native/torrent-worker/verify_worker.py
   - experiments/torrent-libtorrent/closed_peer.cpp
   - experiments/torrent-libtorrent/verify_closed_peer.py
   - experiments/torrent-magnet
@@ -73,9 +77,16 @@ Upstream libtorrent заявляет [BSD-3-Clause](https://github.com/arvidn/li
 
 Один дочерний процесс и один выбранный файл на операцию. Отдельные операции
 альбома выполняет существующая очередь; worker не вводит новые ID заданий.
-`MDLT0001`: stdin несёт ожидаемые v1 infohash, SHA-256 `.torrent` и файла,
-точное IPv4-направление, индекс и длину, ограниченные метаданные и абсолютный
-private scratch текущего запуска. Никаких аргументов с URL либо путями,
+`MDLT0003` передаёт по stdin v1 infohash, SHA-256 `.torrent` и файла,
+точный IPv4 и порт, один байт кода скорости (0, 1 или 4), индекс и длину,
+ограниченные метаданные и абсолютный private scratch текущего запуска.
+Код 0 выбирает предел 8 МиБ/с, коды 1 и 4 задают тот же предел в МиБ/с.
+Worker устанавливает ограничение сессии и локального класса libtorrent
+до добавления торрента. Профильная настройка считывается для каждой
+попытки, включая возобновление после паузы и повтор. Журнальные квитанции,
+ID и контрольные точки сохраняются. Ревизии `MDLT0001` и `MDLT0002`
+отклоняются до создания сессии. Пакету нужна новая пара app/worker с
+совпадающим SHA-256 worker. Никаких аргументов с URL либо путями,
 которые выбирает раздача; запрос закрывается EOF. Содержимое манифеста, данные
 профиля и примонтированная медиатека worker не нужны. Строго ограниченные
 события stdout (`P <байты>`, `D`) не являются правом публикации.

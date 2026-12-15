@@ -496,7 +496,11 @@ impl MainView {
             )
             .child(presentation::intro(
                 crate::tr!("settings.downloads.speed"),
-                crate::tr!("settings.downloads.speed-help"),
+                if crate::acquisition::uses_bundled_torrent_worker() {
+                    crate::tr!("settings.downloads.speed-help-bundled")
+                } else {
+                    crate::tr!("settings.downloads.speed-help")
+                },
                 cx,
             ))
             .child(
@@ -506,7 +510,11 @@ impl MainView {
                         let tab = crate::ui::components::section_tab(
                             format!("settings-download-rate-{choice}"),
                             if choice == 0 {
-                                crate::tr!("settings.downloads.unlimited")
+                                if crate::acquisition::uses_bundled_torrent_worker() {
+                                    crate::tr!("settings.downloads.default-rate")
+                                } else {
+                                    crate::tr!("settings.downloads.unlimited")
+                                }
                             } else if choice == 1 {
                                 crate::tr!("settings.downloads.rate-one")
                             } else {

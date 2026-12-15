@@ -11,6 +11,30 @@ sources:
 
 ## 0.4.0 Beta · 15 декабря 2026
 
+После [PR #149](https://github.com/starsinc1708/mediadeka/pull/149) и
+[#150](https://github.com/starsinc1708/mediadeka/pull/150) база main
+`d46e153d` совпала по дереву с проверенным `dced9eac`. Проверки трёх ОС и
+сверка слияния прошли. Кандидат в
+`D:/mediadeka-build/beta-41a2-package/dist-dced9eac` прошёл установку
+на Windows 11 с VC++, два запуска гостя, перенос копии профиля 71→75 и
+возврат копии. Этот пакет ещё не содержит следующих изменений.
+
+TIM-100, TIM-186, [#60](https://github.com/starsinc1708/mediadeka/issues/60).
+LEAD в `codex/TIM-100-beta-originals` и чат 03 в `codex/TIM-186-beta-bitrate`.
+Контракты в [загрузках](media/torrent-acquisition.md) и
+[ADR-020](decisions/ADR-020-bundled-torrent-worker.md). На чистом `d732b131`
+в интеграционном target ниже прошли восемь проверок прямой передачи и
+отказ для несовпадающего имени TLS в стенде каталога. Публичный FLAC проекта
+импортирован без аккаунта через HTTPS, повтор сохранил один трек, после
+отзыва новый процесс подтвердил LocalFile и продвижение с нулевым выводом.
+Логи и SHA в `evidence/d732b131830c1cfbce0c6d4ddd5ebf76ccaf84f6`.
+В `rate-proof.log` для Windows MDLT0003 зафиксированы 0,916, 3,522 и 6,805
+МиБ/с при пределах 1, 4 и 8. В `3a221f18` исправлена диагностика запуска.
+Далее проверить общую сборку, повторить упаковку и CI. Условия внешней
+приёмки в [USER-ACTIONS](USER-ACTIONS.md). Публикация не согласована.
+
+### Ход предыдущей волны
+
 Оркестратор в `C:/git/mediadeka-open`, ветка `codex/TIM-182-beta-040`.
 Чистая база пяти рабочих копий `41a2b27abb7dfbbcd0409af6d1b46fe5f2bb8715`
 из волны [PR #146](https://github.com/starsinc1708/mediadeka/pull/146).
