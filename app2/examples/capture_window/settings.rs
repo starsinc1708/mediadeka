@@ -386,7 +386,8 @@ async fn settings_save_frame(
             );
         }
         if let Some(status) = node(&tree, expected) {
-            if status["aria"]["role"] != "Status"
+            let role = if rejected { "Alert" } else { "Status" };
+            if status["aria"]["role"] != role
                 || node(&tree, SAVE_RETRY).is_some() != rejected
                 || [SAVE_FAILED, SAVE_SAVED, SAVE_SAVING]
                     .into_iter()
