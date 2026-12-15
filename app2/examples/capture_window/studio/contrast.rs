@@ -41,7 +41,7 @@ struct Probes {
 const WIDE: Probes = Probes {
     body: [1450, 650, 1840, 860],
     rail: [74, 545, 224, 730],
-    player: [605, 985, 695, 1040],
+    player: [685, 971, 775, 1026],
     queue: [1650, 264, 1840, 770],
     seam: [15, 480, 25, 780],
     body_text: [308, 112, 499, 145],
@@ -50,7 +50,7 @@ const WIDE: Probes = Probes {
     player_artist: [373, 1007, 470, 1022],
     queue_text: [1642, 279, 1745, 299],
     search_field_border: [550, 23, 820, 34],
-    search_focus: [700, 191, 1060, 205],
+    search_focus: [318, 194, 352, 201],
 };
 const COMPACT: Probes = Probes {
     // The reserved refresh slot leaves the filter control at the right of this sample.

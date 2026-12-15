@@ -318,18 +318,31 @@ async fn capture(scene: Scene, output: &Path, cx: &mut AsyncApp) -> gpui::Result
     let bypassed = frame(window, raw, scene, &directory, "eq-bypassed", cx)?;
     check_nodes(&bypassed)?;
     let tree = read_tree(&directory.join("eq-bypassed.json"))?;
-    if node(&tree, "eq-bypassed").is_none() || node(&tree, "eq-unsupported").is_some() {
+    let notice = node(&tree, "eq-bypassed")
+        .and_then(|notice| notice["aria"]["label"].as_str())
+        .filter(|notice| !notice.is_empty());
+    if notice.is_none() || node(&tree, "eq-unsupported").is_some() {
         return Err(io::Error::other("Bit-perfect не показал обход DSP.").into());
     }
     if node(&tree, "eq-preamp").is_some() || node(&tree, "eq-1-hz").is_some() {
         return Err(io::Error::other("Обход DSP оставил редактируемые поля.").into());
     }
-    if bypassed["nodes"].as_array().is_none_or(|nodes| {
+    let description = node(&tree, "eq-plot").and_then(|plot| plot["aria"]["description"].as_str());
+    let adjustable = tree["nodes"].as_object().is_none_or(|nodes| {
         nodes
-            .iter()
-            .any(|node| node["description"].as_str().is_none_or(str::is_empty))
-    }) {
-        return Err(io::Error::other("Узлы обхода DSP не объявили описание.").into());
+            .values()
+            .filter(|node| is_node(node, "eq-node"))
+            .any(|node| {
+                node["aria"]["role"] != "Group"
+                    || !node["aria"]["numeric_value"].is_null()
+                    || !node["aria"]["on_action"].is_null()
+            })
+    });
+    if description != notice || adjustable {
+        return Err(io::Error::other(
+            "График должен озвучивать обход DSP, а узлы оставаться доступными только для чтения.",
+        )
+        .into());
     }
 
     scroll_plot_into_view(window, raw, scene, height + 8., cx).await?;
@@ -677,7 +690,6 @@ fn frame(
                 .map(|node| {
                     json!({
                         "label": node["aria"]["label"],
-                        "description": node["aria"]["description"],
                         "numeric": node["aria"]["numeric_value"],
                     })
                 })
