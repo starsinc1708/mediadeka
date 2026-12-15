@@ -5,7 +5,6 @@ import hashlib
 import importlib.util
 import os
 from pathlib import Path
-import struct
 import subprocess
 import tempfile
 import threading
@@ -57,17 +56,14 @@ def attempt(fixture, name, binary, stage, *, env=None, cwd=None, extended=False,
 
         def serve():
             try:
-                fixture.seed(Observed(), requested, False)
+                fixture.seed(Observed(), requested, False, fixture.ALBUM)
             except (OSError, EOFError, AssertionError) as error:
                 peer_error.append(type(error).__name__)
 
         seed = threading.Thread(target=serve, daemon=True)
         seed.start()
-        request = fixture.request(target.getsockname()[1], stage)
-        if extended:
-            path_length = struct.unpack_from("!H", request, 114)[0]
-            raw = (chr(92) * 2 + "?" + chr(92) + str(stage)).encode("utf-8")
-            request = request[:114] + struct.pack("!H", len(raw)) + raw + request[116 + path_length:]
+        wire_path = "\\\\?\\" + str(stage) if extended else None
+        request = fixture.request(target.getsockname()[1], stage, wire_path=wire_path)
         code, phase, complete = None, "launch", False
         try:
             completed = subprocess.run([str(binary)], input=request, capture_output=True,
@@ -76,8 +72,8 @@ def attempt(fixture, name, binary, stage, *, env=None, cwd=None, extended=False,
             phase = next((p for p in ("startup", "request", "transfer", "verification")
                           if f"({p})".encode() in completed.stderr), "unreported")
             payload = stage / "payload.part"
-            complete = (code == 0 and completed.stdout.splitlines() == [b"P 41991", b"D"]
-                        and payload.is_file() and payload.read_bytes() == fixture.TRACKS[1].read_bytes())
+            complete = (code == 0 and fixture.completed_progress(completed.stdout, len(fixture.ALBUM.selected))
+                        and payload.is_file() and payload.read_bytes() == fixture.ALBUM.selected)
         except OSError as error:
             code = f"winerror={error.winerror}"
         except subprocess.TimeoutExpired:
