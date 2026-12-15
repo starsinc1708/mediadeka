@@ -183,13 +183,16 @@ fn median(mut values: [f64; PAIRS]) -> f64 {
 }
 
 #[derive(Default)]
-struct Difference {
-    count: usize,
-    maximum_delta: u8,
-    bounds: Option<[u32; 4]>,
+pub(super) struct Difference {
+    pub(super) count: usize,
+    pub(super) maximum_delta: u8,
+    pub(super) bounds: Option<[u32; 4]>,
 }
 
-fn diff_pixels(optimized: &image::RgbaImage, reference: &image::RgbaImage) -> Difference {
+pub(super) fn diff_pixels(
+    optimized: &image::RgbaImage,
+    reference: &image::RgbaImage,
+) -> Difference {
     let mut diff = Difference::default();
     for ((x, y, actual), expected) in optimized.enumerate_pixels().zip(reference.pixels()) {
         if actual != expected {
