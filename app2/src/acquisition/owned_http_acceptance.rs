@@ -15,7 +15,7 @@ use super::*;
 
 const FLAC: &[u8] = include_bytes!("../../tests/torrent_acquisition_chain/two.flac");
 
-fn grant(listener: &TcpListener, epoch: i64) -> Value {
+pub(crate) fn grant(listener: &TcpListener, epoch: i64) -> Value {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()

@@ -10,7 +10,6 @@ use gpui::Context;
 use crate::{
     acquisition::{
         self, Preview, ReleaseAvailability, ReleasePicker, ReleaseSelection, TorrentSearchHit,
-        TorrentSearchQuery,
         preferences::QualityPreference,
         quality::{ContentVersion, selection::VersionPolicy},
     },
@@ -18,7 +17,7 @@ use crate::{
     ui::MainView,
 };
 
-use super::{PAGE, SelectionScope, Tone, profile};
+use super::{OriginalRequest, PAGE, SelectionScope, Tone, profile};
 
 pub(super) struct PickerSummary {
     pub(super) title: String,
@@ -33,8 +32,7 @@ pub(super) struct PickerSummary {
 #[derive(Clone)]
 pub(super) struct SearchMemo {
     profile: PathBuf,
-    query: TorrentSearchQuery,
-    selection: ReleaseSelection,
+    request: OriginalRequest,
     checked_at: Instant,
     hits: Vec<Arc<TorrentSearchHit>>,
 }
@@ -42,14 +40,16 @@ pub(super) struct SearchMemo {
 const CHECKED_OPTIONS: usize = 8;
 const QUERY_TTL: Duration = Duration::from_secs(30);
 
-fn check_options(
-    profile: PathBuf,
-    query: TorrentSearchQuery,
-    selection: ReleaseSelection,
-) -> Result<SearchMemo, String> {
-    let hits = match selection {
-        ReleaseSelection::Track => acquisition::search_authorized_tracks(&profile, &query),
-        ReleaseSelection::WholeRelease => acquisition::search_authorized_torrents(&profile, &query),
+fn check_options(profile: PathBuf, request: OriginalRequest) -> Result<SearchMemo, String> {
+    let query = request.query();
+    let selection = match SelectionScope::for_request(Some(&request)) {
+        SelectionScope::SingleTrack => ReleaseSelection::Track,
+        SelectionScope::ReleaseFiles => ReleaseSelection::WholeRelease,
+    };
+    let hits = if selection == ReleaseSelection::Track && request.exact_metadata {
+        acquisition::search_authorized_tracks(&profile, &query)
+    } else {
+        acquisition::search_authorized_torrents(&profile, &query)
     }?;
     let checked = hits
         .into_iter()
@@ -69,8 +69,7 @@ fn check_options(
         .collect();
     Ok(SearchMemo {
         profile,
-        query,
-        selection,
+        request,
         checked_at: Instant::now(),
         hits: checked,
     })
@@ -162,13 +161,8 @@ impl MainView {
 
     pub(super) fn search_music_options(&mut self, refresh: bool, cx: &mut Context<Self>) {
         let pane = &mut self.acquisition;
-        let Some(request) = pane.request.as_ref() else {
+        let Some(request) = pane.request.clone() else {
             return;
-        };
-        let query = request.query();
-        let selection = match SelectionScope::for_request(Some(request)) {
-            SelectionScope::SingleTrack => ReleaseSelection::Track,
-            SelectionScope::ReleaseFiles => ReleaseSelection::WholeRelease,
         };
         let memo = (!refresh).then(|| pane.search_memo.clone()).flatten();
         let epoch = pane.search_epoch.wrapping_add(1);
@@ -185,13 +179,12 @@ impl MainView {
                     let profile = profile()?;
                     if let Some(memo) = memo
                         && memo.profile == profile
-                        && memo.query == query
-                        && memo.selection == selection
+                        && memo.request == request
                         && memo.checked_at.elapsed() < QUERY_TTL
                     {
                         return Ok(memo);
                     }
-                    check_options(profile, query, selection)
+                    check_options(profile, request)
                 })
                 .await;
             let _ = view.update(cx, |view, cx| {
@@ -310,6 +303,53 @@ impl MainView {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn track_options_keep_direct_and_torrent_consent_separate() {
+        use super::{OriginalRequest, acquisition, check_options};
+        use crate::music::ObjectKind;
+        use std::{fs, net::TcpListener};
+
+        let profile = tempfile::tempdir().unwrap();
+        let fixture = tempfile::tempdir().unwrap();
+        let dir = profile.path();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let (manifest, pin) = acquisition::fixture_catalog(fixture.path(), &listener);
+        acquisition::install_catalog(dir, &acquisition::preview(&manifest).unwrap(), &pin).unwrap();
+        let mut grant = acquisition::fixture_grant(&listener, 1);
+        grant["artist"] = "Mediadeka fixture".into();
+        grant["album"] = "Generated tones".into();
+        let path = fixture.path().join("direct.json");
+        fs::write(&path, serde_json::to_vec(&grant).unwrap()).unwrap();
+        let source = acquisition::preview(&path).unwrap();
+        acquisition::install_catalog(dir, &source, &source.catalog_digest).unwrap();
+        let options = |artist: &str| {
+            let request = OriginalRequest::new(ObjectKind::Track, "Fixture two")
+                .unwrap()
+                .with_metadata(Some(artist), Some("Generated tones"), None, None);
+            check_options(dir.to_owned(), request).unwrap().hits
+        };
+        let hits = options("Mediadeka fixture");
+        assert_eq!(hits.len(), 2);
+        for hit in hits {
+            let picker = acquisition::release_picker(dir, &hit).unwrap();
+            assert_eq!(
+                picker.preview.is_owned_http(),
+                hit.catalog_pin == source.catalog_digest
+            );
+            assert!(acquisition::accept_search_hit(dir, &hit, &hit.file_indices, false).is_err());
+        }
+        assert_eq!(options("Mediadeka\nfixture").len(), 1);
+        acquisition::revoke_catalog(dir, &source.catalog_digest).unwrap();
+        let remaining = options("Mediadeka fixture");
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].catalog_pin, pin);
+        assert!(acquisition::snapshot(dir).unwrap().is_empty());
+        assert!(
+            matches!(listener.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock)
+        );
+    }
+
     #[test]
     fn version_preference_never_preselects_an_unknown_or_conflicting_rating() {
         use super::{ContentVersion, VersionPolicy, allows_default_version};

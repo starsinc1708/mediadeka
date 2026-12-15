@@ -1263,6 +1263,8 @@ mod search_multicatalog;
 
 #[cfg(test)]
 mod owned_http_acceptance;
+#[cfg(test)]
+pub(crate) use owned_http_acceptance::grant as fixture_grant;
 
 #[cfg(test)]
 mod transport_receipt_tests {
