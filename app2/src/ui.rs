@@ -329,6 +329,7 @@ fn open_window(
     StartupPreferences {
         appearance,
         language,
+        interface_size,
     }: StartupPreferences,
 ) -> gpui::Result<WindowHandle<MainView>> {
     settings::install_language(cx, language);
@@ -365,6 +366,7 @@ fn open_window(
         focus: visible,
         ..Default::default()
     };
+    theme::install_startup_size(interface_size, cx);
     theme::install(cx);
     appearance::install(cx, appearance);
     design_system::icons::install(cx);
