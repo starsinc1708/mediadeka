@@ -130,6 +130,8 @@ impl MainView {
         let Some(plan) = bulk.plan.take().filter(|plan| plan.ready != 0) else {
             return;
         };
+        let local = plan.local;
+        let unavailable = plan.unavailable;
         let generation = bulk.generation;
         bulk.consent = false;
         bulk.confirming = true;
@@ -145,15 +147,26 @@ impl MainView {
                     bulk.result = Some(match result {
                         Ok(report) => {
                             bulk.needs_attention = report.needs_attention;
-                            (
-                                crate::trf!(
-                                    "acq.bulk-result",
-                                    queued = report.queued.len(),
-                                    existing = report.existing,
-                                    skipped = report.skipped
-                                ),
-                                Tone::Neutral,
-                            )
+                            let mut summary =
+                                vec![crate::trf!("acq.bulk-result", queued = report.queued.len())];
+                            if report.existing > 0 {
+                                summary.push(crate::trf!(
+                                    "acq.bulk-existing",
+                                    count = report.existing
+                                ));
+                            }
+                            if local > 0 {
+                                summary.push(crate::trf!("acq.bulk-local", count = local));
+                            }
+                            if unavailable > 0 {
+                                summary
+                                    .push(crate::trf!("acq.bulk-unavailable", count = unavailable));
+                            }
+                            if report.skipped > 0 {
+                                summary
+                                    .push(crate::trf!("acq.bulk-skipped", count = report.skipped));
+                            }
+                            (summary.join(" · "), Tone::Neutral)
                         }
                         Err(_) => (crate::tr!("acq.bulk-queue-failed").into(), Tone::Error),
                     });

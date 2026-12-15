@@ -87,16 +87,6 @@ impl MainView {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(crate::tr!("acq.download-title")),
             )
-            .child(presentation::note(crate::tr!("acq.download-hint"), cx))
-            .child(presentation::note(
-                if crate::acquisition::uses_bundled_torrent_worker() {
-                    crate::tr!("acq.torrent-rate-bundled")
-                } else {
-                    crate::tr!("acq.torrent-rate-rust")
-                },
-                cx,
-            ))
-            .child(self.acquisition_storage_quota(editable, cx))
             .when_some(banner, |section, (label, tone)| {
                 section.child(presentation::state("acq-download-state", label, tone, cx))
             })
@@ -139,6 +129,18 @@ impl MainView {
                     cx,
                 ))
             })
+            .when(!pane.queue.jobs.is_empty(), |section| {
+                section.child(presentation::note(crate::tr!("acq.download-hint"), cx))
+            })
+            .child(self.acquisition_storage_quota(editable, cx))
+            .child(presentation::note(
+                if crate::acquisition::uses_bundled_torrent_worker() {
+                    crate::tr!("acq.torrent-rate-bundled")
+                } else {
+                    crate::tr!("acq.torrent-rate-rust")
+                },
+                cx,
+            ))
     }
 
     fn acquisition_job(
