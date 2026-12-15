@@ -244,6 +244,7 @@ impl MainView {
         self.show_music_page(page, window, cx);
         if self.music_page() == page && !self.playlist.local_busy {
             self.show_playlist_menu(MenuKind::Import, Default::default(), window, cx);
+            self.request_workspace_focus(self.playlist.menu_focus.clone());
         }
     }
 

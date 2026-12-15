@@ -232,17 +232,27 @@ impl Capture<'_> {
         })
         .await?;
         accessibility(self.raw, &self.output.join("artists-back-a11y.json"), cx)?;
-        self.activate("library-empty-import", cx)?;
+        crate::studio::focus(self.raw, r#"Name("library-empty-import")"#, cx)?;
+        search_key(self.raw, "enter", cx)?;
         let import = |tree: &Value| {
             button(tree, "playlist-import", "Импорт")
                 && node_label(tree, "playlist-menu") == Some("Импорт")
+                && crate::studio::focused(tree) == Some(r#"Name("playlist-menu")"#)
+                && active_import(tree, "Аудиофайлы")
+                && node_label(tree, "playlist-import-m3u") == Some("Плейлист M3U")
                 && node(tree, "settings-login-modal").is_none()
         };
         self.wait("импорт без подключения", cx, import).await?;
         self.frame("guest-import", cx, import)?;
+        search_key(self.raw, "down", cx)?;
+        self.frame("guest-import-folder", cx, |tree| {
+            active_import(tree, "Папка")
+        })?;
         search_key(self.raw, "escape", cx)?;
         self.wait("закрытие импорта", cx, |tree| {
-            playlists(tree) && node(tree, "playlist-menu").is_none()
+            playlists(tree)
+                && node(tree, "playlist-menu").is_none()
+                && crate::studio::focused(tree) == Some(r#"Name("playlist-import")"#)
         })
         .await?;
         Ok(())
@@ -317,6 +327,12 @@ impl Capture<'_> {
 
 fn home_selected(tree: &Value) -> bool {
     node(tree, "home-page").is_some_and(|link| link["aria"]["toggled"] == "True")
+}
+
+fn active_import(tree: &Value, label: &str) -> bool {
+    tree["active_descendant_focus"]
+        .as_str()
+        .is_some_and(|id| tree["nodes"][id]["aria"]["label"] == label)
 }
 
 fn collection_empty(tree: &Value, title: &str) -> bool {
