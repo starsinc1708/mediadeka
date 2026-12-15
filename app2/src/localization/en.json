@@ -132,7 +132,7 @@
   "acq.bulk-plan-failed": "Could not check the collection.",
   "acq.bulk-queue-failed": "Could not queue these tracks.",
   "acq.bulk-result": "Queued now: {queued}",
-  "acq.bulk-existing": "Already queued: {count}",
+  "acq.bulk-existing": "Already listed in Downloads: {count}",
   "acq.bulk-skipped": "Skipped on recheck: {count}",
   "acq.bulk-attention": "The queue was saved, but some jobs may need attention. Check Downloads.",
   "acq.bulk-download": "Download selected tracks",
