@@ -898,7 +898,7 @@ impl MainView {
                     .variant(Variant::Default)
                     .size(Size::Xs)
                     .tab_order(45)
-                    .track_focus(focus)
+                    .track_focus(&focus.clone().tab_index(45))
                     .on_click(cx.listener(move |view, _, _, cx| {
                         view.selection_cancel_remote_playlist(epoch, cx);
                     })),

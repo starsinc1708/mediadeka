@@ -338,7 +338,10 @@ async fn capture(scene: Scene, output: &Path, cx: &mut AsyncApp) -> gpui::Result
                     || !node["aria"]["on_action"].is_null()
             })
     });
-    if description != notice || adjustable {
+    if description != notice
+        || adjustable
+        || bypassed["nodes"].as_array().map(Vec::len) != Some(BANDS.len())
+    {
         return Err(io::Error::other(
             "График должен озвучивать обход DSP, а узлы оставаться доступными только для чтения.",
         )

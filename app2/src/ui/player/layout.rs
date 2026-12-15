@@ -1,5 +1,6 @@
 use gpui::Window;
 
+use super::controls::ControlKind;
 use crate::ui::fluid_glass::{
     Geometry,
     tokens::{self, space},
@@ -19,6 +20,7 @@ const TOOL_CONSTRAINED: f32 = 24.;
 const GLYPH_CONSTRAINED: f32 = 14.;
 const TRANSPORT_MAX: f32 = 620.;
 const METADATA_MAX: f32 = 360.;
+const METADATA_LABEL_MIN: f32 = 96.;
 const VOLUME_COMPACT: f32 = 64.;
 const VOLUME_STANDARD: f32 = 96.;
 
@@ -88,6 +90,32 @@ impl Layout {
 
     pub(super) fn metadata_width(self) -> f32 {
         METADATA_MAX
+    }
+
+    pub(super) fn metadata_gap(self) -> f32 {
+        if self.compact { space::SM } else { space::MD }
+    }
+
+    pub(super) fn fit_workspace(mut self, width: f32, geometry: Geometry) -> (Self, f32) {
+        if geometry.rail() < tokens::RAIL_LABEL_WIDTH {
+            return (self, geometry.rail());
+        }
+        let body = width - geometry.rail() - 2. * (geometry.inset() + self.inset() + self.gap());
+        let metadata = geometry.player_cover() + self.metadata_gap() + METADATA_LABEL_MIN;
+        let tool_count = if width >= tokens::LISTENING_TOOL_MIN_WIDTH {
+            5.
+        } else {
+            4.
+        };
+        let tool_width = ControlKind::Tool.dimensions(self.compact).0;
+        let tools = tool_count * (tool_width + self.tool_gap()) + self.volume_width() + space::XS;
+        self.transport_width = self
+            .transport_width
+            .min((body - metadata - tools).max(TRANSPORT_MIN));
+        let sides = body - self.transport_width;
+        let upper_basis = (sides - 2. * metadata).max(0.);
+        let lower_basis = (2. * tools - sides).clamp(0., upper_basis);
+        (self, geometry.rail().clamp(lower_basis, upper_basis))
     }
 
     pub(super) fn volume_width(self) -> f32 {

@@ -35,11 +35,28 @@ pub(in super::super) async fn verify(
     cx: &mut AsyncApp,
 ) -> gpui::Result<()> {
     let raw = AnyWindowHandle::from(window);
+    let wide_rail = scene.name == "1200x800-wide-rail";
+    if wide_rail {
+        focus(raw, &named("navigation-toggle"), cx)?;
+        for _ in 0..10 {
+            key(raw, "right", cx)?;
+        }
+    }
     let idle = frame(raw, scene, output, "player-idle", cx)?;
     let (idle_body, idle_zones, _, _) = layout(window, cx)?;
+    let idle_artwork = super::artwork_extent(window, cx)?;
     let [inset, rail, height, ..] = window.update(cx, |view, window, _| {
         view.fluid_glass_geometry_for_capture(window)
     })?;
+    if wide_rail {
+        require(
+            rail >= 319. && f32::from(idle_zones[0].size.width) >= idle_artwork[2] + 108.,
+            &format!(
+                "При широкой навигации метаданные должны сохранить место для подписи. Рейл {rail}, левая зона {:?}, обложка {idle_artwork:?}.",
+                rect(idle_zones[0]),
+            ),
+        )?;
+    }
     let expected_body = [
         inset + rail,
         scene.height - inset - height,
@@ -102,7 +119,9 @@ pub(in super::super) async fn verify(
         node(&queue, QUEUE_LIST).is_some()
             && [idle_zones, active_zones, queue_zones]
                 .iter()
-                .all(|zones| in_order(*zones, scene.width) && zones[1] == active_zones[1]),
+                .all(|zones| in_order(*zones) && zones[1] == active_zones[1])
+            && (wide_rail
+                || (f32::from(active_zones[1].center().x) - scene.width * 0.5).abs() <= 1.),
         "Три зоны плеера должны сохранять центр при появлении метаданных и открытии очереди.",
     )?;
     key(raw, "escape", cx)?;
@@ -268,6 +287,8 @@ pub(in super::super) async fn verify(
             "dpi": scene.dpi,
             "workspace_body_dip": rect(active_body),
             "expected_workspace_body_dip": expected_body,
+            "rail_width_dip": rail,
+            "idle_artwork": idle_artwork,
             "artwork_origin_size_dip": cover,
             "zones": {
                 "idle": idle_zones.map(rect),
@@ -332,12 +353,11 @@ fn rect(bounds: Bounds<Pixels>) -> [f32; 4] {
     [bounds.left(), bounds.top(), bounds.right(), bounds.bottom()].map(f32::from)
 }
 
-fn in_order([track, transport, tools]: [Bounds<Pixels>; 3], width: f32) -> bool {
+fn in_order([track, transport, tools]: [Bounds<Pixels>; 3]) -> bool {
     track.size.width > px(0.)
         && tools.size.width > px(0.)
         && track.right() <= transport.left()
         && transport.right() <= tools.left()
-        && (f32::from(transport.center().x) - width * 0.5).abs() <= 1.
 }
 
 fn seek_value(tree: &serde_json::Value) -> Option<f64> {

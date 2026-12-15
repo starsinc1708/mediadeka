@@ -1255,11 +1255,7 @@ impl PlayerBar {
             .min_w_0()
             .flex_1()
             .flex()
-            .gap(px(if compact {
-                fluid::space::SM
-            } else {
-                fluid::space::MD
-            }))
+            .gap(px(layout.metadata_gap()))
             .items_center()
             .child(artwork)
             .child(
@@ -1692,6 +1688,11 @@ impl Render for PlayerBar {
         let geometry = Geometry::for_window(window)
             .with_rail(window.viewport_size().width.into(), self.rail_width);
         let layout = Layout::for_window(window, self.rail_width);
+        let (layout, tool_basis) = if !self.listening_presentation && !layout.tight {
+            layout.fit_workspace(window.viewport_size().width.into(), geometry)
+        } else {
+            (layout, 0.)
+        };
         let compact = layout.compact;
         let listening_tool = self.place_listening_control(window);
         let row = div()
@@ -1706,7 +1707,7 @@ impl Render for PlayerBar {
             .child(
                 self.tools(compact, layout, listening_tool, window, cx)
                     .when(!self.listening_presentation && !layout.tight, |tools| {
-                        tools.flex_basis(px(geometry.rail()))
+                        tools.flex_basis(px(tool_basis))
                     })
                     .when(layout.tight, |tools| tools.flex_none()),
             );

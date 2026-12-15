@@ -386,7 +386,13 @@ impl MainView {
                 remote.loading = false;
                 remote.choice_focus = result.as_ref().map_or_else(
                     |_| Vec::new(),
-                    |choices| choices.targets.iter().map(|_| cx.focus_handle()).collect(),
+                    |choices| {
+                        choices
+                            .targets
+                            .iter()
+                            .map(|_| cx.focus_handle().tab_index(46).tab_stop(true))
+                            .collect()
+                    },
                 );
                 remote.choices = Some(result);
                 cx.notify();
