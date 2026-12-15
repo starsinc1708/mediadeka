@@ -1430,6 +1430,61 @@ async fn select_english_from_profile(raw: AnyWindowHandle, cx: &mut AsyncApp) ->
     }
 }
 
+async fn activate_ready_setting(
+    raw: AnyWindowHandle,
+    id: &str,
+    cx: &mut AsyncApp,
+) -> gpui::Result<()> {
+    let deadline = Instant::now() + HOME_TIMEOUT;
+    loop {
+        let tree = route_tree(raw, cx)?;
+        if node(&tree, id)
+            .and_then(|control| control["aria"]["on_action"].as_array())
+            .is_some_and(|actions| actions.iter().any(|action| action == "Click"))
+        {
+            return activate_control(raw, id, cx);
+        }
+        if Instant::now() >= deadline {
+            return Err(io::Error::other(format!("Setting did not become available: {id}")).into());
+        }
+        cx.background_executor().timer(POLL).await;
+    }
+}
+
+async fn submit_profile_name(
+    raw: AnyWindowHandle,
+    name: &str,
+    cx: &mut AsyncApp,
+) -> gpui::Result<()> {
+    let input = "settings-profile-display-name";
+    open_profile_for_capture(raw, cx).await?;
+    activate_control(raw, input, cx)?;
+    require_settings_focus(&route_tree(raw, cx)?, input)?;
+    let select_all = Keystroke::parse("ctrl-a")?;
+    raw.update(cx, |_, window, cx| {
+        window.dispatch_keystroke(select_all, cx);
+        for character in name.chars() {
+            let character = character.to_string();
+            window.dispatch_keystroke(
+                Keystroke {
+                    key: character.clone(),
+                    key_char: Some(character),
+                    ..Default::default()
+                },
+                cx,
+            );
+        }
+    })?;
+    let tree = route_tree(raw, cx)?;
+    let value = &require_node(&tree, input)?["aria"]["value"];
+    if value != name {
+        return Err(
+            io::Error::other(format!("Expected profile draft {name:?}, found {value}")).into(),
+        );
+    }
+    activate_ready_setting(raw, "settings-profile-save-name", cx).await
+}
+
 fn verify_download_tab_order(raw: AnyWindowHandle, cx: &mut AsyncApp) -> gpui::Result<()> {
     let order = [
         "settings-downloads-folder",
@@ -1479,13 +1534,7 @@ async fn capture_profile_actions(
     let scene = SETTINGS_SCENES[0];
     let window = open_settings(scene, true, high_contrast, cx).await?;
     let raw = AnyWindowHandle::from(window);
-    open_profile_for_capture(raw, cx).await?;
-    activate_control(raw, "settings-profile-display-name", cx)?;
-    for symbol in ["s", "t", "u", "d", "i", "o"] {
-        let key = Keystroke::parse(symbol)?;
-        raw.update(cx, |_, window, cx| window.dispatch_keystroke(key, cx))?;
-    }
-    activate_control(raw, "settings-profile-save-name", cx)?;
+    submit_profile_name(raw, "studio", cx).await?;
     settings_save_frame(
         window,
         scene,
@@ -1513,7 +1562,7 @@ async fn capture_profile_actions(
         ),
     ] {
         open_section(raw, shortcut, cx)?;
-        activate_control(raw, action, cx)?;
+        activate_ready_setting(raw, action, cx).await?;
         settings_save_frame(window, scene, output, artifact, SAVE_SAVED, cx).await?;
     }
     let database = rusqlite::Connection::open(profile_directory.join("mediadeka.sqlite3"))?;
@@ -1531,7 +1580,7 @@ async fn capture_profile_actions(
          CREATE TRIGGER reject_name BEFORE UPDATE OF display_name ON profile_preferences
          BEGIN SELECT RAISE(ABORT, 'name write rejected'); END;",
     )?;
-    activate_control(raw, "settings-download-rate-4", cx)?;
+    activate_ready_setting(raw, "settings-download-rate-4", cx).await?;
     settings_save_frame(
         window,
         scene,
@@ -1542,7 +1591,7 @@ async fn capture_profile_actions(
     )
     .await?;
     open_section(raw, "settings-appearance-shortcut", cx)?;
-    activate_control(raw, "settings-interface-small", cx)?;
+    activate_ready_setting(raw, "settings-interface-small", cx).await?;
     settings_save_frame(
         window,
         scene,
@@ -1563,13 +1612,7 @@ async fn capture_profile_actions(
         )
         .into());
     }
-    open_profile_for_capture(raw, cx).await?;
-    activate_control(raw, "settings-profile-display-name", cx)?;
-    for name in ["ctrl-a", "m", "i", "x"] {
-        let key = Keystroke::parse(name)?;
-        raw.update(cx, |_, window, cx| window.dispatch_keystroke(key, cx))?;
-    }
-    activate_control(raw, "settings-profile-save-name", cx)?;
+    submit_profile_name(raw, "mix", cx).await?;
     settings_save_frame(
         window,
         scene,
