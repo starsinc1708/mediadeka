@@ -32,6 +32,7 @@ sources:
   - app2/examples/capture_window/silent_player.rs
   - app2/examples/capture_window/silent_player/porcelain.rs
   - app2/examples/capture_window/silent_player/volume.rs
+  - app2/examples/capture_window/studio/player_layout/controls.rs
   - app2/examples/capture_window/settings.rs
   - app2/src/ui/settings/language.rs
   - app2/examples/capture_window/settings/antislop.rs
@@ -826,6 +827,11 @@ WASAPI Application Loopback выделяет звук дерева процес�
   Сценарий `capture-window --fluid-glass <каталог кадров> --player-layout`
   открывает выбор источника для локального WAV через обычную кнопку плеера
   и проверяет повторную загрузку на прежней позиции и на паузе.
+  На том же WAV предпросмотр перемотки, удержание кнопки и отпускание за
+  пределами дорожки сохраняют позицию, очередь и число команд. Клик по
+  дорожке и стрелка отправляют по одной команде Seek. Сценарий записывает
+  `player-layout.json` и пары PNG/A11y для предпросмотра, нажатия, отпускания
+  вне дорожки и клавиатурного фокуса, включая 800 × 400 DIP при 96 и 144 DPI.
   Внутреннее воспроизведение Spotify принимается отдельно, после
   проверки реального разрешённого потока.
   [Issue #61](https://github.com/starsinc1708/mediadeka/issues/61).
