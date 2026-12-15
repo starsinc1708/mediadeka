@@ -21,7 +21,7 @@ mod listening;
 mod local_acceptance;
 #[path = "home/mix.rs"]
 mod mix;
-pub(super) use mix::activate_control;
+pub(super) use mix::{activate_control, focus_control};
 #[path = "home/radio.rs"]
 mod radio;
 #[path = "home/shelf_motion.rs"]

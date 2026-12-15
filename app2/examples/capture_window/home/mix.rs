@@ -268,11 +268,20 @@ pub(crate) fn activate_control(
     activate_element(raw, &format!("Name({id:?})"), cx)
 }
 
+pub(crate) fn focus_control(raw: AnyWindowHandle, id: &str, cx: &mut AsyncApp) -> gpui::Result<()> {
+    focus_element(raw, &format!("Name({id:?})"), cx)
+}
+
 pub(super) fn activate_element(
     raw: AnyWindowHandle,
     element_id: &str,
     cx: &mut AsyncApp,
 ) -> gpui::Result<()> {
+    focus_element(raw, element_id, cx)?;
+    press_enter(raw, cx)
+}
+
+fn focus_element(raw: AnyWindowHandle, element_id: &str, cx: &mut AsyncApp) -> gpui::Result<()> {
     let tab = Keystroke::parse("tab")?;
     let frame = accessibility_tree(raw, cx)?;
     if !frame["nodes"].as_object().is_some_and(|nodes| {
@@ -288,7 +297,7 @@ pub(super) fn activate_element(
             .as_str()
             .is_some_and(|focused| tree["nodes"][focused]["element_id"] == element_id)
         {
-            return press_enter(raw, cx);
+            return Ok(());
         }
         raw.update(cx, |_, window, cx| {
             window.dispatch_keystroke(tab.clone(), cx);

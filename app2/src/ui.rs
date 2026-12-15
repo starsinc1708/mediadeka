@@ -464,6 +464,8 @@ pub struct MainView {
     profile_controls: settings::ProfileControls,
     settings_heading_focus: FocusHandle,
     settings_advanced_focus: FocusHandle,
+    #[cfg(feature = "capture")]
+    settings_retry_bounds: components::overlay::TriggerBounds,
     transfer: settings::TransferUi,
     sound_settings: settings::SoundSettings,
     suppression: settings::SuppressionSettings,
@@ -752,6 +754,8 @@ impl MainView {
             profile_controls: settings::ProfileControls::new(cx),
             settings_heading_focus: cx.focus_handle(),
             settings_advanced_focus: cx.focus_handle().tab_index(1_300).tab_stop(true),
+            #[cfg(feature = "capture")]
+            settings_retry_bounds: components::overlay::TriggerBounds::default(),
             transfer: settings::TransferUi::new(window, cx),
             suppression: settings::SuppressionSettings::new(cx),
             antislop: settings::AntislopSettings::new(cx),

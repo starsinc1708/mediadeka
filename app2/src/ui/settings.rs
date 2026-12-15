@@ -647,25 +647,33 @@ impl MainView {
         if matches!(state, SaveStatus::Failed | SaveStatus::Deferred) {
             let glass = self.glass_controls(cx);
             let retry_enabled = !self.profile_controls.retry_blocked();
-            row = row.child(
-                glass
-                    .paint_enabled(
-                        button("settings-save-retry", crate::tr!("action.retry-save"), 29)
-                            .h(px(size::XS))
-                            .px(px(space::SM))
-                            .rounded(px(radius::CONTROL))
-                            .text_size(px(text::METADATA)),
-                        Tone::Quiet,
-                        retry_enabled,
+            let label = crate::tr!("action.retry-save");
+            let retry = glass
+                .paint_enabled(
+                    button("settings-save-retry", label, 29)
+                        .h(px(size::XS))
+                        .px(px(space::SM))
+                        .rounded(px(radius::CONTROL))
+                        .text_size(px(text::METADATA))
+                        .child(label),
+                    Tone::Quiet,
+                    retry_enabled,
+                )
+                .when(retry_enabled, |control| {
+                    control.on_activate(
+                        cx.listener(|view, _, window, cx| view.retry_settings_save(window, cx)),
                     )
-                    .when(retry_enabled, |control| {
-                        control.on_activate(
-                            cx.listener(|view, _, window, cx| view.retry_settings_save(window, cx)),
-                        )
-                    }),
-            );
+                });
+            #[cfg(feature = "capture")]
+            let retry = self.settings_retry_bounds.capture(retry);
+            row = row.child(retry);
         }
         Some(row)
+    }
+
+    #[cfg(feature = "capture")]
+    pub fn settings_retry_bounds_for_capture(&self) -> gpui::Bounds<gpui::Pixels> {
+        self.settings_retry_bounds.get()
     }
 
     fn retry_settings_save(&mut self, window: &Window, cx: &mut Context<Self>) {

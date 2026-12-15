@@ -17,7 +17,9 @@ use std::{
 };
 
 use base64::{Engine, engine::general_purpose::STANDARD};
-use gpui::{AnyWindowHandle, AsyncApp, InputEvent as _, KeyUpEvent, Keystroke, WindowHandle};
+use gpui::{
+    AnyWindowHandle, AsyncApp, InputEvent as _, KeyUpEvent, Keystroke, MouseButton, WindowHandle,
+};
 use mediadeka::{
     CaptureLayout, MainView, PatternId, PatternSelection, VisualFlags, providers::ProviderId,
 };
@@ -26,7 +28,7 @@ use sha2::{Digest, Sha256};
 
 use super::{
     Scene, draw, fail,
-    home::activate_control,
+    home::{activate_control, click, focus_control},
     login_ux::{check_invalid_youtube, submit_invalid_youtube},
     native_dpi_change,
     silent_player::ensure_hidden,
@@ -1436,6 +1438,15 @@ async fn activate_ready_setting(
     id: &str,
     cx: &mut AsyncApp,
 ) -> gpui::Result<()> {
+    wait_for_ready_setting(raw, id, cx).await?;
+    activate_control(raw, id, cx)
+}
+
+async fn wait_for_ready_setting(
+    raw: AnyWindowHandle,
+    id: &str,
+    cx: &mut AsyncApp,
+) -> gpui::Result<()> {
     let deadline = Instant::now() + HOME_TIMEOUT;
     loop {
         let tree = route_tree(raw, cx)?;
@@ -1443,7 +1454,7 @@ async fn activate_ready_setting(
             .and_then(|control| control["aria"]["on_action"].as_array())
             .is_some_and(|actions| actions.iter().any(|action| action == "Click"))
         {
-            return activate_control(raw, id, cx);
+            return Ok(());
         }
         if Instant::now() >= deadline {
             return Err(io::Error::other(format!("Setting did not become available: {id}")).into());
@@ -1665,6 +1676,61 @@ async fn capture_profile_actions(
     require_node(&route_tree(raw, cx)?, "settings-downloads")?;
     activate_control(raw, "workspace-back", cx)?;
     require_node(&route_tree(raw, cx)?, "home-title")?;
+    raw.update(cx, |_, window, _| window.remove_window())?;
+    capture_compact_retry(output, &database, high_contrast, cx).await
+}
+
+async fn capture_compact_retry(
+    output: &Path,
+    database: &rusqlite::Connection,
+    high_contrast: bool,
+    cx: &mut AsyncApp,
+) -> gpui::Result<()> {
+    let scene = SETTINGS_SCENES[1];
+    let window = open_settings(scene, true, high_contrast, cx).await?;
+    let raw = AnyWindowHandle::from(window);
+    database.execute_batch(
+        "CREATE TRIGGER reject_compact_name BEFORE UPDATE OF display_name ON profile_preferences
+         BEGIN SELECT RAISE(ABORT, 'compact name write rejected'); END;",
+    )?;
+    submit_profile_name(raw, "compact", cx).await?;
+    let error = "settings-profile-compact-error";
+    settings_save_frame(window, scene, output, error, SAVE_FAILED, cx).await?;
+    wait_for_ready_setting(raw, SAVE_RETRY, cx).await?;
+    focus_control(raw, SAVE_RETRY, cx)?;
+    draw(raw, scene, Some(&output.join(format!("{error}.png"))), cx)?;
+    let tree = accessibility(raw, &output.join(format!("{error}-a11y.json")), cx)?;
+    require_settings_focus(&tree, SAVE_RETRY)?;
+    let position = window.update(cx, |view, _, _| {
+        let target = view.settings_retry_bounds_for_capture();
+        let viewport = view.home_scroll_bounds_for_capture();
+        viewport.contains(&target.center()).then(|| target.center())
+    })?;
+    let position =
+        position.ok_or_else(|| io::Error::other("Retry is outside the compact viewport"))?;
+    database.execute_batch("DROP TRIGGER reject_compact_name;")?;
+    click(raw, MouseButton::Left, position, cx)?;
+    let saved = settings_save_frame(
+        window,
+        scene,
+        output,
+        "settings-profile-compact-retry",
+        SAVE_SAVED,
+        cx,
+    )
+    .await?;
+    require_settings_focus(&saved, "settings-backup")?;
+    let name: String = database.query_row(
+        "SELECT display_name FROM profile_preferences WHERE id = 1",
+        [],
+        |row| row.get(0),
+    )?;
+    if name != "compact" {
+        return Err(io::Error::other(format!(
+            "Compact retry did not persist the edited name: {name:?}"
+        ))
+        .into());
+    }
     raw.update(cx, |_, window, _| window.remove_window())?;
     Ok(())
 }
