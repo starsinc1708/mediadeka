@@ -770,7 +770,8 @@ fn guest_catalog_imports_the_reviewed_goldberg_recording() {
     drop(store);
     assert_eq!(snapshot(profile).unwrap().len(), 1);
 
-    assert!(revoke_catalog(profile, &pin).unwrap());
+    revoke_catalog(profile, &pin).unwrap();
+    assert!(list_catalogs(profile).unwrap().is_empty());
     assert!(accept_search_hit(profile, hit, &[0], true).is_err());
     acceptance::verify_native_playback(profile, *id);
     assert!(
