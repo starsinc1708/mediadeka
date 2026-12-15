@@ -54,7 +54,7 @@ pub(super) async fn capture_smart(
         view,
         scene,
         &directory,
-        SMART_TRACK,
+        (SMART_TRACK, "file-s35"),
         "smart",
         "умном плейлисте",
         true,
@@ -80,17 +80,39 @@ pub(super) async fn capture_hero(
     AnyWindowHandle::from(view).update(cx, |_, window, cx| window.draw(cx).clear(cx))?;
     view.update(cx, |view, _, cx| {
         view.sample_group_tracks_for_capture(sound, cx);
-        view.open_local_group_for_capture(cx);
-    })?;
+        view.open_local_group_for_capture(cx)
+    })??;
     wait_library_snapshot(view, cx).await?;
     capture_jump(
         view,
         scene,
         &directory,
-        SMART_TRACK,
+        (SMART_TRACK, "file-s35"),
         "hero",
         "hero локального альбома",
         false,
+        cx,
+    )
+    .await?;
+    let directory = output.join("artist-jump");
+    fs::create_dir_all(&directory)?;
+    view.update(cx, |view, window, cx| {
+        view.open_artists_page_for_capture(window, cx)
+    })?;
+    wait_library_snapshot(view, cx).await?;
+    view.update(cx, |view, _, cx| {
+        view.sample_group_tracks_for_capture(sound, cx);
+        view.open_local_group_for_capture(cx)
+    })??;
+    wait_library_snapshot(view, cx).await?;
+    capture_jump(
+        view,
+        scene,
+        &directory,
+        ("Кассетная запись 32", "file-s32"),
+        "artist",
+        "карточке локального исполнителя",
+        true,
         cx,
     )
     .await
@@ -101,7 +123,7 @@ async fn capture_jump(
     view: WindowHandle<MainView>,
     scene: Scene,
     directory: &Path,
-    title: &str,
+    (title, expected_id): (&str, &str),
     prefix: &str,
     where_: &str,
     start: bool,
@@ -233,6 +255,14 @@ async fn capture_jump(
     let settled = view.update(cx, |view, window, cx| {
         view.library_jump_state_for_capture(rank, window, cx)
     })?;
+    if [&before, &after, &settled]
+        .iter()
+        .any(|state| state["track_id"] != expected_id)
+    {
+        return fault(format!(
+            "{prefix}: ожидалась запись {expected_id}: {before} -> {after} -> {settled}"
+        ));
+    }
     if before["index"] != after["index"] || after["index"] != settled["index"] {
         return fault(format!(
             "{prefix}: переход сменил индекс: {before} -> {after}"

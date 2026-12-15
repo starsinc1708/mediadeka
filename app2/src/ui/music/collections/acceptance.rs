@@ -504,6 +504,7 @@ impl MainView {
             .map(|(row, _)| row);
         json!({
             "index": player.current_index(),
+            "track_id": player.current().map(|entry| &entry.track.id),
             "position": player.position(),
             "first_item": self.liked_audit_for_capture()["first_item"],
             "rank": rank,
@@ -615,22 +616,38 @@ impl MainView {
         self.show_music_page(Page::Albums, window, cx);
     }
 
+    pub fn open_artists_page_for_capture(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.show_music_page(Page::Artists, window, cx);
+    }
+
     pub fn reset_library_location_for_capture(&mut self, cx: &mut Context<Self>) {
         self.music.collections.location = crate::ui::workspace::LibraryLocation::default();
         self.rebuild_active_library(cx);
         cx.notify();
     }
 
-    pub fn open_local_group_for_capture(&mut self, cx: &mut Context<Self>) {
+    pub fn open_local_group_for_capture(&mut self, cx: &mut Context<Self>) -> gpui::Result<()> {
+        use crate::music::library::LibraryGroup;
+
+        let group = match self.music_page() {
+            Page::Artists => LibraryGroup::Artist(GROUP_ARTIST.into()),
+            Page::Albums => LibraryGroup::Album {
+                title: GROUP_ALBUM.into(),
+                artist: GROUP_ARTIST.into(),
+            },
+            _ => {
+                return Err(
+                    std::io::Error::other("Ожидалась страница альбомов или исполнителей.").into(),
+                );
+            }
+        };
         self.change_library_filters(
             |location| {
-                location.group = Some(crate::music::library::LibraryGroup::Album {
-                    title: GROUP_ALBUM.into(),
-                    artist: GROUP_ARTIST.into(),
-                })
+                location.group = Some(group);
             },
             cx,
         );
+        Ok(())
     }
 
     pub fn sync_audit_for_capture(&self) -> Value {
