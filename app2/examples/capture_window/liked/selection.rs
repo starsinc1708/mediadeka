@@ -110,9 +110,7 @@ pub(super) async fn capture(
         directory.join("filtered-selection.json"),
         serde_json::to_vec_pretty(&steps)?,
     )?;
-    filters::activate(raw, filters::SEARCH, cx)?;
-    filters::activate(raw, "music-filter-clear", cx)?;
-    filters::key(raw, "escape", cx)?;
+    clear_filter(view, cx)?;
     view.update(cx, |view, window, cx| {
         view.reset_library_location_for_capture(cx);
         view.sample_library_for_capture(sound, window, cx);
@@ -122,6 +120,19 @@ pub(super) async fn capture(
         "{}: Ctrl/Shift+Click, Ctrl+A по фильтру, Escape, без команд плеера",
         scene.name
     );
+    Ok(())
+}
+
+pub(super) fn clear_filter(view: WindowHandle<MainView>, cx: &mut AsyncApp) -> gpui::Result<()> {
+    let active = view.update(cx, |view, _, _| {
+        view.liked_audit_for_capture()["query"] != ""
+    })?;
+    if active {
+        let raw = AnyWindowHandle::from(view);
+        filters::activate(raw, filters::SEARCH, cx)?;
+        filters::activate(raw, "music-filter-clear", cx)?;
+        filters::key(raw, "escape", cx)?;
+    }
     Ok(())
 }
 

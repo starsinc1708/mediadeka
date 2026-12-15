@@ -211,10 +211,20 @@ async fn capture_library(
             .await;
     }
     if selection_retry {
-        selection::capture(view, scene, &directory, sound, cx).await?;
-        mass::capture_remote_partial(view, scene, &directory, sound, stand, cx).await?;
+        let selection_result = selection::capture(view, scene, &directory, sound, cx).await;
+        if selection_result.is_err() {
+            filters::key(raw, "escape", cx)?;
+            selection::clear_filter(view, cx)?;
+        }
+        let write_result =
+            mass::capture_remote_partial(view, scene, &directory, sound, stand, cx).await;
         view.update(cx, |_, window, _| window.remove_window())?;
-        return Ok(());
+        if let (Err(selection), Err(write)) = (&selection_result, &write_result) {
+            return Err(
+                io::Error::other(format!("Выделение: {selection}. Плейлист: {write}.")).into(),
+            );
+        }
+        return selection_result.and(write_result);
     }
     raw.update(cx, |_, window, cx| {
         window.dispatch_event(
