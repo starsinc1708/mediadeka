@@ -54,7 +54,7 @@ pub(super) async fn capture_smart(
         view,
         scene,
         &directory,
-        SMART_TRACK,
+        (SMART_TRACK, "file-s35"),
         "smart",
         "умном плейлисте",
         true,
@@ -76,21 +76,47 @@ pub(super) async fn capture_hero(
         view.open_albums_page_for_capture(window, cx)
     })?;
     wait_library_snapshot(view, cx).await?;
-    view.update(cx, |view, _, cx| view.toggle_album_view_for_capture(cx))?;
-    AnyWindowHandle::from(view).update(cx, |_, window, cx| window.draw(cx).clear(cx))?;
+    view.update(cx, |view, window, cx| {
+        view.open_local_group_for_capture(false, window, cx)
+    })??;
+    wait_library_snapshot(view, cx).await?;
     view.update(cx, |view, _, cx| {
-        view.sample_group_tracks_for_capture(sound, cx);
-        view.open_local_group_for_capture(cx);
+        view.sample_group_tracks_for_capture(sound, cx)
     })?;
     wait_library_snapshot(view, cx).await?;
     capture_jump(
         view,
         scene,
         &directory,
-        SMART_TRACK,
+        (SMART_TRACK, "file-s35"),
         "hero",
         "hero локального альбома",
         false,
+        cx,
+    )
+    .await?;
+    let directory = output.join("artist-jump");
+    fs::create_dir_all(&directory)?;
+    view.update(cx, |view, window, cx| {
+        view.open_artists_page_for_capture(window, cx)
+    })?;
+    wait_library_snapshot(view, cx).await?;
+    view.update(cx, |view, window, cx| {
+        view.open_local_group_for_capture(true, window, cx)
+    })??;
+    wait_library_snapshot(view, cx).await?;
+    view.update(cx, |view, _, cx| {
+        view.sample_group_tracks_for_capture(sound, cx)
+    })?;
+    wait_library_snapshot(view, cx).await?;
+    capture_jump(
+        view,
+        scene,
+        &directory,
+        ("Кассетная запись 32", "file-s32"),
+        "artist",
+        "карточке локального исполнителя",
+        true,
         cx,
     )
     .await
@@ -101,7 +127,7 @@ async fn capture_jump(
     view: WindowHandle<MainView>,
     scene: Scene,
     directory: &Path,
-    title: &str,
+    (title, expected_id): (&str, &str),
     prefix: &str,
     where_: &str,
     start: bool,
@@ -147,40 +173,30 @@ async fn capture_jump(
             Modifiers::default(),
             cx,
         )?;
-        let deadline = Instant::now() + Duration::from_secs(10);
-        loop {
-            raw.update(cx, |_, window, cx| window.draw(cx).clear(cx))?;
-            let (_, index, position) =
-                view.update(cx, |view, _, cx| view.library_selection_for_capture(cx))?;
-            if index.is_some() && position > 0.2 {
-                break;
-            }
-            if Instant::now() >= deadline {
-                return fault(format!("{prefix}: строка не запустила воспроизведение"));
-            }
-            cx.background_executor()
-                .timer(Duration::from_millis(25))
-                .await;
-        }
     } else {
         view.update(cx, |view, _, cx| {
             view.play_library_row_for_capture(rank, cx)
         })?;
-        let deadline = Instant::now() + Duration::from_secs(10);
-        loop {
-            raw.update(cx, |_, window, cx| window.draw(cx).clear(cx))?;
-            let (_, index, position) =
-                view.update(cx, |view, _, cx| view.library_selection_for_capture(cx))?;
-            if index.is_some() && position > 0.2 {
-                break;
-            }
-            if Instant::now() >= deadline {
-                return fault(format!("{prefix}: строка не запустила воспроизведение"));
-            }
-            cx.background_executor()
-                .timer(Duration::from_millis(25))
-                .await;
+    }
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        raw.update(cx, |_, window, cx| window.draw(cx).clear(cx))?;
+        let state = view.update(cx, |view, _, cx| {
+            view.playback_command_state_for_capture(cx)
+        })?;
+        if state["track"] == expected_id
+            && state["position"].as_f64().unwrap_or_default() > 0.2
+            && state["audio_output"] == "null"
+            && state["paused"] == false
+        {
+            break;
         }
+        if Instant::now() >= deadline {
+            return fault(format!("{prefix}: ожидалась запись {expected_id}: {state}"));
+        }
+        cx.background_executor()
+            .timer(Duration::from_millis(25))
+            .await;
     }
     frame(view, scene, directory, &format!("{prefix}-playing"), cx)?;
     view.update(cx, |view, _, cx| view.scroll_library_home_for_capture(cx))?;
@@ -188,6 +204,10 @@ async fn capture_jump(
     cx.background_executor()
         .timer(Duration::from_millis(120))
         .await;
+    view.update(cx, |view, window, cx| {
+        view.reset_player_probe_focus_for_capture(window, cx)
+    })?;
+    super::super::studio::focus(raw, &format!("Name({JUMP:?})"), cx)?;
     let before = view.update(cx, |view, window, cx| {
         view.library_jump_state_for_capture(rank, window, cx)
     })?;
@@ -208,9 +228,7 @@ async fn capture_jump(
             "{prefix}: кнопка «К текущему треку» недоступна: {button:?}"
         ));
     }
-    view.update(cx, |view, window, cx| {
-        view.press_library_jump_for_capture(window, cx)
-    })?;
+    super::filters::key(raw, "enter", cx)?;
     frame(view, scene, directory, &format!("{prefix}-jump"), cx)?;
     let after = view.update(cx, |view, window, cx| {
         view.library_jump_state_for_capture(rank, window, cx)
@@ -233,6 +251,19 @@ async fn capture_jump(
     let settled = view.update(cx, |view, window, cx| {
         view.library_jump_state_for_capture(rank, window, cx)
     })?;
+    if [&before, &after, &settled].iter().any(|state| {
+        let playback = &state["playback"];
+        playback["track"] != expected_id
+            || playback["audio_output"] != "null"
+            || playback["paused"] != false
+            || ["commands", "generation", "queue_revision"]
+                .iter()
+                .any(|key| playback[*key] != before["playback"][*key])
+    }) {
+        return fault(format!(
+            "{prefix}: ожидалась запись {expected_id}: {before} -> {after} -> {settled}"
+        ));
+    }
     if before["index"] != after["index"] || after["index"] != settled["index"] {
         return fault(format!(
             "{prefix}: переход сменил индекс: {before} -> {after}"

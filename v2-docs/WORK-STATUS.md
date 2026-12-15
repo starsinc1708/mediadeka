@@ -11,6 +11,45 @@ sources:
 
 ## 0.4.0 Beta · 15 декабря 2026
 
+TIM-28 / TIM-38 · LEAD · `codex/TIM-28-player-keyboard` · #64 / #10.
+База [PR #153](https://github.com/starsinc1708/mediadeka/pull/153) в main
+`98308aef`, дерево установщика `ed83bba5` совпало с main. Менялся стенд.
+На `ed83bba5` фиксированное число Shift+Tab оставляло фокус на устройствах.
+На `a3cf0837` и `9b61a62e` проверка реального фокуса открыла очередь в трёх
+геометриях. Переход к текущей записи различает 24 повтора. На `9b61a62e`
+два запуска мини-плеера восстановили в новом процессе размер 360×152 DIP,
+положение с отклонением до 0,34 DIP и закрепление. Использованы сообщения
+окна и проверка областей перетаскивания, без физической мыши.
+Ревью APPROVED, fmt, Clippy примера, architecture/docs/comments прошли.
+Артефакты capture,embedded-dxbc с libmpv/null в
+`~/.codex/mediadeka-build/beta040-integration/evidence/9b61a62ea30a0a0c7e6cac6094f6470f82abe9a7/TIM-38`.
+SHA-256 capture-window.exe
+`1e1656faa0e3e4fbf83e256d0a5ecfab5a5baefa701a00f962dd0e4f6b35b371`.
+Режим `--keep-system-motion` пропустил изменение системной анимации.
+На том же SHA проверены два локальных источника в --sync-indicator
+и меню Windows через адресное событие значка выделенному процессу.
+Трей восстановил то же окно, воспроизвёл 1 → 2 → 1 и поставил на паузу.
+После Quit и нового запуска сохранились три старта и позиция 1694 мс.
+Протоколы в соседнем каталоге `4fa2bccb46dd717ce44ec779758d5ab3466be550/TIM-38`
+в файлах tray5.log и sync/sync.json. Физический клик на панели Windows,
+смена системной анимации и подписанное обновление остаются открытыми.
+
+TIM-28 · `codex/TIM-28-library-focus` в [PR #154](https://github.com/starsinc1708/mediadeka/pull/154).
+На `61677164` устранена потеря фокуса при сбросе сортировки стендом.
+На `cdb7f9fa` исполнитель оставался в сетке портретов. После ревью
+на `463e2d07` стенд открывает группу штатным маршрутом, проверяет
+исходную страницу и активирует «К текущему треку» через Tab и Enter.
+В умном плейлисте и альбоме фокус на строке 35, у исполнителя на 32.
+ID, команды, поколение и ревизия очереди сохранены. Прошли
+--library-stage4 wide в 1920×1080 и 800×400, частичный ответ и повтор
+без дублей на локальном Jellyfin, fmt, Clippy примера, architecture/docs/comments.
+Ревью APPROVED. Контракты desktop-controls и testing-strategy.
+Артефакты capture,embedded-dxbc с libmpv/null в
+`~/.codex/mediadeka-build/beta040-integration/evidence/463e2d07ee83252b0ab7102c872aaa7a50af6acd/TIM-28`.
+SHA-256 capture-window.exe
+`4833bca6a6c10100ccdc18bf52c3953174d69f0c777fc751a82a315fc12ba664`.
+Запись в реальные коллекции не выполнялась. Следующий шаг — CI общего SHA.
+
 TIM-165 / TIM-149 · LEAD · `codex/TIM-165-beta-local-library`.
 База [PR #152](https://github.com/starsinc1708/mediadeka/pull/152) в main
 `b2e4f749`, дерево установщика `eebc69ab` совпало с main. Сборка для

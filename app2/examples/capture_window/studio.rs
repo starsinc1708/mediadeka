@@ -939,6 +939,15 @@ fn press(raw: AnyWindowHandle, id: &str, cx: &mut AsyncApp) -> gpui::Result<()> 
 }
 
 pub(super) fn focus(raw: AnyWindowHandle, id: &str, cx: &mut AsyncApp) -> gpui::Result<()> {
+    focus_with_tab(raw, id, "tab", cx)
+}
+
+pub(super) fn focus_with_tab(
+    raw: AnyWindowHandle,
+    id: &str,
+    direction: &str,
+    cx: &mut AsyncApp,
+) -> gpui::Result<()> {
     let mut tree = snapshot(raw, cx)?;
     require(
         by_element(&tree, id).is_some(),
@@ -954,7 +963,7 @@ pub(super) fn focus(raw: AnyWindowHandle, id: &str, cx: &mut AsyncApp) -> gpui::
         if !visited.insert(position.map(str::to_owned)) {
             return Err(io::Error::other(format!("Фокус GPUI не дошёл до {id}.")).into());
         }
-        key(raw, "tab", cx)?;
+        key(raw, direction, cx)?;
         tree = snapshot(raw, cx)?;
     }
 }
