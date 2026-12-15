@@ -130,7 +130,35 @@ async fn paused_playback(view: WindowHandle<MainView>, cx: &mut AsyncApp) -> gpu
             view.playback_command_state_for_capture(cx)
         })
     };
-    let playing = state(cx)?;
+    let mut playing = state(cx)?;
+    if playing["index"].is_null() {
+        let rank = view
+            .update(cx, |view, _, _| {
+                view.library_rank_of_title_for_capture(super::LOCAL_TRACK)
+            })?
+            .ok_or_else(|| io::Error::other("Локальная запись для проверки паузы отсутствует."))?;
+        view.update(cx, |view, _, cx| {
+            view.play_library_row_for_capture(rank, cx)
+        })?;
+        let deadline = Instant::now() + Duration::from_secs(8);
+        loop {
+            playing = state(cx)?;
+            if playing["audio_output"] == "null"
+                && playing["position"].as_f64().unwrap_or_default() > 0.2
+            {
+                break;
+            }
+            if Instant::now() >= deadline {
+                return Err(io::Error::other(format!(
+                    "Локальная запись не начала играть с ao=null: {playing}"
+                ))
+                .into());
+            }
+            cx.background_executor()
+                .timer(Duration::from_millis(25))
+                .await;
+        }
+    }
     if playing["paused"] != true {
         filters::activate(view.into(), "player-play", cx)?;
     }

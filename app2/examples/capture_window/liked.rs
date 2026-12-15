@@ -11,6 +11,7 @@ use std::{
     env,
     ffi::OsString,
     fs, io,
+    io::{Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
@@ -53,10 +54,19 @@ const SCENES: [Scene; 2] = [
 ];
 
 pub(super) fn run_stage_four(mut arguments: impl Iterator<Item = OsString>) -> gpui::Result<()> {
-    let usage = || io::Error::other("--library-stage4 <каталог кадров> [профиль Spotify] [wide]");
+    let usage = || {
+        io::Error::other(
+            "--library-stage4 <каталог кадров> [[профиль Spotify] [wide] | selection-retry]",
+        )
+    };
     let output = arguments.next().map(PathBuf::from).ok_or_else(usage)?;
     let profile_or_size = arguments.next();
-    let (spotify_profile, wide) = if profile_or_size
+    let selection_retry = profile_or_size
+        .as_deref()
+        .is_some_and(|value| value == "selection-retry");
+    let (spotify_profile, wide) = if selection_retry {
+        (None, false)
+    } else if profile_or_size
         .as_deref()
         .is_some_and(|value| value == "wide")
     {
@@ -83,7 +93,7 @@ pub(super) fn run_stage_four(mut arguments: impl Iterator<Item = OsString>) -> g
     let sound = profile.path().join("local.wav");
     let stale_playlist = profile.path().join("stale-playlist.wav");
     let stale_liked = profile.path().join("stale-liked.wav");
-    super::shell::write_silence(&sound)?;
+    write_library_silence(&sound)?;
     super::shell::write_silence(&stale_playlist)?;
     super::shell::write_silence(&stale_liked)?;
     unsafe {
@@ -118,6 +128,7 @@ pub(super) fn run_stage_four(mut arguments: impl Iterator<Item = OsString>) -> g
                     &sound,
                     spotify_profile.as_deref(),
                     &stand,
+                    selection_retry,
                     cx,
                 )
                 .await
@@ -142,12 +153,24 @@ pub(super) fn run_stage_four(mut arguments: impl Iterator<Item = OsString>) -> g
     Ok(())
 }
 
+fn write_library_silence(path: &Path) -> io::Result<()> {
+    super::shell::write_silence(path)?;
+    let data_len = 8_000u32 * 2 * 90;
+    let mut wav = fs::OpenOptions::new().write(true).open(path)?;
+    wav.seek(SeekFrom::Start(4))?;
+    wav.write_all(&(36 + data_len).to_le_bytes())?;
+    wav.seek(SeekFrom::Start(40))?;
+    wav.write_all(&data_len.to_le_bytes())?;
+    wav.set_len(u64::from(44 + data_len))
+}
+
 async fn capture_library(
     scene: Scene,
     output: &Path,
     sound: &Path,
     spotify_profile: Option<&Path>,
     stand: &Stand,
+    selection_retry: bool,
     cx: &mut AsyncApp,
 ) -> gpui::Result<()> {
     let directory = output.join(scene.name);
@@ -186,6 +209,12 @@ async fn capture_library(
         cx.background_executor()
             .timer(Duration::from_millis(25))
             .await;
+    }
+    if selection_retry {
+        selection::capture(view, scene, &directory, sound, cx).await?;
+        mass::capture_remote_partial(view, scene, &directory, sound, stand, cx).await?;
+        view.update(cx, |_, window, _| window.remove_window())?;
+        return Ok(());
     }
     raw.update(cx, |_, window, cx| {
         window.dispatch_event(
