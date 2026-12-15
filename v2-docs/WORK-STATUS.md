@@ -11,6 +11,23 @@ sources:
 
 ## 0.4.0 Beta · 15 декабря 2026
 
+TIM-64 · LEAD · `codex/TIM-64-beta-profile` в
+`~/.codex/worktrees/beta-64-smoke/mediadeka-open` на базе
+[PR #151](https://github.com/starsinc1708/mediadeka/pull/151) `b50c45b2`.
+Для указанного PR на Windows прошли 1566 тестов библиотеки (215 пропущено),
+23 отдельные проверки, журнал быстрых стартов, ручной выбор Clean,
+проверки прямого получения файла и два варианта Clippy.
+Тестовый EXE в интеграционном target имеет SHA-256
+`20eb20883fdabcfa400ed30b006c1fc4e876d23efd687db49b39c057926f476c`.
+
+На `78e6d54f` независимое ревью TIM-64 APPROVED. Windows PowerShell 5.1
+и PowerShell 7 через check-window отклонили непустой профиль и неверный
+SHA-256 до запуска, контрольный файл сохранён. Логи в
+`app2/target/acceptance/78e6d54f36b29af00d840317f0fe062c75da90c0-573a66c9-21df-463a-92f1-d089813558cf`.
+Неверным бинарём служил xtask той же рабочей копии. Проверка не
+подтверждает положительный запуск окна. Повторить запуск с миграцией
+по [контракту](quality/artifact-provenance.md) и проверить интеграцию.
+
 После [PR #149](https://github.com/starsinc1708/mediadeka/pull/149) и
 [#150](https://github.com/starsinc1708/mediadeka/pull/150) база main
 `d46e153d` совпала по дереву с проверенным `dced9eac`. Проверки трёх ОС и
