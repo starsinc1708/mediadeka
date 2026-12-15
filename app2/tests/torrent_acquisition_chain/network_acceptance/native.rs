@@ -489,10 +489,14 @@ fn cancelling_a_native_transfer_disconnects_and_does_not_import() {
     let profile = tempfile::tempdir().unwrap();
     let path = profile.path();
     #[cfg(windows)]
-    let nested = tempfile::Builder::new()
-        .prefix(&"p".repeat(128_usize.saturating_sub(path.as_os_str().len())))
-        .tempdir_in(path)
-        .unwrap();
+    let nested = {
+        use std::os::windows::ffi::OsStrExt;
+        let units = path.as_os_str().encode_wide().count();
+        tempfile::Builder::new()
+            .prefix(&"п".repeat(128_usize.saturating_sub(units)))
+            .tempdir_in(path)
+            .unwrap()
+    };
     #[cfg(windows)]
     let path = nested.path();
     let (stand, selected) = approve_from_https(path);
