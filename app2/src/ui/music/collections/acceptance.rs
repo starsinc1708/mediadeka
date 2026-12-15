@@ -504,7 +504,7 @@ impl MainView {
             .map(|(row, _)| row);
         json!({
             "index": player.current_index(),
-            "track_id": player.current().map(|entry| &entry.track.id),
+            "playback": self.playback_command_state_for_capture(cx),
             "position": player.position(),
             "first_item": self.liked_audit_for_capture()["first_item"],
             "rank": rank,
@@ -626,19 +626,21 @@ impl MainView {
         cx.notify();
     }
 
-    pub fn open_local_group_for_capture(&mut self, cx: &mut Context<Self>) -> gpui::Result<()> {
+    pub fn open_local_group_for_capture(
+        &mut self,
+        artist: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui::Result<()> {
         use crate::music::library::LibraryGroup;
 
-        let group = match self.music_page() {
-            Page::Artists => LibraryGroup::Artist(GROUP_ARTIST.into()),
-            Page::Albums => LibraryGroup::Album {
+        let group = match (self.music_page(), artist) {
+            (Page::Artists, true) => LibraryGroup::Artist(GROUP_ARTIST.into()),
+            (Page::Albums, false) => LibraryGroup::Album {
                 title: GROUP_ALBUM.into(),
                 artist: GROUP_ARTIST.into(),
             },
             _ => {
-                return Err(
-                    std::io::Error::other("Ожидалась страница альбомов или исполнителей.").into(),
-                );
+                return Err(std::io::Error::other("Открылась другая страница медиатеки.").into());
             }
         };
         self.change_library_filters(
