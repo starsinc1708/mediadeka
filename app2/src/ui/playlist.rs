@@ -253,6 +253,7 @@ pub(super) struct PlaylistUi {
     snapshots: snapshot::Cache,
     menu: Option<popup::Menu>,
     menu_focus: FocusHandle,
+    import_focus: FocusHandle,
     sort_select: overlay::Select,
     query: String,
     // Row projections can replace the entire virtual list while its pinned
@@ -387,6 +388,7 @@ impl PlaylistUi {
             snapshots: snapshot::Cache::default(),
             menu: None,
             menu_focus: cx.focus_handle(),
+            import_focus: cx.focus_handle(),
             sort_select: overlay::Select::new(36, cx)
                 .with_menu_width(235.)
                 .with_trigger_width(SORT_TRIGGER_WIDTH),

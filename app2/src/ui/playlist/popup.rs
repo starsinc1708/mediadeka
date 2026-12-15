@@ -342,6 +342,7 @@ impl MainView {
                 material,
                 cx,
             )
+            .track_focus(&self.playlist.import_focus)
         } else {
             let row = kind.is_track();
             let size = if row {
@@ -409,7 +410,11 @@ impl MainView {
         self.dismiss_lyrics_picker(window, cx);
         self.close_track_like_destinations();
         self.close_playlist_visibility();
-        let restore = window.focused(cx);
+        let restore = if kind == MenuKind::Import {
+            Some(self.playlist.import_focus.clone())
+        } else {
+            window.focused(cx)
+        };
         let mut menu = Menu {
             kind,
             window: window.window_handle(),

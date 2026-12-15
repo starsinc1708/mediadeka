@@ -5,7 +5,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-use gpui::{Context, Div, Role, div, prelude::*, px, rgb};
+use gpui::{Context, Div, Role, Window, div, prelude::*, px, rgb};
 use guise::{Button, Icon, IconName, Size, Variant};
 
 use crate::{
@@ -232,6 +232,19 @@ impl MainView {
         if let Some(import) = &self.playlist.import {
             import.cancelled.store(true, Ordering::Relaxed);
             cx.notify();
+        }
+    }
+
+    pub(in crate::ui) fn open_library_import(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let page = crate::ui::workspace::Page::Playlists;
+        self.show_music_page(page, window, cx);
+        if self.music_page() == page && !self.playlist.local_busy {
+            self.show_playlist_menu(MenuKind::Import, Default::default(), window, cx);
+            self.request_workspace_focus(self.playlist.menu_focus.clone());
         }
     }
 

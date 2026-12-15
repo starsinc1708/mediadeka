@@ -446,6 +446,7 @@ impl MainView {
             self.music.collections.location.sources.as_slice(),
             [crate::music::library::Scope::Local]
         );
+        let all = library.location.sources.is_empty();
         let (title, explanation, icon) = if local {
             (
                 crate::tr!("space.empty.local"),
@@ -461,12 +462,20 @@ impl MainView {
                 ),
                 LibraryTab::Albums => (
                     crate::tr!("library.empty-albums"),
-                    crate::tr!("library.empty-albums-help"),
+                    if all {
+                        crate::tr!("library.import-albums-help")
+                    } else {
+                        crate::tr!("library.empty-albums-help")
+                    },
                     IconName::Disc3,
                 ),
                 LibraryTab::Artists => (
                     crate::tr!("library.empty-artists"),
-                    crate::tr!("library.empty-artists-help"),
+                    if all {
+                        crate::tr!("library.import-artists-help")
+                    } else {
+                        crate::tr!("library.empty-artists-help")
+                    },
                     IconName::Users,
                 ),
                 LibraryTab::Playlists => (
@@ -489,37 +498,42 @@ impl MainView {
                         .gap(px(8.))
                         .when(tab != LibraryTab::Playlists, |actions| {
                             actions.child(
-                                ControlVariant::TextAction
+                                ControlVariant::SecondaryButton
                                     .text_button(
                                         Button::new(
                                             "library-empty-import",
                                             crate::tr!("library.open-import"),
                                         )
-                                        .variant(Variant::Light)
+                                        .variant(Variant::Default)
                                         .size(Size::Sm)
                                         .tab_order(47),
                                         self.glass_controls(cx),
                                     )
                                     .on_click(cx.listener(|view, _, window, cx| {
-                                        view.show_music_page(Page::Playlists, window, cx);
+                                        view.open_library_import(window, cx);
                                     })),
                             )
                         })
-                        .child(
-                            ControlVariant::SecondaryButton
-                                .text_button(
-                                    Button::new(
-                                        "library-empty-connect",
-                                        crate::tr!("library.connect"),
-                                    )
-                                    .variant(Variant::Default)
-                                    .size(Size::Sm)
-                                    .tab_order(49),
-                                    self.glass_controls(cx),
+                        .when(
+                            !local && (tab != LibraryTab::Playlists || !all),
+                            |actions| {
+                                actions.child(
+                                    ControlVariant::TextAction
+                                        .text_button(
+                                            Button::new(
+                                                "library-empty-connect",
+                                                crate::tr!("library.connect"),
+                                            )
+                                            .variant(Variant::Light)
+                                            .size(Size::Sm)
+                                            .tab_order(49),
+                                            self.glass_controls(cx),
+                                        )
+                                        .on_click(cx.listener(|view, _, window, cx| {
+                                            view.show_connections_settings(window, cx);
+                                        })),
                                 )
-                                .on_click(cx.listener(|view, _, window, cx| {
-                                    view.show_connections_settings(window, cx);
-                                })),
+                            },
                         ),
                 ),
         )
