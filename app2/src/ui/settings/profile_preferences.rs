@@ -300,7 +300,9 @@ impl MainView {
                             enabled,
                             cx,
                         )
-                        .on_click(cx.listener(|view, _, _, cx| {
+                        .on_click(cx.listener(|view, _, window, cx| {
+                            let focus = view.profile_controls.name.read(cx).focus_handle();
+                            window.focus(&focus, cx);
                             let name = view.profile_controls.name.read(cx).text();
                             view.save_profile_setting(
                                 ProfilePreferenceChange::DisplayName(name.trim().to_owned()),
@@ -382,6 +384,7 @@ impl MainView {
         if !self.profile_controls.editable(true) || self.shutdown_window.is_some() {
             return;
         }
+        self.request_workspace_focus(self.settings_heading_focus.clone());
         self.profile_controls.scan_status =
             Some((crate::tr!("settings.media-library.scanning"), Tone::Neutral));
         self.profile_controls.query = Some(cx.spawn(async move |view, cx| {
@@ -478,6 +481,7 @@ impl MainView {
                                 cx,
                             )
                             .on_click(cx.listener(|view, _, _, cx| {
+                                view.request_workspace_focus(view.settings_heading_focus.clone());
                                 view.save_profile_setting(
                                     ProfilePreferenceChange::DownloadFolder(None),
                                     cx,
@@ -533,6 +537,7 @@ impl MainView {
         if !self.profile_controls.editable(true) || self.shutdown_window.is_some() {
             return;
         }
+        self.request_workspace_focus(self.settings_heading_focus.clone());
         self.profile_controls.selecting = true;
         let selection = cx.prompt_for_paths(PathPromptOptions {
             files: false,
@@ -580,7 +585,10 @@ impl MainView {
                         interactive,
                         cx,
                     )
-                    .on_click(cx.listener(|view, _, _, cx| view.load_profile_settings(cx))),
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        view.request_workspace_focus(view.settings_heading_focus.clone());
+                        view.load_profile_settings(cx);
+                    })),
                 )
         })
     }

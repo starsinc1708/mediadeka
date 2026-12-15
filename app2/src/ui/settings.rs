@@ -666,6 +666,7 @@ impl MainView {
     }
 
     fn retry_settings_save(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.request_workspace_focus(self.settings_heading_focus.clone());
         if self.profile_controls.has_failed() {
             self.retry_profile_settings(cx);
         }
