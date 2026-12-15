@@ -242,6 +242,73 @@ fn live_read() {
 
 #[cfg(windows)]
 #[test]
+#[ignore = "creates and retains one private playlist on the explicitly authorized service"]
+fn live_private_append() {
+    let provider = match std::env::var("MEDIADEKA_PRIVATE_APPEND").as_deref() {
+        Ok("spotify") => SP,
+        Ok("yandex") => YA,
+        _ => panic!("Select one authorized provider"),
+    };
+    let (_dir, store) = crate::storage::test_support::copy_profile();
+    let account = store
+        .preferred_account(provider)
+        .unwrap()
+        .expect("connected account");
+    let credentials = store
+        .credentials(&account)
+        .unwrap()
+        .expect("saved credentials");
+    let api = TransferProvider::new(&Session {
+        provider,
+        profile: account.profile,
+        credentials,
+        capabilities: account.capabilities,
+    })
+    .unwrap();
+    let cancel = AtomicBool::new(false);
+    let title = "Mediadeka RC2";
+    let prior = api.playlists(&cancel).expect("list before creation");
+    assert!(!prior.iter().any(|entry| entry.title == title));
+    let ids = if provider == SP {
+        vec![
+            "4uLU6hMCjMI75M1A2tKUQC".to_owned(),
+            "11dFghVXANMlKmJXsNCbNl".to_owned(),
+        ]
+    } else {
+        api.search("Mozart", &cancel)
+            .expect("target search")
+            .into_iter()
+            .filter_map(|track| track.id)
+            .take(2)
+            .collect()
+    };
+    assert!(ids.len() == 2 && ids[0] != ids[1]);
+    eprintln!("checked inventory and two target recordings");
+    let id = api
+        .create_playlist(title, None, &cancel)
+        .expect("private creation");
+    assert!(!prior.iter().any(|entry| entry.id == id));
+    let before = api.playlist(&id, &cancel).expect("read new playlist");
+    assert!(before.playlist.owned && before.playlist.private == Some(true));
+    assert!(before.playlist.title == title && before.tracks.is_empty());
+    eprintln!("new private owned playlist, 0 positions");
+    api.append(&id, &ids, before.revision.as_deref(), 0, &cancel)
+        .expect("append two recordings");
+    let after = api.playlist(&id, &cancel).expect("read saved playlist");
+    assert!(after.playlist.owned && after.playlist.private == Some(true));
+    assert!(after.playlist.title == title && after.tracks.len() == ids.len());
+    assert!(
+        after
+            .tracks
+            .iter()
+            .filter_map(|track| track.id.as_ref())
+            .eq(&ids)
+    );
+    eprintln!("private playlist retained, 2/2 positions in order");
+}
+
+#[cfg(windows)]
+#[test]
 #[ignore = "creates and removes a private temporary playlist per explicitly authorized provider"]
 fn live_temporary_playlists() {
     assert_eq!(
