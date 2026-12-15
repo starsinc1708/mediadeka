@@ -102,8 +102,10 @@ impl Layout {
             return (self, geometry.rail());
         }
         let body = width - geometry.rail() - 2. * (geometry.inset() + self.inset() + self.gap());
-        let metadata =
-            geometry.player_cover() + COVER_CONTROL_EXTRA + self.metadata_gap() + METADATA_LABEL_MIN;
+        let metadata = geometry.player_cover()
+            + COVER_CONTROL_EXTRA
+            + self.metadata_gap()
+            + METADATA_LABEL_MIN;
         let tool_count = if width >= tokens::LISTENING_TOOL_MIN_WIDTH {
             5.
         } else {
