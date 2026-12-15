@@ -488,6 +488,17 @@ fn cancelling_a_native_transfer_disconnects_and_does_not_import() {
     assert!(bundled_helper().is_file(), "missing bundled helper");
     let profile = tempfile::tempdir().unwrap();
     let path = profile.path();
+    #[cfg(windows)]
+    let nested = {
+        use std::os::windows::ffi::OsStrExt;
+        let units = path.as_os_str().encode_wide().count();
+        tempfile::Builder::new()
+            .prefix(&"п".repeat(128_usize.saturating_sub(units)))
+            .tempdir_in(path)
+            .unwrap()
+    };
+    #[cfg(windows)]
+    let path = nested.path();
     let (stand, selected) = approve_from_https(path);
     let (worker, observed) = seed_libtorrent(stand.peer, SeedMode::Hold);
     let ids = accept_search_hit(path, &selected, &[1], true).unwrap();

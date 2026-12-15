@@ -381,8 +381,7 @@ impl Worker {
         startup.lpAttributeList = list.ptr;
 
         let path = wide(path)?;
-        let scratch = wide(scratch)?;
-        let environment = environment::worker_environment()?;
+        let (environment, working_directory) = environment::worker_context(wide(scratch)?)?;
         let mut info = PROCESS_INFORMATION::default();
         // SAFETY: absolute NUL-terminated paths and all handles/attributes outlive CreateProcessW.
         if unsafe {
@@ -394,7 +393,7 @@ impl Worker {
                 1,
                 CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT,
                 environment.as_ptr().cast(),
-                scratch.as_ptr(),
+                working_directory.as_ptr(),
                 &startup.StartupInfo,
                 &mut info,
             )

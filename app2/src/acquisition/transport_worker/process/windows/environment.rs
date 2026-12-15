@@ -4,13 +4,20 @@ use windows_sys::Win32::System::SystemInformation::GetSystemWindowsDirectoryW;
 const UNAVAILABLE: &str = "Cannot resolve the trusted worker system directory";
 
 #[cfg(windows)]
-pub(super) fn worker_environment() -> Result<Vec<u16>, String> {
+pub(super) fn worker_context(mut directory: Vec<u16>) -> Result<(Vec<u16>, Vec<u16>), String> {
     let mut buffer = vec![0_u16; 32_768];
     let length = unsafe { GetSystemWindowsDirectoryW(buffer.as_mut_ptr(), buffer.len() as u32) };
     if length == 0 || length as usize >= buffer.len() {
         return Err(UNAVAILABLE.into());
     }
-    system_root_block(&buffer[..length as usize])
+    let root = &buffer[..length as usize];
+    let block = system_root_block(root)?;
+    if directory.len() >= windows_sys::Win32::Foundation::MAX_PATH as usize {
+        directory.clear();
+        directory.extend_from_slice(root);
+        directory.push(0);
+    }
+    Ok((block, directory))
 }
 
 fn system_root_block(directory: &[u16]) -> Result<Vec<u16>, String> {
