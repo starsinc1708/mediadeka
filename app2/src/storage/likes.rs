@@ -20,6 +20,23 @@ use super::{Account, FavoriteScope, Result, Store, StoreError, provider_id};
 pub(super) const PENDING_MIGRATION: &str =
     "ALTER TABLE liked_remote_change ADD COLUMN state INTEGER NOT NULL DEFAULT 1;";
 
+pub(super) const SEPARATE_PENDING_MIGRATION: &str = "
+CREATE TABLE liked_remote_change_v75 (
+    provider TEXT NOT NULL,
+    profile_id TEXT NOT NULL,
+    track_id TEXT NOT NULL,
+    written_at_ms INTEGER NOT NULL,
+    payload TEXT,
+    state INTEGER NOT NULL DEFAULT 1 CHECK (state IN (0,1)),
+    confirmed_at_ms INTEGER,
+    PRIMARY KEY (provider, profile_id, track_id, state),
+    FOREIGN KEY (provider, profile_id) REFERENCES account (provider, profile_id) ON DELETE CASCADE
+) STRICT;
+INSERT INTO liked_remote_change_v75(provider,profile_id,track_id,written_at_ms,payload,state)
+    SELECT provider, profile_id, track_id, written_at_ms, payload, state FROM liked_remote_change;
+DROP TABLE liked_remote_change;
+ALTER TABLE liked_remote_change_v75 RENAME TO liked_remote_change;";
+
 pub(super) const MIGRATION: &str = "
 CREATE TABLE liked_local_record (
     identity TEXT PRIMARY KEY NOT NULL,
@@ -230,14 +247,41 @@ impl Store {
         target: &LikeIdentity,
         account: &Account,
     ) -> Result<()> {
+        self.store_track_confirmation(source, target, account, false)
+    }
+
+    pub(crate) fn remember_reviewed_track_confirmation(
+        &self,
+        source: &LikeIdentity,
+        target: &LikeIdentity,
+        account: &Account,
+    ) -> Result<()> {
+        self.store_track_confirmation(source, target, account, true)
+    }
+
+    fn store_track_confirmation(
+        &self,
+        source: &LikeIdentity,
+        target: &LikeIdentity,
+        account: &Account,
+        reviewed: bool,
+    ) -> Result<()> {
         let changed = self.connect()?.execute(
             "INSERT INTO confirmed_track_link(source,provider,profile_id,target)
-             SELECT ?1,provider,profile_id,?4 FROM account_source JOIN account USING(provider,profile_id)
+             SELECT ?1,provider,profile_id,json_set(?4,'$.reviewed',?6)
+             FROM account_source JOIN account USING(provider,profile_id)
              WHERE provider=?2 AND profile_id=?3 AND credential_ref=?5
-             ON CONFLICT(source,provider,profile_id) DO UPDATE SET target=excluded.target",
+             ON CONFLICT(source,provider,profile_id) DO UPDATE SET target=
+                CASE WHEN NOT ?6 AND json_extract(confirmed_track_link.target,'$.reviewed')=1
+                     AND json_remove(confirmed_track_link.target,'$.reviewed') = json(?4)
+                     THEN confirmed_track_link.target ELSE excluded.target END",
             params![
-                serde_json::to_string(source)?, account.provider.as_str(),
-                account.profile.id, serde_json::to_string(target)?, account.credential_ref,
+                serde_json::to_string(source)?,
+                account.provider.as_str(),
+                account.profile.id,
+                serde_json::to_string(target)?,
+                account.credential_ref,
+                reviewed,
             ],
         )?;
         (changed == 1).then_some(()).ok_or(StoreError::InvalidData)
@@ -295,25 +339,51 @@ impl Store {
         &self,
         identity: &LikeIdentity,
     ) -> Result<Vec<(LikeIdentity, LikeIdentity)>> {
-        let Some(provider) = identity.provider else {
+        self.track_pairs_for(identity, false)
+    }
+
+    pub(crate) fn reviewed_track_pairs_for(
+        &self,
+        identity: &LikeIdentity,
+    ) -> Result<Vec<(LikeIdentity, LikeIdentity)>> {
+        self.track_pairs_for(identity, true)
+    }
+
+    fn track_pairs_for(
+        &self,
+        identity: &LikeIdentity,
+        reviewed: bool,
+    ) -> Result<Vec<(LikeIdentity, LikeIdentity)>> {
+        let provider = identity.provider;
+        if provider.is_none() && !reviewed {
             return Ok(Vec::new());
-        };
+        }
         let connection = self.connect()?;
         let mut query = connection.prepare(
             "SELECT source,target FROM confirmed_track_link
-             WHERE (json_extract(source,'$.provider')=?1
+             WHERE ((json_extract(source,'$.provider')=?1
                     AND json_extract(source,'$.id')=?2
                     AND (NOT ?3 OR json_extract(source,'$.profile') IS ?4))
                 OR (provider=?1 AND json_extract(target,'$.id')=?2
-                    AND (NOT ?3 OR profile_id IS ?4))",
+                    AND (NOT ?3 OR profile_id IS ?4))
+                OR (?5 AND ?1 IS NULL AND source=?6))
+                AND (NOT ?5 OR (json_extract(target,'$.reviewed')=1 AND EXISTS (
+                    SELECT 1 FROM account_source AS active JOIN account USING(provider,profile_id)
+                    WHERE active.provider=confirmed_track_link.provider
+                    AND active.profile_id=confirmed_track_link.profile_id
+                    AND NOT EXISTS (SELECT 1 FROM music_revoked AS revoked
+                        WHERE revoked.provider=active.provider AND revoked.profile_id=active.profile_id
+                        AND revoked.credential_ref=account.credential_ref))))",
         )?;
         query
             .query_map(
                 params![
-                    provider.as_str(),
+                    provider.map(ProviderId::as_str),
                     identity.id,
-                    provider.is_profile_scoped(),
-                    identity.profile
+                    provider.is_some_and(ProviderId::is_profile_scoped),
+                    identity.profile,
+                    reviewed,
+                    serde_json::to_string(identity)?
                 ],
                 |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
             )?
@@ -372,12 +442,14 @@ impl Store {
         let payload = liked.then(|| serde_json::to_string(&track)).transpose()?;
         let written = self.connect()?.query_row(
             "INSERT INTO liked_remote_change(provider,profile_id,track_id,written_at_ms,payload,state)
-             SELECT provider,profile_id,?3,?4,?5,0 FROM account_source JOIN account USING(provider,profile_id)
+             SELECT provider,profile_id,?3,max(?4,coalesce((
+                 SELECT max(written_at_ms)+1 FROM liked_remote_change
+                 WHERE provider=?1 AND profile_id=?2 AND track_id=?3),?4)),?5,0
+             FROM account_source JOIN account USING(provider,profile_id)
              WHERE provider=?1 AND profile_id=?2 AND credential_ref=?6 AND NOT EXISTS (
                  SELECT 1 FROM music_revoked WHERE provider=?1 AND profile_id=?2 AND credential_ref=?6)
-             ON CONFLICT(provider,profile_id,track_id) DO UPDATE SET
-                 written_at_ms=max(excluded.written_at_ms, liked_remote_change.written_at_ms + 1),
-                 payload=excluded.payload, state=0
+             ON CONFLICT(provider,profile_id,track_id,state) DO UPDATE SET
+                 written_at_ms=excluded.written_at_ms, payload=excluded.payload
              RETURNING written_at_ms",
             params![account.provider.as_str(), account.profile.id, track.id, written_at_ms, payload, account.credential_ref],
             |row| row.get::<_, i64>(0),
@@ -398,6 +470,8 @@ impl Store {
              JOIN account_source USING(provider,profile_id)
              JOIN account USING(provider,profile_id)
              WHERE provider=?1 AND profile_id=?2 AND track_id=?3 AND written_at_ms=?4
+             AND NOT EXISTS (SELECT 1 FROM liked_remote_change
+                 WHERE provider=?1 AND profile_id=?2 AND track_id=?3 AND written_at_ms>?4)
              AND credential_ref=?5 AND NOT EXISTS (
                  SELECT 1 FROM music_revoked WHERE provider=?1 AND profile_id=?2 AND credential_ref=?5)",
             params![account.provider.as_str(), account.profile.id, track_id, written_at_ms, account.credential_ref],
@@ -436,7 +510,7 @@ impl Store {
         written_at_ms: i64,
     ) -> Result<bool> {
         let changed = self.connect()?.execute(
-            "UPDATE liked_remote_change SET state=1
+            "UPDATE OR REPLACE liked_remote_change SET state=1,confirmed_at_ms=?6
              WHERE provider=?1 AND profile_id=?2 AND track_id=?3 AND state=0 AND written_at_ms=?4
              AND EXISTS (SELECT 1 FROM account_source JOIN account USING(provider,profile_id)
                  WHERE provider=?1 AND profile_id=?2 AND credential_ref=?5)
@@ -448,6 +522,7 @@ impl Store {
                 track_id,
                 written_at_ms,
                 account.credential_ref,
+                timestamp_ms(),
             ],
         )?;
         Ok(changed == 1)
@@ -572,8 +647,13 @@ impl Store {
         };
         if matches!(saved, super::CatalogSave::Stored { .. }) {
             transaction.execute(
-                "DELETE FROM liked_remote_change WHERE provider=?1 AND profile_id=?2 AND state=1 AND written_at_ms < ?3",
-                params![provider.as_str(), profile, read_started_ms.saturating_sub(REMOTE_SETTLE_MS)],
+                "DELETE FROM liked_remote_change WHERE provider=?1 AND profile_id=?2 AND state=1
+                 AND coalesce(confirmed_at_ms, written_at_ms) < ?3",
+                params![
+                    provider.as_str(),
+                    profile,
+                    read_started_ms.saturating_sub(REMOTE_SETTLE_MS)
+                ],
             )?;
         }
         Self::apply_liked_changes_in(&transaction, provider, profile, tracks)?;

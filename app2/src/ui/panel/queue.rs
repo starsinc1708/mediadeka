@@ -32,7 +32,10 @@ use crate::{
         fluid_glass::{artwork::Seed, tokens as fluid},
         music::detail::hero_motion::painted_fragment,
         player::PlayerBar,
-        playlist::artwork::track_cover,
+        playlist::{
+            artwork::track_cover,
+            popup::{MenuKind, track_context_menu},
+        },
         theme::{
             ACCENT, ELEVATED, PLAYER_PANEL_CURRENT, PLAYER_PANEL_HOVER, playlist,
             playlist::metrics, secondary,
@@ -80,15 +83,6 @@ impl MainView {
             .borrow()
             .drag
             .map(|drag| (drag.row.id, drag.target))
-    }
-
-    #[cfg(feature = "capture")]
-    pub fn append_playing_track_to_queue_for_capture(&self, cx: &mut Context<Self>) {
-        self.player.update(cx, |bar, cx| {
-            if let Some(entry) = bar.current().cloned() {
-                bar.command(cx, |playback| playback.insert_next(vec![entry]));
-            }
-        });
     }
 
     #[cfg(feature = "capture")]
@@ -278,6 +272,7 @@ impl MainView {
 
     fn queue_rows(&self, count: usize, on_playlist: bool, cx: &Context<Self>) -> Stateful<Div> {
         let bar = self.player.downgrade();
+        let view = cx.entity().downgrade();
         let player = self.player.read(cx);
         let current_index = player.current_index();
         let revision = player.queue_revision();
@@ -414,6 +409,18 @@ impl MainView {
                         let row = row.when_some(row_focuses.get(&id), |row, focus| {
                             row.track_focus(&focus.clone().tab_index(620 + index as isize))
                         });
+                        let like = view
+                            .update(cx, |view, cx| {
+                                view.like_control(
+                                    ("queue-like", id),
+                                    620 + index as isize,
+                                    &entry.playlist,
+                                    &entry.track,
+                                    cx,
+                                )
+                            })
+                            .ok();
+                        let row = row.children(like);
                         let row = row.when(data.can_move(), |row| {
                             let deletion = DeleteUpcoming {
                                 motion: motion.clone(),
@@ -459,7 +466,6 @@ impl MainView {
                                     }
                                 }));
                             row.child(remove)
-                                .aria_keyshortcuts("Alt+ArrowUp Alt+ArrowDown Delete")
                                 .on_drag(data, move |row, offset, window, cx| {
                                     let Some(bounds) = row_bounds(&list, row.index, row.current)
                                     else {
@@ -504,6 +510,21 @@ impl MainView {
                                         }
                                     },
                                 ))
+                        });
+                        let context_list = list_state.clone();
+                        let row = track_context_menu(
+                            row,
+                            MenuKind::QueueTrack {
+                                index,
+                                id,
+                                revision,
+                                removable: data.can_move() && !bar.in_shared_room(),
+                            },
+                            view.clone(),
+                            move || row_bounds(&context_list, index, current_index),
+                        )
+                        .when(data.can_move(), |row| {
+                            row.aria_keyshortcuts("Shift+F10 Alt+ArrowUp Alt+ArrowDown Delete")
                         });
                         let row = if !reduced && data.can_move() {
                             painted_fragment(row, queue_span(id), None)
@@ -559,6 +580,34 @@ impl MainView {
                         .bg(style.title(true)),
                 )
             })
+    }
+}
+
+impl MainView {
+    pub(in crate::ui) fn remove_queue_menu_entry(
+        &mut self,
+        index: usize,
+        id: usize,
+        revision: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let deletion = DeleteUpcoming {
+            motion: self.panel.queue_motion.clone(),
+            list: self.panel.queue_list.clone(),
+            panel_focus: self.panel.focus.clone(),
+            row_focuses: self.panel.queue_focus.handles(),
+            animated: !self.reduced_motion && !cx.reduce_motion(),
+        };
+        self.player.update(cx, |bar, cx| {
+            let row = Row {
+                index,
+                id,
+                revision,
+                current: bar.current_index(),
+            };
+            deletion.apply(bar, row, window, cx);
+        });
     }
 }
 

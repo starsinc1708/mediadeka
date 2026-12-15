@@ -142,36 +142,74 @@ bundled, WAL, `STRICT`-таблицы,
 
 ## Предлагаемая модель SQLite
 
-В предлагаемой схеме ключ трека — канонический локальный путь в
-`COLLATE NOCASE`; для провайдерских записей — JSON `LikeIdentity`. Строки
-провайдеров не обязаны участвовать в первом этапе.
+В БД профиля каждый результат привязан к точному каноническому пути
+индексированного оригинала. Путь сравнивается побайтово, без приведения
+регистра. Версия входа учитывает длину, время изменения и SHA-256 байтов.
+Время хранится как каноничная десятичная строка знакового числа наносекунд
+UTC, чтобы не сужать `i128`. Код чтения проверяет диапазон и формат.
+В каждой таблице сохраняется последнее состояние для пути. Обновление
+допускается только после сверки версии, профиля, поколения задания и отмены.
+Отсутствие точного совпадения означает `Unknown`. Идентификаторы площадок
+не принимаются вместо пути. Этот SQL служит проверяемым проектом для TIM-75,
+его нет в реестре применённых миграций.
 
 ```sql
 CREATE TABLE track_audio (
-    track_key         TEXT PRIMARY KEY COLLATE NOCASE,
+    track_key         BLOB PRIMARY KEY CHECK (length(track_key) > 0),
+    file_bytes        INTEGER NOT NULL CHECK (file_bytes > 0),
+    file_modified_ns  TEXT NOT NULL CHECK (length(file_modified_ns) > 0),
+    input_sha256      BLOB NOT NULL CHECK (length(input_sha256) = 32),
+    descriptor_version INTEGER NOT NULL CHECK (descriptor_version > 0),
+    window_policy     INTEGER NOT NULL CHECK (window_policy > 0),
+    coverage          TEXT NOT NULL CHECK (coverage IN ('excerpt', 'whole')),
+    measured_seconds  INTEGER NOT NULL CHECK (measured_seconds BETWEEN 1 AND 30),
     bpm               REAL CHECK (bpm IS NULL OR bpm > 0),
-    music_key         TEXT,
+    bpm_confidence    REAL CHECK (bpm_confidence BETWEEN 0 AND 1),
+    music_key         INTEGER CHECK (music_key BETWEEN 0 AND 11),
     music_scale       TEXT CHECK (music_scale IN ('major', 'minor')),
+    key_confidence    REAL CHECK (key_confidence BETWEEN 0 AND 1),
     danceability      REAL,
+    danceability_confidence REAL CHECK (danceability_confidence BETWEEN 0 AND 1),
     energy            REAL,
-    dynamic_complexity REAL,
+    energy_confidence REAL CHECK (energy_confidence BETWEEN 0 AND 1),
+    loudness_lufs     REAL CHECK (coverage = 'whole' OR loudness_lufs IS NULL),
+    loudness_confidence REAL CHECK (loudness_confidence BETWEEN 0 AND 1),
     analyzer          TEXT NOT NULL CHECK (length(analyzer) > 0),
     analyzer_version  INTEGER NOT NULL CHECK (analyzer_version > 0),
-    analyzed_at_ms    INTEGER NOT NULL CHECK (analyzed_at_ms >= 0)
+    analyzed_at_ms    INTEGER NOT NULL CHECK (analyzed_at_ms >= 0),
+    CHECK ((bpm IS NULL) = (bpm_confidence IS NULL)),
+    CHECK ((music_key IS NULL) = (music_scale IS NULL)),
+    CHECK ((music_key IS NULL) = (key_confidence IS NULL)),
+    CHECK ((danceability IS NULL) = (danceability_confidence IS NULL)),
+    CHECK ((energy IS NULL) = (energy_confidence IS NULL)),
+    CHECK ((loudness_lufs IS NULL) = (loudness_confidence IS NULL)),
+    CHECK (coalesce(bpm, music_key, danceability, energy, loudness_lufs) IS NOT NULL)
 ) STRICT;
 
 CREATE TABLE track_embedding (
-    track_key      TEXT PRIMARY KEY COLLATE NOCASE,
+    track_key      BLOB PRIMARY KEY CHECK (length(track_key) > 0),
+    file_bytes     INTEGER NOT NULL CHECK (file_bytes > 0),
+    file_modified_ns TEXT NOT NULL CHECK (length(file_modified_ns) > 0),
+    input_sha256   BLOB NOT NULL CHECK (length(input_sha256) = 32),
+    window_policy  INTEGER NOT NULL CHECK (window_policy > 0),
     model          TEXT NOT NULL CHECK (length(model) > 0),
+    model_version  TEXT NOT NULL CHECK (length(model_version) > 0),
+    weights_sha256 BLOB NOT NULL CHECK (length(weights_sha256) = 32),
     dim            INTEGER NOT NULL CHECK (dim BETWEEN 1 AND 4096),
     vector         BLOB NOT NULL CHECK (length(vector) = dim * 4),
     created_at_ms  INTEGER NOT NULL CHECK (created_at_ms >= 0)
 ) STRICT;
 
 CREATE TABLE track_analysis_attempt (
-    track_key          TEXT PRIMARY KEY COLLATE NOCASE,
+    track_key          BLOB NOT NULL CHECK (length(track_key) > 0),
+    file_bytes         INTEGER NOT NULL CHECK (file_bytes > 0),
+    file_modified_ns   TEXT NOT NULL CHECK (length(file_modified_ns) > 0),
+    input_sha256       BLOB NOT NULL CHECK (length(input_sha256) = 32),
+    stage              TEXT NOT NULL CHECK (stage IN ('basic', 'descriptors', 'embedding')),
+    version_sha256     BLOB NOT NULL CHECK (length(version_sha256) = 32),
     attempts           INTEGER NOT NULL CHECK (attempts > 0),
-    last_attempt_at_ms INTEGER NOT NULL CHECK (last_attempt_at_ms >= 0)
+    last_attempt_at_ms INTEGER NOT NULL CHECK (last_attempt_at_ms >= 0),
+    PRIMARY KEY (track_key, stage)
 ) STRICT;
 
 CREATE TABLE recommendation_event (
@@ -184,14 +222,25 @@ CREATE TABLE recommendation_event (
 CREATE INDEX recommendation_event_recent ON recommendation_event (at_ms DESC);
 CREATE INDEX recommendation_event_identity ON recommendation_event (identity, at_ms DESC);
 
-CREATE INDEX local_playlist_track_path ON local_playlist_track (path COLLATE NOCASE);
 ```
 
 Правила:
 
-- `track_audio` и `track_embedding` опциональны: отсутствие строки означает
-  «не проанализировано», отдельная таблица очереди не нужна. Пакетная выборка
-  кандидатов идёт `NOT EXISTS` по ключу.
+- Фактический охват един для полей одного результата. `whole` требует
+  подтверждения конца записи. Достижение лимита окна само по себе даёт
+  только `excerpt`. У каждого значения собственная оценка уверенности.
+  До записи и после чтения отбрасываются нечисловые, бесконечные и
+  недопустимые значения. Если нет достоверного охвата или не осталось
+  измерений, возвращается `Unknown`. Пустой результат не сохраняется.
+- Путь кодируется без потерь в пределах платформы (байты Unix или UTF-16LE
+  Windows). При переносе профиля между платформами путь проверяется заново.
+  Пакетная выборка исключает только результат с совпадающими входом и
+  версией измерения. При смене версии счётчик попыток начинается заново.
+  `version_sha256` идентифицирует параметры этапа по SHA-256 канонической
+  последовательности полей с префиксами длины. Для DSP это анализатор,
+  версия реализации, форма дескрипторов и политика окна. Для ML это модель,
+  версия, SHA-256 весов, размерность и политика окна. Идентификатор версии
+  ML меняется также при смене препроцессинга, агрегации или нормализации.
 - `track_embedding.vector` — `f32` little-endian, L2-норма при записи. При
   чтении проверяются профиль, модель, её версия, размерность и длина BLOB;
   ни одно совпадение только по размерности не доказывает совместимость.
@@ -261,24 +310,12 @@ scratch, параллельные снимки и RSS. Нет чтения SQLit
 
 ## Bounded worker и стоимость
 
-Отдельный поток `analysis` (по образцу долгих подсистем из
-`v2-docs/runtime/executors.md`), а не `runtime::database()` и не
-`runtime::compute()`: декодирование и анализ длительные, не должны занимать
-потоки БД и изображений.
-
-```rust
-enum AnalysisJob { Descriptor { track_key: String }, Embedding { track_key: String } }
-
-struct AnalysisWorker {
-    queue: std::sync::mpsc::SyncSender<AnalysisJob>,
-    cancelled: Arc<AtomicBool>,
-    generation: u64,
-}
-```
-
-- Очередь 4, один воркер по умолчанию, максимум 2.
-- Singleton на проход: `Mutex<RunState>` + `running`; повторный запуск
-  возвращает `Busy`, а не вторую очередь.
+Применяется [контракт фонового анализа](audio-analysis.md#контракт-tim-56).
+Планировщик допускает одну активную работу и до четырёх ожидающих на профиль.
+Повтор того же входа и версии объединяется. Файловое чтение выполняет
+`runtime::disk()`, DSP использует фоновый приоритет `runtime::compute()`,
+а исполнитель БД принимает короткие транзакции. При отказе в допуске
+задание не считается поставленным в очередь.
 - Ошибка анализа увеличивает `attempts` в `track_analysis_attempt`; после 3
   попыток трек не ставится в очередь, битый файл не зацикливает проход.
 - Пропуск не-музыки: длительность `< 60` с или `> 900` с, видео и секции
@@ -396,7 +433,7 @@ PostgreSQL, Go и внешние анализаторы с непроверен�
    BPM и эмбеддинги опциональны.
 3. Хранить дескрипторы в `track_audio`, эмбеддинги — в `track_embedding`;
    KNN строить в памяти. Таблицы SQLite `STRICT`.
-4. Анализ — отдельный bounded-поток с singleton-проходом и отменой.
+4. Фоновый анализ использует ограниченную очередь и отмену по ADR-016.
 5. Эмбеддинги и внешние компоненты с непроверенным статусом прав не входят в
    поставку без отдельного решения владельца и явного opt-in.
 

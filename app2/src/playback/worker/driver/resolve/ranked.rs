@@ -16,7 +16,7 @@ impl Decision<'_> {
                     _ => None,
                 });
             }
-            SourcePreference::Only(_) => return Ok(None),
+            SourcePreference::Only(_) | SourcePreference::PreferExplicit(_) => return Ok(None),
             SourcePreference::StrictProfile(provider, profile)
             | SourcePreference::ProfilePriority(provider, profile) => {
                 if let Some(account) = profile
@@ -91,7 +91,7 @@ impl Decision<'_> {
         let SourcePreference::Ranked {
             original,
             ref settings,
-            uncensored,
+            ..
         } = *preference
         else {
             return Ok(None);
@@ -168,13 +168,7 @@ impl Decision<'_> {
                         self.check_cancelled()?;
                         if managed
                             && candidate != Candidate::File
-                            && !store
-                                .acquired_playlist_track(path)
-                                .ok()
-                                .flatten()
-                                .is_some_and(|(_, _, local)| {
-                                    sound::same_managed_edition(&entry.track, &local)
-                                })
+                            && !local_original::has_matching_edition(store, entry, path)
                         {
                             continue;
                         }
@@ -192,13 +186,6 @@ impl Decision<'_> {
                 AudioSource::Provider(provider) => {
                     if origin == Some(ProviderId::OpenSubsonic) && origin != Some(provider) {
                         continue;
-                    }
-                    if uncensored
-                        && provider == ProviderId::YandexMusic
-                        && origin == Some(provider)
-                        && let Some(input) = self.uncensored(store, entry, &mut prepared)?
-                    {
-                        return Ok(Some(self.ready_route(input)));
                     }
                     if let Some(hit) = cache.take_if(|hit| {
                         hit.account

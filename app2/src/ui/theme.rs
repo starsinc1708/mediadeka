@@ -127,6 +127,55 @@ struct FluidContrast(bool);
 
 impl Global for FluidContrast {}
 
+struct InterfaceScale(u8);
+
+impl Global for InterfaceScale {}
+
+pub(super) fn install_startup_size(percentage: Option<u8>, cx: &mut App) {
+    if cx.try_global::<InterfaceScale>().is_none() {
+        cx.set_global(InterfaceScale(percentage.unwrap_or(100)));
+    }
+}
+
+fn interface_scale(cx: &App) -> f32 {
+    cx.try_global::<InterfaceScale>()
+        .map_or(1.0, |scale| f32::from(scale.0) / 100.0)
+}
+
+pub(in crate::ui) fn interface_px(value: f32, cx: &App) -> gpui::Pixels {
+    gpui::px(value * interface_scale(cx))
+}
+
+pub(in crate::ui) fn interface_text_override(cx: &App) -> Option<gpui::Pixels> {
+    let scale = interface_scale(cx);
+    (scale != 1.0).then(|| gpui::px(16.0 * scale))
+}
+
+pub(in crate::ui) fn set_interface_size(percentage: u8, cx: &mut App) {
+    if cx
+        .try_global::<InterfaceScale>()
+        .map_or(100, |scale| scale.0)
+        == percentage
+    {
+        return;
+    }
+    cx.set_global(InterfaceScale(percentage));
+    let scale = interface_scale(cx);
+    cx.global_mut::<guise::Theme>().font_size = scaled_fonts(scale);
+    cx.refresh_windows();
+}
+
+fn scaled_fonts(scale: f32) -> guise::theme::Scale {
+    let sizes = guise::theme::Scale::font_size();
+    guise::theme::Scale::new(
+        sizes.xs * scale,
+        sizes.sm * scale,
+        sizes.md * scale,
+        sizes.lg * scale,
+        sizes.xl * scale,
+    )
+}
+
 pub(in crate::ui) fn fluid_high_contrast(cx: &App) -> bool {
     cx.try_global::<FluidContrast>().is_some_and(|mode| mode.0)
 }
@@ -195,6 +244,7 @@ pub(super) fn set_fluid_contrast(cx: &mut App, high_contrast: bool) {
         .with_dimmed(rgb(dimmed))
         .with_border(rgb(border));
     theme.font_family = tokens::FONT.into();
+    theme.font_size = scaled_fonts(interface_scale(cx));
     theme.radius.xl = 24.;
     theme.init(cx);
 }

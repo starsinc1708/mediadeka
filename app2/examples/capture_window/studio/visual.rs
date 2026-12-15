@@ -375,7 +375,7 @@ async fn settings(
             .then_some(()))
     })
     .await?;
-    press(raw, &named("settings-appearance-shortcut"), cx)?;
+    super::super::settings::open_section(raw, "settings-appearance-shortcut", cx)?;
     // Let the contextual retarget settle so the capture compares the same
     // pattern family the live preview names.
     for time in [12_000, 13_000] {
@@ -446,7 +446,7 @@ async fn settings(
     frame(raw, scene, output, "shader-debug-normals", cx)?;
     press(raw, &named("shader-debug-toggle"), cx)?;
     press(raw, &named("appearance-gallery-toggle"), cx)?;
-    press(raw, &named("settings-appearance-shortcut"), cx)?;
+    super::super::settings::open_section(raw, "settings-appearance-shortcut", cx)?;
     eprintln!("visual: selecting pattern");
     focus(raw, &named("appearance-pattern-liquid-metal"), cx)?;
     key(raw, "enter", cx)?;
@@ -632,7 +632,7 @@ async fn fraction(
             .then_some(()))
     })
     .await?;
-    press(raw, &named("settings-appearance-shortcut"), cx)?;
+    super::super::settings::open_section(raw, "settings-appearance-shortcut", cx)?;
     draw(
         raw,
         scene,

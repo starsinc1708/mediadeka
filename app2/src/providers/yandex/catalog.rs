@@ -1,4 +1,7 @@
-use std::{collections::HashSet, sync::atomic::AtomicBool};
+use std::{
+    collections::{BTreeSet, HashSet},
+    sync::atomic::AtomicBool,
+};
 
 use chrono::DateTime;
 use serde_json::Value;
@@ -6,10 +9,11 @@ use url::form_urlencoded::Serializer;
 
 use crate::{
     model::{
-        ArtistCredit, ArtistDetails, ArtistReleaseMetadata, Media, MusicPage, ObjectKind,
-        ObjectRef, PlaylistTrack, ReleaseDetails, ReleaseKind, musicbrainz_artist_from_url,
+        ArtistCredit, ArtistDetails, ArtistReleaseMetadata, ArtistReleaseProgress, Media,
+        MusicPage, ObjectKind, ObjectRef, PlaylistTrack, ReleaseDetails, ReleaseKind,
+        musicbrainz_artist_from_url,
     },
-    providers::{Credentials, ErrorKind, HomeItem, ProviderError, catalog, transport::*},
+    providers::{Credentials, HomeItem, ProviderError, catalog, transport::*},
 };
 
 use super::{
@@ -112,49 +116,126 @@ pub(in crate::providers) fn extend_artist_releases(
     }
     let id = page.reference.id.clone();
     let client = agent();
-    let mut received = 0;
-    let previous_count = page.releases.len();
-    for number in 0..ARTIST_RELEASE_MAX_PAGES {
-        check_cancelled(cancelled)?;
+    read_artist_release_pages(page, cancelled, |number| {
         let path = format!(
             "/artists/{id}/direct-albums?page={number}&page-size={ARTIST_RELEASE_PAGE_SIZE}"
         );
-        let response = match request(&client, &path, credentials, Some(cancelled)) {
-            Ok(response) => response,
-            Err(error)
-                if error.kind == ErrorKind::Network && page.releases.len() > previous_count =>
-            {
-                return Ok(());
-            }
-            Err(error) => return Err(error),
-        };
+        request(&client, &path, credentials, Some(cancelled))
+    })
+}
+
+fn read_artist_release_pages(
+    page: &mut MusicPage,
+    cancelled: &AtomicBool,
+    mut load: impl FnMut(usize) -> Result<Value, ProviderError>,
+) -> Result<(), ProviderError> {
+    let start = page
+        .artist_details
+        .as_ref()
+        .and_then(|details| details.release_progress.as_ref())
+        .map_or(0, |progress| progress.next_page);
+    for number in start..start.saturating_add(ARTIST_RELEASE_MAX_PAGES) {
+        check_cancelled(cancelled)?;
+        let response = load(number)?;
         check_cancelled(cancelled)?;
         let result = &response["result"];
         let releases = result["albums"]
             .as_array()
             .ok_or_else(|| invalid_response(PROVIDER))?;
         let pager = &result["pager"];
-        if pager["page"]
-            .as_u64()
-            .is_some_and(|actual| actual != number as u64)
+        if (!pager.is_object() && !pager.is_null())
+            || pager_integer(&pager["page"])?.is_some_and(|actual| actual != number)
         {
             return Err(invalid_response(PROVIDER));
         }
+        let progress = page
+            .artist_details
+            .as_ref()
+            .and_then(|details| details.release_progress.as_ref());
+        let saved_total = progress.and_then(|progress| progress.total);
+        let reported_size = pager_integer(&pager["perPage"])?;
+        let saved_size = progress.and_then(|progress| progress.page_size);
+        let page_size = reported_size
+            .or(saved_size)
+            .unwrap_or(ARTIST_RELEASE_PAGE_SIZE);
+        if page_size == 0
+            || releases.len() > page_size
+            || reported_size
+                .zip(saved_size)
+                .is_some_and(|(new, saved)| new != saved)
+        {
+            return Err(invalid_response(PROVIDER));
+        }
+        let total = pager_integer(&pager["total"])?;
+        if total
+            .zip(saved_total)
+            .is_some_and(|(new, saved)| new != saved)
+        {
+            return Err(invalid_response(PROVIDER));
+        }
+        let mut ids = BTreeSet::new();
+        for release in releases {
+            let id = numeric_id(&release["id"])
+                .and_then(|id| id.parse::<u64>().ok())
+                .ok_or_else(|| invalid_response(PROVIDER))?;
+            if field(release, "title").is_none()
+                || progress.is_some_and(|progress| progress.seen.contains(&id))
+                || !ids.insert(id)
+            {
+                return Err(invalid_response(PROVIDER));
+            }
+        }
+        let total = total.or(saved_total);
+        let received = progress.map_or(0, |progress| progress.seen.len()) + ids.len();
+        let end = total.map_or(ids.len() < page_size, |total| received == total);
+        if total.is_some_and(|total| received > total) || (ids.is_empty() && !end) {
+            return Err(invalid_response(PROVIDER));
+        }
         add_artist_releases(page, releases.iter());
-        received += releases.len();
-        let end = pager["total"]
-            .as_u64()
-            .map_or(releases.len() < ARTIST_RELEASE_PAGE_SIZE, |total| {
-                received as u64 >= total
-            });
-        if releases.is_empty() || end {
+        let details = page
+            .artist_details
+            .get_or_insert_with(ArtistDetails::default);
+        let progress = details
+            .release_progress
+            .get_or_insert_with(ArtistReleaseProgress::default);
+        progress.next_page = number + 1;
+        progress.total = total;
+        progress.page_size = reported_size.or(saved_size);
+        details.releases_extended = end;
+        if end {
+            progress.seen.clear();
             break;
         }
+        progress.seen.append(&mut ids);
     }
-    page.artist_details
-        .get_or_insert_with(ArtistDetails::default)
-        .releases_extended = true;
     Ok(())
+}
+
+fn pager_integer(value: &Value) -> Result<Option<usize>, ProviderError> {
+    if value.is_null() {
+        return Ok(None);
+    }
+    numeric_id(value)
+        .and_then(|value| value.parse().ok())
+        .map(Some)
+        .ok_or_else(|| invalid_response(PROVIDER))
+}
+
+pub(in crate::providers) fn can_continue_artist_releases(
+    previous: &MusicPage,
+    latest: &MusicPage,
+) -> bool {
+    let start = previous
+        .artist_details
+        .as_ref()
+        .and_then(|details| details.release_progress.as_ref())
+        .map_or(0, |progress| progress.next_page);
+    latest.artist_details.as_ref().is_some_and(|details| {
+        !details.releases_extended
+            && details.release_progress.as_ref().is_some_and(|progress| {
+                progress.next_page >= start.saturating_add(ARTIST_RELEASE_MAX_PAGES)
+            })
+    })
 }
 
 fn add_artist_releases<'a>(page: &mut MusicPage, values: impl Iterator<Item = &'a Value>) {
@@ -306,6 +387,10 @@ fn track(value: &Value, requested_id: Option<&str>) -> Option<MusicPage> {
         .as_u64()
         .and_then(|ms| ms.try_into().ok());
     page.version = field(value, "version");
+    page.content_version = Some(crate::model::ContentVersion::from_declarations(
+        value["explicit"].as_bool(),
+        value["contentWarning"].as_str(),
+    ));
     page.isrc = field(value, "isrc");
     let mut row = playlists::track(value, 0);
     page.artists.clone_from(&row.artists);
@@ -373,8 +458,48 @@ pub(super) fn album(value: &Value) -> Option<MusicPage> {
             .or_else(|| volumes.map(|_| page.tracks.len())),
         ..Default::default()
     });
-    page.fill_missing_track_albums();
+    bind_album_tracks(&mut page);
     Some(page)
+}
+
+pub(in crate::providers) fn restore_cached_page(page: &mut MusicPage) {
+    match page.reference.kind {
+        ObjectKind::Album => bind_album_tracks(page),
+        ObjectKind::Artist
+            if page.releases.len() >= ARTIST_RELEASE_PAGE_SIZE * ARTIST_RELEASE_MAX_PAGES =>
+        {
+            if let Some(details) = &mut page.artist_details
+                && details.release_progress.is_none()
+            {
+                details.releases_extended = false;
+            }
+        }
+        _ => {}
+    }
+}
+
+fn bind_album_tracks(page: &mut MusicPage) {
+    let album = &page.reference;
+    for row in &mut page.tracks {
+        row.album_ref = Some(album.clone());
+        row.album = Some(page.title.clone());
+        if let Some(id) = album_track_id(&row.id, &album.id) {
+            row.id = id;
+        }
+        if let Some(Media::Provider {
+            provider: PROVIDER,
+            id,
+        }) = &mut row.media
+            && let Some(bound) = album_track_id(id, &album.id)
+        {
+            *id = bound;
+        }
+    }
+}
+
+fn album_track_id(id: &str, album: &str) -> Option<String> {
+    let track = id.split_once(':').map_or(id, |(track, _)| track);
+    digits(track).then(|| format!("{track}:{album}"))
 }
 
 pub(super) fn artist(value: &Value) -> Option<MusicPage> {
@@ -483,6 +608,114 @@ mod tests {
     }
 
     #[test]
+    fn artist_discography_resumes_after_300_releases_without_skipping_an_empty_page() {
+        let reference = ObjectRef::native(PROVIDER, ObjectKind::Artist, "15".into()).unwrap();
+        let cancelled = AtomicBool::new(false);
+        let mut page = MusicPage::new(reference, "Artist".into());
+        let preview = page.clone();
+        let mut requested = Vec::new();
+        let mut load = |number, count| {
+            requested.push(number);
+            let albums = (0..count)
+                .map(|index| serde_json::json!({"id": 10 + number * 100 + index, "title": "Edition"}))
+                .collect::<Vec<_>>();
+            Ok(serde_json::json!({"result": {
+                "albums": albums, "pager": {"page": number, "total": 301}
+            }}))
+        };
+        read_artist_release_pages(&mut page, &cancelled, |number| load(number, 100)).unwrap();
+        assert_eq!(page.releases.len(), 300);
+        assert!(!page.artist_details.as_ref().unwrap().releases_extended);
+        assert!(can_continue_artist_releases(&preview, &page));
+        assert!(
+            read_artist_release_pages(&mut page, &cancelled, |number| load(number, 0)).is_err()
+        );
+        assert!(!page.artist_details.as_ref().unwrap().releases_extended);
+        read_artist_release_pages(&mut page, &cancelled, |number| load(number, 1)).unwrap();
+        assert_eq!(requested, [0, 1, 2, 3, 3]);
+        assert_eq!(page.releases.len(), 301);
+        assert_eq!(page.releases.last().unwrap().id, "album:310");
+        assert!(!can_continue_artist_releases(&preview, &page));
+        assert!(page.artist_details.unwrap().releases_extended);
+    }
+
+    #[test]
+    fn artist_discography_checks_string_total_and_rejects_repeated_string_page() {
+        let reference = ObjectRef::native(PROVIDER, ObjectKind::Artist, "15".into()).unwrap();
+        let cancelled = AtomicBool::new(false);
+        let mut page = MusicPage::new(reference, "Artist".into());
+        let albums = (1..=50)
+            .map(|id| serde_json::json!({"id": id, "title": "Edition"}))
+            .collect::<Vec<_>>();
+        let response = serde_json::json!({"result": {
+            "albums": albums, "pager": {"page": "0", "total": "301"}
+        }});
+        let mut requested = Vec::new();
+        let repeated = read_artist_release_pages(&mut page, &cancelled, |number| {
+            requested.push(number);
+            Ok(response.clone())
+        });
+        assert!(repeated.is_err());
+        assert_eq!(requested, [0, 1]);
+        assert_eq!(page.releases.len(), 50);
+        let details = page.artist_details.as_ref().unwrap();
+        assert!(!details.releases_extended);
+        assert_eq!(details.release_progress.as_ref().unwrap().next_page, 1);
+        let mut malformed = response.clone();
+        malformed["result"]["pager"] = serde_json::json!({"page": "1", "total": "x"});
+        assert!(
+            read_artist_release_pages(&mut page, &cancelled, |_| Ok(malformed.clone())).is_err()
+        );
+        let mut duplicated = response;
+        duplicated["result"]["pager"]["page"] = serde_json::json!("1");
+        assert!(
+            read_artist_release_pages(&mut page, &cancelled, |_| Ok(duplicated.clone())).is_err()
+        );
+        let malformed_release = serde_json::json!({"result": {
+            "albums": [{"id": 51, "title": "New edition"}, {"id": 52}],
+            "pager": {"page": 1, "total": 301}
+        }});
+        assert!(
+            read_artist_release_pages(&mut page, &cancelled, |_| Ok(malformed_release.clone()))
+                .is_err()
+        );
+        assert_eq!(page.releases.len(), 50);
+        let details = page.artist_details.unwrap();
+        assert!(!details.releases_extended);
+        assert_eq!(details.release_progress.unwrap().seen.len(), 50);
+    }
+
+    #[test]
+    fn artist_discography_uses_the_reported_page_size_when_total_is_absent() {
+        let cancelled = AtomicBool::new(false);
+        for repeat in [false, true] {
+            let reference = ObjectRef::native(PROVIDER, ObjectKind::Artist, "15".into()).unwrap();
+            let mut page = MusicPage::new(reference, "Artist".into());
+            let mut requested = Vec::new();
+            let result = read_artist_release_pages(&mut page, &cancelled, |number| {
+                requested.push(number);
+                let ids = if number == 0 || repeat {
+                    1..=50
+                } else {
+                    51..=54
+                };
+                let albums = ids
+                    .map(|id| serde_json::json!({"id": id, "title": "Edition"}))
+                    .collect::<Vec<_>>();
+                let mut pager = serde_json::json!({"page": number});
+                if number == 0 {
+                    pager["perPage"] = serde_json::json!("50");
+                }
+                Ok(serde_json::json!({"result": {"albums": albums, "pager": pager}}))
+            });
+            assert_eq!(requested, [0, 1]);
+            assert_eq!(result.is_err(), repeat);
+            assert_eq!(page.releases.len(), if repeat { 50 } else { 54 });
+            assert_eq!(page.artist_details.unwrap().releases_extended, !repeat);
+        }
+    }
+
+    #[test]
     fn yandex_release_details_keep_source_date_labels_genre_and_count() {
         let row = serde_json::json!({
             "id": 70, "title": "Edition", "albumType": "Ep", "version": "Deluxe",
@@ -503,6 +736,35 @@ mod tests {
     }
 
     #[test]
+    fn yandex_album_tracks_keep_the_opened_edition_and_volume_order() {
+        let release = serde_json::json!({
+            "id": 73, "title": "Chosen edition", "trackCount": 3,
+            "volumes": [
+                [
+                    {"id": 20, "title": "First", "albums": [{"id": 70, "title": "Other edition"}]},
+                    {"id": 10, "title": "Unavailable", "available": false, "albums": [{"id": 70}]}
+                ],
+                [{"id": 30, "title": "Second disc"}]
+            ]
+        });
+        let page = album(&release).unwrap();
+        let ids: Vec<_> = page.tracks.iter().map(|row| row.id.as_str()).collect();
+        assert_eq!(ids, ["20:73", "10:73", "30:73"]);
+        assert!(page.tracks.iter().all(|row| {
+            row.album_ref.as_ref() == Some(&page.reference)
+                && row.album.as_deref() == Some("Chosen edition")
+        }));
+        assert_eq!(
+            page.tracks[0].media,
+            Some(Media::Provider {
+                provider: PROVIDER,
+                id: "20:73".into(),
+            })
+        );
+        assert!(page.tracks[1].media.is_none());
+    }
+
+    #[test]
     fn yandex_track_links_preserve_requested_release_and_partial_artist_credits() {
         let recording = serde_json::json!({
             "id": 10,
@@ -515,6 +777,10 @@ mod tests {
             "albums": [{"id": 70, "title": "First edition"}, {"id": 73, "title": "Chosen edition"}]
         });
         let page = track(&recording, Some("10:73")).unwrap();
+        assert_eq!(
+            page.content_version,
+            Some(crate::model::ContentVersion::Unknown)
+        );
         assert_eq!(page.album.as_deref(), Some("Chosen edition"));
         assert_eq!(page.album_ref.as_ref().unwrap().id, "73");
         assert_eq!(page.artist_credits[0].reference.as_ref().unwrap().id, "15");
@@ -523,6 +789,20 @@ mod tests {
         assert_eq!(page.artist_credits[2].reference.as_ref().unwrap().id, "17");
         assert_eq!(page.artist_credits, page.tracks[0].artist_credits);
         assert_eq!(page.album_ref, page.tracks[0].album_ref);
+
+        let mut rated = recording.clone();
+        rated["contentWarning"] = serde_json::json!("explicit");
+        let explicit = track(&rated, Some("10:73")).unwrap();
+        assert_eq!(
+            explicit.content_version,
+            Some(crate::model::ContentVersion::Explicit)
+        );
+        rated["explicit"] = serde_json::json!(false);
+        let conflict = track(&rated, Some("10:73")).unwrap();
+        assert_eq!(
+            conflict.content_version,
+            Some(crate::model::ContentVersion::Unknown)
+        );
 
         let playlist_row =
             playlists::track(&serde_json::json!({"track": recording, "albumId": 99}), 0);

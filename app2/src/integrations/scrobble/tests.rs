@@ -164,6 +164,120 @@ fn listenbrainz_validates_and_sends_only_credited_listens_with_a_timestamp() {
 }
 
 #[test]
+fn both_scrobble_paths_post_once_when_the_response_is_lost() {
+    use crate::{
+        integrations::{
+            AccountStatus, Preferences, Service,
+            personalization::Consent,
+            playback::Listening,
+            submission::{Account, Row},
+        },
+        playback::{ListeningPhase, ListeningSample, QueueEntry, SoundSource, SoundStarted},
+        playlist::{PlaylistKey, PlaylistTrack},
+    };
+
+    for service in Service::ALL {
+        let (endpoint, remote) = match service {
+            Service::LastFm => server(&[
+                (0, ""),
+                (200, r#"{"scrobbles":{"@attr":{"accepted":1,"ignored":0}}}"#),
+            ]),
+            Service::ListenBrainz => server(&[(0, ""), (200, r#"{"status":"ok"}"#)]),
+        };
+        let account = match service {
+            Service::LastFm => Account::LastFm(LastFmAccount::test_at(endpoint)),
+            Service::ListenBrainz => Account::ListenBrainz(ListenBrainzAccount::test_at(endpoint)),
+        };
+        let mut rows = [Row::new(service)];
+        rows[0].set_account(Some(account));
+        rows[0].set_enabled(true);
+        rows[0].set_consent(Consent {
+            disclosure: 1,
+            scrobble: true,
+            ..Consent::default()
+        });
+        let mut listening = Listening::default();
+        let (deliveries, delivered) = async_channel::unbounded();
+        let preferences = Preferences::default();
+        let first = chrono::Utc::now() + Duration::from_secs(1);
+        for generation in 1..=2 {
+            let started_at = first + Duration::from_secs(generation - 1);
+            listening.started(&SoundStarted {
+                generation,
+                started_at,
+                entry: QueueEntry {
+                    playlist: PlaylistKey::Local(1),
+                    playlist_revision: None,
+                    index: 0,
+                    recommendations: Vec::new(),
+                    track: PlaylistTrack {
+                        id: "fixture".into(),
+                        title: "Fixture recording".into(),
+                        artist: "Fixture artist".into(),
+                        artists: Vec::new(),
+                        artist_credits: Vec::new(),
+                        album: None,
+                        album_ref: None,
+                        artwork: None,
+                        added: None,
+                        duration: Some(40),
+                        media: None,
+                    },
+                },
+                source: SoundSource::LocalFile,
+                details: Default::default(),
+            });
+            let sample = ListeningSample {
+                generation,
+                phase: ListeningPhase::Playing,
+                position: 21.,
+                duration: Some(40.),
+                listened: Duration::from_secs(21),
+                seek_revision: 0,
+            };
+            listening.sample(Some(sample));
+            listening.reconcile(&preferences, &mut rows, &deliveries);
+
+            let deadline = Instant::now() + SERVER_DEADLINE;
+            let delivery = loop {
+                if let Ok(delivery) = delivered.try_recv() {
+                    break delivery;
+                }
+                assert!(Instant::now() < deadline);
+                thread::sleep(Duration::from_millis(5));
+            };
+            assert!(rows[0].delivered(delivery));
+            assert_eq!(
+                matches!(rows[0].status, AccountStatus::Failed(_)),
+                generation == 1
+            );
+
+            for phase in [
+                ListeningPhase::Playing,
+                ListeningPhase::Paused,
+                ListeningPhase::Ended,
+            ] {
+                listening.sample(Some(ListeningSample { phase, ..sample }));
+                listening.reconcile(&preferences, &mut rows, &deliveries);
+            }
+        }
+
+        let requests = remote.join().unwrap();
+        let times = requests
+            .iter()
+            .map(|request| match service {
+                Service::LastFm => request.form()["timestamp[0]"].parse().unwrap(),
+                Service::ListenBrainz => request.json()["payload"][0]["listened_at"]
+                    .as_i64()
+                    .unwrap(),
+            })
+            .collect::<Vec<i64>>();
+        assert_eq!(times, [first.timestamp(), first.timestamp() + 1]);
+        assert!(delivered.is_empty());
+    }
+}
+
+#[test]
 fn protocol_errors_do_not_expose_server_echoes() {
     let (last_endpoint, last_server) = server(&[
         (403, r#"{"error":26,"message":"echoed-secret"}"#),
@@ -299,7 +413,9 @@ fn server(replies: &'static [(u16, &'static str)]) -> (String, JoinHandle<Vec<Re
             connection.set_nonblocking(false).unwrap();
             connection.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
             let request = read_request(&mut connection);
-            write!(connection, "HTTP/1.1 {status} Fixture\r\nContent-Length: {}\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n{response}", response.len()).unwrap();
+            if *status != 0 {
+                write!(connection, "HTTP/1.1 {status} Fixture\r\nContent-Length: {}\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n{response}", response.len()).unwrap();
+            }
             request
         }).collect()
     });

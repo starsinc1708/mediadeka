@@ -1,3 +1,4 @@
+mod content_version;
 mod home;
 mod link;
 mod lyrics;
@@ -8,6 +9,7 @@ pub(crate) mod reference;
 mod search;
 pub(crate) mod video_file;
 
+pub(crate) use content_version::ContentVersion;
 pub use home::{
     Home, HomeItem, HomeSection, HomeSectionPage, HomeSectionStyle, HomeTab, SoundCloudShelf,
 };
@@ -20,7 +22,8 @@ pub(crate) use lyrics::{
     Recording, Source, Timing, Word,
 };
 pub(crate) use page::{
-    ArtistDetails, ArtistReleaseMetadata, MusicPage, ReleaseDetails, ReleaseKind,
+    ArtistDetails, ArtistReleaseMetadata, ArtistReleaseProgress, MusicPage, ReleaseDetails,
+    ReleaseKind, SpotifyDiscographyProgress, SpotifyEditionProgress,
 };
 pub(crate) use playlist::PlaylistKey;
 pub use playlist::{ArtistCredit, Media, Playlist, PlaylistOwner, PlaylistTrack};

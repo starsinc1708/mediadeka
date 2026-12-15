@@ -90,6 +90,21 @@ impl Filter {
     }
 }
 
+impl Detail {
+    pub(in crate::ui::music) fn spotify_discography_partial(&self) -> bool {
+        self.artist.as_ref().is_some_and(|profile| {
+            profile.sources.iter().any(|source| {
+                source.page.reference.provider == ProviderId::Spotify
+                    && !source
+                        .page
+                        .artist_details
+                        .as_ref()
+                        .is_some_and(|details| details.releases_extended)
+            })
+        })
+    }
+}
+
 impl MainView {
     pub(in crate::ui::music) fn artist_releases(
         &self,
@@ -100,10 +115,13 @@ impl MainView {
         cx: &Context<Self>,
     ) -> Option<Div> {
         let profile = detail.artist.as_ref()?;
-        if profile.releases.is_empty() {
+        let filters = &detail.release_filters;
+        let spotify_partial = !self.music_request_pending()
+            && (filters.sources.is_empty() || filters.sources.contains(&ProviderId::Spotify))
+            && detail.spotify_discography_partial();
+        if profile.releases.is_empty() && !spotify_partial {
             return None;
         }
-        let filters = &detail.release_filters;
         let providers = detail.discography.sources.union(&filters.sources).copied();
         let show_sources = detail.discography.sources.len() > 1 || !filters.sources.is_empty();
         let source_controls = std::iter::once((
@@ -125,7 +143,13 @@ impl MainView {
             ("artist-type-other", ReleaseType::Other),
         ];
         let show_types = filters.kind != ReleaseType::All
-            || detail.discography.kinds.into_iter().any(|kind| kind);
+            || detail
+                .discography
+                .kinds
+                .into_iter()
+                .filter(|&kind| kind)
+                .count()
+                > 1;
         let release_count = detail.discography.indices.len();
         let controls = div()
             .flex()
@@ -173,28 +197,30 @@ impl MainView {
                     std::iter::once(all).chain(types),
                 ))
             })
-            .child(filter_row(
-                "artist-filter-sort",
-                crate::tr!("library.sort"),
-                [
-                    self.artist_filter(
-                        "artist-sort-newest",
-                        crate::tr!("catalog.newest-first"),
-                        Filter::Order(false),
-                        387,
-                        filters,
-                        cx,
-                    ),
-                    self.artist_filter(
-                        "artist-sort-oldest",
-                        crate::tr!("catalog.oldest-first"),
-                        Filter::Order(true),
-                        388,
-                        filters,
-                        cx,
-                    ),
-                ],
-            ))
+            .when(release_count > 1 || filters.oldest_first, |controls| {
+                controls.child(filter_row(
+                    "artist-filter-sort",
+                    crate::tr!("library.sort"),
+                    [
+                        self.artist_filter(
+                            "artist-sort-newest",
+                            crate::tr!("catalog.newest-first"),
+                            Filter::Order(false),
+                            387,
+                            filters,
+                            cx,
+                        ),
+                        self.artist_filter(
+                            "artist-sort-oldest",
+                            crate::tr!("catalog.oldest-first"),
+                            Filter::Order(true),
+                            388,
+                            filters,
+                            cx,
+                        ),
+                    ],
+                ))
+            })
             .when(filters != &ReleaseFilters::default(), |controls| {
                 controls.child(div().flex().child(self.artist_filter(
                     "artist-filter-reset",
@@ -222,7 +248,19 @@ impl MainView {
                         cx,
                     ))
                     .child(controls)
-                    .when(release_count == 0, |section| {
+                    .when(spotify_partial, |section| {
+                        let label = crate::tr!("catalog.partial-spotify-discography");
+                        section.child(
+                            div()
+                                .id("artist-discography-spotify-partial")
+                                .accessibility_id("artist-discography-spotify-partial")
+                                .role(Role::Label)
+                                .aria_label(label)
+                                .text_color(secondary())
+                                .child(label),
+                        )
+                    })
+                    .when(release_count == 0 && !spotify_partial, |section| {
                         let message = if profile.releases.is_empty() && self.music_request_pending()
                         {
                             crate::tr!("catalog.loading-releases")

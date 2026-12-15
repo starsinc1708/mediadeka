@@ -23,9 +23,10 @@ Mediadeka — музыкальный плеер для Windows x64, Linux x64 и
 ## Как запустить
 
 Выберите пакет и файл контрольных сумм на [странице выпусков](https://github.com/starsinc1708/mediadeka/releases).
-[Что изменилось в 0.3.2 Preview](CHANGELOG.md) · [Известные ограничения](KNOWN-LIMITATIONS.md).
+[Что изменилось в кандидате 0.4.0 Beta и в 0.3.2 Preview](CHANGELOG.md) · [Известные ограничения](KNOWN-LIMITATIONS.md).
 
 - **Windows 11 x64.** Для Windows Preview ориентир — 25H2 (сборка 26200); более ранние сборки не подтверждены. Сверьте SHA-256, распакуйте ZIP целиком и запустите `mediadeka.exe` из распакованной папки. Для встроенного входа в SoundCloud нужен Microsoft Edge WebView2 Runtime.
+- **Windows 11 x64, 0.4.0 Beta.** На Windows 11 25H2 (сборка 26200) или новее сверьте SHA-256 setup и запустите его. Пункт «Mediadeka Beta» появится в меню «Пуск». Библиотеки Visual C++ и торрент-воркер входят в пакет. Перед первым запуском с существующим профилем закройте Preview и сохраните копию профиля. [Установка и откат](v2-docs/integrations/release-updates.md#установщик-040-beta-для-windows-x64).
 - **Ubuntu 24.04 x64.** Установите скачанный DEB командой `sudo apt install ./Mediadeka-*-linux-x64.deb` и откройте Mediadeka из меню программ. APT установит системные зависимости.
 - **macOS 15 Apple Silicon.** Распакуйте ZIP, перенесите `Mediadeka.app` в «Программы» и откройте. Библиотеки для воспроизведения находятся внутри приложения.
 
@@ -34,7 +35,7 @@ Mediadeka — музыкальный плеер для Windows x64, Linux x64 и
 - **ZIP с комплектным торрент-воркером** (`*-paired-validation.zip`): обе DLL Visual C++ (`vcruntime140.dll` и `vcruntime140_1.dll`) уже находятся рядом с EXE. Не переносите EXE отдельно. Отдельная установка Visual C++ Runtime для этого пакета не предусмотрена; запуск на чистой Windows 11 без установленного пакета ещё не подтверждён.
 - **Обычный ZIP**, в том числе `v0.2.1-preview`: обе DLL в архив не входят. Перед первым запуском установите [Microsoft Visual C++ Redistributable v14 x64](https://aka.ms/vc14/vc_redist.x64.exe) с сайта Microsoft или обновите уже установленный пакет. Не скачивайте DLL по отдельности.
 
-Для локальной музыки выберите «Гостевой вход». Для Spotify установите и сопрягите Soloist из настроек Mediadeka. [Настройка Spotify Soloist](docs/DESKTOP-AUDIO.md#установка-spotify-soloist)
+В 0.4.0 Beta сразу открывается общая медиатека. Чтобы добавить музыку с компьютера, откройте «Настройки → Медиатека» и выберите папку с файлами. В 0.3.2 Preview сначала выберите «Гостевой вход». Для Spotify установите и сопрягите Soloist из настроек Mediadeka. [Настройка Spotify Soloist](docs/DESKTOP-AUDIO.md#установка-spotify-soloist)
 
 Тестовый пакет macOS имеет подпись ad hoc. Если Gatekeeper попросит подтвердить первый запуск, сначала сверьте хеш ZIP, затем используйте разрешение для конкретного приложения в «Конфиденциальность и безопасность». [Инструкция Apple](https://support.apple.com/en-us/102445)
 
@@ -123,7 +124,7 @@ MEDIADEKA_PROFILE_DIR="$(mktemp -d)" cargo +1.100.0 test --locked --features cap
 MEDIADEKA_LIBMPV_PATH="$runtime" MEDIADEKA_PROFILE_DIR="$(mktemp -d)" ./target/debug/mediadeka
 ```
 
-Выберите «Гостевой вход» для локальной музыки. Обычный профиль Linux хранится в `$XDG_DATA_HOME/Mediadeka/app2/` или `~/.local/share/Mediadeka/app2/` при пустом, незаданном либо относительном `XDG_DATA_HOME`. На macOS профиль хранится в `~/Library/Application Support/Mediadeka/app2/`.
+Обычный профиль Linux хранится в `$XDG_DATA_HOME/Mediadeka/app2/` или `~/.local/share/Mediadeka/app2/` при пустом, незаданном либо относительном `XDG_DATA_HOME`. На macOS профиль хранится в `~/Library/Application Support/Mediadeka/app2/`.
 
 ## Пакет сборки
 

@@ -13,7 +13,7 @@ use crate::{
     },
 };
 
-use super::{Detail, TrackListLayout, detail_style, identity_facts};
+use super::{Detail, TrackListLayout};
 
 const NAV_ORDER: isize = 80;
 pub(in crate::ui::music) const RELATED_TAB_ORDER: isize = 32_000;
@@ -104,7 +104,6 @@ impl MainView {
     ) -> Div {
         #[cfg(all(test, windows, feature = "capture"))]
         self.music.artist_release_focus_bounds.set(None);
-        let ink = detail_style::Ink::new(true, self.fluid_high_contrast(cx));
         let clearance = pinned_header.map_or(Pixels::ZERO, |_| {
             super::CollapsingMediaHero::collapsed_height()
         });
@@ -123,12 +122,11 @@ impl MainView {
                     .map(IntoElement::into_any_element)
             },
         );
-        let identity = identity_facts::section(data, &detail.links, ink);
         let mut available = [
             true,
             !data.page.tracks.is_empty(),
-            releases || self.has_artist_release_cards(data),
-            information.is_some() || identity.is_some() || !related.is_empty(),
+            releases || self.has_artist_release_cards(data) || detail.spotify_discography_partial(),
+            information.is_some() || !related.is_empty(),
         ];
         if self.music_request_pending() {
             available[detail.artist_tab as usize] = true;
@@ -237,8 +235,7 @@ impl MainView {
             ArtistTab::Information => content
                 .max_w(px(760.))
                 .children(self.related_artists(data, related, width.min(760.), false, cx))
-                .children(information)
-                .children(identity),
+                .children(information),
         };
         div()
             .min_w_0()

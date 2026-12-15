@@ -326,6 +326,7 @@ pub(super) async fn verify(
             && node(&album_tree, "music-track-artist-0-1").is_some(),
         "Совместная запись в альбоме сохраняет ссылки на обоих исполнителей.",
     )?;
+    check_catalog_track_menu(raw, scene, output, "album-track-actions", cx)?;
     for (index, (_, name)) in ARTISTS.into_iter().enumerate() {
         let id = format!("music-object-artist-{index}");
         require(
@@ -353,6 +354,9 @@ pub(super) async fn verify(
                 .is_some_and(|label| label == format!("Слушать · {TRACK}")),
             "В списке артиста у обложки есть команда воспроизведения нужного трека.",
         )?;
+        if index == 0 {
+            check_catalog_track_menu(raw, scene, output, "artist-track-actions", cx)?;
+        }
         press(raw, &named("workspace-back"), cx)?;
         wait_for_title(raw, ALBUM, cx).await?;
     }
@@ -390,6 +394,9 @@ pub(super) async fn verify(
     let soak = soak_navigation(view, raw, cx).await?;
     let related_tracks = check_release_selection(view, scene, output, cx).await?;
     let search_playback = check_search_cover(view, scene, output, &local, cx).await?;
+    if scene.width < 900. {
+        check_library_menu_refresh(view, scene, output, cx).await?;
+    }
     fs::write(
         output.join("entity-navigation.json"),
         serde_json::to_vec_pretty(&json!({
@@ -406,6 +413,110 @@ pub(super) async fn verify(
             "warm_open_ms_including_a11y_sampling": warm_ms
         }))?,
     )?;
+    Ok(())
+}
+
+async fn check_library_menu_refresh(
+    view: WindowHandle<MainView>,
+    scene: Scene,
+    output: &Path,
+    cx: &mut AsyncApp,
+) -> gpui::Result<()> {
+    let raw = AnyWindowHandle::from(view);
+    view.update(cx, |view, window, cx| {
+        view.show_music_collection_for_capture(false, window, cx)
+    })?;
+    let rank = wait(
+        cx,
+        "запись с локальными совпадениями",
+        |cx| {
+            snapshot(raw, cx)?;
+            view.update(cx, |view, _, cx| {
+                view.reveal_library_track_for_capture(super::TITLE, cx)
+            })
+        },
+    )
+    .await?;
+    let trigger = named(&format!("library-track-menu-{rank}"));
+    snapshot(raw, cx)?;
+    press(raw, &trigger, cx)?;
+    let menu = wait(
+        cx,
+        "появление команды похожих",
+        |cx| {
+            let tree = snapshot(raw, cx)?;
+            Ok(node(&tree, "track-similar-action")
+                .is_some()
+                .then_some(tree))
+        },
+    )
+    .await?;
+    let active = |tree: &Value, id: &str| {
+        tree["active_descendant_focus"]
+            .as_str()
+            .is_some_and(|key| tree["nodes"][key]["element_id"] == named(id))
+    };
+    require(
+        active(&menu, "track-play-action"),
+        "Добавление «Похожих» сохраняет выделенную команду меню.",
+    )?;
+    key(raw, "tab", cx)?;
+    let after_tab = frame(raw, scene, output, "library-similar-after-tab", cx)?;
+    require(
+        node(&after_tab, "playlist-menu").is_none() && focused(&after_tab).is_some(),
+        "Tab закрывает меню и продолжает клавиатурный обход.",
+    )?;
+    press(raw, &trigger, cx)?;
+    let menu = wait(
+        cx,
+        "повторное появление команды похожих",
+        |cx| {
+            let tree = snapshot(raw, cx)?;
+            Ok(node(&tree, "track-similar-action")
+                .is_some()
+                .then_some(tree))
+        },
+    )
+    .await?;
+    for _ in 0..menu["nodes"].as_object().map_or(0, |nodes| nodes.len()) {
+        if active(&snapshot(raw, cx)?, "track-similar-action") {
+            break;
+        }
+        key(raw, "down", cx)?;
+    }
+    require(
+        active(&snapshot(raw, cx)?, "track-similar-action"),
+        "Стрелки выбирают пункт похожих треков.",
+    )?;
+    key(raw, "enter", cx)?;
+    require(
+        node(&snapshot(raw, cx)?, "playlist-submenu").is_some(),
+        "Enter открывает подтверждённые локальные совпадения.",
+    )?;
+    key(raw, "escape", cx)?;
+    let after_escape = frame(raw, scene, output, "library-similar-after-escape", cx)?;
+    require(
+        node(&after_escape, "playlist-submenu").is_none()
+            && active(&after_escape, "track-similar-action"),
+        "Escape возвращает фокус к пункту «Похожие».",
+    )?;
+    key(raw, "enter", cx)?;
+    view.update(cx, |view, _, cx| {
+        view.refresh_library_track_actions_for_capture(cx)
+    })?;
+    wait(
+        cx,
+        "закрытие устаревшего меню",
+        |cx| {
+            let tree = snapshot(raw, cx)?;
+            Ok((node(&tree, "playlist-menu").is_none()
+                && node(&tree, "playlist-submenu").is_none()
+                && focused(&tree) == Some(trigger.as_str()))
+            .then_some(()))
+        },
+    )
+    .await?;
+    frame(raw, scene, output, "library-similar-after-refresh", cx)?;
     Ok(())
 }
 
@@ -641,6 +752,29 @@ async fn check_release_selection(
     Ok(
         json!({"selected": RELEASE_TRACKS[5], "full_tracklist": RELEASE_TRACKS.len(), "selected_scroll_offset_dip": selected_offset,
             "followed": RELEASE_TRACKS[4], "playback_kept": after["current_track"]}),
+    )
+}
+
+fn check_catalog_track_menu(
+    raw: AnyWindowHandle,
+    scene: Scene,
+    output: &Path,
+    name: &str,
+    cx: &mut AsyncApp,
+) -> gpui::Result<()> {
+    let trigger = named("music-track-menu-0");
+    press(raw, &trigger, cx)?;
+    let menu = frame(raw, scene, output, name, cx)?;
+    require(
+        node(&menu, "track-play-action").is_some()
+            && node(&menu, "library-track-like-destinations").is_some()
+            && node(&menu, "track-radio-action").is_none(),
+        "Гостевое меню строки открывает доступные действия без радио площадки.",
+    )?;
+    key(raw, "escape", cx)?;
+    require(
+        focused(&snapshot(raw, cx)?) == Some(trigger.as_str()),
+        "После Escape фокус вернулся к кнопке меню строки.",
     )
 }
 

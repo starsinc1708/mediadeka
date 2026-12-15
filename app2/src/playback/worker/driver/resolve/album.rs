@@ -545,7 +545,7 @@ impl Competition {
         let (_, selection) = self.best?;
         Some(Route::AlbumReady(
             Box::new(decision.accept(selection)),
-            self.cache.map(|file| (store.clone(), file)),
+            self.cache.map(|file| Box::new((store.clone(), file))),
         ))
     }
 

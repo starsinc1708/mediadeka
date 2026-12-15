@@ -174,6 +174,7 @@ fn check_route(store: &Store, provider: ProviderId, mode: &str) {
         }
         HomeContent::Empty(issue) => (observed_issue(issue), 0),
         HomeContent::Loading => panic!("restore did not finish"),
+        HomeContent::Independent => panic!("expected an account home"),
     };
     println!(
         "provider={} mode={mode} state={status} items={items}",

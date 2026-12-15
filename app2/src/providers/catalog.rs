@@ -119,7 +119,38 @@ pub(crate) fn read(
 }
 
 pub(crate) fn can_extend_artist_releases(provider: ProviderId) -> bool {
-    matches!(provider, ProviderId::YandexMusic | ProviderId::SoundCloud)
+    matches!(
+        provider,
+        ProviderId::YandexMusic | ProviderId::SoundCloud | ProviderId::Spotify
+    )
+}
+
+pub(crate) fn can_continue_artist_releases(previous: &MusicPage, latest: &MusicPage) -> bool {
+    if latest.reference != previous.reference {
+        return false;
+    }
+    match latest.reference.provider {
+        ProviderId::YandexMusic => yandex::catalog::can_continue_artist_releases(previous, latest),
+        ProviderId::Spotify => spotify::catalog::can_continue_artist_releases(previous, latest),
+        _ => false,
+    }
+}
+
+pub(crate) fn restore_cached_page(expected: &ObjectRef, page: &mut MusicPage) {
+    if *expected != page.reference {
+        return;
+    }
+    match expected.provider {
+        ProviderId::YandexMusic => yandex::catalog::restore_cached_page(page),
+        ProviderId::Spotify if expected.kind == ObjectKind::Artist => {
+            if let Some(details) = &mut page.artist_details
+                && details.spotify_discography.is_none()
+            {
+                details.releases_extended = false;
+            }
+        }
+        _ => {}
+    }
 }
 
 pub(crate) fn extend_artist_releases(
@@ -137,6 +168,9 @@ pub(crate) fn extend_artist_releases(
         }
         ProviderId::SoundCloud => {
             soundcloud::catalog::extend_artist_releases(page, credentials, cancelled)
+        }
+        ProviderId::Spotify => {
+            spotify::catalog::extend_artist_releases(page, credentials, cancelled)
         }
         _ => Ok(()),
     }

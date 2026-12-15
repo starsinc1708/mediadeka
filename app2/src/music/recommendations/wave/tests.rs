@@ -52,6 +52,7 @@ fn saved_radio_filters_station_candidates_again_after_restoration() {
         sessions: StationSessions::default(),
         policy: RankPolicy::Mode(Mode::Discoveries),
         access: Access::Saved,
+        local_track: None,
     };
     let prepare = |feed: Feed, queued: &[QueueEntry]| {
         feed.finish_batch(

@@ -1,17 +1,14 @@
 use std::collections::HashSet;
 
 use crate::music::{ArtistDetails, MusicPage, ObjectKind, barcode, recording_title};
-use crate::providers::{ProviderId, catalog};
+use crate::providers::catalog;
 
 pub(super) fn retain_existing(current: &mut MusicPage, previous: &MusicPage) {
     if current.reference != previous.reference {
         return;
     }
     match current.reference.kind {
-        ObjectKind::Artist
-            if catalog::can_extend_artist_releases(current.reference.provider)
-                || current.reference.provider == ProviderId::Spotify =>
-        {
+        ObjectKind::Artist if catalog::can_extend_artist_releases(current.reference.provider) => {
             retain_discography(current, previous);
         }
         ObjectKind::Album => retain_tracks(current, previous),

@@ -1,3 +1,5 @@
+#[path = "acquisition/authoring.rs"]
+mod authoring;
 #[path = "acquisition/bulk.rs"]
 mod bulk;
 #[path = "acquisition/catalogs.rs"]
@@ -154,6 +156,7 @@ fn approved_pin(preview_digest: &str, saved_pin: Option<&str>, typed_pin: &str) 
 }
 
 pub(in crate::ui) struct AcquisitionUi {
+    authoring: authoring::AuthoringUi,
     bulk: bulk::BulkUi,
     quality_preference: preferences::QualityPreferenceUi,
     storage_quota: storage_quota::StorageQuotaUi,
@@ -163,6 +166,7 @@ pub(in crate::ui) struct AcquisitionUi {
     discovery: discovery::DiscoveryUi,
     focus: FocusHandle,
     request: Option<OriginalRequest>,
+    manual_sources: bool,
     technical_details: bool,
     search: Option<search::SearchState>,
     search_memo: Option<search::SearchMemo>,
@@ -216,6 +220,7 @@ impl AcquisitionUi {
                 .tab_order(708)
         });
         Self {
+            authoring: authoring::AuthoringUi::new(cx),
             bulk: bulk::BulkUi::default(),
             quality_preference: preferences::QualityPreferenceUi::default(),
             storage_quota: storage_quota::StorageQuotaUi::default(),
@@ -225,6 +230,7 @@ impl AcquisitionUi {
             discovery: discovery::DiscoveryUi::default(),
             focus: cx.focus_handle(),
             request: None,
+            manual_sources: false,
             technical_details: false,
             search: None,
             search_memo: None,
@@ -328,8 +334,18 @@ fn profile() -> Result<PathBuf, String> {
 }
 
 impl MainView {
+    pub(in crate::ui) fn original_quality_preference(
+        &self,
+    ) -> crate::acquisition::preferences::QualityPreference {
+        self.acquisition.quality_preference.quality()
+    }
+
+    pub(in crate::ui) fn set_acquisition_details(&mut self, visible: bool) {
+        self.acquisition.technical_details = visible;
+    }
+
     pub(in crate::ui) fn show_downloads(&mut self, window: &Window, cx: &mut Context<Self>) {
-        self.show_music_page(crate::ui::workspace::Page::Settings, window, cx);
+        self.open_settings_section(super::Section::Downloads, window, cx);
         if self.workspace.on_settings() && !self.is_settings_login() {
             if self.panel_replaces_page(window) {
                 self.leave_panel_page(cx);
@@ -347,10 +363,11 @@ impl MainView {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        self.show_music_page(crate::ui::workspace::Page::Settings, window, cx);
+        self.open_settings_section(super::Section::Downloads, window, cx);
         if self.workspace.on_settings() {
             self.acquisition.bulk.clear();
             self.acquisition.discovery.reset();
+            self.acquisition.manual_sources = false;
             self.acquisition.technical_details = false;
             self.acquisition.version_policy =
                 if request.kind == ObjectKind::Track && self.sound_settings.prefers_explicit() {
@@ -367,6 +384,7 @@ impl MainView {
 
     pub(in crate::ui) fn acquisition_route(&mut self, visible: bool, cx: &mut Context<Self>) {
         if !visible {
+            self.acquisition.authoring.clear(cx);
             self.acquisition.poll = None;
             self.acquisition.queue = queue_snapshot::QueueSnapshot::default();
             self.acquisition.job_page = 0;
@@ -376,6 +394,7 @@ impl MainView {
             self.acquisition.catalog_page = 0;
             self.acquisition.revoke_pending = None;
             self.acquisition.request = None;
+            self.acquisition.manual_sources = false;
             self.acquisition.technical_details = false;
             self.acquisition.bulk.clear();
             self.acquisition.discovery.reset();

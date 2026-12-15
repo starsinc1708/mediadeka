@@ -72,7 +72,7 @@ impl MainView {
             };
             glass
                 .paint_enabled(
-                    button(id, label, 26 + index as isize)
+                    button(id, label, 31 + index as isize)
                         .role(Role::RadioButton)
                         .aria_selected(selected)
                         .aria_toggled(if selected {
@@ -177,6 +177,7 @@ impl MainView {
                         view.language_settings.pending = None;
                         view.settings_saved = true;
                         localization::activate(locale);
+                        view.profile_controls.refresh_language(cx);
                         view.workspace.search.refresh_language(cx);
                         view.playlist.refresh_language(cx);
                         view.smart_playlists.refresh_language(cx);

@@ -552,17 +552,16 @@ tract/Candle и пороги дескрипторов Stage 0 остаются �
 создаётся. Будущий harness не входит в продуктовый бинарь и не требует
 тяжёлых зависимостей для сборки приложения.
 
-## Предлагаемый контракт TIM-56
+## Контракт TIM-56
 
-**Status: proposed.** Офлайн read-модель проверяется отдельным исполняемым
-прототипом; производственной реализации и миграции нет. Выбор базовой
-реализации и бюджетов требует решения LEAD; ML-бенчмарк не блокирует
-проверку базового контракта.
+Контракт принят в [ADR-016](../decisions/ADR-016-audio-analysis.md).
+Прототип проверяет чтение офлайн. Рабочий модуль и миграция ещё не внедрены.
+Бюджеты проверяются при реализации независимо от сравнения ML-моделей.
 
 ### Границы
 
 Модуль `media::analysis` — proposed: в `app2/src/lib.rs` его сейчас нет.
-При принятии контракта добавить модуль и обновить
+При реализации TIM-74 добавить модуль и обновить
 [границы модулей](../architecture/module-boundaries.md). Модуль отвечает
 только за локальные файлы медиатеки: вход — путь и метаданные, выход —
 дескрипторы и evidence. Он не управляет воспроизведением, не меняет
@@ -580,28 +579,50 @@ pub(crate) struct MusicKey {
     pub scale: MusicScale,
 }
 
+pub(crate) struct LocalFile {
+    pub canonical_path: PathBuf,
+    pub file_bytes: u64,
+    pub file_modified_ns: i128,
+    pub input_sha256: [u8; 32],
+}
+
+pub(crate) struct AnalysisVersion {
+    pub analyzer: &'static str,
+    pub implementation: NonZeroU32,
+    pub descriptors: NonZeroU32,
+    pub window_policy: NonZeroU32,
+}
+
 pub(crate) struct AnalysisInput {
-    pub track_key: String,
-    pub path: PathBuf,
+    pub file: LocalFile,
+    pub version: AnalysisVersion,
     pub expected_duration: Option<u32>,
     pub max_seconds: u32,
 }
 
+pub(crate) enum Coverage {
+    Excerpt { seconds: u16 },
+    WholeRecording { seconds: u16 },
+}
+
+pub(crate) struct Measurement<T> {
+    pub value: T,
+    pub confidence: f32,
+}
+
 pub(crate) struct AudioDescriptors {
-    pub bpm: Option<f32>,
-    pub music_key: Option<MusicKey>,
-    pub energy: Option<f32>,
-    pub danceability: Option<f32>,
-    pub loudness_lufs: Option<f32>,
-    pub dynamic_range: Option<f32>,
+    pub bpm: Option<Measurement<f32>>,
+    pub music_key: Option<Measurement<MusicKey>>,
+    pub energy: Option<Measurement<f32>>,
+    pub danceability: Option<Measurement<f32>>,
+    pub loudness_lufs: Option<Measurement<f32>>,
 }
 
 pub(crate) struct AnalysisOutput {
-    pub analyzer: &'static str,
-    pub analyzer_version: u32,
-    pub descriptor_version: u32,
+    pub file: LocalFile,
+    pub version: AnalysisVersion,
+    pub coverage: Coverage,
     pub descriptors: AudioDescriptors,
-    pub input_sha256: [u8; 32],
     pub analyzed_at_ms: i64,
 }
 
@@ -615,8 +636,10 @@ pub(crate) trait Analyzer: Send + Sync {
 ```
 
 ```rust
-pub(crate) enum AnalysisJob {
-    Descriptor { track_key: String },
+pub(crate) struct AnalysisJob {
+    pub profile: String,
+    pub generation: u64,
+    pub input: AnalysisInput,
 }
 
 pub(crate) struct AnalysisService {
@@ -630,21 +653,26 @@ pub(crate) struct AnalysisService {
 
 Проект схемы `media.madok-wave` описывает таблицы:
 `track_audio`, `track_embedding`, `track_analysis_attempt`. TIM-56 не
-создаёт вторую миграцию и не дублирует DDL. Номер 72 остаётся частью
-исходного проекта схемы, а не утверждённым номером зарегистрированной
-миграции. Для согласования с владельцем действующего реестра:
+создаёт вторую миграцию и не дублирует DDL. Для TIM-75 предусмотрен
+[резерв 77](../persistence/database.md#резервирование-миграций).
+Версия 72 уже применена к умным плейлистам. В проекте схемы обязательны
+версия дескрипторов, политика окна, размер файла, время и SHA-256 входа.
+Дополнительные измерения включаются по результатам проверки качества.
 
-| Поле | Назначение | Предложение |
+| Поле | Назначение | Статус в проекте схемы |
 | --- | --- | --- |
-| `descriptor_version` | версия схемы дескрипторов | добавить в `track_audio` |
-| `file_bytes` | размер файла для инвалидации | добавить в `track_audio` |
-| `file_modified_ns` | `mtime` для инвалидации | добавить в `track_audio` |
-| `input_sha256` | SHA-256 входа как evidence | добавить в `track_audio` |
-| `loudness_lufs` | громкость | exploratory, добавить при принятии |
+| `descriptor_version` | версия схемы дескрипторов | `track_audio` |
+| `window_policy` | версия окна измерения | дескрипторы и векторы |
+| `file_bytes` | размер файла для инвалидации | все три таблицы |
+| `file_modified_ns` | `mtime` для инвалидации | все три таблицы |
+| `input_sha256` | SHA-256 исходных байтов | все три таблицы |
+| `coverage`, `measured_seconds` | фактический охват и длительность | обязательны для строки дескрипторов |
+| `*_confidence` | уверенность в отдельном измерении | обязательна для каждого присутствующего поля |
+| `loudness_lufs` | интегральная громкость | только для полного охвата |
 | `dynamic_range` | динамический диапазон | exploratory, добавить при принятии |
 
-`dynamic_range` в LU и `dynamic_complexity` в `media.madok-wave` — разные
-величины; поля не дублируют друг друга.
+`dynamic_range` в LU и `dynamic_complexity` — разные величины.
+Обе остаются за пределами первой версии схемы.
 
 Если схема ещё не зарегистрирована, владелец включает поля в согласованный
 DDL. Если DDL уже применён, доработка только append-only. При отсутствии
@@ -765,7 +793,12 @@ DDL. Если DDL уже применён, доработка только appen
 | Ошибка записи SQLite | результат не применяется, попытка сохраняется |
 | Устаревшее поколение | результат отбрасывается |
 
-### Критерии приёмки TIM-56
+### Проверки при реализации принятого контракта
+
+TIM-56 задаёт требования для реализации. TIM-74 и TIM-76 проверяют
+измерения и отмену, TIM-75 проверяет очередь, запуск и переход схемы,
+TIM-77 проверяет необязательную модель. Перечень ниже остаётся обязательным
+при включении функциональности.
 
 1. Анализ выключен по умолчанию до прохождения benchmark.
 2. Синтетические тесты проверяют BPM, тональность, тишину, шум,
@@ -938,11 +971,9 @@ latency/RAM одного CPU-прохода, повторяемость, изм�
 
 ## Открытые критерии выбора
 
-1. Утвердить Stage 0: собственные DSP-примитивы над PCM из libmpv.
-2. Утвердить, нужен ли Symphonia как второй декодер или достаточно
-   libmpv.
-3. Назначить владельца benchmark TIM-133 и зафиксировать корпус и целевое
-   железо; пороги плана приняты LEAD.
+1. Проверить принятый путь Stage 0 на PCM из libmpv по порогам TIM-133.
+2. Оценивать второй декодер только при измеренных пробелах покрытия.
+3. Завершить аппаратную проверку TIM-133 на выбранном корпусе.
 4. Собрать уведомления и исходники libmpv/FFmpeg; вопрос применимых условий
    и достаточности — `OWNER_REVIEW_REQUIRED`.
 5. Решить, когда и на каких весах допустим ONNX Runtime.

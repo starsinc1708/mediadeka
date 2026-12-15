@@ -264,6 +264,35 @@ fn discogs_relation_does_not_claim_metadata_attribution() {
 }
 
 #[test]
+fn related_rows_keep_primary_discogs_credit_and_move_external_links_to_the_card() {
+    let apple = public_link("https://music.apple.com/ru/album/1567147188").unwrap();
+    let discogs = PublicLink {
+        platform: "discogs".into(),
+        kind: ObjectKind::Album,
+        id: "release:42".into(),
+        url: "https://www.discogs.com/release/42".into(),
+    };
+    let mut album = CatalogHit::new(apple.clone(), "Fixture release".into());
+    album.sources.extend([apple.clone(), discogs.clone()]);
+
+    assert_eq!(public_origin_links(&album, true).count(), 0);
+    assert_eq!(
+        public_origin_links(&album, false).collect::<Vec<_>>(),
+        vec![
+            (&apple, crate::tr!("independent.apple-link")),
+            (&discogs, crate::tr!("independent.discogs-link")),
+        ]
+    );
+
+    let mut album = CatalogHit::new(discogs.clone(), "Fixture release".into());
+    album.sources.push(apple);
+    assert_eq!(
+        public_origin_links(&album, true).collect::<Vec<_>>(),
+        vec![(&discogs, DISCOGS_DATA_CREDIT)]
+    );
+}
+
+#[test]
 fn raw_discogs_tracklist_links_to_its_fresh_exact_parent() {
     for namespace in ["release", "master"] {
         let link = PublicLink {

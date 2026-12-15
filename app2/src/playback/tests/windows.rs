@@ -25,6 +25,129 @@ use crate::{
 
 use super::{Playback, QueueEntry, Status, entry};
 
+#[cfg(feature = "capture")]
+#[test]
+#[ignore = "requires libmpv, a WAV fixture, an isolated profile, and capture null output"]
+fn windows_journal_keeps_rapid_starts_repeat_and_dormant_queue_distinct() {
+    use crate::playback::{ListeningEvent, ListeningOutcome, SoundSource};
+
+    assert_eq!(
+        std::env::var("MEDIADEKA_LOCALIZATION_CAPTURE").as_deref(),
+        Ok("1")
+    );
+    let fixture = PathBuf::from(std::env::var_os("MEDIADEKA_AUDIO_FIXTURE").unwrap());
+    let profile = std::env::var_os("MEDIADEKA_PROFILE_DIR").unwrap();
+    let store = Store::open(std::path::Path::new(&profile)).unwrap();
+    assert!(store.listening_history().unwrap().is_empty());
+    let local = |index| entry(index, Some(Media::File(fixture.clone())));
+    let mut playback = Playback::new();
+    playback.play(vec![local(0), local(1)], 0);
+
+    let first_generation = playback.generation;
+    let worker = playback.worker.as_ref().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(8);
+    loop {
+        if let Ok(frame) = worker.frames.try_recv()
+            && frame.generation == first_generation
+            && frame.source == Some(SoundSource::LocalFile)
+        {
+            assert_eq!(frame.output.as_deref(), Some("null"));
+            break;
+        }
+        assert!(Instant::now() < deadline, "first track must produce audio");
+        thread::sleep(Duration::from_millis(10));
+    }
+
+    playback.next();
+    wait(&mut playback, |player| {
+        player.current_index() == Some(1) && player.status() == &Status::Playing
+    });
+    let first_two = playback.take_listening_events();
+    let [
+        ListeningEvent::Started(first),
+        ListeningEvent::Finished { id, outcome },
+        ListeningEvent::Started(second),
+    ] = first_two.as_slice()
+    else {
+        panic!("expected start, skip, start");
+    };
+    assert_eq!((first.entry.index, second.entry.index), (0, 1));
+    assert_eq!(first.source, SoundSource::LocalFile);
+    assert_eq!(second.source, SoundSource::LocalFile);
+    assert_eq!(id, &first.id);
+    assert_eq!(*outcome, ListeningOutcome::Skipped);
+    assert_eq!(playback.take_sound_started().unwrap().entry.index, 1);
+    store.record_listening_events(&first_two).unwrap();
+
+    playback.toggle_pause();
+    wait(&mut playback, |player| player.status() == &Status::Paused);
+    let old_position = playback.position();
+    playback.seek(old_position + 0.6);
+    wait(&mut playback, |player| {
+        player.position() > old_position + 0.25
+    });
+    playback.toggle_pause();
+    wait(&mut playback, |player| player.status() == &Status::Playing);
+    assert!(playback.take_listening_events().is_empty());
+
+    playback.cycle_repeat();
+    playback.cycle_repeat();
+    let generation = playback.generation;
+    playback.seek(playback.duration().unwrap() - 0.2);
+    wait(&mut playback, |player| {
+        player.generation != generation && player.status() == &Status::Playing
+    });
+    let repeated = playback.take_listening_events();
+    let [
+        ListeningEvent::Finished { id, outcome },
+        ListeningEvent::Started(repeat),
+    ] = repeated.as_slice()
+    else {
+        panic!("expected completion followed by repeat");
+    };
+    assert_eq!(id, &second.id);
+    assert_eq!(*outcome, ListeningOutcome::Completed);
+    assert_eq!(repeat.entry.index, 1);
+    assert!(repeat.repeated);
+    store.record_listening_events(&repeated).unwrap();
+    store
+        .save_queue_resume(&playback.queue_resume_update(None).unwrap(), true)
+        .unwrap();
+    drop(playback);
+    drop(store);
+
+    let mut restored = Playback::new();
+    let store = Store::open(std::path::Path::new(&profile)).unwrap();
+    let rows = store.listening_history().unwrap();
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[0].started, repeat.started_at.timestamp());
+    assert_eq!(
+        rows.iter()
+            .map(|row| row
+                .playback
+                .as_ref()
+                .map(|play| (play.outcome, play.repeated)))
+            .collect::<Vec<_>>(),
+        [
+            Some((ListeningOutcome::Partial, true)),
+            Some((ListeningOutcome::Completed, false)),
+            Some((ListeningOutcome::Skipped, false)),
+        ]
+    );
+    restored.restore_queue(store.queue_resume().unwrap().unwrap());
+    assert!(restored.dormant());
+    assert!(restored.take_listening_events().is_empty());
+
+    let missing = fixture.with_file_name("history-missing-fixture.wav");
+    assert!(!missing.exists());
+    restored.play(vec![entry(2, Some(Media::File(missing)))], 0);
+    wait(&mut restored, |player| {
+        matches!(player.status(), Status::Failed(_))
+    });
+    assert!(restored.take_listening_events().is_empty());
+    assert_eq!(store.listening_history().unwrap().len(), 3);
+}
+
 #[test]
 #[ignore = "requires libmpv and MEDIADEKA_AUDIO_FIXTURE with at least three seconds of audio"]
 fn windows_collection_resume_after_store_reopen() {

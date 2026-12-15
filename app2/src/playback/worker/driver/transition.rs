@@ -1,13 +1,16 @@
 use std::sync::{Arc, atomic::Ordering};
 use std::time::{Duration, Instant};
 
-use crate::storage::AudioStaging;
+use crate::{model::ContentVersion, playback::ListeningOutcome, storage::AudioStaging};
 
 use super::super::super::transitions::{TransitionHandoff, TransitionPlan, TransitionPreferences};
 use super::resolve::{Input, Resolved};
-use super::{Driver, Event, ListeningClock, Mpv, MpvFile, Status, resolve};
+use super::source::HistoryStartStamp;
+use super::{
+    Driver, Event, Frame, ListeningClock, Mpv, MpvFile, Status, resolve, update_audio_observation,
+};
 
-const GAPLESS_PREPARE_SECS: f64 = 20.;
+const SEQUENTIAL_PREPARE_SECS: f64 = 20.;
 const MIN_FADE_SECS: f64 = 0.3;
 const INCOMING_TAIL_MARGIN_SECS: f64 = 0.15;
 const INCOMING_TIMEOUT: Duration = Duration::from_secs(2);
@@ -22,7 +25,7 @@ pub(super) struct Transitions {
 }
 
 enum Prepared {
-    Gapless {
+    Sequential {
         id: i64,
         source: Resolved,
         handoff: Option<TransitionHandoff>,
@@ -38,6 +41,71 @@ struct Incoming {
     file: MpvFile,
     stage: Stage,
     user_paused: bool,
+    overlap_start: OverlapStart,
+    confirmed_output: Option<BlendOutput>,
+}
+
+struct BlendOutput {
+    backend: String,
+    channels: String,
+}
+
+impl BlendOutput {
+    fn read(mpv: &Mpv) -> Option<Self> {
+        Some(Self {
+            backend: mpv.playback_output()?,
+            channels: mpv.string(c"audio-out-params/channels")?,
+        })
+    }
+}
+
+enum OverlapStart {
+    Muted,
+    WaitingForProgress(f64),
+    Published(HistoryStartStamp),
+}
+
+impl Incoming {
+    fn confirm_output(&mut self, outgoing: Option<&Mpv>) -> Result<(), String> {
+        let output = BlendOutput::read(&self.mpv)
+            .ok_or("Следующий трек не подтвердил параметры звукового выхода.")?;
+        let observed = outgoing.and_then(BlendOutput::read);
+        let reference = observed.as_ref().or_else(|| {
+            outgoing
+                .filter(|mpv| mpv.double(c"time-pos").is_none())
+                .and(self.confirmed_output.as_ref())
+        });
+        let Some(reference) = reference.filter(|current| current.backend == output.backend) else {
+            return Err("Следующий трек не подтвердил тот же звуковой выход.".into());
+        };
+        if reference.channels != output.channels {
+            return Err("Не подтверждена одинаковая схема каналов для сведения.".into());
+        }
+        self.confirmed_output = Some(output);
+        Ok(())
+    }
+
+    fn advanced_after_gain(&mut self, gain: f64) -> bool {
+        match self.overlap_start {
+            OverlapStart::Muted if gain > 0. => {
+                if let Some(position) = self.mpv.double(c"time-pos").filter(|p| p.is_finite()) {
+                    self.overlap_start = OverlapStart::WaitingForProgress(position.max(0.));
+                }
+                false
+            }
+            OverlapStart::WaitingForProgress(position) => {
+                self.mpv.double(c"time-pos").is_some_and(|p| p > position)
+            }
+            _ => false,
+        }
+    }
+
+    fn published_start(&self) -> Option<HistoryStartStamp> {
+        match &self.overlap_start {
+            OverlapStart::Published(stamp) => Some(stamp.clone()),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -80,18 +148,20 @@ impl Driver {
     }
 
     pub(super) fn cancel_transition(&mut self) {
+        self.record_overlap_start(0.);
         let mut ended = false;
         if let Some(prepared) = self.transition.prepared.take()
             && let Some(mpv) = &self.mpv
         {
             let result = match prepared {
-                Prepared::Gapless { id, handoff, .. } => {
+                Prepared::Sequential { id, handoff, .. } => {
                     mpv.end_gapless_prefetch();
                     ended = handoff.is_some();
                     mpv.remove_audio(id)
                 }
                 Prepared::Crossfade { incoming, .. } => {
                     if matches!(incoming.stage, Stage::Mixing { .. }) {
+                        drop(incoming);
                         mpv.set_blend_gain(1.)
                     } else {
                         Ok(())
@@ -125,13 +195,51 @@ impl Driver {
                 .is_some_and(|timer| timer.elapsed(Instant::now()))
     }
 
+    fn record_overlap_start(&mut self, gain: f64) {
+        let Some(plan) = self.transition.plan.as_deref() else {
+            return;
+        };
+        let Some(Prepared::Crossfade { incoming, source }) = self.transition.prepared.as_mut()
+        else {
+            return;
+        };
+        if !incoming.advanced_after_gain(gain) {
+            return;
+        }
+        let mut frame = Frame::default();
+        update_audio_observation(
+            &mut frame,
+            incoming.mpv.playback_output(),
+            incoming.mpv.source_quality(),
+            incoming.mpv.decoded_signal(),
+            incoming.mpv.output_signal(),
+            source.quality.as_ref(),
+        );
+        frame.sound.reason = Some(source.reason.clone());
+        frame.sound.source_fallback = source.fallback;
+        frame.sound.audio_profile = source
+            .account
+            .as_ref()
+            .map(|account| account.profile.name.clone());
+        let sound_source = source.source;
+        let started_at = self.publish_history_start(
+            plan.entry.clone(),
+            sound_source,
+            frame.sound,
+            plan.repeated,
+        );
+        if let Some(Prepared::Crossfade { incoming, .. }) = &mut self.transition.prepared {
+            incoming.overlap_start = OverlapStart::Published(started_at);
+        }
+    }
+
     pub(super) fn guard_transition_start(&mut self, hook: u64) -> Result<(), String> {
         let Some(mpv) = &self.mpv else { return Ok(()) };
         let current = mpv.current_playlist_id();
         let planned = self.transition_current()
             && matches!(
                 &self.transition.prepared,
-                Some(Prepared::Gapless { id, handoff: Some(_), .. }) if Some(*id) == current
+                Some(Prepared::Sequential { id, handoff: Some(_), .. }) if Some(*id) == current
             );
         let allowed = planned
             || self
@@ -177,7 +285,8 @@ impl Driver {
         let Some(plan) = self.transition.plan.as_deref() else {
             return;
         };
-        if !plan.source_preference.uses_direct_local_file() {
+        let prepared_only = plan.source_preference.requires_prepared_transition_file();
+        if !prepared_only && !plan.source_preference.uses_direct_local_file() {
             return;
         }
         let remaining = duration - self.frame.position;
@@ -191,21 +300,37 @@ impl Driver {
         };
         let local = self.frame.source == Some(super::super::super::SoundSource::LocalFile);
         let cached = self.frame.source == Some(super::super::super::SoundSource::Cached);
-        let same_album = local && plan.same_local_album;
-        let gapless = same_album && (0. ..=GAPLESS_PREPARE_SECS).contains(&remaining);
-        let crossfade = !same_album
+        let prefer_crossfade = !plan.preserve_boundary && fade_secs > 0.;
+        let sequential = (local || (prepared_only && cached))
+            && !prefer_crossfade
+            && (0. ..=SEQUENTIAL_PREPARE_SECS).contains(&remaining);
+        let crossfade = prefer_crossfade
             && (local || cached)
-            && fade_secs > 0.
             && (MIN_FADE_SECS..=fade_secs + INCOMING_TIMEOUT.as_secs_f64()).contains(&remaining);
-        if !gapless && !crossfade {
+        if !sequential && !crossfade {
             return;
         }
-        let source = resolve::local_file(&plan.entry).ok().flatten().or_else(|| {
-            (crossfade && plan.source_preference.allows_prepared_cache())
-                .then(|| self.prefetch.as_ref()?.ready_matching(&plan.entry))
-                .flatten()
-        });
-        let Some(source) = source else {
+        let prepared_file = || {
+            self.prefetch
+                .as_ref()?
+                .ready_file(&plan.entry, &plan.source_preference)
+        };
+        let source = if prepared_only {
+            prepared_file().filter(|source| {
+                !plan.source_preference.prefers_explicit()
+                    || source.content_version == ContentVersion::Explicit
+            })
+        } else {
+            resolve::local_file(&plan.entry).ok().flatten().or_else(|| {
+                if crossfade && plan.source_preference.allows_prepared_cache() {
+                    prepared_file()
+                        .filter(|source| source.source == super::super::super::SoundSource::Cached)
+                } else {
+                    None
+                }
+            })
+        };
+        let Some(mut source) = source else {
             return;
         };
         let Input::Mpv { url, headers } = &source.input else {
@@ -215,14 +340,14 @@ impl Driver {
             return;
         }
         self.transition.attempted = true;
-        let prepared = if gapless {
-            mpv.append_audio(url).map(|id| Prepared::Gapless {
+        let prepared = if sequential {
+            mpv.append_audio(url).map(|id| Prepared::Sequential {
                 id,
                 source,
                 handoff: None,
             })
         } else {
-            self.prepare_incoming(url, source.lease.clone())
+            self.prepare_incoming(url, source.lease.clone(), source.file_guard.take())
                 .map(|incoming| Prepared::Crossfade {
                     incoming: Box::new(incoming),
                     source,
@@ -239,12 +364,12 @@ impl Driver {
             return Ok(false);
         }
         match &self.transition.prepared {
-            Some(Prepared::Gapless { .. }) => {
+            Some(Prepared::Sequential { .. }) => {
                 let outgoing = self.outgoing_handoff();
                 if outgoing.is_some() {
                     self.measured_play = None;
                 }
-                if let Some(Prepared::Gapless { handoff, .. }) = &mut self.transition.prepared {
+                if let Some(Prepared::Sequential { handoff, .. }) = &mut self.transition.prepared {
                     *handoff = outgoing;
                 }
                 Ok(outgoing.is_some())
@@ -261,7 +386,7 @@ impl Driver {
     pub(super) fn transition_start(&mut self, id: i64) -> Result<bool, String> {
         if !matches!(
             &self.transition.prepared,
-            Some(Prepared::Gapless { id: staged, handoff: Some(_), .. }) if *staged == id
+            Some(Prepared::Sequential { id: staged, handoff: Some(_), .. }) if *staged == id
         ) {
             return Ok(false);
         }
@@ -269,8 +394,8 @@ impl Driver {
             self.finish();
             return Ok(true);
         }
-        let Some(Prepared::Gapless {
-            source,
+        let Some(Prepared::Sequential {
+            mut source,
             handoff: Some(handoff),
             ..
         }) = self.transition.prepared.take()
@@ -285,9 +410,11 @@ impl Driver {
             buffering: false,
             relay: None,
             quality_hint: None,
+            file_guard: source.file_guard.take(),
         };
         if let Some(mpv) = &self.mpv {
             mpv.end_gapless_prefetch();
+            mpv.retain_staged_audio(source.lease.clone());
             if let Some(outgoing) = &self.file
                 && outgoing.id != id
                 && mpv.current_playlist_id() == Some(id)
@@ -296,7 +423,7 @@ impl Driver {
                 self.frame.error = Some(error);
             }
         }
-        self.promote(file, source, handoff);
+        self.promote(file, source, handoff, None);
         Ok(true)
     }
 
@@ -333,6 +460,7 @@ impl Driver {
         &self,
         input: &str,
         lease: Option<Arc<AudioStaging>>,
+        file_guard: Option<resolve::PreparedFileGuard>,
     ) -> Result<Incoming, String> {
         let mpv = Mpv::open()?;
         let _ = mpv.set_option(c"audio-exclusive", self.output_mode.mpv_exclusive());
@@ -357,9 +485,12 @@ impl Driver {
                 buffering: false,
                 relay: None,
                 quality_hint: None,
+                file_guard,
             },
             stage: Stage::Warming(Instant::now()),
             user_paused: false,
+            overlap_start: OverlapStart::Muted,
+            confirmed_output: None,
         })
     }
 
@@ -370,11 +501,11 @@ impl Driver {
     }
 
     pub(super) fn transition_audio_changed(&mut self) {
-        let Some(Prepared::Crossfade { incoming, .. }) = &self.transition.prepared else {
+        let Some(Prepared::Crossfade { incoming, .. }) = &mut self.transition.prepared else {
             return;
         };
         if !matches!(incoming.stage, Stage::Warming(_))
-            && let Err(error) = confirm_blend_output(self.mpv.as_ref(), &incoming.mpv)
+            && let Err(error) = incoming.confirm_output(self.mpv.as_ref())
         {
             self.cancel_failed_incoming(error);
         }
@@ -388,13 +519,13 @@ impl Driver {
         while let Some(event) = incoming.mpv.next_event() {
             match event {
                 Event::Start(id) => incoming.file.started = id == incoming.file.id,
-                Event::Loaded if incoming.file.started => incoming.file.loaded = true,
+                Event::Loaded if incoming.file.started => incoming.file.mark_loaded(),
                 Event::Buffering(buffering) => incoming.file.buffering = buffering,
                 Event::AudioChanged => audio_changed = true,
                 Event::Restarted
                     if incoming.file.loaded && matches!(incoming.stage, Stage::Warming(_)) =>
                 {
-                    confirm_blend_output(self.mpv.as_ref(), &incoming.mpv)?;
+                    incoming.confirm_output(self.mpv.as_ref())?;
                     incoming.stage = Stage::Ready;
                     audio_changed = false;
                 }
@@ -413,7 +544,7 @@ impl Driver {
             self.cancel_transition();
             self.transition.attempted = true;
         } else if audio_changed && !matches!(incoming.stage, Stage::Warming(_)) {
-            confirm_blend_output(self.mpv.as_ref(), &incoming.mpv)?;
+            incoming.confirm_output(self.mpv.as_ref())?;
         }
         Ok(())
     }
@@ -477,6 +608,7 @@ impl Driver {
         if let Some(mpv) = &self.mpv {
             mpv.set_blend_gain(1. - mix)?;
         }
+        self.record_overlap_start(mix);
         if mix >= 1. {
             self.promote_crossfade()?;
         }
@@ -518,11 +650,13 @@ impl Driver {
             self.cancel_transition();
             return Ok(false);
         }
+        self.record_overlap_start(0.);
         let Some(Prepared::Crossfade { incoming, source }) = self.transition.prepared.take() else {
             return Ok(false);
         };
+        let published_start = incoming.published_start();
         self.mpv = Some(incoming.mpv);
-        self.promote(incoming.file, source, handoff);
+        self.promote(incoming.file, source, handoff, published_start);
         self.file_event(Event::Restarted)?;
         Ok(true)
     }
@@ -539,10 +673,18 @@ impl Driver {
         })
     }
 
-    fn promote(&mut self, mut file: MpvFile, source: Resolved, handoff: TransitionHandoff) {
+    fn promote(
+        &mut self,
+        mut file: MpvFile,
+        source: Resolved,
+        handoff: TransitionHandoff,
+        published_start: Option<HistoryStartStamp>,
+    ) {
         let Some(plan) = self.transition.plan.take() else {
             return;
         };
+        self.finish_history(ListeningOutcome::Completed);
+        self.history_repeated = plan.repeated;
         self.transition.attempted = false;
         self.frame.handoff = Some(handoff);
         self.measured_play = None;
@@ -562,22 +704,8 @@ impl Driver {
         self.frame.sound = Default::default();
         file.quality_hint.clone_from(&source.quality);
         self.file = Some(file);
-        self.transition_source(plan.entry, source);
+        self.transition_source(plan.entry, source, published_start, plan.source_preference);
     }
-}
-
-fn confirm_blend_output(outgoing: Option<&Mpv>, incoming: &Mpv) -> Result<(), String> {
-    let output = incoming.playback_output();
-    if output.is_none() || output != outgoing.and_then(Mpv::playback_output) {
-        return Err("Следующий трек не подтвердил тот же звуковой выход.".into());
-    }
-    let channels = incoming.string(c"audio-out-params/channels");
-    if channels.is_none()
-        || channels != outgoing.and_then(|mpv| mpv.string(c"audio-out-params/channels"))
-    {
-        return Err("Не подтверждена одинаковая схема каналов для сведения.".into());
-    }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -621,8 +749,9 @@ fn observed_local_seek_cancels_staged_transition_before_poll() {
         buffering: false,
         relay: None,
         quality_hint: None,
+        file_guard: None,
     });
-    let staged = || Prepared::Gapless {
+    let staged = || Prepared::Sequential {
         id: 2,
         source: source.clone(),
         handoff: None,

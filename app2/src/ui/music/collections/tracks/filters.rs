@@ -90,6 +90,10 @@ impl MainView {
     fn track_filters_panel(&self, layout: MenuLayout, cx: &Context<Self>) -> Stateful<Div> {
         let location = &self.music.collections.location;
         let filters = location.track_filters;
+        let has_accounts = self
+            .state
+            .home_view()
+            .is_some_and(|(home, _)| !home.accounts.is_empty());
         let quality = [
             (
                 TrackEncoding::Lossless,
@@ -170,10 +174,12 @@ impl MainView {
                         .track_focus(&self.music.track_table.filters_first),
                 ),
             )
-            .child(
-                track_filter_row(tr!("library.services-column"))
-                    .child(self.track_source_filters(cx)),
-            )
+            .when(has_accounts, |panel| {
+                panel.child(
+                    track_filter_row(tr!("library.services-column"))
+                        .child(self.track_source_filters(cx)),
+                )
+            })
             .child(track_filter_row(tr!("library.filter.quality")).children(
                 self.track_filter_options(
                     quality,

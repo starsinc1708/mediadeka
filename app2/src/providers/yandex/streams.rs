@@ -33,6 +33,7 @@ const RAW_TRANSPORT: &str = "raw";
 pub(crate) fn direct_stream(
     token: &str,
     id: &str,
+    economical: bool,
     cancelled: &AtomicBool,
 ) -> Result<StreamOffer, ProviderError> {
     if !valid_track_id(id) {
@@ -50,6 +51,12 @@ pub(crate) fn direct_stream(
         deadline: None,
     };
     require_subscription(&requests.get("/account/status")?)?;
+    if economical {
+        match download_stream(&requests, id, true) {
+            Err(error) if error.kind == ErrorKind::Unavailable => {}
+            result => return result,
+        }
+    }
     resolve_stream(&requests, id)
 }
 
@@ -159,7 +166,7 @@ fn resolve_stream(requests: &StreamRequests<'_>, id: &str) -> Result<StreamOffer
         Err(_) => false,
     };
     check_cancelled(requests.cancelled)?;
-    match download_stream(requests, id) {
+    match download_stream(requests, id, false) {
         Err(error) if preview && error.kind == ErrorKind::Unavailable => Ok(StreamOffer::Preview),
         result => result,
     }
@@ -249,7 +256,11 @@ fn playable_codec(codec: &str) -> bool {
     )
 }
 
-fn download_stream(requests: &StreamRequests<'_>, id: &str) -> Result<StreamOffer, ProviderError> {
+fn download_stream(
+    requests: &StreamRequests<'_>,
+    id: &str,
+    economical: bool,
+) -> Result<StreamOffer, ProviderError> {
     let data = requests.get(&format!(
         "/tracks/{id}/download-info?can_use_streaming=true"
     ))?;
@@ -272,7 +283,14 @@ fn download_stream(requests: &StreamRequests<'_>, id: &str) -> Result<StreamOffe
         })
         .collect::<Vec<_>>();
     sources.sort_by_key(|(codec, bitrate, _)| {
-        std::cmp::Reverse((codec.starts_with("flac"), *bitrate))
+        if economical {
+            (codec.starts_with("flac"), bitrate.unwrap_or(u32::MAX))
+        } else {
+            (
+                !codec.starts_with("flac"),
+                u32::MAX - bitrate.unwrap_or_default(),
+            )
+        }
     });
     if sources.is_empty() && rows.iter().any(|row| row["preview"] == true) {
         return Ok(StreamOffer::Preview);

@@ -21,6 +21,9 @@ use crate::{
 use super::catalog_session::detail;
 use super::{PROVIDER, librespot::with_session, pathfinder, playlist};
 
+mod discography;
+pub(in crate::providers) use discography::{can_continue_artist_releases, extend_artist_releases};
+
 const METADATA_TIMEOUT: Duration = Duration::from_secs(12);
 const METADATA_BATCH: usize = 50;
 const ARTIST_RELEASE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -139,6 +142,10 @@ pub(in crate::providers) fn decode_track_metadata(
         .and_then(|date| positive(date.year()));
     page.duration = positive(track.duration());
     page.version = nonempty(track.version_title());
+    page.content_version = Some(crate::model::ContentVersion::from_declarations(
+        track.explicit.filter(|explicit| *explicit),
+        None,
+    ));
     page.isrc = external_id(&track.external_id, &["isrc"]);
     page.tracks.push(row);
     Ok(page)
@@ -316,7 +323,6 @@ fn apply_artist_overview(page: &mut MusicPage, details: &mut ArtistDetails, data
         .profile_links
         .extend(profile_urls.filter_map(artist_link));
     let discography = &artist_union["discography"];
-    details.releases_extended = artist_discography_complete(discography);
     page.releases = artist_releases(discography, &page.title, details);
     if let Some(artwork) =
         artwork_from_images(PROVIDER, &artist_union["visuals"]["avatarImage"]["sources"])
@@ -533,77 +539,60 @@ fn artist_releases(discography: &Value, title: &str, details: &mut ArtistDetails
         .iter()
         .flat_map(|group| discography[group]["items"].as_array().into_iter().flatten())
         .flat_map(|group| group["releases"]["items"].as_array().into_iter().flatten())
-        .filter_map(|release| {
-            let id = field(release, "id").filter(|id| valid_id(id))?;
-            let reference = ObjectRef {
-                provider: PROVIDER,
-                kind: ObjectKind::Album,
-                id,
-            };
-            let item = HomeItem {
-                id: uri(&reference),
-                title: field(release, "name")?,
-                subtitle: release["date"]["year"].as_u64().map_or_else(
-                    || title.to_owned(),
-                    |year| {
-                        let kind = if release["type"] == "SINGLE" {
-                            "Сингл"
-                        } else {
-                            "Альбом"
-                        };
-                        format!("{year} · {kind}")
-                    },
-                ),
-                url: reference.url(),
-                artwork: artwork_from_images(PROVIDER, &release["coverArt"]["sources"]),
-            };
-            let kind = release["type"].as_str().and_then(spotify_release_kind);
-            if let Some(kind) = kind {
+        .filter_map(|release| artist_release(release, title))
+        .map(|(item, metadata)| {
+            if let Some(kind) = metadata.kind {
                 details
                     .release_is_single
                     .insert(item.id.clone(), kind == ReleaseKind::Single);
             }
-            let date = &release["date"];
-            details.release_metadata.insert(
-                item.id.clone(),
-                ArtistReleaseMetadata {
-                    kind,
-                    date: release_date(
-                        date["year"].as_i64(),
-                        date["month"].as_i64(),
-                        date["day"].as_i64(),
-                    ),
-                    barcode: field(release, "upc").or_else(|| field(release, "ean")),
-                    version: field(release, "versionTitle"),
-                    ..Default::default()
-                },
-            );
-            Some(item)
+            details.release_metadata.insert(item.id.clone(), metadata);
+            item
         })
         .filter(|card| seen.insert(card.id.clone()))
         .collect()
 }
 
-fn artist_discography_complete(discography: &Value) -> bool {
-    fn items(group: &Value) -> Option<&[Value]> {
-        let items = group["items"].as_array()?;
-        group["totalCount"]
-            .as_u64()
-            .is_none_or(|count| count <= items.len() as u64)
-            .then_some(items.as_slice())
+fn artist_release(release: &Value, title: &str) -> Option<(HomeItem, ArtistReleaseMetadata)> {
+    let release_uri = field(release, "uri");
+    let uri_id = release_uri
+        .as_deref()
+        .and_then(|uri| uri.strip_prefix("spotify:album:"));
+    let id = field(release, "id").or_else(|| uri_id.map(str::to_owned))?;
+    if release_uri.is_some() && uri_id != Some(id.as_str()) {
+        return None;
     }
-    ARTIST_RELEASE_GROUPS.iter().all(|group| {
-        items(&discography[group]).is_some_and(|groups| {
-            groups.iter().all(|group| {
-                items(&group["releases"]).is_some_and(|releases| {
-                    releases.iter().all(|release| {
-                        field(release, "id").is_some_and(|id| valid_id(&id))
-                            && field(release, "name").is_some()
-                    })
-                })
-            })
-        })
-    })
+    let reference = ObjectRef::native(PROVIDER, ObjectKind::Album, id)?;
+    let date = &release["date"];
+    let item = HomeItem {
+        id: uri(&reference),
+        title: field(release, "name")?,
+        subtitle: date["year"].as_u64().map_or_else(
+            || title.to_owned(),
+            |year| {
+                let kind = if release["type"] == "SINGLE" {
+                    "Сингл"
+                } else {
+                    "Альбом"
+                };
+                format!("{year} · {kind}")
+            },
+        ),
+        url: reference.url(),
+        artwork: artwork_from_images(PROVIDER, &release["coverArt"]["sources"]),
+    };
+    let metadata = ArtistReleaseMetadata {
+        kind: release["type"].as_str().and_then(spotify_release_kind),
+        date: release_date(
+            date["year"].as_i64(),
+            date["month"].as_i64(),
+            date["day"].as_i64(),
+        ),
+        barcode: field(release, "upc").or_else(|| field(release, "ean")),
+        version: field(release, "versionTitle"),
+        ..Default::default()
+    };
+    Some((item, metadata))
 }
 
 async fn read_tracks(
@@ -767,6 +756,13 @@ fn search_entry(entry: &Value, kind: ObjectKind) -> Option<MusicPage> {
     .into_iter()
     .find_map(|images| artwork_from_images(PROVIDER, images));
     if kind == ObjectKind::Track {
+        let label = row["contentRating"]["label"].as_str();
+        let explicit = row["explicit"].as_bool().filter(|explicit| {
+            *explicit || label.is_some_and(|label| label.eq_ignore_ascii_case("explicit"))
+        });
+        page.content_version = Some(crate::model::ContentVersion::from_declarations(
+            explicit, label,
+        ));
         // The destination picker and cross-service match search consume the
         // first track row; a page with only metadata is invisible to them.
         page.tracks.push(PlaylistTrack {

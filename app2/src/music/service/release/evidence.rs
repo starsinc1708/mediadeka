@@ -86,6 +86,11 @@ pub(super) fn verify(left: &MusicPage, right: &MusicPage) -> Option<Evidence> {
         .is_some_and(|(left, right)| left == right)
         && !recording_title(left).is_empty()
         && recording_title(left) == recording_title(right)
+        && !left
+            .tracks
+            .iter()
+            .chain(&right.tracks)
+            .any(unavailable_placeholder)
     {
         return Some(Evidence::Barcode);
     }
@@ -211,12 +216,23 @@ fn matching_tracks(left: &MusicPage, right: &MusicPage) -> bool {
     !complete(left)
         || !complete(right)
         || left.tracks.iter().zip(&right.tracks).all(|(a, b)| {
-            same_known_name(&a.title, &b.title)
-                && track_credits(a, b)
-                && a.duration
-                    .zip(b.duration)
-                    .is_none_or(|(a, b)| a == 0 || b == 0 || a.abs_diff(b) <= 3)
+            unavailable_placeholder(a)
+                || unavailable_placeholder(b)
+                || (same_known_name(&a.title, &b.title)
+                    && track_credits(a, b)
+                    && a.duration
+                        .zip(b.duration)
+                        .is_none_or(|(a, b)| a == 0 || b == 0 || a.abs_diff(b) <= 3))
         })
+}
+
+fn unavailable_placeholder(track: &PlaylistTrack) -> bool {
+    track.media.is_none()
+        && track.duration.is_none()
+        && track.artist.is_empty()
+        && track.artists.is_empty()
+        && track.artist_credits.is_empty()
+        && track.title == crate::localization::base_text("catalog.unavailable-track-title")
 }
 
 fn track_credits(left: &PlaylistTrack, right: &PlaylistTrack) -> bool {

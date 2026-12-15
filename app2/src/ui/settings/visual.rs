@@ -538,7 +538,7 @@ impl MainView {
             .when(gallery_open, |section| section.child(gallery))
     }
 
-    fn update_visual(
+    pub(super) fn update_visual(
         &mut self,
         visual: VisualSettings,
         window: &mut Window,

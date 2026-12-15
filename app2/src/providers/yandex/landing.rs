@@ -38,7 +38,7 @@ pub(super) fn parse(
         playlists
             .into_iter()
             .flatten()
-            .filter_map(|playlist| playlist_item(user, playlist)),
+            .filter_map(|playlist| playlist_item(Some(user), playlist)),
     );
     add_shelf(
         &mut home,
@@ -75,24 +75,20 @@ fn add_shelf(home: &mut Home, title: &str, items: impl Iterator<Item = HomeItem>
     }
 }
 
-pub(super) fn playlist_item(user: &str, value: &Value) -> Option<HomeItem> {
-    let kind = numeric_id(&value["kind"])?;
+pub(super) fn playlist_item(assumed_owner: Option<&str>, value: &Value) -> Option<HomeItem> {
+    let id = super::playlists::playlist_id(value, assumed_owner)?;
     let title = field(value, "title")?;
-    let owner_id = numeric_id(&value["owner"]["uid"])
-        .or_else(|| numeric_id(&value["uid"]))
-        .unwrap_or_else(|| user.into());
-    let url = value["owner"]["login"]
-        .as_str()
-        .filter(|owner| valid_login(owner))
-        .map(|owner| format!("{SITE}/users/{owner}/playlists/{kind}"))
+    let url = field(&value["owner"], "login")
+        .zip(numeric_id(&value["kind"]))
+        .and_then(|(owner, kind)| super::playlists::playlist_url(&format!("{owner}:{kind}")))
         .or_else(|| {
             value["playlistUuid"]
                 .as_str()
-                .filter(|id| valid_uuid(id))
-                .map(|id| format!("{SITE}/playlists/{id}"))
+                .filter(|uuid| valid_uuid(uuid))
+                .and_then(super::playlists::playlist_url)
         });
     Some(HomeItem {
-        id: format!("playlist:{owner_id}:{kind}"),
+        id: format!("playlist:{id}"),
         title,
         subtitle: value["trackCount"]
             .as_u64()
@@ -179,7 +175,7 @@ pub(super) fn cover_uri(template: &str) -> Option<String> {
     artwork_url(PROVIDER, &address.replace("%%", "400x400"))
 }
 
-pub(super) use crate::model::reference::{valid_login, valid_uuid};
+pub(super) use crate::model::reference::valid_uuid;
 
 fn track_count(count: u64) -> String {
     let suffix = match (count % 100, count % 10) {
@@ -195,6 +191,28 @@ fn track_count(count: u64) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn saved_playlists_keep_the_owner_or_uuid_supplied_by_yandex() {
+        let owned = playlist_item(Some("7"), &json!({"kind": 1001, "title": "Mix"})).unwrap();
+        let foreign = playlist_item(
+            None,
+            &json!({"kind": 1001, "title": "Mix", "owner": {"login": "another.user"}}),
+        )
+        .unwrap();
+        let uuid = "pl.d54b98ef-0250-3e6d-aa13-4c0fb7bb0c43";
+        let by_uuid = playlist_item(None, &json!({"playlistUuid": uuid, "title": "Mix"})).unwrap();
+        assert_eq!(owned.id, "playlist:7:1001");
+        assert_eq!(foreign.id, "playlist:another.user:1001");
+        assert_eq!(by_uuid.id, format!("playlist:{uuid}"));
+        let reference = crate::model::ObjectRef::from_item(PROVIDER, &by_uuid).unwrap();
+        assert_eq!(reference.id, uuid);
+        assert_eq!(
+            super::super::playlists::playlist_endpoint(&reference.id),
+            Some(format!("/playlist/{uuid}?richTracks=true"))
+        );
+        assert!(playlist_item(None, &json!({"kind": 1001, "title": "Mix"})).is_none());
+    }
 
     #[test]
     fn preserves_yandex_shelf_order_and_public_destinations() {

@@ -48,7 +48,7 @@ use super::{
 mod artist_track;
 
 const ARTIST_PREVIEW_TRACKS: usize = 5;
-const TRACK_MENU_WIDTH: f32 = 43.;
+const TRACK_ACTION_WIDTH: f32 = 76.;
 const HERO_COLUMNS_HEIGHT: f32 = 33.;
 const TABLE_COVER: f32 = 30.;
 const TABLE_GAP: f32 = 9.;
@@ -112,13 +112,6 @@ impl MainView {
         if self.object_hero_columns_height() == Pixels::ZERO {
             return None;
         }
-        let key = super::detail::playlist_key(data);
-        let radio = self.has_radio_connections()
-            && data
-                .page
-                .tracks
-                .iter()
-                .any(|track| can_resolve(&key, track));
         let table = self.object_track_table(&data.page, width, false);
         Some(
             div().child(
@@ -129,7 +122,6 @@ impl MainView {
                     .aria_label(crate::tr!("catalog.track-table-columns"))
                     .child(object_columns(
                         table,
-                        radio,
                         Ink::new(true, self.fluid_high_contrast(cx)),
                     )),
             ),
@@ -181,10 +173,6 @@ impl MainView {
         } else {
             page.tracks.len()
         };
-        let radio_column = self.has_radio_connections()
-            && page.tracks[..visible]
-                .iter()
-                .any(|track| can_resolve(key, track));
         let animate_artist_mark =
             !high_contrast && crate::ui::fluid_glass::transition_motion_configured();
         let has_more_tracks = overview && page.tracks.len() > ARTIST_PREVIEW_TRACKS;
@@ -207,53 +195,58 @@ impl MainView {
                     return div().into_any_element();
                 };
                 let playable = can_resolve(key, track);
-                let radio = radio_column && playable;
+                let order = object_track_order(index);
                 let active = view.player.read(cx).recording_status(key, track).is_some();
                 let selected = view.selected_release_index() == Some(index);
                 let play_count = detail.release.play_count(data, &track.id, index);
-                let row =
-                    div()
-                        .flex()
-                        .items_center()
-                        .relative()
-                        .when(!artist_presentation && high_contrast, |row| {
-                            row.border_t_1().border_color(ink.rule)
-                        })
-                        .child(div().flex_1().min_w_0().child(view.object_track_row(
-                            TrackRow {
-                                index,
+                let row = div()
+                    .flex()
+                    .items_center()
+                    .relative()
+                    .when(!artist_presentation && high_contrast, |row| {
+                        row.border_t_1().border_color(ink.rule)
+                    })
+                    .child(div().flex_1().min_w_0().child(view.object_track_row(
+                        TrackRow {
+                            index,
+                            key,
+                            track,
+                            compact,
+                            album_row: album,
+                            show_credit: !album || !repeats_album_artist(&data.page, track),
+                            artist_presentation,
+                            animate_artist_mark,
+                            playable,
+                            active,
+                            play_count,
+                        },
+                        row_style,
+                        table,
+                        cx,
+                    )))
+                    .child(
+                        div()
+                            .w(px(TRACK_ACTION_WIDTH))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .justify_end()
+                            .child(view.like_control(
+                                ("music-track-like", index),
+                                order + 1,
                                 key,
                                 track,
-                                compact,
-                                album_row: album,
-                                show_credit: !album || !repeats_album_artist(&data.page, track),
-                                artist_presentation,
-                                animate_artist_mark,
-                                playable,
-                                active,
-                                play_count,
-                            },
-                            row_style,
-                            table,
-                            cx,
-                        )))
-                        .when(radio_column, |row| {
-                            row.child(div().w(px(TRACK_MENU_WIDTH)).flex_none().children(
-                                radio.then(|| {
-                                    view.playlist_menu_trigger(
-                                        format!("music-track-menu-{index}"),
-                                        crate::trf!(
-                                            "catalog.track-action-quoted",
-                                            title = track.title
-                                        ),
-                                        IconName::Ellipsis,
-                                        101 + (index as isize) * 2,
-                                        MenuKind::ObjectTrack(index),
-                                        cx,
-                                    )
-                                }),
+                                cx,
                             ))
-                        });
+                            .child(view.playlist_menu_trigger(
+                                format!("music-track-menu-{index}"),
+                                crate::trf!("catalog.track-action-quoted", title = track.title),
+                                IconName::Ellipsis,
+                                order + 2,
+                                MenuKind::ObjectTrack(index),
+                                cx,
+                            )),
+                    );
                 let row = row_style.surface(row, active || selected);
                 if selected {
                     view.release_selected_row(
@@ -367,7 +360,7 @@ impl MainView {
                         .when(artist_presentation && !compact, |list| list.gap(px(3.)))
                         .when(
                             !pinned_columns && !artist_presentation && (!compact || album),
-                            |list| list.child(object_columns(table, radio_column, ink)),
+                            |list| list.child(object_columns(table, ink)),
                         )
                         .children(track_sections),
                 ),
@@ -404,7 +397,7 @@ impl MainView {
             ink.primary = row_style.title(true);
         }
         let status = &self.player_snapshot.status;
-        let order = 100 + index as isize * 2;
+        let order = object_track_order(index);
         let title_id = format!("music-track-title-{index}");
         let artist_id = format!("music-track-artist-{index}");
         let play = move |view: &mut Self,
@@ -549,7 +542,7 @@ impl MainView {
         if playable {
             row_style
                 .interaction(
-                    button(("music-track", index), name, 100 + (index as isize) * 2)
+                    button(("music-track", index), name, object_track_order(index))
                         .p_0()
                         .w_full()
                         .when(artist_presentation, |row| row.rounded(px(7.)))
@@ -593,7 +586,9 @@ impl MainView {
             order,
             crate::ui::playlist::navigation::artists(key, track),
             |node, id, name, destination, order| {
-                self.object_release_link(node, id, name, Some(destination), order, cx)
+                let destination =
+                    (!self.destination_is_current(&destination)).then_some(destination);
+                self.object_release_link(node, id, name, destination, order, cx)
             },
         )
     }
@@ -1088,11 +1083,13 @@ fn track_caption(row: &TrackRow<'_>, credits: Option<Div>, ink: Ink) -> Option<D
 
 const TRACK_COLUMN_PADDING: f32 = 13.;
 
-fn object_columns(table: TrackTable, radio: bool, ink: Ink) -> Div {
+fn object_track_order(index: usize) -> isize {
+    100 + index as isize * 3
+}
+
+fn object_columns(table: TrackTable, ink: Ink) -> Div {
     track_columns()
-        .when(radio, |header| {
-            header.pr(px(TRACK_MENU_WIDTH + TRACK_COLUMN_PADDING))
-        })
+        .pr(px(TRACK_ACTION_WIDTH + TRACK_COLUMN_PADDING))
         .h(px(HERO_COLUMNS_HEIGHT))
         .text_color(ink.secondary)
         .text_size(px(12.))

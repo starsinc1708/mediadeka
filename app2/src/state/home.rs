@@ -29,6 +29,7 @@ impl HomeContent {
 }
 
 impl Request {
+    #[cfg(test)]
     pub(super) fn guest_home(&self, store: &Store, result: Result<Home, ProviderError>) -> Screen {
         self.home(
             store,
@@ -47,7 +48,8 @@ impl Request {
         self.home(store, ActiveSession::from(session), result)
     }
 
-    pub(super) fn home(
+    #[cfg(test)]
+    fn home(
         &self,
         store: &Store,
         session: ActiveSession,

@@ -16,19 +16,12 @@ use lofty::{
     file::{AudioFile, FileType},
     probe::Probe,
 };
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-const MAX_FILE_BYTES: u64 = 512 * 1024 * 1024;
+pub(crate) use crate::model::ContentVersion;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum ContentVersion {
-    Explicit,
-    Clean,
-    #[default]
-    Unknown,
-}
+const MAX_FILE_BYTES: u64 = 512 * 1024 * 1024;
 
 impl ContentVersion {
     pub(super) fn manifest_value(self) -> &'static str {

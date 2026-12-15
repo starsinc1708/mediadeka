@@ -467,7 +467,45 @@ async fn verify_window(
     assert_single_tracklist(&capture(window, scene, "from-discography", cx)?);
     assert_eq!(canonical_id(window, cx).await?, standard_catalog_id);
 
-    open_address(window, SPOTIFY, ObjectKind::Album, SPOTIFY_DELUXE, cx)?;
+    window.update(cx, |view, native, cx| {
+        let current = view.workspace.routes.current().music_target().unwrap();
+        let (provider, id) = if current.object.provider == SPOTIFY {
+            (YANDEX, YANDEX_ALBUM)
+        } else {
+            (SPOTIFY, SPOTIFY_ALBUM)
+        };
+        let selection = view.workspace.routes.selection();
+        view.open_music_target(
+            MusicTarget {
+                object: reference(provider, ObjectKind::Album, id),
+                profile: Some(profile_id(provider)),
+                title: STANDARD.into(),
+                artwork: None,
+            },
+            native,
+            cx,
+        );
+        assert_eq!(view.workspace.routes.selection(), selection);
+        assert_eq!(
+            view.workspace
+                .routes
+                .current()
+                .catalog_id()
+                .map(|id| id.as_str()),
+            Some(standard_catalog_id.as_str())
+        );
+        view.open_music_target(
+            MusicTarget {
+                object: reference(SPOTIFY, ObjectKind::Album, SPOTIFY_DELUXE),
+                profile: Some(profile_id(SPOTIFY)),
+                title: DELUXE_TITLE.into(),
+                artwork: None,
+            },
+            native,
+            cx,
+        );
+        assert_ne!(view.workspace.routes.selection(), selection);
+    })?;
     wait_edition(
         window,
         SPOTIFY,

@@ -47,6 +47,7 @@ pub(crate) fn direct_stream(
     token: &str,
     client_id: &str,
     id: &str,
+    economical: bool,
     cancelled: &AtomicBool,
 ) -> Result<StreamOffer, ProviderError> {
     let agent = agent();
@@ -61,7 +62,16 @@ pub(crate) fn direct_stream(
         .as_str()
         .filter(|auth| valid_token(auth, 4096));
     let mut variants = stream_rows(&track).filter_map(variant).collect::<Vec<_>>();
-    variants.sort_by_key(|(rank, _, _)| std::cmp::Reverse(*rank));
+    if economical {
+        variants.sort_by_key(|((transport, bitrate, codec), _, _)| {
+            (
+                if *bitrate == 0 { u16::MAX } else { *bitrate },
+                std::cmp::Reverse((*transport, *codec)),
+            )
+        });
+    } else {
+        variants.sort_by_key(|(rank, _, _)| std::cmp::Reverse(*rank));
+    }
     let mut last_error = no_stream();
     let mut preview = false;
     for ((_, bitrate, _), url, codec) in variants {

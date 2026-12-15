@@ -161,12 +161,12 @@ fn playlists(
         .ok_or_else(|| invalid_response(PROVIDER))?;
     Ok(owned
         .iter()
-        .filter(|playlist| playlist["kind"] != 3)
-        .filter_map(|playlist| playlist_item(user, playlist))
+        .filter(|playlist| numeric_id(&playlist["kind"]).as_deref() != Some("3"))
+        .filter_map(|playlist| playlist_item(Some(user), playlist))
         .chain(
             liked
                 .iter()
-                .filter_map(|entry| playlist_item(user, &entry["playlist"])),
+                .filter_map(|entry| playlist_item(None, &entry["playlist"])),
         )
         .filter(|playlist| seen.insert(playlist.id.clone()))
         .collect())

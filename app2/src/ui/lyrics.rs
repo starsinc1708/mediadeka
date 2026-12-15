@@ -190,7 +190,7 @@ impl LyricsView {
             }
         } else {
             self.picker.reset();
-            self.prefetch.pause();
+            self.player_changed(cx);
         }
         cx.notify();
     }
@@ -225,9 +225,10 @@ impl LyricsView {
         let follows_playback = self.inspection.as_ref().is_none_or(|inspected| {
             playing_entry.is_some_and(|playing| inspected.same_recording(playing))
         });
-        let prepare_playing = playing_entry.filter(|_| !follows_playback);
+        let prepare_playing = playing_entry.filter(|_| self.visible && !follows_playback);
+        let shown = if self.visible { entry } else { playing_entry };
         self.prefetch.reconcile(
-            entry,
+            shown,
             prepare_playing
                 .into_iter()
                 .chain(player.preparation_entries()),
