@@ -5,7 +5,7 @@ use mediadeka::MainView;
 use serde_json::{Value, json};
 
 use super::{
-    Scene, activate_control, draw,
+    Scene, activate_control, draw, focus_control,
     mix::{activate_element, frame, wait_until},
     move_menu_cursor,
 };
@@ -290,7 +290,19 @@ pub(super) async fn capture(
     .await;
     let notice_frame = frame(raw, scene, output, "local-wave-exhausted", cx)?;
     exhausted?;
-    let notice = check_wave_notice(view, &notice_frame, output, cx)?;
+    let notice = check_wave_notice(
+        view,
+        &notice_frame,
+        &output.join("local-wave-exhausted-geometry.json"),
+        [MIX, WAVE],
+        "player-lyrics",
+        cx,
+    )?;
+    let overview_notice = if scene.width == 800. && scene.dpi == 96 {
+        Some(capture_overview_notice(view, raw, scene, output, cx).await?)
+    } else {
+        None
+    };
     let gpu = raw.update(cx, |_, window, _| {
         window.gpu_specs().map(|gpu| format!("{gpu:?}"))
     })?;
@@ -313,15 +325,70 @@ pub(super) async fn capture(
             "queue_after_lyrics": after_lyrics,
             "wave_exhausted_status": WAVE_EXHAUSTED,
             "wave_notice": notice,
+            "overview_wave_notice": overview_notice,
         }))?,
     )?;
     Ok(())
 }
 
+async fn capture_overview_notice(
+    view: WindowHandle<MainView>,
+    raw: AnyWindowHandle,
+    scene: Scene,
+    output: &Path,
+    cx: &mut AsyncApp,
+) -> gpui::Result<Value> {
+    activate_control(raw, SPACE, cx)?;
+    draw(raw, scene, None, cx)?;
+    move_menu_cursor(raw, "up", 1, cx)?;
+    wait_until(
+        raw,
+        cx,
+        "Редакционный обзор с локальной волной",
+        |tree, _| {
+            (node_label(tree, SPACE) == Some("Источники музыки · Вся музыка")
+                && node_label(tree, MODE) == Some("Режим главной · Обзор")
+                && node(tree, "home-editorial-wave").is_some()
+                && node(tree, WAVE).is_some())
+            .then_some(())
+        },
+    )
+    .await?;
+    activate_control(raw, WAVE, cx)?;
+    wait_until(
+        raw,
+        cx,
+        "Очередь локальной волны из Обзора",
+        |tree, _| node(tree, "right-panel-close").is_some().then_some(()),
+    )
+    .await?;
+    activate_control(raw, "right-panel-close", cx)?;
+    focus_control(raw, WAVE, cx)?;
+    let exhausted = wait_until(
+        raw,
+        cx,
+        "Исчерпание локальной волны в Обзоре",
+        |tree, _| (node_label(tree, STATUS) == Some(WAVE_EXHAUSTED)).then_some(()),
+    )
+    .await;
+    let tree = frame(raw, scene, output, "local-overview-wave-exhausted", cx)?;
+    exhausted?;
+    check_wave_notice(
+        view,
+        &tree,
+        &output.join("local-overview-wave-exhausted-geometry.json"),
+        [WAVE, "home-open-for-you"],
+        WAVE,
+        cx,
+    )
+}
+
 fn check_wave_notice(
     view: WindowHandle<MainView>,
     tree: &Value,
-    output: &Path,
+    report_path: &Path,
+    expected_controls: [&str; 2],
+    expected_focus: &str,
     cx: &mut AsyncApp,
 ) -> gpui::Result<Value> {
     let (geometry, scroll) = view.update(cx, |view, window, _| {
@@ -351,7 +418,7 @@ fn check_wave_notice(
     let focus = tree["gpui_focus"]
         .as_str()
         .and_then(|id| tree["nodes"][id]["element_id"].as_str());
-    let controls = [MIX, WAVE].map(|id| {
+    let controls = expected_controls.map(|id| {
         node(tree, id).is_some_and(|node| {
             node["aria"]["role"] == "Button"
                 && node["aria"]["on_action"]
@@ -359,6 +426,7 @@ fn check_wave_notice(
                     .is_some_and(|actions| actions.iter().any(|action| action == "Click"))
         })
     });
+    let expected_focus = format!("Name({expected_focus:?})");
     let report = json!({
         "text_bounds_dip": geometry.map(|(text, _)| rect(text)),
         "first_viewport_dip": geometry.map(|(_, clip)| rect(clip)),
@@ -367,18 +435,15 @@ fn check_wave_notice(
         "status_count": count,
         "status_role": is_status,
         "focus": focus,
-        "mix_button": controls[0],
-        "wave_button": controls[1],
+        "action_ids": expected_controls,
+        "actions_available": controls,
     });
-    fs::write(
-        output.join("local-wave-exhausted-geometry.json"),
-        serde_json::to_vec_pretty(&report)?,
-    )?;
+    fs::write(report_path, serde_json::to_vec_pretty(&report)?)?;
     if !fully_visible
         || scroll.abs() >= 0.5
         || count != 1
         || !is_status
-        || focus != Some("Name(\"player-lyrics\")")
+        || focus != Some(expected_focus.as_str())
         || controls != [true, true]
     {
         return Err(io::Error::other(format!(
