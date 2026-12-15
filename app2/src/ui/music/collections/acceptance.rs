@@ -629,6 +629,7 @@ impl MainView {
     pub fn open_local_group_for_capture(
         &mut self,
         artist: bool,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> gpui::Result<()> {
         use crate::music::library::LibraryGroup;
@@ -643,12 +644,12 @@ impl MainView {
                 return Err(std::io::Error::other("Открылась другая страница медиатеки.").into());
             }
         };
-        self.change_library_filters(
-            |location| {
-                location.group = Some(group);
-            },
-            cx,
-        );
+        self.open_library_group(group.clone(), window, cx);
+        if self.music_page() != Page::Tracks
+            || self.music.collections.location.group.as_ref() != Some(&group)
+        {
+            return Err(std::io::Error::other("Не открылась локальная группа треков.").into());
+        }
         Ok(())
     }
 

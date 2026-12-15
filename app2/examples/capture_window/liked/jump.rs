@@ -76,12 +76,13 @@ pub(super) async fn capture_hero(
         view.open_albums_page_for_capture(window, cx)
     })?;
     wait_library_snapshot(view, cx).await?;
-    view.update(cx, |view, _, cx| view.toggle_album_view_for_capture(cx))?;
-    AnyWindowHandle::from(view).update(cx, |_, window, cx| window.draw(cx).clear(cx))?;
-    view.update(cx, |view, _, cx| {
-        view.sample_group_tracks_for_capture(sound, cx);
-        view.open_local_group_for_capture(false, cx)
+    view.update(cx, |view, window, cx| {
+        view.open_local_group_for_capture(false, window, cx)
     })??;
+    wait_library_snapshot(view, cx).await?;
+    view.update(cx, |view, _, cx| {
+        view.sample_group_tracks_for_capture(sound, cx)
+    })?;
     wait_library_snapshot(view, cx).await?;
     capture_jump(
         view,
@@ -100,10 +101,13 @@ pub(super) async fn capture_hero(
         view.open_artists_page_for_capture(window, cx)
     })?;
     wait_library_snapshot(view, cx).await?;
-    view.update(cx, |view, _, cx| {
-        view.sample_group_tracks_for_capture(sound, cx);
-        view.open_local_group_for_capture(true, cx)
+    view.update(cx, |view, window, cx| {
+        view.open_local_group_for_capture(true, window, cx)
     })??;
+    wait_library_snapshot(view, cx).await?;
+    view.update(cx, |view, _, cx| {
+        view.sample_group_tracks_for_capture(sound, cx)
+    })?;
     wait_library_snapshot(view, cx).await?;
     capture_jump(
         view,
