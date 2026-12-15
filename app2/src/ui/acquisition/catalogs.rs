@@ -104,7 +104,7 @@ impl MainView {
         };
         let Some(pin) = approved_pin(&preview.catalog_digest, None, &pane.pin.read(cx).text())
         else {
-            pane.notice = Some((crate::tr!("acq.bad-pin").into(), Tone::Error));
+            pane.notice = Some((crate::tr!("acq.bad-pin").into(), Tone::ValidationError));
             cx.notify();
             return;
         };

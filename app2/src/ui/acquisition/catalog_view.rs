@@ -96,7 +96,12 @@ impl MainView {
             })
     }
 
-    pub(super) fn acquisition_catalogs(&self, editable: bool, cx: &Context<Self>) -> Div {
+    pub(super) fn acquisition_catalogs(
+        &self,
+        editable: bool,
+        advanced: bool,
+        cx: &Context<Self>,
+    ) -> Div {
         let pane = &self.acquisition;
         let glass = self.glass_controls(cx);
         presentation::stack()
@@ -126,15 +131,23 @@ impl MainView {
                         let revoke_pin = pin.clone();
                         let confirming = pane.revoke_pending.as_deref() == Some(pin.as_str());
                         let active = pane.preview_pin.as_deref() == Some(pin.as_str());
+                        let label = if advanced
+                            || confirming
+                            || pane
+                                .catalogs
+                                .iter()
+                                .any(|other| other.pin != pin && other.label == catalog.label)
+                        {
+                            crate::trf!(
+                                "acq.catalog-label",
+                                label = &catalog.label,
+                                pin = pin.chars().take(12).collect::<String>()
+                            )
+                        } else {
+                            catalog.label.clone()
+                        };
                         presentation::actions()
-                            .child(presentation::note(
-                                crate::trf!(
-                                    "acq.catalog-label",
-                                    label = &catalog.label,
-                                    pin = pin.chars().take(12).collect::<String>()
-                                ),
-                                cx,
-                            ))
+                            .child(presentation::note(label, cx))
                             .child(
                                 action(
                                     glass,

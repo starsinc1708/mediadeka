@@ -498,7 +498,7 @@ impl MainView {
             stored_pin.as_deref(),
             &pane.pin.read(cx).text(),
         ) else {
-            pane.notice = Some((crate::tr!("acq.bad-pin").to_owned(), Tone::Error));
+            pane.notice = Some((crate::tr!("acq.bad-pin").to_owned(), Tone::ValidationError));
             cx.notify();
             return;
         };
