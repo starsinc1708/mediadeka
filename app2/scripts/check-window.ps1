@@ -4,7 +4,8 @@ param(
     [string]$ExpectedSha256,
     [switch]$EnterGuest,
     [string]$ExpectedElementId,
-    [ValidateRange(1, 60)][int]$StartupTimeoutSeconds = 10
+    [ValidateRange(1, 60)][int]$StartupTimeoutSeconds = 10,
+    [switch]$Interactive
 )
 
 $ErrorActionPreference = 'Stop'
@@ -66,6 +67,9 @@ public static class MediadekaWindowProbe
         return found;
     }
 
+    [DllImport("user32.dll")]
+    public static extern bool IsWindowVisible(IntPtr handle);
+
     public static bool Close(IntPtr handle)
     {
         const uint closeMessage = 0x0010;
@@ -94,8 +98,11 @@ function Wait-WindowElement($Root, [string]$Id, [Diagnostics.Process]$Applicatio
     do {
         if ($Application.HasExited) { throw "Mediadeka exited before showing '$Id' ($($Application.ExitCode))." }
         try {
+            if ($Interactive) {
+                $Root = [System.Windows.Automation.AutomationElement]::FromHandle($window)
+            }
             $element = $Root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
-            if ($element) { return $element }
+            if ($element -and (!$Interactive -or !$element.Current.IsOffscreen)) { return $element }
         } catch [System.Windows.Automation.ElementNotAvailableException] {}
         Start-Sleep -Milliseconds 100
     } until ([DateTime]::UtcNow -ge $deadline)
@@ -107,7 +114,11 @@ $startInfo.FileName = $exe
 $startInfo.WorkingDirectory = $directory
 $startInfo.UseShellExecute = $false
 $startInfo.CreateNoWindow = $true
-$startInfo.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Hidden
+$startInfo.WindowStyle = if ($Interactive) {
+    [Diagnostics.ProcessWindowStyle]::Normal
+} else {
+    [Diagnostics.ProcessWindowStyle]::Hidden
+}
 $startInfo.RedirectStandardError = $true
 $startInfo.EnvironmentVariables['MEDIADEKA_PROFILE_DIR'] = $profile
 $application = Start-MediadekaSmokeProcess $startInfo
@@ -118,9 +129,11 @@ try {
         Start-Sleep -Milliseconds 100
         if ($application.HasExited) { throw "Mediadeka exited during startup ($($application.ExitCode))." }
         $window = [MediadekaWindowProbe]::Find($application.Id, 'Mediadeka')
-    } until ($window -ne [IntPtr]::Zero -or [DateTime]::UtcNow -ge $deadline)
-    if ($window -eq [IntPtr]::Zero) { throw 'The Mediadeka Win32 window did not open.' }
-
+        $exists = $window -ne [IntPtr]::Zero
+        $visible = $exists -and [MediadekaWindowProbe]::IsWindowVisible($window)
+    } until (($exists -and (!$Interactive -or $visible)) -or [DateTime]::UtcNow -ge $deadline)
+    if (!$exists) { throw 'The Mediadeka Win32 window did not open.' }
+    if ($Interactive -and !$visible) { throw 'The Mediadeka window was not visible.' }
     $root = [System.Windows.Automation.AutomationElement]::FromHandle($window)
     $title = $root.Current.Name
     $role = $root.Current.ControlType.ProgrammaticName
@@ -147,6 +160,7 @@ try {
         title = $title; role = $role; closedByWindows = $true; exitCode = $application.ExitCode; profile = $profile
         enteredGuest = [bool]$EnterGuest; observedElement = $ExpectedElementId
     }
+    if ($Interactive) { $report['windowVisible'] = $visible }
     $json = $report | ConvertTo-Json
     Set-Content -LiteralPath (Join-Path $directory 'window-uia.json') -Encoding utf8 -Value $json
     $json
