@@ -139,7 +139,9 @@ impl MainView {
             self.home_editorial_wave(feed.visible, feed.active, feed.home, feed.refreshing, cx);
         let enabled = self.home_personalization_enabled();
         let settings = self.home_discovery_entry(layout, if enabled { 36 } else { 34 }, cx);
-        let status = enabled.then(|| self.home.mix.status(cx)).flatten();
+        let status = enabled
+            .then(|| self.home.mix.status_below_wave(layout.short, cx))
+            .flatten();
         let (heading, action, detail, settings) = match (wave, settings) {
             (Some((action, detail)), settings) => (
                 crate::tr!("home.wave-editorial"),
@@ -185,15 +187,19 @@ impl MainView {
                 .min_w_0()
                 .gap(px(if layout.short { space::XS } else { space::SM }))
                 .child(
-                    div()
-                        .id("home-editorial-wave-title")
-                        .accessibility_id("home-editorial-wave-title")
-                        .role(Role::Heading)
-                        .aria_label(heading)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_size(px(if layout.short { 28. } else { 44. }))
-                        .line_height(px(if layout.short { 33. } else { 49. }))
-                        .child(heading),
+                    self.home.mix.wave_heading(
+                        div()
+                            .id("home-editorial-wave-title")
+                            .accessibility_id("home-editorial-wave-title")
+                            .role(Role::Heading)
+                            .aria_label(heading)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_size(px(if layout.short { 28. } else { 44. }))
+                            .line_height(px(if layout.short { 33. } else { 49. }))
+                            .child(heading),
+                        enabled && layout.short,
+                        cx,
+                    ),
                 )
                 .child(
                     div()

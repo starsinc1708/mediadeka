@@ -1,6 +1,6 @@
 use std::{fs, io, path::Path};
 
-use gpui::{AnyWindowHandle, AsyncApp, WindowHandle};
+use gpui::{AnyWindowHandle, AsyncApp, Bounds, Pixels, WindowHandle};
 use mediadeka::MainView;
 use serde_json::{Value, json};
 
@@ -18,6 +18,8 @@ const TOGGLE: &str = "home-personalization-toggle";
 const SPACE: &str = "home-space-select";
 const MODE: &str = "home-mode-select";
 const WAVE: &str = "home-general-wave";
+const MIX: &str = "home-build-mix";
+const STATUS: &str = "home-mix-status";
 const TRACK_MENU: &str = r#"NamedInteger("playlist-row-menu", 0)"#;
 const TRACK_LIKE: &str = r#"NamedInteger("playlist-like", 0)"#;
 const WAVE_EXHAUSTED: &str = "Для локальной волны пока нет новых треков.";
@@ -283,11 +285,12 @@ pub(super) async fn capture(
         return Err(io::Error::other("Текст песни изменил очередь или не вернул фокус.").into());
     }
     let exhausted = wait_until(raw, cx, WAVE_EXHAUSTED, |tree, _| {
-        (node_label(tree, "home-mix-status") == Some(WAVE_EXHAUSTED)).then_some(())
+        (node_label(tree, STATUS) == Some(WAVE_EXHAUSTED)).then_some(())
     })
     .await;
-    frame(raw, scene, output, "local-wave-exhausted", cx)?;
+    let notice_frame = frame(raw, scene, output, "local-wave-exhausted", cx)?;
     exhausted?;
+    let notice = check_wave_notice(view, &notice_frame, output, cx)?;
     let gpu = raw.update(cx, |_, window, _| {
         window.gpu_specs().map(|gpu| format!("{gpu:?}"))
     })?;
@@ -309,9 +312,78 @@ pub(super) async fn capture(
             "lyrics_returned_focus": focus_returned,
             "queue_after_lyrics": after_lyrics,
             "wave_exhausted_status": WAVE_EXHAUSTED,
+            "wave_notice": notice,
         }))?,
     )?;
     Ok(())
+}
+
+fn check_wave_notice(
+    view: WindowHandle<MainView>,
+    tree: &Value,
+    output: &Path,
+    cx: &mut AsyncApp,
+) -> gpui::Result<Value> {
+    let (geometry, scroll) = view.update(cx, |view, window, _| {
+        (
+            view.home_mix_status_geometry_for_capture(window),
+            view.home_scroll_offset_for_capture(),
+        )
+    })?;
+    let fully_visible = geometry.is_some_and(|(text, clip)| {
+        text.size.width > gpui::px(0.)
+            && text.size.height > gpui::px(0.)
+            && text.intersect(&clip) == text
+    });
+    let rect = |bounds: Bounds<Pixels>| {
+        [bounds.left(), bounds.top(), bounds.right(), bounds.bottom()].map(f32::from)
+    };
+    let count = tree["nodes"].as_object().map_or(0, |nodes| {
+        nodes
+            .values()
+            .filter(|item| item["aria"]["label"] == WAVE_EXHAUSTED)
+            .count()
+    });
+    let is_status = node(tree, STATUS).is_some_and(|node| node["aria"]["role"] == "Status");
+    let focus = tree["gpui_focus"]
+        .as_str()
+        .and_then(|id| tree["nodes"][id]["element_id"].as_str());
+    let controls = [MIX, WAVE].map(|id| {
+        node(tree, id).is_some_and(|node| {
+            node["aria"]["role"] == "Button"
+                && node["aria"]["on_action"]
+                    .as_array()
+                    .is_some_and(|actions| actions.iter().any(|action| action == "Click"))
+        })
+    });
+    let report = json!({
+        "text_bounds_dip": geometry.map(|(text, _)| rect(text)),
+        "first_viewport_dip": geometry.map(|(_, clip)| rect(clip)),
+        "fully_visible": fully_visible,
+        "scroll_dip": scroll,
+        "status_count": count,
+        "status_role": is_status,
+        "focus": focus,
+        "mix_button": controls[0],
+        "wave_button": controls[1],
+    });
+    fs::write(
+        output.join("local-wave-exhausted-geometry.json"),
+        serde_json::to_vec_pretty(&report)?,
+    )?;
+    if !fully_visible
+        || scroll.abs() >= 0.5
+        || count != 1
+        || !is_status
+        || focus != Some("Name(\"player-lyrics\")")
+        || controls != [true, true]
+    {
+        return Err(io::Error::other(format!(
+            "Сообщение волны не прошло проверку первого экрана: {report}"
+        ))
+        .into());
+    }
+    Ok(report)
 }
 
 async fn check_direct_local_like(

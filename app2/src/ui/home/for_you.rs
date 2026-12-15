@@ -107,7 +107,13 @@ impl MainView {
                 })
                 .take(MAX_SERVICE_CARDS - usize::from(wave.is_some()))
                 .peekable();
-        let status = enabled.then(|| self.home.mix.status(cx)).flatten();
+        let status = enabled
+            .then(|| {
+                self.home
+                    .mix
+                    .status_below_wave(layout.short && recommendations.is_some(), cx)
+            })
+            .flatten();
         let context = enabled
             .then(|| self.home_recommendation_context(visible, layout.short, cx))
             .flatten();
