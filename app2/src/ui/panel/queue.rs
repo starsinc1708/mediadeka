@@ -409,6 +409,18 @@ impl MainView {
                         let row = row.when_some(row_focuses.get(&id), |row, focus| {
                             row.track_focus(&focus.clone().tab_index(620 + index as isize))
                         });
+                        let like = view
+                            .update(cx, |view, cx| {
+                                view.like_control(
+                                    ("queue-like", id),
+                                    620 + index as isize,
+                                    &entry.playlist,
+                                    &entry.track,
+                                    cx,
+                                )
+                            })
+                            .ok();
+                        let row = row.children(like);
                         let row = row.when(data.can_move(), |row| {
                             let deletion = DeleteUpcoming {
                                 motion: motion.clone(),

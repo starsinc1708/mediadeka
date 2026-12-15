@@ -326,6 +326,7 @@ pub(super) async fn verify(
             && node(&album_tree, "music-track-artist-0-1").is_some(),
         "Совместная запись в альбоме сохраняет ссылки на обоих исполнителей.",
     )?;
+    check_catalog_track_menu(raw, scene, output, "album-track-actions", cx)?;
     for (index, (_, name)) in ARTISTS.into_iter().enumerate() {
         let id = format!("music-object-artist-{index}");
         require(
@@ -353,6 +354,9 @@ pub(super) async fn verify(
                 .is_some_and(|label| label == format!("Слушать · {TRACK}")),
             "В списке артиста у обложки есть команда воспроизведения нужного трека.",
         )?;
+        if index == 0 {
+            check_catalog_track_menu(raw, scene, output, "artist-track-actions", cx)?;
+        }
         press(raw, &named("workspace-back"), cx)?;
         wait_for_title(raw, ALBUM, cx).await?;
     }
@@ -641,6 +645,29 @@ async fn check_release_selection(
     Ok(
         json!({"selected": RELEASE_TRACKS[5], "full_tracklist": RELEASE_TRACKS.len(), "selected_scroll_offset_dip": selected_offset,
             "followed": RELEASE_TRACKS[4], "playback_kept": after["current_track"]}),
+    )
+}
+
+fn check_catalog_track_menu(
+    raw: AnyWindowHandle,
+    scene: Scene,
+    output: &Path,
+    name: &str,
+    cx: &mut AsyncApp,
+) -> gpui::Result<()> {
+    let trigger = named("music-track-menu-0");
+    press(raw, &trigger, cx)?;
+    let menu = frame(raw, scene, output, name, cx)?;
+    require(
+        node(&menu, "track-play-action").is_some()
+            && node(&menu, "library-track-like-destinations").is_some()
+            && node(&menu, "track-radio-action").is_none(),
+        "Гостевое меню строки открывает доступные действия без радио площадки.",
+    )?;
+    key(raw, "escape", cx)?;
+    require(
+        focused(&snapshot(raw, cx)?) == Some(trigger.as_str()),
+        "После Escape фокус вернулся к кнопке меню строки.",
     )
 }
 

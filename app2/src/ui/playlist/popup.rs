@@ -119,6 +119,7 @@ pub(super) struct Menu {
     selected: usize,
     recording: Option<QueueEntry>,
     download: Option<download::DownloadCheck>,
+    similar: Option<similar::SimilarCheck>,
     submenu: Option<TrackSubmenu>,
     parent_selection: usize,
     scroll: ScrollHandle,
@@ -402,6 +403,9 @@ impl MainView {
         let download = recording
             .as_ref()
             .and_then(|entry| self.check_track_download(entry, cx));
+        let similar = self
+            .menu_queue_entry(kind, recording.as_ref())
+            .and_then(|entry| self.check_similar_tracks(entry, cx));
         self.dismiss_lyrics_picker(window, cx);
         self.close_track_like_destinations();
         self.close_playlist_visibility();
@@ -414,6 +418,7 @@ impl MainView {
             selected: 0,
             recording,
             download,
+            similar,
             submenu: None,
             parent_selection: 0,
             scroll: ScrollHandle::new(),
@@ -431,6 +436,26 @@ impl MainView {
             self.open_playlist_visibility(cx);
         }
         cx.notify();
+    }
+
+    fn keep_menu_selection_after_insert(&mut self, added: impl Fn(&Command) -> bool) {
+        let Some(index) = self.playlist.menu.as_ref().and_then(|menu| {
+            self.root_menu_items(menu)
+                .iter()
+                .position(|item| added(&item.command))
+        }) else {
+            return;
+        };
+        if let Some(menu) = &mut self.playlist.menu {
+            let selection = if menu.submenu.is_some() {
+                &mut menu.parent_selection
+            } else {
+                &mut menu.selected
+            };
+            if *selection >= index {
+                *selection += 1;
+            }
+        }
     }
 
     pub(in crate::ui) fn dismiss_playlist_overlay(
@@ -546,16 +571,24 @@ impl MainView {
         };
         let restore = (index != *rank).then(|| self.library_row_fallback_focus().clone());
         let changed_recording = !track::same_menu_entry(&updated, recording);
+        let changed_subject = changed_recording || updated.track != recording.track;
         let download = if changed_recording {
             self.check_track_download(&updated, cx)
         } else {
             None
         };
+        let similar = changed_subject
+            .then(|| self.menu_queue_entry(MenuKind::LibraryTrack(index), Some(&updated)))
+            .flatten()
+            .and_then(|entry| self.check_similar_tracks(entry, cx));
         if let Some(menu) = self.playlist.menu.as_mut() {
             menu.kind = MenuKind::LibraryTrack(index);
             menu.recording = Some(updated);
             if changed_recording {
                 menu.download = download;
+            }
+            if changed_subject {
+                menu.similar = similar;
             }
             if let Some(restore) = restore {
                 menu.restore = Some(restore);

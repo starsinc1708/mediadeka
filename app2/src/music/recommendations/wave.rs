@@ -162,6 +162,27 @@ pub(crate) fn supports_local_track(entry: &QueueEntry) -> bool {
         && artist_names(&entry.track).next().is_some()
 }
 
+pub(crate) fn local_track_matches(
+    store: &Store,
+    seed: &QueueEntry,
+    now: i64,
+    cancelled: &AtomicBool,
+) -> Result<Vec<QueueEntry>, StoreError> {
+    let artists: BTreeSet<_> = artist_names(&seed.track)
+        .map(crate::music::normalized)
+        .collect();
+    if artists.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut candidates = local_candidates(store, now, cancelled)?;
+    candidates.retain(|candidate| {
+        !candidate.same_recording(seed)
+            && artist_names(&candidate.track)
+                .any(|artist| artists.contains(&crate::music::normalized(artist)))
+    });
+    Ok(candidates)
+}
+
 impl Feed {
     pub(crate) fn is_local(&self) -> bool {
         matches!(self.policy, RankPolicy::LocalWave(_))
@@ -186,21 +207,13 @@ impl Feed {
     ) -> Result<Batch, StoreError> {
         if self.is_local() {
             let now = chrono::Utc::now().timestamp();
-            let mut candidates = if cancelled.load(Ordering::Acquire) {
+            let candidates = if cancelled.load(Ordering::Acquire) {
                 Vec::new()
+            } else if let Some(seed) = &self.local_track {
+                local_track_matches(store, seed, now, cancelled)?
             } else {
                 local_candidates(store, now, cancelled)?
             };
-            if let Some(seed) = &self.local_track {
-                let artists: BTreeSet<_> = artist_names(&seed.track)
-                    .map(crate::music::normalized)
-                    .collect();
-                candidates.retain(|candidate| {
-                    !candidate.same_recording(seed)
-                        && artist_names(&candidate.track)
-                            .any(|artist| artists.contains(&crate::music::normalized(artist)))
-                });
-            }
             let ranking = Ranking::load_with_policy(store, self.policy, Some(Scope::Local), now)?;
             let initial = ranking.picks_for_day(&candidates, queued, super::ranking::MIX_LENGTH);
             return Ok(Batch {

@@ -32,6 +32,7 @@ impl MainView {
             window,
             cx,
         );
+        self.load_like_defaults(cx);
     }
 
     #[cfg(windows)]

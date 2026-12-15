@@ -59,6 +59,13 @@ pub(crate) fn track_source_available(
     )
 }
 
+pub(crate) fn has_verified_track_source(
+    store: &Store,
+    entry: &QueueEntry,
+) -> Result<bool, StoreError> {
+    Ok(!track_sources(store, &region(), &entry.playlist, &entry.track)?.is_empty())
+}
+
 pub(crate) fn start_on(
     store: &Store,
     seed: &Seed,

@@ -488,14 +488,15 @@ impl MainView {
             },
         );
         queue_track(entry, title, attribution).when_some(kind, |row, kind| {
-            row.child(self.playlist_menu_trigger(
-                format!("{id}-menu"),
-                crate::trf!("track.actions-title", title = track.title),
-                guise::IconName::Ellipsis,
-                order,
-                kind,
-                cx,
-            ))
+            row.child(self.like_control(format!("{id}-like"), order, &entry.playlist, track, cx))
+                .child(self.playlist_menu_trigger(
+                    format!("{id}-menu"),
+                    crate::trf!("track.actions-title", title = track.title),
+                    guise::IconName::Ellipsis,
+                    order,
+                    kind,
+                    cx,
+                ))
         })
     }
 }

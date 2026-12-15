@@ -1340,7 +1340,7 @@ impl MainView {
                     &entry.action,
                     cx,
                 );
-                let menu = self.search_track_trigger(index, cx);
+                let menu = self.search_track_actions(index, cx);
                 let surface = if current || action.is_some() || menu.is_some() {
                     let result = div()
                         .flex()
@@ -1445,7 +1445,7 @@ impl MainView {
                             }
                         }
                     }));
-                let surface = if let Some(menu) = self.search_track_trigger(order, cx) {
+                let surface = if let Some(menu) = self.search_track_actions(order, cx) {
                     let result = div()
                         .flex()
                         .items_center()
@@ -1582,16 +1582,30 @@ impl MainView {
         Some(object_entry(&playlist_key(&result.candidate), index, track))
     }
 
-    fn search_track_trigger(&self, index: usize, cx: &Context<Self>) -> Option<gpui::Div> {
+    fn search_track_actions(&self, index: usize, cx: &Context<Self>) -> Option<gpui::Div> {
         let entry = self.search_track_entry(index)?;
-        Some(self.playlist_menu_trigger(
-            format!("search-track-menu-{index}"),
-            crate::trf!("track.actions-title", title = entry.track.title),
-            IconName::Ellipsis,
-            500 + index as isize,
-            MenuKind::SearchTrack(index),
-            cx,
-        ))
+        let order = 500 + index as isize;
+        Some(
+            div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .child(self.like_control(
+                    ("search-track-like", index),
+                    order,
+                    &entry.playlist,
+                    &entry.track,
+                    cx,
+                ))
+                .child(self.playlist_menu_trigger(
+                    format!("search-track-menu-{index}"),
+                    crate::trf!("track.actions-title", title = entry.track.title),
+                    IconName::Ellipsis,
+                    order,
+                    MenuKind::SearchTrack(index),
+                    cx,
+                )),
+        )
     }
 
     pub(in crate::ui) fn open_saved_search_entry(

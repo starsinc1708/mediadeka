@@ -19,6 +19,7 @@ const SPACE: &str = "home-space-select";
 const MODE: &str = "home-mode-select";
 const WAVE: &str = "home-general-wave";
 const TRACK_MENU: &str = r#"NamedInteger("playlist-row-menu", 0)"#;
+const TRACK_LIKE: &str = r#"NamedInteger("playlist-like", 0)"#;
 const WAVE_EXHAUSTED: &str = "Для локальной волны пока нет новых треков.";
 
 pub(super) async fn capture(
@@ -60,11 +61,17 @@ pub(super) async fn capture(
     activate_element(raw, TRACK_MENU, cx)?;
     let menu = frame(raw, scene, output, "local-track-menu", cx)?;
     if !node(&menu, "playlist-menu").is_some_and(|entry| entry["aria"]["role"] == "Menu")
+        || node(&menu, "library-track-like-destinations").is_none()
         || node(&menu, "track-radio-action").is_some()
+        || node(&menu, "track-similar-action").is_some()
     {
-        return Err(io::Error::other("У локального трека доступно контекстное радио.").into());
+        return Err(io::Error::other(
+            "У записи без исполнителя доступны лайки без радио и похожих треков.",
+        )
+        .into());
     }
     key(raw, "escape", cx)?;
+    check_direct_local_like(raw, scene, output, cx).await?;
     activate_control(raw, "home-page", cx)?;
     wait_until(
         raw,
@@ -304,6 +311,48 @@ pub(super) async fn capture(
             "wave_exhausted_status": WAVE_EXHAUSTED,
         }))?,
     )?;
+    Ok(())
+}
+
+async fn check_direct_local_like(
+    raw: AnyWindowHandle,
+    scene: Scene,
+    output: &Path,
+    cx: &mut AsyncApp,
+) -> gpui::Result<()> {
+    let wait_action = |tree: &Value, label: &str| {
+        let control = tree["nodes"]
+            .as_object()?
+            .values()
+            .find(|item| item["element_id"] == TRACK_LIKE)?;
+        (control["aria"]["label"] == label && node(tree, "like-destinations-menu").is_none())
+            .then_some(())
+    };
+    wait_until(
+        raw,
+        cx,
+        "локальное назначение лайка",
+        |tree, _| wait_action(tree, "Добавить в избранное"),
+    )
+    .await?;
+    activate_element(raw, TRACK_LIKE, cx)?;
+    wait_until(
+        raw,
+        cx,
+        "локальный лайк сохранён",
+        |tree, _| wait_action(tree, "Убрать из избранного"),
+    )
+    .await?;
+    frame(raw, scene, output, "local-track-direct-like", cx)?;
+    activate_element(raw, TRACK_LIKE, cx)?;
+    wait_until(
+        raw,
+        cx,
+        "локальный лайк снят",
+        |tree, _| wait_action(tree, "Добавить в избранное"),
+    )
+    .await?;
+    frame(raw, scene, output, "local-track-direct-unlike", cx)?;
     Ok(())
 }
 

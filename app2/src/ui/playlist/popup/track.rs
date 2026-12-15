@@ -165,7 +165,12 @@ impl MainView {
                 },
             ));
         }
-        if radio.is_some() {
+        if playable.is_some()
+            && menu
+                .similar
+                .as_ref()
+                .is_some_and(similar::SimilarCheck::ready)
+        {
             items.push(Item::new(
                 tr!("playlist.similar-tracks"),
                 IconName::Search,
