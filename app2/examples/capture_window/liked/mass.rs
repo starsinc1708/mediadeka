@@ -130,9 +130,6 @@ pub(super) async fn capture_remote_partial(
     let profile = MainView::connect_jellyfin_stand_for_capture(stand.server(), ALPHA.into())
         .await
         .map_err(io::Error::other)?;
-    MainView::select_jellyfin_stand_for_capture(profile.clone())
-        .await
-        .map_err(io::Error::other)?;
     view.update(cx, |view, _, cx| {
         view.show_capture_accounts_for_capture(
             vec![(mediadeka::providers::ProviderId::Jellyfin, profile.clone())],
@@ -262,6 +259,9 @@ pub(super) async fn capture_remote_partial(
             "playlist": playlist,
         }))?,
     )?;
+    MainView::disconnect_jellyfin_stand_for_capture(profile)
+        .await
+        .map_err(io::Error::other)?;
     println!(
         "{}: площадочный плейлист, частичный успех 1 из 2, повтор без дублей",
         scene.name
