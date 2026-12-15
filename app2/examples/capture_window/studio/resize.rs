@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use super::super::{render_image, sound::accessibility};
 use super::{
-    QUEUE_LIST, Scene, activate_accessibility, by_element, focus, focused, luminance, named,
+    QUEUE_LIST, Scene, activate_accessibility, by_element, edge, focus, focused, luminance, named,
     native_dpi_change, node, node_label, press, queue_candidate, require, snapshot, wait,
 };
 
@@ -236,7 +236,7 @@ async fn exercise(
         ..original
     };
     resize(raw, fractional, cx)?;
-    let (different_rgba, max_channel_delta) = compare_edges(window, fractional, output, cx)?;
+    let fractional_report = compare_edges(window, fractional, output, cx)?;
     resize(raw, original, cx)?;
     wait(
         cx,
@@ -264,14 +264,7 @@ async fn exercise(
         "width_sweep": widths.iter().map(Observation::summary).collect::<Vec<_>>(),
         "height_sweep": heights.iter().map(Observation::summary).collect::<Vec<_>>(),
         "sidebar_footer_focus": footer,
-        "fractional_edge_ab": {
-            "client_px": [fractional.width as u32, fractional.height as u32],
-            "collection_motion_ms": EDGE_COMPARE_REFLOW_MS,
-            "different_rgba_pixels": different_rgba,
-            "max_channel_delta": max_channel_delta,
-            "strip_frame": frame_name(fractional),
-            "full_frame": "resize-1040x720-full-edge.png",
-        },
+        "fractional_edge_ab": fractional_report,
         "restored": returned.summary(),
     });
     fs::write(
@@ -299,11 +292,24 @@ async fn exercise(
         // At the fractional width, a few blended pixels on the translucent
         // controls can round to adjacent 8-bit values. Keep the raw difference
         // count and require equivalence within one output level per channel.
-        initial.geometry == returned.geometry && max_channel_delta <= 1,
+        initial.geometry == returned.geometry
+            && fractional_report["comparisons"]
+                .as_array()
+                .is_some_and(|pairs| {
+                    pairs
+                        .iter()
+                        .all(|pair| matches!(pair["max_channel_delta"].as_u64(), Some(0..=1)))
+                }),
         &format!(
-            "Геометрия должна восстановиться, а промежуточный кадр с полосами оптики совпасть с полной отрисовкой с точностью до одного уровня канала. Разных пикселей: {different_rgba}, максимальная разница: {max_channel_delta}."
+            "Геометрия должна восстановиться, а промежуточный кадр с полосами оптики совпасть с полной отрисовкой с точностью до одного уровня канала. {fractional_report}"
         ),
     )?;
+    let different_rgba = fractional_report["different_rgba_pixels"]
+        .as_u64()
+        .unwrap_or_default();
+    let max_channel_delta = fractional_report["max_channel_delta"]
+        .as_u64()
+        .unwrap_or_default();
     println!(
         "{} native resize: {} widths, {} heights, Albums focus retained; fractional optical edge changed {different_rgba} RGBA pixels by at most {max_channel_delta} levels",
         original.name,
@@ -410,7 +416,7 @@ fn compare_edges(
     scene: Scene,
     output: &Path,
     cx: &mut AsyncApp,
-) -> gpui::Result<(usize, u8)> {
+) -> gpui::Result<Value> {
     let raw = window.into();
     window.update(cx, |view, _, cx| {
         view.sample_collection_motion_for_capture(Some(EDGE_COMPARE_REFLOW_MS), cx)
@@ -426,28 +432,44 @@ fn compare_edges(
         };
         frame(false, cx)?;
         frame(true, cx)?;
-        Ok((frame(false, cx)?, frame(true, cx)?))
+        Ok([
+            frame(false, cx)?,
+            frame(false, cx)?,
+            frame(true, cx)?,
+            frame(true, cx)?,
+            frame(false, cx)?,
+        ])
     })();
     window.update(cx, |view, _, cx| {
         view.set_fluid_glass_full_edge_for_capture(false, cx);
         view.sample_collection_motion_for_capture(None, cx);
     })?;
-    let (optimized, full) = compared?;
-    optimized.save(output.join(frame_name(scene)))?;
-    full.save(output.join("resize-1040x720-full-edge.png"))?;
-    let mut changed = 0;
-    let mut max_delta = 0;
-    for (a, b) in optimized.pixels().zip(full.pixels()) {
-        let delta =
-            a.0.into_iter()
-                .zip(b.0)
-                .map(|(a, b)| a.abs_diff(b))
-                .max()
-                .unwrap_or_default();
-        changed += usize::from(delta != 0);
-        max_delta = max_delta.max(delta);
+    let frames = compared?;
+    let prefix = format!("resize-{}x{}-edge", scene.width, scene.height);
+    let names = ["strips-1", "strips-2", "full-1", "full-2", "strips-3"]
+        .map(|suffix| format!("{prefix}-{suffix}.png"));
+    for (frame, name) in frames.iter().zip(&names) {
+        frame.save(output.join(name))?;
     }
-    Ok((changed, max_delta))
+    let [same_strips, forward, same_full, reverse] = std::array::from_fn(|index| {
+        let diff = edge::diff_pixels(&frames[index], &frames[index + 1]);
+        json!({
+            "from": names[index],
+            "to": names[index + 1],
+            "different_rgba_pixels": diff.count,
+            "max_channel_delta": diff.maximum_delta,
+            "changed_bounds_inclusive": diff.bounds,
+        })
+    });
+    Ok(json!({
+        "client_px": [scene.width as u32, scene.height as u32],
+        "collection_motion_ms": EDGE_COMPARE_REFLOW_MS,
+        "different_rgba_pixels": forward["different_rgba_pixels"],
+        "max_channel_delta": forward["max_channel_delta"],
+        "strip_frame": names[1],
+        "full_frame": names[2],
+        "comparisons": [same_strips, forward, same_full, reverse],
+    }))
 }
 
 fn frame_name(scene: Scene) -> String {
