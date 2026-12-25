@@ -1,8 +1,4 @@
-use std::{
-    cell::RefCell,
-    sync::{Arc, atomic::Ordering},
-    time::Instant,
-};
+use std::{sync::Arc, time::Instant};
 
 use gpui::{
     App, Context, FocusHandle, IntoElement, Pixels, Role, SharedString, Window, div, prelude::*, px,
@@ -15,11 +11,10 @@ use crate::{
         reference::{yandex_track_id, yandex_valid_track_id},
     },
     music::{
-        ObjectKind, ObjectRef, PublicInput, ScopedPage, SearchInput,
+        ObjectKind, ObjectRef, ScopedPage, SearchInput,
         independent::{CatalogHit, CatalogSearch},
-        library::{Entry, EntryAction, EntryKey, Scope, SearchSources, search_saved_in},
-        resolve_public_input,
-        search_cache::{Dispatch, SearchBatch, search_catalogs_in},
+        library::{Entry, EntryAction, EntryKey, Scope, SearchSources},
+        search_cache::SearchBatch,
         search_identity::PublicEvidence,
     },
     playback::{QueueEntry, can_resolve},
@@ -43,9 +38,10 @@ use super::{
     detail::{object_entry, playlist_key},
     heading,
     prefetch::entry_target,
-    row, run_job, status,
+    row, run_scheduled_job, status,
 };
 
+mod dispatch;
 #[cfg(all(test, windows, feature = "capture"))]
 mod native_soundcloud;
 
@@ -802,93 +798,18 @@ impl MainView {
         }
         let has_accounts = self.has_search_sources(&sources);
         let submitted_at = Instant::now();
-        self.music.request = Some(run_job(
+        self.music.request = Some(run_scheduled_job(
             cx,
-            move |cancelled, tx| match input {
-                SearchInput::Text { kind, query } => {
-                    let local_saved = RefCell::new(Vec::new());
-                    let keys = RefCell::new(Vec::new());
-                    match search_saved_in(kind, &query, &sources, cancelled, |entries| {
-                        if !entries.is_empty() {
-                            if independent {
-                                local_saved.borrow_mut().extend(
-                                    entries
-                                        .iter()
-                                        .filter(|entry| entry.key.0 == Scope::Local)
-                                        .cloned(),
-                                );
-                            }
-                            keys.borrow_mut()
-                                .extend(entries.iter().map(|entry| entry.key.clone()));
-                            let _ = tx.try_send(ResultUpdate::Saved(entries));
-                        }
-                    }) {
-                        Ok(()) => {
-                            let _ = tx.try_send(ResultUpdate::SavedComplete(keys.into_inner()));
-                        }
-                        Err(error) => {
-                            let _ = tx.try_send(ResultUpdate::Error(error.to_string()));
-                        }
-                    }
-                    let local_saved = local_saved.into_inner();
-                    std::thread::scope(|scope| {
-                        if independent && !cancelled.load(Ordering::Relaxed) {
-                            scope.spawn(|| {
-                                let region = crate::model::region();
-                                crate::music::independent::search_progressive(
-                                    kind,
-                                    &query,
-                                    &region,
-                                    cancelled,
-                                    |found| {
-                                        if !cancelled.load(Ordering::Relaxed) {
-                                            let evidence = PublicEvidence::for_hits(
-                                                &found.hits,
-                                                &region,
-                                                &local_saved,
-                                            );
-                                            let _ = tx.try_send(ResultUpdate::Independent(
-                                                found, evidence,
-                                            ));
-                                        }
-                                    },
-                                );
-                            });
-                        }
-                        if !has_accounts || cancelled.load(Ordering::Relaxed) {
-                            return Ok(());
-                        }
-                        search_catalogs_in(
-                            kind,
-                            &query,
-                            &sources,
-                            Dispatch::Submitted(submitted_at),
-                            cancelled,
-                            |result| {
-                                let _ = tx.try_send(match result {
-                                    Ok(batch) => ResultUpdate::Catalog(batch),
-                                    Err(error) => ResultUpdate::Error(error),
-                                });
-                            },
-                        )
-                    })
-                }
-                SearchInput::Url(url) => resolve_public_input(&url, cancelled, |result| {
-                    let update = match result {
-                        PublicInput::Address(object, url) => ResultUpdate::Direct(object, url),
-                        PublicInput::Candidates(pages) => ResultUpdate::Candidates(pages),
-                        PublicInput::Unresolved {
-                            provider,
-                            url,
-                            error,
-                        } => ResultUpdate::Unresolved(UnresolvedLink {
-                            provider,
-                            url,
-                            error,
-                        }),
-                    };
-                    let _ = tx.try_send(update);
-                }),
+            move |cancelled, tx| {
+                dispatch::search(
+                    input,
+                    sources,
+                    independent,
+                    has_accounts,
+                    submitted_at,
+                    cancelled,
+                    tx,
+                )
             },
             |view, update, cx| {
                 let limited = if let ResultUpdate::Independent(found, _) = &update {

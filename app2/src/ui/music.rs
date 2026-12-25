@@ -375,6 +375,24 @@ fn run_job<T: Send + 'static>(
     receive: impl Fn(&mut MainView, T, &mut Context<MainView>) + 'static,
     finish: impl FnOnce(&mut MainView, Result<(), String>, &mut Context<MainView>) + 'static,
 ) -> Request {
+    run_scheduled_job(
+        cx,
+        move |cancelled, tx| crate::runtime::network().spawn(move || work(&cancelled, tx)),
+        receive,
+        finish,
+    )
+}
+
+fn run_scheduled_job<T, F>(
+    cx: &mut Context<MainView>,
+    work: impl FnOnce(Arc<AtomicBool>, async_channel::Sender<T>) -> F + Send + 'static,
+    receive: impl Fn(&mut MainView, T, &mut Context<MainView>) + 'static,
+    finish: impl FnOnce(&mut MainView, Result<(), String>, &mut Context<MainView>) + 'static,
+) -> Request
+where
+    T: Send + 'static,
+    F: Future<Output = Result<(), String>> + Send + 'static,
+{
     let cancelled = Arc::new(AtomicBool::new(false));
     let check = Arc::clone(&cancelled);
     let task = cx.spawn(async move |view, cx| {
@@ -382,7 +400,7 @@ fn run_job<T: Send + 'static>(
         let work_flag = Arc::clone(&check);
         let worker = cx
             .background_executor()
-            .spawn(crate::runtime::network().spawn(move || work(&work_flag, tx)));
+            .spawn(async move { work(work_flag, tx).await });
         while let Ok(update) = rx.recv().await {
             if check.load(Ordering::Relaxed)
                 || view

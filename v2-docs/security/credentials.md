@@ -5,6 +5,8 @@ type: architecture
 sources:
   - app2/src/storage.rs
   - app2/src/storage/credential_cleanup.rs
+  - app2/src/storage/lidarr.rs
+  - app2/src/ui/settings/lidarr.rs
   - app2/src/storage/genius.rs
   - app2/src/storage/listening_integrations.rs
   - app2/src/storage/vault.rs
@@ -16,6 +18,7 @@ sources:
 depends_on:
   - persistence.database
 used_by:
+  - integrations.lidarr
   - integrations.authentication
   - integrations.http-transport
   - integrations.opensubsonic
@@ -30,6 +33,15 @@ used_by:
 
 Хранить приватные credentials вне SQLite, не выводить секреты в URL, логи,
 командную строку и диагностику.
+
+Lidarr подключается в настройках профиля без создания стримингового аккаунта.
+Проверка версии и сохранение выполняются по явному действию. Ключ, адрес
+сервера и каноническая папка профиля связаны внутри системного хранилища:
+перенос ссылки на секрет или подмена адреса в SQLite не переадресует ключ.
+В SQLite остаются адрес, необязательная пара папок, поколение и случайная
+ссылка на ключ; экспорт резервной копии их не переносит. Смена адреса
+требует ввода ключа заново. Отключение отзывает поколение, очищает ссылку
+на ключ, но не удаляет импортированные пользователем файлы и плейлист.
 
 ## Contracts
 

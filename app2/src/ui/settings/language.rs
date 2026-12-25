@@ -184,6 +184,7 @@ impl MainView {
                         view.refresh_shared_room_language(cx);
                         view.integration_controls.refresh_language(cx);
                         view.sound_settings.refresh_language(cx);
+                        view.lidarr_settings.refresh_language(cx);
                         view.music.refresh_language(cx);
                         view.mini_player.refresh_language(cx);
                         if let Some(window) = view.diagnostics {

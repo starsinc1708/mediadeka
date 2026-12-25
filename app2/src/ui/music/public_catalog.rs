@@ -86,6 +86,10 @@ fn public_origin_label(hit: &CatalogHit, link: &PublicLink) -> Option<&'static s
         CatalogSource::Discogs if hit.link.same_address(link) => DISCOGS_DATA_CREDIT,
         CatalogSource::Discogs => crate::tr!("independent.discogs-link"),
         CatalogSource::ITunes => crate::tr!("independent.apple-link"),
+        CatalogSource::MusicBrainz if hit.lidarr_managed => {
+            crate::tr!("independent.lidarr-managed-link")
+        }
+        CatalogSource::MusicBrainz if hit.via_lidarr => "Lidarr · MusicBrainz",
         _ => source.name(),
     })
 }

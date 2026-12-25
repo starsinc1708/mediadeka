@@ -4,6 +4,7 @@ pub(crate) mod downloads;
 pub(crate) mod genius;
 mod jellyfin;
 pub(crate) use jellyfin::video as jellyfin_video;
+pub(crate) mod lidarr;
 pub(crate) mod likes;
 #[cfg(test)]
 pub(crate) mod live_tests;

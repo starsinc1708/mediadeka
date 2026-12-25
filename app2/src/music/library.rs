@@ -20,6 +20,7 @@ pub(crate) use super::matching::MatchLinks;
 use super::region;
 
 mod index;
+pub(crate) mod lidarr_sync;
 mod local;
 pub(crate) use local::read as read_local_library;
 pub(crate) mod playlist_destinations;

@@ -3,6 +3,7 @@ pub(crate) mod discogs_catalog;
 mod http;
 pub(in crate::music) mod itunes_catalog;
 pub(super) mod jellyfin;
+pub(crate) mod lidarr_catalog;
 mod metadata;
 pub(in crate::music) mod musicbrainz;
 pub(super) mod short;

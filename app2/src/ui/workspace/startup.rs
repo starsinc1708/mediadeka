@@ -480,6 +480,7 @@ impl MainView {
             return false;
         }
         self.pause_transfer_for_shutdown();
+        self.lidarr_settings.cancel_import();
         self.leave_shared_room(None, cx);
         self.checkpoint_listening_on_close(cx);
         self.checkpoint_mini_player(cx);
@@ -592,6 +593,7 @@ impl MainView {
             || self.sound_settings.is_saving()
             || self.integrations.read(cx).is_saving()
             || self.genius_settings.is_saving()
+            || self.lidarr_settings.is_saving()
             || self.pub_catalog_settings.is_saving()
             || self.suppression.writing()
             || self.antislop.writing()
