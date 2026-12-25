@@ -90,7 +90,7 @@ fn historical_v75_collection_survives_upgrade_and_rollback_copy() {
         assert_eq!(
             saved
                 .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r
-                    .get::<_, usize>(0))
+                    .get::<_, i64>(0))
                 .unwrap(),
             1
         );

@@ -1497,14 +1497,6 @@ impl MainView {
             )
     }
 
-    pub(in crate::ui) fn search_audio_present(&self, index: usize) -> bool {
-        self.music
-            .search
-            .saved
-            .get(index)
-            .is_none_or(|row| saved_file_present(&row.entry))
-    }
-
     pub(in crate::ui) fn search_track_entry(&self, index: usize) -> Option<QueueEntry> {
         if self.music_page() != Page::Search {
             return None;
