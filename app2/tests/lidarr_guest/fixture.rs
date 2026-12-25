@@ -75,10 +75,10 @@ fn serve(mut stream: TcpStream, size: u64, audit: &Mutex<Vec<String>>) {
         if reader.read_line(&mut line).unwrap() == 0 || line.trim().is_empty() {
             break;
         }
-        if let Some((name, value)) = line.split_once(':') {
-            if name.eq_ignore_ascii_case("X-Api-Key") {
-                key = value.trim() == KEY;
-            }
+        if let Some((name, value)) = line.split_once(':')
+            && name.eq_ignore_ascii_case("X-Api-Key")
+        {
+            key = value.trim() == KEY;
         }
     }
     let mut parts = first.split_whitespace();

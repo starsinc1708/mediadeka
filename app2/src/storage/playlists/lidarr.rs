@@ -51,7 +51,7 @@ impl Store {
                 }
             }
         }
-        imports::stage_original_tracks(&mut db, &fresh, cancelled, &mut |_| {}, &checked)?;
+        imports::stage_original_tracks(&mut db, &fresh, cancelled, &mut |_| {}, checked)?;
         for file in &fresh {
             imports::check_cancelled(cancelled)?;
             if checked(&file.path).as_ref() != Some(file) {
