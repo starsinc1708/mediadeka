@@ -7,7 +7,14 @@ use crate::{
     },
 };
 
-pub(super) fn clean(mut item: CatalogHit, source: CatalogSource) -> Option<CatalogHit> {
+pub(super) fn clean(item: CatalogHit, source: CatalogSource) -> Option<CatalogHit> {
+    clean_with_tracklist_limit(item, source, super::pages::DETAIL_LIMIT)
+}
+pub(super) fn clean_with_tracklist_limit(
+    mut item: CatalogHit,
+    source: CatalogSource,
+    limit: usize,
+) -> Option<CatalogHit> {
     if CatalogSource::from_link(&item.link) != Some(source)
         || item.title.trim().is_empty()
         || item.title.len() > 1024
@@ -28,7 +35,7 @@ pub(super) fn clean(mut item: CatalogHit, source: CatalogSource) -> Option<Catal
     item.sources.truncate(12);
     item.sources
         .retain(|link| link.kind == item.link.kind && CatalogSource::from_link(link).is_some());
-    item.tracklist.truncate(super::pages::DETAIL_LIMIT);
+    item.tracklist.truncate(limit);
     item.tracklist.retain(|v| !v.is_empty() && v.len() <= 1024);
     item.album = item.album.filter(|v| v.len() <= 1024);
     item.edition = item.edition.filter(|v| v.len() <= 1024);

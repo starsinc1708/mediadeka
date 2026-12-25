@@ -8,6 +8,9 @@ mod presentation;
 mod related_acceptance;
 mod release_facts;
 pub(in crate::ui) mod sticky_hero;
+mod track_availability;
+mod track_caption;
+pub(super) mod track_header;
 pub(super) mod track_release;
 
 use std::{
@@ -33,14 +36,12 @@ use crate::{
         components::{
             Activate, button,
             content_state::{ContentPresentation, error_state, loading_state, refresh_indicator},
-            entity_link,
             glass_control::Tone,
             music::{control, time_label},
         },
         connections::SourceFailure,
         design_system::icons,
         fluid_glass::{PageAtmosphere, tokens},
-        playlist::{navigation, popup::MenuKind},
         settings::OriginalRequest,
         theme::{ELEVATED, primary, secondary, surface_border},
         workspace::{MusicTarget, PageState, Route, pins::pin_of_object},
@@ -602,21 +603,13 @@ impl MainView {
         });
         let page = detail.data.as_ref().map(|data| data.page.as_ref());
         let recording = (kind == ObjectKind::Track).then_some(page).flatten();
-        let playing_recording = recording.is_some()
-            && self
-                .player
-                .read(cx)
-                .current_entry()
-                .and_then(|entry| navigation::track_target(&entry.playlist, &entry.track))
-                .is_some_and(|playing| {
-                    playing.object == target.object
-                        && playing.profile.as_deref()
-                            == detail
-                                .data
-                                .as_ref()
-                                .and_then(|data| data.profile.as_deref())
-                });
         let key = detail.data.as_ref().map(playlist_key);
+        let playing_recording = recording
+            .and_then(|page| page.tracks.first())
+            .zip(key.as_ref())
+            .is_some_and(|(track, key)| {
+                self.player.read(cx).recording_status(key, track).is_some()
+            });
         let title = page
             .map(|page| page.title.as_str())
             .filter(|title| !title.is_empty())
@@ -740,17 +733,12 @@ impl MainView {
                         .into_any_element()
                     }
                 });
-            let track_radio = kind == ObjectKind::Track
-                && self
-                    .object_radio_entry(0)
-                    .is_some_and(|entry| entry.is_playable() && self.can_start_track_radio(&entry));
             let release_facts =
                 (kind == ObjectKind::Album).then(|| ReleaseFacts::from_detail(detail));
             let mut subtitle = page
                 .map(|page| {
                     let mut values = Vec::new();
                     values.extend(page.year.map(|year| year.to_string()));
-                    values.extend(recording.and_then(|track| track.version.clone()));
                     values.extend(page.duration.map(|ms| time_label(f64::from(ms) / 1000.)));
                     if let Some(audience) = page
                         .artist_details
@@ -762,7 +750,7 @@ impl MainView {
                     values.join(" · ")
                 })
                 .unwrap_or_default();
-            if glass_compact {
+            if glass_compact && kind != ObjectKind::Track {
                 subtitle = if subtitle.is_empty() {
                     kind_label.to_owned()
                 } else {
@@ -865,39 +853,30 @@ impl MainView {
                 .map(|page| page.tracks.len())
                 .filter(|count| *count > 0);
             let byline = page.zip(key.as_ref()).and_then(|(page, key)| {
-                self.object_header_credits(
-                    div()
-                        .text_size(px(if stage && !compact { 16. } else { 12. }))
-                        .line_height(px(if stage && !compact { 22. } else { 16. }))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(if stage {
-                            ink.primary.opacity(0.90)
-                        } else {
-                            ink.secondary
-                        }),
-                    page,
-                    key,
-                    cx,
-                )
+                let node = div()
+                    .text_size(px(if stage && !compact { 16. } else { 12. }))
+                    .line_height(px(if stage && !compact { 22. } else { 16. }))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(if stage {
+                        ink.primary.opacity(0.90)
+                    } else {
+                        ink.secondary
+                    });
+                if kind == ObjectKind::Track {
+                    track_header::artists(node, page, key, cx)
+                } else {
+                    self.object_header_credits(node, page, key, cx)
+                }
             });
-            let album_link = page.zip(key.as_ref()).and_then(|(page, key)| {
-                let name = page
-                    .album
-                    .as_deref()
-                    .filter(|_| kind == ObjectKind::Track)?;
-                let destination =
-                    navigation::related(key, ObjectKind::Album, name, page.album_ref.as_ref());
-                Some(entity_link::text(
-                    div().truncate().text_color(ink.secondary),
-                    "music-object-album",
-                    name,
-                    destination,
-                    36,
-                    cx,
-                ))
-            });
+            let album_link = recording
+                .zip(key.as_ref())
+                .and_then(|(page, key)| track_header::album(page, key, ink, cx));
             let mut facts = Vec::new();
-            if let Some(page) = page.filter(|_| stage && release_facts.is_none()) {
+            if let Some(page) = page.filter(|_| {
+                stage
+                    && release_facts.is_none()
+                    && !matches!(kind, ObjectKind::Track | ObjectKind::Artist)
+            }) {
                 if let Some(year) = page.year {
                     facts.push(year.to_string());
                 }
@@ -910,7 +889,10 @@ impl MainView {
             }
             let ledger = stage
                 && !compact
-                && !matches!(kind, ObjectKind::Artist | ObjectKind::Album)
+                && !matches!(
+                    kind,
+                    ObjectKind::Artist | ObjectKind::Album | ObjectKind::Track
+                )
                 && content_width >= 1260.
                 && page.is_some();
             let aside = ledger.then(|| {
@@ -948,7 +930,13 @@ impl MainView {
                             .items_center()
                             .gap(px(tokens::space::SM))
                             .child(detail_style::eyebrow(kind_label, ink, compact))
-                            .children(release_facts.as_ref().map(|facts| facts.source())),
+                            .children(release_facts.as_ref().map(|facts| facts.source()))
+                            .children(recording.map(|page| {
+                                detail_style::source_mark(
+                                    "music-track-source",
+                                    page.reference.provider,
+                                )
+                            })),
                     )
                 })
                 .when(!stage && !glass_compact, |body| {
@@ -1021,6 +1009,7 @@ impl MainView {
                 .children(byline)
                 .children(release_facts.and_then(|facts| facts.metadata(ink, compact)))
                 .children(album_link)
+                .children(recording.and_then(|page| track_header::facts(page, ink, compact)))
                 .when(playing_recording, |body| {
                     body.children(self.player.read(cx).sound_details(false))
                 })
@@ -1033,7 +1022,14 @@ impl MainView {
                 .children(
                     recording
                         .and_then(|_| self.object_radio_entry(0))
-                        .map(|entry| div().flex().child(self.track_lyrics_action(entry, cx))),
+                        .map(|entry| {
+                            self.track_actions(
+                                entry,
+                                track_header::ActionContext::Provider,
+                                compact,
+                                cx,
+                            )
+                        }),
                 )
                 .children(
                     recording
@@ -1100,15 +1096,18 @@ impl MainView {
                             .child(facts.join(" · ")),
                     )
                 })
-                .when(!stage && !subtitle.is_empty(), |body| {
-                    body.child(
-                        div()
-                            .text_color(ink.secondary)
-                            .when(feature, |subtitle| subtitle.text_size(px(15.)))
-                            .child(subtitle),
-                    )
-                })
-                .when(playable, |body| {
+                .when(
+                    !stage && kind != ObjectKind::Track && !subtitle.is_empty(),
+                    |body| {
+                        body.child(
+                            div()
+                                .text_color(ink.secondary)
+                                .when(feature, |subtitle| subtitle.text_size(px(15.)))
+                                .child(subtitle),
+                        )
+                    },
+                )
+                .when(playable && kind != ObjectKind::Track, |body| {
                     body.child(
                         div()
                             .flex()
@@ -1219,30 +1218,6 @@ impl MainView {
                                     },
                                 )),
                             )
-                            .children(
-                                recording
-                                    .and_then(|track| track.tracks.first())
-                                    .zip(key.as_ref())
-                                    .map(|(track, key)| {
-                                        self.like_control(
-                                            "music-object-track-like",
-                                            40,
-                                            key,
-                                            track,
-                                            cx,
-                                        )
-                                    }),
-                            )
-                            .when(track_radio || recording.is_some(), |bar| {
-                                bar.child(self.playlist_menu_trigger(
-                                    "music-object-track-menu",
-                                    crate::tr!("track.actions"),
-                                    IconName::Ellipsis,
-                                    40,
-                                    MenuKind::ObjectTrack(0),
-                                    cx,
-                                ))
-                            })
                             .children(artist_radio.take())
                             .children(station.take())
                             .children(inline_pin),

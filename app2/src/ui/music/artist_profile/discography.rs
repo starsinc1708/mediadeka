@@ -297,10 +297,10 @@ impl MainView {
         top_clearance: Pixels,
         cx: &Context<Self>,
     ) -> Option<Div> {
-        let (release, source) = featured_release(detail.artist.as_ref()?)?;
+        let (_, source) = featured_release(detail.artist.as_ref()?)?;
         let title = source.display_title();
         let provider = source.object.provider;
-        let caption = release.date.as_deref().and_then(|date| date.get(..4));
+        let caption = source.release_date();
         let action = self
             .artist_release_action(
                 detail,
@@ -342,7 +342,7 @@ impl MainView {
                             .text_color(secondary())
                             .child(caption.map_or_else(
                                 || provider.display_name().to_owned(),
-                                |year| format!("{year} · {}", provider.display_name()),
+                                |date| format!("{date} · {}", provider.display_name()),
                             )),
                     ),
             );
@@ -553,29 +553,54 @@ impl MainView {
             return None;
         }
         let (gap, limit) = preview_layout(compact, width);
+        let groups = ReleaseType::GROUPS
+            .into_iter()
+            .enumerate()
+            .filter_map(|(section, kind)| {
+                let entries = detail.discography.shelf(kind, limit);
+                if entries.is_empty() {
+                    return None;
+                }
+                Some(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(space::XS))
+                        .child(
+                            super::heading(kind.heading_id(), kind.group_title())
+                                .text_size(px(text::BODY)),
+                        )
+                        .child(div().flex().flex_wrap().gap(px(gap)).children(
+                            entries.iter().enumerate().filter_map(|(index, &entry)| {
+                                let release = &profile.releases[entry];
+                                let (first, others) = release.variants.split_first()?;
+                                Some(self.artist_release_card(
+                                    detail,
+                                    release,
+                                    first,
+                                    others.iter(),
+                                    compact,
+                                    top_clearance,
+                                    400 + ((section * limit + index) * 8) as isize,
+                                    cx,
+                                ))
+                            }),
+                        )),
+                )
+            });
         Some(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(space::SM))
-                .child(self.artist_release_heading(crate::tr!("catalog.releases"), true, cx))
-                .child(div().flex().gap(px(gap)).children(
-                    profile.releases.iter().take(limit).enumerate().filter_map(
-                        |(index, release)| {
-                            let (first, others) = release.variants.split_first()?;
-                            Some(self.artist_release_card(
-                                detail,
-                                release,
-                                first,
-                                others.iter(),
-                                compact,
-                                top_clearance,
-                                400 + index as isize * 8,
-                                cx,
-                            ))
-                        },
-                    ),
-                )),
+            div().child(
+                div()
+                    .id("artist-overview-discography")
+                    .accessibility_id("artist-overview-discography")
+                    .role(Role::Group)
+                    .aria_label(crate::tr!("catalog.discography"))
+                    .flex()
+                    .flex_col()
+                    .gap(px(space::SM))
+                    .child(self.artist_release_heading(crate::tr!("catalog.discography"), true, cx))
+                    .children(groups),
+            ),
         )
     }
 
@@ -687,8 +712,12 @@ impl MainView {
             Some(ReleaseKind::Ep) => Some("EP"),
             None => None,
         };
-        let year = release.date.as_deref().and_then(|date| date.get(..4));
-        let caption = year.into_iter().chain(kind).collect::<Vec<_>>().join(" · ");
+        let caption = first
+            .release_date()
+            .into_iter()
+            .chain(kind)
+            .collect::<Vec<_>>()
+            .join(" · ");
         let play = self
             .artist_release_action(
                 detail,

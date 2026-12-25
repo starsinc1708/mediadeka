@@ -187,8 +187,12 @@ impl MainView {
         } else {
             (crate::tr!("action.listen"), icons::GlyphState::Rest)
         };
-        let radius = hero.artwork_radius();
         let edge = hero.artwork_size();
+        let radius = if artist {
+            edge / 2.
+        } else {
+            hero.artwork_radius()
+        };
         let high_contrast = self.fluid_high_contrast(cx);
         let image = profile
             .and_then(artist_artwork)

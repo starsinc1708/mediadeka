@@ -10,6 +10,8 @@ use std::{
 
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
+use crate::storage::native_inventory;
+
 use super::{ImportProgress, Result, Store, StoreError, date_added, imports};
 
 macro_rules! folder_path_sql {
@@ -165,7 +167,9 @@ impl Store {
         if let Some(playlist) = connected_playlist(&folder_candidates(&connection, key)?, key)? {
             return Ok(playlist);
         }
-        imports::stage_folder(&mut connection, None, &root, cancelled, &mut progress)?;
+        let complete =
+            imports::stage_folder(&mut connection, None, &root, cancelled, &mut progress)?;
+        let inventory = native_inventory::prepare(&connection, &root, None, cancelled)?;
         let transaction = loop {
             imports::check_cancelled(cancelled)?;
             let candidates = folder_candidates(&connection, key)?;
@@ -192,6 +196,10 @@ impl Store {
              FROM temp.import_track",
             params![id, date_added()],
         )?;
+        native_inventory::reconcile(&transaction, id, &inventory, cancelled)?;
+        if complete && !inventory.incomplete {
+            native_inventory::mark_complete(&transaction, id)?;
+        }
         imports::check_cancelled(cancelled)?;
         transaction.commit()?;
         Ok((id, name.to_owned()))
@@ -228,8 +236,19 @@ impl Store {
             return Ok(FolderScan::Unchanged);
         };
         let root = Path::new(&key);
+        let first = fs::read_dir(root).and_then(|mut entries| folder_is_empty(entries.next()));
+        if first.is_err() {
+            self.native_root_offline(id)?;
+        }
+        first?;
+        if !native_inventory::root_matches(&connection, id, root)? {
+            self.native_root_offline(id)?;
+            return Ok(FolderScan::Unchanged);
+        }
         let complete =
             imports::stage_folder(&mut connection, Some(id), root, cancelled, &mut |_| {})?;
+        let inventory = native_inventory::prepare(&connection, root, Some(id), cancelled)?;
+        let complete = complete && !inventory.incomplete;
         // An unreadable or detached folder must never publish an empty or partial scan.
         fs::read_dir(root)?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -237,12 +256,8 @@ impl Store {
         let Some(current) = folder_revision(&transaction, id, &key)? else {
             return Ok(FolderScan::Unchanged);
         };
-        if current != revision {
+        if current != revision || !native_inventory::root_matches(&transaction, id, root)? {
             return Ok(FolderScan::Retry);
-        }
-        if !complete {
-            let changed = upsert_staged(&transaction, id)?;
-            return finish_changes(transaction, id, changed, cancelled);
         }
         // A network share can disappear while its mount point stays readable
         // and empty. Do not turn that transient state into a playlist wipe;
@@ -258,8 +273,19 @@ impl Store {
             |row| row.get(0),
         )?;
         if staged_empty && existing > 0 && folder_is_empty(fs::read_dir(root)?.next())? {
+            transaction.execute(
+                "UPDATE native_inventory_root SET online=0 WHERE playlist_id=?1 AND online<>0",
+                [id],
+            )?;
+            transaction.commit()?;
             return Ok(FolderScan::Unchanged);
         }
+        let indexed = native_inventory::reconcile(&transaction, id, &inventory, cancelled)?;
+        if !complete {
+            let changed = upsert_staged(&transaction, id)? + usize::from(indexed);
+            return finish_changes(transaction, id, changed, cancelled);
+        }
+        native_inventory::mark_complete(&transaction, id)?;
         let changed: bool = transaction.query_row(
             "SELECT (SELECT COUNT(*) FROM temp.import_track) <>
                     (SELECT COUNT(*) FROM local_playlist_track WHERE playlist_id = ?1)
@@ -273,7 +299,7 @@ impl Store {
             |row| row.get(0),
         )?;
         if !changed {
-            return Ok(FolderScan::Unchanged);
+            return finish_changes(transaction, id, usize::from(indexed), cancelled);
         }
         transaction.execute(
             folder_path_sql!(
@@ -291,6 +317,10 @@ impl Store {
                     + ""
             ),
             params![id, date_added()],
+        )?;
+        transaction.execute(
+            folder_path_sql!("CREATE INDEX temp.folder_tracks_path ON folder_tracks(path" + ")"),
+            [],
         )?;
         transaction.execute(
             "DELETE FROM local_playlist_track WHERE playlist_id = ?1",
@@ -318,6 +348,7 @@ impl Store {
             ),
             params![key, std::path::MAIN_SEPARATOR_STR],
         )?;
+        native_inventory::reconcile_absence(&transaction, id)?;
         transaction.execute(
             "UPDATE local_playlist SET revision = revision + 1 WHERE id = ?1",
             [id],
@@ -345,7 +376,16 @@ impl Store {
             return Ok(FolderScan::Unchanged);
         };
         imports::check_cancelled(cancelled)?;
-        let root_empty = folder_is_empty(fs::read_dir(&root)?.next())?;
+        let root_empty =
+            fs::read_dir(&root).and_then(|mut entries| folder_is_empty(entries.next()));
+        if root_empty.is_err() {
+            self.native_root_offline(id)?;
+        }
+        let root_empty = root_empty?;
+        if !native_inventory::root_matches(&connection, id, &root)? {
+            self.native_root_offline(id)?;
+            return Ok(FolderScan::Unchanged);
+        }
 
         let mut missing = Vec::new();
         let mut directories = Vec::new();
@@ -363,8 +403,15 @@ impl Store {
             } else {
                 path
             };
-            if path.starts_with(&protected)
-                || (root_empty && !matches!(change, FolderChange::Removed))
+            let Some(safe) = fs::canonicalize(path)
+                .ok()
+                .or_else(|| canonical_missing_path(path))
+            else {
+                continue;
+            };
+            if (root_empty && !matches!(change, FolderChange::Removed))
+                || !safe.starts_with(&root)
+                || safe.starts_with(&protected)
             {
                 continue;
             }
@@ -422,15 +469,30 @@ impl Store {
                 [],
             )?;
         }
+        let inventory = if staged {
+            native_inventory::prepare(&connection, &root, Some(id), cancelled)?
+        } else {
+            native_inventory::Scan::default()
+        };
+        complete &= !inventory.incomplete;
         imports::check_cancelled(cancelled)?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         imports::check_cancelled(cancelled)?;
-        if folder_revision(&transaction, id, &key)? != Some(revision) {
+        if folder_revision(&transaction, id, &key)? != Some(revision)
+            || !native_inventory::root_matches(&transaction, id, &root)?
+        {
             return Ok(FolderScan::Retry);
         }
-        let mut changed_rows = 0;
-        for path in &missing {
-            changed_rows += delete_path(&transaction, id, path)?;
+        let mut changed_rows = usize::from(native_inventory::reconcile(
+            &transaction,
+            id,
+            &inventory,
+            cancelled,
+        )?);
+        if complete {
+            for path in &missing {
+                changed_rows += delete_path(&transaction, id, path)?;
+            }
         }
         if staged {
             if complete {
@@ -439,6 +501,9 @@ impl Store {
                 }
             }
             changed_rows += upsert_staged(&transaction, id)?;
+        }
+        if complete {
+            native_inventory::reconcile_absence(&transaction, id)?;
         }
         finish_changes(transaction, id, changed_rows, cancelled)
     }

@@ -72,6 +72,11 @@ struct PublicRow {
     native: Option<SearchResultKey>,
 }
 
+fn saved_file_present(entry: &Entry) -> bool {
+    !matches!(&entry.action, EntryAction::Track(crate::playlist::PlaylistKey::Local(_), track) if matches!(track.media, Some(crate::playlist::Media::File(_))))
+        || entry.downloaded
+}
+
 fn has_link(hit: &CatalogHit, link: &PublicLink) -> bool {
     std::iter::once(&hit.link)
         .chain(&hit.sources)
@@ -1199,7 +1204,8 @@ impl MainView {
                     .filter(|part| !part.is_empty())
                     .collect::<Vec<_>>()
                     .join(" · ");
-                let playable = matches!(&entry.action,
+                let playable = saved_file_present(entry)
+                    && matches!(&entry.action,
                     EntryAction::Track(key, track) if can_resolve(key, track));
                 let play = playable.then(|| {
                     let key = entry.key.clone();
@@ -1216,6 +1222,7 @@ impl MainView {
                                 return;
                             }
                             if let Some(entry) = view.music.search.saved_entry(&key)
+                                && saved_file_present(&entry)
                                 && let EntryAction::Track(key, track) = &entry.action
                                 && can_resolve(key, track)
                             {
@@ -1255,12 +1262,16 @@ impl MainView {
                         }
                     }
                 }));
-                let action = self.music_queue_button(
-                    format!("studio-search-queue-{index}"),
-                    500 + index as isize,
-                    &entry.action,
-                    cx,
-                );
+                let action = playable
+                    .then(|| {
+                        self.music_queue_button(
+                            format!("studio-search-queue-{index}"),
+                            500 + index as isize,
+                            &entry.action,
+                            cx,
+                        )
+                    })
+                    .flatten();
                 let menu = self.search_track_actions(index, cx);
                 let surface = if current || action.is_some() || menu.is_some() {
                     let result = div()

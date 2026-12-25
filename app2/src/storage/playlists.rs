@@ -895,7 +895,7 @@ pub(super) fn file_track_with_path(
         .get::<_, Option<String>>("embedded_cover_sha256")?
         .and_then(|digest| crate::acquisition::import::cover_locator(&media, &digest));
     Ok(PlaylistTrack {
-        media: Some(Media::File(media)),
+        media: (!path.starts_with("missing:native:")).then_some(Media::File(media)),
         id: path,
         title: row.get(1)?,
         artist: row.get(2)?,

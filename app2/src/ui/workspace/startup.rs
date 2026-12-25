@@ -238,6 +238,7 @@ impl MainView {
                     cx.on_next_frame(window, move |view, _, cx| {
                         view.workspace.startup.waiting_for_frame = false;
                         view.start_local_folder_watch(store.clone(), cx);
+                        view.start_native_library(store.clone(), cx);
                         view.start_video_folder_watch(Some(store.clone()), cx);
                         view.connection_worker = Some(ConnectionWorker::start(cx));
                         view.start_soloist_on_startup(cx);
@@ -479,6 +480,7 @@ impl MainView {
         if self.shutdown_window.is_some() {
             return false;
         }
+        self.native_library.shutdown();
         self.pause_transfer_for_shutdown();
         self.lidarr_settings.cancel_import();
         self.leave_shared_room(None, cx);
@@ -587,6 +589,7 @@ impl MainView {
             || self.panel.is_saving()
             || self.appearance_writes.is_saving()
             || self.language_settings.is_saving()
+            || self.native_library.writing()
             || self.profile_controls.is_saving()
             || self.likes.is_writing_local()
             || self.sound_download_settings.saving

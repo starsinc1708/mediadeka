@@ -20,6 +20,7 @@ mod login;
 mod lyrics;
 mod music;
 mod native;
+mod native_library;
 mod panel;
 mod player;
 mod playlist;
@@ -392,6 +393,7 @@ pub struct MainView {
     smart_playlists: smart_playlists::SmartPlaylistsUi,
     likes: likes::LikeUi,
     music: MusicUi,
+    native_library: native_library::NativeLibrary,
     station: station::StationUi,
     autoplay: autoplay::AutoplayUi,
     history: HistoryUi,
@@ -671,6 +673,7 @@ impl MainView {
             smart_playlists: smart_playlists::SmartPlaylistsUi::new(cx),
             likes: likes::LikeUi::default(),
             music: MusicUi::new(cx),
+            native_library: Default::default(),
             station: station::StationUi::default(),
             autoplay: autoplay::AutoplayUi::default(),
             history: HistoryUi::new(cx),

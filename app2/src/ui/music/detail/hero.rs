@@ -1,4 +1,4 @@
-use gpui::{Div, FontWeight, Role, Stateful, div, prelude::*, px};
+use gpui::{Div, Role, Stateful, div, prelude::*, px};
 
 use crate::{
     music::ObjectKind,
@@ -28,14 +28,12 @@ pub(in crate::ui::music) struct HeroArtwork<'a> {
 
 impl Hero {
     pub(in crate::ui::music) fn new(kind: ObjectKind, content_width: f32, compact: bool) -> Self {
-        let stage = matches!(
-            kind,
-            ObjectKind::Album | ObjectKind::Artist | ObjectKind::Playlist | ObjectKind::Collection
-        );
+        let stage = kind != ObjectKind::Station;
         let size = match kind {
-            ObjectKind::Artist => HeroSize::artist(content_width, compact),
-            ObjectKind::Album | ObjectKind::Playlist => HeroSize::catalog(content_width, compact),
-            ObjectKind::Track | ObjectKind::Station => HeroSize::detail(content_width, compact),
+            ObjectKind::Track | ObjectKind::Artist | ObjectKind::Album | ObjectKind::Playlist => {
+                HeroSize::catalog(content_width, compact)
+            }
+            ObjectKind::Station => HeroSize::detail(content_width, compact),
             ObjectKind::Collection => HeroSize::fluid(content_width, compact, false),
         };
         Self {
@@ -64,7 +62,7 @@ impl Hero {
             detail_style::title_size(self.size.title, full_title),
             2,
         )
-        .when(self.artist, |title| title.font_weight(FontWeight::BOLD))
+        .min_w_0()
     }
 
     pub(in crate::ui::music) fn body(&self) -> Div {
@@ -117,6 +115,7 @@ impl Hero {
         let row = div()
             .relative()
             .w_full()
+            .min_w_0()
             .flex()
             .items_center()
             .gap(px(size.gap))
@@ -150,7 +149,7 @@ impl Hero {
                             .justify_center()
                             .child(portrait),
                         edge,
-                        radius,
+                        edge / 2.,
                         0.72,
                         high_contrast,
                     )),
@@ -216,5 +215,31 @@ impl Hero {
             .py(px(size.vertical_inset))
             .child(artwork)
             .child(reveal(body, motion))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detail_entities_use_the_same_compact_and_full_geometry() {
+        for (width, compact) in [(360., true), (800., true), (1120., false), (1650., false)] {
+            let reference = HeroSize::catalog(width, compact);
+            for kind in [
+                ObjectKind::Track,
+                ObjectKind::Album,
+                ObjectKind::Playlist,
+                ObjectKind::Artist,
+            ] {
+                let hero = Hero::new(kind, width, compact);
+                assert!(hero.stage);
+                assert_eq!(hero.artist, kind == ObjectKind::Artist);
+                assert_eq!(hero.size.cover, reference.cover);
+                assert_eq!(hero.size.title, reference.title);
+                assert_eq!(hero.size.expanded_height(), reference.expanded_height());
+                assert!(hero.size.cover + hero.size.gap < width);
+            }
+        }
     }
 }

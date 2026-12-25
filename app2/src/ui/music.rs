@@ -12,6 +12,7 @@ mod object_content;
 mod prefetch;
 mod public_catalog;
 mod relations;
+mod release_layout;
 pub(in crate::ui) mod release_profile;
 mod search;
 mod source_links;
@@ -72,11 +73,13 @@ pub(super) struct MusicUi {
     public_display_window: Option<public_catalog::DisplayWindow>,
     public_relation_focus: Option<public_catalog::RelationFocus>,
     public_display_timer: Option<Task<()>>,
+    native_page: public_catalog::native_page::NativePage,
     public_hint: Option<crate::music::independent::CatalogHit>,
     public_detail: Option<
         Result<crate::music::independent::CatalogDetail, crate::music::independent::CatalogError>,
     >,
     track_release: Option<detail::track_release::ReleaseTracks>,
+    track_file: Option<detail::track_header::TrackFileCheck>,
     artist_discography: Option<ScopedPage>,
     artist_tab_focus: detail::artist_sections::ArtistTabFocus,
     artist_play: Option<MusicTarget>,
@@ -150,12 +153,14 @@ impl MusicUi {
             library_sort_select: components::overlay::Select::new(40, cx),
             collection_menu: collections::CollectionMenu::new(cx),
             object: None,
+            native_page: Default::default(),
             public_hint: None,
             public_detail: None,
             public_display_window: None,
             public_relation_focus: None,
             public_display_timer: None,
             track_release: None,
+            track_file: None,
             artist_discography: None,
             artist_tab_focus: detail::artist_sections::ArtistTabFocus::new(cx),
             artist_play: None,
@@ -204,12 +209,14 @@ impl MainView {
         self.music.request = None;
         self.music.relation = None;
         self.music.object = None;
+        self.music.native_page = Default::default();
         self.music.public_hint = None;
         self.music.public_detail = None;
         self.music.public_display_window = None;
         self.music.public_relation_focus = None;
         self.music.public_display_timer = None;
         self.music.track_release = None;
+        self.music.track_file = None;
         self.music.collections = collections::Library::default();
         self.music.search.clear_results();
         let route = self.workspace.routes.current().clone();

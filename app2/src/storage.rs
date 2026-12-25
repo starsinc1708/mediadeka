@@ -23,6 +23,10 @@ mod local_search;
 mod lyrics;
 mod mini_player_geometry;
 mod music;
+pub(crate) mod native_catalog;
+pub(crate) mod native_inventory;
+pub(crate) mod native_metadata;
+pub(crate) mod native_watch;
 mod panel;
 mod pins;
 mod playlists;
@@ -42,6 +46,9 @@ mod video_playback;
 mod video_resume;
 mod workspace;
 
+#[cfg(test)]
+#[path = "../tests/native_library/acceptance.rs"]
+mod native_library_acceptance;
 #[cfg(test)]
 mod query_plan_tests;
 #[cfg(test)]
@@ -289,6 +296,10 @@ const MIGRATIONS: &[&[&str]] = &[
     &[playlists::EMBEDDED_COVER_MIGRATION],
     &[profile_preferences::MIGRATION],
     &[likes::SEPARATE_PENDING_MIGRATION],
+    &[native_inventory::MIGRATION],
+    &[native_metadata::MIGRATION],
+    &[native_catalog::MIGRATION],
+    &[native_watch::MIGRATION],
     &[lidarr::MIGRATION],
 ];
 
@@ -555,7 +566,9 @@ impl Store {
             if migrations.contains(&home_cache::SNAPSHOT_BUDGET_MIGRATION) {
                 home_cache::install_home_snapshot_budget(&transaction)?;
             }
-            if migrations.contains(&playlists::TAG_CACHE_BUDGET_MIGRATION) {
+            if migrations.contains(&playlists::TAG_CACHE_BUDGET_MIGRATION)
+                || migrations.contains(&native_metadata::MIGRATION)
+            {
                 playlists::install_tag_cache_budget(&transaction)?;
             }
             if migrations.contains(&music::CATALOG_BUDGET_MIGRATION) {

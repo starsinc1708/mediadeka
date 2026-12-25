@@ -6,7 +6,7 @@ use crate::{
     playlist::PlaylistKey,
     ui::{
         MainView,
-        components::{Activate, music::fluid_cover_slot},
+        components::{Activate, entity_link, music::fluid_cover_slot},
         design_system::icons::{self, Glyph, GlyphState},
         fluid_glass::{artwork, artwork::Seed},
         labels::track_count,
@@ -18,6 +18,7 @@ use crate::{
             },
             detail_style::{self, HeroSize},
         },
+        playlist::navigation::Destination,
     },
 };
 
@@ -32,13 +33,10 @@ impl MainView {
         cx: &Context<Self>,
     ) -> Option<CollapsingMediaHero> {
         let library = &self.music.collections;
-        let group = library.location.group.as_ref()?;
-        let size = match group {
-            LibraryGroup::Album { .. } => HeroSize::album(width, compact),
-            LibraryGroup::Artist(_) => HeroSize::fluid(width, compact, false),
-        };
-        let cover = size.cover.min(340.);
-        let expanded_height = cover + 2. * size.vertical_inset;
+        library.location.group.as_ref()?;
+        let size = HeroSize::catalog(width, compact);
+        let cover = size.cover;
+        let expanded_height = size.expanded_height();
         Some(CollapsingMediaHero::new(
             expanded_height,
             cover,
@@ -58,18 +56,42 @@ impl MainView {
         let library = &self.music.collections;
         let group = library.location.group.as_ref()?;
         let subtitle = match group {
-            LibraryGroup::Album { artist, .. } if !artist.is_empty() => {
-                crate::trf!("library.local-album-by", artist)
-            }
-            LibraryGroup::Album { .. } => crate::tr!("library.local-album").to_owned(),
-            LibraryGroup::Artist(_) => crate::tr!("library.local-artist").to_owned(),
+            LibraryGroup::Album { artist, .. } => div()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap(px(5.))
+                .child(crate::tr!("library.local-album"))
+                .when(!artist.trim().is_empty(), |row| {
+                    row.child("·").child(entity_link::text(
+                        div().min_w_0().truncate(),
+                        "local-release-artist",
+                        artist,
+                        Some(Destination::LocalGroup(LibraryGroup::Artist(
+                            artist.clone(),
+                        ))),
+                        28,
+                        cx,
+                    ))
+                }),
+            LibraryGroup::Artist(_) => div().child(crate::tr!("library.local-artist")),
         };
-        let seed = Seed::entry(&EntryAction::LocalGroup(group.clone()));
-        let radius = hero.artwork_radius();
+        let (image, seed, radius) = match group {
+            LibraryGroup::Album { .. } => (
+                library.group_artwork(),
+                Seed::entry(&EntryAction::LocalGroup(group.clone())),
+                hero.artwork_radius(),
+            ),
+            LibraryGroup::Artist(name) => (
+                None,
+                Some(Seed::scene("local-artist", &[name])),
+                hero.artwork_size() * 0.5,
+            ),
+        };
         let high_contrast = self.fluid_high_contrast(cx);
         let artwork = blend_hero_artwork(
             cover_span(("library-group-artwork", group)),
-            library.group_artwork().map(str::to_owned),
+            image.map(str::to_owned),
             !self.reduced_motion && !cx.reduce_motion() && !high_contrast,
             move |url, _| {
                 artwork::hero_thumbnail(url.as_deref(), seed, px(radius)).into_any_element()
@@ -171,13 +193,15 @@ impl MainView {
         let details = div()
             .text_size(px(13.))
             .text_color(detail_style::Ink::new(true, high_contrast).secondary)
-            .child(track_count(library.row_len()));
+            .when(library.local_group_projection().is_some(), |line| {
+                line.child(track_count(library.row_len()))
+            });
         Some(hero.render(
             HeroHeader {
                 id: "library-group-hero",
                 title_id: "music-liked-title",
                 title: group.title(),
-                subtitle: (!subtitle.is_empty()).then(|| div().child(subtitle).into_any_element()),
+                subtitle: Some(subtitle.into_any_element()),
                 width,
                 margin,
                 action_width: if available {

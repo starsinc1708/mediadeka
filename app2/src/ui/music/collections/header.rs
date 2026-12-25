@@ -176,6 +176,16 @@ impl MainView {
                     ),
                 )
             })
+            .when(
+                tab == LibraryTab::Albums
+                    && local_group.is_none()
+                    && (library.location.sources.is_empty()
+                        || library
+                            .location
+                            .sources
+                            .contains(&crate::music::library::Scope::Local)),
+                |header| header.children(self.native_library_releases(cx)),
+            )
             .when(track_table, |header| {
                 header.child(
                     div()
