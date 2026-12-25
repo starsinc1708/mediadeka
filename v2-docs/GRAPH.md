@@ -28,6 +28,10 @@ flowchart TD
     soloist[integrations.soloist]
     credentials[security.credentials]
     library[media.local-library]
+    nativeLibrary[media.native-library]
+    nativeFileMatching[domain.native-file-matching]
+    nativeReleaseWatch[media.native-release-watch]
+    nativeLibraryAcceptance[quality.native-library-acceptance]
     torrentAcquisition[media.torrent-acquisition]
     torrentWorkerDecision[decision.bundled-torrent-worker]
     localSearch[media.local-search]
@@ -154,6 +158,20 @@ flowchart TD
     credentials --> database
     library --> database
     library --> executors
+    nativeLibrary --> library
+    nativeLibrary --> localSearch
+    nativeLibrary --> identity
+    nativeLibrary --> musicbrainz
+    nativeLibrary --> database
+    nativeLibrary --> executors
+    nativeFileMatching --> identity
+    nativeFileMatching --> database
+    nativeFileMatching --> musicbrainz
+    nativeReleaseWatch --> library
+    nativeReleaseWatch --> database
+    nativeReleaseWatch --> executors
+    nativeLibraryAcceptance --> testing
+    nativeLibraryAcceptance --> provenance
     smartPlaylists --> database
     smartPlaylists --> listeningHistory
     smartPlaylistBinding --> smartPlaylists

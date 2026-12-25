@@ -1,3 +1,4 @@
+pub(super) mod native_page;
 use std::{
     sync::atomic::Ordering,
     time::{Duration, Instant, SystemTime},
@@ -27,7 +28,7 @@ use crate::{
 use super::{
     FIRST_RESULT_TAB_INDEX, SearchArtwork, SearchRowStyle,
     detail::hero::{Hero, HeroArtwork},
-    detail_style, heading, row, run_job, status,
+    detail_style, heading, row, run_scheduled_job, status,
 };
 
 const DISPLAY_TTL: Duration = Duration::from_secs(5 * 60 * 60);
@@ -296,7 +297,10 @@ impl MainView {
     ) {
         let link = hit.link.clone();
         let fallback = Route::PublicMusic { link: link.clone() };
-        let canonical = hit.canonical.clone();
+        let exact_edition = crate::music::library::native_watch::WatchKind::from_link(&link)
+            == Some(crate::music::library::native_watch::WatchKind::Edition)
+            && origin.is_some();
+        let canonical = hit.canonical.clone().filter(|_| !exact_edition);
         let hint = usable_hint(&hit).then_some(hit);
         let Some(id) = canonical.filter(|_| super::catalog_route::is_catalogue_kind(link.kind))
         else {
@@ -421,16 +425,43 @@ impl MainView {
             self.arm_public_expiry(false, cx);
         }
         self.music.public_detail = None;
-        self.music.request = Some(run_job(
+        let selection = self.workspace.routes.selection().0;
+        self.music.request = Some(run_scheduled_job(
             cx,
-            move |stop, tx| {
-                let detail = independent::detail(&link, &crate::model::region(), stop);
-                if !stop.load(Ordering::Relaxed) {
-                    let _ = tx.try_send(detail);
+            move |stop, tx| async move {
+                if crate::music::library::native_watch::WatchKind::from_link(&link).is_some() {
+                    let current = link.clone();
+                    if let Some(snapshot) = crate::runtime::database()
+                        .spawn(move || native_page::NativePage::cached(&current))
+                        .await
+                    {
+                        let page = native_page::NativePage::from_snapshot(&snapshot);
+                        let _ = tx.try_send((Ok(snapshot.detail), page));
+                    }
                 }
+                if stop.load(Ordering::Acquire) {
+                    return Ok(());
+                }
+                crate::runtime::network()
+                    .spawn(move || {
+                        let detail = independent::detail(&link, &crate::model::region(), &stop);
+                        if !stop.load(Ordering::Acquire) {
+                            let page = native_page::NativePage::cached(&link)
+                                .as_ref()
+                                .map(native_page::NativePage::from_snapshot)
+                                .unwrap_or_default();
+                            let _ = tx.try_send((detail, page));
+                        }
+                    })
+                    .await;
                 Ok(())
             },
-            |view, result, cx| {
+            move |view, (result, page), cx| {
+                if view.workspace.routes.selection().0 != selection {
+                    return;
+                }
+                view.music.native_page = page;
+                view.reload_native_library(cx);
                 let limited = result.as_ref().is_ok_and(|page| {
                     limited_hit(&page.item) || page.related.iter().any(limited_hit)
                 });
@@ -438,8 +469,8 @@ impl MainView {
                 view.music.public_detail = Some(result);
                 cx.notify();
             },
-            |view, result, _| {
-                if result.is_err() {
+            move |view, result, _| {
+                if view.workspace.routes.selection().0 == selection && result.is_err() {
                     view.music.public_detail = Some(Err(CatalogError::Unavailable));
                 }
             },
@@ -605,6 +636,7 @@ impl MainView {
                 crate::tr!("independent.loading"),
             ));
         };
+        page = page.children(self.native_page_actions(link, cx));
         if detail.partial {
             page = page.child(status(
                 "public-music-partial",
@@ -628,6 +660,12 @@ impl MainView {
                     "public-music-discography",
                     crate::tr!("catalog.discography"),
                 ),
+                ObjectKind::Album
+                    if crate::music::library::native_watch::WatchKind::from_link(link)
+                        == Some(crate::music::library::native_watch::WatchKind::ReleaseGroup) =>
+                {
+                    ("public-music-releases", crate::tr!("watch.choose-edition"))
+                }
                 ObjectKind::Album => ("public-music-releases", crate::tr!("catalog.releases")),
                 _ => ("public-music-related", crate::tr!("independent.tracklist")),
             };
@@ -688,7 +726,8 @@ impl MainView {
                     compact,
                 ))
             })
-            .child(self.public_origins(hit, usize::MAX, cx));
+            .child(self.public_origins(hit, usize::MAX, cx))
+            .children(self.watch_card_controls(&hit.link, &hit.title, cx));
         let mut actions = div().flex().flex_wrap().items_center().gap(px(6.));
         if let Some(request) = original(hit) {
             actions = actions.child(self.acquisition_entrypoint(request, cx));

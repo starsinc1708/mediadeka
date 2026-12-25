@@ -1,11 +1,13 @@
 use std::{
     fs,
+    path::Path,
     time::{SystemTime, UNIX_EPOCH},
 };
 
 use rusqlite::{Connection, OptionalExtension, params};
 
 use super::{Metadata, Result};
+use crate::storage::native_inventory::stamp;
 
 pub(super) const MIGRATION: &str = "CREATE TABLE local_tag_cache (
     path TEXT PRIMARY KEY,
@@ -27,13 +29,20 @@ pub(in crate::storage) const MAX_CACHE_BYTES: usize = 64 * 1024 * 1024;
 const MAX_CACHE_ENTRIES: usize = 128 * 1024;
 const MAX_ENTRY_BYTES: usize = 256 * 1024;
 
-fn entry_bytes(alias: &str) -> String {
+fn entry_bytes(alias: &str, native: bool) -> String {
+    let extra = if native {
+        format!(
+            "+ coalesce(octet_length({alias}.native_metadata),0) + coalesce(octet_length({alias}.native_stamp),0)"
+        )
+    } else {
+        String::new()
+    };
     format!(
         "(octet_length({alias}.path) + octet_length({alias}.modified)
           + coalesce(octet_length({alias}.title), 0)
           + coalesce(octet_length({alias}.artist), 0)
           + coalesce(octet_length({alias}.album), 0)
-          + 8 + 8 * ({alias}.duration IS NOT NULL))"
+          + 8 + 8 * ({alias}.duration IS NOT NULL) {extra})"
     )
 }
 
@@ -52,9 +61,10 @@ fn install_budget_with_limits(
     max_entries: usize,
     max_entry_bytes: usize,
 ) -> Result<()> {
-    let tag_bytes = entry_bytes("tag");
-    let new_bytes = entry_bytes("NEW");
-    let old_bytes = entry_bytes("OLD");
+    let native: bool = connection.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('local_tag_cache') WHERE name='native_metadata')", [], |row| row.get(0))?;
+    let tag_bytes = entry_bytes("tag", native);
+    let new_bytes = entry_bytes("NEW", native);
+    let old_bytes = entry_bytes("OLD", native);
     let trim = format!(
         "DELETE FROM local_tag_cache WHERE rowid <= (
             WITH RECURSIVE evict(id, remaining_bytes, remaining_entries) AS (
@@ -103,13 +113,23 @@ fn install_budget_with_limits(
 pub(super) struct FileStamp {
     bytes: i64,
     modified: SystemTime,
+    source: String,
 }
 
 impl FileStamp {
-    pub(super) fn read(metadata: &fs::Metadata) -> Option<Self> {
+    pub(super) fn path(path: &Path, metadata: &fs::Metadata) -> Option<Self> {
+        Self::new(metadata, stamp::path(path).ok()?.0)
+    }
+
+    pub(super) fn handle(file: &fs::File) -> Option<Self> {
+        Self::new(&file.metadata().ok()?, stamp::handle(file).ok()?.0)
+    }
+
+    fn new(metadata: &fs::Metadata, source: String) -> Option<Self> {
         Some(Self {
             bytes: metadata.len().try_into().ok()?,
             modified: metadata.modified().ok()?,
+            source,
         })
     }
 
@@ -127,11 +147,34 @@ pub(super) struct Record {
     pub tags: Metadata,
 }
 
-pub(super) fn lookup(
+pub(super) fn lookup_complete(
     connection: &Connection,
     path: &str,
     stamp: &FileStamp,
 ) -> Result<Option<Metadata>> {
+    let mut statement = connection.prepare_cached(
+        "SELECT title,artist,album,duration,native_metadata
+         FROM local_tag_cache WHERE path=?1 AND bytes=?2 AND modified=?3
+          AND native_metadata IS NOT NULL AND native_stamp=printf('%d:%s:%s',bytes,modified,?4)",
+    )?;
+    Ok(statement
+        .query_row(
+            params![path, stamp.bytes, stamp.modified_key(), stamp.source],
+            |row| {
+                Ok(Metadata {
+                    title: row.get(0)?,
+                    artist: row.get(1)?,
+                    album: row.get(2)?,
+                    duration: row.get(3)?,
+                    native: Some(crate::storage::native_metadata::decode(row, 4)?),
+                })
+            },
+        )
+        .optional()?)
+}
+
+#[cfg(test)]
+fn lookup(connection: &Connection, path: &str, stamp: &FileStamp) -> Result<Option<Metadata>> {
     Ok(connection
         .prepare_cached(
             "SELECT title, artist, album, duration FROM local_tag_cache
@@ -143,6 +186,7 @@ pub(super) fn lookup(
                 artist: row.get(1)?,
                 album: row.get(2)?,
                 duration: row.get(3)?,
+                native: None,
             })
         })
         .optional()?)
@@ -169,6 +213,19 @@ pub(super) fn write(connection: &Connection, records: &[Record]) -> Result<()> {
             record.tags.album,
             record.tags.duration,
         ])?;
+        if let Some(native) = &record.tags.native {
+            let mut details = connection.prepare_cached(
+                "UPDATE local_tag_cache SET native_metadata=?4,native_stamp=printf('%d:%s:%s',bytes,modified,?5)
+                 WHERE path=?1 AND bytes=?2 AND modified=?3"
+            )?;
+            details.execute(params![
+                record.path,
+                record.stamp.bytes,
+                record.stamp.modified_key(),
+                serde_json::to_string(native)?,
+                record.stamp.source,
+            ])?;
+        }
     }
     Ok(())
 }
@@ -184,6 +241,7 @@ mod tests {
             stamp: FileStamp {
                 bytes: i64::MAX,
                 modified: UNIX_EPOCH,
+                source: "fixture".into(),
             },
             tags: Metadata {
                 title: Some(title.into()),
@@ -200,7 +258,8 @@ mod tests {
                 |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
             )
             .unwrap();
-        let bytes = entry_bytes("tag");
+        let native: bool = connection.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('local_tag_cache') WHERE name='native_metadata')", [], |row| row.get(0)).unwrap();
+        let bytes = entry_bytes("tag", native);
         assert_eq!(
             tally,
             connection
@@ -267,6 +326,65 @@ mod tests {
         assert_eq!(usage(&transaction), (0, 0));
         transaction.rollback().unwrap();
         assert_eq!(usage(&connection), (1, 22));
+    }
+
+    #[test]
+    fn extended_tag_cache_is_stamp_bound_bounded_and_rebuilt_from_old_rows() {
+        use crate::storage::native_metadata::{self, NativeTrackMetadata};
+        let profile = tempfile::tempdir().unwrap();
+        let store = Store::open(profile.path()).unwrap();
+        let db = store.connect().unwrap();
+        let legacy = record("a", "Old title");
+        write(&db, &[legacy]).unwrap();
+        assert!(
+            lookup_complete(&db, "a", &record("a", "").stamp)
+                .unwrap()
+                .is_none()
+        );
+        let mut now = record("a", "New title");
+        now.tags.native = Some(NativeTrackMetadata {
+            codec: Some("flac".into()),
+            sample_rate_hz: Some(48000),
+            ..Default::default()
+        });
+        write(&db, &[now]).unwrap();
+        db.execute("INSERT INTO native_file(path,fingerprint,stamp,available) VALUES ('a','test','fixture',1)",[]).unwrap();
+        assert_eq!(native_metadata::read_all(&db).unwrap().len(), 1);
+        db.execute(
+            "UPDATE native_file SET stamp='replacement' WHERE path='a'",
+            [],
+        )
+        .unwrap();
+        assert!(native_metadata::read_all(&db).unwrap().is_empty());
+        db.execute("UPDATE native_file SET stamp='fixture' WHERE path='a'", [])
+            .unwrap();
+        assert_eq!(native_metadata::read_all(&db).unwrap().len(), 1);
+        let mut replacement = record("a", "");
+        replacement.stamp.source = "replacement".into();
+        assert!(
+            lookup_complete(&db, "a", &replacement.stamp)
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(
+            lookup_complete(&db, "a", &record("a", "").stamp)
+                .unwrap()
+                .unwrap()
+                .native
+                .unwrap()
+                .sample_rate_hz,
+            Some(48000)
+        );
+        assert!(usage(&db).1 > 128);
+        db.execute(
+            "UPDATE local_tag_cache SET bytes=44, modified='new' WHERE path='a'",
+            [],
+        )
+        .unwrap();
+        assert!(native_metadata::read_all(&db).unwrap().is_empty());
+        db.execute("DELETE FROM local_tag_cache WHERE path='a'", [])
+            .unwrap();
+        assert_eq!(usage(&db), (0, 0));
     }
 
     #[test]

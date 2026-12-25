@@ -63,6 +63,41 @@ fn year(row: &Value) -> Option<u32> {
         .filter(|n| (1000..=9999).contains(n))
 }
 
+fn valid_release_date(date: &str) -> bool {
+    let parts: Vec<&str> = date.split('-').collect();
+    if parts.len() > 3
+        || parts[0].len() != 4
+        || !parts.iter().all(|p| p.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return false;
+    }
+    let Some(year) = parts[0]
+        .parse::<u32>()
+        .ok()
+        .filter(|n| (1000..=9999).contains(n))
+    else {
+        return false;
+    };
+    let Some(month) = parts.get(1) else {
+        return true;
+    };
+    let Some(month) = month
+        .parse::<u32>()
+        .ok()
+        .filter(|n| month.len() == 2 && (1..=12).contains(n))
+    else {
+        return false;
+    };
+    let Some(day) = parts.get(2) else { return true };
+    let max = match month {
+        4 | 6 | 9 | 11 => 30,
+        2 if year.is_multiple_of(400) || year.is_multiple_of(4) && !year.is_multiple_of(100) => 29,
+        2 => 28,
+        _ => 31,
+    };
+    day.len() == 2 && day.parse::<u32>().is_ok_and(|d| (1..=max).contains(&d))
+}
+
 pub(super) fn hit(entity: Entity, row: &Value) -> Option<CatalogHit> {
     let link = entity.link(row["id"].as_str()?)?;
     let title = text(
@@ -75,6 +110,11 @@ pub(super) fn hit(entity: Entity, row: &Value) -> Option<CatalogHit> {
     let mut item = CatalogHit::new(link, title);
     item.artists = credits(row);
     item.year = year(row);
+    item.release_date = row["first-release-date"]
+        .as_str()
+        .or_else(|| row["date"].as_str())
+        .filter(|s| valid_release_date(s))
+        .map(str::to_owned);
     item.identities
         .push((entity.scheme(), item.link.id.clone()));
     item.edition = match entity {
@@ -174,6 +214,12 @@ fn disc_tracks(
         }
         item.album = text(&release["title"]);
         item.disc_track = Some((n, pos));
+        if let Some(id) = row["id"]
+            .as_str()
+            .and_then(crate::music::identity::normalize_mbid)
+        {
+            item.identities.push((IdentityScheme::ReleaseTrackMbid, id));
+        }
         if tracks.insert(pos, item).is_some() {
             return None;
         }

@@ -59,6 +59,9 @@
 ## Медиа и интерфейс
 
 - [Torrent Acquisition](media/torrent-acquisition.md) — разрешённый закрытый транспорт, валидация и импорт (TIM-185/186).
+- [Native Intelligent Music Library](media/native-library.md) — управление локальной коллекцией без отдельного сервера.
+- [Локальные подписки и качество изданий](media/native-release-watch.md)
+- [Сопоставление файлов и изданий](domain/native-file-matching.md)
 - [Локальная медиатека](media/local-library.md) — наблюдатель, инкрементальная индексация.
 - [Умные плейлисты](media/smart-playlists.md) — правила и обновляемая выборка медиатеки.
 - [Рекомендации и автопродолжение](media/recommendations.md) — подборки, очереди и фильтр «Антислоп».
@@ -95,6 +98,7 @@
 - [Происхождение бинаря и handoff](quality/artifact-provenance.md) — target worktree, SHA-256, свежесть и продолжение без истории чата.
 - [Аудит резервных stash и ветки wip](quality/backup-audit-2026-12-07.md) — классификация уникальных и устаревших изменений без восстановления.
 - [Стратегия тестирования](quality/testing-strategy.md)
+- [Приёмка встроенной музыкальной медиатеки](quality/native-library-acceptance.md)
 - [Аудит компонентов](quality/license-audit.md) — анализаторы, модели, FFmpeg/libmpv и Madok.Media: технические факты, наличие уведомлений/исходников и вопросы владельцу.
 - [Матрица нативных экранов](quality/visual-matrix.md) — 17 классов × 7 состояний, доказательства и инвалидация после 2026-12-03.
 - [Остаточные нативные сценарии](quality/native-scenarios.md) — команды, доказательства и статусы NOT VERIFIED/OPEN на текущей базе.

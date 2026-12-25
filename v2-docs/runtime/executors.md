@@ -29,6 +29,7 @@ sources:
   - app2/src/ui/settings/genius.rs
   - app2/src/ui.rs
   - app2/src/ui/history/jobs.rs
+  - app2/src/ui/music/search/dispatch.rs
   - app2/src/ui/music.rs
   - app2/src/ui/player.rs
   - app2/src/ui/player/queue_resume.rs
@@ -237,6 +238,8 @@ cx.background_executor().spawn(async move { work() }).await;
   [Команды в комнате](../gui/desktop-controls.md#команды-в-общей-комнате).
 
 ## Invariants
+
+- В поиске музыки сохранённые результаты читаются на пуле БД и публикуются до очереди сетевого пула. Локальный запрос завершается без сетевого воркера; явный поиск по всем источникам затем использует только разрешённые удалённые каталоги. Недоступный сервер не отменяет уже найденный локальный файл, а отмена запроса не переносит результат в другую область.
 
 - Foreground: только состояние, layout, ввод и рендер.
 - SQLite, файлы, HTTP и декодирование не выполняются в `Render` и в

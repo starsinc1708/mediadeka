@@ -76,3 +76,56 @@ fn cancelled_and_oversized_results_never_become_warm_snapshots() {
     }
     assert_eq!(calls.get(), 2);
 }
+
+#[test]
+fn persisted_edition_is_not_cut_back_to_the_network_preview_limit() {
+    let id = "00000000-0000-4000-8000-000000000057";
+    let link = PublicLink {
+        platform: "musicbrainz".into(),
+        kind: ObjectKind::Album,
+        id: id.into(),
+        url: format!("https://musicbrainz.org/release/{id}"),
+    };
+    let mut album = CatalogHit::new(link.clone(), "Box set".into());
+    let mut related = Vec::new();
+    for n in 1..=513 {
+        let id = format!("00000000-0000-4000-8000-{n:012x}");
+        let mut track = CatalogHit::new(
+            PublicLink {
+                platform: "musicbrainz".into(),
+                kind: ObjectKind::Track,
+                url: format!("https://musicbrainz.org/recording/{id}"),
+                id,
+            },
+            format!("Track {n}"),
+        );
+        track.disc_track = Some((1, n));
+        album.tracklist.push(track.title.clone());
+        related.push(track)
+    }
+    let raw = CatalogDetail {
+        item: album,
+        related,
+        partial: false,
+    };
+    let bounded = clean_detail(
+        raw.clone(),
+        CatalogSource::MusicBrainz,
+        &link,
+        super::super::pages::DETAIL_LIMIT,
+    )
+    .unwrap();
+    assert!(bounded.partial);
+    let whole = clean_detail(
+        raw,
+        CatalogSource::MusicBrainz,
+        &link,
+        crate::storage::native_catalog::MAX_ITEMS + 64,
+    )
+    .unwrap();
+    assert!(!whole.partial);
+    assert_eq!(
+        (whole.item.tracklist.len(), whole.related.len()),
+        (513, 513)
+    );
+}

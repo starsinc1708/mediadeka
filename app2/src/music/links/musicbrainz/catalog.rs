@@ -13,7 +13,9 @@ use crate::{
 };
 
 mod discogs;
+mod native;
 mod rows;
+pub(crate) use native::fetch_native_page;
 
 const API: &str = "https://musicbrainz.org/ws/2/";
 const WEBSITE: &str = "https://musicbrainz.org";
