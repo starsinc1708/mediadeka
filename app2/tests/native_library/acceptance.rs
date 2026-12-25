@@ -5,7 +5,11 @@ mod fixture;
 #[path = "migration.rs"]
 mod migration;
 
-use std::{fs, path::Path, sync::atomic::AtomicBool};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::atomic::AtomicBool,
+};
 
 use crate::{
     music::likes::LikeIdentity,
@@ -14,11 +18,17 @@ use crate::{
     storage::Store,
 };
 
-fn track_file(track: &crate::playlist::PlaylistTrack) -> &Path {
+fn track_file(track: &crate::playlist::PlaylistTrack) -> PathBuf {
     let Some(Media::File(path)) = &track.media else {
         panic!("expected local playback target")
     };
-    path
+    path.canonicalize().unwrap()
+}
+
+fn refers_to_path(actual: &Path, expected: &Path) -> bool {
+    actual
+        .canonicalize()
+        .is_ok_and(|canonical| canonical == expected)
 }
 
 #[test]
@@ -38,6 +48,7 @@ fn rename_replacement_disconnect_and_reopen_preserve_personal_state() {
     let (id, _) = store.connect_local_folder(&mount, &cancel, |_| {}).unwrap();
     let key = PlaylistKey::Local(id);
     let initial = store.local_playlist(id).unwrap().unwrap().tracks.remove(0);
+    assert_eq!(track_file(&initial), first);
     store
         .set_local_like(
             &LikeIdentity::from_track(&key, &initial).unwrap(),
@@ -53,7 +64,7 @@ fn rename_replacement_disconnect_and_reopen_preserve_personal_state() {
         .native_inventory_files()
         .unwrap()
         .into_iter()
-        .find(|f| f.path == first && f.available)
+        .find(|f| refers_to_path(&f.path, &first) && f.available)
         .unwrap()
         .file_id;
     fs::rename(&first, &moved).unwrap();
@@ -62,10 +73,10 @@ fn rename_replacement_disconnect_and_reopen_preserve_personal_state() {
     store.rescan_local_folder(id, &mount, &cancel).unwrap();
     let rows = store.native_inventory_files().unwrap();
     assert_eq!(rows.iter().filter(|f| f.available).count(), 1);
-    assert!(
-        rows.iter()
-            .any(|f| f.file_id == identity && f.path == moved && f.available && f.root_online)
-    );
+    assert!(rows.iter().any(|f| f.file_id == identity
+        && refers_to_path(&f.path, &moved)
+        && f.available
+        && f.root_online));
     let likes = store.local_liked_tracks().unwrap();
     let history = store.listening_history().unwrap();
     assert_eq!((likes.len(), history.len()), (1, 1));
@@ -97,11 +108,11 @@ fn rename_replacement_disconnect_and_reopen_preserve_personal_state() {
     let rows = store.native_inventory_files().unwrap();
     assert!(
         rows.iter()
-            .any(|f| f.path == moved && f.available && f.file_id != identity)
+            .any(|f| refers_to_path(&f.path, &moved) && f.available && f.file_id != identity)
     );
     assert!(
         rows.iter()
-            .any(|f| f.path == first && f.available && f.file_id == identity)
+            .any(|f| refers_to_path(&f.path, &first) && f.available && f.file_id == identity)
     );
     assert_eq!(track_file(&store.local_liked_tracks().unwrap()[0]), first);
     assert_eq!(
@@ -143,7 +154,7 @@ fn unique_move_across_physical_filesystems() {
         .native_inventory_files()
         .unwrap()
         .into_iter()
-        .find(|f| f.path == old && f.available)
+        .find(|f| refers_to_path(&f.path, &old) && f.available)
         .unwrap()
         .file_id;
     fs::copy(&old, &new).unwrap();
@@ -152,8 +163,8 @@ fn unique_move_across_physical_filesystems() {
     store.rescan_local_folder(b, &target, &cancel).unwrap();
     let rows = store.native_inventory_files().unwrap();
     assert_eq!(rows.iter().filter(|f| f.available).count(), 3);
-    assert!(
-        rows.iter()
-            .any(|f| f.file_id == identity && f.path == new && f.available && f.root_online)
-    );
+    assert!(rows.iter().any(|f| f.file_id == identity
+        && refers_to_path(&f.path, &new)
+        && f.available
+        && f.root_online));
 }

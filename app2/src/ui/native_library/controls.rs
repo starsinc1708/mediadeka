@@ -59,6 +59,7 @@ impl MainView {
         let enable = snapshot.is_some() && state.write.is_none() && state.read.is_none();
         let button = self
             .watch_button("native-follow", label, cx)
+            .tab_order(34)
             .disabled(!enable)
             .on_click(cx.listener(move |view, _, _, cx| {
                 let id = id.clone();
