@@ -14,6 +14,7 @@ mod history;
 mod home_cache;
 mod interface_language;
 pub(crate) mod library_projection;
+pub(crate) mod lidarr;
 mod likes;
 mod listening_integrations;
 mod listening_stats;
@@ -299,6 +300,7 @@ const MIGRATIONS: &[&[&str]] = &[
     &[native_metadata::MIGRATION],
     &[native_catalog::MIGRATION],
     &[native_watch::MIGRATION],
+    &[lidarr::MIGRATION],
 ];
 
 #[derive(Clone, Debug)]
@@ -1290,6 +1292,7 @@ fn target(provider: ProviderId, reference: &str) -> Result<String> {
 
 fn target_for_service(service: &str, reference: &str) -> Result<String> {
     if service != genius::SERVICE
+        && service != lidarr::SERVICE
         && !listening_integrations::is_listening_service(service)
         && parse_provider(service).is_none()
     {

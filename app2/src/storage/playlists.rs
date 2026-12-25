@@ -2,6 +2,7 @@ mod acquired;
 mod exports;
 mod folders;
 mod imports;
+mod lidarr;
 pub(super) mod membership;
 
 use crate::tr;

@@ -12,14 +12,23 @@ pub(crate) enum CatalogSource {
     ITunes,
     Deezer,
     Discogs,
+    Lidarr,
 }
 
 impl CatalogSource {
-    pub(super) const ALL: [Self; 4] =
+    pub(super) const PUBLIC: [Self; 4] =
         [Self::MusicBrainz, Self::ITunes, Self::Deezer, Self::Discogs];
+
+    pub(super) fn active(lidarr_configured: bool) -> Vec<Self> {
+        Self::PUBLIC
+            .into_iter()
+            .chain(lidarr_configured.then_some(Self::Lidarr))
+            .collect()
+    }
 
     pub(crate) fn name(self) -> &'static str {
         match self {
+            Self::Lidarr => "Lidarr",
             Self::MusicBrainz => "MusicBrainz",
             Self::ITunes => "iTunes",
             Self::Deezer => "Deezer",
@@ -94,6 +103,7 @@ impl CatalogSource {
         stop: &AtomicBool,
     ) -> CatalogResult<Vec<CatalogHit>> {
         match self {
+            Self::Lidarr => Err(CatalogError::Missing),
             Self::MusicBrainz => mb::search(kind, query, region, stop),
             Self::ITunes => itunes_catalog::search(kind, query, region, stop),
             Self::Deezer => deezer_catalog::search(kind, query, region, stop),
@@ -108,6 +118,7 @@ impl CatalogSource {
         stop: &AtomicBool,
     ) -> CatalogResult<CatalogDetail> {
         match self {
+            Self::Lidarr => Err(CatalogError::Missing),
             Self::MusicBrainz => mb::detail(link, region, stop),
             Self::ITunes => itunes_catalog::detail(link, region, stop),
             Self::Deezer => deezer_catalog::detail(link, region, stop),

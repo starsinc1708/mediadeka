@@ -1,5 +1,4 @@
 use std::{
-    array,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -15,7 +14,6 @@ use super::{
 
 pub(super) const CANCEL_POLL: Duration = Duration::from_millis(40);
 type Rows = Vec<(usize, CatalogHit)>;
-const LANES: usize = CatalogSource::ALL.len();
 
 struct CancelOnDrop(Arc<AtomicBool>);
 
@@ -26,6 +24,7 @@ impl Drop for CancelOnDrop {
 }
 
 pub(super) fn progressive_with(
+    sources: Vec<CatalogSource>,
     terms: &SearchQuery,
     stop: &AtomicBool,
     budget: Duration,
@@ -39,8 +38,8 @@ pub(super) fn progressive_with(
     let deadline = Instant::now() + budget;
     let cancel = CancelOnDrop(Arc::new(AtomicBool::new(false)));
     let load = Arc::new(load);
-    let (tx, rx) = mpsc::sync_channel(LANES);
-    for (index, source) in CatalogSource::ALL.into_iter().enumerate() {
+    let (tx, rx) = mpsc::sync_channel(sources.len());
+    for (index, source) in sources.iter().copied().enumerate() {
         let cancelled = cancel.0.clone();
         let load = Arc::clone(&load);
         let done = tx.clone();
@@ -65,7 +64,7 @@ pub(super) fn progressive_with(
         }
     }
     drop(tx);
-    let mut lanes: [Option<CatalogResult<Rows>>; LANES] = array::from_fn(|_| None);
+    let mut lanes: Vec<Option<CatalogResult<Rows>>> = vec![None; sources.len()];
     let mut ranking = Vec::new();
     while lanes.iter().any(Option::is_none) && !stop.load(Ordering::Acquire) {
         let remaining = deadline.saturating_duration_since(Instant::now());
@@ -106,10 +105,16 @@ pub(super) fn progressive_with(
         if !stop.load(Ordering::Acquire) {
             let failures = lanes
                 .iter()
-                .zip(CatalogSource::ALL)
+                .zip(sources.iter().copied())
                 .filter_map(|(lane, source)| match lane {
                     Some(Err(CatalogError::Cancelled)) => None,
                     Some(Err(error)) => Some((source, error.clone())),
+                    Some(Ok(rows))
+                        if source == CatalogSource::Lidarr
+                            && rows.iter().any(|(_, hit)| hit.lidarr_managed) =>
+                    {
+                        Some((source, CatalogError::Unavailable))
+                    }
                     _ => None,
                 })
                 .collect();

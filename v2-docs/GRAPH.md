@@ -20,6 +20,7 @@ flowchart TD
     auth[integrations.authentication]
     http[integrations.http-transport]
     openSubsonic[integrations.opensubsonic]
+    lidarr[integrations.lidarr]
     spotifyConnect[integrations.spotify-connect]
     listenBrainz[integrations.listenbrainz]
     musicbrainz[integrations.musicbrainz]
@@ -140,6 +141,11 @@ flowchart TD
     openSubsonic --> http
     openSubsonic --> database
     openSubsonic --> credentials
+    lidarr --> http
+    lidarr --> auth
+    lidarr --> credentials
+    library --> lidarr
+    localSearch --> lidarr
     spotifyConnect --> provider
     spotifyConnect --> auth
     spotifyConnect --> http

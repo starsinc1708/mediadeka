@@ -9,6 +9,7 @@ mod connections;
 mod genius;
 mod integrations;
 mod language;
+mod lidarr;
 mod lyrics_typography;
 mod network_diagnostics;
 mod offline_storage;
@@ -43,6 +44,7 @@ pub(super) use appearance::menus::Samples as EditorialMenuSamples;
 pub(super) use genius::GeniusSettings;
 pub(super) use integrations::IntegrationControls;
 pub(super) use language::{LanguageSettings, install_language};
+pub(super) use lidarr::LidarrSettings;
 pub(super) use offline_storage::refresh as refresh_offline_storage;
 pub(super) use profile_preferences::ProfileControls;
 pub(super) use public_catalog::PublicCatalogSettings;
@@ -504,6 +506,7 @@ impl MainView {
                 ),
             Section::Connections => presentation::stack()
                 .child(self.connection_services(home, interactive, compact, cx))
+                .child(self.lidarr_settings(interactive, cx))
                 .child(self.genius_settings(interactive, cx))
                 .child(self.listening_integration_settings(interactive, cx)),
             Section::About => presentation::stack()
