@@ -8,7 +8,7 @@ use crate::{
     state::{ActiveSession, HomeContent, HomeView, Intent, Screen},
     ui::workspace::Route,
 };
-use gpui::{TestAppContext, VisualTestContext, px, size};
+use gpui::{InputEvent as _, KeyUpEvent, Keystroke, TestAppContext, px, size};
 
 #[test]
 fn narrow_guest_can_follow_exact_edition_by_keyboard_without_audio_or_network() {
@@ -68,10 +68,16 @@ fn narrow_guest_can_follow_exact_edition_by_keyboard_without_audio_or_network() 
         })
         .unwrap();
     context.run_until_parked();
-    w.update(&mut context, |_, window, cx| window.focus(&focus, cx))
-        .unwrap();
-    let mut visual = VisualTestContext::from_window(w.into(), &context);
-    visual.simulate_keystrokes("enter");
+    w.update(&mut context, |v, window, cx| {
+        assert!(matches!(v.workspace.routes.current(), Route::PublicMusic { link: current } if current.same_address(&link)));
+        window.focus(&focus, cx);
+        window.draw(cx).clear(cx);
+        assert!(focus.is_focused(window));
+        let enter = Keystroke::parse("enter").unwrap();
+        window.dispatch_keystroke(enter.clone(), cx);
+        window.dispatch_event(KeyUpEvent { keystroke: enter }.to_platform_input(), cx);
+    })
+    .unwrap();
     context.run_until_parked();
     let watches = store.native_watches().unwrap();
     assert_eq!(watches.len(), 1);
@@ -84,9 +90,18 @@ fn narrow_guest_can_follow_exact_edition_by_keyboard_without_audio_or_network() 
     );
     assert!(store.accounts().unwrap().is_empty());
     assert!(store.native_watch_local_paths(mbid).unwrap().is_empty());
-    w.update(&mut context, |_, window, cx| window.focus(&focus, cx))
-        .unwrap();
-    visual.simulate_keystrokes("enter");
+    w.update(&mut context, |v, window, cx| {
+        let snapshot = v.native_library.snapshot.as_ref().unwrap();
+        assert_eq!(snapshot.watches.len(), 1);
+        assert!(v.native_library.read.is_none() && v.native_library.write.is_none());
+        window.focus(&focus, cx);
+        window.draw(cx).clear(cx);
+        assert!(focus.is_focused(window));
+        let enter = Keystroke::parse("enter").unwrap();
+        window.dispatch_keystroke(enter.clone(), cx);
+        window.dispatch_event(KeyUpEvent { keystroke: enter }.to_platform_input(), cx);
+    })
+    .unwrap();
     context.run_until_parked();
     assert!(store.native_watches().unwrap().is_empty());
 }
