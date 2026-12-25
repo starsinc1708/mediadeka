@@ -47,6 +47,16 @@ pub(super) fn clear() {
     cache.clear();
 }
 
+pub(super) fn forget_native_page(link: &PublicLink) {
+    CACHE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .retain(|entry| {
+            !(entry.key.source == CatalogSource::MusicBrainz
+                && matches!(&entry.key.op, Operation::Detail(old) if old==link))
+        });
+}
+
 pub(super) fn project_relations(rows: &mut [(usize, CatalogHit)], market: &str) {
     let now = Instant::now();
     let cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
@@ -125,6 +135,7 @@ fn perform(
             check_cancelled(stop)?;
             if let Ok(data) = &result
                 && retain
+                && !matches!(data,Payload::Detail(page) if page.related.len()>super::pages::DETAIL_LIMIT || page.item.tracklist.len()>super::pages::DETAIL_LIMIT)
                 && let Ok(encoded) = serde_json::to_vec(data)
                 && encoded.len() <= 256 * 1024
             {
@@ -210,33 +221,56 @@ pub(super) fn detail(
         Operation::Detail(link.clone()),
         stop,
         || {
-            let detail = source.detail(link, market, stop)?;
-            if !detail.item.link.same_address(link)
-                || (source == CatalogSource::MusicBrainz && detail.item.link.url != link.url)
+            let (detail, limit) = if source == CatalogSource::MusicBrainz
+                && matches!(link.kind, ObjectKind::Artist | ObjectKind::Album)
+                && let Ok(store) = super::Store::open_default()
             {
-                return Err(CatalogError::Missing);
-            }
-            let raw_titles = detail.item.tracklist.len();
-            let raw_related = detail.related.len();
-            let item = rank::clean(detail.item, source).ok_or(CatalogError::Missing)?;
-            let related: Vec<_> = detail
-                .related
-                .into_iter()
-                .take(super::pages::DETAIL_LIMIT)
-                .filter_map(|x| rank::clean(x, source))
-                .collect();
-            let partial =
-                detail.partial || related.len() < raw_related || item.tracklist.len() < raw_titles;
-            Ok(Payload::Detail(Box::new(CatalogDetail {
-                item,
-                related,
-                partial,
-            })))
+                (
+                    super::native::detail(&store, link, stop)?,
+                    crate::storage::native_catalog::MAX_ITEMS + 64,
+                )
+            } else {
+                (
+                    source.detail(link, market, stop)?,
+                    super::pages::DETAIL_LIMIT,
+                )
+            };
+            clean_detail(detail, source, link, limit).map(|page| Payload::Detail(Box::new(page)))
         },
     )? {
         Payload::Detail(detail) => Ok(*detail),
         _ => Err(CatalogError::Unavailable),
     }
+}
+
+fn clean_detail(
+    detail: CatalogDetail,
+    source: CatalogSource,
+    link: &PublicLink,
+    limit: usize,
+) -> CatalogResult<CatalogDetail> {
+    if !detail.item.link.same_address(link)
+        || (source == CatalogSource::MusicBrainz && detail.item.link.url != link.url)
+    {
+        return Err(CatalogError::Missing);
+    }
+    let raw_titles = detail.item.tracklist.len();
+    let raw_related = detail.related.len();
+    let item = rank::clean_with_tracklist_limit(detail.item, source, limit)
+        .ok_or(CatalogError::Missing)?;
+    let related: Vec<_> = detail
+        .related
+        .into_iter()
+        .take(limit)
+        .filter_map(|x| rank::clean(x, source))
+        .collect();
+    let partial =
+        detail.partial || related.len() < raw_related || item.tracklist.len() < raw_titles;
+    Ok(CatalogDetail {
+        item,
+        related,
+        partial,
+    })
 }
 
 #[cfg(test)]

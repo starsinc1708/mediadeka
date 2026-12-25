@@ -5,7 +5,10 @@ pub(in crate::storage) use cache::{
     install_budget as install_tag_cache_budget,
 };
 
-use crate::{tr, trf};
+use crate::{
+    storage::native_metadata::{self, NativeTrackMetadata},
+    tr, trf,
+};
 
 use std::{
     borrow::Cow,
@@ -17,9 +20,7 @@ use std::{
 };
 
 use lofty::{
-    config::ParseOptions,
     file::{AudioFile as _, TaggedFileExt as _},
-    probe::Probe,
     tag::Accessor as _,
 };
 use rusqlite::{Connection, params};
@@ -51,6 +52,7 @@ pub(super) const TAG_CACHE_MIGRATION: &str = cache::MIGRATION;
 
 #[derive(Clone, Default)]
 struct Metadata {
+    native: Option<NativeTrackMetadata>,
     title: Option<String>,
     artist: Option<String>,
     album: Option<String>,
@@ -146,15 +148,23 @@ pub(super) fn stage_acquired_track(
 ) -> Result<Option<String>> {
     let path = display_path(path);
     let name = path.to_str().ok_or(StoreError::InvalidData)?;
+    let stamp = cache::FileStamp::handle(file);
     let mut reader = BufReader::new(file);
     reader.rewind()?;
-    let parsed = Probe::new(reader)
-        .guess_file_type()?
-        .read()
+    let (parsed, codec) = native_metadata::parser::probe_reader(reader, true)
         .map_err(|error| StoreError::Io(io::Error::new(io::ErrorKind::InvalidData, error)))?;
-    let metadata = metadata(&parsed);
+    let metadata = metadata(&parsed, codec);
     let cover = crate::acquisition::import::cover_digest(&parsed);
     stage(connection, cancelled, &mut |_| {}, |scan| {
+        if let Some(stamp) = stamp
+            && cache::FileStamp::handle(file).as_ref() == Some(&stamp)
+        {
+            scan.cache_writes.push(cache::Record {
+                path: name.to_owned(),
+                stamp,
+                tags: metadata.clone(),
+            });
+        }
         scan.push(
             Track {
                 path: name.to_owned(),
@@ -194,6 +204,12 @@ pub(super) fn stage_changes(
         {
             scan.playlist = Some(_playlist);
         }
+        let stored_root = scan.connection.query_row(
+            "SELECT path FROM local_playlist_folder WHERE playlist_id=?1",
+            [_playlist],
+            |r| r.get::<_, String>(0),
+        )?;
+        scan.boundary = Some(fs::canonicalize(stored_root)?);
         for dir in dirs {
             check_cancelled(cancelled)?;
             scan.read_folder(dir, true)?;
@@ -203,8 +219,11 @@ pub(super) fn stage_changes(
             if !is_audio_path(file) {
                 continue;
             }
-            if let Ok(track) = scan.read_track(file, false, true) {
-                scan.push(track, file, None)?;
+            match scan.read_track(file, false, true) {
+                Ok(track) => scan.push(track, file, None)?,
+                Err(StoreError::LocalChangeRejected) => (),
+                Err(StoreError::ImportCancelled) => return Err(StoreError::ImportCancelled),
+                Err(_) => scan.incomplete = true,
             }
         }
         Ok(())
@@ -224,6 +243,7 @@ pub(super) fn stage_folder(
         {
             scan.playlist = _playlist;
         }
+        scan.boundary = Some(fs::canonicalize(folder)?);
         scan.read_folder(folder, true)
     })?;
     Ok(!staged.incomplete)
@@ -251,6 +271,7 @@ fn stage(
         #[cfg(target_os = "linux")]
         playlist: None,
         protected,
+        boundary: None,
         connection,
         cancelled,
         progress,
@@ -275,6 +296,7 @@ struct Scan<'a> {
     #[cfg(target_os = "linux")]
     playlist: Option<i64>,
     protected: Option<PathBuf>,
+    boundary: Option<PathBuf>,
     connection: &'a mut Connection,
     cancelled: &'a AtomicBool,
     progress: &'a mut dyn FnMut(ImportProgress),
@@ -295,6 +317,7 @@ impl Scan<'_> {
     }
 
     fn read_folder(&mut self, root: &Path, connected: bool) -> Result<()> {
+        let boundary = self.boundary.clone();
         let mut files = Vec::new();
         let mut aliases = HashMap::<PathBuf, PathBuf>::new();
         let mut directories = vec![(root.to_path_buf(), 0usize)];
@@ -305,9 +328,15 @@ impl Scan<'_> {
                 continue;
             }
             let directory = fs::canonicalize(&directory).unwrap_or(directory);
+            if depth >= MAX_FOLDER_DEPTH {
+                self.incomplete |= connected;
+                continue;
+            }
             if self.is_protected(&directory)
+                || boundary
+                    .as_ref()
+                    .is_some_and(|root| !directory.starts_with(root))
                 || !visited.insert(directory.clone())
-                || depth >= MAX_FOLDER_DEPTH
             {
                 continue;
             }
@@ -361,6 +390,12 @@ impl Scan<'_> {
                         let Ok(target) = fs::canonicalize(&path) else {
                             continue;
                         };
+                        if boundary
+                            .as_ref()
+                            .is_some_and(|root| !target.starts_with(root))
+                        {
+                            continue;
+                        }
                         match aliases.entry(target) {
                             Entry::Occupied(mut entry) => {
                                 if &path < entry.get() {
@@ -399,8 +434,11 @@ impl Scan<'_> {
             check_cancelled(self.cancelled)?;
             // One file that vanished or cannot be opened must not discard the
             // rest of the folder.
-            if let Ok(track) = self.read_track(&path, false, true) {
-                self.push(track, &path, None)?;
+            match self.read_track(&path, false, true) {
+                Ok(track) => self.push(track, &path, None)?,
+                Err(StoreError::LocalChangeRejected) => (),
+                Err(StoreError::ImportCancelled) => return Err(StoreError::ImportCancelled),
+                Err(_) => self.incomplete |= connected,
             }
         }
         Ok(())
@@ -415,7 +453,13 @@ impl Scan<'_> {
         }
         let (absolute, file) = match fs::canonicalize(path) {
             Ok(absolute) => {
-                if folder_scan && self.is_protected(&absolute) {
+                if folder_scan
+                    && (self.is_protected(&absolute)
+                        || self
+                            .boundary
+                            .as_ref()
+                            .is_some_and(|root| !absolute.starts_with(root)))
+                {
                     return Err(StoreError::LocalChangeRejected);
                 }
                 let file = fs::metadata(&absolute)?;
@@ -462,32 +506,31 @@ impl Scan<'_> {
     }
 
     fn tags(&mut self, path: &Path, key: &str, file: &fs::Metadata) -> Result<Metadata> {
-        let stamp = cache::FileStamp::read(file);
+        let stamp = cache::FileStamp::path(path, file);
         if let Some(stamp) = &stamp
-            && let Some(metadata) = cache::lookup(self.connection, key, stamp)?
+            && let Some(metadata) = cache::lookup_complete(self.connection, key, stamp)?
         {
             self.reused += 1;
             return Ok(metadata);
         }
-        let Some(tags) = probe(path) else {
-            // Files without readable tags still open through the player.
-            self.unreadable += 1;
-            return Ok(Metadata::default());
-        };
-        if let Some(stamp) = stamp
-            && fs::metadata(path)
-                .ok()
-                .and_then(|file| cache::FileStamp::read(&file))
-                .as_ref()
-                == Some(&stamp)
-        {
-            self.cache_writes.push(cache::Record {
-                path: key.to_owned(),
-                stamp,
-                tags: tags.clone(),
-            });
+        let result = inspect_tags(path);
+        if let Some((observed, tags)) = result {
+            if let Some(stamp) = observed {
+                self.cache_writes.push(cache::Record {
+                    path: key.to_owned(),
+                    stamp,
+                    tags: tags.clone(),
+                });
+            } else {
+                self.connection
+                    .execute("DELETE FROM local_tag_cache WHERE path=?1", [key])?;
+            }
+            return Ok(tags);
         }
-        Ok(tags)
+        self.unreadable += 1;
+        self.connection
+            .execute("DELETE FROM local_tag_cache WHERE path=?1", [key])?;
+        Ok(Metadata::default())
     }
 
     fn push(&mut self, mut track: Track, path: &Path, history: Option<Metadata>) -> Result<()> {
@@ -711,20 +754,22 @@ fn resolve_exported_audio(
         .ok_or_else(|| input_error(path, tr!("playlist-backend.import.path-encoding")))
 }
 
-fn probe(path: &Path) -> Option<Metadata> {
-    let file = Probe::open(path)
-        .map(|probe| probe.options(ParseOptions::new().read_cover_art(false)))
-        .and_then(Probe::read)
-        .ok()?;
-    Some(metadata(&file))
+fn inspect_tags(path: &Path) -> Option<(Option<cache::FileStamp>, Metadata)> {
+    let source = File::open(path).ok()?;
+    let before = cache::FileStamp::handle(&source);
+    let (file, codec) =
+        native_metadata::parser::probe_reader(BufReader::new(&source), false).ok()?;
+    let after = cache::FileStamp::handle(&source);
+    (before == after).then(|| (after, metadata(&file, codec)))
 }
 
-fn metadata(file: &lofty::file::TaggedFile) -> Metadata {
+fn metadata(file: &lofty::file::TaggedFile, codec: Option<&str>) -> Metadata {
     let tags = file.primary_tag().into_iter().chain(file.tags());
     let duration = u32::try_from(file.properties().duration().as_secs())
         .ok()
         .filter(|seconds| *seconds > 0);
     Metadata {
+        native: Some(native_metadata::parser::extract(file, codec)),
         title: tags.clone().find_map(|tag| nonempty(tag.title())),
         artist: tags.clone().find_map(|tag| nonempty(tag.artist())),
         album: tags.clone().find_map(|tag| nonempty(tag.album())),
@@ -783,6 +828,99 @@ fn input_error(path: &Path, issue: &str) -> StoreError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_metadata_first_import_reuses_measured_tags_and_invalidates_changed_bytes() {
+        let home = tempfile::tempdir().unwrap();
+        let music = tempfile::tempdir().unwrap();
+        let path = music.path().join("sample.wav");
+        super::super::tests::write_wave(&path);
+        let store = crate::storage::Store::open(home.path()).unwrap();
+        let mut connection = store.connect().unwrap();
+        let mut reused = 0;
+        let scan = |connection: &mut Connection, reused: &mut usize| {
+            let staged = stage_tracks(
+                connection,
+                std::slice::from_ref(&path),
+                &AtomicBool::new(false),
+                &mut |p| {
+                    if let ImportProgress::Reading { reused: n, .. } = p {
+                        *reused = n;
+                    }
+                },
+            )
+            .unwrap();
+            assert_eq!(staged.count, 1);
+            connection
+                .execute_batch("DROP TABLE temp.import_track")
+                .unwrap();
+        };
+        scan(&mut connection, &mut reused);
+        assert_eq!(reused, 0);
+        let key = fs::canonicalize(&path).unwrap();
+        let display = display_path(&key);
+        let key = display.to_str().unwrap();
+        assert_eq!(
+            native_metadata::read(&connection, key)
+                .unwrap()
+                .unwrap()
+                .codec
+                .as_deref(),
+            Some("pcm")
+        );
+        scan(&mut connection, &mut reused);
+        assert_eq!(reused, 1);
+        let stamp = crate::storage::native_inventory::stamp::path(&path)
+            .unwrap()
+            .0;
+        connection
+            .execute(
+                "INSERT INTO native_file(path,stamp,fingerprint,available) VALUES (?1,?2,'test',1)",
+                params![key, stamp],
+            )
+            .unwrap();
+        assert_eq!(native_metadata::read_all(&connection).unwrap().len(), 1);
+        let before = fs::metadata(&path).unwrap();
+        let replacement_path = music.path().join("replacement.wav");
+        let mut bytes = fs::read(&path).unwrap();
+        let title = bytes.windows(5).position(|w| w == b"Tones").unwrap();
+        bytes[title..title + 5].copy_from_slice(b"Other");
+        fs::write(&replacement_path, bytes).unwrap();
+        File::options()
+            .write(true)
+            .open(&replacement_path)
+            .unwrap()
+            .set_times(fs::FileTimes::new().set_modified(before.modified().unwrap()))
+            .unwrap();
+        fs::remove_file(&path).unwrap();
+        fs::rename(&replacement_path, &path).unwrap();
+        let after = fs::metadata(&path).unwrap();
+        assert_eq!(
+            (after.len(), after.modified().unwrap()),
+            (before.len(), before.modified().unwrap())
+        );
+        assert!(native_metadata::read(&connection, key).unwrap().is_none());
+        let new_stamp = crate::storage::native_inventory::stamp::path(&path)
+            .unwrap()
+            .0;
+        assert_ne!(stamp, new_stamp);
+        connection
+            .execute(
+                "UPDATE native_file SET stamp=?1 WHERE path=?2",
+                params![new_stamp, key],
+            )
+            .unwrap();
+        assert!(native_metadata::read_all(&connection).unwrap().is_empty());
+        scan(&mut connection, &mut reused);
+        assert_eq!(reused, 0);
+        let evidence = native_metadata::read_all(&connection).unwrap();
+        assert_eq!(evidence.len(), 1);
+        assert_eq!(evidence[0].1.title.as_deref(), Some("Other"));
+        fs::write(&path, b"not readable by Lofty").unwrap();
+        scan(&mut connection, &mut reused);
+        assert_eq!(reused, 0);
+        assert!(native_metadata::read(&connection, key).unwrap().is_none());
+    }
 
     #[test]
     fn m3u8_exported_metadata_survives_file_access_errors_in_order() {

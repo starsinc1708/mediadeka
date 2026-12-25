@@ -2,7 +2,7 @@ name: Linux x64 and macOS Apple Silicon
 
 on:
   pull_request:
-    branches: [main, implementation/tim-186-torrent-network-v4, implementation/tim-186-artist-torrent-search]
+    branches: [main, implementation/tim-186-torrent-network-v4, implementation/tim-186-artist-torrent-search, cloud/native-library-v1]
   workflow_dispatch:
     inputs:
       package_only:
@@ -95,6 +95,28 @@ jobs:
               printf "%s\n" "isolated-mediadeka-test-keyring" | gnome-keyring-daemon --unlock --components=secrets >/dev/null
               exec cargo test --locked --features capture --lib
             '
+      - name: Native library scale and migration acceptance
+        if: github.event_name == 'pull_request'
+        working-directory: .
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          git cat-file -e "$PR_BASE^{commit}"
+          changed="$(git diff --name-only "$PR_BASE" HEAD)"
+          if ! grep -Eq '^app2/(tests/native_library/|src/(storage/native_|music/library/native_|music/independent/native|ui/native_library))' <<<"$changed"; then
+            exit 0
+          fi
+          dbus-run-session -- python3 app2/tests/native_library/runner.py \
+            --candidate-only --candidate-target "$GITHUB_WORKSPACE/app2/target" \
+            --features capture --second-volume /dev/shm \
+            --report "$RUNNER_TEMP/native-library-acceptance.json"
+      - uses: actions/upload-artifact@v7
+        if: always() && github.event_name == 'pull_request'
+        with:
+          name: native-library-acceptance-linux
+          path: ${{ runner.temp }}/native-library-acceptance.json
+          if-no-files-found: ignore
       - name: Smoke test Linux package, PulseAudio and local video
         run: |
           cd "$GITHUB_WORKSPACE"

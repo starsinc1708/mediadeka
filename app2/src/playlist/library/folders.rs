@@ -12,6 +12,8 @@ use std::{
 
 use crate::storage::{FolderChange, FolderScan, Store, StoreError};
 
+#[cfg(target_os = "linux")]
+mod linux;
 #[cfg(windows)]
 mod windows;
 
@@ -145,6 +147,9 @@ impl Folder {
         let online = self.root.is_dir();
         let availability_changed = self.online.replace(online) != Some(online);
         if !online {
+            if availability_changed && store.native_root_offline(id).is_err() {
+                self.online = None;
+            }
             self.watch = None;
             self.clear_changes();
             self.next_scan = now;
@@ -158,6 +163,7 @@ impl Folder {
                 Ok(WatchEvent::Quiet) => {}
                 Ok(WatchEvent::Changed(changes)) => self.queue_changes(changes, now),
                 Ok(WatchEvent::Overflow) => {
+                    self.watch = None;
                     self.clear_changes();
                     reconcile = true;
                 }
@@ -226,13 +232,15 @@ impl Folder {
     }
 }
 
+#[cfg(target_os = "linux")]
+pub(crate) use linux::{DirectoryWatch, WatchEvent};
 #[cfg(windows)]
 pub(crate) use windows::{DirectoryWatch, WatchEvent};
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 pub(crate) struct DirectoryWatch;
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 #[allow(dead_code)]
 pub(crate) enum WatchEvent {
     Quiet,
@@ -240,7 +248,7 @@ pub(crate) enum WatchEvent {
     Overflow,
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 impl DirectoryWatch {
     pub(crate) fn open(_: &std::path::Path) -> Option<Self> {
         None

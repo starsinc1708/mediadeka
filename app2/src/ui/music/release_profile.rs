@@ -19,6 +19,21 @@ use crate::{
 
 use super::{detail::Detail, heading};
 
+pub(super) fn disc_heading(id: String, disc: usize) -> gpui::Stateful<Div> {
+    use crate::ui::fluid_glass::tokens::{space, text};
+    let label = crate::trf!("catalog.release-disc", disc);
+    div()
+        .id(id.clone())
+        .accessibility_id(id)
+        .role(Role::Heading)
+        .aria_label(label.clone())
+        .px(px(space::SM))
+        .py(px(space::XS))
+        .text_color(secondary())
+        .text_size(px(text::CAPTION))
+        .child(label)
+}
+
 #[derive(Clone, PartialEq, Eq)]
 struct Source {
     object: ObjectRef,

@@ -13,7 +13,7 @@ fn visible_rows(top: Pixels, bottom: Pixels, stride: Pixels, count: usize) -> Ra
 }
 
 pub(super) fn virtual_rows(
-    id: &'static str,
+    id: impl Into<gpui::ElementId>,
     count: usize,
     stride: Pixels,
     gap: Pixels,

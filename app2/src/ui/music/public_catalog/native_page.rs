@@ -1,0 +1,149 @@
+use crate::{
+    model::PublicLink,
+    music::{
+        independent::{self, CatalogError, CatalogSource},
+        library::native_watch::WatchKind,
+    },
+    storage::{Store, native_catalog::NativeCatalogSnapshot},
+    ui::{
+        MainView,
+        fluid_glass::tokens::{space, text},
+        music::{run_job, status},
+    },
+};
+use gpui::{Context, Div, div, prelude::*, px};
+
+#[derive(Default)]
+pub(in crate::ui::music) struct NativePage {
+    pub(super) more: bool,
+    incomplete: bool,
+    saved_ms: Option<i64>,
+    error: Option<CatalogError>,
+}
+
+impl NativePage {
+    pub(super) fn from_snapshot(s: &NativeCatalogSnapshot) -> Self {
+        Self {
+            more: s.next_offset.is_some(),
+            incomplete: s.refresh_incomplete,
+            saved_ms: Some(s.fetched_at_ms),
+            error: None,
+        }
+    }
+    pub(super) fn cached(link: &PublicLink) -> Option<NativeCatalogSnapshot> {
+        WatchKind::from_link(link)?;
+        Store::open_default()
+            .and_then(|store| store.native_catalog_snapshot(link))
+            .ok()
+            .flatten()
+    }
+}
+
+impl MainView {
+    fn next_native_page(&mut self, link: PublicLink, cx: &mut Context<Self>) {
+        if self.music_request_pending()
+            || CatalogSource::from_link(&link) != Some(CatalogSource::MusicBrainz)
+        {
+            return;
+        }
+        let selection = self.workspace.routes.selection().0;
+        self.music.native_page.error = None;
+        self.music.request = Some(run_job(
+            cx,
+            move |stop, tx| {
+                let result = Store::open_default()
+                    .map_err(|_| CatalogError::Unavailable)
+                    .and_then(|store| independent::refresh_native_catalog(&store, &link, stop));
+                let _ = tx.try_send(result);
+                Ok(())
+            },
+            move |view, result, cx| {
+                if view.workspace.routes.selection().0 != selection {
+                    return;
+                }
+                match result {
+                    Ok(snapshot) => {
+                        view.music.native_page = NativePage::from_snapshot(&snapshot);
+                        view.music.public_detail = Some(Ok(snapshot.detail));
+                        view.reload_native_library(cx);
+                    }
+                    Err(error) => view.music.native_page.error = Some(error),
+                }
+                cx.notify();
+            },
+            move |view, result, _| {
+                if view.workspace.routes.selection().0 == selection && result.is_err() {
+                    view.music.native_page.error = Some(CatalogError::Unavailable);
+                }
+            },
+        ));
+        cx.notify();
+    }
+
+    pub(super) fn native_page_actions(&self, link: &PublicLink, cx: &Context<Self>) -> Option<Div> {
+        WatchKind::from_link(link)?;
+        let state = &self.music.native_page;
+        let label = if state.more {
+            crate::tr!("watch.next-catalog")
+        } else {
+            crate::tr!("watch.refresh-card")
+        };
+        let link = link.clone();
+        let pending = self.music_request_pending();
+        let button = self
+            .watch_button("native-catalog-page", label, cx)
+            .disabled(pending)
+            .on_click(cx.listener(move |v, _, _, cx| v.next_native_page(link.clone(), cx)));
+        let date = state
+            .saved_ms
+            .and_then(chrono::DateTime::from_timestamp_millis)
+            .map(|t| t.date_naive().to_string());
+        Some(
+            div()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(space::XS))
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex()
+                        .flex_wrap()
+                        .gap(px(space::XS))
+                        .child(button)
+                        .when(pending, |bar| {
+                            bar.child(
+                                self.watch_button(
+                                    "native-catalog-cancel",
+                                    crate::tr!("action.cancel"),
+                                    cx,
+                                )
+                                .on_click(cx.listener(
+                                    |v, _, _, cx| {
+                                        v.music.request = None;
+                                        cx.notify();
+                                    },
+                                )),
+                            )
+                        }),
+                )
+                .children(date.map(|date| {
+                    status(
+                        "native-catalog-saved",
+                        crate::trf!("watch.saved-date", date),
+                    )
+                    .text_size(px(text::CAPTION))
+                }))
+                .when(state.incomplete, |row| {
+                    row.child(
+                        status("native-catalog-incomplete", crate::tr!("watch.incomplete"))
+                            .text_size(px(text::CAPTION)),
+                    )
+                })
+                .children(state.error.as_ref().map(|e| {
+                    status("native-catalog-page-error", super::error_label(e))
+                        .text_size(px(text::CAPTION))
+                })),
+        )
+    }
+}

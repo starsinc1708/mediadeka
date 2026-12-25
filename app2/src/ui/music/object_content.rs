@@ -272,8 +272,20 @@ impl MainView {
                     row.into_any_element()
                 }
             };
+        let disc_ranges = page
+            .release_details
+            .as_ref()
+            .filter(|_| album)
+            .map(|release| {
+                super::release_layout::disc_ranges(&release.disc_lengths, page.tracks.len())
+            })
+            .unwrap_or_default();
         let mut track_sections = Vec::new();
-        if large {
+        let push_range = |range: std::ops::Range<usize>, sections: &mut Vec<AnyElement>| {
+            if !large {
+                sections.extend(range.map(|index| row(self, detail, key, index, cx)));
+                return;
+            }
             let gap = px(if artist && !compact { 3. } else { 0. });
             let body_height = if artist {
                 if compact { 42. } else { 55. }
@@ -281,32 +293,52 @@ impl MainView {
                 self.track_density.row_height()
             };
             let stride = px(body_height + 2. + f32::from(!artist && high_contrast)) + gap;
-            let split = release_selection.filter(|&index| index < visible);
-            let section = |id, range: std::ops::Range<usize>| {
+            let section = |range: std::ops::Range<usize>| {
                 let view = cx.weak_entity();
                 let key = key.clone();
                 (!range.is_empty()).then(|| {
-                    virtual_rows(id, range.len(), stride, gap, None, move |local, cx| {
-                        view.update(cx, |view, cx| {
-                            let detail = view.displayed_music_object()?;
-                            Some(row(view, detail, &key, range.start + local, cx))
-                        })
-                        .ok()
-                        .flatten()
-                        .unwrap_or_else(|| div().into_any_element())
-                    })
+                    virtual_rows(
+                        ("object-track-rows", range.start),
+                        range.len(),
+                        stride,
+                        gap,
+                        None,
+                        move |local, cx| {
+                            view.update(cx, |view, cx| {
+                                let detail = view.displayed_music_object()?;
+                                Some(row(view, detail, &key, range.start + local, cx))
+                            })
+                            .ok()
+                            .flatten()
+                            .unwrap_or_else(|| div().into_any_element())
+                        },
+                    )
                 })
             };
-            track_sections.extend(section("object-track-rows", 0..split.unwrap_or(visible)));
-            if let Some(index) = split {
-                track_sections.push(row(self, detail, key, index, cx));
-                track_sections.extend(section(
-                    "object-track-rows-after-selection",
-                    index + 1..visible,
-                ));
+            if let Some(selected) = release_selection.filter(|index| range.contains(index)) {
+                sections.extend(section(range.start..selected));
+                sections.push(row(self, detail, key, selected, cx));
+                sections.extend(section(selected + 1..range.end));
+            } else {
+                sections.extend(section(range));
             }
+        };
+        if disc_ranges.is_empty() {
+            push_range(0..visible, &mut track_sections);
         } else {
-            track_sections.extend((0..visible).map(|index| row(self, detail, key, index, cx)));
+            for (disc, range) in disc_ranges {
+                if range.start >= visible {
+                    break;
+                }
+                track_sections.push(
+                    super::release_profile::disc_heading(
+                        format!("music-release-disc-{disc}"),
+                        disc,
+                    )
+                    .into_any_element(),
+                );
+                push_range(range.start..range.end.min(visible), &mut track_sections);
+            }
         }
         Some(
             div()

@@ -4,7 +4,7 @@ on:
   push:
     branches: [feature/torrent-acquisition, implementation/linear-github-issues]
   pull_request:
-    branches: [main, implementation/tim-186-torrent-network-v4, implementation/tim-186-artist-torrent-search]
+    branches: [main, implementation/tim-186-torrent-network-v4, implementation/tim-186-artist-torrent-search, cloud/native-library-v1]
   workflow_dispatch:
     inputs:
       full:
@@ -64,6 +64,23 @@ jobs:
         run: cargo clippy --locked --features capture,embedded-dxbc --all-targets -- -D warnings
       - name: Library tests
         run: cargo test --locked --features capture,embedded-dxbc --lib
+      - name: Capture unified music pages on native Windows
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'cloud/unified-music-pages-v1'
+        timeout-minutes: 12
+        run: |
+          $env:MEDIADEKA_NATIVE_RELATED_EVIDENCE = Join-Path $env:RUNNER_TEMP 'unified-music-pages'
+          $test = 'ui::music::detail::related_acceptance::unified_pages::native_unified_music_pages'
+          $result = & cargo test --locked --features capture,embedded-dxbc --lib -- --exact $test --ignored --nocapture --test-threads=1 2>&1
+          $code = $LASTEXITCODE
+          $result | Write-Output
+          if ($code -ne 0 -or -not ($result -match '1 passed; 0 failed')) { throw 'Native unified music-page acceptance did not pass exactly one registered scenario' }
+          if (!(Get-ChildItem -LiteralPath $env:MEDIADEKA_NATIVE_RELATED_EVIDENCE -Filter *.png -Recurse)) { throw 'No native screenshots captured' }
+      - uses: actions/upload-artifact@v7
+        if: always() && github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'cloud/unified-music-pages-v1'
+        with:
+          name: unified-music-pages-windows
+          path: ${{ runner.temp }}/unified-music-pages
+          if-no-files-found: warn
       - name: Quality gate tests
         run: cargo test --locked -p xtask
       - name: Quality gates

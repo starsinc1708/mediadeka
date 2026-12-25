@@ -378,6 +378,7 @@ impl MainView {
                         ),
                     ),
             )
+            .child(self.watch_frequency_control(interactive, cx))
             .children(controls.scan_status.map(|(label, tone)| {
                 presentation::state("settings-library-rescan-status", label, tone, cx)
             }))

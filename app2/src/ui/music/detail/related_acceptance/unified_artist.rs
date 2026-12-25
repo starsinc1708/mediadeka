@@ -308,14 +308,17 @@ async fn verify_window(
         node(&overview, "artist-overview-columns").is_some(),
         wide_overview
     );
+    assert_eq!(
+        node(&overview, "artist-featured-release-open").is_some(),
+        wide_overview
+    );
     for id in [
-        "artist-featured-release-open",
         "artist-overview-discography",
         "artist-overview-albums",
         "artist-overview-eps",
         "artist-overview-singles",
     ] {
-        assert_eq!(node(&overview, id).is_some(), wide_overview, "{id}");
+        assert!(node(&overview, id).is_some(), "{id}");
     }
     assert!(node(&overview, "artist-section-related").is_none());
     assert!(node(&overview, "music-artist-show-tracks").is_none());

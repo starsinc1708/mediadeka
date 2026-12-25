@@ -96,6 +96,7 @@ impl MainView {
                     )
                     .children(rail),
             )
+            .children(self.native_home_releases(cx))
             .children(sections)
             .children(continuation)
             .children(recommendations)

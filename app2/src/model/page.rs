@@ -12,6 +12,21 @@ pub(crate) enum ReleaseKind {
     Ep,
 }
 
+impl ReleaseKind {
+    pub(crate) fn from_catalog_type(kind: &str) -> Option<Self> {
+        let kind = kind.trim();
+        if kind.eq_ignore_ascii_case("album") {
+            Some(Self::Album)
+        } else if kind.eq_ignore_ascii_case("single") {
+            Some(Self::Single)
+        } else if kind.eq_ignore_ascii_case("ep") {
+            Some(Self::Ep)
+        } else {
+            None
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub(crate) struct ArtistReleaseMetadata {
     pub kind: Option<ReleaseKind>,
@@ -68,6 +83,8 @@ pub(crate) struct ReleaseDetails {
     pub profile_links: Vec<ObjectRef>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub track_count: Option<usize>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub disc_lengths: Vec<usize>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]

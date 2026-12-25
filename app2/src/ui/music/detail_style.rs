@@ -90,24 +90,6 @@ impl ReleasePresentation {
 }
 
 impl HeroSize {
-    pub(in crate::ui) fn album(width: f32, compact: bool) -> Self {
-        let room = hero_room(width);
-        Self {
-            cover: if compact { 92. } else { 190. + 36. * room },
-            title: if compact {
-                text::PAGE_TITLE_COMPACT
-            } else {
-                45. + 9. * room
-            },
-            gap: if compact {
-                space::LG
-            } else {
-                space::XL + room * space::SM
-            },
-            vertical_inset: if compact { space::SM } else { space::LG },
-        }
-    }
-
     pub(in crate::ui) fn catalog(width: f32, compact: bool) -> Self {
         let room = hero_room(width);
         let edge: f32 = if compact { 92. } else { 178. + 32. * room };
@@ -124,14 +106,7 @@ impl HeroSize {
     }
 
     pub(super) fn artist(width: f32, compact: bool) -> Self {
-        let room = hero_room(width);
-        let edge: f32 = if compact { 94. } else { 176. + 40. * room };
-        Self {
-            cover: edge.min((width * 0.34).max(44.)),
-            title: if compact { 36. } else { 40. + 4. * room },
-            gap: if compact { space::MD } else { space::XL },
-            vertical_inset: if compact { space::SM } else { space::LG },
-        }
+        Self::catalog(width, compact)
     }
 
     pub(in crate::ui) fn expanded_height(self) -> f32 {
@@ -162,8 +137,6 @@ impl HeroSize {
         }
     }
 
-    /// The quieter hero used by track and station pages, where the page is
-    /// about one recording rather than a catalogue object.
     pub(in crate::ui) fn detail(width: f32, compact: bool) -> Self {
         if compact {
             return Self {
@@ -376,6 +349,12 @@ pub(in crate::ui) fn source_mark(id: &'static str, provider: ProviderId) -> Stat
         .role(Role::Label)
         .aria_label(name.clone())
         .flex_none()
+        .size(px(22.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(tokens::radius::THUMB))
+        .bg(Hsla::from(rgb(tokens::RULE)).alpha(0.22))
         .tooltip(guise::tooltip(name))
         .child(provider_mark(provider, 15.))
 }

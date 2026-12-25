@@ -87,6 +87,10 @@ fn hit(kind: ObjectKind, row: &Value) -> Option<CatalogHit> {
     item.year = year;
     if kind == ObjectKind::Album {
         item.edition = metadata::text(&row["record_type"]);
+        item.release_kind = item
+            .edition
+            .as_deref()
+            .and_then(crate::model::ReleaseKind::from_catalog_type);
     }
     if kind == ObjectKind::Track {
         item.disc_track = metadata::number(&row["disk_number"])

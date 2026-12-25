@@ -124,7 +124,7 @@ fn read_page(
         ObjectKind::Album => {
             result.tracks = tracks(row, "song")?;
             if let Some(details) = &mut result.release_details {
-                details.track_count = Some(result.tracks.len());
+                details.track_count.get_or_insert(result.tracks.len());
             }
             result.fill_missing_track_albums();
         }

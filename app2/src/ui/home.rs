@@ -554,6 +554,9 @@ impl MainView {
             .flex_col()
             .gap(px(layout.section_gap()))
             .child(header)
+            .when(self.home.space.is_local(), |page| {
+                page.children(self.native_home_releases(cx))
+            })
             .when(has_listening, |page| page.child(listening))
             .children(pins)
             .children(sections)

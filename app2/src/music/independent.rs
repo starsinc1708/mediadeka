@@ -1,4 +1,6 @@
 mod cache;
+mod native;
+pub(crate) use native::refresh_native_catalog;
 pub(crate) mod pages;
 mod progressive;
 mod rank;
@@ -38,6 +40,10 @@ pub(crate) struct CatalogHit {
     pub(crate) artists: Vec<String>,
     pub(crate) album: Option<String>,
     pub(crate) year: Option<u32>,
+    #[serde(default)]
+    pub(crate) release_date: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) release_kind: Option<crate::model::ReleaseKind>,
     pub(crate) artwork: Option<String>,
     pub(crate) identities: Vec<(IdentityScheme, String)>,
     pub(crate) sources: Vec<PublicLink>,
@@ -56,6 +62,8 @@ impl CatalogHit {
             artists: Vec::new(),
             album: None,
             year: None,
+            release_date: None,
+            release_kind: None,
             artwork: None,
             identities: Vec::new(),
             sources: Vec::new(),
@@ -201,6 +209,18 @@ pub(crate) fn search_progressive(
     let Some(terms) = SearchQuery::parse(query) else {
         return;
     };
+    let disk = Store::open_default().ok();
+    let mut previous = disk
+        .as_ref()
+        .and_then(|store| store.native_catalog_search(&terms, kind, 50).ok())
+        .unwrap_or_default();
+    if !previous.is_empty() && !stop.load(Ordering::Acquire) {
+        attach_canonical(previous.iter_mut(), &region_key(region));
+        publish(CatalogSearch {
+            hits: previous.clone(),
+            failures: Vec::new(),
+        });
+    }
     let deadline = Instant::now() + SEARCH_DEADLINE;
     let slot = loop {
         if stop.load(Ordering::Acquire) {
@@ -209,7 +229,7 @@ pub(crate) fn search_progressive(
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
             publish(CatalogSearch {
-                hits: Vec::new(),
+                hits: previous,
                 failures: CatalogSource::ALL
                     .into_iter()
                     .map(|source| (source, CatalogError::Temporary(Duration::from_secs(1))))
@@ -231,13 +251,32 @@ pub(crate) fn search_progressive(
         deadline.saturating_duration_since(Instant::now()),
         move |source, cancelled| {
             let _slot = &slot;
-            cache::search(source, kind, &query, &network_market, cancelled)
+            let rows = cache::search(source, kind, &query, &network_market, cancelled)?;
+            if source == CatalogSource::MusicBrainz
+                && let Some(store) = &disk
+                && !cancelled.load(Ordering::Acquire)
+                && !rows.is_empty()
+            {
+                let _ = store.cache_native_hits(&rows, crate::music::likes::timestamp_ms());
+            }
+            Ok(rows)
         },
         |rows| {
             cache::project_relations(rows, &market);
             attach_canonical(rows.iter_mut().map(|(_, hit)| hit), &market);
         },
-        publish,
+        |mut live| {
+            if !previous.is_empty() {
+                let rows = live
+                    .hits
+                    .into_iter()
+                    .chain(previous.iter().cloned())
+                    .enumerate()
+                    .collect();
+                live.hits = rank::aggregate(rows, &terms);
+            }
+            publish(live);
+        },
     );
 }
 

@@ -80,7 +80,9 @@ pub(in crate::providers) fn read(
                 .map(|(position, row)| playlist::track(row, position))
                 .collect();
             if let Some(details) = &mut page.release_details {
-                details.track_count = Some(page.tracks.len());
+                details.track_count = data["TotalRecordCount"]
+                    .as_u64()
+                    .and_then(|n| n.try_into().ok());
             }
             page.fill_missing_track_albums();
         }

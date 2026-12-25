@@ -12,6 +12,7 @@ mod object_content;
 mod prefetch;
 mod public_catalog;
 mod relations;
+mod release_layout;
 pub(in crate::ui) mod release_profile;
 mod search;
 mod source_links;
@@ -72,11 +73,13 @@ pub(super) struct MusicUi {
     public_display_window: Option<public_catalog::DisplayWindow>,
     public_relation_focus: Option<public_catalog::RelationFocus>,
     public_display_timer: Option<Task<()>>,
+    native_page: public_catalog::native_page::NativePage,
     public_hint: Option<crate::music::independent::CatalogHit>,
     public_detail: Option<
         Result<crate::music::independent::CatalogDetail, crate::music::independent::CatalogError>,
     >,
     track_release: Option<detail::track_release::ReleaseTracks>,
+    track_file: Option<detail::track_header::TrackFileCheck>,
     artist_discography: Option<ScopedPage>,
     artist_tab_focus: detail::artist_sections::ArtistTabFocus,
     artist_play: Option<MusicTarget>,
@@ -150,12 +153,14 @@ impl MusicUi {
             library_sort_select: components::overlay::Select::new(40, cx),
             collection_menu: collections::CollectionMenu::new(cx),
             object: None,
+            native_page: Default::default(),
             public_hint: None,
             public_detail: None,
             public_display_window: None,
             public_relation_focus: None,
             public_display_timer: None,
             track_release: None,
+            track_file: None,
             artist_discography: None,
             artist_tab_focus: detail::artist_sections::ArtistTabFocus::new(cx),
             artist_play: None,
@@ -204,12 +209,14 @@ impl MainView {
         self.music.request = None;
         self.music.relation = None;
         self.music.object = None;
+        self.music.native_page = Default::default();
         self.music.public_hint = None;
         self.music.public_detail = None;
         self.music.public_display_window = None;
         self.music.public_relation_focus = None;
         self.music.public_display_timer = None;
         self.music.track_release = None;
+        self.music.track_file = None;
         self.music.collections = collections::Library::default();
         self.music.search.clear_results();
         let route = self.workspace.routes.current().clone();
@@ -375,6 +382,24 @@ fn run_job<T: Send + 'static>(
     receive: impl Fn(&mut MainView, T, &mut Context<MainView>) + 'static,
     finish: impl FnOnce(&mut MainView, Result<(), String>, &mut Context<MainView>) + 'static,
 ) -> Request {
+    run_scheduled_job(
+        cx,
+        move |cancelled, tx| crate::runtime::network().spawn(move || work(&cancelled, tx)),
+        receive,
+        finish,
+    )
+}
+
+fn run_scheduled_job<T, F>(
+    cx: &mut Context<MainView>,
+    work: impl FnOnce(Arc<AtomicBool>, async_channel::Sender<T>) -> F + Send + 'static,
+    receive: impl Fn(&mut MainView, T, &mut Context<MainView>) + 'static,
+    finish: impl FnOnce(&mut MainView, Result<(), String>, &mut Context<MainView>) + 'static,
+) -> Request
+where
+    T: Send + 'static,
+    F: Future<Output = Result<(), String>> + Send + 'static,
+{
     let cancelled = Arc::new(AtomicBool::new(false));
     let check = Arc::clone(&cancelled);
     let task = cx.spawn(async move |view, cx| {
@@ -382,7 +407,7 @@ fn run_job<T: Send + 'static>(
         let work_flag = Arc::clone(&check);
         let worker = cx
             .background_executor()
-            .spawn(crate::runtime::network().spawn(move || work(&work_flag, tx)));
+            .spawn(async move { work(work_flag, tx).await });
         while let Ok(update) = rx.recv().await {
             if check.load(Ordering::Relaxed)
                 || view

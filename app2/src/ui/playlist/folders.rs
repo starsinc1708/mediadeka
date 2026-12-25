@@ -58,7 +58,9 @@ impl MainView {
 
     pub(in crate::ui) fn local_folders_updated(&mut self, changed: &[i64], cx: &mut Context<Self>) {
         self.refresh_folder_playlists(changed, cx);
+        self.refresh_track_file(true, cx);
         self.refresh_local_folder_library(cx);
+        self.reload_native_library(cx);
         if self.music_page() == Page::Playlists {
             if let Some(watch) = &mut self.playlist.folder_watch {
                 watch.pending_playlist_refresh = true;

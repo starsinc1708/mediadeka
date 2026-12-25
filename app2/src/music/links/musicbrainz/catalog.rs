@@ -13,7 +13,9 @@ use crate::{
 };
 
 mod discogs;
+mod native;
 mod rows;
+pub(crate) use native::fetch_native_page;
 
 const API: &str = "https://musicbrainz.org/ws/2/";
 const WEBSITE: &str = "https://musicbrainz.org";
@@ -268,9 +270,36 @@ mod tests {
             ..release
         };
         assert!(Entity::from_link(&bad).is_none());
-        let release = json!({"title":"Set","id": ALBUM, "cover-art-archive":{"front":true},
+        let release = json!({"title":"Set","id": ALBUM, "cover-art-archive":{"front":true}, "date":"2025-03", "first-release-date":"1994", "release-group":{"primary-type":"Single"},
             "media":[{"position":2, "track-count":1, "tracks":[{"position":1,"id":ALBUM, "title":"B", "recording":{"id":TRACK,"title":"Recording B"}}]},
                 {"position":1,"track-count":1,"tracks":[{"position":1, "title":"A","recording":{"id":TRACK,"title":"Recording A","isrcs":["GBAYE0601498"]}}]}]});
+        let item = rows::hit(Entity::Release, &release).unwrap();
+        assert_eq!(item.release_kind, Some(crate::model::ReleaseKind::Single));
+        assert_eq!(item.release_date.as_deref(), Some("2025-03"));
+        assert_eq!(item.year, Some(2025));
+        let mut legacy = serde_json::to_value(&item).unwrap();
+        legacy.as_object_mut().unwrap().remove("release_kind");
+        assert_eq!(
+            serde_json::from_value::<CatalogHit>(legacy)
+                .unwrap()
+                .release_kind,
+            None
+        );
+        let group = rows::hit(
+            Entity::Group,
+            &json!({"id": ALBUM, "title": "EP", "primary-type": "EP"}),
+        )
+        .unwrap();
+        assert_eq!(group.release_kind, Some(crate::model::ReleaseKind::Ep));
+        assert_eq!(
+            rows::hit(
+                Entity::Release,
+                &json!({"id": ALBUM, "title": "Single", "track-count": 1})
+            )
+            .unwrap()
+            .release_kind,
+            None
+        );
         let (rows, partial) = rows::tracks(&release);
         assert!(!partial);
         assert_eq!(

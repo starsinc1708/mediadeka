@@ -821,3 +821,165 @@ fn write_titled_track(file: &Path, title: &str) {
     tag.set_title(title.to_owned());
     tag.save_to_path(file, WriteOptions::default()).unwrap();
 }
+
+#[test]
+fn managed_file_identity_separates_a_move_from_a_replacement_after_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("music");
+    fs::create_dir(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let profile = dir.path().join("profile");
+    let store = Store::open(&profile).unwrap();
+    let a = root.join("a.wav");
+    let b = root.join("b.wav");
+    write_album_track(&a);
+    let cancel = AtomicBool::new(false);
+    let (id, _) = store.connect_local_folder(&root, &cancel, |_| {}).unwrap();
+    let key = PlaylistKey::Local(id);
+    let original = store.local_playlist(id).unwrap().unwrap().tracks.remove(0);
+    let identity = crate::music::likes::LikeIdentity::from_track(&key, &original).unwrap();
+    store
+        .set_local_like(&identity, &original, true, &cancel)
+        .unwrap();
+    store
+        .record_history(&key, &original, SoundSource::LocalFile)
+        .unwrap();
+    let manual = store
+        .create_local_playlist("manual", std::slice::from_ref(&a))
+        .unwrap();
+    let original_id = store.native_inventory_files().unwrap()[0].file_id;
+    fs::rename(&a, &b).unwrap();
+    fs::write(&a, b"another recording at the old location").unwrap();
+    drop(store);
+    let store = Store::open(&profile).unwrap();
+    store.rescan_local_folder(id, &root, &cancel).unwrap();
+    let files = store.native_inventory_files().unwrap();
+    assert_eq!(files.len(), 2);
+    let moved = files.iter().find(|f| f.file_id == original_id).unwrap();
+    assert_eq!(moved.path, imports::display_path(&b).as_ref());
+    let saved = store
+        .local_playlist(manual)
+        .unwrap()
+        .unwrap()
+        .tracks
+        .remove(0);
+    assert_eq!(saved.media, Some(Media::File(moved.path.clone())));
+    assert_eq!(
+        store.listening_history().unwrap()[0].track.media,
+        saved.media
+    );
+    assert!(
+        store
+            .local_like(&crate::music::likes::LikeIdentity::from_track(&key, &saved).unwrap())
+            .unwrap()
+    );
+    assert!(!store.local_like(&identity).unwrap());
+    write_titled_track(&b, "retagged");
+    store.rescan_local_folder(id, &root, &cancel).unwrap();
+    assert!(
+        store
+            .native_inventory_files()
+            .unwrap()
+            .iter()
+            .any(|f| f.file_id == original_id && f.path == moved.path)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn replacing_mount_or_escaping_managed_root_cannot_adopt_a_favorite() {
+    use std::os::unix::fs::symlink;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("root");
+    let other = dir.path().join("other");
+    fs::create_dir(&root).unwrap();
+    fs::create_dir(&other).unwrap();
+    let original = root.join("original.wav");
+    let outside = other.join("standalone.wav");
+    fs::write(&original, b"audio one").unwrap();
+    fs::write(&outside, b"audio two").unwrap();
+    symlink(&outside, root.join("link.wav")).unwrap();
+    symlink(&other, root.join("escape")).unwrap();
+    let s = Store::open(dir.path().join("profile")).unwrap();
+    let stop = AtomicBool::new(false);
+    let (id, _) = s.connect_local_folder(&root, &stop, |_| {}).unwrap();
+    let saved = s.native_inventory_files().unwrap();
+    assert_eq!(saved.len(), 1);
+    let moved = root.with_file_name("offline");
+    fs::rename(&root, &moved).unwrap();
+    fs::create_dir(&root).unwrap();
+    fs::write(root.join("mount-placeholder"), b"x").unwrap();
+    fs::copy(moved.join("original.wav"), other.join("copy.wav")).unwrap();
+    s.connect_local_folder(&other, &stop, |_| {}).unwrap();
+    assert!(matches!(
+        s.rescan_local_folder(id, &root, &stop).unwrap(),
+        FolderScan::Unchanged
+    ));
+    let now = s.native_inventory_files().unwrap();
+    let old = now.iter().find(|f| f.file_id == saved[0].file_id).unwrap();
+    assert!(!old.root_online && !old.available);
+    assert!(
+        now.iter()
+            .any(|f| f.path.ends_with("copy.wav") && f.file_id != old.file_id && f.available)
+    );
+}
+
+#[test]
+#[ignore = "10,000 filesystem entries"]
+fn managed_inventory_scale_10000() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("music");
+    fs::create_dir(&root).unwrap();
+    let mut wav = b"RIFF".to_vec();
+    wav.extend(40u32.to_le_bytes());
+    wav.extend(b"WAVEfmt ");
+    wav.extend(16u32.to_le_bytes());
+    wav.extend(1u16.to_le_bytes());
+    wav.extend(1u16.to_le_bytes());
+    wav.extend(8000u32.to_le_bytes());
+    wav.extend(16000u32.to_le_bytes());
+    wav.extend(2u16.to_le_bytes());
+    wav.extend(16u16.to_le_bytes());
+    wav.extend(b"data");
+    wav.extend(4u32.to_le_bytes());
+    wav.resize(48, 0);
+    for index in 0..10_000u32 {
+        wav[44..].copy_from_slice(&index.to_le_bytes());
+        fs::write(root.join(format!("{index:05}.wav")), &wav).unwrap();
+    }
+    let store = Store::open(dir.path().join("profile")).unwrap();
+    let stop = AtomicBool::new(false);
+    let start = std::time::Instant::now();
+    let (id, _) = store.connect_local_folder(&root, &stop, |_| {}).unwrap();
+    let cold = start.elapsed();
+    let start = std::time::Instant::now();
+    assert!(matches!(
+        store.rescan_local_folder(id, &root, &stop).unwrap(),
+        FolderScan::Unchanged
+    ));
+    let warm = start.elapsed();
+    let a = root.join("00000.wav");
+    let b = root.join("moved.wav");
+    let first = store
+        .native_inventory_files()
+        .unwrap()
+        .into_iter()
+        .find(|f| f.path.ends_with("00000.wav"))
+        .unwrap()
+        .file_id;
+    fs::rename(&a, &b).unwrap();
+    let start = std::time::Instant::now();
+    let changes = HashMap::from([(a, FolderChange::Removed), (b, FolderChange::Updated)]);
+    store
+        .apply_local_folder_changes(id, &root, &changes, &stop)
+        .unwrap();
+    let event = start.elapsed();
+    let files = store.native_inventory_files().unwrap();
+    assert_eq!(files.len(), 10_000);
+    assert!(
+        files
+            .iter()
+            .any(|f| f.file_id == first && f.path.ends_with("moved.wav"))
+    );
+    eprintln!("10k files: cold {cold:?}, warm {warm:?}, rename {event:?}");
+}
