@@ -477,6 +477,11 @@ fn album_release_details(album: &Album) -> ReleaseDetails {
         date: album_release_date(album),
         label: nonempty(album.label()),
         musicbrainz_release_id: album_musicbrainz_release_id(album),
+        disc_lengths: if album.disc.len() > 1 {
+            album.disc.iter().map(|disc| disc.track.len()).collect()
+        } else {
+            Vec::new()
+        },
         track_count: (!album.disc.is_empty())
             .then(|| album.disc.iter().map(|disc| disc.track.len()).sum()),
         ..Default::default()

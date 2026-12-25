@@ -457,6 +457,15 @@ pub(super) fn album(value: &Value) -> Option<MusicPage> {
             .or_else(|| page.year.map(|year| year.to_string())),
         label: (!labels.is_empty()).then(|| labels.join(", ")),
         genres: field(value, "genre").into_iter().collect(),
+        disc_lengths: volumes
+            .filter(|volumes| volumes.len() > 1)
+            .and_then(|volumes| {
+                volumes
+                    .iter()
+                    .map(|disc| disc.as_array().map(Vec::len))
+                    .collect::<Option<Vec<_>>>()
+            })
+            .unwrap_or_default(),
         track_count: value["trackCount"]
             .as_u64()
             .and_then(|count| count.try_into().ok())
@@ -753,6 +762,7 @@ mod tests {
             ]
         });
         let page = album(&release).unwrap();
+        assert_eq!(page.release_details.as_ref().unwrap().disc_lengths, [2, 1]);
         let ids: Vec<_> = page.tracks.iter().map(|row| row.id.as_str()).collect();
         assert_eq!(ids, ["20:73", "10:73", "30:73"]);
         assert!(page.tracks.iter().all(|row| {

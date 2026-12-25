@@ -1,3 +1,4 @@
+mod detail;
 mod editor;
 
 use crate::tr;
@@ -22,7 +23,6 @@ use crate::storage::{
 use super::{
     MainView,
     design_system::controls::ControlVariant,
-    fluid_glass::tokens::size,
     music::{heading, status},
     workspace::{LibraryTab, Route, Target},
 };
@@ -518,51 +518,6 @@ impl MainView {
                             })),
                     )
             })
-    }
-
-    pub(in crate::ui) fn smart_playlist_detail(
-        &self,
-        count_label: String,
-        selection: Option<Div>,
-        window: &Window,
-        cx: &Context<Self>,
-    ) -> Div {
-        let playlist = self.smart_playlist();
-        let name = playlist.map_or(tr!("smart-playlist.title"), |playlist| {
-            playlist.name.as_str()
-        });
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(8.))
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(px(10.))
-                    .child(heading("smart-playlist-title", name.to_owned()).text_size(px(24.)))
-                    .when(playlist.is_some(), |title| {
-                        title.child(status("smart-playlist-count", count_label))
-                    }),
-            )
-            .when_some(playlist, |header, playlist| {
-                header.child(
-                    div()
-                        .h(px(size::SM))
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .child(
-                            selection.unwrap_or_else(|| self.smart_detail_actions(playlist, cx)),
-                        ),
-                )
-            })
-            .when(self.smart_playlists.read.is_some(), |header| {
-                header.child(status("smart-playlist-loading", tr!("playlist.loading")))
-            })
-            .children(self.smart_editor(window, cx))
-            .children(self.smart_definition_issue(cx))
     }
 
     fn smart_definition_issue(&self, cx: &Context<Self>) -> Option<Div> {

@@ -22,6 +22,17 @@ fn typed_editions_preserve_names_and_use_only_valid_barcodes() {
     assert_eq!(hit.artists, ["Echo (2)"]);
     assert_eq!(hit.year, Some(1993));
     assert_eq!(hit.edition.as_deref(), Some("FR · Vinyl · 12\""));
+    assert_eq!(hit.release_kind, None);
+    row["format"] = json!(["EP", "Vinyl"]);
+    assert_eq!(
+        rows::search(&row, Entity::Release).unwrap().release_kind,
+        Some(crate::model::ReleaseKind::Ep)
+    );
+    row["formats"] = json!([{"name":"CD","descriptions":["Album"]}]);
+    assert_eq!(
+        rows::search(&row, Entity::Release).unwrap().release_kind,
+        None
+    );
     assert_eq!(hit.identities.len(), 1);
     assert_eq!(hit.link, Entity::Release.link(29));
     assert!(hit.artwork.is_none());
@@ -47,6 +58,7 @@ fn album_detail_parses_actual_tracks_without_recording_ids() {
     let row = json!({"id":99,"title":"Trial","year":1981,"formats":[{"name":"Vinyl","descriptions":["LP","Album"]}],"tracklist":[{"type_":"heading","title":"Side A"},{"type_":"track","position":"A1","title":"First"},{"type_":"index","title":"Suite","sub_tracks":[{"type_":"track","position":"B1","title":"Part I"}]}]});
     let hit = rows::detail(&row, Entity::Release, 99).unwrap();
     assert_eq!(hit.tracklist, ["A1  First", "B1  Part I"]);
+    assert_eq!(hit.release_kind, Some(crate::model::ReleaseKind::Album));
     assert_eq!(hit.edition.as_deref(), Some("Vinyl · LP · Album"));
     assert!(rows::detail(&row, Entity::Release, 1).is_none());
     assert!(

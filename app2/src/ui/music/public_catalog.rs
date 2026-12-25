@@ -1,3 +1,4 @@
+mod header;
 pub(super) mod native_page;
 use std::{
     sync::atomic::Ordering,
@@ -19,16 +20,14 @@ use crate::{
         MainView,
         components::{Activate, track_row},
         design_system::controls::ControlVariant,
-        fluid_glass::{PageAtmosphere, artwork::Seed, tokens},
+        fluid_glass::{PageAtmosphere, tokens},
         settings::OriginalRequest,
         workspace::{MusicTarget, PublicRelation, Route, SearchResultKey},
     },
 };
 
 use super::{
-    FIRST_RESULT_TAB_INDEX, SearchArtwork, SearchRowStyle,
-    detail::hero::{Hero, HeroArtwork},
-    detail_style, heading, row, run_scheduled_job, status,
+    FIRST_RESULT_TAB_INDEX, SearchArtwork, SearchRowStyle, heading, row, run_scheduled_job, status,
 };
 
 const DISPLAY_TTL: Duration = Duration::from_secs(5 * 60 * 60);
@@ -604,16 +603,30 @@ impl MainView {
         let display = self.public_display(link);
         let discogs_tracklist_credit = display.discogs_tracklist_origin();
         let PublicDisplay { detail, hit } = display;
-        let mut page = div().flex().flex_col().gap(px(12.)).max_w(px(1040.));
+        let mut page = div()
+            .w_full()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(px(tokens::space::MD));
         if let Some(hit) = hit {
             page = page
-                .child(self.public_music_header(hit, compact, width, cx))
+                .child(self.public_music_header(
+                    hit,
+                    detail.and_then(|result| result.as_ref().ok()),
+                    compact,
+                    width,
+                    cx,
+                ))
                 .child(status(
                     "public-music-rights",
                     crate::tr!("independent.metadata-only"),
                 ));
         } else {
-            page = page.child(heading("public-music-title", link.kind.label()));
+            page = page.child(heading(
+                "public-music-title",
+                header::public_kind_label(link, None),
+            ));
         }
         let Some(Ok(detail)) = detail else {
             if let Some(Err(error)) = detail {
@@ -644,7 +657,16 @@ impl MainView {
             ));
         }
         let hit = &detail.item;
-        for kind in [ObjectKind::Artist, ObjectKind::Album, ObjectKind::Track] {
+        let group = crate::music::library::native_watch::WatchKind::from_link(link)
+            == Some(crate::music::library::native_watch::WatchKind::ReleaseGroup);
+        let kinds = match hit.link.kind {
+            ObjectKind::Album if group => {
+                [ObjectKind::Album, ObjectKind::Track, ObjectKind::Artist]
+            }
+            ObjectKind::Album => [ObjectKind::Track, ObjectKind::Artist, ObjectKind::Album],
+            _ => [ObjectKind::Artist, ObjectKind::Album, ObjectKind::Track],
+        };
+        for kind in kinds {
             let related: Vec<_> = detail
                 .related
                 .iter()
@@ -652,6 +674,23 @@ impl MainView {
                 .filter(|(_, r)| r.link.kind == kind)
                 .collect();
             if related.is_empty() {
+                if kind == ObjectKind::Track {
+                    if show_raw_tracklist(detail) {
+                        page = self.raw_release_tracks(page, hit, discogs_tracklist_credit, cx);
+                    } else if hit.link.kind == ObjectKind::Album
+                        && !group
+                        && !detail.partial
+                        && !detail
+                            .related
+                            .iter()
+                            .any(|r| r.link.kind == ObjectKind::Album)
+                    {
+                        page = page.child(status(
+                            "public-release-no-tracks",
+                            crate::tr!("catalog.release-no-tracks"),
+                        ));
+                    }
+                }
                 continue;
             }
             let (id, label) = match kind {
@@ -660,90 +699,69 @@ impl MainView {
                     "public-music-discography",
                     crate::tr!("catalog.discography"),
                 ),
-                ObjectKind::Album
-                    if crate::music::library::native_watch::WatchKind::from_link(link)
-                        == Some(crate::music::library::native_watch::WatchKind::ReleaseGroup) =>
-                {
+                ObjectKind::Album if group => {
                     ("public-music-releases", crate::tr!("watch.choose-edition"))
                 }
                 ObjectKind::Album => ("public-music-releases", crate::tr!("catalog.releases")),
                 _ => ("public-music-related", crate::tr!("independent.tracklist")),
             };
-            page =
-                page.child(heading(id, label).text_size(px(tokens::text::SECTION_TITLE)))
-                    .children(related.into_iter().map(|(i, hit)| {
-                        self.public_catalog_row(hit, PublicRowKind::Related, i, cx)
-                    }));
-        }
-        page.when(show_raw_tracklist(detail), |page| {
-            page.child(
-                heading(
-                    "public-music-tracklist",
-                    crate::tr!("independent.tracklist"),
-                )
-                .text_size(px(tokens::text::SECTION_TITLE)),
-            )
-            .children(discogs_tracklist_credit.map(|(label, url)| {
-                let url = url.to_owned();
-                ControlVariant::TextAction
-                    .text_button(
-                        Button::new("public-music-tracklist-discogs-credit", label)
-                            .variant(Variant::Light)
-                            .size(Size::Xs),
-                        self.glass_controls(cx),
+            let mut disc_starts =
+                if hit.link.kind == ObjectKind::Album && kind == ObjectKind::Track {
+                    super::release_layout::disc_starts(
+                        related.iter().map(|(_, row)| row.disc_track),
                     )
-                    .on_click(move |_, _, cx| cx.open_url(&url))
-            }))
-            .children(hit.tracklist.iter().enumerate().map(|(i, title)| {
-                div()
-                    .id(("public-music-track-name", i))
-                    .role(Role::ListItem)
-                    .px(px(8.))
-                    .py(px(4.))
-                    .child(format!("{}. {}", i + 1, title))
-            }))
-        })
+                } else {
+                    Vec::new()
+                }
+                .into_iter()
+                .peekable();
+            page = page.child(heading(id, label).text_size(px(tokens::text::SECTION_TITLE)));
+            for (position, (i, row)) in related.into_iter().enumerate() {
+                if let Some((_, disc)) = disc_starts.next_if(|(at, _)| *at == position) {
+                    page = page.child(super::release_profile::disc_heading(
+                        format!("public-release-disc-{disc}"),
+                        disc as usize,
+                    ));
+                }
+                page = page.child(self.public_catalog_row(row, PublicRowKind::Related, i, cx));
+            }
+        }
+        page
     }
-    fn public_music_header(
+
+    fn raw_release_tracks(
         &self,
+        page: Div,
         hit: &CatalogHit,
-        compact: bool,
-        width: f32,
+        discogs_tracklist_credit: Option<(&'static str, &str)>,
         cx: &Context<Self>,
     ) -> Div {
-        let hero = Hero::new(hit.link.kind, width, compact);
-        let ink = detail_style::Ink::new(true, self.fluid_high_contrast(cx));
-        let metadata = caption(hit);
-        let body = hero
-            .body()
-            .child(detail_style::eyebrow(hit.link.kind.label(), ink, compact))
-            .child(hero.title(heading("public-music-title", hit.title.clone()), &hit.title))
-            .when(!metadata.is_empty(), |body| {
-                body.child(detail_style::catalog_fact(
-                    "public-music-credits",
-                    metadata,
-                    ink,
-                    compact,
-                ))
-            })
-            .child(self.public_origins(hit, usize::MAX, cx))
-            .children(self.watch_card_controls(&hit.link, &hit.title, cx));
-        let mut actions = div().flex().flex_wrap().items_center().gap(px(6.));
-        if let Some(request) = original(hit) {
-            actions = actions.child(self.acquisition_entrypoint(request, cx));
-        }
-        hero.frame(
-            HeroArtwork {
-                image: hit.artwork.as_deref(),
-                banner: None,
-                fallback: Seed::scene(hit.link.kind.path(), &[&hit.link.platform, &hit.link.url]),
-                scale: 1.,
-            },
-            body.child(actions),
-            None,
-            self.fluid_high_contrast(cx),
-            self.music_hero_motion(),
+        page.child(
+            heading(
+                "public-music-tracklist",
+                crate::tr!("independent.tracklist"),
+            )
+            .text_size(px(tokens::text::SECTION_TITLE)),
         )
+        .children(discogs_tracklist_credit.map(|(label, url)| {
+            let url = url.to_owned();
+            ControlVariant::TextAction
+                .text_button(
+                    Button::new("public-music-tracklist-discogs-credit", label)
+                        .variant(Variant::Light)
+                        .size(Size::Xs),
+                    self.glass_controls(cx),
+                )
+                .on_click(move |_, _, cx| cx.open_url(&url))
+        }))
+        .children(hit.tracklist.iter().enumerate().map(|(i, title)| {
+            div()
+                .id(("public-music-track-name", i))
+                .role(Role::ListItem)
+                .px(px(8.))
+                .py(px(4.))
+                .child(format!("{}. {}", i + 1, title))
+        }))
     }
 }
 

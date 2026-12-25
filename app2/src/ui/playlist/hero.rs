@@ -16,13 +16,13 @@ use crate::{
             controls::{self, ControlState, ControlVariant},
             icons,
         },
-        fluid_glass::{artwork::Seed, tokens::control},
+        fluid_glass::artwork::Seed,
         labels::track_count,
         music::{
             detail::hero_motion::{HERO_ARTWORK_SPAN, cover_span, shared_artwork},
             detail::sticky_hero::{
                 CatalogPlayControl, CollapsingMediaHero, HeroHeader, blend_hero_artwork,
-                scroll_to_hero_top,
+                catalog_hero_actions, scroll_to_hero_top,
             },
             detail_style,
         },
@@ -63,11 +63,12 @@ impl MainView {
             PlaylistKey::Local(id) => Some(id),
             _ => None,
         };
-        let kind = match open.snapshot().and_then(|snapshot| snapshot.folder_online) {
-            Some(true) => crate::tr!("playlist.linked-folder"),
-            Some(false) => crate::tr!("playlist.folder-unavailable"),
-            None if local.is_some() => crate::tr!("playlist.local-list"),
-            None => crate::tr!("playlist.type"),
+        let kind = crate::tr!("playlist.type");
+        let origin = match open.snapshot().and_then(|snapshot| snapshot.folder_online) {
+            Some(true) => Some(crate::tr!("playlist.linked-folder")),
+            Some(false) => Some(crate::tr!("playlist.folder-unavailable")),
+            None if local.is_some() => Some(crate::tr!("playlist.local-list")),
+            None => provider.map(|provider| provider.display_name()),
         };
         let fallback = Seed::collection(&open.target.key);
         let add_files = local.filter(|_| open.is_empty_local() && !open.follows_folder());
@@ -156,11 +157,6 @@ impl MainView {
             .filter(|_| collapsing.is_none() || progress.is_none())
             .map(|_| {
                 let mut meta = Vec::new();
-                if collapsing.is_none()
-                    && let Some(provider) = provider
-                {
-                    meta.push(provider.display_name().to_owned());
-                }
                 meta.push(progress.as_ref().map_or_else(
                     || track_count(count),
                     |loaded| crate::trf!("playlist.tracks-loaded", loaded),
@@ -174,13 +170,7 @@ impl MainView {
         let owner = super::navigation::owner(open);
         let motion = self.music_hero_motion();
         let ledger = (layout.fluid_ledger && playlist.is_some()).then(|| {
-            let source = if local.is_some() {
-                crate::tr!("playlist.local-files").to_owned()
-            } else {
-                provider
-                    .map(|provider| provider.display_name().to_owned())
-                    .unwrap_or_else(|| crate::tr!("playlist.type").to_owned())
-            };
+            let source = origin.unwrap_or(kind).to_owned();
             detail_style::catalogue(
                 vec![
                     (crate::tr!("playlist.caption-source"), source),
@@ -257,25 +247,17 @@ impl MainView {
             cx,
         );
         if let Some(hero) = collapsing {
-            let show_play = !needs_connection || playing || loading;
-            let actions = show_play
-                .then_some(play)
-                .into_iter()
-                .chain([
-                    shuffle.into_any_element(),
-                    pin_toggle.into_any_element(),
-                    more.into_any_element(),
-                ])
-                .collect::<Vec<_>>();
-            let action_width = 3. * metrics::CONTROL
-                + control::DIVIDER_WIDTH * (actions.len() - 1) as f32
-                + 2. * (control::CLUSTER_INSET + 1.)
-                + if show_play { play_control.width() } else { 0. };
-            let actions = controls::action_cluster(
+            let show_play = has_audio || !needs_connection || playing || loading;
+            let (actions, action_width) = catalog_hero_actions(
                 "playlist-hero-secondary-actions",
                 controls,
                 layout.compact || hero.play_size() < 50.,
-                actions,
+                show_play.then_some((play_control, play)),
+                vec![
+                    shuffle.into_any_element(),
+                    pin_toggle.into_any_element(),
+                    more.into_any_element(),
+                ],
             );
             let edge = hero.artwork_size();
             let radius = hero.artwork_radius();
@@ -304,7 +286,7 @@ impl MainView {
                 HERO_ARTWORK_SPAN,
                 motion,
             );
-            let byline = stage_byline.or_else(|| provider.map(|provider| provider.display_name()));
+            let byline = stage_byline.or(origin);
             let subtitle = if let Some((name, destination)) = stage_byline.zip(owner) {
                 div()
                     .min_w_0()
@@ -428,65 +410,30 @@ impl MainView {
                     .flex()
                     .flex_col()
                     .gap(px(if layout.compact { 5. } else { 10. }))
+                    .child(detail_style::eyebrow(kind, ink, layout.compact))
+                    .child(title)
                     .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .text_size(px(if layout.compact { 10. } else { 11. }))
-                            .line_height(px(if layout.compact { 12. } else { 14. }))
-                            .font_weight(FontWeight::MEDIUM)
-                            .letter_spacing(if layout.compact { 0.12 } else { 0.18 })
-                            .text_color(ink.secondary)
-                            .when(!layout.compact, |row| {
-                                row.child(
-                                    div()
-                                        .w(px(20.))
-                                        .h(px(1.))
-                                        .flex_none()
-                                        .bg(ink.secondary.opacity(0.55)),
+                        detail_style::catalog_metadata_row()
+                            .children(provider.map(playlist_source_mark))
+                            .children(stage_byline.or(origin).map(|name| {
+                                entity_link::text(
+                                    div().min_w_0().truncate().text_color(ink.secondary),
+                                    "playlist-owner",
+                                    name,
+                                    stage_byline.and(owner),
+                                    29,
+                                    cx,
                                 )
-                            })
-                            .child(kind.to_uppercase()),
-                    )
-                    .child(
-                        div()
-                            .max_w(px(820.))
-                            .flex()
-                            .gap(px(8.))
-                            .items_center()
-                            .child(title)
-                            .children(provider.map(playlist_source_mark)),
-                    )
-                    .when_some(
-                        stage_byline.filter(|_| stage || owner.is_some()),
-                        |details, name| {
-                            details.child(entity_link::text(
-                                div()
-                                    .text_size(px(if layout.compact { 12. } else { 16. }))
-                                    .line_height(px(if layout.compact { 16. } else { 22. }))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(ink.primary.opacity(if layout.compact {
-                                        0.82
-                                    } else {
-                                        0.90
-                                    }))
-                                    .line_clamp(1)
-                                    .text_ellipsis(),
-                                "playlist-owner",
-                                name,
-                                owner,
-                                29,
-                                cx,
-                            ))
-                        },
+                            })),
                     )
                     .when(!layout.fluid_ledger, move |details| {
-                        details.children(meta.map(|meta| {
-                            div()
-                                .text_size(px(if layout.compact { 12. } else { 14. }))
-                                .text_color(ink.secondary)
-                                .child(meta)
+                        details.children(meta.map(|caption| {
+                            detail_style::catalog_fact(
+                                "playlist-hero-metadata",
+                                caption,
+                                ink,
+                                layout.compact,
+                            )
                         }))
                     })
                     .child({
@@ -528,7 +475,8 @@ impl MainView {
                                 )
                             })
                             .when(
-                                add_files.is_none() && (!needs_connection || playing || loading),
+                                add_files.is_none()
+                                    && (has_audio || !needs_connection || playing || loading),
                                 |actions| actions.child(play),
                             );
                         if add_files.is_none() {
@@ -565,6 +513,11 @@ impl MainView {
                 && let Status::Failed(error) = play_status
             {
                 Some(error.as_str())
+            } else if open
+                .snapshot()
+                .is_some_and(|snapshot| snapshot.folder_online == Some(false))
+            {
+                Some(crate::tr!("playlist.folder-unavailable"))
             } else if open
                 .snapshot()
                 .is_some_and(|snapshot| !snapshot.playlist.tracks.is_empty() && !snapshot.has_audio)
@@ -650,18 +603,9 @@ fn playlist_title(title: &str, presentation: Layout, ink: gpui::Hsla) -> impl In
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(rgb(PRIMARY))
             .when_some(presentation.fluid_hero, |heading, metrics| {
-                let lines = if !presentation.compact && title.chars().count() > 70 {
-                    3
-                } else {
-                    2
-                };
-                detail_style::title(
-                    heading,
-                    detail_style::title_size(metrics.title, title),
-                    lines,
-                )
-                .text_color(ink)
-                .tooltip(guise::tooltip(title.to_owned()))
+                detail_style::title(heading, detail_style::title_size(metrics.title, title), 2)
+                    .text_color(ink)
+                    .tooltip(guise::tooltip(title.to_owned()))
             })
             .child(text),
     )

@@ -2,7 +2,7 @@ name: Linux x64 and macOS Apple Silicon
 
 on:
   pull_request:
-    branches: [main, implementation/tim-186-torrent-network-v4, implementation/tim-186-artist-torrent-search]
+    branches: [main, implementation/tim-186-torrent-network-v4, implementation/tim-186-artist-torrent-search, cloud/native-library-v1]
   workflow_dispatch:
     inputs:
       package_only:

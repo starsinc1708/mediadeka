@@ -12,6 +12,7 @@ mod object_content;
 mod prefetch;
 mod public_catalog;
 mod relations;
+mod release_layout;
 pub(in crate::ui) mod release_profile;
 mod search;
 mod source_links;
@@ -78,6 +79,7 @@ pub(super) struct MusicUi {
         Result<crate::music::independent::CatalogDetail, crate::music::independent::CatalogError>,
     >,
     track_release: Option<detail::track_release::ReleaseTracks>,
+    track_file: Option<detail::track_header::TrackFileCheck>,
     artist_discography: Option<ScopedPage>,
     artist_tab_focus: detail::artist_sections::ArtistTabFocus,
     artist_play: Option<MusicTarget>,
@@ -158,6 +160,7 @@ impl MusicUi {
             public_relation_focus: None,
             public_display_timer: None,
             track_release: None,
+            track_file: None,
             artist_discography: None,
             artist_tab_focus: detail::artist_sections::ArtistTabFocus::new(cx),
             artist_play: None,
@@ -213,6 +216,7 @@ impl MainView {
         self.music.public_relation_focus = None;
         self.music.public_display_timer = None;
         self.music.track_release = None;
+        self.music.track_file = None;
         self.music.collections = collections::Library::default();
         self.music.search.clear_results();
         let route = self.workspace.routes.current().clone();

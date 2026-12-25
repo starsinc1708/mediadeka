@@ -3,20 +3,27 @@ use guise::{Button, Icon, IconName, Size, Variant};
 
 use crate::{
     music::ObjectKind,
-    playback::{Playback, QueueEntry, Status, can_resolve},
+    playback::QueueEntry,
     playlist::Media,
     ui::{
         MainView,
-        components::{Activate, entity_link, music::time_label},
-        design_system::icons::{GlyphState, hero_play},
+        components::{entity_link, music::time_label},
         fluid_glass::artwork::Seed,
-        music::{PlaybackAction, TRACK_LYRICS_ORDER, detail_style::Ink, heading},
+        music::{
+            TRACK_LYRICS_ORDER,
+            detail_style::{self, Ink},
+            heading,
+        },
         playlist::navigation,
         workspace::LocalTrackTarget,
     },
 };
 
-use super::hero::{Hero, HeroArtwork};
+use super::{
+    hero::{Hero, HeroArtwork},
+    track_caption,
+    track_header::{ActionContext, direct},
+};
 
 impl MainView {
     pub(super) fn track_lyrics_action(
@@ -45,89 +52,84 @@ impl MainView {
     ) -> Div {
         let key = &target.key;
         let track = &target.track;
-        let kind = match &track.media {
-            Some(Media::File(_)) => crate::tr!("catalog.local-track"),
-            Some(Media::Url(_)) => crate::tr!("catalog.imported-track"),
-            _ => crate::tr!("panel.track"),
+        let source = match &track.media {
+            Some(Media::File(_)) => Some(crate::tr!("sound.local-file")),
+            Some(Media::Url(_)) => Some(crate::tr!("catalog.imported-track")),
+            _ => None,
         };
         let high_contrast = self.fluid_high_contrast(cx);
         let ink = Ink::new(true, high_contrast);
         let hero = Hero::new(ObjectKind::Track, content_width, compact || short);
         let current = self.player.read(cx).recording_status(key, track).is_some();
-        let playing = current && self.player_snapshot.status == Status::Playing;
-        let paused = current && self.player_snapshot.status == Status::Paused;
-        let label = if playing {
-            crate::tr!("action.pause")
-        } else if paused {
-            crate::tr!("action.continue")
-        } else {
-            crate::tr!("action.listen")
+        let file = match &track.media {
+            Some(Media::File(file)) => Some(file.as_path()),
+            _ => None,
         };
-        let transport = hero_play(
-            "music-object-play",
-            label,
-            playing,
-            if compact || short { 40. } else { 56. },
-            37,
-            GlyphState::Rest,
-            cx,
-        );
-        let selection = target.clone();
+        let title =
+            track_caption::display_title(track.localized_title(), file, crate::tr!("panel.track"));
         let body = hero
             .body()
-            .child(div().text_color(ink.secondary).child(kind))
-            .child(hero.title(
-                heading("music-object-title", track.title.clone()),
-                &track.title,
-            ))
-            .child(entity_link::artist_names(
+            .child(
+                detail_style::catalog_metadata_row()
+                    .child(detail_style::eyebrow(
+                        crate::tr!("panel.track"),
+                        ink,
+                        compact || short,
+                    ))
+                    .children(source.map(|caption| {
+                        detail_style::catalog_fact(
+                            "music-track-source",
+                            caption.to_owned(),
+                            ink,
+                            compact || short,
+                        )
+                    })),
+            )
+            .child(
+                hero.title(heading("music-object-title", title.to_owned()), title)
+                    .tooltip(guise::tooltip(title.to_owned())),
+            )
+            .child(entity_link::artist_list(
                 div().text_color(ink.secondary),
                 "local-track-artist",
-                key,
-                track,
                 34,
-                cx,
+                navigation::artists(key, track),
+                |node, id, name, target, order| {
+                    entity_link::text(node, id, name, direct(target), order, cx)
+                },
             ))
             .children(navigation::album(key, track).map(|(name, destination)| {
                 entity_link::text(
                     div().truncate().text_color(ink.secondary),
                     "local-track-album",
                     name,
-                    Some(destination),
+                    direct(destination),
                     35,
                     cx,
                 )
             }))
-            .children(track.duration.map(|seconds| {
-                div()
-                    .text_color(ink.secondary)
-                    .child(time_label(f64::from(seconds)))
-            }))
+            .children(
+                track
+                    .duration
+                    .filter(|seconds| *seconds > 0)
+                    .map(|seconds| {
+                        detail_style::catalog_fact(
+                            "music-track-facts",
+                            time_label(f64::from(seconds)),
+                            ink,
+                            compact || short,
+                        )
+                    }),
+            )
             .when(current, |body| {
                 body.children(self.player.read(cx).sound_details(false))
             })
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .when(can_resolve(key, track), |controls| {
-                        controls.child(transport.on_activate(cx.listener(move |view, _, _, cx| {
-                            if playing || paused {
-                                view.player
-                                    .update(cx, |bar, cx| bar.command(cx, Playback::toggle_pause));
-                            } else {
-                                view.play_music_tracks(
-                                    [(selection.key.clone(), &selection.track)],
-                                    PlaybackAction::Play,
-                                    cx,
-                                );
-                            }
-                        })))
-                    })
-                    .child(self.like_control("local-track-like", 38, key, track, cx))
-                    .child(self.track_lyrics_action(super::object_entry(key, 0, track), cx)),
-            );
+            .child(self.track_actions(
+                super::object_entry(key, 0, track),
+                ActionContext::Local,
+                compact || short,
+                cx,
+            ));
         hero.frame(
             HeroArtwork {
                 image: track.artwork.as_deref(),
