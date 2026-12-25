@@ -1,3 +1,5 @@
+mod origin;
+
 use std::{cell::Cell, time::Duration};
 
 use crate::{appearance::PlaylistColumn, storage::LocalChange, tr, trf};
@@ -667,30 +669,29 @@ fn quiet_row_action(control: gpui::Stateful<Div>, high_contrast: bool) -> gpui::
 }
 
 fn track_source(index: usize, key: &crate::playlist::PlaylistKey, track: &PlaylistTrack) -> Div {
-    use crate::playlist::Media;
+    use origin::RowOrigin;
 
-    let provider = match track.media.as_ref() {
-        Some(Media::Provider { provider, .. }) => Some(*provider),
-        Some(Media::File(_)) => None,
-        _ => key.provider(),
-    };
-    let (label, glyph) = if let Some(provider) = provider {
-        (
+    let (label, glyph) = match RowOrigin::from_media(key, track.media.as_ref()) {
+        RowOrigin::Provider(provider) => (
             provider.display_name(),
             provider_mark(provider, 14.).into_any_element(),
-        )
-    } else if matches!(track.media.as_ref(), Some(Media::Url(_))) {
-        (
+        ),
+        RowOrigin::File => (
+            tr!("playlist.local-files"),
+            mark("mediadeka.svg", px(14.)).into_any_element(),
+        ),
+        RowOrigin::Url => (
             tr!("track.source"),
             Icon::new(IconName::Link)
                 .pixel_size(px(14.))
                 .into_any_element(),
-        )
-    } else {
-        (
-            tr!("playlist.local-files"),
-            mark("mediadeka.svg", px(14.)).into_any_element(),
-        )
+        ),
+        RowOrigin::Metadata => (
+            tr!("independent.metadata-only"),
+            Icon::new(IconName::Info)
+                .pixel_size(px(14.))
+                .into_any_element(),
+        ),
     };
     fixed(SOURCE_WIDTH)
         .flex()

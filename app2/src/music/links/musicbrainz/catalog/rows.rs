@@ -53,16 +53,6 @@ pub(super) fn append_credited_artists(
     credits.len() > CREDIT_LIMIT
 }
 
-fn year(row: &Value) -> Option<u32> {
-    row["first-release-date"]
-        .as_str()
-        .or_else(|| row["date"].as_str())?
-        .get(..4)?
-        .parse()
-        .ok()
-        .filter(|n| (1000..=9999).contains(n))
-}
-
 fn valid_release_date(date: &str) -> bool {
     let parts: Vec<&str> = date.split('-').collect();
     if parts.len() > 3
@@ -109,12 +99,24 @@ pub(super) fn hit(entity: Entity, row: &Value) -> Option<CatalogHit> {
     )?;
     let mut item = CatalogHit::new(link, title);
     item.artists = credits(row);
-    item.year = year(row);
-    item.release_date = row["first-release-date"]
-        .as_str()
-        .or_else(|| row["date"].as_str())
+    item.release_kind = match entity {
+        Entity::Group => row["primary-type"].as_str(),
+        Entity::Release => row["release-group"]["primary-type"].as_str(),
+        _ => None,
+    }
+    .and_then(crate::model::ReleaseKind::from_catalog_type);
+    let source_date = match entity {
+        Entity::Release => row["date"].as_str(),
+        Entity::Group | Entity::Recording => row["first-release-date"].as_str(),
+        Entity::Artist => None,
+    };
+    item.release_date = source_date
         .filter(|s| valid_release_date(s))
         .map(str::to_owned);
+    item.year = item
+        .release_date
+        .as_deref()
+        .and_then(|date| date.get(..4)?.parse().ok());
     item.identities
         .push((entity.scheme(), item.link.id.clone()));
     item.edition = match entity {

@@ -38,15 +38,6 @@ pub(super) fn column_header_height(compact: bool) -> f32 {
     if compact { 24. } else { 28. }
 }
 
-fn playlist_hero_size(width: f32, compact: bool) -> HeroSize {
-    let mut hero = HeroSize::catalog(width, compact);
-    if !compact {
-        hero.cover = hero.cover.clamp(160., 200.);
-        hero.vertical_inset = space::LG;
-    }
-    hero
-}
-
 fn pinned_toolbar_height(compact: bool) -> Pixels {
     px(PINNED_SEARCH_ROW + column_header_height(compact))
 }
@@ -87,7 +78,7 @@ impl Layout {
             columns.map_or(columns_width >= 935., |columns| columns.date.is_some());
         let columns = columns.map(|columns| columns.with_visibility(view.track_column_visibility));
         let narrow = usable_width < 560.;
-        let fluid_hero = adaptive.map(|content| playlist_hero_size(content.width, compact));
+        let fluid_hero = adaptive.map(|content| HeroSize::catalog(content.width, compact));
         let fluid_ledger = !compact && usable_width >= 1280.;
         let widths = view.playlist.column_widths;
         let mut room = (table_width.unwrap_or(usable_width) - 330.).max(0.);
@@ -434,7 +425,7 @@ impl MainView {
         let adaptive = self.adaptive_content(window);
         let compact = compact_workspace(window, Some(adaptive));
         self.playlist.open.as_ref()?.playlist()?;
-        self.playlist_media_hero(Some(playlist_hero_size(adaptive.width, compact)), cx)
+        self.playlist_media_hero(Some(HeroSize::catalog(adaptive.width, compact)), cx)
     }
 
     #[cfg(feature = "capture")]

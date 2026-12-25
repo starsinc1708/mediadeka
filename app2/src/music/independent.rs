@@ -42,6 +42,8 @@ pub(crate) struct CatalogHit {
     pub(crate) year: Option<u32>,
     #[serde(default)]
     pub(crate) release_date: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) release_kind: Option<crate::model::ReleaseKind>,
     pub(crate) artwork: Option<String>,
     pub(crate) identities: Vec<(IdentityScheme, String)>,
     pub(crate) sources: Vec<PublicLink>,
@@ -61,6 +63,7 @@ impl CatalogHit {
             album: None,
             year: None,
             release_date: None,
+            release_kind: None,
             artwork: None,
             identities: Vec::new(),
             sources: Vec::new(),

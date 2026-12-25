@@ -38,6 +38,10 @@ pub(crate) struct ArtistReleaseSource {
 }
 
 impl ArtistReleaseSource {
+    pub(crate) fn release_date(&self) -> Option<&str> {
+        self.metadata.date.as_deref()
+    }
+
     pub(crate) fn display_title(&self) -> String {
         qualified_track_title(&self.item.title, self.metadata.version.as_deref())
     }

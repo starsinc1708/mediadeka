@@ -147,11 +147,12 @@ impl FocusRestore {
         }
     }
 
-    fn available(&self, profile: &ArtistProfile, filters: &ReleaseFilters, limit: usize) -> bool {
-        profile
-            .releases
-            .iter()
-            .take(limit)
+    fn available<'a>(
+        &self,
+        releases: impl Iterator<Item = &'a ArtistRelease>,
+        filters: &ReleaseFilters,
+    ) -> bool {
+        releases
             .filter(|release| filters.accepts(release))
             .any(|release| {
                 let mut choices = release
@@ -179,6 +180,13 @@ pub(super) struct Discography {
     kinds: [bool; 5],
     max_actions: usize,
     has_caption: bool,
+}
+
+impl Discography {
+    fn shelf(&self, kind: ReleaseType, limit: usize) -> &[usize] {
+        let group = &self.groups[kind as usize];
+        &group[..group.len().min(limit)]
+    }
 }
 
 impl Detail {
@@ -355,15 +363,23 @@ impl MainView {
                         && discography::featured_release(profile)
                             .is_some_and(|(_, source)| restore.source.targets(source));
                 }
-                let limit = if wide {
-                    profile.releases.len()
+                let all = ReleaseFilters::default();
+                if wide {
+                    restore.available(profile.releases.iter(), &all)
                 } else {
-                    discography::preview_layout(compact, content.width).1
-                };
-                restore.available(profile, &ReleaseFilters::default(), limit)
+                    let limit = discography::preview_layout(compact, content.width).1;
+                    let visible = ReleaseType::GROUPS.into_iter().flat_map(|kind| {
+                        detail
+                            .discography
+                            .shelf(kind, limit)
+                            .iter()
+                            .map(|&index| &profile.releases[index])
+                    });
+                    restore.available(visible, &all)
+                }
             }
             ArtistTab::Releases => {
-                restore.available(profile, &detail.release_filters, profile.releases.len())
+                restore.available(profile.releases.iter(), &detail.release_filters)
             }
             _ => false,
         }
@@ -413,7 +429,9 @@ impl MainView {
                     .child(caption)
             })
             .peekable();
-        sources.peek()?;
+        if sources.peek().is_none() && detail.links.is_empty() {
+            return None;
+        }
         Some(
             div()
                 .id("artist-profile-sources")

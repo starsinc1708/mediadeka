@@ -103,6 +103,7 @@ impl MainView {
     }
 
     pub(in crate::ui::music) fn refresh_track_release(&mut self, cx: &mut Context<Self>) {
+        self.refresh_track_file(false, cx);
         let Some(source) = self.track_release_source() else {
             self.forget_track_release();
             return;

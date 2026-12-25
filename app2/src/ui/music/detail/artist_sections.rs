@@ -128,6 +128,10 @@ impl MainView {
             releases || self.has_artist_release_cards(data) || detail.spotify_discography_partial(),
             information.is_some() || !related.is_empty(),
         ];
+        let no_media = !available[ArtistTab::Tracks as usize]
+            && !available[ArtistTab::Releases as usize]
+            && !self.music_request_pending()
+            && detail.error.is_none();
         if self.music_request_pending() {
             available[detail.artist_tab as usize] = true;
         }
@@ -143,6 +147,19 @@ impl MainView {
         let content = div().flex().flex_col().gap(px(space::LG));
         let panel = match active {
             ArtistTab::Overview => {
+                let content = content.when(no_media, |body| {
+                    let label = crate::tr!("catalog.artist-no-media");
+                    body.child(
+                        div()
+                            .id("artist-overview-no-media")
+                            .accessibility_id("artist-overview-no-media")
+                            .role(Role::Label)
+                            .aria_label(label)
+                            .text_color(crate::ui::theme::secondary())
+                            .text_size(px(text::BODY))
+                            .child(label),
+                    )
+                });
                 let split = (!data.page.tracks.is_empty() && releases)
                     .then(|| split_overview(compact, width))
                     .flatten();

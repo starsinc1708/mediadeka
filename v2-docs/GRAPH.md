@@ -66,6 +66,8 @@ flowchart TD
     videoLibrary[media.video-library]
     videoLibraryDecision[decision.video-library]
     navigation[gui.navigation]
+    unifiedMusicPages[gui.unified-music-pages]
+    unifiedMusicPagesQa[quality.unified-music-pages]
     localization[gui.localization]
     interaction[gui.interaction]
     desktopControls[gui.desktop-controls]
@@ -245,6 +247,11 @@ flowchart TD
     navigation --> boundaries
     navigation --> smartPlaylists
     navigation --> videoLibrary
+    unifiedMusicPages --> navigation
+    unifiedMusicPages --> interaction
+    unifiedMusicPages --> nativeReleaseWatch
+    unifiedMusicPagesQa --> musicscopeAcceptance
+    unifiedMusicPagesQa --> provenance
     localization --> boundaries
     localization --> database
     localization --> shutdown

@@ -26,6 +26,15 @@ fn year(value: &Value) -> Option<u32> {
     (1000..=9999).contains(&n).then_some(n)
 }
 
+fn release_kind(row: &Value) -> Option<crate::model::ReleaseKind> {
+    let mut kinds = items(&row["format"])
+        .chain(items(&row["formats"]).flat_map(|format| items(&format["descriptions"])))
+        .filter_map(Value::as_str)
+        .filter_map(crate::model::ReleaseKind::from_catalog_type);
+    let first = kinds.next()?;
+    kinds.all(|kind| kind == first).then_some(first)
+}
+
 fn edition(row: &Value) -> Option<String> {
     let mut parts = Vec::new();
     let mut add = |value: &Value| {
@@ -105,6 +114,7 @@ pub(super) fn search(row: &Value, entity: Entity) -> Option<CatalogHit> {
         .extend(artist.filter(|a| !a.is_empty()).map(str::to_string));
     hit.year = year(&row["year"]);
     hit.edition = edition(row);
+    hit.release_kind = release_kind(row);
     if entity == Entity::Release {
         barcode(row, &mut hit);
     }
@@ -128,6 +138,7 @@ pub(super) fn relation(row: &Value, parent: Entity) -> Option<CatalogHit> {
     hit.artists.extend(label(&row["artist"]));
     hit.year = year(&row["year"]).or_else(|| year(&row["released"]));
     hit.edition = edition(row);
+    hit.release_kind = release_kind(row);
     Some(hit)
 }
 
@@ -176,6 +187,7 @@ pub(super) fn detail(row: &Value, entity: Entity, expected: u64) -> Option<Catal
         .collect();
     hit.year = year(&row["year"]);
     hit.edition = edition(row);
+    hit.release_kind = release_kind(row);
     if entity == Entity::Release {
         barcode(row, &mut hit);
     }
