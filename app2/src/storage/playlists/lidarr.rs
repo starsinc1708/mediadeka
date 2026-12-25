@@ -70,7 +70,7 @@ impl Store {
             "DELETE FROM temp.import_track AS staging WHERE EXISTS (SELECT 1 FROM local_playlist_track AS track WHERE track.path = staging.path" + ")"
         ), [])?;
         let count = tx.query_row("SELECT COUNT(*) FROM temp.import_track", [], |r| {
-            r.get::<_, usize>(0)
+            r.get::<_, i64>(0)
         })?;
         if count == 0 {
             return Ok((0, existing));
