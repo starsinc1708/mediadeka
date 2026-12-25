@@ -1,6 +1,8 @@
 use std::{
     fs::{File, OpenOptions, TryLockError},
-    io, thread,
+    io,
+    path::PathBuf,
+    thread,
     time::{Duration, Instant},
 };
 
@@ -47,6 +49,7 @@ fn observe_busy(attempt: i32) -> bool {
 
 pub(super) struct CredentialChanges {
     _lock: File,
+    profile: PathBuf,
 }
 
 impl CredentialChanges {
@@ -60,7 +63,12 @@ impl CredentialChanges {
         let deadline = Instant::now() + wait;
         loop {
             match file.try_lock() {
-                Ok(()) => return Ok(Some(Self { _lock: file })),
+                Ok(()) => {
+                    return Ok(Some(Self {
+                        _lock: file,
+                        profile: store.directory().to_owned(),
+                    }));
+                }
                 Err(TryLockError::Error(error)) => return Err(error.into()),
                 Err(TryLockError::WouldBlock) => {
                     let remaining = deadline.saturating_duration_since(Instant::now());
@@ -87,6 +95,14 @@ impl CredentialChanges {
         Self::acquire(store, Duration::ZERO)
     }
 
+    fn target(&self, service: &str, reference: &str) -> Result<String> {
+        if service == super::lidarr::SERVICE {
+            super::lidarr::scoped_target(&self.profile, reference)
+        } else {
+            target_for_service(service, reference)
+        }
+    }
+
     pub(super) fn stage(
         &self,
         connection: &Connection,
@@ -95,7 +111,7 @@ impl CredentialChanges {
     ) -> Result<String> {
         let reference: String =
             connection.query_row("SELECT hex(randomblob(16))", [], |row| row.get(0))?;
-        let target = target_for_service(service, &reference)?;
+        let target = self.target(service, &reference)?;
         connection.execute(
             "INSERT INTO credential_staging (provider, credential_ref) VALUES (?1, ?2)",
             params![service, reference],
@@ -146,7 +162,7 @@ impl CredentialChanges {
         reference: &str,
         remove: &str,
     ) -> Result<()> {
-        vault::delete(&target_for_service(service, reference)?)?;
+        vault::delete(&self.target(service, reference)?)?;
         connection.execute(remove, params![service, reference])?;
         Ok(())
     }

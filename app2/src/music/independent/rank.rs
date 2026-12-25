@@ -112,6 +112,8 @@ fn same(a: &CatalogHit, b: &CatalogHit) -> bool {
 }
 
 fn merge(winner: &mut CatalogHit, other: CatalogHit) {
+    winner.via_lidarr |= other.via_lidarr;
+    winner.lidarr_managed |= other.lidarr_managed;
     for link in std::iter::once(other.link).chain(other.sources) {
         if !winner.link.same_address(&link) && !winner.sources.iter().any(|x| x.same_address(&link))
         {
@@ -141,7 +143,7 @@ pub(super) fn aggregate(rows: Vec<(usize, CatalogHit)>, terms: &SearchQuery) -> 
             } else {
                 2
             };
-            ((relevance, index), item)
+            ((relevance, item.via_lidarr, index), item)
         })
         .collect();
     ranked.sort_by_key(|(score, _)| *score);

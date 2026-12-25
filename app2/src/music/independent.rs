@@ -47,6 +47,10 @@ pub(crate) struct CatalogHit {
     pub(crate) artwork: Option<String>,
     pub(crate) identities: Vec<(IdentityScheme, String)>,
     pub(crate) sources: Vec<PublicLink>,
+    #[serde(default)]
+    pub(crate) via_lidarr: bool,
+    #[serde(default)]
+    pub(crate) lidarr_managed: bool,
     pub(crate) canonical: Option<CatalogId>,
     pub(crate) tracklist: Vec<String>,
     pub(crate) edition: Option<String>,
@@ -67,6 +71,8 @@ impl CatalogHit {
             artwork: None,
             identities: Vec::new(),
             sources: Vec::new(),
+            via_lidarr: false,
+            lidarr_managed: false,
             canonical: None,
             tracklist: Vec::new(),
             edition: None,
@@ -222,6 +228,8 @@ pub(crate) fn search_progressive(
         });
     }
     let deadline = Instant::now() + SEARCH_DEADLINE;
+    let lidarr_epoch = super::links::lidarr_catalog::configured_epoch(kind);
+    let sources = CatalogSource::active(lidarr_epoch.is_some());
     let slot = loop {
         if stop.load(Ordering::Acquire) {
             return;
@@ -230,8 +238,9 @@ pub(crate) fn search_progressive(
         if remaining.is_zero() {
             publish(CatalogSearch {
                 hits: previous,
-                failures: CatalogSource::ALL
-                    .into_iter()
+                failures: sources
+                    .iter()
+                    .copied()
                     .map(|source| (source, CatalogError::Temporary(Duration::from_secs(1))))
                     .collect(),
             });
@@ -246,20 +255,30 @@ pub(crate) fn search_progressive(
     let network_market = market.clone();
     let query = query.to_owned();
     progressive::progressive_with(
+        sources,
         &terms,
         stop,
         deadline.saturating_duration_since(Instant::now()),
         move |source, cancelled| {
             let _slot = &slot;
-            let rows = cache::search(source, kind, &query, &network_market, cancelled)?;
-            if source == CatalogSource::MusicBrainz
-                && let Some(store) = &disk
-                && !cancelled.load(Ordering::Acquire)
-                && !rows.is_empty()
-            {
-                let _ = store.cache_native_hits(&rows, crate::music::likes::timestamp_ms());
+            if source == CatalogSource::Lidarr {
+                super::links::lidarr_catalog::configured_search(
+                    kind,
+                    &query,
+                    lidarr_epoch,
+                    cancelled,
+                )
+            } else {
+                let rows = cache::search(source, kind, &query, &network_market, cancelled)?;
+                if source == CatalogSource::MusicBrainz
+                    && let Some(store) = &disk
+                    && !cancelled.load(Ordering::Acquire)
+                    && !rows.is_empty()
+                {
+                    let _ = store.cache_native_hits(&rows, crate::music::likes::timestamp_ms());
+                }
+                Ok(rows)
             }
-            Ok(rows)
         },
         |rows| {
             cache::project_relations(rows, &market);

@@ -23,6 +23,7 @@ fn guest_receives_fast_russian_hit_before_slow_source_with_namesake_and_partial_
     let mut snapshots = Vec::new();
     let mut release = Some(release);
     progressive_with(
+        CatalogSource::active(false),
         &query,
         &stop,
         Duration::from_secs(5),
@@ -40,6 +41,7 @@ fn guest_receives_fast_russian_hit_before_slow_source_with_namesake_and_partial_
             }
             CatalogSource::Discogs => Err(CatalogError::CredentialRequired),
             CatalogSource::Deezer => Ok(Vec::new()),
+            CatalogSource::Lidarr => unreachable!(),
         },
         |_| {},
         |snapshot| {
@@ -80,6 +82,7 @@ fn route_cancel_after_fast_english_hit_does_not_publish_late_results_or_errors()
     let mut seen = 0;
     let mut post_cancel = false;
     progressive_with(
+        CatalogSource::active(false),
         &query,
         &stop,
         Duration::from_secs(5),
@@ -116,6 +119,7 @@ fn expired_source_is_reported_as_temporary_without_losing_fast_hits() {
     let stop = AtomicBool::new(false);
     let mut last = CatalogSearch::default();
     progressive_with(
+        CatalogSource::active(false),
         &SearchQuery::parse("Rare test artist").unwrap(),
         &stop,
         Duration::from_secs(1),
@@ -155,6 +159,7 @@ fn cross_catalog_snapshots_keep_stable_size_bound_and_unique_rows() {
     let stop = AtomicBool::new(false);
     let mut snapshots = Vec::new();
     progressive_with(
+        CatalogSource::active(false),
         &SearchQuery::parse("Fixture artist").unwrap(),
         &stop,
         Duration::from_secs(5),
@@ -169,7 +174,7 @@ fn cross_catalog_snapshots_keep_stable_size_bound_and_unique_rows() {
     );
 
     assert!(!snapshots.is_empty());
-    assert!(snapshots.len() <= CatalogSource::ALL.len());
+    assert!(snapshots.len() <= CatalogSource::PUBLIC.len());
     assert_eq!(snapshots.last().unwrap().hits.len(), 80);
     for snapshot in &snapshots {
         assert!(snapshot.hits.len() <= 80);
@@ -178,4 +183,78 @@ fn cross_catalog_snapshots_keep_stable_size_bound_and_unique_rows() {
             snapshot.hits.iter().map(|hit| &hit.link.id).collect();
         assert_eq!(keys.len(), snapshot.hits.len());
     }
+}
+
+#[test]
+fn configured_lidarr_is_optional_and_only_augments_public_identities() {
+    const ID: &str = "6044f3d9-11b7-460c-b68d-5e37746fa2ab";
+    const NAMESAKE: &str = "cef3739f-173f-429e-af69-44ec1ecd3a13";
+    assert!(!CatalogSource::active(false).contains(&CatalogSource::Lidarr));
+    for unavailable in [false, true] {
+        let mut last = CatalogSearch::default();
+        progressive_with(
+            CatalogSource::active(true),
+            &SearchQuery::parse("Fixture artist").unwrap(),
+            &AtomicBool::new(false),
+            Duration::from_secs(5),
+            move |source, _| match source {
+                CatalogSource::MusicBrainz => Ok(vec![mb_artist(ID, "Fixture artist")]),
+                CatalogSource::Lidarr if unavailable => Err(CatalogError::Unavailable),
+                CatalogSource::Lidarr => Ok([NAMESAKE, ID]
+                    .map(|id| {
+                        let mut row = mb_artist(id, "Fixture artist");
+                        row.via_lidarr = true;
+                        row
+                    })
+                    .to_vec()),
+                _ => Ok(Vec::new()),
+            },
+            |_| {},
+            |batch| last = batch,
+        );
+        assert_eq!(last.hits[0].link.id, ID);
+        if unavailable {
+            assert_eq!(last.hits.len(), 1);
+            assert!(!last.hits[0].via_lidarr);
+            assert_eq!(
+                last.failures,
+                [(CatalogSource::Lidarr, CatalogError::Unavailable)]
+            );
+        } else {
+            assert_eq!(last.hits.len(), 2);
+            assert_eq!(last.hits[1].link.id, NAMESAKE);
+            assert!(last.hits.iter().all(|hit| hit.via_lidarr));
+            assert!(last.failures.is_empty());
+        }
+    }
+}
+
+#[test]
+fn managed_fallback_marks_lane_partial_without_a_duplicate_public_row() {
+    const ID: &str = "6044f3d9-11b7-460c-b68d-5e37746fa2ab";
+    let mut last = CatalogSearch::default();
+    progressive_with(
+        CatalogSource::active(true),
+        &SearchQuery::parse("Fixture artist").unwrap(),
+        &AtomicBool::new(false),
+        Duration::from_secs(5),
+        |source, _| match source {
+            CatalogSource::MusicBrainz => Ok(vec![mb_artist(ID, "Fixture artist")]),
+            CatalogSource::Lidarr => {
+                let mut hit = mb_artist(ID, "Fixture artist");
+                hit.via_lidarr = true;
+                hit.lidarr_managed = true;
+                Ok(vec![hit])
+            }
+            _ => Ok(Vec::new()),
+        },
+        |_| {},
+        |batch| last = batch,
+    );
+    assert_eq!(last.hits.len(), 1);
+    assert!(last.hits[0].lidarr_managed);
+    assert_eq!(
+        last.failures,
+        [(CatalogSource::Lidarr, CatalogError::Unavailable)]
+    );
 }

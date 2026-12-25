@@ -47,6 +47,7 @@
 - [Перенос и синхронизация](integrations/provider-contract.md#перенос-и-синхронизация) — плейлисты и лайки Spotify ↔ Яндекс Музыка.
 - [Авторизация](integrations/authentication.md) — восстановление привязки и ротация refresh-токенов.
 - [HTTP-транспорт](integrations/http-transport.md) — таймауты, rate limiting.
+- [Lidarr](integrations/lidarr.md) — опциональный каталог своего сервера и импорт проверенных локальных файлов.
 - [OpenSubsonic](integrations/opensubsonic.md) — подключение к Navidrome, каталог и настольное воспроизведение.
 - [Spotify Connect](integrations/spotify-connect.md) — список устройств, перенос воспроизведения и громкость.
 - [MusicBrainz](integrations/musicbrainz.md) — идентичность записей, ISRC, доказательства и кэш.

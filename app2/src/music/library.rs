@@ -20,6 +20,7 @@ pub(crate) use super::matching::MatchLinks;
 use super::region;
 
 mod index;
+pub(crate) mod lidarr_sync;
 mod local;
 pub(crate) mod native_matching;
 pub(crate) mod native_watch;
