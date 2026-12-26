@@ -137,8 +137,13 @@ async fn verify(evidence: &Path, cx: &mut AsyncApp) -> gpui::Result<Value> {
         .enumerate()
         .find(|(_, hit)| hit.link.kind == ObjectKind::Album && hit.link.url == edition_url)
         .ok_or_else(|| io::Error::other(format!("No discography row for {edition_url}")))?;
-    let target = format!("{RELATED_ID}{index}-{edition_url}");
-    if node(&artist_tree, &target).is_none() {
+    let target = format!(r#"NamedInteger("public-release-card", {index})"#);
+    if !nodes(&artist_tree).any(|row| {
+        row["element_id"] == target
+            && row["aria"]["label"]
+                .as_str()
+                .is_some_and(|label| label.starts_with(&edition.title))
+    }) {
         return Err(
             io::Error::other(format!("Missing accessible discography row {target}")).into(),
         );
