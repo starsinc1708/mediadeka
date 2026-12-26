@@ -1,25 +1,12 @@
 use std::{
     collections::BTreeMap,
-    sync::Mutex,
     time::{Duration, Instant},
 };
 
+use super::http::SearchHttp;
 use serde_json::{Value, json};
-use ureq::Agent;
 
 use super::torrent_search::OpenReleaseHit;
-
-fn browser_agent() -> Agent {
-    Agent::config_builder()
-        .https_only(false)
-        .proxy(None)
-        .max_redirects(4)
-        .http_status_as_error(false)
-        .timeout_global(Some(Duration::from_secs(12)))
-        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
-        .build()
-        .new_agent()
-}
 
 fn human_size(bytes: u64) -> String {
     if bytes == 0 {
@@ -127,12 +114,17 @@ fn hash_from_link(link: &str) -> Option<String> {
     None
 }
 
-fn fetch_text(agent: &Agent, url: &str) -> Option<String> {
-    let mut response = agent.get(url).header("Accept", "text/html").call().ok()?;
+fn fetch_text(http: &SearchHttp, url: &str) -> Option<String> {
+    let mut response = http
+        .agent()?
+        .get(url)
+        .header("Accept", "text/html")
+        .call()
+        .ok()?;
     if response.status().as_u16() != 200 {
         return None;
     }
-    let bytes = response.body_mut().read_to_vec().ok()?;
+    let bytes = http.bytes(response.body_mut())?;
     Some(decode_page(&bytes))
 }
 
@@ -152,14 +144,12 @@ fn magnet_hits(html: &str, source: &str, default_title: &str) -> Vec<OpenRelease
         let Some(hash) = hash_from_link(&raw) else {
             continue;
         };
-        let title = raw
-            .split("dn=")
-            .nth(1)
-            .and_then(|part| part.split('&').next())
-            .map(|part| html_unescape(&part.replace('+', " ")))
+        let title = url::form_urlencoded::parse(raw.trim_start_matches("magnet:?").as_bytes())
+            .find(|(key, _)| key == "dn")
+            .map(|(_, value)| value.into_owned())
             .filter(|value| !value.trim().is_empty())
             .unwrap_or_else(|| {
-                let window_start = start.saturating_sub(600);
+                let window_start = html.ceil_char_boundary(start.saturating_sub(600));
                 let window = &html[window_start..start];
                 window
                     .rfind('>')
@@ -188,23 +178,23 @@ fn magnet_hits(html: &str, source: &str, default_title: &str) -> Vec<OpenRelease
     hits
 }
 
-fn search_rutor(agent: &Agent, text: &str) -> Vec<OpenReleaseHit> {
+fn search_rutor(http: &SearchHttp, text: &str) -> Vec<OpenReleaseHit> {
     let url = format!(
         "https://rutor.info/search/0/2/300/0/{}",
         encode_component(text)
     );
-    let Some(html) = fetch_text(agent, &url) else {
+    let Some(html) = fetch_text(http, &url) else {
         return Vec::new();
     };
-    magnet_hits(&html, "Rutor", text)
+    magnet_hits(&html, "Rutor", "")
 }
 
-fn search_nnmclub(agent: &Agent, text: &str) -> Vec<OpenReleaseHit> {
+fn search_nnmclub(http: &SearchHttp, text: &str) -> Vec<OpenReleaseHit> {
     let url = format!(
         "https://nnmclub.to/forum/tracker.php?nm={}",
         encode_component(text)
     );
-    let Some(html) = fetch_text(agent, &url) else {
+    let Some(html) = fetch_text(http, &url) else {
         return Vec::new();
     };
     let mut topics: Vec<(String, String)> = Vec::new();
@@ -242,7 +232,7 @@ fn search_nnmclub(agent: &Agent, text: &str) -> Vec<OpenReleaseHit> {
     let mut hits = Vec::new();
     for (id, title) in topics {
         let topic_url = format!("https://nnmclub.to/forum/viewtopic.php?t={id}");
-        let Some(page) = fetch_text(agent, &topic_url) else {
+        let Some(page) = fetch_text(http, &topic_url) else {
             continue;
         };
         if let Some(mut hit) = magnet_hits(&page, "NNM-Club", &title).into_iter().next() {
@@ -254,23 +244,23 @@ fn search_nnmclub(agent: &Agent, text: &str) -> Vec<OpenReleaseHit> {
     hits
 }
 
-fn search_bitsearch(agent: &Agent, text: &str) -> Vec<OpenReleaseHit> {
+fn search_bitsearch(http: &SearchHttp, text: &str) -> Vec<OpenReleaseHit> {
     let url = format!(
         "https://bitsearch.eu/search?q={}&sort=seeders",
         encode_component(text)
     );
-    let Some(html) = fetch_text(agent, &url) else {
+    let Some(html) = fetch_text(http, &url) else {
         return Vec::new();
     };
-    magnet_hits(&html, "bitsearch", text)
+    magnet_hits(&html, "bitsearch", "")
 }
 
-fn search_bt4g(agent: &Agent, text: &str) -> Vec<OpenReleaseHit> {
+fn search_bt4g(http: &SearchHttp, text: &str) -> Vec<OpenReleaseHit> {
     let url = format!(
         "https://bt4gprx.com/search?q={}&orderby=seeders",
         encode_component(text)
     );
-    let Some(html) = fetch_text(agent, &url) else {
+    let Some(html) = fetch_text(http, &url) else {
         return Vec::new();
     };
     let mut hits = Vec::new();
@@ -293,7 +283,7 @@ fn search_bt4g(agent: &Agent, text: &str) -> Vec<OpenReleaseHit> {
                 rest.find("</a>").map(|end| strip_tags(&rest[..end]))
             })
             .filter(|value| !value.is_empty())
-            .unwrap_or_else(|| text.to_owned());
+            .unwrap_or_default();
         if hits
             .iter()
             .any(|item: &OpenReleaseHit| item.id.ends_with(&hash))
@@ -347,12 +337,15 @@ fn cookie_from_response(response: &ureq::http::Response<ureq::Body>) -> String {
         .join("; ")
 }
 
-fn search_rutracker(agent: &Agent, text: &str) -> Vec<OpenReleaseHit> {
+fn search_rutracker(http: &SearchHttp, text: &str) -> Vec<OpenReleaseHit> {
     let user = env_value(&["MEDIADEKA_RUTRACKER_USER", "TS_RUTRACKER_USER"]);
     let password = env_value(&["MEDIADEKA_RUTRACKER_PASS", "TS_RUTRACKER_PASS"]);
     if user.is_empty() || password.is_empty() {
         return Vec::new();
     }
+    let Some(agent) = http.agent() else {
+        return Vec::new();
+    };
     let login = agent
         .post("https://rutracker.org/forum/login.php")
         .header("Content-Type", "application/x-www-form-urlencoded")
@@ -365,6 +358,7 @@ fn search_rutracker(agent: &Agent, text: &str) -> Vec<OpenReleaseHit> {
         return Vec::new();
     };
     let cookie = cookie_from_response(&response);
+    drop(response);
     if cookie.is_empty() {
         return Vec::new();
     }
@@ -372,6 +366,9 @@ fn search_rutracker(agent: &Agent, text: &str) -> Vec<OpenReleaseHit> {
         "https://rutracker.org/forum/tracker.php?nm={}",
         encode_component(text)
     );
+    let Some(agent) = http.agent() else {
+        return Vec::new();
+    };
     let Ok(mut response) = agent
         .get(&url)
         .header("Cookie", &cookie)
@@ -383,23 +380,26 @@ fn search_rutracker(agent: &Agent, text: &str) -> Vec<OpenReleaseHit> {
     if response.status().as_u16() != 200 {
         return Vec::new();
     }
-    let Ok(bytes) = response.body_mut().read_to_vec() else {
+    let Some(bytes) = http.bytes(response.body_mut()) else {
         return Vec::new();
     };
     let html = decode_page(&bytes);
-    let mut hits = magnet_hits(&html, "RuTracker", text);
+    let mut hits = magnet_hits(&html, "RuTracker", "");
     for hit in hits.iter_mut() {
         hit.quality = super::open_index::quality_label(&hit.title);
     }
     hits
 }
 
-fn search_kinozal(agent: &Agent, text: &str) -> Vec<OpenReleaseHit> {
+fn search_kinozal(http: &SearchHttp, text: &str) -> Vec<OpenReleaseHit> {
     let user = env_value(&["MEDIADEKA_KINOZAL_USER", "TS_KINOZAL_USER"]);
     let password = env_value(&["MEDIADEKA_KINOZAL_PASS", "TS_KINOZAL_PASS"]);
     if user.is_empty() || password.is_empty() {
         return Vec::new();
     }
+    let Some(agent) = http.agent() else {
+        return Vec::new();
+    };
     let login = agent
         .post("https://kinozal.tv/take/login.php")
         .header("Content-Type", "application/x-www-form-urlencoded")
@@ -412,10 +412,14 @@ fn search_kinozal(agent: &Agent, text: &str) -> Vec<OpenReleaseHit> {
         return Vec::new();
     };
     let cookie = cookie_from_response(&response);
+    drop(response);
     if cookie.is_empty() {
         return Vec::new();
     }
     let url = format!("https://kinozal.tv/browse.php?s={}", encode_component(text));
+    let Some(agent) = http.agent() else {
+        return Vec::new();
+    };
     let Ok(mut response) = agent
         .get(&url)
         .header("Cookie", &cookie)
@@ -427,19 +431,16 @@ fn search_kinozal(agent: &Agent, text: &str) -> Vec<OpenReleaseHit> {
     if response.status().as_u16() != 200 {
         return Vec::new();
     }
-    let Ok(bytes) = response.body_mut().read_to_vec() else {
+    let Some(bytes) = http.bytes(response.body_mut()) else {
         return Vec::new();
     };
     let html = decode_page(&bytes);
-    let mut hits = magnet_hits(&html, "Kinozal", text);
+    let mut hits = magnet_hits(&html, "Kinozal", "");
     for hit in hits.iter_mut() {
         hit.quality = super::open_index::quality_label(&hit.title);
     }
     hits
 }
-
-static SOULSEEK_FILES: Mutex<Option<BTreeMap<String, (String, Vec<(String, u64)>)>>> =
-    Mutex::new(None);
 
 fn slskd_base() -> (String, String) {
     let base = env_value(&["MEDIADEKA_SLSKD_URL", "TS_SLSKD_URL"]);
@@ -447,25 +448,15 @@ fn slskd_base() -> (String, String) {
     (base.trim_end_matches('/').to_owned(), key)
 }
 
-fn slskd_agent() -> Agent {
-    Agent::config_builder()
-        .https_only(false)
-        .proxy(None)
-        .max_redirects(1)
-        .http_status_as_error(false)
-        .timeout_global(Some(Duration::from_secs(8)))
-        .build()
-        .new_agent()
-}
-
-fn search_soulseek(text: &str) -> Vec<OpenReleaseHit> {
+fn search_soulseek(http: &SearchHttp, text: &str) -> Vec<OpenReleaseHit> {
     let (base, key) = slskd_base();
     if base.is_empty() {
         return Vec::new();
     }
-    let agent = slskd_agent();
+
     let request = |method: &str, path: &str| -> Option<Value> {
         let url = format!("{base}{path}");
+        let agent = http.agent()?;
         let mut response = if method == "post" {
             let mut builder = agent.post(&url).header("Accept", "application/json");
             if !key.is_empty() {
@@ -482,7 +473,7 @@ fn search_soulseek(text: &str) -> Vec<OpenReleaseHit> {
         if response.status().as_u16() >= 400 {
             return None;
         }
-        response.body_mut().read_json::<Value>().ok()
+        http.json(response.body_mut())
     };
     let Some(created) = request("post", "/api/v0/searches") else {
         return Vec::new();
@@ -512,12 +503,17 @@ fn search_soulseek(text: &str) -> Vec<OpenReleaseHit> {
         if complete || Instant::now() >= deadline {
             break;
         }
-        std::thread::sleep(Duration::from_millis(400));
+        for _ in 0..16 {
+            if http.stopped() {
+                return Vec::new();
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
     }
     let Some(responses) = request("get", &format!("/api/v0/searches/{search_id}/responses")) else {
         return Vec::new();
     };
-    let mut grouped: BTreeMap<(String, String), (u64, Vec<(String, u64)>)> = BTreeMap::new();
+    let mut grouped: BTreeMap<(String, String), u64> = BTreeMap::new();
     let mut visit = |value: &Value| {
         let username = value.get("username").and_then(Value::as_str).unwrap_or("");
         let files = value.get("files").and_then(Value::as_array);
@@ -544,11 +540,8 @@ fn search_soulseek(text: &str) -> Vec<OpenReleaseHit> {
                 .map(|(dir, _)| dir.to_owned())
                 .unwrap_or_default();
             let size = file.get("size").and_then(Value::as_u64).unwrap_or(0);
-            let entry = grouped
-                .entry((username.to_owned(), directory))
-                .or_insert_with(|| (0, Vec::new()));
-            entry.0 = entry.0.saturating_add(size);
-            entry.1.push((normalized, size));
+            let entry = grouped.entry((username.to_owned(), directory)).or_default();
+            *entry = entry.saturating_add(size);
         }
     };
     match responses {
@@ -570,9 +563,9 @@ fn search_soulseek(text: &str) -> Vec<OpenReleaseHit> {
         }
         _ => {}
     }
-    let mut cache = BTreeMap::new();
+
     let mut hits = Vec::new();
-    for ((username, directory), (size, files)) in grouped {
+    for ((username, directory), size) in grouped {
         if hits.len() >= 30 {
             break;
         }
@@ -584,7 +577,7 @@ fn search_soulseek(text: &str) -> Vec<OpenReleaseHit> {
             .to_owned();
         let id = format!("{username}|{directory}");
         let mut hit = OpenReleaseHit {
-            id: id.clone(),
+            id,
             title,
             source: "Soulseek".into(),
             size: human_size(size),
@@ -592,92 +585,19 @@ fn search_soulseek(text: &str) -> Vec<OpenReleaseHit> {
             magnet: String::new(),
             ..Default::default()
         };
-        hit.quality = super::open_index::quality_label(&hit.title.clone());
-        cache.insert(id, (username.clone(), files));
+        hit.quality = super::open_index::quality_label(&hit.title);
+
         hits.push(hit);
     }
-    if let Ok(mut guard) = SOULSEEK_FILES.lock() {
-        *guard = Some(cache);
-    }
     hits
 }
 
-pub(crate) fn queue_soulseek(id: &str) -> Result<bool, String> {
-    let (base, key) = slskd_base();
-    if base.is_empty() {
-        return Err("Soulseek (slskd) is not configured".into());
-    }
-    let entry = SOULSEEK_FILES
-        .lock()
-        .ok()
-        .and_then(|guard| guard.as_ref().and_then(|map| map.get(id).cloned()))
-        .ok_or_else(|| "Search Soulseek again before downloading".to_owned())?;
-    let (username, files) = entry;
-    let payload: Vec<Value> = files
-        .iter()
-        .map(|(filename, size)| json!({"filename": filename, "size": size}))
-        .collect();
-    let agent = slskd_agent();
-    let url = format!("{base}/api/v0/transfers/downloads/{username}");
-    let mut builder = agent.post(&url).header("Accept", "application/json");
-    if !key.is_empty() {
-        builder = builder.header("X-API-Key", &key);
-    }
-    let Ok(response) = builder.send_json(payload) else {
-        return Err("Could not reach Soulseek".into());
-    };
-    if response.status().as_u16() >= 400 {
-        return Err(format!(
-            "Soulseek rejected the download ({})",
-            response.status().as_u16()
-        ));
-    }
-    Ok(true)
-}
-
-pub(crate) fn run_extra_workers(text: &str) -> Vec<OpenReleaseHit> {
-    let term = text.to_owned();
-    let workers: Vec<(&'static str, fn(&Agent, &str) -> Vec<OpenReleaseHit>)> = vec![
-        ("rutor", search_rutor),
-        ("nnmclub", search_nnmclub),
-        ("bitsearch", search_bitsearch),
-        ("bt4g", search_bt4g),
-        ("rutracker", search_rutracker),
-        ("kinozal", search_kinozal),
-    ];
-    let (sender, receiver) = std::sync::mpsc::channel();
-    for (_, worker) in workers {
-        let term = term.clone();
-        let sender = sender.clone();
-        std::thread::spawn(move || {
-            let agent = browser_agent();
-            let _ = sender.send(worker(&agent, &term));
-        });
-    }
-    {
-        let term = term.clone();
-        let sender = sender.clone();
-        std::thread::spawn(move || {
-            let _ = sender.send(search_soulseek(&term));
-        });
-    }
-    drop(sender);
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
-    let mut hits = Vec::new();
-    let mut received = 0usize;
-    while received < 7 {
-        let now = std::time::Instant::now();
-        if now >= deadline {
-            break;
-        }
-        match receiver.recv_timeout((deadline - now).min(std::time::Duration::from_millis(100))) {
-            Ok(rows) => {
-                received += 1;
-                hits.extend(rows);
-            }
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
-        }
-    }
-    hits
-}
+pub(super) const EXTRA: &[super::open_index::Adapter] = &[
+    search_rutor,
+    search_nnmclub,
+    search_bitsearch,
+    search_bt4g,
+    search_rutracker,
+    search_kinozal,
+    search_soulseek,
+];

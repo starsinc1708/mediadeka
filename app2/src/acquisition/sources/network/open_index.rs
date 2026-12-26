@@ -1,6 +1,7 @@
 use std::{
-    collections::HashSet,
+    collections::{HashSet, VecDeque},
     sync::{
+        Arc, Condvar, Mutex, OnceLock, PoisonError,
         atomic::{AtomicBool, Ordering},
         mpsc::{self, RecvTimeoutError},
     },
@@ -8,8 +9,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use super::http::SearchHttp;
 use serde_json::Value;
-use ureq::Agent;
 
 use super::{PreparedSearch, TorrentSearchQuery, check_cancelled, torrent_search::OpenReleaseHit};
 
@@ -18,17 +19,6 @@ const TRACKERS: &[&str] = &[
     "udp://open.stealth.si:80/announce",
     "udp://tracker.torrent.eu.org:451/announce",
 ];
-
-fn agent() -> Agent {
-    Agent::config_builder()
-        .https_only(false)
-        .proxy(None)
-        .max_redirects(2)
-        .http_status_as_error(false)
-        .timeout_global(Some(Duration::from_secs(12)))
-        .build()
-        .new_agent()
-}
 
 pub(crate) fn search_terms(query: &TorrentSearchQuery) -> Vec<String> {
     let artist = query.artist.as_deref().map(str::trim).unwrap_or("");
@@ -120,7 +110,10 @@ fn human_size(bytes: u64) -> String {
     }
 }
 
-fn search_apibay(agent: &Agent, text: &str) -> Vec<OpenReleaseHit> {
+fn search_apibay(http: &SearchHttp, text: &str) -> Vec<OpenReleaseHit> {
+    let Some(agent) = http.agent() else {
+        return Vec::new();
+    };
     let Ok(mut response) = agent
         .get("https://apibay.org/q.php")
         .query("q", text)
@@ -133,13 +126,15 @@ fn search_apibay(agent: &Agent, text: &str) -> Vec<OpenReleaseHit> {
     if response.status().as_u16() != 200 {
         return Vec::new();
     }
-    let Ok(value) = response.body_mut().read_json::<Value>() else {
+    let Some(value) = http.json(response.body_mut()) else {
         return Vec::new();
     };
     let Some(rows) = value.as_array() else {
         return Vec::new();
     };
     rows.iter()
+        .take(64)
+        .take_while(|_| !http.stopped())
         .filter_map(|row| {
             let id = text_field(row, "id");
             let title = text_field(row, "name");
@@ -168,7 +163,10 @@ fn search_apibay(agent: &Agent, text: &str) -> Vec<OpenReleaseHit> {
         .collect()
 }
 
-fn search_torrents_csv(agent: &Agent, text: &str) -> Vec<OpenReleaseHit> {
+fn search_torrents_csv(http: &SearchHttp, text: &str) -> Vec<OpenReleaseHit> {
+    let Some(agent) = http.agent() else {
+        return Vec::new();
+    };
     let Ok(mut response) = agent
         .get("https://torrents-csv.com/service/search")
         .query("q", text)
@@ -181,7 +179,7 @@ fn search_torrents_csv(agent: &Agent, text: &str) -> Vec<OpenReleaseHit> {
     if response.status().as_u16() != 200 {
         return Vec::new();
     }
-    let Ok(value) = response.body_mut().read_json::<Value>() else {
+    let Some(value) = http.json(response.body_mut()) else {
         return Vec::new();
     };
     let rows = value
@@ -190,6 +188,8 @@ fn search_torrents_csv(agent: &Agent, text: &str) -> Vec<OpenReleaseHit> {
         .cloned()
         .unwrap_or_default();
     rows.iter()
+        .take(64)
+        .take_while(|_| !http.stopped())
         .filter_map(|row| {
             let hash = text_field(row, "infohash");
             let title = text_field(row, "name");
@@ -217,7 +217,10 @@ fn search_torrents_csv(agent: &Agent, text: &str) -> Vec<OpenReleaseHit> {
         .collect()
 }
 
-fn search_knaben(agent: &Agent, text: &str) -> Vec<OpenReleaseHit> {
+fn search_knaben(http: &SearchHttp, text: &str) -> Vec<OpenReleaseHit> {
+    let Some(agent) = http.agent() else {
+        return Vec::new();
+    };
     let Ok(mut response) = agent
         .get("https://api.knaben.org/v2/search")
         .query("sf", "title")
@@ -237,7 +240,7 @@ fn search_knaben(agent: &Agent, text: &str) -> Vec<OpenReleaseHit> {
     if response.status().as_u16() != 200 {
         return Vec::new();
     }
-    let Ok(value) = response.body_mut().read_json::<Value>() else {
+    let Some(value) = http.json(response.body_mut()) else {
         return Vec::new();
     };
     let rows = value
@@ -246,6 +249,8 @@ fn search_knaben(agent: &Agent, text: &str) -> Vec<OpenReleaseHit> {
         .cloned()
         .unwrap_or_default();
     rows.iter()
+        .take(64)
+        .take_while(|_| !http.stopped())
         .filter_map(|row| {
             let title = text_field(row, "title");
             if title.is_empty() {
@@ -263,7 +268,7 @@ fn search_knaben(agent: &Agent, text: &str) -> Vec<OpenReleaseHit> {
             let size = number_field(row, "bytes");
             let tracker = text_field(row, "tracker");
             Some(OpenReleaseHit {
-                id: link.clone(),
+                id: if link.is_empty() { hash } else { link },
                 title: title.clone(),
                 source: if tracker.is_empty() {
                     "Knaben".into()
@@ -286,7 +291,7 @@ fn search_knaben(agent: &Agent, text: &str) -> Vec<OpenReleaseHit> {
         .collect()
 }
 
-fn search_archive(agent: &Agent, text: &str) -> Vec<OpenReleaseHit> {
+fn search_archive(http: &SearchHttp, text: &str) -> Vec<OpenReleaseHit> {
     let cleaned = text.replace(
         [
             '+', '-', '!', '(', ')', '{', '}', '[', ']', '^', '"', '~', '*', '?', ':', '\\', '/',
@@ -294,6 +299,9 @@ fn search_archive(agent: &Agent, text: &str) -> Vec<OpenReleaseHit> {
         ],
         " ",
     );
+    let Some(agent) = http.agent() else {
+        return Vec::new();
+    };
     let Ok(mut response) = agent
         .get("https://archive.org/advancedsearch.php")
         .query(
@@ -318,7 +326,7 @@ fn search_archive(agent: &Agent, text: &str) -> Vec<OpenReleaseHit> {
     if response.status().as_u16() != 200 {
         return Vec::new();
     }
-    let Ok(value) = response.body_mut().read_json::<Value>() else {
+    let Some(value) = http.json(response.body_mut()) else {
         return Vec::new();
     };
     let rows = value
@@ -328,6 +336,8 @@ fn search_archive(agent: &Agent, text: &str) -> Vec<OpenReleaseHit> {
         .cloned()
         .unwrap_or_default();
     rows.iter()
+        .take(64)
+        .take_while(|_| !http.stopped())
         .filter_map(|row| {
             let id = text_field(row, "identifier");
             let title = text_field(row, "title");
@@ -358,7 +368,7 @@ fn search_archive(agent: &Agent, text: &str) -> Vec<OpenReleaseHit> {
 fn tokens(text: &str) -> Vec<String> {
     text.to_lowercase()
         .split(|c: char| !c.is_alphanumeric())
-        .filter(|token| token.chars().count() > 1)
+        .filter(|token| !token.is_empty())
         .map(str::to_owned)
         .collect()
 }
@@ -423,56 +433,166 @@ fn quality_tier(quality: &str) -> u8 {
     }
 }
 
-fn run_term(text: &str, stop: &AtomicBool, deadline: Instant) -> Vec<OpenReleaseHit> {
-    let (sender, receiver) = mpsc::channel();
-    {
-        let term = text.to_owned();
-        let sender = sender.clone();
-        std::thread::spawn(move || {
-            let _ = sender.send(super::open_sources::run_extra_workers(&term));
-        });
-    }
-    let workers = [
-        ("apibay", true),
-        ("torrents-csv", true),
-        ("knaben", true),
-        ("archive", true),
-    ];
-    for (name, _) in workers {
-        let term = text.to_owned();
-        let sender = sender.clone();
-        std::thread::spawn(move || {
-            let agent = agent();
-            let rows = match name {
-                "apibay" => search_apibay(&agent, &term),
-                "torrents-csv" => search_torrents_csv(&agent, &term),
-                "knaben" => search_knaben(&agent, &term),
-                _ => search_archive(&agent, &term),
-            };
-            let _ = sender.send(rows);
-        });
-    }
-    drop(sender);
-    let mut hits = Vec::new();
-    let mut received = 0usize;
-    while received < 5 && !stop.load(Ordering::Relaxed) {
-        let now = Instant::now();
-        if now >= deadline {
-            break;
-        }
-        match receiver.recv_timeout((deadline - now).min(Duration::from_millis(100))) {
-            Ok(rows) => {
-                received += 1;
-                hits.extend(rows);
-                if hits.iter().filter(|hit| !hit.magnet.is_empty()).count() >= 3 {
-                    break;
-                }
+pub(super) type Adapter = fn(&SearchHttp, &str) -> Vec<OpenReleaseHit>;
+const PRIMARY: &[Adapter] = &[
+    search_apibay,
+    search_torrents_csv,
+    search_knaben,
+    search_archive,
+];
+const SEARCH_LIMIT: usize = 4;
+const BUDGET: Duration = Duration::from_secs(10);
+
+struct Task {
+    source: usize,
+    adapter: Adapter,
+    http: SearchHttp,
+    text: Arc<str>,
+    results: mpsc::Sender<Vec<OpenReleaseHit>>,
+}
+
+#[derive(Default)]
+struct Queue {
+    pending: VecDeque<Task>,
+    active: HashSet<usize>,
+    #[cfg(test)]
+    closed: bool,
+}
+
+#[derive(Default)]
+struct Pool {
+    queue: Mutex<Queue>,
+    ready: Condvar,
+}
+
+impl Pool {
+    fn start() -> Result<Arc<Self>, String> {
+        let pool = Arc::new(Self::default());
+        let mut started = 0;
+        for index in 0..SEARCH_LIMIT {
+            let worker = pool.clone();
+            if thread::Builder::new()
+                .name(format!("open-search-{index}"))
+                .spawn(move || worker.work())
+                .is_ok()
+            {
+                started += 1;
             }
+        }
+        if started == 0 {
+            return Err("open search unavailable".into());
+        }
+        Ok(pool)
+    }
+
+    fn work(&self) {
+        loop {
+            let task = {
+                let mut queue = self.queue.lock().unwrap_or_else(PoisonError::into_inner);
+                loop {
+                    #[cfg(test)]
+                    if queue.closed {
+                        return;
+                    }
+                    queue.pending.retain(|task| !task.http.stopped());
+                    if let Some(position) = queue
+                        .pending
+                        .iter()
+                        .position(|task| !queue.active.contains(&task.source))
+                        && let Some(task) = queue.pending.remove(position)
+                    {
+                        queue.active.insert(task.source);
+                        break task;
+                    }
+                    queue = self
+                        .ready
+                        .wait(queue)
+                        .unwrap_or_else(PoisonError::into_inner);
+                }
+            };
+            let rows = std::panic::catch_unwind(|| (task.adapter)(&task.http, &task.text))
+                .unwrap_or_default();
+            {
+                let mut queue = self.queue.lock().unwrap_or_else(PoisonError::into_inner);
+                queue.active.remove(&task.source);
+            }
+            self.ready.notify_all();
+            if !task.http.stopped() {
+                let _ = task.results.send(rows);
+            }
+        }
+    }
+
+    fn submit(&self, tasks: Vec<Task>) -> Result<(), String> {
+        let mut queue = self.queue.lock().unwrap_or_else(PoisonError::into_inner);
+        queue.pending.retain(|task| !task.http.stopped());
+        if queue.pending.len() + tasks.len()
+            > SEARCH_LIMIT * (PRIMARY.len() + super::open_sources::EXTRA.len())
+        {
+            return Err("open search busy".into());
+        }
+        queue.pending.extend(tasks);
+        self.ready.notify_all();
+        Ok(())
+    }
+}
+
+fn run_term(
+    pool: &Pool,
+    text: &str,
+    stop: &AtomicBool,
+    deadline: Instant,
+) -> Result<Vec<OpenReleaseHit>, String> {
+    let (sender, receiver) = mpsc::channel();
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let text: Arc<str> = text.into();
+    let extra_deadline = deadline.min(Instant::now() + Duration::from_secs(8));
+    let tasks = PRIMARY
+        .iter()
+        .chain(super::open_sources::EXTRA)
+        .enumerate()
+        .map(|(source, &adapter)| Task {
+            source,
+            adapter,
+            text: text.clone(),
+            results: sender.clone(),
+            http: SearchHttp {
+                deadline: if source < PRIMARY.len() {
+                    deadline
+                } else {
+                    extra_deadline
+                },
+                cancelled: cancelled.clone(),
+            },
+        })
+        .collect();
+    drop(sender);
+    pool.submit(tasks)?;
+    collect_term(pool, receiver, stop, deadline, &cancelled)
+}
+
+fn collect_term(
+    pool: &Pool,
+    receiver: mpsc::Receiver<Vec<OpenReleaseHit>>,
+    stop: &AtomicBool,
+    deadline: Instant,
+    cancelled: &AtomicBool,
+) -> Result<Vec<OpenReleaseHit>, String> {
+    let mut hits = Vec::new();
+    while !stop.load(Ordering::Acquire) {
+        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+            break;
+        };
+        match receiver.recv_timeout(remaining.min(Duration::from_millis(25))) {
+            Ok(rows) => hits.extend(rows),
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => break,
         }
     }
-    hits
+    cancelled.store(true, Ordering::Release);
+    pool.ready.notify_all();
+    check_cancelled(stop)?;
+    Ok(hits)
 }
 
 pub(crate) fn apply_preference(hits: &mut [OpenReleaseHit], preference: Option<&str>) {
@@ -486,17 +606,15 @@ pub(crate) fn apply_preference(hits: &mut [OpenReleaseHit], preference: Option<&
     }
     hits.sort_by(|left, right| {
         let tier = |hit: &OpenReleaseHit| quality_tier(&hit.quality);
+        let relevance = right.match_score.total_cmp(&left.match_score);
+        if !relevance.is_eq() {
+            return relevance;
+        }
         if kind == 1 {
             let left_lossless = tier(left) >= 4;
             let right_lossless = tier(right) >= 4;
             right_lossless
                 .cmp(&left_lossless)
-                .then_with(|| {
-                    right
-                        .match_score
-                        .partial_cmp(&left.match_score)
-                        .unwrap_or(std::cmp::Ordering::Equal)
-                })
                 .then_with(|| right.seeds.cmp(&left.seeds))
         } else {
             let bucket = |hit: &OpenReleaseHit| {
@@ -516,40 +634,114 @@ pub(crate) fn apply_preference(hits: &mut [OpenReleaseHit], preference: Option<&
     });
 }
 
-pub(crate) fn search_in_process_pref(
+fn compatible(query: &TorrentSearchQuery, hit: &OpenReleaseHit) -> bool {
+    use crate::music::identity::version_markers;
+    let requested: std::collections::BTreeSet<_> =
+        [&query.artist, &query.album, &query.track, &query.edition]
+            .into_iter()
+            .flatten()
+            .flat_map(|field| version_markers(field))
+            .collect();
+    if hit.title.len() > 1024
+        || hit.title.trim().is_empty()
+        || version_markers(&hit.title) != requested
+    {
+        return false;
+    }
+    if let Some(year) = query.year {
+        let dates = tokens(&hit.title)
+            .into_iter()
+            .filter_map(|word| word.parse::<u16>().ok())
+            .filter(|value| (1900..=2100).contains(value))
+            .collect::<Vec<_>>();
+        if (hit.year != 0 && hit.year != u32::from(year))
+            || (!dates.is_empty() && !dates.contains(&year))
+        {
+            return false;
+        }
+    }
+    true
+}
+
+pub(super) fn automatic_magnets(
+    query: &TorrentSearchQuery,
+    hits: &[OpenReleaseHit],
+) -> Vec<String> {
+    let mut hashes = HashSet::new();
+    let mut magnets = Vec::new();
+    let mut required = query_tokens(query);
+    if let Some(edition) = &query.edition {
+        required.extend(tokens(edition));
+    }
+    if required.is_empty() {
+        return magnets;
+    }
+    for hit in hits {
+        if hit.magnet.is_empty()
+            || !compatible(query, hit)
+            || match_score(&hit.title, &required) < 1.0
+        {
+            continue;
+        }
+        let Some(params) = hit.magnet.strip_prefix("magnet:?") else {
+            continue;
+        };
+        let Some(hash) = url::form_urlencoded::parse(params.as_bytes())
+            .find(|(key, _)| key == "xt")
+            .and_then(|(_, value)| {
+                value
+                    .to_ascii_lowercase()
+                    .strip_prefix("urn:btih:")
+                    .map(str::to_owned)
+            })
+            .filter(|hash| hash.len() == 40 && hash.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        else {
+            continue;
+        };
+        if hashes.insert(hash.clone()) {
+            magnets.push(magnet(&hash, &hit.title));
+        }
+    }
+    magnets
+}
+
+pub(super) fn search_queued(
     query: &TorrentSearchQuery,
     stop: &AtomicBool,
     preference: Option<&str>,
+    enqueued: Instant,
 ) -> Result<Vec<OpenReleaseHit>, String> {
+    static POOL: OnceLock<Result<Arc<Pool>, String>> = OnceLock::new();
     PreparedSearch::parse(query)?;
     check_cancelled(stop)?;
-    let terms = search_terms(query);
-    if terms.is_empty() {
-        return Ok(Vec::new());
+    let deadline = enqueued.min(Instant::now()) + BUDGET;
+    if Instant::now() >= deadline {
+        return Err("open search timeout".into());
     }
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let pool = POOL
+        .get_or_init(Pool::start)
+        .as_ref()
+        .map_err(Clone::clone)?;
     let mut hits = Vec::new();
     let mut seen = HashSet::new();
-    for (index, term) in terms.iter().enumerate() {
+    for term in search_terms(query) {
         check_cancelled(stop)?;
         if Instant::now() >= deadline {
             break;
         }
-        let rows = run_term(term, stop, deadline);
-        check_cancelled(stop)?;
-        let mut added = 0usize;
+        let rows = run_term(pool, &term, stop, deadline)?;
         for row in rows {
-            if seen.insert((row.source.clone(), row.id.clone())) {
-                added += 1;
+            check_cancelled(stop)?;
+            if compatible(query, &row) && seen.insert((row.source.clone(), row.id.clone())) {
                 hits.push(row);
             }
         }
-        if index == 0 && hits.iter().filter(|hit| !hit.magnet.is_empty()).count() >= 3 {
+        if Instant::now() >= deadline || automatic_magnets(query, &hits).len() >= 3 {
             break;
         }
-        if index > 0 && added == 0 {
-            continue;
-        }
+    }
+    if hits.is_empty() && Instant::now() >= deadline {
+        return Err("open search timeout".into());
     }
     check_cancelled(stop)?;
     let query_tokens = query_tokens(query);
@@ -568,12 +760,141 @@ pub(crate) fn search_in_process_pref(
             .then_with(|| left.title.cmp(&right.title))
     });
     apply_preference(&mut hits, preference);
+    check_cancelled(stop)?;
     Ok(hits)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn search_pool_limits_sources_and_drains_after_cancel() {
+        fn stalled(http: &SearchHttp, _: &str) -> Vec<OpenReleaseHit> {
+            while !http.stopped() {
+                thread::sleep(Duration::from_millis(5));
+            }
+            Vec::new()
+        }
+
+        let pool = Pool::start().unwrap();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let (sender, receiver) = mpsc::channel();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let task = |source| Task {
+            source,
+            adapter: stalled,
+            text: Arc::from(""),
+            http: SearchHttp {
+                deadline,
+                cancelled: cancelled.clone(),
+            },
+            results: sender.clone(),
+        };
+        pool.submit([0, 0, 1, 1, 2, 2, 3, 3, 4, 4].map(task).into())
+            .unwrap();
+        let limit = Instant::now() + Duration::from_secs(2);
+        loop {
+            let queue = pool.queue.lock().unwrap();
+            if queue.active.len() == SEARCH_LIMIT {
+                assert_eq!(queue.pending.len(), 6);
+                break;
+            }
+            assert!(Instant::now() < limit);
+            drop(queue);
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(pool.submit((0..50).map(task).collect()).is_err());
+        drop(sender);
+        let stop = AtomicBool::new(true);
+        assert!(collect_term(&pool, receiver, &stop, deadline, &cancelled).is_err());
+        let limit = Instant::now() + Duration::from_millis(500);
+        loop {
+            let mut queue = pool.queue.lock().unwrap();
+            if queue.active.is_empty() && queue.pending.is_empty() {
+                queue.closed = true;
+                pool.ready.notify_all();
+                break;
+            }
+            assert!(Instant::now() < limit);
+            drop(queue);
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn expired_queue_budget_prevents_dispatch() {
+        let query = TorrentSearchQuery {
+            artist: Some("Artist".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            search_queued(
+                &query,
+                &AtomicBool::new(false),
+                None,
+                Instant::now() - BUDGET
+            )
+            .unwrap_err(),
+            "open search timeout"
+        );
+    }
+
+    #[test]
+    fn edition_and_year_gate_quality() {
+        let query = TorrentSearchQuery {
+            artist: Some("Кино".into()),
+            album: Some("Группа крови".into()),
+            year: Some(1988),
+            ..Default::default()
+        };
+        let row = |title: &str| OpenReleaseHit {
+            title: title.into(),
+            quality: quality_label(title),
+            ..Default::default()
+        };
+        assert!(compatible(&query, &row("Кино Группа крови 1988 MP3")));
+        for title in [
+            "Кино Группа крови 1988 Концерт FLAC",
+            "Кино Группа крови 1988 Remastered FLAC",
+            "Кино Группа крови 1990 FLAC",
+        ] {
+            assert!(!compatible(&query, &row(title)), "{title}");
+        }
+    }
+
+    #[test]
+    fn studio_precedes_live_and_requires_matching_recording() {
+        let mut query = TorrentSearchQuery {
+            artist: Some("Кино".into()),
+            track: Some("Группа крови".into()),
+            ..Default::default()
+        };
+        let row = |title: &str, hash: &str| OpenReleaseHit {
+            title: title.into(),
+            quality: quality_label(title),
+            magnet: magnet(&hash.repeat(40), title),
+            ..Default::default()
+        };
+        let live = row("Кино Группа крови Live FLAC", "a");
+        let studio = row("Кино Группа крови MP3 320", "b");
+        let mut rows = vec![
+            live.clone(),
+            row("Чужая Группа крови FLAC", "c"),
+            studio.clone(),
+            studio.clone(),
+            row("Кино Группа крови FLAC", "z"),
+        ];
+        for preference in ["lossless", "maximum", "space-saver", "ask"] {
+            apply_preference(&mut rows, Some(preference));
+            assert_eq!(
+                automatic_magnets(&query, &rows),
+                vec![studio.magnet.clone()]
+            );
+        }
+        query.edition = Some("Live".into());
+        assert_eq!(automatic_magnets(&query, &rows), vec![live.magnet]);
+    }
 
     #[test]
     fn terms_prefer_artist_and_album() {
