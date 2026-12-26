@@ -1,0 +1,509 @@
+{
+ "at": "2026-12-26T09:17:57.013688",
+ "version": 80,
+ "roots": [
+  [
+   1,
+   1,
+   1,
+   "2988375775:655360:3086811",
+   1
+  ]
+ ],
+ "files": [
+  [
+   1,
+   "0.flac",
+   "a249290e11ca",
+   1,
+   1,
+   0
+  ],
+  [
+   2,
+   "1.mp3",
+   "7bef182bc1c4",
+   1,
+   1,
+   0
+  ],
+  [
+   3,
+   "2.ogg",
+   "7ed6fce21870",
+   1,
+   1,
+   0
+  ],
+  [
+   4,
+   "3.opus",
+   "7dc57480526b",
+   1,
+   1,
+   0
+  ],
+  [
+   5,
+   "4.m4a",
+   "0ff3bfba79f7",
+   1,
+   1,
+   0
+  ],
+  [
+   6,
+   "5.m4a",
+   "f9b0fc65976f",
+   1,
+   1,
+   0
+  ],
+  [
+   7,
+   "6.wav",
+   "4865b0f7634b",
+   1,
+   1,
+   0
+  ],
+  [
+   8,
+   "7.aac",
+   "a196e9d348c7",
+   1,
+   1,
+   0
+  ],
+  [
+   9,
+   "8.flac",
+   "d87c040a7945",
+   1,
+   1,
+   0
+  ],
+  [
+   10,
+   "9.wav",
+   "4c4dd3d3787d",
+   1,
+   1,
+   0
+  ],
+  [
+   11,
+   "bad.mp3",
+   "68ca76caf268",
+   1,
+   1,
+   0
+  ],
+  [
+   12,
+   "copy.flac",
+   "a249290e11ca",
+   1,
+   1,
+   0
+  ]
+ ],
+ "tracks": [
+  [
+   "0.flac",
+   "Нас укроет ночь",
+   "MACAN & Kiliana",
+   "Single",
+   3
+  ],
+  [
+   "1.mp3",
+   "All I Want for Christmas Is You",
+   "Mariah Carey",
+   "Christmas",
+   3
+  ],
+  [
+   "2.ogg",
+   "クリスマスソング",
+   "back number",
+   "Box",
+   3
+  ],
+  [
+   "3.opus",
+   "Туман",
+   "Шум 02",
+   "Туман EP",
+   3
+  ],
+  [
+   "4.m4a",
+   "Fugue",
+   "Bach",
+   "Box",
+   3
+  ],
+  [
+   "5.m4a",
+   "Fugue",
+   "Bach",
+   "Box Deluxe",
+   3
+  ],
+  [
+   "6.wav",
+   "6",
+   "",
+   null,
+   3
+  ],
+  [
+   "7.aac",
+   "7",
+   "",
+   null,
+   3
+  ],
+  [
+   "8.flac",
+   "Нас укроет ночь",
+   "MACAN & Kiliana",
+   "Deluxe",
+   3
+  ],
+  [
+   "9.wav",
+   "Toccata",
+   "Bach",
+   "Organ",
+   3
+  ],
+  [
+   "bad.mp3",
+   "bad",
+   "",
+   null,
+   null
+  ],
+  [
+   "copy.flac",
+   "Нас укроет ночь",
+   "MACAN & Kiliana",
+   "Single",
+   3
+  ]
+ ],
+ "tags": [
+  [
+   "0.flac",
+   {
+    "title": "Нас укроет ночь",
+    "album": "Single",
+    "artist": "MACAN & Kiliana",
+    "album_artist": "Various Artists",
+    "artist_mbids": [],
+    "album_artist_mbids": [],
+    "release_group_mbid": null,
+    "release_mbid": "11111111-2222-4333-8444-000000000000",
+    "recording_mbid": "22222222-3333-4444-8555-111111111111",
+    "release_track_mbid": null,
+    "isrc": "USAAA2600001",
+    "identity_conflict": false,
+    "disc_number": 1,
+    "track_number": 1,
+    "recording_date": "2026",
+    "release_date": null,
+    "parental_advisory": null,
+    "codec": "flac",
+    "sample_rate_hz": 44100,
+    "bit_depth": 16,
+    "bitrate_kbps": 120
+   }
+  ],
+  [
+   "1.mp3",
+   {
+    "title": "All I Want for Christmas Is You",
+    "album": "Christmas",
+    "artist": "Mariah Carey",
+    "album_artist": "Various Artists",
+    "artist_mbids": [],
+    "album_artist_mbids": [],
+    "release_group_mbid": null,
+    "release_mbid": null,
+    "recording_mbid": null,
+    "release_track_mbid": null,
+    "isrc": null,
+    "identity_conflict": false,
+    "disc_number": 1,
+    "track_number": 2,
+    "recording_date": "1994",
+    "release_date": null,
+    "parental_advisory": null,
+    "codec": "mp3",
+    "sample_rate_hz": 44100,
+    "bit_depth": null,
+    "bitrate_kbps": 64
+   }
+  ],
+  [
+   "2.ogg",
+   {
+    "title": "クリスマスソング",
+    "album": "Box",
+    "artist": "back number",
+    "album_artist": "Various Artists",
+    "artist_mbids": [],
+    "album_artist_mbids": [],
+    "release_group_mbid": null,
+    "release_mbid": "11111111-2222-4333-8444-000000000002",
+    "recording_mbid": "22222222-3333-4444-8555-111111111111",
+    "release_track_mbid": null,
+    "isrc": "USAAA2600001",
+    "identity_conflict": false,
+    "disc_number": 1,
+    "track_number": 3,
+    "recording_date": "2015",
+    "release_date": null,
+    "parental_advisory": null,
+    "codec": "vorbis",
+    "sample_rate_hz": 44100,
+    "bit_depth": null,
+    "bitrate_kbps": 80
+   }
+  ],
+  [
+   "3.opus",
+   {
+    "title": "Туман",
+    "album": "Туман EP",
+    "artist": "Шум 02",
+    "album_artist": "Various Artists",
+    "artist_mbids": [],
+    "album_artist_mbids": [],
+    "release_group_mbid": null,
+    "release_mbid": "11111111-2222-4333-8444-000000000003",
+    "recording_mbid": "22222222-3333-4444-8555-111111111111",
+    "release_track_mbid": null,
+    "isrc": "USAAA2600001",
+    "identity_conflict": false,
+    "disc_number": 1,
+    "track_number": 4,
+    "recording_date": "2026",
+    "release_date": null,
+    "parental_advisory": null,
+    "codec": "opus",
+    "sample_rate_hz": 48000,
+    "bit_depth": null,
+    "bitrate_kbps": 65
+   }
+  ],
+  [
+   "4.m4a",
+   {
+    "title": "Fugue",
+    "album": "Box",
+    "artist": "Bach",
+    "album_artist": "Various Artists",
+    "artist_mbids": [],
+    "album_artist_mbids": [],
+    "release_group_mbid": null,
+    "release_mbid": null,
+    "recording_mbid": null,
+    "release_track_mbid": null,
+    "isrc": null,
+    "identity_conflict": false,
+    "disc_number": 1,
+    "track_number": 5,
+    "recording_date": "2026",
+    "release_date": null,
+    "parental_advisory": null,
+    "codec": "aac",
+    "sample_rate_hz": 44100,
+    "bit_depth": null,
+    "bitrate_kbps": 69
+   }
+  ],
+  [
+   "5.m4a",
+   {
+    "title": "Fugue",
+    "album": "Box Deluxe",
+    "artist": "Bach",
+    "album_artist": "Various Artists",
+    "artist_mbids": [],
+    "album_artist_mbids": [],
+    "release_group_mbid": null,
+    "release_mbid": null,
+    "recording_mbid": null,
+    "release_track_mbid": null,
+    "isrc": null,
+    "identity_conflict": false,
+    "disc_number": 1,
+    "track_number": 6,
+    "recording_date": "2026",
+    "release_date": null,
+    "parental_advisory": null,
+    "codec": "alac",
+    "sample_rate_hz": 44100,
+    "bit_depth": 16,
+    "bitrate_kbps": 132
+   }
+  ],
+  [
+   "6.wav",
+   {
+    "title": null,
+    "album": null,
+    "artist": null,
+    "album_artist": null,
+    "artist_mbids": [],
+    "album_artist_mbids": [],
+    "release_group_mbid": null,
+    "release_mbid": null,
+    "recording_mbid": null,
+    "release_track_mbid": null,
+    "isrc": null,
+    "identity_conflict": false,
+    "disc_number": null,
+    "track_number": null,
+    "recording_date": null,
+    "release_date": null,
+    "parental_advisory": null,
+    "codec": "pcm",
+    "sample_rate_hz": 44100,
+    "bit_depth": 16,
+    "bitrate_kbps": 706
+   }
+  ],
+  [
+   "7.aac",
+   {
+    "title": null,
+    "album": null,
+    "artist": null,
+    "album_artist": null,
+    "artist_mbids": [],
+    "album_artist_mbids": [],
+    "release_group_mbid": null,
+    "release_mbid": null,
+    "recording_mbid": null,
+    "release_track_mbid": null,
+    "isrc": null,
+    "identity_conflict": false,
+    "disc_number": null,
+    "track_number": null,
+    "recording_date": null,
+    "release_date": null,
+    "parental_advisory": null,
+    "codec": "aac",
+    "sample_rate_hz": 44100,
+    "bit_depth": null,
+    "bitrate_kbps": 70
+   }
+  ],
+  [
+   "8.flac",
+   {
+    "title": "Нас укроет ночь",
+    "album": "Deluxe",
+    "artist": "MACAN & Kiliana",
+    "album_artist": "Various Artists",
+    "artist_mbids": [],
+    "album_artist_mbids": [],
+    "release_group_mbid": null,
+    "release_mbid": "11111111-2222-4333-8444-000000000008",
+    "recording_mbid": "22222222-3333-4444-8555-111111111111",
+    "release_track_mbid": null,
+    "isrc": "USAAA2600001",
+    "identity_conflict": false,
+    "disc_number": 1,
+    "track_number": 9,
+    "recording_date": "2026",
+    "release_date": null,
+    "parental_advisory": null,
+    "codec": "flac",
+    "sample_rate_hz": 44100,
+    "bit_depth": 16,
+    "bitrate_kbps": 124
+   }
+  ],
+  [
+   "9.wav",
+   {
+    "title": "Toccata",
+    "album": "Organ",
+    "artist": "Bach",
+    "album_artist": null,
+    "artist_mbids": [],
+    "album_artist_mbids": [],
+    "release_group_mbid": null,
+    "release_mbid": null,
+    "recording_mbid": null,
+    "release_track_mbid": null,
+    "isrc": null,
+    "identity_conflict": false,
+    "disc_number": null,
+    "track_number": 10,
+    "recording_date": "2026",
+    "release_date": null,
+    "parental_advisory": null,
+    "codec": "pcm",
+    "sample_rate_hz": 44100,
+    "bit_depth": 16,
+    "bitrate_kbps": 706
+   }
+  ],
+  [
+   "copy.flac",
+   {
+    "title": "Нас укроет ночь",
+    "album": "Single",
+    "artist": "MACAN & Kiliana",
+    "album_artist": "Various Artists",
+    "artist_mbids": [],
+    "album_artist_mbids": [],
+    "release_group_mbid": null,
+    "release_mbid": "11111111-2222-4333-8444-000000000000",
+    "recording_mbid": "22222222-3333-4444-8555-111111111111",
+    "release_track_mbid": null,
+    "isrc": "USAAA2600001",
+    "identity_conflict": false,
+    "disc_number": 1,
+    "track_number": 1,
+    "recording_date": "2026",
+    "release_date": null,
+    "parental_advisory": null,
+    "codec": "flac",
+    "sample_rate_hz": 44100,
+    "bit_depth": 16,
+    "bitrate_kbps": 120
+   }
+  ]
+ ],
+ "fts": {
+  "ночь": [
+   "0.flac",
+   "8.flac",
+   "copy.flac"
+  ],
+  "Туман": [
+   "3.opus"
+  ],
+  "クリスマスソング": [],
+  "Fugue": [
+   "4.m4a",
+   "5.m4a"
+  ],
+  "Rap": [],
+  "2026": [],
+  "Terminal": [],
+  "Toccata": [
+   "9.wav"
+  ],
+  "Christmas": [
+   "1.mp3"
+  ]
+ }
+}
