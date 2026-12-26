@@ -228,8 +228,19 @@ impl PlaylistScope {
     }
 
     pub(crate) fn save(&self, playlist: &Playlist) -> Result<bool, StoreError> {
+        let saved = if let Some(account) = &self.key.account {
+            let Some(sync) =
+                self.store
+                    .begin_library_sync(account, &self.key.region, &self.slot)?
+            else {
+                return Ok(false);
+            };
+            sync.publish_playlist(playlist, self.key.generation, &AtomicBool::new(false))?
+        } else {
+            self.save_catalog(playlist)?
+        };
         Ok(matches!(
-            self.save_catalog(playlist)?,
+            saved,
             CatalogSave::Stored { .. } | CatalogSave::Uncached { .. }
         ))
     }
@@ -315,6 +326,14 @@ impl PlaylistScope {
     ) -> Result<SavedPlaylist, ProviderError> {
         self.require_current()?;
         let account = self.key.account.as_ref();
+        let sync = account
+            .map(|account| {
+                self.store
+                    .begin_library_sync(account, &self.key.region, &self.slot)
+                    .map_err(store_error)?
+                    .ok_or_else(account_changed)
+            })
+            .transpose()?;
         let credentials = account
             .map(|account| {
                 self.store
@@ -326,6 +345,7 @@ impl PlaylistScope {
                     })
             })
             .transpose()?;
+        let mut expected = None;
         let loaded = trace_source(self.key.provider, cancelled, || {
             providers::read_playlist_with_progress(
                 self.key.provider,
@@ -335,6 +355,14 @@ impl PlaylistScope {
                 &mut |page| {
                     check_cancelled(cancelled)?;
                     self.require_current()?;
+                    if let Some(total) = page.total {
+                        if expected.is_some_and(|prior| total != prior)
+                            || page.offset.saturating_add(page.tracks.len()) > total
+                        {
+                            return Err(providers::collections::incomplete());
+                        }
+                        expected = Some(total);
+                    }
                     publish(PlaylistUpdate {
                         playlist: Arc::new(Playlist {
                             name: page.playlist.name.clone(),
@@ -351,13 +379,23 @@ impl PlaylistScope {
                 },
             )
         });
-        if let (Err(error), Some(account)) = (&loaded, account)
+        check_cancelled(cancelled)?;
+        if let (Err(error), Some(sync)) = (&loaded, &sync)
             && error.kind == ErrorKind::Revoked
         {
-            let _ = self.store.forget_music_account(account);
+            sync.revoke().map_err(store_error)?;
         }
         let playlist = loaded?;
-        match self.save_catalog(&playlist).map_err(store_error)? {
+        if expected.is_some_and(|total| total != playlist.tracks.len()) {
+            return Err(providers::collections::incomplete());
+        }
+        let saved = match sync {
+            Some(sync) => sync.publish_playlist(&playlist, self.key.generation, cancelled),
+            None => self.save_catalog(&playlist),
+        }
+        .map_err(store_error)?;
+        check_cancelled(cancelled)?;
+        match saved {
             CatalogSave::Stored {
                 saved_at_ms,
                 encoded_bytes,

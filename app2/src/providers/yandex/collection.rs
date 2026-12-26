@@ -7,7 +7,7 @@ use crate::{
     model::PlaylistTrack,
     providers::{
         HomeItem, ProviderError,
-        collections::{Collection, CollectionKind, SavedItem},
+        collections::{Collection, CollectionKind, SavedItem, incomplete},
         transport::{agent, check_cancelled, field, invalid_response},
     },
 };
@@ -57,14 +57,11 @@ fn saved(
         .as_array()
         .ok_or_else(|| invalid_response(PROVIDER))?;
     let mut seen = HashSet::new();
-    Ok(rows
+    let mut items = rows
         .iter()
-        .filter_map(|row| {
-            let page = parse(&row[key])?;
-            if !seen.insert(page.reference.id.clone()) {
-                return None;
-            }
-            Some(SavedItem {
+        .map(|row| {
+            let page = parse(&row[key]).ok_or_else(incomplete)?;
+            Ok(SavedItem {
                 item: HomeItem {
                     id: format!("{key}:{}", page.reference.id),
                     title: page.title,
@@ -76,7 +73,9 @@ fn saved(
                 year: page.year,
             })
         })
-        .collect())
+        .collect::<Result<Vec<_>, ProviderError>>()?;
+    items.retain(|row| seen.insert(row.item.id.clone()));
+    Ok(items)
 }
 
 fn liked(
@@ -122,11 +121,8 @@ fn liked(
             .collect::<HashMap<_, _>>();
         for entry in batch {
             let mut entry = entry.clone();
-            if let Some(id) = numeric_id(&entry["id"])
-                && let Some(value) = by_id.get(&id)
-            {
-                entry["track"] = (*value).clone();
-            }
+            let id = numeric_id(&entry["id"]).ok_or_else(incomplete)?;
+            entry["track"] = (*by_id.get(&id).ok_or_else(incomplete)?).clone();
             rows.push(track(&entry, rows.len()));
         }
     }
@@ -159,15 +155,17 @@ fn playlists(
     let liked = liked["result"]
         .as_array()
         .ok_or_else(|| invalid_response(PROVIDER))?;
-    Ok(owned
+    let mut items = owned
         .iter()
         .filter(|playlist| numeric_id(&playlist["kind"]).as_deref() != Some("3"))
-        .filter_map(|playlist| playlist_item(Some(user), playlist))
+        .map(|playlist| playlist_item(Some(user), playlist))
         .chain(
             liked
                 .iter()
-                .filter_map(|entry| playlist_item(None, &entry["playlist"])),
+                .map(|entry| playlist_item(None, &entry["playlist"])),
         )
-        .filter(|playlist| seen.insert(playlist.id.clone()))
-        .collect())
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(incomplete)?;
+    items.retain(|playlist| seen.insert(playlist.id.clone()));
+    Ok(items)
 }

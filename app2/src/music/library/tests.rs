@@ -547,7 +547,10 @@ fn live_spotify_unified_library() {
         (CollectionKind::Albums, ObjectKind::Album),
         (CollectionKind::Artists, ObjectKind::Artist),
     ] {
-        let entries = match refresh(&store, &account, &region, kind, &cancelled).unwrap() {
+        let entries = match refresh(&store, &account, &region, kind, &cancelled)
+            .unwrap()
+            .expect("active account")
+        {
             CollectionUpdate::Data { entries, .. } => entries,
             CollectionUpdate::Error { message, .. } => panic!("{kind:?}: {message}"),
             _ => panic!("expected Spotify {kind:?} collection"),

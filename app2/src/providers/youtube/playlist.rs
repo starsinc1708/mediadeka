@@ -46,7 +46,11 @@ pub(crate) fn playlist_with_progress(
         credentials,
         id,
         cancelled,
-        PageCompletion::AllowRepeatedCursor,
+        if id.starts_with("RD") {
+            PageCompletion::AllowRepeatedCursor
+        } else {
+            PageCompletion::CompleteCollection
+        },
         progress,
     )
 }
@@ -193,7 +197,13 @@ fn load_track_pages(
         }
         check_cancelled(cancelled)?;
         let (shelves, entries, stable_page) = entries(&data);
-        if completion == PageCompletion::CompleteCollection && !stable_page {
+        if completion == PageCompletion::CompleteCollection
+            && (!stable_page
+                || entries.iter().any(|row| {
+                    row.get("musicResponsiveListItemRenderer").is_none()
+                        && row.get("continuationItemRenderer").is_none()
+                }))
+        {
             return Err(invalid_response(PROVIDER));
         }
         let offset = tracks.len();

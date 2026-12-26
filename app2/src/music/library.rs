@@ -10,7 +10,7 @@ use crate::{
     },
     playlist::PlaylistTrack,
     providers::{
-        ErrorKind, ProviderError, ProviderId,
+        ErrorKind, ProviderId,
         collections::{self, Collection, CollectionKind},
     },
     storage::{Account, Store, StoreError},
@@ -310,15 +310,17 @@ fn load_from_store(
                 }
                 let update =
                     refresh(store, &account, region, kind, cancelled).unwrap_or_else(|error| {
-                        CollectionUpdate::Error {
+                        Some(CollectionUpdate::Error {
                             provider: account.provider,
                             profile: account.profile.id.clone(),
                             message: error.to_string(),
                             hide: false,
-                        }
+                        })
                     });
                 if !cancelled.load(Ordering::Relaxed) {
-                    emit(update);
+                    if let Some(update) = update {
+                        emit(update);
+                    }
                     if total > 1 {
                         emit(CollectionUpdate::Progress {
                             done: finished.fetch_add(1, Ordering::AcqRel) + 1,
@@ -381,66 +383,42 @@ fn refresh(
     region: &str,
     kind: CollectionKind,
     cancelled: &AtomicBool,
-) -> Result<CollectionUpdate, StoreError> {
+) -> Result<Option<CollectionUpdate>, StoreError> {
     let provider = account.provider;
+    let Some(sync) = store.begin_library_sync(account, region, kind.slot())? else {
+        return Ok(None);
+    };
     let Some(credentials) = store.credentials(account)? else {
-        return Ok(CollectionUpdate::Error {
+        return Ok(sync.is_current()?.then(|| CollectionUpdate::Error {
             provider,
             profile: account.profile.id.clone(),
             message: "Подтвердите вход заново.".into(),
             hide: false,
-        });
+        }));
     };
     let _cause = crate::telemetry::diagnostics::reason("collection_refresh");
     let read_started = timestamp_ms();
     match collections::read(&credentials, &account.profile, kind, cancelled) {
-        Ok(mut collection) if !cancelled.load(Ordering::Relaxed) => {
-            let saved = if matches!(&collection, Collection::Liked(_)) {
-                store.save_liked_snapshot(
-                    account,
-                    region,
-                    kind.slot(),
-                    read_started,
-                    &mut collection,
-                )?
-            } else {
-                store.save_music_snapshot(
-                    provider,
-                    Some(account),
-                    region,
-                    kind.slot(),
-                    &collection,
-                )?
-            };
-            if saved {
-                return Ok(data(account, collection));
+        Ok(mut collection) => {
+            let saved = sync.publish_collection(&mut collection, read_started, cancelled)?;
+            Ok(saved.then(|| data(account, collection)))
+        }
+        Err(error) => {
+            if cancelled.load(Ordering::Relaxed) {
+                return Ok(None);
             }
-            Ok(CollectionUpdate::Error {
+            let hide = error.kind == ErrorKind::Revoked;
+            let relevant = if hide {
+                sync.revoke()?
+            } else {
+                sync.is_current()?
+            };
+            Ok(relevant.then(|| CollectionUpdate::Error {
                 provider,
                 profile: account.profile.id.clone(),
-                message: "Подключение изменилось.".into(),
-                hide: true,
-            })
+                message: error.to_string(),
+                hide,
+            }))
         }
-        Ok(collection) => Ok(data(account, collection)),
-        Err(error) => collection_failure(store, account, error, cancelled),
     }
-}
-
-fn collection_failure(
-    store: &Store,
-    account: &Account,
-    error: ProviderError,
-    cancelled: &AtomicBool,
-) -> Result<CollectionUpdate, StoreError> {
-    let hide = error.kind == ErrorKind::Revoked;
-    if hide && !cancelled.load(Ordering::Relaxed) {
-        store.forget_music_account(account)?;
-    }
-    Ok(CollectionUpdate::Error {
-        provider: account.provider,
-        profile: account.profile.id.clone(),
-        message: error.to_string(),
-        hide,
-    })
 }

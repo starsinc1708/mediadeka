@@ -2,18 +2,20 @@ use std::collections::HashMap;
 
 use librespot_core::{Session, SpotifyUri};
 use librespot_protocol::{
+    entity_extension_data::EntityExtensionData,
     extension_kind::ExtensionKind,
     metadata::{Album, Artist},
 };
 use protobuf::Message;
 
 use crate::providers::{
-    ErrorKind, HomeItem, ProviderError, collections::SavedItem, transport::invalid_response,
+    ErrorKind, HomeItem, ProviderError,
+    collections::{SavedItem, incomplete},
 };
 
 use super::{
     super::{catalog, metadata},
-    ARTIST_SET, COLLECTION_SET, Entry, PROVIDER, entries,
+    ARTIST_SET, COLLECTION_SET, Entry, entries,
 };
 
 const BATCH_SIZE: usize = 50;
@@ -50,43 +52,44 @@ async fn cards(
     card: impl Fn(&str, &[u8]) -> Option<(HomeItem, Option<u32>)>,
 ) -> Result<Vec<SavedItem>, ProviderError> {
     let mut cards = Vec::with_capacity(entries.len());
-    let mut missing_metadata = false;
     for batch in entries.chunks(BATCH_SIZE) {
-        let mut metadata = metadata::read_batch(
+        let metadata = metadata::read_batch(
             session,
             batch.iter().map(|entry| entry.uri.as_str()),
             extension,
         )
-        .await?
+        .await?;
+        cards.extend(batch_cards(batch, metadata, &card)?);
+    }
+    Ok(cards)
+}
+
+fn batch_cards(
+    batch: &[Entry],
+    metadata: impl Iterator<Item = EntityExtensionData>,
+    card: impl Fn(&str, &[u8]) -> Option<(HomeItem, Option<u32>)>,
+) -> Result<Vec<SavedItem>, ProviderError> {
+    let mut cards = Vec::with_capacity(batch.len());
+    let mut metadata = metadata
         .map(|entry| (entry.entity_uri.clone(), entry))
         .collect::<HashMap<_, _>>();
-        for entry in batch {
-            let Some(data) = metadata.remove(&entry.uri) else {
-                missing_metadata = true;
-                continue;
-            };
-            if matches!(data.header.status_code, 404 | 410) {
-                continue;
-            }
-            if data.header.status_code >= 400 {
-                return Err(ProviderError::new(
-                    ErrorKind::Network,
-                    crate::tr!("provider.spotify.collection-metadata-missing"),
-                ));
-            }
-            let Some((item, year)) = card(&entry.uri, &data.extension_data.value) else {
-                missing_metadata = true;
-                continue;
-            };
-            cards.push(SavedItem {
-                item,
-                added: entry.added(),
-                year,
-            });
+    for entry in batch {
+        let data = metadata.remove(&entry.uri).ok_or_else(incomplete)?;
+        if matches!(data.header.status_code, 404 | 410) {
+            return Err(incomplete());
         }
-    }
-    if missing_metadata && cards.is_empty() {
-        return Err(invalid_response(PROVIDER));
+        if data.header.status_code >= 400 {
+            return Err(ProviderError::new(
+                ErrorKind::Network,
+                crate::tr!("provider.spotify.collection-metadata-missing"),
+            ));
+        }
+        let (item, year) = card(&entry.uri, &data.extension_data.value).ok_or_else(incomplete)?;
+        cards.push(SavedItem {
+            item,
+            added: entry.added(),
+            year,
+        });
     }
     Ok(cards)
 }
@@ -132,4 +135,37 @@ fn artist_card(uri: &str, bytes: &[u8]) -> Option<(HomeItem, Option<u32>)> {
             None,
         )
     })
+}
+
+#[test]
+fn missing_second_spotify_card_rejects_the_entire_batch() {
+    let batch = ["A", "B"].map(|uri| Entry {
+        uri: uri.into(),
+        ..Default::default()
+    });
+    let metadata = |id: &str| EntityExtensionData {
+        entity_uri: id.into(),
+        ..Default::default()
+    };
+    let card = |id: &str, _: &[u8]| {
+        Some((
+            HomeItem {
+                id: id.into(),
+                title: id.into(),
+                subtitle: String::new(),
+                artwork: None,
+                url: None,
+            },
+            None,
+        ))
+    };
+    let missing = batch_cards(&batch, std::iter::once(metadata("A")), card);
+    assert_eq!(missing.unwrap_err(), incomplete());
+    let full = batch_cards(&batch, [metadata("B"), metadata("A")].into_iter(), card).unwrap();
+    assert_eq!(
+        full.iter()
+            .map(|row| row.item.id.as_str())
+            .collect::<Vec<_>>(),
+        ["A", "B"]
+    );
 }
