@@ -71,6 +71,10 @@ fn assert_idle(listener: &TcpListener) {
 }
 
 fn request(listener: &TcpListener) -> TcpStream {
+    request_at(listener, None)
+}
+
+fn request_at(listener: &TcpListener, offset: Option<usize>) -> TcpStream {
     let deadline = Instant::now() + Duration::from_secs(8);
     let stream = loop {
         match listener.accept() {
@@ -88,6 +92,7 @@ fn request(listener: &TcpListener) -> TcpStream {
     stream
         .set_write_timeout(Some(Duration::from_secs(5)))
         .unwrap();
+    let mut range = None;
     let mut reader = BufReader::new(&stream);
     let mut line = String::new();
     reader.read_line(&mut line).unwrap();
@@ -96,12 +101,24 @@ fn request(listener: &TcpListener) -> TcpStream {
         line.clear();
         assert_ne!(reader.read_line(&mut line).unwrap(), 0);
         if line == "\r\n" {
+            assert_eq!(range, offset.map(|start| format!("bytes={start}-")));
             return stream;
         }
         let line = line.to_ascii_lowercase();
-        assert!(!line.starts_with("range:"));
+        if let Some(value) = line.strip_prefix("range:") {
+            assert!(range.replace(value.trim().to_owned()).is_none());
+        }
         assert!(!line.starts_with("authorization:"));
     }
+}
+
+fn send_suffix(stream: &mut TcpStream, data: &[u8], offset: usize) {
+    write!(
+        stream,
+        "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {offset}-{}/{}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        FLAC.len() - 1, FLAC.len(), FLAC.len() - offset
+    ).unwrap();
+    stream.write_all(&data[offset..]).unwrap();
 }
 
 fn send_header(stream: &mut TcpStream) {
@@ -390,6 +407,132 @@ fn http_original_rejects_redirect_without_contacting_its_destination() {
 }
 
 #[test]
+fn http_original_resumes_or_replaces_the_prefix_when_range_is_ignored() {
+    for partial in [true, false] {
+        let listener = witness();
+        let source =
+            owned_http::Reviewed::parse(serde_json::to_vec(&grant(&listener, 1)).unwrap()).unwrap();
+        let server = thread::spawn(move || {
+            let mut first = request(&listener);
+            send_header(&mut first);
+            first.write_all(&FLAC[..1024]).unwrap();
+            drop(first);
+            let mut stream = request_at(&listener, Some(1024));
+            if partial {
+                send_suffix(&mut stream, FLAC, 1024);
+            } else {
+                send_header(&mut stream);
+                stream.write_all(FLAC).unwrap();
+            }
+        });
+        let mut staged = tempfile::NamedTempFile::new().unwrap();
+        let stopped = AtomicBool::new(false);
+        assert!(
+            source
+                .download(
+                    staged.as_file_mut(),
+                    &stopped,
+                    0,
+                    || Ok(()),
+                    |bytes| {
+                        if bytes == 1024 {
+                            stopped.store(true, Ordering::Release);
+                        }
+                    },
+                )
+                .is_err()
+        );
+        assert!(stopped.load(Ordering::Acquire));
+        assert_eq!(fs::read(staged.path()).unwrap(), &FLAC[..1024]);
+        let mut progress = Vec::new();
+        source
+            .download(
+                staged.as_file_mut(),
+                &AtomicBool::new(false),
+                0,
+                || Ok(()),
+                |bytes| progress.push(bytes),
+            )
+            .unwrap();
+        server.join().unwrap();
+        assert_eq!(progress[0], if partial { 1024 } else { 0 });
+        assert_eq!(progress.last(), Some(&(FLAC.len() as u64)));
+        assert_eq!(fs::read(staged.path()).unwrap(), FLAC);
+    }
+}
+
+#[test]
+fn http_original_rejects_invalid_resume_headers_before_writing() {
+    let total = FLAC.len();
+    let end = total - 1;
+    let valid = format!("Content-Range: bytes 1024-{end}/{total}\r\n");
+    for headers in [
+        String::new(),
+        format!("Content-Range: bytes 1023-{end}/{total}\r\n"),
+        format!("Content-Range: bytes 1024-{total}/{total}\r\n"),
+        format!("Content-Range: bytes 1024-{end}/*\r\n"),
+        format!("{valid}{valid}"),
+        format!("{valid}Content-Length: {total}\r\n"),
+        format!("{valid}Content-Encoding: identity\r\nContent-Encoding: gzip\r\n"),
+    ] {
+        let listener = witness();
+        let source =
+            owned_http::Reviewed::parse(serde_json::to_vec(&grant(&listener, 1)).unwrap()).unwrap();
+        let server = thread::spawn(move || {
+            let mut stream = request_at(&listener, Some(1024));
+            write!(
+                stream,
+                "HTTP/1.1 206 Partial Content\r\n{headers}Connection: close\r\n\r\nbad"
+            )
+            .unwrap();
+        });
+        let mut staged = tempfile::NamedTempFile::new().unwrap();
+        staged.write_all(&FLAC[..1024]).unwrap();
+        assert!(
+            source
+                .download(
+                    staged.as_file_mut(),
+                    &AtomicBool::new(false),
+                    0,
+                    || Ok(()),
+                    |_| panic!("Invalid response accepted")
+                )
+                .is_err()
+        );
+        server.join().unwrap();
+        assert_eq!(fs::read(staged.path()).unwrap(), &FLAC[..1024]);
+    }
+}
+
+#[test]
+fn http_original_rejects_a_changed_suffix_and_retries_from_zero() {
+    let profile = tempfile::tempdir().unwrap();
+    let listener = witness();
+    let reviewed = load_preview(&profile.path().join("approved.json"), &grant(&listener, 1));
+    let id = submit(profile.path(), &reviewed).unwrap()[0];
+    let mut stream = request(&listener);
+    send_header(&mut stream);
+    stream.write_all(&FLAC[..1024]).unwrap();
+    drop(stream);
+    wait_for(profile.path(), id, JobState::Failed);
+    command(profile.path(), id, Action::Resume).unwrap();
+    let mut modified = FLAC.to_vec();
+    modified[1024] ^= 1;
+    send_suffix(&mut request_at(&listener, Some(1024)), &modified, 1024);
+    wait_for(profile.path(), id, JobState::Failed);
+    assert!(playable(profile.path(), id).is_err());
+    assert_eq!(
+        fs::read_dir(JobStore::open(profile.path()).unwrap().library_root())
+            .unwrap()
+            .count(),
+        0
+    );
+    command(profile.path(), id, Action::Resume).unwrap();
+    drop(request(&listener));
+    wait_for(profile.path(), id, JobState::Failed);
+}
+
+#[test]
 fn http_original_rejects_modified_body_before_import() {
     let profile = tempfile::tempdir().unwrap();
     let listener = witness();
@@ -513,9 +656,8 @@ fn http_original_retries_in_a_fresh_process_and_imports_exactly_once() {
         send_header(&mut stream);
         stream.write_all(&FLAC[..1024]).unwrap();
         drop(stream);
-        let mut stream = request(&broker);
-        send_header(&mut stream);
-        stream.write_all(FLAC).unwrap();
+        let mut stream = request_at(&broker, Some(1024));
+        send_suffix(&mut stream, FLAC, 1024);
     });
 
     let ids = submit(profile.path(), &reviewed).unwrap();

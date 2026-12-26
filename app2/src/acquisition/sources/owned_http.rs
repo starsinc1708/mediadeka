@@ -280,27 +280,37 @@ impl Reviewed {
             Transport::OwnedHttp => Agent::new_with_config(config.build()),
             Transport::OwnedHttps => super::network::public_agent(config.https_only(true).build()),
         };
-        let mut response = agent
+        let saved = staged.metadata().map_err(err)?.len();
+        let resume = (1..self.grant.bytes).contains(&saved);
+        let mut request = agent
             .get(self.endpoint.as_str())
-            .header("accept-encoding", "identity")
+            .header("accept-encoding", "identity");
+        if resume {
+            request = request.header("range", format!("bytes={saved}-"));
+        }
+        let mut response = request
             .call()
             .map_err(|_| "Could not read the approved HTTP original")?;
-        if response.status().as_u16() != 200
-            || response.headers().get("content-range").is_some()
-            || response
-                .headers()
-                .get("content-encoding")
-                .is_some_and(|value| !value.as_bytes().eq_ignore_ascii_case(b"identity"))
-            || response
-                .headers()
-                .get("content-length")
-                .is_some_and(|value| {
-                    value
-                        .to_str()
-                        .ok()
-                        .and_then(|value| value.parse::<u64>().ok())
-                        != Some(self.grant.bytes)
-                })
+        let headers = response.headers();
+        let range = single_header(headers, "content-range")?;
+        let total = self.grant.bytes;
+        let offset = match response.status().as_u16() {
+            200 if range.is_none() => 0,
+            206 if resume
+                && range.is_some_and(|value| {
+                    value.eq_ignore_ascii_case(&format!("bytes {saved}-{}/{total}", total - 1))
+                }) =>
+            {
+                saved
+            }
+            _ => return Err("The HTTP original response has an unexpected range".into()),
+        };
+        if single_header(headers, "content-encoding")?
+            .is_some_and(|value| !value.eq_ignore_ascii_case("identity"))
+            || single_header(headers, "content-length")?.is_some_and(|value| {
+                !value.bytes().all(|byte| byte.is_ascii_digit())
+                    || value.parse::<u64>().ok() != Some(total - offset)
+            })
         {
             return Err(
                 "The HTTP original response does not match the approved file size or encoding"
@@ -308,10 +318,15 @@ impl Reviewed {
             );
         }
         check()?;
-        staged.set_len(0).map_err(err)?;
-        staged.rewind().map_err(err)?;
+        if offset == 0 {
+            staged.set_len(0).map_err(err)?;
+        }
+        if staged.seek(std::io::SeekFrom::End(0)).map_err(err)? != offset {
+            return Err("The staged HTTP original changed during the request".into());
+        }
+        progress(offset);
         let mut buffer = vec![0_u8; 64 * 1024];
-        let mut size = 0;
+        let mut size = offset;
         let mut body = response.body_mut().as_reader();
         let start = std::time::Instant::now();
         let bytes_per_second = f64::from(mib_per_second) * 1024.0 * 1024.0;
@@ -331,7 +346,7 @@ impl Reviewed {
             staged.write_all(&buffer[..count]).map_err(err)?;
             progress(size);
             if mib_per_second != 0 {
-                let elapsed = Duration::from_secs_f64(size as f64 / bytes_per_second);
+                let elapsed = Duration::from_secs_f64((size - offset) as f64 / bytes_per_second);
                 while let Some(left) = elapsed.checked_sub(start.elapsed()) {
                     check()?;
                     std::thread::sleep(left.min(Duration::from_millis(25)));
@@ -343,6 +358,21 @@ impl Reviewed {
         }
         Ok(())
     }
+}
+
+fn single_header<'a>(
+    headers: &'a ureq::http::HeaderMap,
+    name: &'static str,
+) -> Result<Option<&'a str>, String> {
+    let mut values = headers.get_all(name).into_iter();
+    let first = values.next();
+    if values.next().is_some() {
+        return Err("The HTTP original response contains duplicate headers".into());
+    }
+    first
+        .map(|value| value.to_str())
+        .transpose()
+        .map_err(|_| "Invalid HTTP original response header".into())
 }
 
 fn open_registry(profile: &Path) -> Result<Option<Connection>, String> {
