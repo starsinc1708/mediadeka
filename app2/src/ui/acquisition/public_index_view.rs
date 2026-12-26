@@ -131,9 +131,10 @@ impl MainView {
     fn queue_open_request(&mut self, cx: &mut Context<Self>) {
         if let Some(request) = self.acquisition.request.as_ref() {
             let query = request.query();
+            let ids = request.ids.clone();
             let enqueued = std::time::Instant::now();
             self.submit_open_download(
-                move || acquisition::queue_open_download(&query, enqueued).ok(),
+                move || acquisition::queue_open_download(&query, &ids, enqueued).ok(),
                 cx,
             );
         }

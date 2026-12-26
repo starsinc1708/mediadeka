@@ -22,7 +22,7 @@ mod storage_quota;
 mod view;
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeSet,
     path::PathBuf,
     sync::Arc,
     time::{Duration, Instant},
@@ -63,15 +63,7 @@ fn search_field(value: &str) -> Option<String> {
     (!value.is_empty()).then(|| value.to_owned())
 }
 
-type Slot = (u32, u32);
-
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-struct TargetIds {
-    mbids: BTreeMap<(Option<Slot>, IdentityScheme), String>,
-    isrcs: BTreeMap<Option<Slot>, BTreeSet<String>>,
-    position: Option<Slot>,
-    album_slots: BTreeSet<Slot>,
-}
+use crate::acquisition::target_ids::{Slot, TargetIds};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::ui) struct OriginalRequest {

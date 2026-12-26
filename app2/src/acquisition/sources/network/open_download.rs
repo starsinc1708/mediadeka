@@ -1,3 +1,4 @@
+use crate::acquisition::target_ids::TargetIds;
 mod journal;
 mod target;
 #[cfg(test)]
@@ -38,27 +39,30 @@ fn valid_magnet(value: &str) -> bool {
 
 pub(super) fn search(
     query: &TorrentSearchQuery,
+    ids: &TargetIds,
     start: Instant,
 ) -> Result<OpenDownload, OpenServiceError> {
-    enqueue(query, Vec::new(), start)
+    enqueue(query, ids, Vec::new(), start)
 }
 
 fn enqueue(
     query: &TorrentSearchQuery,
+    ids: &TargetIds,
     sources: Vec<Source>,
     start: Instant,
 ) -> Result<OpenDownload, OpenServiceError> {
     let store = Store::open_default().map_err(|e| OpenServiceError::Unavailable(err(e)))?;
-    submit(&store, query, sources, start).map_err(OpenServiceError::Unavailable)
+    submit(&store, query, ids, sources, start).map_err(OpenServiceError::Unavailable)
 }
 
 fn submit(
     store: &Store,
     query: &TorrentSearchQuery,
+    ids: &TargetIds,
     sources: Vec<Source>,
     start: Instant,
 ) -> Result<OpenDownload, String> {
-    let (job, created) = prepare(store, query, sources)?;
+    let (job, created) = prepare(store, query, ids, sources)?;
     let view = job.view.clone();
     if created {
         schedule(store.clone(), job, start)?;
@@ -69,9 +73,10 @@ fn submit(
 fn prepare(
     store: &Store,
     query: &TorrentSearchQuery,
+    ids: &TargetIds,
     sources: Vec<Source>,
 ) -> Result<(Job, bool), String> {
-    let (mut job, created) = journal::insert(store, query, sources)?;
+    let (mut job, created) = journal::insert(store, query, ids, sources)?;
     if created || !matches!(job.view.state.as_str(), "failed" | "finished") {
         return Ok((job, created));
     }
@@ -113,7 +118,7 @@ fn current(store: &Store, job: &Job) -> Result<bool, String> {
     let Ok(items) = verify_manifest(job, &root) else {
         return Ok(false);
     };
-    target::present(&job.query(), &root, &items, &stop)
+    target::present(&job.query(), &job.ids, &root, &items, &stop)
 }
 
 fn restart(store: &Store, job: &mut Job) {
@@ -151,6 +156,7 @@ pub(super) fn queue_magnet(value: &str) -> Result<OpenDownload, OpenServiceError
     }
     enqueue(
         &TorrentSearchQuery::default(),
+        &TargetIds::default(),
         vec![Source::Magnet(magnet.into())],
         Instant::now(),
     )
@@ -159,6 +165,7 @@ pub(super) fn queue_magnet(value: &str) -> Result<OpenDownload, OpenServiceError
 #[cfg(test)]
 pub(super) fn queue_open_http(
     query: &TorrentSearchQuery,
+    ids: &TargetIds,
     urls: &[String],
     name: &str,
     size: u64,
@@ -172,7 +179,7 @@ pub(super) fn queue_open_http(
             size,
         })
         .collect();
-    enqueue(query, sources, start)
+    enqueue(query, ids, sources, start)
 }
 
 pub(super) fn list() -> Result<Vec<OpenDownload>, String> {
@@ -419,7 +426,7 @@ fn run(store: &Store, job: &mut Job, stop: &AtomicBool, start: Instant) -> Resul
         let published = root.try_exists().map_err(err)?;
         let location = if published { &root } else { &stage };
         let items = verify_manifest(job, location)?;
-        if !target::present(&job.query(), location, &items, stop)? {
+        if !target::present(&job.query(), &job.ids, location, &items, stop)? {
             if job.cursor + 1 >= job.sources.len() {
                 return Err("not_found".into());
             }

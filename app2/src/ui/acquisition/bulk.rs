@@ -226,10 +226,14 @@ impl MainView {
                                     if stop.load(Ordering::Acquire) {
                                         break;
                                     }
-                                    let ok = acquisition::queue_open_download(&query, enqueued)
-                                        .is_ok_and(|job| {
-                                            !matches!(job.state.as_str(), "failed" | "cancelled")
-                                        });
+                                    let ok = acquisition::queue_open_download(
+                                        &query,
+                                        &Default::default(),
+                                        enqueued,
+                                    )
+                                    .is_ok_and(|job| {
+                                        !matches!(job.state.as_str(), "failed" | "cancelled")
+                                    });
                                     progress_done.fetch_add(1, Ordering::Relaxed);
                                     let label = seen
                                         .get(&key)

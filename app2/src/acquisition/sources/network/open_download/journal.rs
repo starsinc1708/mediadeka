@@ -2,7 +2,7 @@ use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::{OpenDownload, Store, TorrentSearchQuery, err};
+use super::{OpenDownload, Store, TargetIds, TorrentSearchQuery, err};
 
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) enum Source {
@@ -17,6 +17,8 @@ pub(super) enum Source {
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Job {
     pub view: OpenDownload,
+    #[serde(default)]
+    pub ids: TargetIds,
     pub generation: i64,
     pub sources: Vec<Source>,
     pub cursor: usize,
@@ -94,13 +96,14 @@ fn decode(data: &str) -> Result<Job, String> {
 pub(super) fn insert(
     store: &Store,
     query: &TorrentSearchQuery,
+    ids: &TargetIds,
     sources: Vec<Source>,
 ) -> Result<(Job, bool), String> {
     let mut db = store.connect().map_err(err)?;
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(err)?;
-    let result = insert_in(&tx, query, sources, None)?;
+    let result = insert_in(&tx, query, ids, sources, None)?;
     tx.commit().map_err(err)?;
     Ok(result)
 }
@@ -108,6 +111,7 @@ pub(super) fn insert(
 fn insert_in(
     tx: &rusqlite::Transaction<'_>,
     query: &TorrentSearchQuery,
+    ids: &TargetIds,
     sources: Vec<Source>,
     legacy_name: Option<String>,
 ) -> Result<(Job, bool), String> {
@@ -126,10 +130,13 @@ fn insert_in(
         normalize(&query.edition),
         query.year,
     );
-    let key = format!(
-        "{:x}",
-        Sha256::digest(serde_json::to_vec(&(target, &sources)).map_err(err)?)
-    );
+    let data = if ids == &TargetIds::default() {
+        serde_json::to_vec(&(target, &sources))
+    } else {
+        serde_json::to_vec(&(target, &sources, ids))
+    }
+    .map_err(err)?;
+    let key = format!("{:x}", Sha256::digest(data));
     if let Some(data) = tx
         .query_row(
             "SELECT payload FROM download_job WHERE dedupe_key=?1",
@@ -139,12 +146,17 @@ fn insert_in(
         .optional()
         .map_err(err)?
     {
-        return Ok((decode(&data)?, false));
+        let job = decode(&data)?;
+        if job.ids != *ids {
+            return Err("Download identity mismatch".into());
+        }
+        return Ok((job, false));
     }
     let id: String = tx
         .query_row("SELECT lower(hex(randomblob(16)))", [], |row| row.get(0))
         .map_err(err)?;
     let mut job = Job {
+        ids: ids.clone(),
         view: OpenDownload {
             id,
             name: query
@@ -251,6 +263,7 @@ pub(super) fn restore_from(store: &Store, root: &std::path::Path) -> Result<(), 
         insert_in(
             &tx,
             &TorrentSearchQuery::default(),
+            &TargetIds::default(),
             vec![Source::Magnet(item.magnet)],
             Some(item.name),
         )?;

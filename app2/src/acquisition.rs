@@ -4,6 +4,7 @@ mod offline_collection;
 pub(crate) mod quality;
 mod search_download;
 mod sources;
+pub(crate) mod target_ids;
 pub(crate) use sources::preferences;
 mod torrent;
 #[cfg(any(

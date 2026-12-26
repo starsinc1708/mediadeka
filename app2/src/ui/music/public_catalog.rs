@@ -621,6 +621,23 @@ impl MainView {
             format!("public-music-result-{}", link.url)
         };
         let valid = CatalogSource::from_link(&link).is_some();
+        let request = (related && hit.link.kind == ObjectKind::Track && !expires)
+            .then(|| original(hit))
+            .flatten()
+            .and_then(|mut request| {
+                if hit.disc_track.is_some()
+                    && let Some(page) = self
+                        .music
+                        .public_detail
+                        .as_ref()
+                        .and_then(|r| r.as_ref().ok())
+                    && page.item.link.kind == ObjectKind::Album
+                {
+                    bind_public_identity(&mut request, &page.item, None)?;
+                }
+                Some(request)
+            });
+        let play_request = request.clone();
         let row = row(
             id,
             index,
@@ -645,31 +662,14 @@ impl MainView {
             if !related {
                 view.remember_catalog_result_focus(SearchResultKey::Public(link.clone()));
             }
-            if related
-                && target.link.kind == ObjectKind::Track
-                && !limited_hit(&target)
-                && let Some(mut request) = original(&target)
-            {
-                if target.disc_track.is_some()
-                    && let Some(page) = view
-                        .music
-                        .public_detail
-                        .as_ref()
-                        .and_then(|r| r.as_ref().ok())
-                    && page.item.link.kind == ObjectKind::Album
-                    && bind_public_identity(&mut request, &page.item, None).is_none()
-                {
-                    return;
-                }
-                view.listen_original(request, window, cx);
+            if let Some(request) = &play_request {
+                view.listen_original(request.clone(), window, cx);
                 return;
             }
             let origin = related.then(|| PublicRelation::from_hit(&target));
             view.open_public_result(target.clone(), origin, window, cx);
         }));
-        let request = (related && hit.link.kind == ObjectKind::Track && !expires)
-            .then(|| original(hit))
-            .flatten();
+
         div()
             .flex()
             .flex_col()
