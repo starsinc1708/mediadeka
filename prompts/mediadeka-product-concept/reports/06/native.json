@@ -1,0 +1,168 @@
+{
+ "date": "2026-12-26T09:17:04.251674",
+ "mpv": "mpv v0.42.0-169-gb7339522c",
+ "ao": "null",
+ "tags": [
+  [
+   "Mariah Carey",
+   "All I Want for Christmas Is You"
+  ],
+  [
+   "EBiDAN (恵比寿学園男子部), 超特急, M!LK & 原因は自分にある。",
+   "Yes! 東京 (feat. SUPER★DRAGON, Sakurashimeji, ONE N' ONLY, BUDDiiS, ICEx & Lienel)"
+  ],
+  [
+   "DG e Batidão Stronda, MC Livinho, MC Jvila & Mc Don Juan",
+   "Resenha 011 (feat. DLIMA7, Davi Motta, Iguzin, MC Davi, Gaab, Mc Dricka, MC Mari & Mc Lele JP)"
+  ],
+  [
+   "Хаски",
+   "Панелька"
+  ],
+  [
+   "Чайковский",
+   "Времена года"
+  ],
+  [
+   "06 micro 0 plays",
+   "Тень"
+  ],
+  [
+   "06 micro 0 plays",
+   "Тень"
+  ],
+  [
+   "Монеточка",
+   "Каждый раз"
+  ]
+ ],
+ "tests": [
+  [
+   "звук0.wav",
+   6,
+   21,
+   "pcm_s16le",
+   "48000",
+   "All I Want for Christmas Is You",
+   "27.000000",
+   "0.349979",
+   "PASS"
+  ],
+  [
+   "звук1.flac",
+   2,
+   21,
+   "flac",
+   "48000",
+   "Yes! 東京 (feat. SUPER★DRAGON, Sakurashimeji, ONE N' ONLY, BUDDiiS, ICEx & Lienel)",
+   "27.000000",
+   "0.349979",
+   "PASS"
+  ],
+  [
+   "звук2.mp3",
+   3,
+   21,
+   "mp3",
+   "48000",
+   "Resenha 011 (feat. DLIMA7, Davi Motta, Iguzin, MC Davi, Gaab, Mc Dricka, MC Mari & Mc Lele JP)",
+   "27.000000",
+   "0.350000",
+   "PASS"
+  ],
+  [
+   "звук3.m4a",
+   3,
+   21,
+   "aac",
+   "48000",
+   "Панелька",
+   "27.000000",
+   "0.349979",
+   "PASS"
+  ],
+  [
+   "звук4.ogg",
+   3,
+   21,
+   "vorbis",
+   "48000",
+   "Времена года",
+   "27.000000",
+   "0.350000",
+   "PASS"
+  ],
+  [
+   "звук5.opus",
+   3,
+   21,
+   "opus",
+   "48000",
+   "Тень",
+   "27.000000",
+   "0.349979",
+   "PASS"
+  ],
+  [
+   "звук6.m4a",
+   2,
+   21,
+   "alac",
+   "48000",
+   "Тень",
+   "27.000000",
+   "0.349979",
+   "PASS"
+  ],
+  [
+   "звук7.aac",
+   2,
+   21,
+   "aac",
+   "48000",
+   "звук7.aac",
+   "27.000000",
+   "0.349979",
+   "PASS"
+  ],
+  [
+   "missing.wav",
+   1,
+   7,
+   null,
+   null,
+   null,
+   "27.000000",
+   "PASS"
+  ],
+  [
+   "http://127.0.0.1:51759/404",
+   609,
+   7,
+   null,
+   null,
+   null,
+   "27.000000",
+   "PASS"
+  ],
+  [
+   "http://127.0.0.1:51759/tone",
+   6,
+   21,
+   "pcm_s16le",
+   "48000",
+   "All I Want for Christmas Is You",
+   "27.000000",
+   "0.349979",
+   "PASS"
+  ]
+ ],
+ "expected": [
+  "звук1.flac",
+  "звук2.mp3"
+ ],
+ "queue": [
+  "звук1.flac",
+  "звук2.mp3"
+ ]
+}
