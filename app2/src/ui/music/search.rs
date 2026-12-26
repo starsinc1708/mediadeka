@@ -1107,7 +1107,7 @@ impl MainView {
                 },
             )
             .when(
-                search.results_expired || has_results && (search.partial_sources || search.failed),
+                search.results_expired || has_results && search.failed && !pending,
                 |page| {
                     page.child(status(
                         "public-catalog-status",
@@ -1122,7 +1122,9 @@ impl MainView {
             .when(
                 !pending
                     && !link
-                    && (search.failed || search.partial_sources || search.results_expired)
+                    && (search.failed
+                        || search.partial_sources && !has_results
+                        || search.results_expired)
                     && self.workspace.search.text(cx).trim() == query,
                 |page| {
                     let kind = search.kind;

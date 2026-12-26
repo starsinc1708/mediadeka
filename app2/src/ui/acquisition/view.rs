@@ -42,10 +42,14 @@ impl MainView {
     pub(in crate::ui) fn acquisition_section(&self, interactive: bool, cx: &Context<Self>) -> Div {
         let pane = &self.acquisition;
         let editable = interactive && pane.task.is_none() && !pane.network.approving;
+        let bulk = self.acquisition_bulk(editable, cx);
         presentation::stack()
-            .child(self.acquisition_heading(cx))
-            .children(self.acquisition_bulk(editable, cx))
+            .when(pane.request.is_some() || bulk.is_some(), |section| {
+                section.child(self.acquisition_heading(cx))
+            })
+            .children(bulk)
             .child(self.acquisition_queue(editable, cx))
+            .child(self.acquisition_quality_preferences(editable, cx))
     }
 
     pub(in crate::ui) fn acquisition_advanced_settings(

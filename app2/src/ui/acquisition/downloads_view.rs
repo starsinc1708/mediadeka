@@ -205,14 +205,16 @@ impl MainView {
             })
             .child(self.acquisition_open_downloads(editable, cx))
             .child(self.acquisition_storage_quota(editable, cx))
-            .child(presentation::note(
-                if crate::acquisition::uses_bundled_torrent_worker() {
-                    crate::tr!("acq.torrent-rate-bundled")
-                } else {
-                    crate::tr!("acq.torrent-rate-rust")
-                },
-                cx,
-            ))
+            .when(pane.technical_details, |section| {
+                section.child(presentation::note(
+                    if crate::acquisition::uses_bundled_torrent_worker() {
+                        crate::tr!("acq.torrent-rate-bundled")
+                    } else {
+                        crate::tr!("acq.torrent-rate-rust")
+                    },
+                    cx,
+                ))
+            })
     }
 
     fn acquisition_job(
@@ -523,10 +525,12 @@ impl MainView {
             return section;
         }
         section
-            .child(presentation::note(
-                crate::tr!("acq.open-downloads-title"),
-                cx,
-            ))
+            .when(self.acquisition.technical_details, |section| {
+                section.child(presentation::note(
+                    crate::tr!("acq.open-downloads-title"),
+                    cx,
+                ))
+            })
             .children(queue.items.iter().enumerate().map(|(index, item)| {
                 let name = if item.name.is_empty() {
                     crate::tr!("acq.download-title")
