@@ -450,6 +450,7 @@ const PRIMARY: &[Adapter] = &[
     search_archive,
 ];
 const SEARCH_LIMIT: usize = 4;
+const SOURCE_COUNT: usize = PRIMARY.len() + super::open_sources::EXTRA.len();
 const BUDGET: Duration = Duration::from_secs(10);
 
 struct Task {
@@ -535,9 +536,7 @@ impl Pool {
     fn submit(&self, tasks: Vec<Task>) -> Result<(), String> {
         let mut queue = self.queue.lock().unwrap_or_else(PoisonError::into_inner);
         queue.pending.retain(|task| !task.http.stopped());
-        if queue.pending.len() + tasks.len()
-            > SEARCH_LIMIT * (PRIMARY.len() + super::open_sources::EXTRA.len())
-        {
+        if queue.pending.len() + tasks.len() > SEARCH_LIMIT * SOURCE_COUNT {
             return Err("open search busy".into());
         }
         queue.pending.extend(tasks);
@@ -599,6 +598,11 @@ fn collect_term(
         }
     }
     cancelled.store(true, Ordering::Release);
+    pool.queue
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .pending
+        .retain(|task| !task.http.stopped());
     pool.ready.notify_all();
     check_cancelled(stop)?;
     Ok(hits)
@@ -797,6 +801,102 @@ pub(super) fn search_queued(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saturated_pool_reclaims_pending_batches_before_active_reads_drain() {
+        fn stalled(http: &SearchHttp, _: &str) -> Vec<OpenReleaseHit> {
+            while !http.stopped() {
+                thread::sleep(Duration::from_millis(2));
+            }
+            Vec::new()
+        }
+
+        let pool = Pool::start().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let submit = |count, adapter: Adapter| {
+            let cancelled = Arc::new(AtomicBool::new(false));
+            let (sender, receiver) = mpsc::channel();
+            let tasks = (0..count)
+                .map(|source| Task {
+                    source,
+                    adapter,
+                    text: Arc::from(""),
+                    http: SearchHttp {
+                        deadline,
+                        cancelled: cancelled.clone(),
+                    },
+                    results: sender.clone(),
+                })
+                .collect();
+            pool.submit(tasks).map(|()| (cancelled, receiver))
+        };
+        let (active, waiting) = submit(SEARCH_LIMIT, stalled).unwrap();
+        let limit = Instant::now() + Duration::from_secs(2);
+        while pool.queue.lock().unwrap().active.len() != SEARCH_LIMIT {
+            assert!(Instant::now() < limit);
+            thread::sleep(Duration::from_millis(2));
+        }
+        let stop = AtomicBool::new(true);
+        for _ in 0..5 {
+            let results = thread::scope(|scope| {
+                let workers = (0..20)
+                    .map(|_| scope.spawn(|| submit(SOURCE_COUNT, stalled)))
+                    .collect::<Vec<_>>();
+                workers
+                    .into_iter()
+                    .map(|worker| worker.join().unwrap())
+                    .collect::<Vec<_>>()
+            });
+            assert_eq!(
+                results.iter().filter(|result| result.is_ok()).count(),
+                SEARCH_LIMIT
+            );
+            assert_eq!(
+                pool.queue.lock().unwrap().pending.len(),
+                SEARCH_LIMIT * SOURCE_COUNT
+            );
+            for result in results {
+                match result {
+                    Ok((cancelled, receiver)) => {
+                        assert!(
+                            collect_term(&pool, receiver, &stop, deadline, &cancelled).is_err()
+                        );
+                    }
+                    Err(error) => assert_eq!(error, "open search busy"),
+                }
+            }
+            let queue = pool.queue.lock().unwrap();
+            assert!(queue.pending.is_empty());
+            assert_eq!(queue.active.len(), SEARCH_LIMIT);
+        }
+        let (expired, receiver) = submit(SOURCE_COUNT, stalled).unwrap();
+        assert!(
+            collect_term(
+                &pool,
+                receiver,
+                &AtomicBool::new(false),
+                Instant::now(),
+                &expired
+            )
+            .unwrap()
+            .is_empty()
+        );
+        assert!(pool.queue.lock().unwrap().pending.is_empty());
+        assert!(collect_term(&pool, waiting, &stop, deadline, &active).is_err());
+        let limit = Instant::now() + Duration::from_secs(1);
+        while !pool.queue.lock().unwrap().active.is_empty() {
+            assert!(Instant::now() < limit);
+            thread::sleep(Duration::from_millis(2));
+        }
+        let (_, retry) = submit(SOURCE_COUNT, |_, _| Vec::new()).unwrap();
+        for _ in 0..SOURCE_COUNT {
+            retry.recv_timeout(Duration::from_secs(1)).unwrap();
+        }
+        let mut queue = pool.queue.lock().unwrap();
+        assert!(queue.pending.is_empty() && queue.active.is_empty());
+        queue.closed = true;
+        pool.ready.notify_all();
+    }
 
     #[test]
     fn search_pool_limits_sources_and_drains_after_cancel() {
