@@ -153,7 +153,7 @@ impl Store {
     ) -> Result<(i64, String)> {
         imports::check_cancelled(cancelled)?;
         let root = fs::canonicalize(path)?;
-        if root.starts_with(super::acquired::protected_root(self)?) {
+        if imports::managed_path(&root, &super::acquired::protected_root(self)?) {
             return Err(StoreError::LocalChangeRejected);
         }
         let key = root.to_str().ok_or(StoreError::InvalidData)?;
@@ -217,7 +217,7 @@ impl Store {
             .collect::<rusqlite::Result<_>>()?;
         Ok(folders
             .into_iter()
-            .filter(|(_, path)| !path.starts_with(&protected))
+            .filter(|(_, path)| !imports::managed_path(path, &protected))
             .collect())
     }
 
@@ -227,7 +227,7 @@ impl Store {
         root: &Path,
         cancelled: &AtomicBool,
     ) -> Result<FolderScan> {
-        if root.starts_with(super::acquired::protected_root(self)?) {
+        if imports::managed_path(root, &super::acquired::protected_root(self)?) {
             return Ok(FolderScan::Unchanged);
         }
         let key = root.to_str().ok_or(StoreError::InvalidData)?;
@@ -367,7 +367,7 @@ impl Store {
     ) -> Result<FolderScan> {
         let root = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
         let protected = super::acquired::protected_root(self)?;
-        if root.starts_with(&protected) {
+        if imports::managed_path(&root, &protected) {
             return Ok(FolderScan::Unchanged);
         }
         let key = root.to_str().ok_or(StoreError::InvalidData)?;
@@ -411,7 +411,7 @@ impl Store {
             };
             if (root_empty && !matches!(change, FolderChange::Removed))
                 || !safe.starts_with(&root)
-                || safe.starts_with(&protected)
+                || imports::managed_path(&safe, &protected)
             {
                 continue;
             }
@@ -613,7 +613,7 @@ fn prune_staged(transaction: &Transaction<'_>, id: i64, prefix: &str) -> Result<
     Ok(tracks)
 }
 
-fn upsert_staged(transaction: &Transaction<'_>, id: i64) -> Result<usize> {
+pub(in crate::storage) fn upsert_staged(transaction: &Transaction<'_>, id: i64) -> Result<usize> {
     let updated = transaction.execute(
         folder_path_sql!(
             "UPDATE local_playlist_track

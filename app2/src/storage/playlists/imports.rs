@@ -115,6 +115,25 @@ pub(super) fn stage_tracks(
     })
 }
 
+pub(in crate::storage) fn stage_manifest(
+    connection: &mut Connection,
+    files: &[&Path],
+    cancelled: &AtomicBool,
+) -> Result<()> {
+    stage(connection, cancelled, &mut |_| {}, |scan| {
+        for path in files {
+            check_cancelled(cancelled)?;
+            let track = scan.read_track(path, false, false)?;
+            if Path::new(&track.path) != *path {
+                return Err(StoreError::LocalChangeRejected);
+            }
+            scan.push(track, path, None)?;
+        }
+        Ok(())
+    })?;
+    Ok(())
+}
+
 pub(super) fn stage_original_tracks(
     connection: &mut Connection,
     files: &[PlaylistOriginal],
@@ -309,11 +328,15 @@ struct Scan<'a> {
     preview: Vec<String>,
 }
 
+pub(super) fn managed_path(path: &Path, acquisition: &Path) -> bool {
+    path.starts_with(acquisition) || path.starts_with(acquisition.with_file_name("downloads"))
+}
+
 impl Scan<'_> {
     fn is_protected(&self, path: &Path) -> bool {
         self.protected
             .as_ref()
-            .is_some_and(|root| path.starts_with(root))
+            .is_some_and(|root| managed_path(path, root))
     }
 
     fn read_folder(&mut self, root: &Path, connected: bool) -> Result<()> {
@@ -787,7 +810,7 @@ pub(crate) fn is_m3u_path(path: &Path) -> bool {
     has_extension(path, &["m3u", "m3u8"])
 }
 
-pub(super) fn is_audio_path(path: &Path) -> bool {
+pub(in crate::storage) fn is_audio_path(path: &Path) -> bool {
     has_extension(path, AUDIO_EXTENSIONS)
 }
 
@@ -801,7 +824,7 @@ fn has_extension(path: &Path, choices: &[&str]) -> bool {
         })
 }
 
-pub(super) fn display_path(path: &Path) -> Cow<'_, Path> {
+pub(in crate::storage) fn display_path(path: &Path) -> Cow<'_, Path> {
     if let Some(unc) = path
         .to_str()
         .and_then(|path| path.strip_prefix(r"\\?\UNC\"))
