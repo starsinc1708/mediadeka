@@ -5,9 +5,23 @@ use std::{
 };
 
 fn tone() -> Vec<u8> {
+    tagged_tone("Tone", "Fixture", "Orbit")
+}
+
+fn tagged_tone(title: &str, artist: &str, album: &str) -> Vec<u8> {
     let len = 80_000u32;
+    let mut info = b"INFO".to_vec();
+    for (tag, value) in [(b"INAM", title), (b"IART", artist), (b"IPRD", album)] {
+        info.extend(tag);
+        info.extend((value.len() as u32 + 1).to_le_bytes());
+        info.extend(value.as_bytes());
+        info.push(0);
+        if !info.len().is_multiple_of(2) {
+            info.push(0)
+        }
+    }
     let mut wav = b"RIFF".to_vec();
-    wav.extend((36 + len).to_le_bytes());
+    wav.extend((44 + info.len() as u32 + len).to_le_bytes());
     wav.extend(b"WAVEfmt ");
     wav.extend(16u32.to_le_bytes());
     wav.extend(1u16.to_le_bytes());
@@ -16,6 +30,9 @@ fn tone() -> Vec<u8> {
     wav.extend(16000u32.to_le_bytes());
     wav.extend(2u16.to_le_bytes());
     wav.extend(16u16.to_le_bytes());
+    wav.extend(b"LIST");
+    wav.extend((info.len() as u32).to_le_bytes());
+    wav.extend(info);
     wav.extend(b"data");
     wav.extend(len.to_le_bytes());
     for i in 0..len / 2 {
@@ -79,7 +96,7 @@ fn retry_range_replays_one_verified_receipt_and_rejects_late_attempt() {
     let sources = vec![source("invalid", len), source(&url, len)];
     let (mut job, created) = journal::insert(&store, &target(), sources.clone()).unwrap();
     assert!(created);
-    let (mut stale, created) = journal::insert(&store, &target(), sources).unwrap();
+    let (mut stale, created) = prepare(&store, &target(), sources.clone()).unwrap();
     assert!(!created);
     assert_eq!(job.view.id, stale.view.id);
     let stop = AtomicBool::new(false);
@@ -103,23 +120,41 @@ fn retry_range_replays_one_verified_receipt_and_rejects_late_attempt() {
     let after = store.import_receipts(&job.view.id, 2).unwrap();
     assert_eq!(after.len(), 1);
     assert_eq!(after[0].file_id, before[0].file_id);
+    assert!(!prepare(&store, &target(), sources.clone()).unwrap().1);
+    fs::remove_file(&after[0].path).unwrap();
+    let (again, scheduled) = prepare(&store, &target(), sources).unwrap();
+    assert!(scheduled);
+    assert_eq!(again.view.id, job.view.id);
+    assert_eq!(again.view.attempt_id, 3);
+    assert_eq!(again.view.state, "queued");
+    assert!(!again.view.imported);
 }
 
 #[test]
 fn legacy_is_paused_once_and_removal_survives_restart() {
     let profile = tempfile::tempdir().unwrap();
     let store = Store::open(profile.path()).unwrap();
-    let root = private_dir(&store.directory().join("downloads")).unwrap();
-    let item = serde_json::json!({"magnet":"magnet:?xt=urn:btih:0000000000000000000000000000000000000000","name":"tone"});
-    let bytes = serde_json::to_vec(&[&item, &item]).unwrap();
+    let root = private_dir(&store.directory().join("custom-legacy")).unwrap();
+    let (active, _) = journal::insert(&store, &target(), Vec::new()).unwrap();
+    let items: Vec<_> = (0..257)
+        .chain([0])
+        .map(|id| {
+            serde_json::json!({
+                "magnet":format!("magnet:?xt=urn:btih:{id:040x}"),"name":"tone"
+            })
+        })
+        .collect();
+    let bytes = serde_json::to_vec(&items).unwrap();
     fs::write(root.join(".mediadeka-open-downloads.json"), bytes).unwrap();
-    journal::restore_legacy(&store).unwrap();
+    journal::restore_from(&store, &root).unwrap();
     let jobs = journal::read(&store, None).unwrap();
-    assert_eq!(jobs.len(), 1);
+    assert_eq!(jobs.len(), 258);
     assert_eq!(jobs[0].view.state, "paused");
     journal::remove(&store, &jobs[0].view.id).unwrap();
-    journal::restore_legacy(&store).unwrap();
-    assert!(journal::read(&store, None).unwrap().is_empty());
+    journal::restore_from(&store, &root).unwrap();
+    let jobs = journal::read(&store, None).unwrap();
+    assert_eq!(jobs.len(), 257);
+    assert!(jobs.iter().any(|item| item.view.id == active.view.id));
 }
 
 #[test]
@@ -154,4 +189,124 @@ fn exhausted_sources_keep_stable_id_and_attempt_order() {
         assert_eq!(persisted.cursor, count - 1);
         assert!(!persisted.view.imported);
     }
+}
+
+#[test]
+fn actual_manifest_requires_selected_track_artist_album_and_version() {
+    let profile = tempfile::tempdir().unwrap();
+    let store = Store::open(profile.path()).unwrap();
+    let query = TorrentSearchQuery {
+        artist: Some("Quartz".into()),
+        album: Some("Orbit".into()),
+        track: Some("Amber".into()),
+        ..Default::default()
+    };
+    let (mut job, _) = journal::insert(&store, &query, vec![source("invalid", 12)]).unwrap();
+    let stop = AtomicBool::new(false);
+    let stage = store
+        .directory()
+        .join("downloads")
+        .join(&job.view.id)
+        .join(".1.part");
+    fs::create_dir_all(&stage).unwrap();
+    for (i, (title, artist, album)) in [
+        ("Birch", "Quartz", "Orbit"),
+        ("Amber (Live)", "Quartz", "Orbit"),
+        ("Amber", "Quartz", "Orbit Live"),
+        ("Amber", "Other", "Orbit"),
+        ("Amber", "Quartz", "Orbit"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let path = format!("{i}.wav");
+        let bytes = tagged_tone(title, artist, album);
+        fs::write(stage.join(&path), &bytes).unwrap();
+        job.digests.push(digest(&stage.join(&path), &stop).unwrap());
+        job.lengths.push(bytes.len() as u64);
+        job.view.files.push(path);
+        job.save(&store, "verifying").unwrap();
+        let result = run(&store, &mut job, &stop, Instant::now());
+        if i < 4 {
+            assert_eq!(result.unwrap_err(), "not_found");
+            assert!(!job.view.imported);
+            assert!(store.import_receipts(&job.view.id, 1).unwrap().is_empty());
+        } else {
+            result.unwrap();
+            assert!(job.view.imported);
+            assert_eq!(job.view.state, "finished");
+        }
+    }
+}
+
+#[test]
+fn failed_job_requeues_once_and_intact_manifest_retries_import() {
+    let profile = tempfile::tempdir().unwrap();
+    let store = Store::open(profile.path()).unwrap();
+    let (mut job, _) = journal::insert(&store, &target(), vec![]).unwrap();
+    let stop = AtomicBool::new(false);
+    let old = Instant::now() - Duration::from_secs(11);
+    assert_eq!(run(&store, &mut job, &stop, old).unwrap_err(), "timeout");
+    job.view.reason = Some("timeout".into());
+    job.save(&store, "failed").unwrap();
+    let (mut next, scheduled) = prepare(&store, &target(), vec![]).unwrap();
+    assert!(scheduled);
+    assert_eq!(next.view.id, job.view.id);
+    assert_eq!(next.view.attempt_id, 2);
+    assert!(!prepare(&store, &target(), vec![]).unwrap().1);
+    let root = store
+        .directory()
+        .join("downloads")
+        .join(&job.view.id)
+        .join("2");
+    fs::create_dir_all(&root).unwrap();
+    let file = root.join("tone.wav");
+    let bytes = tone();
+    fs::write(&file, &bytes).unwrap();
+    next.view.files.push("tone.wav".into());
+    next.lengths.push(bytes.len() as u64);
+    next.digests.push(digest(&file, &stop).unwrap());
+    next.view.reason = Some("import".into());
+    next.sources.push(source("invalid", bytes.len() as u64));
+    next.save(&store, "failed").unwrap();
+    let (mut retry, scheduled) = prepare(&store, &target(), vec![]).unwrap();
+    assert!(scheduled);
+    assert_eq!(retry.view.attempt_id, 2);
+    assert!(retry.generation > next.generation);
+    run(&store, &mut retry, &stop, Instant::now()).unwrap();
+    assert!(retry.view.imported);
+}
+
+#[test]
+fn recovery_skips_broken_rows_and_continues_after_schedule_error() {
+    let profile = tempfile::tempdir().unwrap();
+    let store = Store::open(profile.path()).unwrap();
+    let make = |url| {
+        journal::insert(&store, &target(), vec![source(url, 12)])
+            .unwrap()
+            .0
+    };
+    let valid = make("valid");
+    let failed = make("failed");
+    let corrupt = make("corrupt");
+    store
+        .connect()
+        .unwrap()
+        .execute(
+            "UPDATE download_job SET payload='invalid' WHERE job_id=?1",
+            [corrupt.view.id],
+        )
+        .unwrap();
+    let mut ids = Vec::new();
+    let result = recover_jobs(&store, |job| {
+        ids.push(job.view.id.clone());
+        if job.view.id == failed.view.id {
+            Err("runtime".into())
+        } else {
+            Ok(())
+        }
+    });
+    assert!(result.is_err());
+    assert_eq!(ids, vec![failed.view.id, valid.view.id]);
+    assert_eq!(journal::read(&store, None).unwrap().len(), 2);
 }

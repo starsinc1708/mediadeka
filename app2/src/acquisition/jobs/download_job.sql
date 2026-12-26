@@ -7,3 +7,4 @@ CREATE TABLE download_job(
     state TEXT NOT NULL CHECK(state IN ('queued','searching','resolving','downloading','paused','verifying','importing','finished','failed','cancelled')),
     payload TEXT NOT NULL
 ) STRICT;
+CREATE TABLE download_legacy_import(root TEXT PRIMARY KEY) STRICT;
