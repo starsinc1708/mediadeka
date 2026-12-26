@@ -233,16 +233,24 @@ fn actual_manifest_requires_selected_track_artist_album_and_version() {
         .join(&job.view.id)
         .join(".1.part");
     fs::create_dir_all(&stage).unwrap();
-    for (i, (title, artist, album)) in [
-        ("Birch", "Quartz", "Orbit"),
-        ("Amber (Live)", "Quartz", "Orbit"),
-        ("Amber", "Quartz", "Orbit Live"),
-        ("Amber", "Other", "Orbit"),
-        ("Amber", "Quartz", "Orbit"),
+    for (i, (title, artist, album, keep_previous, accepted)) in [
+        ("Birch", "Quartz", "Orbit", false, false),
+        ("Amber (Live)", "Quartz", "Orbit", false, false),
+        ("Amber", "Quartz", "Orbit Live", false, false),
+        ("Amber", "Other", "Orbit", false, false),
+        ("Amber", "Quartz", "Orbit", true, false),
+        ("Amber", "Quartz", "Orbit", false, true),
     ]
     .into_iter()
     .enumerate()
     {
+        if !keep_previous {
+            for previous in job.view.files.drain(..) {
+                fs::remove_file(stage.join(previous)).unwrap();
+            }
+            job.digests.clear();
+            job.lengths.clear();
+        }
         let path = format!("{i}.wav");
         let bytes = tagged_tone(title, artist, album);
         fs::write(stage.join(&path), &bytes).unwrap();
@@ -251,7 +259,7 @@ fn actual_manifest_requires_selected_track_artist_album_and_version() {
         job.view.files.push(path);
         job.save(&store, "verifying").unwrap();
         let result = run(&store, &mut job, &stop, Instant::now());
-        if i < 4 {
+        if !accepted {
             assert_eq!(result.unwrap_err(), "not_found");
             assert!(!job.view.imported);
             assert!(store.import_receipts(&job.view.id, 1).unwrap().is_empty());
@@ -418,14 +426,16 @@ fn disk_target_rejects_conflicting_ids_and_partial_album() {
         ..Default::default()
     };
     ids.mbids.insert((None, RecordingMbid), B.into());
-    assert!(!present(&target(), &ids, &items));
+    assert!(!present(&target(), &ids, &items[..1]));
     ids.mbids.insert((None, RecordingMbid), A.into());
-    assert!(present(&target(), &ids, &items));
+    assert!(!present(&target(), &ids, &items));
+    assert!(present(&target(), &ids, &items[..1]));
     let album = TorrentSearchQuery {
         artist: Some("Fixture".into()),
         album: Some("Orbit".into()),
         ..Default::default()
     };
+    assert!(!present(&album, &TargetIds::default(), &items[..1]));
     let mut ids = TargetIds {
         album_slots: [(1, 1), (2, 1)].into(),
         ..Default::default()
