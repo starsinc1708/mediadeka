@@ -247,6 +247,10 @@ impl MainView {
 
     pub(super) fn start_network_catalog_search(&mut self, cx: &mut Context<Self>) {
         let pane = &mut self.acquisition;
+        if pane.search.is_some() {
+            cx.notify();
+            return;
+        }
         let network = &mut pane.network;
         let Some(query) = pane.request.as_ref().map(|request| request.query()) else {
             cx.notify();

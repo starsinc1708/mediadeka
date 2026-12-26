@@ -40,6 +40,19 @@ pub(super) struct SearchMemo {
 const CHECKED_OPTIONS: usize = 8;
 const QUERY_TTL: Duration = Duration::from_secs(30);
 
+fn matches_requested_identity(request: &OriginalRequest, recording: Option<&str>) -> bool {
+    let ids = &request.ids;
+    if ids.mbids.is_empty() && ids.isrcs.is_empty() {
+        return true;
+    }
+    ids.mbids.len() == 1
+        && ids.isrcs.is_empty()
+        && ids
+            .mbids
+            .get(&(None, super::IdentityScheme::RecordingMbid))
+            .is_some_and(|expected| recording.is_some_and(|id| id.eq_ignore_ascii_case(expected)))
+}
+
 fn check_options(profile: PathBuf, request: OriginalRequest) -> Result<SearchMemo, String> {
     let query = request.query();
     let selection = match SelectionScope::for_request(Some(&request)) {
@@ -53,6 +66,7 @@ fn check_options(profile: PathBuf, request: OriginalRequest) -> Result<SearchMem
     }?;
     let checked = hits
         .into_iter()
+        .filter(|hit| matches_requested_identity(&request, hit.direct_recording.as_deref()))
         .enumerate()
         .filter_map(|(index, hit)| {
             (index >= CHECKED_OPTIONS
@@ -329,6 +343,29 @@ mod tests {
                 .with_metadata(Some(artist), Some("Generated tones"), None, None);
             check_options(dir.to_owned(), request).unwrap().hits
         };
+        let manual = OriginalRequest::new(ObjectKind::Track, "Fixture two").unwrap();
+        let hits_by_title = check_options(dir.to_owned(), manual.clone()).unwrap().hits;
+        assert!(
+            hits_by_title
+                .iter()
+                .any(|hit| hit.catalog_pin == source.catalog_digest)
+        );
+        let mut identified = manual;
+        let id = "11111111-1111-4111-8111-111111111111";
+        identified
+            .bind_identity(
+                None,
+                crate::music::identity::IdentityScheme::RecordingMbid,
+                id,
+            )
+            .unwrap();
+        assert!(super::matches_requested_identity(&identified, Some(id)));
+        assert!(
+            check_options(dir.to_owned(), identified)
+                .unwrap()
+                .hits
+                .is_empty()
+        );
         let hits = options("Mediadeka fixture");
         assert_eq!(hits.len(), 2);
         for hit in hits {

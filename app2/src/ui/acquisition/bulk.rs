@@ -9,15 +9,17 @@ use std::{
 use gpui::{Context, Div, Task, Window, prelude::*};
 
 use crate::{
-    acquisition::{self, OfflineCollectionPlan, preferences::QualityPreference},
+    acquisition::{self, OfflineCollectionPlan, OfflineCollectionReport},
     playlist::PlaylistTrack,
     runtime,
     ui::{MainView, settings::offline_storage::bytes},
 };
 
 use super::{
+    OriginalRequest, PAGE,
     presentation::{self, Tone},
     profile,
+    view::action,
 };
 
 #[derive(Default)]
@@ -25,12 +27,9 @@ pub(super) struct BulkUi {
     generation: u64,
     request: Option<(String, Arc<[PlaylistTrack]>)>,
     plan: Option<Arc<OfflineCollectionPlan>>,
-    open_ready: usize,
-    progress: Arc<std::sync::atomic::AtomicUsize>,
-    missing: Vec<String>,
-    preference: QualityPreference,
+    targets: Option<AlbumTargets>,
+    page: usize,
     task: Option<Task<()>>,
-    ticker: Option<Task<()>>,
     stop: Option<Arc<AtomicBool>>,
     result: Option<(String, Tone)>,
     needs_attention: bool,
@@ -41,7 +40,6 @@ impl BulkUi {
         if let Some(stop) = self.stop.take() {
             stop.store(true, Ordering::Release);
         }
-        self.ticker = None;
         let generation = self.generation.wrapping_add(1);
         *self = Self {
             generation,
@@ -50,23 +48,32 @@ impl BulkUi {
     }
 }
 
-fn bulk_track_title(title: &str, albums_only: bool) -> Option<String> {
-    (!albums_only && !title.trim().is_empty()).then(|| title.trim().to_owned())
+type AlbumTargets = BTreeMap<String, OriginalRequest>;
+
+fn album_target(targets: &AlbumTargets, url: &str, artist: &str) -> Option<OriginalRequest> {
+    let mut request = targets.get(url)?.clone();
+    if request.artist.is_none() {
+        request.artist = super::search_field(artist);
+    }
+    Some(request)
 }
 
-type AlbumTargets = BTreeMap<String, super::OriginalRequest>;
-
-fn album_target(
-    targets: &AlbumTargets,
-    url: &str,
-    artist: &str,
-) -> Option<(acquisition::TorrentSearchQuery, Arc<super::TargetIds>)> {
-    let request = targets.get(url)?;
-    let mut query = request.query();
-    if query.artist.is_none() && !artist.is_empty() {
-        query.artist = Some(artist.into());
+fn bulk_target(track: &PlaylistTrack, albums: Option<&AlbumTargets>) -> Option<OriginalRequest> {
+    match albums {
+        Some(targets) => album_target(targets, &track.id, &track.artist),
+        None => OriginalRequest::from_track(track),
     }
-    Some((query, request.ids.clone()))
+}
+
+fn report_message(report: &OfflineCollectionReport) -> String {
+    let mut summary = vec![crate::trf!("acq.bulk-result", queued = report.queued.len())];
+    if report.existing > 0 {
+        summary.push(crate::trf!("acq.bulk-existing", count = report.existing));
+    }
+    if report.skipped > 0 {
+        summary.push(crate::trf!("acq.bulk-skipped", count = report.skipped));
+    }
+    summary.join(" · ")
 }
 
 impl MainView {
@@ -99,7 +106,6 @@ impl MainView {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        let enqueued = std::time::Instant::now();
         if tracks.len() > 256 {
             self.player.update(cx, |bar, cx| {
                 bar.show_notice(crate::tr!("acq.bulk-limit").into(), cx);
@@ -110,282 +116,107 @@ impl MainView {
             return;
         }
         self.open_settings_section(crate::ui::settings::Section::Downloads, window, cx);
-        if !self.workspace.on_settings() {
+        if !self.workspace.on_settings() || self.is_settings_login() || self.soloist.is_open() {
             return;
         }
         let pane = &mut self.acquisition;
         pane.bulk.clear();
+        pane.notice_epoch = pane.notice_epoch.wrapping_add(1);
+        pane.notice = None;
         pane.network.cancel();
-        pane.discovery.reset();
+        pane.network.state = None;
         pane.request = None;
         pane.search = None;
         pane.search_task = None;
         pane.search_epoch = pane.search_epoch.wrapping_add(1);
         pane.clear_preview();
         pane.jump = true;
-        pane.bulk.request = Some((title, tracks.into()));
+        pane.queue_jump = false;
+        let tracks: Arc<[PlaylistTrack]> = tracks.into();
+        let bulk = &mut pane.bulk;
+        bulk.request = Some((title, tracks.clone()));
+        bulk.targets = targets;
+        if let Some(albums) = &bulk.targets {
+            if let Some(request) = tracks
+                .iter()
+                .find_map(|track| bulk_target(track, Some(albums)))
+            {
+                self.show_registered_originals(request, cx);
+            } else {
+                bulk.result = Some((crate::tr!("acq.music-options-empty").into(), Tone::Neutral));
+                cx.notify();
+            }
+            return;
+        }
         let preference = pane.quality_preference.quality();
-        self.start_bulk_acquisition(preference, targets, enqueued, cx);
-    }
-
-    fn start_bulk_acquisition(
-        &mut self,
-        preference: QualityPreference,
-        targets: Option<AlbumTargets>,
-        enqueued: std::time::Instant,
-        cx: &mut Context<Self>,
-    ) {
-        let bulk = &mut self.acquisition.bulk;
-        let Some((_, tracks)) = bulk.request.as_ref() else {
-            return;
-        };
-        if bulk.task.is_some() {
-            return;
-        }
-        let albums_only = targets.is_some();
-        let tracks = tracks.clone();
-        if let Some(stop) = bulk.stop.take() {
-            stop.store(true, Ordering::Release);
-        }
-        bulk.generation = bulk.generation.wrapping_add(1);
         let generation = bulk.generation;
         let stop = Arc::new(AtomicBool::new(false));
         bulk.stop = Some(stop.clone());
-        bulk.preference = preference;
-        bulk.plan = None;
-        bulk.open_ready = tracks
-            .iter()
-            .filter(|track| !track.title.trim().is_empty() || !track.artist.trim().is_empty())
-            .count();
-        let open_ready = bulk.open_ready;
-        bulk.result = None;
-        bulk.missing = Vec::new();
-        bulk.needs_attention = false;
-        let progress = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        bulk.progress = progress.clone();
-        bulk.ticker = Some(cx.spawn(async move |view, cx| {
-            loop {
-                cx.background_executor()
-                    .timer(std::time::Duration::from_millis(300))
-                    .await;
-                let running = view.update(cx, |view, _| view.acquisition.bulk.task.is_some());
-                if !matches!(running, Ok(true)) {
-                    break;
-                }
-                let _ = view.update(cx, |_, cx| cx.notify());
-            }
-        }));
         bulk.task = Some(cx.spawn(async move |view, cx| {
             let result = runtime::disk()
                 .spawn(move || {
-                    let profile_dir = profile().ok();
-                    let plan = profile_dir
-                        .as_ref()
-                        .filter(|_| !albums_only)
-                        .and_then(|path| {
-                            acquisition::plan_collection_offline(path, &tracks, preference, &stop)
-                                .ok()
-                        });
-                    let mut seen = BTreeMap::new();
-                    let mut jobs: Vec<(String, crate::acquisition::TorrentSearchQuery)> =
-                        Vec::new();
-                    for track in tracks.iter() {
-                        let artist = track.artist.trim();
-                        let album = track.album.as_deref().map(str::trim).unwrap_or("");
-                        let title = track.title.trim();
-                        let key = if albums_only {
-                            track.id.clone()
-                        } else {
-                            format!(
-                                "{}|{}|{}",
-                                artist.to_lowercase(),
-                                album.to_lowercase(),
-                                title.to_lowercase()
-                            )
-                        };
-                        if seen.contains_key(&key) {
-                            continue;
-                        }
-                        let query = crate::acquisition::TorrentSearchQuery {
-                            artist: Some(track.artist.clone())
-                                .filter(|value| !value.trim().is_empty()),
-                            album: track.album.clone().filter(|value| !value.trim().is_empty()),
-                            track: bulk_track_title(title, albums_only),
-                            edition: None,
-                            year: None,
-                        };
-                        let label = if artist.is_empty() {
-                            title.to_owned()
-                        } else {
-                            format!("{artist} — {title}")
-                        };
-                        seen.insert(key.clone(), (label, query.clone()));
-                        jobs.push((key, query));
-                    }
-                    let total_jobs = jobs.len();
-                    let outcomes = std::sync::Mutex::new(Vec::<(String, String, bool)>::new());
-                    let workers = 4usize.min(total_jobs.max(1));
-                    let chunks: Vec<Vec<(String, crate::acquisition::TorrentSearchQuery)>> = (0
-                        ..workers)
-                        .map(|worker| {
-                            jobs.iter()
-                                .enumerate()
-                                .filter(|(index, _)| index % workers == worker)
-                                .map(|(_, item)| item.clone())
-                                .collect()
-                        })
-                        .collect();
-                    let progress_done = progress.clone();
-                    std::thread::scope(|scope| {
-                        for chunk in chunks {
-                            let outcomes = &outcomes;
-                            let progress_done = progress_done.clone();
-                            let seen = &seen;
-                            let targets = &targets;
-                            let stop = &stop;
-                            scope.spawn(move || {
-                                for (key, query) in chunk {
-                                    if stop.load(Ordering::Acquire) {
-                                        break;
-                                    }
-                                    let target = match targets {
-                                        Some(albums) => album_target(
-                                            albums,
-                                            &key,
-                                            query.artist.as_deref().unwrap_or_default(),
-                                        ),
-                                        None => Some((query, Arc::default())),
-                                    };
-                                    let ok = target.is_some_and(|(query, ids)| {
-                                        acquisition::queue_open_download(&query, &ids, enqueued)
-                                            .is_ok_and(|job| {
-                                                !matches!(
-                                                    job.state.as_str(),
-                                                    "failed" | "cancelled"
-                                                )
-                                            })
-                                    });
-                                    progress_done.fetch_add(1, Ordering::Relaxed);
-                                    let label = seen
-                                        .get(&key)
-                                        .map(|(label, _)| label.clone())
-                                        .unwrap_or_default();
-                                    if let Ok(mut guard) = outcomes.lock() {
-                                        guard.push((key, label, ok));
-                                    }
-                                }
-                            });
-                        }
-                    });
-                    let outcomes = outcomes.into_inner().unwrap_or_default();
-                    let mut open = 0usize;
-                    let mut missing = Vec::new();
-                    for (_, label, ok) in outcomes {
-                        if ok {
-                            open += 1;
-                        } else {
-                            missing.push(label);
-                        }
-                    }
-                    missing.sort();
-                    let has_closed = !stop.load(Ordering::Acquire)
-                        && plan.as_ref().is_some_and(|plan| plan.ready != 0);
-                    let closed = match (&plan, &profile_dir) {
-                        (Some(plan), Some(path)) if has_closed => {
-                            acquisition::confirm_collection_offline(path, plan, true)
-                        }
-                        _ => Ok(acquisition::OfflineCollectionReport::empty()),
-                    };
-                    let closed_ok = closed.is_ok();
-                    let report =
-                        closed.unwrap_or_else(|_| acquisition::OfflineCollectionReport::empty());
-                    Ok::<_, String>((
-                        plan,
-                        report.queued.len(),
-                        report.existing,
-                        report.skipped,
-                        report.needs_attention,
-                        closed_ok,
-                        open,
-                        missing,
-                        total_jobs,
-                    ))
+                    acquisition::plan_collection_offline(&profile()?, &tracks, preference, &stop)
                 })
                 .await;
             let _ = view.update(cx, |view, cx| {
                 let bulk = &mut view.acquisition.bulk;
-                if bulk.generation == generation {
-                    bulk.task = None;
-                    bulk.ticker = None;
-                    bulk.stop = None;
-                    bulk.result = Some(match result {
-                        Ok((
-                            plan,
-                            queued,
-                            existing,
-                            skipped,
-                            attention,
-                            closed_ok,
-                            open,
-                            missing,
-                            total_jobs,
-                        )) => {
-                            let local = plan.as_ref().map_or(0, |plan| plan.local);
-                            let unavailable = plan.as_ref().map_or(0, |plan| plan.unavailable);
-                            bulk.plan = plan.map(Arc::new);
-                            bulk.needs_attention = attention;
-                            bulk.missing = missing.clone();
-                            if !closed_ok && open == 0 && queued == 0 && open_ready == 0 {
-                                (crate::tr!("acq.bulk-queue-failed").into(), Tone::Error)
-                            } else {
-                                let mut summary = Vec::new();
-                                if queued > 0 {
-                                    summary.push(crate::trf!("acq.bulk-result", queued));
-                                }
-                                if existing > 0 {
-                                    summary
-                                        .push(crate::trf!("acq.bulk-existing", count = existing));
-                                }
-                                if local > 0 {
-                                    summary.push(crate::trf!("acq.bulk-local", count = local));
-                                }
-                                if unavailable > 0 {
-                                    summary.push(crate::trf!(
-                                        "acq.bulk-unavailable",
-                                        count = unavailable
-                                    ));
-                                }
-                                if skipped > 0 {
-                                    summary.push(crate::trf!("acq.bulk-skipped", count = skipped));
-                                }
-                                if open > 0 {
-                                    summary.push(crate::trf!("acq.bulk-open", count = open));
-                                }
-                                if !missing.is_empty() {
-                                    summary.push(crate::trf!(
-                                        "acq.bulk-not-found",
-                                        count = missing.len()
-                                    ));
-                                }
-                                if summary.is_empty() && total_jobs == 0 {
-                                    summary.push(crate::tr!("acq.bulk-plan-failed").to_owned());
-                                }
-                                (summary.join(" · "), Tone::Neutral)
-                            }
-                        }
-                        Err(_) => (crate::tr!("acq.bulk-queue-failed").into(), Tone::Error),
-                    });
-                    view.refresh_acquisition(cx);
-                    cx.notify();
+                if bulk.generation != generation {
+                    return;
                 }
+                bulk.task = None;
+                bulk.stop = None;
+                match result {
+                    Ok(plan) => bulk.plan = Some(Arc::new(plan)),
+                    Err(_) => {
+                        bulk.result = Some((crate::tr!("acq.bulk-plan-failed").into(), Tone::Error))
+                    }
+                }
+                cx.notify();
             });
         }));
         cx.notify();
     }
 
-    pub(super) fn acquisition_bulk(&self, _editable: bool, cx: &Context<Self>) -> Option<Div> {
+    fn confirm_bulk_acquisition(&mut self, generation: u64, cx: &mut Context<Self>) {
+        let bulk = &mut self.acquisition.bulk;
+        if bulk.generation != generation || bulk.task.is_some() {
+            return;
+        }
+        let Some(plan) = bulk.plan.clone().filter(|plan| plan.ready > 0) else {
+            return;
+        };
+        bulk.result = None;
+        bulk.task = Some(cx.spawn(async move |view, cx| {
+            let result = runtime::disk()
+                .spawn(move || acquisition::confirm_collection_offline(&profile()?, &plan, true))
+                .await;
+            let _ = view.update(cx, |view, cx| {
+                let bulk = &mut view.acquisition.bulk;
+                if bulk.generation != generation {
+                    return;
+                }
+                bulk.task = None;
+                bulk.result = Some(match result {
+                    Ok(report) => {
+                        bulk.plan = None;
+                        bulk.needs_attention = report.needs_attention;
+                        (report_message(&report), Tone::Neutral)
+                    }
+                    Err(_) => (crate::tr!("acq.bulk-queue-failed").into(), Tone::Error),
+                });
+                view.refresh_acquisition(cx);
+            });
+        }));
+        cx.notify();
+    }
+
+    pub(super) fn acquisition_bulk(&self, editable: bool, cx: &Context<Self>) -> Option<Div> {
         let bulk = &self.acquisition.bulk;
         let (title, tracks) = bulk.request.as_ref()?;
+        let generation = bulk.generation;
+        let glass = self.glass_controls(cx);
+        let page = bulk.page;
+        let pages = tracks.len().div_ceil(PAGE);
         Some(
             presentation::subgroup(cx)
                 .child(presentation::intro(
@@ -398,13 +229,12 @@ impl MainView {
                     cx,
                 ))
                 .when(bulk.task.is_some(), |panel| {
-                    let found = bulk.progress.load(Ordering::Relaxed);
                     panel.child(presentation::note(
-                        crate::trf!(
-                            "acq.bulk-progress",
-                            found = found,
-                            total = bulk.open_ready.max(tracks.len())
-                        ),
+                        if bulk.plan.is_some() {
+                            crate::tr!("acq.bulk-queuing")
+                        } else {
+                            crate::tr!("acq.bulk-checking")
+                        },
                         cx,
                     ))
                 })
@@ -416,12 +246,6 @@ impl MainView {
                         cx,
                     ))
                 })
-                .when(!bulk.missing.is_empty(), |panel| {
-                    panel.child(presentation::note(
-                        crate::trf!("acq.bulk-missing", items = bulk.missing.join(", ")),
-                        cx,
-                    ))
-                })
                 .when(bulk.needs_attention, |panel| {
                     panel.child(presentation::state(
                         "acq-bulk-attention",
@@ -430,34 +254,96 @@ impl MainView {
                         cx,
                     ))
                 })
-                .when(bulk.plan.is_some() || bulk.open_ready > 0, |panel| {
-                    let plan_ready = bulk.plan.as_ref().map_or(0, |plan| plan.ready);
-                    let plan_local = bulk.plan.as_ref().map_or(0, |plan| plan.local);
-                    let plan_size = bulk.plan.as_ref().map_or(0, |plan| plan.estimated_bytes);
-                    let plan_unavailable = bulk.plan.as_ref().map_or(0, |plan| plan.unavailable);
+                .when_some(bulk.plan.as_ref(), |panel, plan| {
                     panel
                         .child(presentation::note(
-                            crate::trf!("acq.bulk-local", count = plan_local),
+                            crate::trf!("acq.bulk-local", count = plan.local),
                             cx,
                         ))
                         .child(presentation::note(
                             crate::trf!(
                                 "acq.bulk-ready",
-                                count = plan_ready,
-                                size = bytes(plan_size)
+                                count = plan.ready,
+                                size = bytes(plan.estimated_bytes)
                             ),
                             cx,
                         ))
-                        .when(bulk.open_ready > 0, |panel| {
-                            panel.child(presentation::note(
-                                crate::trf!("acq.bulk-open-ready", count = bulk.open_ready),
-                                cx,
-                            ))
-                        })
                         .child(presentation::note(
-                            crate::trf!("acq.bulk-unavailable", count = plan_unavailable),
+                            crate::trf!("acq.bulk-unavailable", count = plan.unavailable),
                             cx,
                         ))
+                        .when(plan.ready > 0, |panel| {
+                            panel.child(
+                                action(
+                                    glass,
+                                    "acq-bulk-download".into(),
+                                    crate::tr!("acq.bulk-download"),
+                                    710,
+                                    editable && bulk.task.is_none(),
+                                )
+                                .on_click(cx.listener(
+                                    move |view, _, _, cx| {
+                                        view.confirm_bulk_acquisition(generation, cx)
+                                    },
+                                )),
+                            )
+                        })
+                })
+                .children(tracks.iter().enumerate().skip(page * PAGE).take(PAGE).map(
+                    |(index, track)| {
+                        let request = bulk_target(track, bulk.targets.as_ref());
+                        let label = if track.artist.is_empty() {
+                            track.title.clone()
+                        } else {
+                            crate::trf!(
+                                "acq.search-result",
+                                title = &track.title,
+                                artist = &track.artist
+                            )
+                        };
+                        presentation::actions()
+                            .child(presentation::note(label, cx))
+                            .child(
+                                action(
+                                    glass,
+                                    format!("acq-bulk-find-{index}"),
+                                    crate::tr!("acq.find-magnet"),
+                                    711 + (index % PAGE) as isize,
+                                    editable && request.is_some(),
+                                )
+                                .on_click(cx.listener(
+                                    move |view, _, _, cx| {
+                                        if view.acquisition.bulk.generation == generation
+                                            && let Some(request) = request.clone()
+                                        {
+                                            view.show_registered_originals(request, cx);
+                                        }
+                                    },
+                                )),
+                            )
+                    },
+                ))
+                .when(pages > 1, |panel| {
+                    panel.child(presentation::actions().children([false, true].map(|next| {
+                        let enabled = if next { page + 1 < pages } else { page > 0 };
+                        action(
+                            glass,
+                            format!("acq-bulk-page-{next}"),
+                            if next {
+                                crate::tr!("acq.next")
+                            } else {
+                                crate::tr!("acq.prev")
+                            },
+                            720,
+                            editable && enabled,
+                        )
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            if enabled && view.acquisition.bulk.generation == generation {
+                                view.acquisition.bulk.page = if next { page + 1 } else { page - 1 };
+                                cx.notify();
+                            }
+                        }))
+                    })))
                 }),
         )
     }
@@ -465,14 +351,16 @@ impl MainView {
 
 #[cfg(test)]
 mod tests {
-    use super::bulk_track_title;
-
     #[test]
     fn bulk_album_target_does_not_require_a_track_named_after_the_album() {
-        assert_eq!(bulk_track_title("Orbit", true), None);
-        assert_eq!(bulk_track_title("Orbit", false).as_deref(), Some("Orbit"));
-        assert_eq!(bulk_track_title("Amber", false).as_deref(), Some("Amber"));
-        assert_eq!(bulk_track_title("  ", false), None);
+        use super::super::{ObjectKind, OriginalRequest};
+        let album = OriginalRequest::new(ObjectKind::Album, "Orbit").unwrap();
+        assert_eq!(album.query().track, None);
+        for title in ["Orbit", "Amber"] {
+            let track = OriginalRequest::new(ObjectKind::Track, title).unwrap();
+            assert_eq!(track.query().track.as_deref(), Some(title));
+        }
+        assert!(OriginalRequest::new(ObjectKind::Track, "  ").is_none());
     }
 
     #[test]
@@ -490,12 +378,12 @@ mod tests {
                 .unwrap();
             albums.insert(url.into(), request);
         }
-        let (one, a) = album_target(&albums, "first", "Quartz").unwrap();
-        let (two, b) = album_target(&albums, "second", "Quartz").unwrap();
-        assert_eq!(one, two);
-        assert!(one.track.is_none());
-        assert_eq!(one.artist.as_deref(), Some("Quartz"));
-        assert_ne!(a, b);
+        let one = album_target(&albums, "first", "Quartz").unwrap();
+        let two = album_target(&albums, "second", "Quartz").unwrap();
+        assert_eq!(one.query(), two.query());
+        assert!(one.query().track.is_none());
+        assert_eq!(one.query().artist.as_deref(), Some("Quartz"));
+        assert_ne!(one.ids, two.ids);
         assert!(album_target(&albums, "missing", "Quartz").is_none());
     }
 }
