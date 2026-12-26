@@ -1,0 +1,25 @@
+
+running 6 tests
+test cancelled ... cancel 215.1028ms active=11
+ok
+test corpus ... Lil Peep/Star Shopping/ terms=["Lil Peep Star Shopping", "Star Shopping"] first=Lil Peep Star Shopping live FLAC score=1 second=1 265us
+Lil Peep/Star Shopping/Compilation terms=["Lil Peep Compilation", "Lil Peep"] first=Lil Peep Compilation live FLAC score=1 second=1 271us
+Olivia Rodrigo/take me home (4 christmas)/ terms=["Olivia Rodrigo take me home (4 christmas)", "take me home (4 christmas)"] first=Olivia Rodrigo take me home (4 christmas) live FLAC score=1 second=1 341us
+Ayumu Imazu/結び/ terms=["Ayumu Imazu 結び", "結び"] first=Ayumu Imazu 結び live FLAC score=1 second=1 501us
+DG e Batidão Stronda/Resenha 011/ terms=["DG e Batidão Stronda Resenha 011", "Resenha 011"] first=DG e Batidão Stronda Resenha 011 live FLAC score=1 second=1 192us
+Кино/Пачка сигарет/Звезда по имени Солнце terms=["Кино Звезда по имени Солнце", "Кино"] first=Кино Звезда по имени Солнце live FLAC score=1 second=1 194us
+Баста/Сансара/ terms=["Баста Сансара", "Сансара"] first=Баста Сансара live FLAC score=1 second=1 973us
+Bach/Goldberg Variations/ terms=["Bach Goldberg Variations", "Goldberg Variations"] first=Bach Goldberg Variations live FLAC score=1 second=1 388us
+Niche04/Echo/EP terms=["Niche04 EP", "Niche04"] first=Niche04 EP live FLAC score=1 second=1 186us
+Various Artists/Echo/Hits terms=["Various Artists Hits", "Various Artists"] first=Various Artists Hits live FLAC score=1 second=1 637us
+X/Y/ terms=["X Y", "Y"] first=X Y live FLAC score=0.5 second=0.5 113us
+ok
+test deadline ... deadline=10.0013895s hits=0 active=22
+after drain=0
+ok
+test lidarr::tests::exact_remote_volume_and_component_boundary ... ok
+test lidarr::tests::only_a_regular_file_under_the_selected_local_directory ... ok
+test repeated ... missing=Ok(()) repeat=Ok(()) injected=Ok(())
+ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 11.43s
