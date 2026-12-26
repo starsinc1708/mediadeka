@@ -1,0 +1,23 @@
+[
+ {
+  "url": "https://api.audius.co/v1/tracks/qGXwKQP",
+  "time": "2026-12-26T09:22:12.498465+04:00",
+  "expected": "1..99 plays on Audius and candidate only on iTunes",
+  "error": "HTTP Error 403: Forbidden",
+  "ms": 182
+ },
+ {
+  "url": "https://itunes.apple.com/search?term=Ritual+Traps+Echolalia&entity=song&limit=5",
+  "time": "2026-12-26T09:22:12.680259+04:00",
+  "expected": "1..99 plays on Audius and candidate only on iTunes",
+  "status": 200,
+  "hits": [
+   [
+    "Ritual Traps",
+    "Echolalia.mp3",
+    6824366836
+   ]
+  ],
+  "ms": 207
+ }
+]
