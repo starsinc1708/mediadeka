@@ -117,6 +117,24 @@ fn usable_hint(hit: &CatalogHit) -> bool {
     CatalogSource::from_link(&hit.link).is_some() && !limited_hit(hit)
 }
 
+fn find_and_play(
+    id: impl Into<gpui::ElementId>,
+    hit: &CatalogHit,
+    request: OriginalRequest,
+    cx: &Context<MainView>,
+) -> Button {
+    Button::new(id, crate::tr!("acq.find-listen"))
+        .accessible_name(crate::trf!("acq.listen-named", name = hit.title.clone()))
+        .accessible_description(crate::tr!("independent.auto-download"))
+        .variant(Variant::Default)
+        .size(Size::Xs)
+        .on_click(
+            cx.listener(move |view, _, window, cx| {
+                view.listen_original(request.clone(), window, cx)
+            }),
+        )
+}
+
 fn original(hit: &CatalogHit) -> Option<OriginalRequest> {
     let mut request = OriginalRequest::new(hit.link.kind, &hit.title)?.with_metadata(
         hit.artists.first().map(String::as_str),
@@ -637,7 +655,6 @@ impl MainView {
                 }
                 Some(request)
             });
-        let play_request = request.clone();
         let row = row(
             id,
             index,
@@ -662,10 +679,6 @@ impl MainView {
             if !related {
                 view.remember_catalog_result_focus(SearchResultKey::Public(link.clone()));
             }
-            if let Some(request) = &play_request {
-                view.listen_original(request.clone(), window, cx);
-                return;
-            }
             let origin = related.then(|| PublicRelation::from_hit(&target));
             view.open_public_result(target.clone(), origin, window, cx);
         }));
@@ -680,11 +693,15 @@ impl MainView {
                     .min_w_0()
                     .items_center()
                     .child(row.min_w_0().flex_1())
+                    .children(request.clone().map(|request| {
+                        find_and_play(format!("public-track-listen-{index}"), hit, request, cx)
+                            .tab_order(4_000 + 2 * index as isize)
+                    }))
                     .children(request.map(|request| {
                         self.acquisition_entrypoint_at(
                             request,
                             format!("public-track-original-{index}"),
-                            4_000 + index as isize,
+                            4_001 + 2 * index as isize,
                             cx,
                         )
                         .accessible_name(crate::trf!(
@@ -775,17 +792,23 @@ impl MainView {
             .flex_col()
             .gap(px(tokens::space::MD));
         if let Some(hit) = hit {
+            let loaded = detail.and_then(|result| result.as_ref().ok());
+            let has_tracks = hit.link.kind == ObjectKind::Track
+                || loaded.is_some_and(|page| {
+                    page.related.iter().any(|row| {
+                        row.link.kind == ObjectKind::Track
+                            && (hit.link.kind == ObjectKind::Album || !limited_hit(row))
+                    })
+                });
             page = page
-                .child(self.public_music_header(
-                    hit,
-                    detail.and_then(|result| result.as_ref().ok()),
-                    compact,
-                    width,
-                    cx,
-                ))
+                .child(self.public_music_header(hit, loaded, compact, width, cx))
                 .child(status(
                     "public-music-rights",
-                    crate::tr!("independent.auto-download"),
+                    if has_tracks {
+                        crate::tr!("independent.auto-download")
+                    } else {
+                        crate::tr!("independent.download-only")
+                    },
                 ));
         } else {
             page = page.child(heading(

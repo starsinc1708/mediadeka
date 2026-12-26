@@ -301,7 +301,33 @@ async fn public_pages(
             node(&tree, "public-music-kind").and_then(|n| n["aria"]["label"].as_str()),
             Some(kind_label)
         );
-        assert!(node(&tree, "public-music-rights").is_some());
+        let notice = if kind == ObjectKind::Artist {
+            crate::tr!("independent.download-only")
+        } else {
+            crate::tr!("independent.auto-download")
+        };
+        assert_eq!(
+            node(&tree, "public-music-rights").unwrap()["aria"]["label"],
+            notice
+        );
+        let play = node(&tree, "public-music-listen");
+        assert_eq!(play.is_some(), kind == ObjectKind::Track);
+        let track = match kind {
+            ObjectKind::Track => Some((play.unwrap(), TITLE)),
+            ObjectKind::Album => Some((
+                node(&tree, "public-track-listen-0").unwrap(),
+                "Трек с точной связью",
+            )),
+            _ => None,
+        };
+        if let Some((button, title)) = track {
+            assert!(clickable(button));
+            assert_eq!(
+                button["aria"]["label"],
+                crate::trf!("acq.listen-named", name = title)
+            );
+            assert_eq!(button["aria"]["description"], notice);
+        }
         for id in ["music-object-play", "native-play-local"] {
             assert!(node(&tree, id).is_none());
         }

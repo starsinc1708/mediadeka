@@ -224,15 +224,10 @@ impl MainView {
             Some(request)
         });
         if watch.is_some() || request.is_some() {
-            let play = request.clone().filter(|_| playable).map(|request| {
-                Button::new("public-music-listen", crate::tr!("action.listen"))
-                    .accessible_name(crate::trf!("acq.listen-named", name = hit.title.clone()))
-                    .variant(Variant::Default)
-                    .size(Size::Xs)
-                    .on_click(cx.listener(move |view, _, window, cx| {
-                        view.listen_original(request.clone(), window, cx)
-                    }))
-            });
+            let play = request
+                .clone()
+                .filter(|_| playable)
+                .map(|request| super::find_and_play("public-music-listen", hit, request, cx));
             let download = request.map(|request| {
                 let glass = self.glass_controls(cx);
                 let download_button = ControlVariant::SecondaryButton.text_button(
