@@ -1,0 +1,149 @@
+Group|Навигация|True|False|False|430,182,134,560
+Tab|Разделы приложения|True|False|False|437,230,58,68
+TabItem|Музыка|True|True|False|437,230,58,32
+TabItem|Видео|True|True|False|437,266,58,32
+Button|Главная|True|True|False|437,298,58,32
+Button|Поиск|True|True|False|437,333,58,32
+Button|История|True|True|False|437,368,58,32
+Button|Медиатека|True|True|False|437,403,58,32
+Button|Плейлисты|True|True|False|437,438,58,32
+Button|Загрузки|True|True|False|437,470,58,32
+Button|Источники музыки · Вся музыка|True|True|False|437,664,58,32
+Button|Настройки|True|True|False|437,703,58,32
+ToolBar|Панель навигации|True|False|False|564,182,926,48
+Button|Развернуть меню|True|True|False|588,190,32,32
+Button|Назад|True|True|False|627,190,32,32
+Button|Вперёд|True|False|False|663,190,32,32
+Button|Начать поиск музыки|True|True|False|719,192,28,28
+Edit|Поиск музыки|True|True|False|751,188,173,36
+Button|Очистить поиск|True|True|False|928,192,28,28
+Button|Открыть мини-плеер|True|True|False|1259,189,34,34
+Button|Диагностика|True|True|False|1293,189,48,34
+Button|Свернуть|True|True|False|1341,189,48,34
+Button|Развернуть|True|True|False|1389,189,48,34
+Button|Закрыть|True|True|False|1437,189,48,34
+Group|Рабочая область|True|True|False|564,230,926,505
+Group|Поиск|True|False|False|588,238,877,4265
+Text|Поиск|True|False|False|588,238,91,57
+Tab|Категории поиска|True|False|False|588,303,877,32
+TabItem|Треки|True|True|False|588,303,64,32
+TabItem|Альбомы и синглы|True|True|False|656,303,147,32
+TabItem|Артисты|True|True|False|807,303,80,32
+TabItem|Плейлисты|True|True|False|891,303,97,32
+StatusBar|Открытые музыкальные каталоги|True|False|False|588,343,877,26
+Button|Living Torch II · Kali Malone · Living Torch · 2022|True|True|False|588,377,877,44
+Button|Открыть в Apple Music|True|True|False|588,421,155,30
+Button|Siren Song (Cover) · Kali Malone · String of Hearts (Songs of HTRK)|True|True|False|588,459,877,44
+Button|Deezer|True|True|False|588,503,67,30
+Button|Living Torch I · Kali Malone · Living Torch · 2022|True|True|False|588,541,877,44
+Button|Открыть в Apple Music|True|True|False|588,585,155,30
+Button|Sacrificial Code · Kali Malone · The Sacrificial Code|True|True|False|588,623,877,44
+Button|Deezer|True|True|False|588,667,67,30
+Button|Spectacle Of Ritual · Kali Malone · The Sacrificial Code · 2019|True|True|False|588,705,877,44
+Button|Открыть в Apple Music|True|True|False|588,749,155,30
+Button|Map The Path · Kali Malone · Burning Song|True|True|False|588,787,877,44
+Button|Deezer|True|True|False|588,831,67,30
+Button|Sacer Profanare · Kali Malone · The Sacrificial Code · 2019|True|True|False|588,869,877,44
+Button|Открыть в Apple Music|True|True|False|588,913,155,30
+Button|All Life Long (for organ) · Kali Malone · All Life Long|True|True|False|588,951,877,44
+Button|Deezer|True|True|False|588,995,67,30
+Button|Bondage To Formula · Kali Malone · Cast of Mind · 2018|True|True|False|588,1033,877,44
+Button|Открыть в Apple Music|True|True|False|588,1077,155,30
+Button|Fastened Maze · Kali Malone · All Life Long|True|True|False|588,1115,877,44
+Button|Deezer|True|True|False|588,1159,67,30
+Button|Sacrificial Code · Kali Malone · The Sacrificial Code · 2019|True|True|False|588,1197,877,44
+Button|Открыть в Apple Music|True|True|False|588,1241,155,30
+Button|Retrograde Canon · Kali Malone · All Life Long|True|True|False|588,1279,877,44
+Button|Deezer|True|True|False|588,1323,67,30
+Button|Rose Wreath Crown (for CW) · Kali Malone · The Sacrificial Code · 2019|True|True|False|588,1361,877,44
+Button|Открыть в Apple Music|True|True|False|588,1405,155,30
+Button|Prisoned On Watery Shore · Kali Malone · All Life Long|True|True|False|588,1443,877,44
+Button|Deezer|True|True|False|588,1487,67,30
+Button|Fifth Worship II · Kali Malone · The Sacrificial Code · 2019|True|True|False|588,1525,877,44
+Button|Открыть в Apple Music|True|True|False|588,1569,155,30
+Button|Bells On A Branch · Kali Malone · Burning Song|True|True|False|588,1607,877,44
+Button|Deezer|True|True|False|588,1651,67,30
+Button|All Life Long (for Organ) · Kali Malone · All Life Long · 2023|True|True|False|588,1689,877,44
+Button|Открыть в Apple Music|True|True|False|588,1733,155,30
+Button|Slow of Faith · Kali Malone · All Life Long|True|True|False|588,1771,877,44
+Button|Deezer|True|True|False|588,1815,67,30
+Button|Litanic Cloth Wrung · Kali Malone · The Sacrificial Code · 2019|True|True|False|588,1853,877,44
+Button|Открыть в Apple Music|True|True|False|588,1897,155,30
+Button|Grieving Figure · Kali Malone · Burning Song|True|True|False|588,1935,877,44
+Button|Deezer|True|True|False|588,1979,67,30
+Button|Prelude (Live in Hagakyrka) · Kali Malone · The Sacrificial Code · 2019|True|True|False|588,2017,877,44
+Button|Открыть в Apple Music|True|True|False|588,2061,155,30
+Button|Sacrificial Code · Kali Malone · The Sacrificial Code|True|True|False|588,2099,877,44
+Button|Deezer|True|True|False|588,2143,67,30
+Button|Cast Of Mind · Kali Malone · Cast of Mind · 2018|True|True|False|588,2181,877,44
+Button|Открыть в Apple Music|True|True|False|588,2225,155,30
+Button|Passage Through The Spheres · Kali Malone · All Life Long|True|True|False|588,2263,877,44
+Button|Deezer|True|True|False|588,2307,67,30
+Button|Passage Through The Spheres · Kali Malone · All Life Long · 2023|True|True|False|588,2345,877,44
+Button|Открыть в Apple Music|True|True|False|588,2389,155,30
+Button|Formation Flight · Kali Malone · All Life Long|True|True|False|588,2427,877,44
+Button|Deezer|True|True|False|588,2471,67,30
+Button|Slow of Faith · Kali Malone · All Life Long · 2024|True|True|False|588,2509,877,44
+Button|Открыть в Apple Music|True|True|False|588,2553,155,30
+Button|No Sun To Burn (for brass) · Kali Malone · All Life Long|True|True|False|588,2591,877,44
+Button|Deezer|True|True|False|588,2635,67,30
+Button|Fantas for Two Organs (Kali Malone) · Caterina Barbieri & Kali Malone · Fantas Variations · 2021|True|True|False|588,2673,877,44
+Button|Открыть в Apple Music|True|True|False|588,2717,155,30
+Button|Crawling Ashore · Kali Malone · Burning Song|True|True|False|588,2755,877,44
+Button|Deezer|True|True|False|588,2799,67,30
+Button|Sacrificial Code (Live in Hagakyrka) · Kali Malone · The Sacrificial Code · 2019|True|True|False|588,2837,877,44
+Button|Открыть в Apple Music|True|True|False|588,2881,155,30
+Button|All Life Long (for voice) · Kali Malone · All Life Long|True|True|False|588,2919,877,44
+Button|Deezer|True|True|False|588,2963,67,30
+Button|Hagakyrka Bells · Kali Malone · The Sacrificial Code · 2019|True|True|False|588,3001,877,44
+Button|Открыть в Apple Music|True|True|False|588,3045,155,30
+Button|My Eve My Dawn · Kali Malone · Burning Song|True|True|False|588,3083,877,44
+Button|Deezer|True|True|False|588,3127,67,30
+Button|Crawling Ashore · Kali Malone · Burning Song · 2026|True|True|False|588,3165,877,44
+Button|Открыть в Apple Music|True|True|False|588,3209,155,30
+Button|Moving Forward · Kali Malone · All Life Long|True|True|False|588,3247,877,44
+Button|Deezer|True|True|False|588,3291,67,30
+Button|All Life Long (for Voice) · Kali Malone · All Life Long · 2024|True|True|False|588,3329,877,44
+Button|Открыть в Apple Music|True|True|False|588,3373,155,30
+Button|The Unification of Inner & Outer Life · Kali Malone · All Life Long|True|True|False|588,3411,877,44
+Button|Deezer|True|True|False|588,3455,67,30
+Button|No Sun To Burn (for Brass) · Kali Malone · All Life Long · 2024|True|True|False|588,3493,877,44
+Button|Открыть в Apple Music|True|True|False|588,3537,155,30
+Button|No Sun To Burn (for organ) · Kali Malone · All Life Long|True|True|False|588,3575,877,44
+Button|Deezer|True|True|False|588,3619,67,30
+Button|Glory Canon III (Live in Hagakyrka) · Kali Malone · The Sacrificial Code · 2019|True|True|False|588,3657,877,44
+Button|Открыть в Apple Music|True|True|False|588,3701,155,30
+Button|Heavy With Fruit · Kali Malone · Burning Song|True|True|False|588,3739,877,44
+Button|Deezer|True|True|False|588,3783,67,30
+Button|Fastened Maze · Kali Malone · All Life Long · 2024|True|True|False|588,3821,877,44
+Button|Открыть в Apple Music|True|True|False|588,3865,155,30
+Button|Sounding A Void · Kali Malone · Burning Song|True|True|False|588,3903,877,44
+Button|Deezer|True|True|False|588,3947,67,30
+Button|Prisoned on Watery Shore · Kali Malone · All Life Long · 2024|True|True|False|588,3985,877,44
+Button|Открыть в Apple Music|True|True|False|588,4029,155,30
+Button|Heavy With Fruit · Kali Malone|True|True|False|588,4067,877,44
+Button|Deezer|True|True|False|588,4111,67,30
+Button|Does Spring Hide Its Joy v1.1 (feat. Stephen O'Malley & Lucy Railton) · Kali Malone · Does Spring Hide Its Joy (feat. Stephen O'Malley & Lucy Railton) · 2023|True|True|False|588,4149,877,44
+Button|Открыть в Apple Music|True|True|False|588,4193,155,30
+Button|Spectacle Of Ritual · Kali Malone · The Sacrificial Code|True|True|False|588,4231,877,44
+Button|Deezer|True|True|False|588,4275,67,30
+Button|Arched In Hysteria · Kali Malone · Cast of Mind · 2018|True|True|False|588,4313,877,44
+Button|Открыть в Apple Music|True|True|False|588,4357,155,30
+Button|Prelude (live in Hagakyrka) · Kali Malone · The Sacrificial Code|True|True|False|588,4395,877,44
+Button|Deezer|True|True|False|588,4439,67,30
+StatusBar|Часть результатов сейчас недоступна.|True|False|False|588,4477,877,26
+ScrollBar|Вертикальная прокрутка главной|True|False|False|1468,242,14,445
+Group|Состояние воспроизведения|True|False|False|564,742,926,100
+Button|Сейчас играет · открыть на весь экран|True|True|False|588,761,61,61
+Text|Сейчас ничего не играет|True|False|False|661,782,67,20
+Button|Перемешать очередь|True|False|False|834,758,42,42
+Button|Предыдущий трек|True|False|False|884,758,42,42
+Button|Воспроизвести|True|False|False|934,753,52,52
+Button|Следующий трек|True|False|False|994,758,42,42
+Button|Повтор выключен|True|False|False|1044,758,42,42
+Slider|Позиция воспроизведения|False|False|False|819,809,282,22
+Group|Действия плеера|True|False|False|1169,774,297,36
+Button|Выключить звук|True|True|False|1234,774,36,36
+Slider|Громкость|True|True|False|1278,783,96,17
+Button|Устройство вывода|True|True|False|1382,774,36,36
+Button|Очередь, трек и текст|True|True|False|1430,774,36,36

@@ -1,0 +1,117 @@
+Group|Навигация|True|False|False|430,182,134,560
+Tab|Разделы приложения|True|False|False|437,230,58,68
+TabItem|Музыка|True|True|False|437,230,58,32
+TabItem|Видео|True|True|False|437,266,58,32
+Button|Главная|True|True|False|437,298,58,32
+Button|Поиск|True|True|False|437,333,58,32
+Button|История|True|True|False|437,368,58,32
+Button|Медиатека|True|True|False|437,403,58,32
+Button|Плейлисты|True|True|False|437,438,58,32
+Button|Загрузки|True|True|False|437,470,58,32
+Button|Источники музыки · Вся музыка|True|True|False|437,664,58,32
+Button|Настройки|True|True|False|437,703,58,32
+ToolBar|Панель навигации|True|False|False|564,182,926,48
+Button|Развернуть меню|True|True|False|588,190,32,32
+Button|Назад|True|True|False|627,190,32,32
+Button|Вперёд|True|False|False|663,190,32,32
+Button|Начать поиск музыки|True|True|False|719,192,28,28
+Edit|Поиск музыки|True|True|False|751,188,173,36
+Button|Очистить поиск|True|True|False|928,192,28,28
+Button|Открыть мини-плеер|True|True|False|1259,189,34,34
+Button|Диагностика|True|True|False|1293,189,48,34
+Button|Свернуть|True|True|False|1341,189,48,34
+Button|Развернуть|True|True|False|1389,189,48,34
+Button|Закрыть|True|True|False|1437,189,48,34
+Group|Рабочая область|True|True|False|564,230,926,505
+Group|Поиск|True|False|False|588,238,877,2953
+Text|Поиск|True|False|False|588,238,91,57
+Tab|Категории поиска|True|False|False|588,303,877,32
+TabItem|Треки|True|True|False|588,303,64,32
+TabItem|Альбомы и синглы|True|True|False|656,303,147,32
+TabItem|Артисты|True|True|False|807,303,80,32
+TabItem|Плейлисты|True|True|False|891,303,97,32
+StatusBar|Открытые музыкальные каталоги|True|False|False|588,343,877,26
+Button|ILLIT · |True|True|False|588,377,877,44
+Button|Открыть в Apple Music|True|True|False|588,421,155,30
+Button|ILLIT · |True|True|False|588,459,877,44
+Button|Deezer|True|True|False|588,503,67,30
+Button|Illit · |True|True|False|588,541,877,44
+Button|Открыть в Apple Music|True|True|False|588,585,155,30
+Button|Illit · |True|True|False|588,623,877,44
+Button|Deezer|True|True|False|588,667,67,30
+Button|Illit · |True|True|False|588,705,877,44
+Button|Deezer|True|True|False|588,749,67,30
+Button|Illit · |True|True|False|588,787,877,44
+Button|Deezer|True|True|False|588,831,67,30
+Button|Illit · |True|True|False|588,869,877,44
+Button|Deezer|True|True|False|588,913,67,30
+Button|ILLit · |True|True|False|588,951,877,44
+Button|Deezer|True|True|False|588,995,67,30
+Button|Naz Illit · |True|True|False|588,1033,877,44
+Button|Открыть в Apple Music|True|True|False|588,1077,155,30
+Button|MOKA ILLIT · |True|True|False|588,1115,877,44
+Button|Открыть в Apple Music|True|True|False|588,1159,155,30
+Button|MOKA ILLIT · |True|True|False|588,1197,877,44
+Button|Открыть в Apple Music|True|True|False|588,1241,155,30
+Button|MOKA ILLIT · |True|True|False|588,1279,877,44
+Button|Открыть в Apple Music|True|True|False|588,1323,155,30
+Button|MOKA ILLIT · |True|True|False|588,1361,877,44
+Button|Открыть в Apple Music|True|True|False|588,1405,155,30
+Button|illiterate · |True|True|False|588,1443,877,44
+Button|Deezer|True|True|False|588,1487,67,30
+Button|Illitheas · |True|True|False|588,1525,877,44
+Button|Deezer|True|True|False|588,1569,67,30
+Button|Illiterate Light · |True|True|False|588,1607,877,44
+Button|Deezer|True|True|False|588,1651,67,30
+Button|illiterates · |True|True|False|588,1689,877,44
+Button|Deezer|True|True|False|588,1733,67,30
+Button|Illitry · |True|True|False|588,1771,877,44
+Button|Deezer|True|True|False|588,1815,67,30
+Button|Illithocyte · |True|True|False|588,1853,877,44
+Button|Deezer|True|True|False|588,1897,67,30
+Button|Ill-It · |True|True|False|588,1935,877,44
+Button|Открыть в Apple Music|True|True|False|588,1979,155,30
+Button|LE SSERAFIM · |True|True|False|588,2017,877,44
+Button|Deezer|True|True|False|588,2061,67,30
+Button|aespa · |True|True|False|588,2099,877,44
+Button|Deezer|True|True|False|588,2143,67,30
+Button|Johnny Afro feat. ILL-IT Beats · |True|True|False|588,2181,877,44
+Button|Открыть в Apple Music|True|True|False|588,2225,155,30
+Button|TWICE · |True|True|False|588,2263,877,44
+Button|Deezer|True|True|False|588,2307,67,30
+Button|Hearts2Hearts · |True|True|False|588,2345,877,44
+Button|Deezer|True|True|False|588,2389,67,30
+Button|NewJeans · |True|True|False|588,2427,877,44
+Button|Deezer|True|True|False|588,2471,67,30
+Button|YENA · |True|True|False|588,2509,877,44
+Button|Deezer|True|True|False|588,2553,67,30
+Button|JISOO · |True|True|False|588,2591,877,44
+Button|Deezer|True|True|False|588,2635,67,30
+Button|POOKIELUV · |True|True|False|588,2673,877,44
+Button|Deezer|True|True|False|588,2717,67,30
+Button|little winters · |True|True|False|588,2755,877,44
+Button|Deezer|True|True|False|588,2799,67,30
+Button|shushubobo · |True|True|False|588,2837,877,44
+Button|Deezer|True|True|False|588,2881,67,30
+Button|Ill-iteracy · |True|True|False|588,2919,877,44
+Button|Deezer|True|True|False|588,2963,67,30
+Button|Billie Eilish · |True|True|False|588,3001,877,44
+Button|Deezer|True|True|False|588,3045,67,30
+Button|Illinformed · |True|True|False|588,3083,877,44
+Button|Deezer|True|True|False|588,3127,67,30
+StatusBar|Часть результатов сейчас недоступна.|True|False|False|588,3165,877,26
+ScrollBar|Вертикальная прокрутка главной|True|False|False|1468,242,14,445
+Group|Состояние воспроизведения|True|False|False|564,742,926,100
+Button|Сейчас играет · открыть на весь экран|True|True|False|588,761,61,61
+Text|Сейчас ничего не играет|True|False|False|661,782,67,20
+Button|Перемешать очередь|True|False|False|834,758,42,42
+Button|Предыдущий трек|True|False|False|884,758,42,42
+Button|Воспроизвести|True|False|False|934,753,52,52
+Button|Следующий трек|True|False|False|994,758,42,42
+Button|Повтор выключен|True|False|False|1044,758,42,42
+Slider|Позиция воспроизведения|False|False|False|819,809,282,22
+Group|Действия плеера|True|False|False|1169,774,297,36
+Button|Выключить звук|True|True|False|1234,774,36,36
+Slider|Громкость|True|True|False|1278,783,96,17
+Button|Устройство вывода|True|True|False|1382,774,36,36
+Button|Очередь, трек и текст|True|True|False|1430,774,36,36

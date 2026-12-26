@@ -1,0 +1,13 @@
+12/26/2026 09:18:45 fresh Ayumu Imazu StatusBar|Открытые музыкальные каталоги|True|False|False|588,343,877,26 Button|あなたといたい · Ayumu Imazu · あなたといたい - Single · 2025|True|True|False|588,377,877,44
+12/26/2026 09:18:48 rap Скриптонит StatusBar|Открытые музыкальные каталоги|True|False|False|588,343,877,26 Button|8+8=8 · Island Mood · Island Mood · 2010|True|True|False|588,377,877,44
+12/26/2026 09:18:51 classic Bach Goldberg StatusBar|Открытые музыкальные каталоги|True|False|False|588,343,877,26 Button|Bach Goldberg Variation XXV · Elena Aleksandrova · Winter · 2019|True|True|False|588,377,877,44
+12/26/2026 09:18:54 niche Kali Malone StatusBar|Открытые музыкальные каталоги|True|False|False|588,343,877,26 Button|Living Torch II · Kali Malone · Living Torch · 2022|True|True|False|588,377,877,44
+12/26/2026 09:18:57 usa Underneath the Tree StatusBar|Открытые музыкальные каталоги|True|False|False|588,343,877,26 Button|Underneath The Tree · Seventh Day Slumber · 2022|True|True|False|588,377,877,44
+12/26/2026 09:19:00 various Now That's What I Call Music StatusBar|Открытые музыкальные каталоги|True|False|False|588,343,877,26 Button|Now That's What I Call Music · Dj Invincible|True|True|False|588,377,877,44
+12/26/2026 09:19:03 long EBiDAN Yes! 東京 StatusBar|Открытые музыкальные каталоги|True|False|False|588,343,877,26 Button|A Year Without Rain · Selena Gomez & The Scene · A Year Without Rain (International Standard Version)|True|True|False|588,377,877,44
+12/26/2026 09:19:06 none zzux070000xzz StatusBar|В доступных источниках совпадений не найдено. Не все каталоги вернули результат.|True|False|False|588,343,877,103 ScrollBar|Вертикальная прокрутка главной|True|False|False|1468,242,14,445
+12/26/2026 09:19:23 ru Скриптонит StatusBar|Открытые музыкальные каталоги|True|False|False|588,343,877,26 Button|скриптонит · стасиес · 1000 островов · 2022|True|True|False|588,377,877,44
+12/26/2026 09:19:26 jp Ayumu Imazu 告白 StatusBar|Открытые музыкальные каталоги|True|False|False|588,343,877,26 Button|告白 - Confession · MY FIRST STORY · 告白 - Confession - Single · 2021|True|True|False|588,377,877,44
+12/26/2026 09:19:37 jplong EBiDAN Yes! 東京 StatusBar|Открытые музыкальные каталоги|True|False|False|588,343,877,26 Button|Yes! 東京 · EBiDAN(恵比寿学園男子部) · 2026|True|True|False|588,377,877,44
+12/26/2026 09:19:40 now Now That's What I Call Music StatusBar|Открытые музыкальные каталоги|True|False|False|588,343,877,26 Button|Now That's What I Call Music · Dj Invincible|True|True|False|588,377,877,44
+12/26/2026 09:19:46 test ILLIT StatusBar|Открытые музыкальные каталоги|True|False|False|588,343,877,26 Button|Illit · Kristian Kristiansen · Sinnattut Nunaanni · 1999|True|True|False|588,377,877,44

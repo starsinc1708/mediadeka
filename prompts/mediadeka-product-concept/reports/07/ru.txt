@@ -1,0 +1,188 @@
+Group|Навигация|True|False|False|430,182,134,560
+Tab|Разделы приложения|True|False|False|437,230,58,68
+TabItem|Музыка|True|True|False|437,230,58,32
+TabItem|Видео|True|True|False|437,266,58,32
+Button|Главная|True|True|False|437,298,58,32
+Button|Поиск|True|True|False|437,333,58,32
+Button|История|True|True|False|437,368,58,32
+Button|Медиатека|True|True|False|437,403,58,32
+Button|Плейлисты|True|True|False|437,438,58,32
+Button|Загрузки|True|True|False|437,470,58,32
+Button|Источники музыки · Вся музыка|True|True|False|437,664,58,32
+Button|Настройки|True|True|False|437,703,58,32
+ToolBar|Панель навигации|True|False|False|564,182,926,48
+Button|Развернуть меню|True|True|False|588,190,32,32
+Button|Назад|True|True|False|627,190,32,32
+Button|Вперёд|True|False|False|663,190,32,32
+Button|Начать поиск музыки|True|True|False|719,192,28,28
+Edit|Поиск музыки|True|True|False|751,188,173,36
+Button|Очистить поиск|True|True|False|928,192,28,28
+Button|Открыть мини-плеер|True|True|False|1259,189,34,34
+Button|Диагностика|True|True|False|1293,189,48,34
+Button|Свернуть|True|True|False|1341,189,48,34
+Button|Развернуть|True|True|False|1389,189,48,34
+Button|Закрыть|True|True|False|1437,189,48,34
+Group|Рабочая область|True|True|False|564,230,926,505
+Group|Поиск|True|False|False|588,238,877,5871
+Text|Поиск|True|False|False|588,238,91,57
+Tab|Категории поиска|True|False|False|588,303,877,32
+TabItem|Треки|True|True|False|588,303,64,32
+TabItem|Альбомы и синглы|True|True|False|656,303,147,32
+TabItem|Артисты|True|True|False|807,303,80,32
+TabItem|Плейлисты|True|True|False|891,303,97,32
+StatusBar|Открытые музыкальные каталоги|True|False|False|588,343,877,26
+Button|скриптонит · стасиес · 1000 островов · 2022|True|True|False|588,377,877,44
+Button|MusicBrainz|True|True|False|588,421,94,30
+Button|скриптонит · стасиес · 1000 островов · 2022|True|True|False|588,459,877,44
+Button|Открыть в Apple Music|True|True|False|588,503,155,30
+Button|Грех (feat. Скриптонит) · M'Dee · ФЕРОМОН · 2019|True|True|False|588,541,877,44
+Button|Открыть в Apple Music|True|True|False|588,585,155,30
+Button|С поцелуев · Скриптонит · YEAHH, Pt. 1 · 2023|True|True|False|588,623,877,44
+Button|MusicBrainz|True|True|False|588,667,94,30
+Button|Slow Mo · Armich & Скриптонит · Slow Mo - Single · 2022|True|True|False|588,705,877,44
+Button|Открыть в Apple Music|True|True|False|588,749,155,30
+Button|Нерелевантно · Скриптонит · YEAHH, Pt. 2 · 2024|True|True|False|588,787,877,44
+Button|MusicBrainz|True|True|False|588,831,94,30
+Button|Кутить (feat. Скриптонит) · Мумий Тролль · Призраки Завтра · 2020|True|True|False|588,869,877,44
+Button|Открыть в Apple Music|True|True|False|588,913,155,30
+Button|не расслабляйся · Скриптонит|True|True|False|588,951,877,44
+Button|Deezer|True|True|False|588,995,67,30
+Button|Жизнь не сахар (Solo Version) · Скриптонит · Fantasy Mixtape, vol.1 · 2023|True|True|False|588,1033,877,44
+Button|MusicBrainz|True|True|False|588,1077,94,30
+Button|Петербург · M'Dee & Скриптонит · Петербург - Single · 2021|True|True|False|588,1115,877,44
+Button|Открыть в Apple Music|True|True|False|588,1159,155,30
+Button|Положение · Скриптонит · Уроборос: Улица 36|True|True|False|588,1197,877,44
+Button|Deezer|True|True|False|588,1241,67,30
+Button|Будьте здоровы (2023 Remaster) · Скриптонит · Fantasy Mixtape, vol.1 · 2023|True|True|False|588,1279,877,44
+Button|MusicBrainz|True|True|False|588,1323,94,30
+Button|Приглашение на фестиваль Gazgolder Live · Скриптонит & Тати · Приглашение на фестиваль Gazgolder Live - Single · 2016|True|True|False|588,1361,877,44
+Button|Открыть в Apple Music|True|True|False|588,1405,155,30
+Button|Мистер 718 · Скриптонит · Уроборос: Улица 36|True|True|False|588,1443,877,44
+Button|Deezer|True|True|False|588,1487,67,30
+Button|223 (Solo Version) · Скриптонит · Fantasy Mixtape, vol.1 · 2023|True|True|False|588,1525,877,44
+Button|MusicBrainz|True|True|False|588,1569,94,30
+Button|Bad boys · Райда, Скриптонит & 104 · Love Story. Act 2 · 2020|True|True|False|588,1607,877,44
+Button|Открыть в Apple Music|True|True|False|588,1651,155,30
+Button|Polozhenie (Izzamuzzic Remix) · Скриптонит|True|True|False|588,1689,877,44
+Button|Deezer|True|True|False|588,1733,67,30
+Button|Веселей · Скриптонит · 2020|True|True|False|588,1771,877,44
+Button|MusicBrainz|True|True|False|588,1815,94,30
+Button|Сансара (feat. Диана Арбенина, Александр Ф. Скляр, Сергей Бобунец, SUNSAY, Скриптонит & АНТ) · Баста · Сансара (feat. Диана Арбенина, Александр Ф. Скляр, Сергей Бобунец, SUNSAY, Скриптонит & АНТ) - Single · 2017|True|True|False|588,1853,877,44
+Button|Открыть в Apple Music|True|True|False|588,1897,155,30
+Button|Москва любит... · Скриптонит · 2004|True|True|False|588,1935,877,44
+Button|Deezer|True|True|False|588,1979,67,30
+Button|Behind Scriptonite’s 2004 · Скриптонит · 2004 · 2020|True|True|False|588,2017,877,44
+Button|MusicBrainz|True|True|False|588,2061,94,30
+Button|Цепи - ленты · Скриптонит & Ёлка · Romantic Collection · 2023|True|True|False|588,2099,877,44
+Button|Открыть в Apple Music|True|True|False|588,2143,155,30
+Button|Прям с утра · Скриптонит · 2021|True|True|False|588,2181,877,44
+Button|MusicBrainz|True|True|False|588,2225,94,30
+Button|16 · Скриптонит · 2021|True|True|False|588,2263,877,44
+Button|MusicBrainz|True|True|False|588,2307,94,30
+Button|Это любовь · Скриптонит · Дом с нормальными явлениями|True|True|False|588,2345,877,44
+Button|Deezer|True|True|False|588,2389,67,30
+Button|Будьте здоровы · Скриптонит|True|True|False|588,2427,877,44
+Button|Deezer|True|True|False|588,2471,67,30
+Button|Космос (feat. Charusha) · Скриптонит · Romantic Collection · 2015|True|True|False|588,2509,877,44
+Button|Открыть в Apple Music|True|True|False|588,2553,155,30
+Button|Цепи · Скриптонит · Праздник на улице 36|True|True|False|588,2591,877,44
+Button|Deezer|True|True|False|588,2635,67,30
+Button|Высота (feat. Скриптонит) · Сёстры · Высота (feat. Скриптонит) - Single · 2020|True|True|False|588,2673,877,44
+Button|Открыть в Apple Music|True|True|False|588,2717,155,30
+Button|Пацан · Скриптонит · Уроборос: Улица 36|True|True|False|588,2755,877,44
+Button|Deezer|True|True|False|588,2799,67,30
+Button|Baby mama · Скриптонит|True|True|False|588,2837,877,44
+Button|Deezer|True|True|False|588,2881,67,30
+Button|электричество · Скриптонит · безмятежность.exe · 2024|True|True|False|588,2919,877,44
+Button|MusicBrainz|True|True|False|588,2963,94,30
+Button|Local (feat. Скриптонит) · Hugo Loud & Pretty Scream · Local · 2023|True|True|False|588,3001,877,44
+Button|Открыть в Apple Music|True|True|False|588,3045,155,30
+Button|туман · Скриптонит · безмятежность.exe|True|True|False|588,3083,877,44
+Button|Deezer|True|True|False|588,3127,67,30
+Button|Животные · Скриптонит · Уроборос: Улица 36|True|True|False|588,3165,877,44
+Button|Deezer|True|True|False|588,3209,67,30
+Button|Бэлмэйн · Скриптонит · Свистки и бумажки|True|True|False|588,3247,877,44
+Button|Deezer|True|True|False|588,3291,67,30
+Button|Что ты знаешь об этом · Скриптонит · Los Demos · 2023|True|True|False|588,3329,877,44
+Button|MusicBrainz|True|True|False|588,3373,94,30
+Button|Ковры · TAYÖKA & Скриптонит · Sfumato · 2022|True|True|False|588,3411,877,44
+Button|Открыть в Apple Music|True|True|False|588,3455,155,30
+Button|Аванс · Скриптонит · Los Demos · 2023|True|True|False|588,3493,877,44
+Button|MusicBrainz|True|True|False|588,3537,94,30
+Button|мегаполис · Скриптонит, Даена & Miyagi & Эндшпиль · безмятежность.exe · 2024|True|True|False|588,3575,877,44
+Button|Открыть в Apple Music|True|True|False|588,3619,155,30
+Button|Космос · Скриптонит · Romantic Collection|True|True|False|588,3657,877,44
+Button|Deezer|True|True|False|588,3701,67,30
+Button|Сливочное масло · Скриптонит · Уроборос: Улица 36|True|True|False|588,3739,877,44
+Button|Deezer|True|True|False|588,3783,67,30
+Button|Привет · Скриптонит · Romantic Collection · 2023|True|True|False|588,3821,877,44
+Button|Открыть в Apple Music|True|True|False|588,3865,155,30
+Button|Вечеринка · Скриптонит · Дом с нормальными явлениями|True|True|False|588,3903,877,44
+Button|Deezer|True|True|False|588,3947,67,30
+Button|Я люблю тебя · Скриптонит & Dose · YEAHH, Pt. 2 · 2024|True|True|False|588,3985,877,44
+Button|Открыть в Apple Music|True|True|False|588,4029,155,30
+Button|Чистый (OST «Псих») · Скриптонит|True|True|False|588,4067,877,44
+Button|Deezer|True|True|False|588,4111,67,30
+Button|Кое-че лучше чем · Скриптонит · YEAHH, Pt. 1 · 2023|True|True|False|588,4149,877,44
+Button|Открыть в Apple Music|True|True|False|588,4193,155,30
+Button|Привычка · Скриптонит · 2004|True|True|False|588,4231,877,44
+Button|Deezer|True|True|False|588,4275,67,30
+Button|Танцуй сама · Скриптонит · Дом с нормальными явлениями|True|True|False|588,4313,877,44
+Button|Deezer|True|True|False|588,4357,67,30
+Button|Спокойной ночи · ALBLAK 52 · Streets Echo 2052|True|True|False|588,4395,877,44
+Button|Deezer|True|True|False|588,4439,67,30
+Button|na Circus · FRIENDLY THUG 52 NGG · Cristoforo Colombo|True|True|False|588,4477,877,44
+Button|Deezer|True|True|False|588,4521,67,30
+Button|Billboard · Andy Panda|True|True|False|588,4559,877,44
+Button|Deezer|True|True|False|588,4603,67,30
+Button|Глупые и ненужные · Gruppa Skryptonite · Глупые и ненужные - Single · 2018|True|True|False|588,4641,877,44
+Button|Открыть в Apple Music|True|True|False|588,4685,155,30
+Button|НЕ ЖАЛЬ · 104 · КИНО БЕЗ СИГАРЕТ|True|True|False|588,4723,877,44
+Button|Deezer|True|True|False|588,4767,67,30
+Button|Ты не верь слезам (LAB с Антоном Беляевым) · Gruppa Skryptonite & Therr Maitz · Ты не верь слезам (LAB с Антоном Беляевым) - Single · 2021|True|True|False|588,4805,877,44
+Button|Открыть в Apple Music|True|True|False|588,4849,155,30
+Button|Свистки · Skryptonite · 7 · 2023|True|True|False|588,4887,877,44
+Button|MusicBrainz|True|True|False|588,4931,94,30
+Button|Latinskaya Muzyka · Gruppa Skryptonite · Solitude - EP · 2019|True|True|False|588,4969,877,44
+Button|Открыть в Apple Music|True|True|False|588,5013,155,30
+Button|Мойки · Skryptonite · 7 · 2023|True|True|False|588,5051,877,44
+Button|MusicBrainz|True|True|False|588,5095,94,30
+Button|Фианиты · Skryptonite · 7 · 2023|True|True|False|588,5133,877,44
+Button|MusicBrainz|True|True|False|588,5177,94,30
+Button|Ламбада · T-Fest|True|True|False|588,5215,877,44
+Button|Deezer|True|True|False|588,5259,67,30
+Button|Стелить · Skryptonite · 7 · 2023|True|True|False|588,5297,877,44
+Button|MusicBrainz|True|True|False|588,5341,94,30
+Button|КПСП · Gruppa Skryptonite · КПСП - Single · 2020|True|True|False|588,5379,877,44
+Button|Открыть в Apple Music|True|True|False|588,5423,155,30
+Button|Огни · Skryptonite · 7 · 2023|True|True|False|588,5461,877,44
+Button|MusicBrainz|True|True|False|588,5505,94,30
+Button|Любите, девушки (LAB с Антоном Беляевым) · Gruppa Skryptonite & Therr Maitz · Любите, девушки (LAB с Антоном Беляевым) - Single · 2021|True|True|False|588,5543,877,44
+Button|Открыть в Apple Music|True|True|False|588,5587,155,30
+Button|Органика · Skryptonite · 7 · 2023|True|True|False|588,5625,877,44
+Button|MusicBrainz|True|True|False|588,5669,94,30
+Button|Скучаю · Gruppa Skryptonite · Скучаю - Single · 2021|True|True|False|588,5707,877,44
+Button|Открыть в Apple Music|True|True|False|588,5751,155,30
+Button|Радуйся · Skryptonite · 7 · 2023|True|True|False|588,5789,877,44
+Button|MusicBrainz|True|True|False|588,5833,94,30
+Button|Я знаю какая ты · 104 · Сафари|True|True|False|588,5871,877,44
+Button|Deezer|True|True|False|588,5915,67,30
+Button|Podruga · Gruppa Skryptonite · Solitude - EP · 2019|True|True|False|588,5953,877,44
+Button|Открыть в Apple Music|True|True|False|588,5997,155,30
+Button|Vsem Plevat' · Gruppa Skryptonite · Solitude - EP · 2019|True|True|False|588,6035,877,44
+Button|Открыть в Apple Music|True|True|False|588,6079,155,30
+ScrollBar|Вертикальная прокрутка главной|True|False|False|1468,242,14,445
+Group|Состояние воспроизведения|True|False|False|564,742,926,100
+Button|Сейчас играет · открыть на весь экран|True|True|False|588,761,61,61
+Text|Сейчас ничего не играет|True|False|False|661,782,67,20
+Button|Перемешать очередь|True|False|False|834,758,42,42
+Button|Предыдущий трек|True|False|False|884,758,42,42
+Button|Воспроизвести|True|False|False|934,753,52,52
+Button|Следующий трек|True|False|False|994,758,42,42
+Button|Повтор выключен|True|False|False|1044,758,42,42
+Slider|Позиция воспроизведения|False|False|False|819,809,282,22
+Group|Действия плеера|True|False|False|1169,774,297,36
+Button|Выключить звук|True|True|False|1234,774,36,36
+Slider|Громкость|True|True|False|1278,783,96,17
+Button|Устройство вывода|True|True|False|1382,774,36,36
+Button|Очередь, трек и текст|True|True|False|1430,774,36,36
