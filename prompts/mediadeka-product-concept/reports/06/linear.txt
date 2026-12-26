@@ -1,0 +1,16 @@
+TIM-159 | In Review | Развитие непрерывного воспроизведения и нормализации громкости | related:TIM-74 | related:TIM-94 | blocks:TIM-120 | blockedBy:TIM-58
+TIM-152 | In Review | Независимое ревью жизненного цикла музыки, видео и владения аудиовыходом | related:TIM-120 | blocks:TIM-121 | related:TIM-63 | blockedBy:TIM-96 | blockedBy:TIM-93 | blockedBy:TIM-81
+TIM-58 | Done | Контракт аудиотракта и возможностей DSP | blocks:TIM-94 | blocks:TIM-96 | blocks:TIM-93 | blocks:TIM-103 | blocks:TIM-108 | blocks:TIM-109 | blocks:TIM-159 | blockedBy:TIM-46
+TIM-34 | Backlog | GitHub 61 — Разрешённое внутреннее воспроизведение Spotify | related:TIM-122
+TIM-36 | Backlog | GitHub 16 — Подтвердить воспроизведение версии без цензуры | related:TIM-122 | related:TIM-189 | related:TIM-186 | related:TIM-185
+TIM-38 | In Review | GitHub 10 — Проверить мини-плеер, трей и обновления | blocks:TIM-66
+TIM-103 | In Review | Передача воспроизведения и управление устройствами | blocks:TIM-123 | blocks:TIM-163 | blockedBy:TIM-58 | blockedBy:TIM-61
+TIM-158 | In Review | Графический редактор EQ и аудиопрофилей устройств | blocks:TIM-120 | related:TIM-93 | blockedBy:TIM-94 | blockedBy:TIM-108
+TIM-70 | In Review | Политика источника звука и назначения лайков/плейлистов | blocks:TIM-91 | blocks:TIM-86 | blocks:TIM-112 | related:TIM-28 | blocks:TIM-114 | blocks:TIM-170 | blocks:TIM-150 | blocks:TIM-154 | blocks:TIM-163 | blockedBy:TIM-53 | blockedBy:TIM-60 | blockedBy:TIM-67 | related:TIM-182 | related:TIM-187 | related:TIM-189 | related:TIM-190
+TIM-186 | In Review | Поиск и импорт разрешённых оригиналов: Source Discovery & Acquisition | related:TIM-36 | related:TIM-157 | related:TIM-73 | related:TIM-147 | related:TIM-100 | related:TIM-182 | related:TIM-192 | related:TIM-189 | blockedBy:TIM-185
+TIM-100 | In Review | Разрешённое скачивание оригиналов и импорт в медиатеку | related:TIM-192 | blocks:TIM-157 | blockedBy:TIM-35 | blockedBy:TIM-60 | related:TIM-122 | related:TIM-154 | related:TIM-156 | related:TIM-182 | related:TIM-185 | related:TIM-189 | related:TIM-186
+TIM-157 | In Review | GUI разрешённых загрузок оригиналов и массового скачивания | related:TIM-189 | related:TIM-28 | related:TIM-122 | blockedBy:TIM-62 | blockedBy:TIM-100 | related:TIM-186 | related:TIM-185
+TIM-156 | In Review | Интерфейс офлайн-медиатеки и управление кэшированием | related:TIM-141 | related:TIM-100 | blocks:TIM-119 | blockedBy:TIM-92 | blockedBy:TIM-62 | related:TIM-188 | related:TIM-190
+TIM-141 | In Review | Измерить кэш, предзагрузку и поиск на большой медиатеке | blockedBy:TIM-92 | blockedBy:TIM-78 | related:TIM-156 | related:TIM-190 | related:TIM-182 | related:TIM-188 | related:TIM-183 | related:TIM-184
+TIM-170 | In Review | GUI настроек MusicScope: выбор источника звука и назначений действий | related:TIM-68 | blocks:TIM-112 | related:TIM-93 | blockedBy:TIM-70 | blockedBy:TIM-62
+TIM-163 | In Review | Продолжение музыки на другом устройстве: очередь и позиция | related:TIM-61 | blocks:TIM-123 | blockedBy:TIM-103 | blockedBy:TIM-70 | blockedBy:TIM-102
