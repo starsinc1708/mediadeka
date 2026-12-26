@@ -3,7 +3,7 @@
     all(target_os = "windows", target_arch = "x86_64")
 ))]
 mod checkpoints;
-mod files;
+pub(super) mod files;
 mod lifecycle;
 pub(super) mod offline;
 mod publish;
