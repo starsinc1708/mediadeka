@@ -221,6 +221,27 @@ fn external_endpoint(service: Service) -> telemetry::diagnostics::Endpoint {
     telemetry::diagnostics::caller(source, "ureq", operation)
 }
 
+pub(crate) fn catalog_get(
+    host: &str,
+    cancelled: &AtomicBool,
+    deadline: Instant,
+    mut request: impl FnMut() -> Result<Response<Body>, ureq::Error>,
+) -> Result<Response<Body>, ProviderError> {
+    let Some(budget) = budget::catalog(host) else {
+        check_cancelled(cancelled)?;
+        return request().map_err(|error| network_named("HTTP", error));
+    };
+    retry::send_until(
+        budget,
+        "HTTP",
+        Some(external_endpoint(Service::PublicLinks)),
+        Some(cancelled),
+        Idempotency::Idempotent,
+        Some(deadline),
+        request,
+    )
+}
+
 pub(crate) fn request_external(
     service: Service,
     label: &'static str,

@@ -13,6 +13,8 @@ pub(crate) mod lyrics;
 mod opensubsonic;
 pub(crate) mod playlist_edit;
 mod playlists;
+pub(crate) mod services;
+pub use services::{set_service_override, sign_in_configured};
 mod soundcloud;
 #[cfg(target_os = "linux")]
 pub(crate) use soundcloud::run_browser_helper as run_linux_soundcloud_browser_helper;
@@ -37,7 +39,7 @@ pub(crate) mod transfer;
 pub(crate) use transport::{playback_priority, transfer_priority, yield_to_playback};
 mod transport;
 pub(crate) use transport::{
-    check_cancelled, header_retry_after as diagnostic_retry_after, http_cooldown_for,
+    catalog_get, check_cancelled, header_retry_after as diagnostic_retry_after, http_cooldown_for,
 };
 
 #[cfg(target_os = "macos")]
@@ -359,6 +361,7 @@ pub fn sign_in(
     prompt: impl Fn(LoginPrompt),
 ) -> Result<Session, ProviderError> {
     transport::check_cancelled(cancelled)?;
+    let epoch = services::auth_epoch(provider);
     let result = match (provider, input) {
         (ProviderId::Spotify, LoginInput::Spotify) => spotify::sign_in(cancelled, prompt),
         (ProviderId::YouTubeMusic, LoginInput::YouTubeMusic { cookies }) => {
@@ -396,7 +399,18 @@ pub fn sign_in(
         )),
     };
     transport::check_cancelled(cancelled)?;
+    ensure_current(provider, epoch)?;
     result
+}
+
+fn ensure_current(provider: ProviderId, epoch: u64) -> Result<(), ProviderError> {
+    if services::auth_epoch(provider) != epoch {
+        return Err(ProviderError::new(
+            ErrorKind::Cancelled,
+            crate::tr!("provider.request-cancelled"),
+        ));
+    }
+    Ok(())
 }
 
 pub fn guest_home(cancelled: &AtomicBool) -> Result<Home, ProviderError> {
@@ -466,14 +480,28 @@ fn renewal_gate() -> &'static RenewalGate {
 }
 
 fn renewal_key(credentials: &Credentials) -> Option<String> {
-    match credentials {
-        Credentials::Spotify { refresh_token, .. } => Some(format!("spotify:{refresh_token}")),
+    use sha2::{Digest, Sha256};
+
+    let (client, token) = match credentials {
+        Credentials::Spotify {
+            client_id,
+            refresh_token,
+            ..
+        } => (client_id.as_str(), refresh_token),
         Credentials::YandexMusic {
             refresh_token: Some(token),
             ..
-        } => Some(format!("yandex:{token}")),
-        _ => None,
-    }
+        } => ("", token),
+        _ => return None,
+    };
+    let provider = credentials.provider();
+    let mut digest = Sha256::new();
+    digest.update(provider.as_str());
+    digest.update(services::auth_epoch(provider).to_be_bytes());
+    digest.update(client.len().to_be_bytes());
+    digest.update(client);
+    digest.update(token);
+    Some(format!("{:x}", digest.finalize()))
 }
 
 fn renewal_lock(key: &str) -> std::sync::Arc<std::sync::Mutex<()>> {
@@ -535,6 +563,7 @@ fn exchange_credentials(
 
 pub(crate) fn renew(session: &mut Session, cancelled: &AtomicBool) -> Result<(), ProviderError> {
     transport::check_cancelled(cancelled)?;
+    let epoch = services::auth_epoch(session.provider);
     let Some(key) = renewal_key(&session.credentials) else {
         return exchange_credentials(session, cancelled);
     };
@@ -542,11 +571,17 @@ pub(crate) fn renew(session: &mut Session, cancelled: &AtomicBool) -> Result<(),
     let _guard = lock
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
+    transport::check_cancelled(cancelled)?;
+    ensure_current(session.provider, epoch)?;
     if let Some(credentials) = recent_renewal(&key) {
         session.credentials = credentials;
         return Ok(());
     }
-    exchange_credentials(session, cancelled)?;
+    let mut updated = session.clone();
+    let result = exchange_credentials(&mut updated, cancelled);
+    ensure_current(session.provider, epoch)?;
+    session.credentials = updated.credentials;
+    result?;
     remember_renewal(key, &session.credentials);
     Ok(())
 }
