@@ -13,7 +13,7 @@ use crate::{
     music::{
         ObjectKind,
         independent::{
-            self, CatalogDetail, CatalogError, CatalogHit, CatalogResult, CatalogSource,
+            self, CatalogDetail, CatalogError, CatalogHit, CatalogResult, CatalogSource, Shelf,
         },
     },
     ui::{
@@ -410,6 +410,57 @@ impl MainView {
             .is_none_or(DisplayWindow::current)
     }
 
+    #[cfg(all(test, windows, feature = "capture"))]
+    pub(in crate::ui) fn q1_original(&self) -> Option<OriginalRequest> {
+        original(&self.music.public_detail.as_ref()?.as_ref().ok()?.item)
+    }
+
+    fn retry_public_shelf(&mut self, shelf: Shelf, cx: &mut Context<Self>) {
+        if self.music_request_pending() || !self.fresh_public_display() {
+            return;
+        }
+        let Some(Ok(mut detail)) = self.music.public_detail.clone() else {
+            return;
+        };
+        let selection = self.workspace.routes.selection().0;
+        let epoch = crate::runtime::services::epoch();
+        self.music.request = Some(run_scheduled_job(
+            cx,
+            move |stop, tx| async move {
+                crate::runtime::network()
+                    .spawn(move || {
+                        independent::retry_shelf(
+                            &mut detail,
+                            shelf,
+                            &crate::model::region(),
+                            &stop,
+                        );
+                        if !stop.load(Ordering::Acquire) {
+                            let _ = tx.try_send(detail);
+                        }
+                    })
+                    .await;
+                Ok(())
+            },
+            move |view, page, cx| {
+                if view.workspace.routes.selection().0 == selection
+                    && crate::runtime::services::epoch() == epoch
+                    && view.fresh_public_display()
+                    && view.music.public_detail.as_ref().is_some_and(|result| {
+                        result
+                            .as_ref()
+                            .is_ok_and(|previous| previous.item.link == page.item.link)
+                    })
+                {
+                    view.music.public_detail = Some(Ok(page));
+                    cx.notify();
+                }
+            },
+            |_, _, _| {},
+        ));
+        cx.notify();
+    }
+
     pub(super) fn load_public_detail(&mut self, link: PublicLink, cx: &mut Context<Self>) {
         #[cfg(test)]
         if tests::defer_public_detail(cx) {
@@ -428,6 +479,7 @@ impl MainView {
             self.arm_public_expiry(false, cx);
         }
         self.music.public_detail = None;
+        let epoch = crate::runtime::services::epoch();
         let selection = self.workspace.routes.selection().0;
         self.music.request = Some(run_scheduled_job(
             cx,
@@ -439,7 +491,7 @@ impl MainView {
                         .await
                     {
                         let page = native_page::NativePage::from_snapshot(&snapshot);
-                        let _ = tx.try_send((Ok(snapshot.detail), page));
+                        let _ = tx.try_send((Ok(snapshot.detail), Some(page)));
                     }
                 }
                 if stop.load(Ordering::Acquire) {
@@ -447,13 +499,25 @@ impl MainView {
                 }
                 crate::runtime::network()
                     .spawn(move || {
-                        let detail = independent::detail(&link, &crate::model::region(), &stop);
+                        let detail = if matches!(link.kind, ObjectKind::Artist | ObjectKind::Track)
+                        {
+                            independent::detail_progressive(
+                                &link,
+                                &crate::model::region(),
+                                &stop,
+                                |partial| {
+                                    let _ = tx.try_send((Ok(partial.clone()), None));
+                                },
+                            )
+                        } else {
+                            independent::detail(&link, &crate::model::region(), &stop)
+                        };
                         if !stop.load(Ordering::Acquire) {
                             let page = native_page::NativePage::cached(&link)
                                 .as_ref()
                                 .map(native_page::NativePage::from_snapshot)
                                 .unwrap_or_default();
-                            let _ = tx.try_send((detail, page));
+                            let _ = tx.try_send((detail, Some(page)));
                         }
                     })
                     .await;
@@ -463,8 +527,23 @@ impl MainView {
                 if view.workspace.routes.selection().0 != selection {
                     return;
                 }
-                view.music.native_page = page;
-                view.reload_native_library(cx);
+                if epoch != crate::runtime::services::epoch() {
+                    view.music.public_detail = Some(Err(CatalogError::Cancelled));
+                    return;
+                }
+                if matches!(
+                    &result,
+                    Err(CatalogError::Temporary(_) | CatalogError::Unavailable)
+                ) && let Some(Ok(previous)) = &mut view.music.public_detail
+                {
+                    previous.partial = true;
+                    cx.notify();
+                    return;
+                }
+                if let Some(page) = page {
+                    view.music.native_page = page;
+                    view.reload_native_library(cx);
+                }
                 let limited = result.as_ref().is_ok_and(|page| {
                     limited_hit(&page.item) || page.related.iter().any(limited_hit)
                 });
@@ -569,11 +648,13 @@ impl MainView {
             if !related {
                 view.remember_catalog_result_focus(SearchResultKey::Public(link.clone()));
             }
-            if related && target.link.kind == ObjectKind::Track && !limited_hit(&target) {
-                if let Some(request) = original(&target) {
-                    view.open_original_acquisition(request, window, cx);
-                    return;
-                }
+            if related
+                && target.link.kind == ObjectKind::Track
+                && !limited_hit(&target)
+                && let Some(request) = original(&target)
+            {
+                view.listen_original(request, window, cx);
+                return;
             }
             let origin = related.then(|| PublicRelation::from_hit(&target));
             view.open_public_result(target.clone(), origin, window, cx);
@@ -598,9 +679,62 @@ impl MainView {
                             4_000 + index as isize,
                             cx,
                         )
+                        .accessible_name(crate::trf!(
+                            "acq.download-named",
+                            name = hit.title.clone()
+                        ))
                     })),
             )
             .child(self.public_origin_actions(hit, index, related, cx))
+    }
+
+    fn public_shelf_control(
+        &self,
+        shelf: Shelf,
+        problem: Option<&CatalogError>,
+        cx: &Context<Self>,
+    ) -> Div {
+        let (id, err_id, label) = match shelf {
+            Shelf::Top => (
+                "public-retry-top",
+                "public-top-error",
+                crate::tr!("catalog.retry-top"),
+            ),
+            Shelf::Similar => (
+                "public-retry-similar",
+                "public-similar-error",
+                crate::tr!("catalog.retry-similar"),
+            ),
+        };
+        let label = if shelf == Shelf::Similar
+            && self.music.public_detail.as_ref().is_some_and(|result| {
+                result
+                    .as_ref()
+                    .is_ok_and(|page| page.item.link.kind == ObjectKind::Track)
+            }) {
+            format!(
+                "{} · {}",
+                crate::tr!("catalog.similar-tracks"),
+                crate::tr!("action.retry")
+            )
+        } else {
+            label.to_owned()
+        };
+        div()
+            .flex()
+            .flex_wrap()
+            .gap(px(6.))
+            .items_center()
+            .children(problem.map(|e| status(err_id, error_label(e))))
+            .child(
+                Button::new(id, label)
+                    .variant(Variant::Light)
+                    .size(Size::Xs)
+                    .disabled(self.music_request_pending())
+                    .on_click(
+                        cx.listener(move |view, _, _, cx| view.retry_public_shelf(shelf, cx)),
+                    ),
+            )
     }
 
     pub(super) fn public_music_card(
@@ -638,6 +772,14 @@ impl MainView {
                 header::public_kind_label(link, None),
             ));
         }
+        if self.playlist.local.iter().any(|list| list.has_files) {
+            page = page.child(
+                Button::new("public-local-mix", crate::tr!("catalog.local-mix"))
+                    .variant(Variant::Light)
+                    .size(Size::Xs)
+                    .on_click(cx.listener(|view, _, window, cx| view.open_local_mixes(window, cx))),
+            );
+        }
         if let Some(message) = self.open_download_notice() {
             page = page.child(status("public-music-download-status", message.to_owned()));
         }
@@ -670,7 +812,12 @@ impl MainView {
             ));
         }
         let hit = &detail.item;
+        let empty = Default::default();
+        let discovery = hit.discovery.as_deref().unwrap_or(&empty);
         let mut facts = Vec::new();
+        if let Some(source) = hit.artwork_source() {
+            facts.push(crate::trf!("catalog.cover-source", source));
+        }
         if let Some(year) = hit.year {
             facts.push(year.to_string());
         }
@@ -694,14 +841,25 @@ impl MainView {
             let mut singles = Vec::new();
             let mut eps = Vec::new();
             let mut albums = Vec::new();
+            let mut compilations = Vec::new();
+            let mut unknown = Vec::new();
             let mut tracks = Vec::new();
             let mut artists = Vec::new();
             for (index, row) in detail.related.iter().enumerate() {
                 match row.link.kind {
+                    ObjectKind::Album
+                        if row
+                            .edition
+                            .as_deref()
+                            .is_some_and(|e| e.eq_ignore_ascii_case("compilation")) =>
+                    {
+                        compilations.push((index, row))
+                    }
                     ObjectKind::Album => match row.release_kind {
                         Some(crate::model::ReleaseKind::Single) => singles.push((index, row)),
                         Some(crate::model::ReleaseKind::Ep) => eps.push((index, row)),
-                        _ => albums.push((index, row)),
+                        Some(crate::model::ReleaseKind::Album) => albums.push((index, row)),
+                        None => unknown.push((index, row)),
                     },
                     ObjectKind::Track => tracks.push((index, row)),
                     ObjectKind::Artist => artists.push((index, row)),
@@ -716,6 +874,16 @@ impl MainView {
                 ),
                 ("public-music-eps", crate::tr!("catalog.eps"), eps),
                 ("public-music-albums", crate::tr!("catalog.albums"), albums),
+                (
+                    "public-music-compilations",
+                    crate::tr!("catalog.compilations"),
+                    compilations,
+                ),
+                (
+                    "public-music-other-releases",
+                    crate::tr!("catalog.releases"),
+                    unknown,
+                ),
             ] {
                 if rows.is_empty() {
                     continue;
@@ -725,10 +893,7 @@ impl MainView {
                 page = page.child(
                     div().flex().flex_wrap().gap(px(12.)).children(
                         rows.into_iter()
-                            .enumerate()
-                            .map(|(position, (index, row))| {
-                                self.public_release_card(row, index, position, cx)
-                            }),
+                            .map(|(index, row)| self.public_release_card(row, index, cx)),
                     ),
                 );
             }
@@ -736,7 +901,17 @@ impl MainView {
                 page = page.child(
                     heading(
                         "public-music-popular-tracks",
-                        crate::tr!("catalog.popular-tracks"),
+                        if let Some((market, time)) = &discovery.top {
+                            let stamp = chrono::DateTime::from_timestamp_millis(*time)
+                                .map(|d| d.format("%Y-%m-%d %H:%M UTC").to_string())
+                                .unwrap_or_default();
+                            format!(
+                                "{} · Deezer · {market} · {stamp}",
+                                crate::tr!("catalog.popular-tracks")
+                            )
+                        } else {
+                            crate::tr!("catalog.artist-tracks").to_owned()
+                        },
                     )
                     .text_size(px(tokens::text::SECTION_TITLE)),
                 );
@@ -745,11 +920,27 @@ impl MainView {
                         page.child(self.public_catalog_row(row, PublicRowKind::Related, index, cx));
                 }
             }
+            if discovery.top.is_some()
+                || discovery.top_error.is_some()
+                || hit.link.platform == "deezer"
+                || hit.sources.iter().any(|link| link.platform == "deezer")
+            {
+                page = page.child(self.public_shelf_control(
+                    Shelf::Top,
+                    discovery.top_error.as_ref(),
+                    cx,
+                ));
+            }
             if !artists.is_empty() {
                 page = page.child(
                     heading(
                         "public-music-similar-artists",
-                        crate::tr!("catalog.similar-artists"),
+                        discovery.similar.map_or_else(
+                            || crate::tr!("catalog.related-artists").to_owned(),
+                            |source| {
+                                format!("{} · {source}", crate::tr!("catalog.similar-artists"))
+                            },
+                        ),
                     )
                     .text_size(px(tokens::text::SECTION_TITLE)),
                 );
@@ -758,7 +949,21 @@ impl MainView {
                         page.child(self.public_catalog_row(row, PublicRowKind::Related, index, cx));
                 }
             }
+            if matches!(hit.link.platform.as_str(), "musicbrainz" | "deezer") {
+                page = page.child(self.public_shelf_control(
+                    Shelf::Similar,
+                    discovery.similar_error.as_ref(),
+                    cx,
+                ));
+            }
             return page;
+        }
+        if hit.link.kind == ObjectKind::Track && hit.link.platform == "musicbrainz" {
+            page = page.child(self.public_shelf_control(
+                Shelf::Similar,
+                discovery.similar_error.as_ref(),
+                cx,
+            ));
         }
         let group = crate::music::library::native_watch::WatchKind::from_link(link)
             == Some(crate::music::library::native_watch::WatchKind::ReleaseGroup);
@@ -815,18 +1020,22 @@ impl MainView {
                     ("public-music-releases", crate::tr!("watch.choose-edition"))
                 }
                 ObjectKind::Album => ("public-music-releases", crate::tr!("catalog.releases")),
+                ObjectKind::Track if discovery.similar.is_some() => {
+                    ("public-music-related", crate::tr!("catalog.similar-tracks"))
+                }
                 _ => ("public-music-related", crate::tr!("independent.tracklist")),
             };
             page = page.child(heading(id, label).text_size(px(tokens::text::SECTION_TITLE)));
             if kind == ObjectKind::Album {
                 let mut albums: Vec<_> = related;
                 albums.sort_by_key(|(_, row)| std::cmp::Reverse(row.year.unwrap_or(0)));
-                page =
-                    page.child(div().flex().flex_wrap().gap(px(12.)).children(
-                        albums.into_iter().enumerate().map(|(position, (i, row))| {
-                            self.public_release_card(row, i, position, cx)
-                        }),
-                    ));
+                page = page.child(
+                    div().flex().flex_wrap().gap(px(12.)).children(
+                        albums
+                            .into_iter()
+                            .map(|(i, row)| self.public_release_card(row, i, cx)),
+                    ),
+                );
                 continue;
             }
             let mut disc_starts =
@@ -856,7 +1065,6 @@ impl MainView {
         &self,
         hit: &CatalogHit,
         index: usize,
-        position: usize,
         cx: &Context<Self>,
     ) -> gpui::AnyElement {
         let target = hit.clone();
@@ -873,8 +1081,11 @@ impl MainView {
         );
         let meta = caption(hit);
         div()
-            .id(("public-release-card", position))
-            .tab_index(4_100 + position as isize)
+            .id(("public-release-card", index))
+            .accessibility_id(format!("public-release-card-{index}"))
+            .role(Role::Button)
+            .aria_label(format!("{} · {}", hit.title, meta))
+            .tab_index(4_100 + index as isize)
             .tab_stop(true)
             .w(px(edge + 12.))
             .flex_none()
@@ -905,7 +1116,6 @@ impl MainView {
                     return;
                 }
                 let origin = PublicRelation::from_hit(&target);
-                let _ = index;
                 view.open_public_result(target.clone(), Some(origin), window, cx);
             }))
             .into_any_element()

@@ -205,10 +205,47 @@ impl MainView {
         let watch = self.watch_card_controls(&hit.link, &hit.title, cx);
         let request = original(hit);
         if watch.is_some() || request.is_some() {
+            let play = request.clone().and_then(|request| {
+                let request = match hit.link.kind {
+                    ObjectKind::Track => request,
+                    ObjectKind::Album => {
+                        let page = detail.filter(|page| !page.partial)?;
+                        let count = page
+                            .related
+                            .iter()
+                            .filter(|row| {
+                                row.link.kind == ObjectKind::Track && row.disc_track.is_some()
+                            })
+                            .count();
+                        if count == 0
+                            || page.related.iter().any(|row| {
+                                row.link.kind == ObjectKind::Track && row.disc_track.is_none()
+                            })
+                        {
+                            return None;
+                        }
+                        request.with_track_count(count)
+                    }
+                    _ => return None,
+                };
+                Some(
+                    Button::new("public-music-listen", crate::tr!("action.listen"))
+                        .accessible_name(crate::trf!("acq.listen-named", name = hit.title.clone()))
+                        .variant(Variant::Default)
+                        .size(Size::Xs)
+                        .on_click(cx.listener(move |view, _, window, cx| {
+                            view.listen_original(request.clone(), window, cx)
+                        })),
+                )
+            });
             let download = request.map(|request| {
                 let glass = self.glass_controls(cx);
                 let download_button = ControlVariant::SecondaryButton.text_button(
                     Button::new("public-music-download", crate::tr!("acq.public-download"))
+                        .accessible_name(crate::trf!(
+                            "acq.download-named",
+                            name = hit.title.clone()
+                        ))
                         .variant(Variant::Default)
                         .size(Size::Xs),
                     glass,
@@ -269,6 +306,7 @@ impl MainView {
                     .items_center()
                     .gap(px(tokens::space::SM))
                     .children(watch)
+                    .children(play)
                     .children(download),
             );
         }

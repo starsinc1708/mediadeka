@@ -265,6 +265,34 @@ fn release_kind_from_row(row: &Value) -> Option<ReleaseKind> {
     })
 }
 
+pub(crate) fn artist_tracks(
+    id: &str,
+    region: &str,
+    stop: &AtomicBool,
+) -> CatalogResult<Vec<CatalogHit>> {
+    let artist = id
+        .parse::<u64>()
+        .ok()
+        .filter(|n| *n > 0)
+        .ok_or(CatalogError::Missing)?;
+    let market = storefront(region);
+    let url = Url::parse_with_params(
+        "https://itunes.apple.com/lookup",
+        [
+            ("id", id),
+            ("entity", "song"),
+            ("country", market.as_str()),
+            ("limit", "10"),
+        ],
+    )
+    .map_err(|_| CatalogError::Unavailable)?;
+    let mut data = request(&http::client(), &url, stop).map_err(lookup_error)?;
+    if let Some(rows) = data["results"].as_array_mut() {
+        rows.retain(|row| row["artistId"].as_u64() == Some(artist));
+    }
+    parse_hits(&data, ObjectKind::Track, &market)
+}
+
 pub(crate) fn artist_albums(
     artist_id: &str,
     region: &str,
