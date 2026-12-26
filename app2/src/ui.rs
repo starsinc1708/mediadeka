@@ -153,13 +153,13 @@ pub fn run_desktop() {
                         .spawn(|| {
                             if let Ok(dir) = crate::storage::Store::profile_directory() {
                                 let _ = crate::acquisition::kick(&dir);
-                                let _ = crate::acquisition::resume_open_downloads();
                             }
                         })
                         .await;
                 })
                 .detach();
                 let _ = handle.update(cx, |view, window, cx| {
+                    view.recover_open_downloads(cx);
                     view.start_transfer_sync(cx);
                     cx.on_next_frame(window, |_, window, cx| {
                         cx.on_next_frame(window, |view, window, cx| {
