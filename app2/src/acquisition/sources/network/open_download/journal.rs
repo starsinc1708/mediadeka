@@ -189,41 +189,64 @@ fn insert_in(
 }
 
 pub(super) fn restore_legacy(store: &Store) -> Result<(), String> {
+    let root = std::env::var("MEDIADEKA_DOWNLOAD_DIR")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| store.directory().join("downloads"));
+    restore_from(store, &root)
+}
+
+pub(super) fn restore_from(store: &Store, root: &std::path::Path) -> Result<(), String> {
     #[derive(Deserialize)]
     struct Legacy {
         magnet: String,
         name: String,
     }
-    let root = store.directory().join("downloads");
-    if !root.is_dir() {
+    if !root.try_exists().map_err(err)? {
         return Ok(());
     }
-    let path = super::private_dir(&root)?.join(".mediadeka-open-downloads.json");
-    if !super::regular_if_present(&path)?
-        || std::fs::metadata(&path).map_err(err)?.len() > 2_097_152
-    {
+    let path = super::private_dir(root)?.join(".mediadeka-open-downloads.json");
+    if !super::regular_if_present(&path)? {
         return Ok(());
     }
+    let key = root
+        .canonicalize()
+        .map_err(err)?
+        .to_string_lossy()
+        .into_owned();
     let mut db = store.connect().map_err(err)?;
-    let tx = db
-        .transaction_with_behavior(TransactionBehavior::Immediate)
-        .map_err(err)?;
-    if tx
-        .query_row("SELECT EXISTS(SELECT 1 FROM download_job)", [], |r| {
-            r.get::<_, bool>(0)
-        })
+    if db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM download_legacy_import WHERE root=?1)",
+            [&key],
+            |r| r.get::<_, bool>(0),
+        )
         .map_err(err)?
     {
         return Ok(());
     }
-    let Ok(items) = serde_json::from_slice::<Vec<Legacy>>(&std::fs::read(path).map_err(err)?)
-    else {
+    let file = std::fs::File::open(path).map_err(err)?;
+    if file.metadata().map_err(err)?.len() > 32 * 1024 * 1024 {
+        return Err("Legacy download list too large".into());
+    }
+    let items: Vec<Legacy> = serde_json::from_reader(std::io::BufReader::new(file)).map_err(err)?;
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(err)?;
+    if tx
+        .execute(
+            "INSERT OR IGNORE INTO download_legacy_import(root) VALUES(?1)",
+            [&key],
+        )
+        .map_err(err)?
+        == 0
+    {
         return Ok(());
-    };
+    }
     for item in items
         .into_iter()
         .filter(|item| super::valid_magnet(&item.magnet))
-        .take(256)
     {
         insert_in(
             &tx,
@@ -235,13 +258,37 @@ pub(super) fn restore_legacy(store: &Store) -> Result<(), String> {
     tx.commit().map_err(err)
 }
 
-pub(super) fn read(store: &Store, id: Option<&str>) -> Result<Vec<Job>, String> {
+pub(super) fn scan(store: &Store, id: Option<&str>) -> Result<Vec<Result<Job, String>>, String> {
     let db = store.connect().map_err(err)?;
-    let mut stmt=db.prepare("SELECT payload FROM download_job WHERE (?1 IS NULL OR job_id=?1) AND state!='cancelled' ORDER BY rowid DESC").map_err(err)?;
-    let rows = stmt
-        .query_map([id], |row| row.get::<_, String>(0))
+    let mut stmt = db
+        .prepare(
+            "SELECT job_id, payload FROM download_job
+         WHERE (?1 IS NULL OR job_id=?1) AND state!='cancelled' ORDER BY rowid DESC",
+        )
         .map_err(err)?;
-    rows.map(|row| decode(&row.map_err(err)?)).collect()
+    let rows = stmt
+        .query_map([id], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })
+        .map_err(err)?;
+    Ok(rows
+        .map(|row| {
+            let (key, data) = row.map_err(err)?;
+            let job = decode(&data)?;
+            if job.view.id != key {
+                return Err("Download identity mismatch".into());
+            }
+            Ok(job)
+        })
+        .collect())
+}
+
+pub(super) fn read(store: &Store, id: Option<&str>) -> Result<Vec<Job>, String> {
+    let rows = scan(store, id)?;
+    if id.is_some() {
+        return rows.into_iter().collect();
+    }
+    Ok(rows.into_iter().flatten().collect())
 }
 
 pub(super) fn remove(store: &Store, id: &str) -> Result<bool, String> {

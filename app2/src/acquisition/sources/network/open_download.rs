@@ -1,4 +1,5 @@
 mod journal;
+mod target;
 #[cfg(test)]
 mod tests;
 mod transfer;
@@ -57,12 +58,90 @@ fn submit(
     sources: Vec<Source>,
     start: Instant,
 ) -> Result<OpenDownload, String> {
-    let (job, created) = journal::insert(store, query, sources)?;
+    let (job, created) = prepare(store, query, sources)?;
     let view = job.view.clone();
     if created {
         schedule(store.clone(), job, start)?;
     }
     Ok(view)
+}
+
+fn prepare(
+    store: &Store,
+    query: &TorrentSearchQuery,
+    sources: Vec<Source>,
+) -> Result<(Job, bool), String> {
+    let (mut job, created) = journal::insert(store, query, sources)?;
+    if created || !matches!(job.view.state.as_str(), "failed" | "finished") {
+        return Ok((job, created));
+    }
+    if job.view.state == "finished" && current(store, &job)? {
+        return Ok((job, false));
+    }
+    restart(store, &mut job);
+    if let Err(error) = job.save(store, "queued") {
+        let Some(active) = journal::read(store, Some(&job.view.id))?.pop() else {
+            return Err(error);
+        };
+        if active.generation >= job.generation {
+            return Ok((active, false));
+        }
+        return Err(error);
+    }
+    Ok((job, true))
+}
+
+fn current(store: &Store, job: &Job) -> Result<bool, String> {
+    let view = &job.view;
+    let receipts = store
+        .import_receipts(&view.id, view.manifest_revision)
+        .map_err(err)?;
+    let stop = AtomicBool::new(false);
+    if receipts.is_empty()
+        || receipts.len() != view.files.len()
+        || !receipts
+            .iter()
+            .all(|r| r.verified() && r.verify_bytes(&stop))
+    {
+        return Ok(false);
+    }
+    let root = store
+        .directory()
+        .join("downloads")
+        .join(&view.id)
+        .join(view.attempt_id.to_string());
+    let Ok(items) = verify_manifest(job, &root) else {
+        return Ok(false);
+    };
+    target::present(&job.query(), &root, &items, &stop)
+}
+
+fn restart(store: &Store, job: &mut Job) {
+    let root = store
+        .directory()
+        .join("downloads")
+        .join(&job.view.id)
+        .join(job.view.attempt_id.to_string());
+    let retry_import = job.view.reason.as_deref() == Some("import")
+        && job.view.files.len() == job.digests.len()
+        && verify_manifest(job, &root).is_ok_and(|items| {
+            items.iter().all(|item| {
+                digest(&root.join(&item.relative_path), &AtomicBool::new(false))
+                    .is_ok_and(|hash| Some(hash) == item.sha256)
+            })
+        });
+    if !retry_import {
+        job.next_attempt();
+        job.cursor = 0;
+        if job.query() != TorrentSearchQuery::default()
+            && matches!(job.sources.first(), Some(Source::Magnet(_)))
+        {
+            job.sources.clear();
+        }
+    }
+    job.generation += 1;
+    job.view.reason = None;
+    job.view.imported = false;
 }
 
 pub(super) fn queue_magnet(value: &str) -> Result<OpenDownload, OpenServiceError> {
@@ -83,6 +162,7 @@ pub(super) fn queue_open_http(
     urls: &[String],
     name: &str,
     size: u64,
+    start: Instant,
 ) -> Result<OpenDownload, OpenServiceError> {
     let sources = urls
         .iter()
@@ -92,7 +172,7 @@ pub(super) fn queue_open_http(
             size,
         })
         .collect();
-    enqueue(query, sources, Instant::now())
+    enqueue(query, sources, start)
 }
 
 pub(super) fn list() -> Result<Vec<OpenDownload>, String> {
@@ -105,13 +185,27 @@ pub(super) fn list() -> Result<Vec<OpenDownload>, String> {
 
 pub(super) fn recover() -> Result<(), String> {
     let store = Store::open_default().map_err(err)?;
-    journal::restore_legacy(&store)?;
-    for job in journal::read(&store, None)? {
-        if !matches!(job.view.state.as_str(), "paused" | "failed" | "finished") {
-            schedule(store.clone(), job, Instant::now())?;
-        }
+    let restored = journal::restore_legacy(&store);
+    let scheduled = recover_jobs(&store, |job| schedule(store.clone(), job, Instant::now()));
+    restored.and(scheduled)
+}
+
+fn recover_jobs(
+    store: &Store,
+    mut start: impl FnMut(Job) -> Result<(), String>,
+) -> Result<(), String> {
+    let mut result = Ok(());
+    for row in journal::scan(store, None)? {
+        let next = row.and_then(|job| {
+            if matches!(job.view.state.as_str(), "paused" | "failed" | "finished") {
+                Ok(())
+            } else {
+                start(job)
+            }
+        });
+        result = result.and(next);
     }
-    Ok(())
+    result
 }
 
 pub(super) fn set_paused(id: &str, paused: bool) -> Result<bool, String> {
@@ -146,22 +240,10 @@ fn change(store: &Store, id: &str, action: &str) -> Result<bool, String> {
             cancel_before(id, job.generation);
             return Ok(true);
         }
-        ("retry", "failed") => {
-            if job.view.files.is_empty() || job.view.files.len() != job.digests.len() {
-                job.next_attempt();
-                job.cursor = 0;
-                if job.query() != TorrentSearchQuery::default()
-                    && matches!(job.sources.first(), Some(Source::Magnet(_)))
-                {
-                    job.sources.clear();
-                }
-            }
-        }
-        ("resume", "paused") => {}
+        ("retry", "failed") => restart(store, &mut job),
+        ("resume", "paused") => job.generation += 1,
         _ => return Ok(false),
     }
-    job.generation += 1;
-    job.view.reason = None;
     job.save(store, "queued")?;
     schedule(store.clone(), job, Instant::now())?;
     Ok(true)
@@ -267,6 +349,9 @@ fn schedule(store: Store, mut job: Job, start: Instant) -> Result<(), String> {
 
 fn run(store: &Store, job: &mut Job, stop: &AtomicBool, start: Instant) -> Result<(), String> {
     if job.sources.is_empty() {
+        if start.elapsed() >= Duration::from_secs(10) {
+            return Err("timeout".into());
+        }
         job.save(store, "searching")?;
         let query = job.query();
         let hits =
@@ -331,8 +416,18 @@ fn run(store: &Store, job: &mut Job, stop: &AtomicBool, start: Instant) -> Resul
         if job.digests.len() != job.view.files.len() {
             return Err("import".into());
         }
-        if !root.try_exists().map_err(err)? {
-            verify_manifest(job, &stage)?;
+        let published = root.try_exists().map_err(err)?;
+        let location = if published { &root } else { &stage };
+        let items = verify_manifest(job, location)?;
+        if !target::present(&job.query(), location, &items, stop)? {
+            if job.cursor + 1 >= job.sources.len() {
+                return Err("not_found".into());
+            }
+            job.cursor += 1;
+            job.next_attempt();
+            continue;
+        }
+        if !published {
             if stop.load(Ordering::Acquire) {
                 return Err("cancelled".into());
             }
@@ -342,10 +437,11 @@ fn run(store: &Store, job: &mut Job, stop: &AtomicBool, start: Instant) -> Resul
         job.save(store, "importing")?;
         let v = &job.view;
         let receipts = store
-            .import_manifest(
+            .import_manifest_generation(
                 &v.id,
                 v.manifest_revision,
                 v.attempt_id,
+                job.generation,
                 &root,
                 &items,
                 stop,
