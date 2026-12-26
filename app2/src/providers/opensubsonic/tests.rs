@@ -52,6 +52,45 @@ fn server_scope_keeps_the_base_path_and_rejects_unsafe_addresses() {
 }
 
 #[test]
+fn starred_albums_reject_foreign_server_and_partial_metadata() {
+    use crate::providers::collections::{Collection, CollectionKind};
+
+    let (base, fixture) = serve(|listener| {
+        for last in [json!({"id":"b","name":"B"}), json!({"id":"b"})] {
+            Incoming::read(listener, "getStarred2").json(json!({
+                "starred2":{"album":[{"id":"a","name":"A"},last]}
+            }));
+        }
+    });
+    let server = server(&base).unwrap().to_string();
+    let profile = profile_id(&server, USER);
+    let credentials = Credentials::OpenSubsonic {
+        server,
+        username: USER.into(),
+        auth: OpenSubsonicAuth::Password {
+            password: PASSWORD.into(),
+        },
+    };
+    let read = |profile: &str| {
+        read_collection(
+            &credentials,
+            profile,
+            CollectionKind::Albums,
+            &AtomicBool::new(false),
+        )
+    };
+    assert_eq!(
+        read(&profile_id("https://other.example", USER))
+            .unwrap_err()
+            .kind,
+        ErrorKind::Expired
+    );
+    assert!(matches!(read(&profile),Ok(Collection::Albums(rows)) if rows.len()==2));
+    assert_eq!(read(&profile).unwrap_err().kind, ErrorKind::InvalidResponse);
+    fixture.join().unwrap();
+}
+
+#[test]
 fn password_auth_catalog_and_playlist_preserve_provider_references() {
     let (base, fixture) = serve(move |listener| {
         let login = Incoming::read(listener, "getUser");

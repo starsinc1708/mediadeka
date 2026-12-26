@@ -5,7 +5,7 @@ use url::Url;
 
 use crate::providers::{
     ErrorKind, ProviderError,
-    collections::{Collection, CollectionKind, MAX_PAGES, SavedItem},
+    collections::{Collection, CollectionKind, MAX_PAGES, SavedItem, incomplete},
     transport::{agent, check_cancelled, field, invalid_response},
 };
 
@@ -40,31 +40,41 @@ pub(in crate::providers) fn read_collection(
         )
     };
     let mut seen = HashSet::new();
-    match kind {
+    let mut rejected = false;
+    let collection = match kind {
         CollectionKind::Liked => {
             let mut tracks = Vec::new();
             pages(&format!("/users/{user}/track_likes"), &mut |entry| {
                 let row = entry.get("track").unwrap_or(entry);
-                if let Some(id) = row["id"].as_u64().map(|id| id.to_string())
-                    && valid_track_id(&id)
-                    && seen.insert(id.clone())
-                {
+                let Some(id) = row["id"]
+                    .as_u64()
+                    .map(|id| id.to_string())
+                    .filter(|id| valid_track_id(id))
+                else {
+                    rejected = true;
+                    return;
+                };
+                if seen.insert(id.clone()) {
                     tracks.push(track(row, id, field(entry, "created_at")));
                 }
             })?;
-            Ok(Collection::Liked(tracks))
+            Collection::Liked(tracks)
         }
         CollectionKind::Playlists => {
             let mut items = Vec::new();
             let mut add = |row: &Value| {
-                if row["is_album"] != true
-                    && let Some(card) = item::card(row)
-                    && card
-                        .id
+                if row["is_album"] == true {
+                    return;
+                }
+                let Some(card) = item::card(row).filter(|card| {
+                    card.id
                         .strip_prefix("playlist:")
                         .is_some_and(valid_track_id)
-                    && seen.insert(card.id.clone())
-                {
+                }) else {
+                    rejected = true;
+                    return;
+                };
+                if seen.insert(card.id.clone()) {
                     items.push(card);
                 }
             };
@@ -74,17 +84,20 @@ pub(in crate::providers) fn read_collection(
                     add(&entry["playlist"]);
                 }
             })?;
-            Ok(Collection::Playlists(items))
+            Collection::Playlists(items)
         }
         CollectionKind::Albums => {
             let mut albums = Vec::new();
             pages("/me/library/all", &mut |row| {
                 let album = &row["playlist"];
-                if row["type"] == "playlist-like"
-                    && item::is_album(album)
-                    && let Some(item) = item::card(album)
-                    && seen.insert(item.id.clone())
-                {
+                if row["type"] != "playlist-like" {
+                    return;
+                }
+                let Some(item) = item::card(album) else {
+                    rejected = true;
+                    return;
+                };
+                if item::is_album(album) && seen.insert(item.id.clone()) {
                     albums.push(SavedItem {
                         item,
                         added: field(row, "created_at"),
@@ -92,14 +105,16 @@ pub(in crate::providers) fn read_collection(
                     });
                 }
             })?;
-            Ok(Collection::Albums(albums))
+            Collection::Albums(albums)
         }
         CollectionKind::Artists => {
             let mut artists = Vec::new();
             pages(&format!("/users/{user}/followings"), &mut |row| {
-                if let Some(item) = item::artist(row)
-                    && seen.insert(item.id.clone())
-                {
+                let Some(item) = item::artist(row) else {
+                    rejected = true;
+                    return;
+                };
+                if seen.insert(item.id.clone()) {
                     artists.push(SavedItem {
                         item,
                         added: None,
@@ -107,9 +122,13 @@ pub(in crate::providers) fn read_collection(
                     });
                 }
             })?;
-            Ok(Collection::Artists(artists))
+            Collection::Artists(artists)
         }
+    };
+    if rejected {
+        return Err(incomplete());
     }
+    Ok(collection)
 }
 
 fn read_pages(

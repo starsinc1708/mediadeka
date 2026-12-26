@@ -11,6 +11,13 @@ use super::{
 
 pub(super) const MAX_PAGES: usize = 1000;
 
+pub(crate) fn incomplete() -> ProviderError {
+    ProviderError::new(
+        super::ErrorKind::InvalidResponse,
+        crate::tr!("library.collection-incomplete"),
+    )
+}
+
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
 pub(crate) enum CollectionKind {
     Liked,
@@ -61,7 +68,7 @@ pub(crate) fn read(
             access_token,
         } => jellyfin::read_collection(server, device, access_token, &profile.id, kind, cancelled),
         Credentials::OpenSubsonic { .. } => {
-            opensubsonic::read_collection(credentials, kind, cancelled)
+            opensubsonic::read_collection(credentials, &profile.id, kind, cancelled)
         }
     };
     check_cancelled(cancelled)?;
