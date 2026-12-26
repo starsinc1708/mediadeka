@@ -387,6 +387,10 @@ impl MainView {
             return;
         }
         let provider = login.provider;
+        if !providers::sign_in_available(provider) {
+            cx.notify();
+            return;
+        }
         let intent = if self.is_settings_login() {
             Intent::Connect(provider)
         } else {

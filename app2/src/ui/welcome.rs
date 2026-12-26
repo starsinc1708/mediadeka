@@ -319,17 +319,31 @@ impl MainView {
         let palette = theme(cx);
         let order = index as isize + 1;
         let focus = self.provider_focus[index].clone().tab_index(order);
-        let hint = provider_entry_hint(provider);
+        let available = crate::providers::sign_in_available(provider);
+        let hint = if available {
+            provider_entry_hint(provider)
+        } else {
+            crate::tr!("provider.service-unconfigured")
+        };
         let description = if selected {
             format!("{} · {hint}", crate::tr!("account.current-service"))
         } else {
             hint.to_owned()
         };
+        let row = if available {
+            button(provider.as_str(), provider.display_name(), order).track_focus(&focus)
+        } else {
+            div()
+                .id(provider.as_str())
+                .accessibility_id(provider.as_str())
+                .role(Role::Label)
+                .aria_label(provider.display_name())
+                .flex()
+                .items_center()
+        };
         glass
-            .paint(
-                button(provider.as_str(), provider.display_name(), order)
-                    .track_focus(&focus)
-                    .aria_description(description)
+            .paint_enabled(
+                row.aria_description(description)
                     .relative()
                     .w_full()
                     .h(m.provider_height())
@@ -343,8 +357,13 @@ impl MainView {
                 } else {
                     Tone::Quiet
                 },
+                available,
             )
-            .text_color(palette.text())
+            .text_color(if available {
+                palette.text()
+            } else {
+                palette.dimmed()
+            })
             .when(selected, |row| row.child(fluid_selection_marker(contrast)))
             .child(
                 div()
@@ -375,26 +394,32 @@ impl MainView {
                     .truncate()
                     .child(provider.display_name()),
             )
-            .when(m.spaciousness > 0.62, |row| {
+            .when(!available || m.spaciousness > 0.62, |row| {
                 row.child(
                     div()
                         .max_w(px(130.))
                         .truncate()
                         .text_size(px(tokens::text::CAPTION))
                         .text_color(palette.dimmed())
-                        .child(hint),
+                        .child(if available {
+                            hint
+                        } else {
+                            crate::tr!("home.unavailable")
+                        }),
                 )
             })
-            .child(
-                div().relative().flex_none().child(
-                    Icon::new(IconName::ChevronRight)
-                        .pixel_size(m.span(13., 17.))
-                        .color(palette.dimmed().hsla()),
-                ),
-            )
-            .on_activate(
-                cx.listener(move |this, _, window, cx| this.select_provider(provider, window, cx)),
-            )
+            .when(available, |row| {
+                row.child(
+                    div().relative().flex_none().child(
+                        Icon::new(IconName::ChevronRight)
+                            .pixel_size(m.span(13., 17.))
+                            .color(palette.dimmed().hsla()),
+                    ),
+                )
+                .on_activate(cx.listener(move |this, _, window, cx| {
+                    this.select_provider(provider, window, cx)
+                }))
+            })
     }
 
     fn guest_button(&self, m: Metrics, cx: &Context<Self>) -> impl IntoElement {
