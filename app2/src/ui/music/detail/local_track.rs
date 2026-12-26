@@ -52,11 +52,6 @@ impl MainView {
     ) -> Div {
         let key = &target.key;
         let track = &target.track;
-        let source = match &track.media {
-            Some(Media::File(_)) => Some(crate::tr!("sound.local-file")),
-            Some(Media::Url(_)) => Some(crate::tr!("catalog.imported-track")),
-            _ => None,
-        };
         let high_contrast = self.fluid_high_contrast(cx);
         let ink = Ink::new(true, high_contrast);
         let hero = Hero::new(ObjectKind::Track, content_width, compact || short);
@@ -69,22 +64,11 @@ impl MainView {
             track_caption::display_title(track.localized_title(), file, crate::tr!("panel.track"));
         let body = hero
             .body()
-            .child(
-                detail_style::catalog_metadata_row()
-                    .child(detail_style::eyebrow(
-                        crate::tr!("panel.track"),
-                        ink,
-                        compact || short,
-                    ))
-                    .children(source.map(|caption| {
-                        detail_style::catalog_fact(
-                            "music-track-source",
-                            caption.to_owned(),
-                            ink,
-                            compact || short,
-                        )
-                    })),
-            )
+            .child(detail_style::eyebrow(
+                crate::tr!("panel.track"),
+                ink,
+                compact || short,
+            ))
             .child(
                 hero.title(heading("music-object-title", title.to_owned()), title)
                     .tooltip(guise::tooltip(title.to_owned())),

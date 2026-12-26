@@ -72,8 +72,16 @@ pub(super) fn grouped(link: &PublicLink) -> bool {
         || (link.platform == "discogs" && link.id.starts_with("master:"))
 }
 
-fn same(a: &CatalogHit, b: &CatalogHit) -> bool {
+pub(super) fn same(a: &CatalogHit, b: &CatalogHit) -> bool {
     if a.link.kind != b.link.kind || grouped(&a.link) != grouped(&b.link) {
+        return false;
+    }
+    if a.sources.is_empty()
+        && b.sources.is_empty()
+        && !a.link.same_address(&b.link)
+        && (a.canonical.is_none() || b.canonical.is_none())
+        && (a.identities.is_empty() || b.identities.is_empty())
+    {
         return false;
     }
     if a.link.kind != ObjectKind::Artist {
@@ -105,17 +113,45 @@ fn same(a: &CatalogHit, b: &CatalogHit) -> bool {
         ObjectKind::Album => IdentityScheme::ReleaseMbid,
         _ => return false,
     };
-    let ids = |h: &CatalogHit| {
+    let ids = |h: &CatalogHit, scheme: IdentityScheme| {
         h.identities
             .iter()
             .filter(|(k, _)| *k == scheme)
             .map(|(_, v)| v.clone())
             .collect::<Vec<_>>()
     };
-    let (aids, bids) = (ids(a), ids(b));
+    let (aids, bids) = (ids(a, scheme), ids(b, scheme));
     let same_mbid = !aids.is_empty() && aids == bids && aids.len() == 1;
     if !aids.is_empty() && !bids.is_empty() && !same_mbid {
         return false;
+    }
+    if a.link.kind == ObjectKind::Track {
+        let left = ids(a, IdentityScheme::Isrc);
+        let right = ids(b, IdentityScheme::Isrc);
+        if !left.is_empty() && !right.is_empty() {
+            if !left.iter().any(|id| right.contains(id)) {
+                return false;
+            }
+            let matches = |x: &str, y: &str| {
+                let key = normalized_search(x);
+                !key.is_empty() && key == normalized_search(y)
+            };
+            if left.len() == 1
+                && right.len() == 1
+                && matches(&a.title, &b.title)
+                && a.artists
+                    .first()
+                    .zip(b.artists.first())
+                    .is_some_and(|(x, y)| matches(x, y))
+                && a.album
+                    .as_deref()
+                    .zip(b.album.as_deref())
+                    .is_some_and(|(x, y)| matches(x, y))
+                && a.year.zip(b.year).is_none_or(|(x, y)| x == y)
+            {
+                return true;
+            }
+        }
     }
     same_mbid
         || (a.canonical.is_some() && a.canonical == b.canonical)
@@ -126,7 +162,12 @@ fn same(a: &CatalogHit, b: &CatalogHit) -> bool {
         })
 }
 
-fn merge(winner: &mut CatalogHit, other: CatalogHit) {
+pub(super) fn merge(winner: &mut CatalogHit, other: CatalogHit) {
+    if winner.artwork.is_none() {
+        winner.artwork = other.artwork;
+    }
+    winner.year = winner.year.or(other.year);
+    winner.release_kind = winner.release_kind.or(other.release_kind);
     winner.via_lidarr |= other.via_lidarr;
     winner.lidarr_managed |= other.lidarr_managed;
     for link in std::iter::once(other.link).chain(other.sources) {
@@ -148,7 +189,11 @@ pub(super) fn aggregate(rows: Vec<(usize, CatalogHit)>, terms: &SearchQuery) -> 
         .into_iter()
         .map(|(index, item)| {
             let title = SearchQuery::parse(&item.title);
-            let exact = title.as_ref().is_some_and(|t| t.key() == terms.key());
+            let exact = title.as_ref().is_some_and(|t| {
+                t.key() == terms.key()
+                    || item.link.kind == ObjectKind::Artist
+                        && t.key().replace(' ', "") == terms.key().replace(' ', "")
+            });
             let index_text =
                 normalized_search(&format!("{} {}", item.title, item.artists.join(" ")));
             let relevance = if exact {
@@ -161,15 +206,47 @@ pub(super) fn aggregate(rows: Vec<(usize, CatalogHit)>, terms: &SearchQuery) -> 
             ((relevance, item.via_lidarr, index), item)
         })
         .collect();
-    ranked.sort_by_key(|(score, _)| *score);
-    let mut result = Vec::new();
-    for (_, item) in ranked {
-        if let Some(i) = result.iter().position(|row| same(row, &item)) {
-            merge(&mut result[i], item);
-        } else {
-            result.push(item);
+    let mut owners = std::collections::BTreeMap::new();
+    for (_, hit) in &ranked {
+        if hit.link.kind == ObjectKind::Artist && hit.link.platform == "musicbrainz" {
+            for link in &hit.sources {
+                let owner = owners
+                    .entry((link.platform.clone(), link.id.clone()))
+                    .or_insert(Some(hit.link.id.clone()));
+                if owner.as_ref() != Some(&hit.link.id) {
+                    *owner = None;
+                }
+            }
         }
     }
-    result.truncate(80);
-    result
+    for (_, hit) in &mut ranked {
+        if hit.link.kind == ObjectKind::Artist {
+            hit.sources.retain(|link| {
+                !matches!(
+                    owners.get(&(link.platform.clone(), link.id.clone())),
+                    Some(None)
+                )
+            });
+        }
+    }
+    ranked.sort_by_key(|(score, item)| {
+        (
+            item.link.kind == ObjectKind::Artist && item.link.platform != "musicbrainz",
+            *score,
+        )
+    });
+    let mut result = Vec::new();
+    for (score, item) in ranked {
+        if let Some((best, row)) = result.iter_mut().find(|(_, row)| same(row, &item)) {
+            *best = std::cmp::min(*best, score);
+            merge(row, item);
+        } else {
+            result.push((score, item));
+        }
+    }
+    result.sort_by_key(|(score, hit)| {
+        let linked_artist = hit.link.kind == ObjectKind::Artist && !hit.sources.is_empty();
+        (score.0, !linked_artist, score.1, score.2)
+    });
+    result.into_iter().take(80).map(|(_, item)| item).collect()
 }

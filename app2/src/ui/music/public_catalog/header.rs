@@ -16,6 +16,7 @@ use crate::{
             detail::hero::{Hero, HeroArtwork},
             detail_style::{self, Ink, ReleasePresentation},
             heading,
+            release_layout::TrackCoverage,
         },
         workspace::{PublicRelation, Route},
     },
@@ -65,13 +66,18 @@ fn release_facts(hit: &CatalogHit) -> String {
     let details = hit
         .edition
         .as_deref()
-        .filter(|value| !value.is_empty() && Some(*value) != repeated)
+        .filter(|value| !value.is_empty())
         .into_iter()
         .flat_map(|value| value.split(" · "))
-        .filter(|value| Some(*value) != date)
+        .filter(|value| {
+            Some(*value) != date
+                && Some(*value) != shown_date.as_deref()
+                && !repeated.is_some_and(|kind| value.eq_ignore_ascii_case(kind))
+        })
         .map(str::to_owned);
     shown_date
-        .into_iter()
+        .iter()
+        .cloned()
         .chain(details)
         .collect::<Vec<_>>()
         .join(" · ")
@@ -177,7 +183,27 @@ impl MainView {
                     ));
             credited = true;
         }
-        let facts = release_facts(hit);
+        let mut facts = release_facts(hit);
+        if hit.link.kind == ObjectKind::Album
+            && let Some(page) = detail
+        {
+            let rows = page
+                .related
+                .iter()
+                .filter(|row| row.link.kind == ObjectKind::Track)
+                .count();
+            let raw = hit.tracklist.len();
+            let loaded = if rows == 0 { raw } else { rows };
+            let reported = (raw > 0)
+                .then_some(raw)
+                .or_else(|| (!page.partial && loaded > 0).then_some(loaded));
+            if let Some(count) = TrackCoverage::from_rows(loaded, reported).caption() {
+                if !facts.is_empty() {
+                    facts.push_str(" · ");
+                }
+                facts.push_str(&count);
+            }
+        }
         let mut body = hero
             .body()
             .child(
@@ -200,10 +226,14 @@ impl MainView {
                     ink,
                     compact,
                 ))
-            })
-            .child(self.public_origins(hit, usize::MAX, cx));
-        let watch = self.watch_card_controls(&hit.link, &hit.title, cx);
-        let mut playable = hit.link.kind == ObjectKind::Track;
+            });
+        let watch = self.watch_card_controls(
+            &hit.link,
+            &hit.title,
+            self.music.native_page.details_open,
+            cx,
+        );
+        let mut can_find = hit.link.kind == ObjectKind::Track;
         let request = original(hit).and_then(|mut request| {
             if hit.link.kind == ObjectKind::Album
                 && let Some(page) = detail.filter(|page| !page.partial)
@@ -218,17 +248,20 @@ impl MainView {
                     for row in tracks {
                         super::bind_public_identity(&mut request, row, row.disc_track)?;
                     }
-                    playable = true;
+                    can_find = true;
                 }
             }
             Some(request)
         });
-        if watch.is_some() || request.is_some() {
+        {
             let play = request
                 .clone()
-                .filter(|_| playable)
+                .filter(|_| can_find && super::has_lookup_artist(hit))
                 .map(|request| super::find_and_play("public-music-listen", hit, request, cx));
-            let download = request.map(|request| {
+            let unavailable =
+                hit.link.kind == ObjectKind::Track && detail.is_some() && play.is_none();
+            let download = request.filter(|_| self.music.native_page.details_open);
+            let download = download.map(|request| {
                 let glass = self.glass_controls(cx);
                 let download_button = ControlVariant::SecondaryButton.text_button(
                     Button::new("public-music-download", crate::tr!("acq.public-download"))
@@ -302,9 +335,31 @@ impl MainView {
                     .flex_wrap()
                     .items_center()
                     .gap(px(tokens::space::SM))
+                    .when(unavailable, |actions| {
+                        actions.child(detail_style::catalog_fact(
+                            "public-music-availability",
+                            crate::tr!("catalog.audio-unavailable").to_owned(),
+                            ink,
+                            compact,
+                        ))
+                    })
                     .children(watch)
                     .children(play)
-                    .children(download),
+                    .children(download)
+                    .child(
+                        Button::new("public-music-details", crate::tr!("playlist.details"))
+                            .variant(if self.music.native_page.details_open {
+                                Variant::Default
+                            } else {
+                                Variant::Subtle
+                            })
+                            .size(Size::Xs)
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                let state = &mut view.music.native_page;
+                                state.details_open = !state.details_open;
+                                cx.notify();
+                            })),
+                    ),
             );
         }
         let identity = hit
@@ -356,11 +411,27 @@ mod tests {
             public_kind_label(&link, Some(&hit)),
             crate::tr!("catalog.single")
         );
+        hit.edition = Some("single · 2021-08 · CD".into());
+        assert_eq!(release_facts(&hit), "2021-08 · CD");
+        hit.release_date = None;
+        hit.edition = Some("2021 · SINGLE".into());
+        assert_eq!(release_facts(&hit), "2021");
         let other = WatchKind::Edition.link(&link.id).unwrap();
         assert_eq!(
             public_kind_label(&other, Some(&hit)),
             crate::tr!("catalog.release")
         );
+    }
+
+    #[test]
+    fn exact_audio_lookup_requires_a_named_lead_artist() {
+        let link = public_link("https://www.deezer.com/track/1").unwrap();
+        let mut hit = CatalogHit::new(link, "Fixture".into());
+        assert!(!super::super::has_lookup_artist(&hit));
+        hit.artists.push(" ".into());
+        assert!(!super::super::has_lookup_artist(&hit));
+        hit.artists[0] = "Artist".into();
+        assert!(super::super::has_lookup_artist(&hit));
     }
 
     #[test]

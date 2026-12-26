@@ -16,6 +16,17 @@ impl TrackCoverage {
         }
     }
 
+    pub(super) fn caption(self) -> Option<String> {
+        match self {
+            Self::Unknown => None,
+            Self::Complete(total) => Some(crate::ui::labels::track_count(total)),
+            Self::Shown(loaded) => Some(crate::trf!("catalog.release-track-shown", loaded)),
+            Self::Partial { loaded, total } => {
+                Some(crate::trf!("catalog.release-track-progress", loaded, total))
+            }
+        }
+    }
+
     pub(super) fn duration(
         self,
         milliseconds: Option<u32>,

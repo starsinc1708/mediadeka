@@ -15,7 +15,7 @@ use crate::{
         independent::{CatalogHit, CatalogSearch},
         library::{Entry, EntryAction, EntryKey, Scope, SearchSources},
         search_cache::SearchBatch,
-        search_identity::PublicEvidence,
+        search_identity::{PublicEvidence, SearchGroups},
     },
     playback::{QueueEntry, can_resolve},
     providers::{HomeItem, ProviderError, ProviderId},
@@ -58,6 +58,8 @@ pub(super) struct Search {
     independent_scope: bool,
     candidates: Vec<ResultRow>,
     saved: Vec<SavedRow>,
+    groups: Option<SearchGroups>,
+    representatives: Vec<usize>,
     direct: Option<(ObjectRef, String)>,
     unresolved: Option<UnresolvedLink>,
     failed: bool,
@@ -121,6 +123,8 @@ impl Default for Search {
             results_expired: false,
             candidates: Vec::new(),
             saved: Vec::new(),
+            groups: None,
+            representatives: Vec::new(),
             direct: None,
             unresolved: None,
             failed: false,
@@ -232,26 +236,118 @@ impl Search {
         }
     }
 
+    fn visible_saved(&self) -> impl Iterator<Item = (usize, &SavedRow)> {
+        self.saved
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| self.representative(*i) == *i)
+    }
+
+    fn visible_candidates(&self) -> impl Iterator<Item = (usize, &ResultRow)> {
+        self.candidates
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| self.representative(self.saved.len() + *i) == self.saved.len() + *i)
+    }
+
+    fn native_focus(&self, index: usize) -> Option<FocusHandle> {
+        let index = self.representative(index);
+        if let Some(row) = self.saved.get(index) {
+            Some(row.focus.clone())
+        } else {
+            self.candidates
+                .get(index - self.saved.len())
+                .map(|r| r.focus.clone())
+        }
+    }
+
+    fn project_native(&mut self, focused: Option<&FocusHandle>) {
+        let Some(groups) = &self.groups else { return };
+        let saved = self.saved.iter().map(|row| {
+            let ready = saved_file_present(&row.entry)
+                && match &row.entry.action {
+                    EntryAction::Track(key, track) => can_resolve(key, track),
+                    _ => true,
+                };
+            (
+                groups.entry(&row.entry),
+                row.entry.title.clone(),
+                ready,
+                &row.focus,
+            )
+        });
+        let candidates = self.candidates.iter().map(|row| {
+            let page = &row.candidate.page;
+            let ready = page.reference.kind != ObjectKind::Track
+                || page
+                    .tracks
+                    .first()
+                    .is_some_and(|track| can_resolve(&playlist_key(&row.candidate), track));
+            (
+                groups.object(page.reference.clone()),
+                crate::model::qualified_track_title(&page.title, page.version.as_deref()),
+                ready,
+                &row.focus,
+            )
+        });
+        let mut best = std::collections::BTreeMap::new();
+        let keys: Vec<_> = saved
+            .chain(candidates)
+            .enumerate()
+            .map(|(index, (group, title, ready, focus))| {
+                let key = (
+                    group?,
+                    if self.kind == ObjectKind::Artist {
+                        Default::default()
+                    } else {
+                        crate::music::identity::version_markers(&title)
+                    },
+                );
+                let score = (ready, focused == Some(focus));
+                let choice = best.entry(key.clone()).or_insert((score, index));
+                if score > choice.0 {
+                    *choice = (score, index);
+                }
+                Some(key)
+            })
+            .collect();
+        self.representatives = keys
+            .into_iter()
+            .enumerate()
+            .map(|(i, key)| key.map_or(i, |k| best[&k].1))
+            .collect();
+    }
+
+    fn representative(&self, index: usize) -> usize {
+        self.representatives.get(index).copied().unwrap_or(index)
+    }
+
     fn project_public(&mut self, focused: Option<&FocusHandle>) {
+        self.project_native(focused);
         let assignments: Vec<_> = self
             .independent
             .iter()
             .map(|public| {
-                self.saved
+                let index = self
+                    .saved
                     .iter()
-                    .find(|s| public.evidence.matches_entry(&s.entry))
-                    .map(|s| SearchResultKey::Saved(s.entry.key.clone()))
+                    .position(|s| public.evidence.matches_entry(&s.entry))
                     .or_else(|| {
                         self.candidates
                             .iter()
-                            .find(|s| public.evidence.matches_page(&s.candidate))
-                            .map(|s| {
-                                SearchResultKey::Catalog(
-                                    s.candidate.page.reference.clone(),
-                                    s.candidate.profile.clone(),
-                                )
-                            })
-                    })
+                            .position(|s| public.evidence.matches_page(&s.candidate))
+                            .map(|i| self.saved.len() + i)
+                    })?;
+                let index = self.representative(index);
+                if let Some(row) = self.saved.get(index) {
+                    Some(SearchResultKey::Saved(row.entry.key.clone()))
+                } else {
+                    let row = &self.candidates[index - self.saved.len()];
+                    Some(SearchResultKey::Catalog(
+                        row.candidate.page.reference.clone(),
+                        row.candidate.profile.clone(),
+                    ))
+                }
             })
             .collect();
         for (index, row) in self.independent.iter_mut().enumerate() {
@@ -396,6 +492,7 @@ fn retains_public_request(
 enum ResultUpdate {
     Saved(Vec<Arc<Entry>>),
     SavedComplete(Vec<EntryKey>),
+    Groups(SearchGroups),
     Independent(CatalogSearch, Vec<PublicEvidence>),
     Catalog(SearchBatch),
     Candidates(Vec<ScopedPage>),
@@ -524,15 +621,15 @@ impl MainView {
             SearchResultKey::Saved(key) => search
                 .saved
                 .iter()
-                .find(|row| &row.entry.key == key)
-                .map(|row| row.focus.clone()),
+                .position(|row| &row.entry.key == key)
+                .and_then(|i| search.native_focus(i)),
             SearchResultKey::Catalog(object, profile) => search
                 .candidates
                 .iter()
-                .find(|row| {
+                .position(|row| {
                     &row.candidate.page.reference == object && &row.candidate.profile == profile
                 })
-                .map(|row| row.focus.clone()),
+                .and_then(|i| search.native_focus(search.saved.len() + i)),
         };
         if handle.is_some() || self.music.request.is_none() {
             search.return_focus = None;
@@ -860,6 +957,7 @@ impl MainView {
                             });
                         }
                     }
+                    ResultUpdate::Groups(groups) => search.groups = Some(groups),
                     ResultUpdate::Saved(entries) => search.append_saved(entries, cx),
                     ResultUpdate::SavedComplete(keys) => {
                         search.saved.retain(|row| keys.contains(&row.entry.key))
@@ -962,24 +1060,6 @@ impl MainView {
             .filter(visible_public)
             .filter(|r| r.native.is_none())
             .collect();
-        let with_origins = |row: gpui::AnyElement, key: SearchResultKey, order| {
-            if let Some(public) = search
-                .independent
-                .iter()
-                .filter(visible_public)
-                .find(|p| p.native.as_ref() == Some(&key))
-            {
-                div()
-                    .flex()
-                    .flex_col()
-                    .min_w_0()
-                    .child(row)
-                    .child(self.public_origins(&public.hit, order, cx))
-                    .into_any_element()
-            } else {
-                row
-            }
-        };
         let has_results = !search.saved.is_empty()
             || !search.candidates.is_empty()
             || !search.independent.is_empty();
@@ -1261,14 +1341,10 @@ impl MainView {
             .when_some(search.unresolved.as_ref(), |page, link| {
                 page.child(self.unresolved_search_link(link, cx))
             })
-            .children(search.saved.iter().enumerate().map(|(index, saved)| {
+            .children(search.visible_saved().map(|(index, saved)| {
                 let entry = &saved.entry;
                 let current = self.music_entry_is_current(&entry.action, cx);
-                let subtitle = [entry.subtitle.as_str(), entry.key.0.label()]
-                    .into_iter()
-                    .filter(|part| !part.is_empty())
-                    .collect::<Vec<_>>()
-                    .join(" · ");
+                let subtitle = entry.subtitle.clone();
                 let playable = saved_file_present(entry)
                     && matches!(&entry.action,
                     EntryAction::Track(key, track) if can_resolve(key, track));
@@ -1307,7 +1383,7 @@ impl MainView {
                         seed: crate::ui::fluid_glass::artwork::Seed::entry(&entry.action),
                         play,
                     },
-                    entry.key.0.provider(),
+                    None,
                     SearchRowStyle::Fluid {
                         current: current.then_some(&self.player_snapshot.status),
                         row_style,
@@ -1338,7 +1414,7 @@ impl MainView {
                     })
                     .flatten();
                 let menu = self.search_track_actions(index, cx);
-                let surface = if current || action.is_some() || menu.is_some() {
+                if current || action.is_some() || menu.is_some() {
                     let result = div()
                         .flex()
                         .items_center()
@@ -1348,13 +1424,11 @@ impl MainView {
                     row_style.surface(result, current).into_any_element()
                 } else {
                     result.into_any_element()
-                };
-                with_origins(surface, SearchResultKey::Saved(entry.key.clone()), index)
+                }
             }))
-            .children(search.candidates.iter().enumerate().map(|(index, entry)| {
+            .children(search.visible_candidates().map(|(index, entry)| {
                 let candidate = &entry.candidate;
                 let page = &candidate.page;
-                let provider = page.reference.provider;
                 let current = self
                     .player
                     .read(cx)
@@ -1413,13 +1487,13 @@ impl MainView {
                         scoped_candidate_id(candidate),
                         order,
                         page.title.clone(),
-                        candidate_label(page, provider),
+                        candidate_label(page),
                         SearchArtwork {
                             url: page.artwork.as_deref(),
                             seed: None,
                             play,
                         },
-                        Some(provider),
+                        None,
                         SearchRowStyle::Fluid { current, row_style },
                     )
                     .relative()
@@ -1442,7 +1516,7 @@ impl MainView {
                             }
                         }
                     }));
-                let surface = if let Some(menu) = self.search_track_actions(order, cx) {
+                if let Some(menu) = self.search_track_actions(order, cx) {
                     let result = div()
                         .flex()
                         .items_center()
@@ -1455,15 +1529,7 @@ impl MainView {
                     row_style
                         .surface(result, current.is_some())
                         .into_any_element()
-                };
-                with_origins(
-                    surface,
-                    SearchResultKey::Catalog(
-                        candidate.page.reference.clone(),
-                        candidate.profile.clone(),
-                    ),
-                    order,
-                )
+                }
             }))
             .when(!public_only.is_empty(), |page| {
                 page.child(status(
@@ -1677,7 +1743,7 @@ fn candidate_id(object: &ObjectRef) -> SharedString {
     .into()
 }
 
-fn candidate_label(page: &crate::music::MusicPage, provider: ProviderId) -> String {
+fn candidate_label(page: &crate::music::MusicPage) -> String {
     let mut details = page.artists.clone();
     details.extend(page.album.clone());
     details.extend(page.year.map(|year| year.to_string()));
@@ -1686,7 +1752,6 @@ fn candidate_label(page: &crate::music::MusicPage, provider: ProviderId) -> Stri
         page.duration
             .map(|ms| format!("{}:{:02}", ms / 60_000, ms / 1000 % 60)),
     );
-    details.push(provider.display_name().into());
     details.join(" · ")
 }
 

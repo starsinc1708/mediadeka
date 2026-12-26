@@ -32,7 +32,7 @@ use crate::{
 };
 
 use super::{
-    Content, MainView, OpenPlaylist,
+    MainView, OpenPlaylist,
     actions::QueueAction,
     artwork::{collection_cover, playlist_hero_cover, sleeve},
     labels::status_label,
@@ -79,8 +79,6 @@ impl MainView {
         let playing = matches!(status, Some(Status::Playing));
         let paused = matches!(status, Some(Status::Paused));
         let loading = matches!(status, Some(Status::Loading));
-        let needs_connection =
-            matches!(&open.content, Content::Error(error) if error.needs_sign_in);
         let play_label = if playing {
             crate::tr!("action.pause")
         } else if loading {
@@ -247,7 +245,7 @@ impl MainView {
             cx,
         );
         if let Some(hero) = collapsing {
-            let show_play = has_audio || !needs_connection || playing || loading;
+            let show_play = has_audio || playing || loading;
             let (actions, action_width) = catalog_hero_actions(
                 "playlist-hero-secondary-actions",
                 controls,
@@ -286,7 +284,6 @@ impl MainView {
                 HERO_ARTWORK_SPAN,
                 motion,
             );
-            let byline = stage_byline.or(origin);
             let subtitle = if let Some((name, destination)) = stage_byline.zip(owner) {
                 div()
                     .min_w_0()
@@ -317,8 +314,8 @@ impl MainView {
                     .into_any_element()
             } else if let Some(loaded) = &progress {
                 let status = crate::trf!("playlist.loaded", loaded);
-                let label =
-                    byline.map_or_else(|| status.clone(), |owner| format!("{status} · {owner}"));
+                let label = stage_byline
+                    .map_or_else(|| status.clone(), |owner| format!("{status} · {owner}"));
                 div()
                     .id("playlist-load-progress")
                     .accessibility_id("playlist-load-progress")
@@ -327,12 +324,11 @@ impl MainView {
                     .child(label)
                     .into_any_element()
             } else {
-                let label =
-                    byline.map_or_else(|| kind.to_owned(), |owner| format!("{owner} · {kind}"));
+                let label = stage_byline
+                    .map_or_else(|| kind.to_owned(), |owner| format!("{owner} · {kind}"));
                 div().child(label).into_any_element()
             };
             let subtitle = detail_style::catalog_metadata_row()
-                .children(provider.map(playlist_source_mark))
                 .child(div().flex_1().min_w_0().truncate().child(subtitle));
             let facts = div().children(if layout.compact {
                 None
@@ -413,18 +409,16 @@ impl MainView {
                     .child(detail_style::eyebrow(kind, ink, layout.compact))
                     .child(title)
                     .child(
-                        detail_style::catalog_metadata_row()
-                            .children(provider.map(playlist_source_mark))
-                            .children(stage_byline.or(origin).map(|name| {
-                                entity_link::text(
-                                    div().min_w_0().truncate().text_color(ink.secondary),
-                                    "playlist-owner",
-                                    name,
-                                    stage_byline.and(owner),
-                                    29,
-                                    cx,
-                                )
-                            })),
+                        detail_style::catalog_metadata_row().children(stage_byline.map(|name| {
+                            entity_link::text(
+                                div().min_w_0().truncate().text_color(ink.secondary),
+                                "playlist-owner",
+                                name,
+                                stage_byline.and(owner),
+                                29,
+                                cx,
+                            )
+                        })),
                     )
                     .when(!layout.fluid_ledger, move |details| {
                         details.children(meta.map(|caption| {
@@ -475,8 +469,7 @@ impl MainView {
                                 )
                             })
                             .when(
-                                add_files.is_none()
-                                    && (has_audio || !needs_connection || playing || loading),
+                                add_files.is_none() && (has_audio || playing || loading),
                                 |actions| actions.child(play),
                             );
                         if add_files.is_none() {
@@ -578,10 +571,6 @@ impl MainView {
                 }),
         )
     }
-}
-
-fn playlist_source_mark(provider: crate::providers::ProviderId) -> gpui::Stateful<Div> {
-    detail_style::source_mark("playlist-source-logo", provider)
 }
 
 fn playlist_title(title: &str, presentation: Layout, ink: gpui::Hsla) -> impl IntoElement {

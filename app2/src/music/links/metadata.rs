@@ -180,6 +180,35 @@ fn deezer(
     Ok(result)
 }
 
+pub(super) fn deezer_artwork(row: &Value, kind: ObjectKind) -> Option<String> {
+    let pick = |object: &Value, fields: &[&str]| {
+        fields
+            .iter()
+            .find_map(|&field| artwork_url(text(&object[field]), &["dzcdn.net", "deezer.com"]))
+    };
+    let covers = [
+        "cover_xl",
+        "cover_big",
+        "cover_medium",
+        "cover_small",
+        "cover",
+    ];
+    match kind {
+        Artist => pick(
+            row,
+            &[
+                "picture_xl",
+                "picture_big",
+                "picture_medium",
+                "picture_small",
+            ],
+        ),
+        Track => pick(&row["album"], &covers).or_else(|| pick(row, &covers)),
+        Album => pick(row, &covers),
+        _ => None,
+    }
+}
+
 pub(super) fn deezer_metadata(response: &Value, kind: ObjectKind) -> Option<PublicMetadata> {
     let title = text(&response[if kind == Artist { "name" } else { "title" }])?;
     let mut artists = names(&response["contributors"]);
@@ -220,10 +249,7 @@ pub(super) fn deezer_metadata(response: &Value, kind: ObjectKind) -> Option<Publ
         tracks,
         version: text(&response["title_version"])
             .map(|value| value.trim_matches(['(', ')']).to_owned()),
-        artwork: ["cover_big", "picture_big"]
-            .into_iter()
-            .find_map(|field| text(&response[field]))
-            .or_else(|| text(&response["album"]["cover_big"])),
+        artwork: deezer_artwork(response, kind),
         single: response["record_type"] == "single",
         ..PublicMetadata::default()
     })

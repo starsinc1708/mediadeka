@@ -212,13 +212,31 @@ impl Ranking {
             .chain(excluded)
             .map(|entry| LikeIdentity::from_track(&entry.playlist, &entry.track))
             .collect();
-        let groups = self.links.groups(
+        let mut groups = self.links.groups(
             identities
                 .iter()
                 .cloned()
                 .chain(self.snapshot.signals.iter().map(|(id, _)| Some(id.clone())))
                 .map(|id| (id.as_ref().and_then(LikeIdentity::reference), id)),
         );
+        let mut editions = std::collections::BTreeMap::new();
+        let mut exact = HashMap::new();
+        for (i, entry) in candidates.iter().chain(excluded).enumerate() {
+            let version = crate::music::identity::version_markers(&entry.track.title);
+            let group = *editions.entry((groups[i], version)).or_insert(i);
+            groups[i] = group;
+            if let Some(id) = &identities[i] {
+                exact.insert(id, group);
+            }
+        }
+        for (group, (id, _)) in groups[identities.len()..]
+            .iter_mut()
+            .zip(&self.snapshot.signals)
+        {
+            if let Some(&known) = exact.get(id) {
+                *group = known;
+            }
+        }
         let (candidate_groups, rest) = groups.split_at(candidates.len());
         let (excluded_groups, signal_groups) = rest.split_at(excluded.len());
         let mut state: Vec<_> = (0..groups.len()).map(|_| Recording::default()).collect();

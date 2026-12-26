@@ -51,14 +51,8 @@ fn portrait(page: &mut CatalogDetail, market: &str, stop: &AtomicBool) -> Catalo
 
 fn merge_albums(page: &mut CatalogDetail, albums: Vec<CatalogHit>) {
     for album in albums {
-        if let Some(row) = page
-            .related
-            .iter_mut()
-            .find(|row| row.link.same_address(&album.link))
-        {
-            row.artwork = row.artwork.take().or(album.artwork);
-            row.year = row.year.or(album.year);
-            row.release_kind = row.release_kind.or(album.release_kind);
+        if let Some(row) = page.related.iter_mut().find(|row| rank::same(row, &album)) {
+            rank::merge(row, album);
         } else if page.related.len() < super::pages::DETAIL_LIMIT {
             page.related.push(album);
         }
@@ -153,7 +147,17 @@ fn unpack(
 fn replace(page: &mut CatalogDetail, kind: ObjectKind, rows: Vec<CatalogHit>) {
     if !rows.is_empty() {
         page.related.retain(|row| row.link.kind != kind);
-        page.related.extend(rows);
+        let start = page.related.len();
+        for row in rows {
+            if let Some(existing) = page.related[start..]
+                .iter_mut()
+                .find(|other| rank::same(other, &row))
+            {
+                rank::merge(existing, row);
+            } else {
+                page.related.push(row);
+            }
+        }
     }
 }
 

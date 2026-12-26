@@ -78,31 +78,12 @@ fn hit(kind: ObjectKind, row: &Value) -> Option<CatalogHit> {
         year,
         isrc,
         barcode,
+        artwork,
         ..
     } = metadata::deezer_metadata(row, kind)?;
     let title = qualified_track_title(&title, version.as_deref());
     let mut item = CatalogHit::new(link, title);
-    item.artwork = metadata::artwork_url(
-        [
-            "cover_xl",
-            "cover_big",
-            "cover_medium",
-            "picture_xl",
-            "picture_big",
-            "picture_medium",
-        ]
-        .into_iter()
-        .find_map(|field| metadata::text(&row[field])),
-        &["dzcdn.net", "deezer.com"],
-    );
-    if kind == ObjectKind::Track && item.artwork.is_none() {
-        item.artwork = metadata::artwork_url(
-            ["cover_big", "cover_medium", "cover"]
-                .into_iter()
-                .find_map(|field| metadata::text(&row["album"][field])),
-            &["dzcdn.net", "deezer.com"],
-        );
-    }
+    item.artwork = artwork;
     item.artists = artists;
     item.album = album;
     item.year = year;
@@ -195,19 +176,7 @@ pub(crate) fn related_artists(
             let id = row["id"].as_u64().filter(|id| *id != 0)?;
             let link = public_link(&format!("https://www.deezer.com/artist/{id}"))?;
             let mut item = CatalogHit::new(link, metadata::text(&row["name"])?);
-            item.artwork = metadata::artwork_url(
-                [
-                    "picture_xl",
-                    "picture_big",
-                    "picture_medium",
-                    "cover_xl",
-                    "cover_big",
-                    "cover_medium",
-                ]
-                .into_iter()
-                .find_map(|field| metadata::text(&row[field])),
-                &["dzcdn.net", "deezer.com"],
-            );
+            item.artwork = metadata::deezer_artwork(row, ObjectKind::Artist);
             Some(item)
         })
         .filter(|item| seen.insert(item.link.id.clone()))
@@ -354,6 +323,26 @@ mod tests {
             [(IdentityScheme::Isrc, "GBUM70701042".into())]
         );
         assert!(hit(ObjectKind::Album, &row).is_none());
+    }
+
+    #[test]
+    fn track_uses_its_album_xl_and_never_the_artist_portrait() {
+        let mut row = json!({"id":581751522,"type":"track","title":"Broken Smile (My All)",
+            "picture_xl":"https://cdn-images.dzcdn.net/artist.jpg",
+            "album":{"id":77963852,"cover_xl":"https://cdn-images.dzcdn.net/xl.jpg",
+            "cover_big":"https://cdn-images.dzcdn.net/big.jpg"}});
+        let art = |row: &Value| hit(ObjectKind::Track, row).unwrap().artwork;
+        assert_eq!(
+            art(&row).as_deref(),
+            Some("https://cdn-images.dzcdn.net/xl.jpg")
+        );
+        row["album"]["cover_xl"] = json!("https://example.invalid/xl.jpg");
+        assert_eq!(
+            art(&row).as_deref(),
+            Some("https://cdn-images.dzcdn.net/big.jpg")
+        );
+        row["album"] = json!({});
+        assert_eq!(art(&row), None);
     }
 
     #[test]

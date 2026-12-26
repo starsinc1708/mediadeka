@@ -179,6 +179,14 @@ fn parse_hits(data: &Value, kind: ObjectKind, market: &str) -> CatalogResult<Vec
         .collect())
 }
 
+fn parent_hit(item: &CatalogHit, link: PublicLink, title: String) -> CatalogHit {
+    let mut parent = CatalogHit::new(link, title);
+    if item.link.kind == ObjectKind::Track && parent.link.kind == ObjectKind::Album {
+        parent.artwork = item.artwork.clone();
+    }
+    parent
+}
+
 pub(crate) fn detail(
     link: &PublicLink,
     region: &str,
@@ -248,7 +256,7 @@ pub(crate) fn detail(
         lookup
             .parents
             .into_iter()
-            .map(|(link, title)| CatalogHit::new(link, title)),
+            .map(|(link, title)| parent_hit(&item, link, title)),
     );
     Ok(CatalogDetail {
         item,
@@ -351,6 +359,28 @@ pub(crate) fn artist_albums(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn only_the_collection_parent_inherits_the_song_cover() {
+        let mut track = CatalogHit::new(
+            link_for(ObjectKind::Track, "1438793640", "ru").unwrap(),
+            "Broken Smile (My All)".into(),
+        );
+        track.artwork =
+            Some("https://is1-ssl.mzstatic.com/image/thumb/Music128/cover/100x100bb.jpg".into());
+        let album = parent_hit(
+            &track,
+            link_for(ObjectKind::Album, "1438793639", "ru").unwrap(),
+            "Come Over When You're Sober, Pt. 2".into(),
+        );
+        let artist = parent_hit(
+            &track,
+            link_for(ObjectKind::Artist, "1077454941", "ru").unwrap(),
+            "Lil Peep".into(),
+        );
+        assert_eq!(album.artwork, track.artwork);
+        assert!(artist.artwork.is_none());
+    }
 
     #[test]
     fn search_keeps_only_typed_storefront_rows_without_promotional_assets() {

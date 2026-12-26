@@ -117,6 +117,12 @@ fn usable_hint(hit: &CatalogHit) -> bool {
     CatalogSource::from_link(&hit.link).is_some() && !limited_hit(hit)
 }
 
+fn has_lookup_artist(hit: &CatalogHit) -> bool {
+    hit.artists
+        .first()
+        .is_some_and(|artist| !artist.trim().is_empty())
+}
+
 fn find_and_play(
     id: impl Into<gpui::ElementId>,
     hit: &CatalogHit,
@@ -525,7 +531,7 @@ impl MainView {
                 let _ = tx.try_send(result);
                 Ok(())
             },
-            move |view, (result, info), cx| {
+            move |view, (mut result, info), cx| {
                 if view.workspace.routes.selection().0 != selection {
                     return;
                 }
@@ -544,6 +550,14 @@ impl MainView {
                     cx.notify();
                     return;
                 }
+                if let Ok(page) = &mut result
+                    && page.item.link.kind == ObjectKind::Artist
+                    && page.item.artwork.is_none()
+                    && let Some(hint) = &view.music.public_hint
+                    && hint.link.same_address(&page.item.link)
+                {
+                    page.item.artwork.clone_from(&hint.artwork);
+                }
                 let limited = result.as_ref().is_ok_and(|page| {
                     limited_hit(&page.item) || page.related.iter().any(limited_hit)
                 });
@@ -556,9 +570,11 @@ impl MainView {
                             && view.music.native_page.same_snapshot(info)
                 );
                 if !unchanged {
+                    let details_open = view.music.native_page.details_open;
                     view.music.native_page = info
                         .map(native_page::NativePage::from_info)
                         .unwrap_or_default();
+                    view.music.native_page.details_open = details_open;
                     view.music.public_detail = Some(result);
                     view.start_public_shelves(deadline, cx);
                     view.reload_native_library(cx);
@@ -683,34 +699,38 @@ impl MainView {
             view.open_public_result(target.clone(), origin, window, cx);
         }));
 
-        div()
-            .flex()
-            .flex_col()
-            .min_w_0()
-            .child(
-                div()
-                    .flex()
-                    .min_w_0()
-                    .items_center()
-                    .child(row.min_w_0().flex_1())
-                    .children(request.clone().map(|request| {
-                        find_and_play(format!("public-track-listen-{index}"), hit, request, cx)
-                            .tab_order(4_000 + 2 * index as isize)
-                    }))
-                    .children(request.map(|request| {
-                        self.acquisition_entrypoint_at(
-                            request,
-                            format!("public-track-original-{index}"),
-                            4_001 + 2 * index as isize,
-                            cx,
-                        )
-                        .accessible_name(crate::trf!(
-                            "acq.download-named",
-                            name = hit.title.clone()
-                        ))
-                    })),
-            )
-            .child(self.public_origin_actions(hit, index, related, cx))
+        div().flex().flex_col().min_w_0().child(
+            div()
+                .flex()
+                .min_w_0()
+                .items_center()
+                .child(row.min_w_0().flex_1())
+                .children(
+                    request
+                        .clone()
+                        .filter(|_| has_lookup_artist(hit))
+                        .map(|request| {
+                            find_and_play(format!("public-track-listen-{index}"), hit, request, cx)
+                                .tab_order(4_000 + 2 * index as isize)
+                        }),
+                )
+                .children(
+                    request
+                        .filter(|_| self.music.native_page.details_open || !has_lookup_artist(hit))
+                        .map(|request| {
+                            self.acquisition_entrypoint_at(
+                                request,
+                                format!("public-track-original-{index}"),
+                                4_001 + 2 * index as isize,
+                                cx,
+                            )
+                            .accessible_name(crate::trf!(
+                                "acq.download-named",
+                                name = hit.title.clone()
+                            ))
+                        }),
+                ),
+        )
     }
 
     fn public_shelf_control(
@@ -793,30 +813,25 @@ impl MainView {
             .gap(px(tokens::space::MD));
         if let Some(hit) = hit {
             let loaded = detail.and_then(|result| result.as_ref().ok());
-            let has_tracks = hit.link.kind == ObjectKind::Track
-                || loaded.is_some_and(|page| {
-                    page.related.iter().any(|row| {
-                        row.link.kind == ObjectKind::Track
-                            && (hit.link.kind == ObjectKind::Album || !limited_hit(row))
-                    })
-                });
-            page = page
-                .child(self.public_music_header(hit, loaded, compact, width, cx))
-                .child(status(
-                    "public-music-rights",
-                    if has_tracks {
-                        crate::tr!("independent.auto-download")
-                    } else {
-                        crate::tr!("independent.download-only")
-                    },
-                ));
+            page = page.child(self.public_music_header(hit, loaded, compact, width, cx));
+            if self.music.native_page.details_open {
+                page = page.child(self.public_origins(hit, usize::MAX, cx));
+                if let Some(source) = hit.artwork_source() {
+                    page = page.child(status(
+                        "public-music-artwork-source",
+                        crate::trf!("catalog.cover-source", source),
+                    ));
+                }
+            }
         } else {
             page = page.child(heading(
                 "public-music-title",
                 header::public_kind_label(link, None),
             ));
         }
-        if self.playlist.local.iter().any(|list| list.has_files) {
+        if self.music.native_page.details_open
+            && self.playlist.local.iter().any(|list| list.has_files)
+        {
             page = page.child(
                 Button::new("public-local-mix", crate::tr!("catalog.local-mix"))
                     .variant(Variant::Light)
@@ -849,7 +864,7 @@ impl MainView {
             ));
         };
         page = page.children(self.native_page_actions(link, cx));
-        if detail.partial {
+        if detail.partial && !self.music.native_page.incomplete {
             page = page.child(status(
                 "public-music-partial",
                 crate::tr!("independent.detail-partial"),
@@ -865,29 +880,6 @@ impl MainView {
             if error.is_some() {
                 page = page.child(self.public_shelf_control(shelf, error.as_ref(), cx));
             }
-        }
-        let mut facts = Vec::new();
-        if let Some(source) = hit.artwork_source() {
-            facts.push(crate::trf!("catalog.cover-source", source));
-        }
-        if let Some(year) = hit.year {
-            facts.push(year.to_string());
-        }
-        if let Some(edition) = hit
-            .edition
-            .as_deref()
-            .filter(|value| !value.trim().is_empty())
-        {
-            facts.push(edition.to_owned());
-        }
-        if !hit.tracklist.is_empty() {
-            facts.push(crate::trf!(
-                "independent.track-count",
-                count = hit.tracklist.len()
-            ));
-        }
-        if !facts.is_empty() {
-            page = page.child(status("public-music-facts", &facts.join(" · ")));
         }
         if hit.link.kind == ObjectKind::Artist {
             let mut singles = Vec::new();
@@ -1100,15 +1092,22 @@ impl MainView {
                 }
                 .into_iter()
                 .peekable();
+            let mut rows = div()
+                .w_full()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(tokens::space::XS));
             for (position, (i, row)) in related.into_iter().enumerate() {
                 if let Some((_, disc)) = disc_starts.next_if(|(at, _)| *at == position) {
-                    page = page.child(super::release_profile::disc_heading(
+                    rows = rows.child(super::release_profile::disc_heading(
                         format!("public-release-disc-{disc}"),
                         disc as usize,
                     ));
                 }
-                page = page.child(self.public_catalog_row(row, PublicRowKind::Related, i, cx));
+                rows = rows.child(self.public_catalog_row(row, PublicRowKind::Related, i, cx));
             }
+            page = page.child(rows);
         }
         page
     }

@@ -75,6 +75,60 @@ fn evicting_cover_releases_its_painted_atlas_entry() {
 }
 
 #[test]
+fn public_card_paints_large_cached_pixels_instead_of_the_search_thumbnail() {
+    let dir = tempfile::tempdir().unwrap();
+    let thumb = "https://is1-ssl.mzstatic.com/image/thumb/Music116/v4/a.jpg/100x100bb.jpg";
+    for n in [100, 600, 1000] {
+        let url = thumb.replace("100x100", &format!("{n}x{n}"));
+        let path = disk::path(dir.path(), &url, None).unwrap();
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(n, n)
+            .write_to(&mut bytes, image::ImageFormat::Png)
+            .unwrap();
+        disk::save(
+            &path,
+            &Image::from_bytes(ImageFormat::Png, bytes.into_inner()),
+        );
+        assert!(path.exists());
+    }
+    struct ReleaseTile(String);
+
+    impl Render for ReleaseTile {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            crate::ui::components::music::fluid_cover(Some(&self.0), None, 156., 8.)
+        }
+    }
+
+    for _ in 0..2 {
+        let mut context = TestAppContext::single();
+        context.update(|cx| cx.set_global(ArtworkCache::new(Some(dir.path().to_owned()))));
+        context.update(crate::ui::theme::install);
+        let window = context.add_window(|_, _| ReleaseTile(thumb.to_owned()));
+        context.run_until_parked();
+        window
+            .update(&mut context, |_, window, cx| {
+                let edge = ArtworkEdge::for_render(px(156.), window);
+                let plan = catalog::sizes(thumb, edge).unwrap();
+                let request = ArtworkRequest {
+                    source: ArtworkSource::new(&plan.primary, false),
+                    edge,
+                    treatment: decode::Treatment::Original,
+                };
+                let art = cx.fetch_asset::<Artwork>(&request).flatten().unwrap();
+                assert!(window.has_image_atlas_entry(&art.image));
+                assert_eq!(
+                    art.dimensions,
+                    [if edge.pixels() > 600 { 1000 } else { 600 }; 2]
+                );
+                let size = art.image.size(0);
+                assert_eq!(size.width.0, size.height.0);
+                assert!(size.width.0 >= 156);
+            })
+            .unwrap();
+    }
+}
+
+#[test]
 fn different_visible_sizes_share_original_after_the_disk_file_disappears() {
     let profile = tempfile::tempdir().unwrap();
     let source = ArtworkSource::new("https://i.scdn.co/image/shared-test", true);

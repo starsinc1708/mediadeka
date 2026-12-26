@@ -97,6 +97,14 @@ pub(super) enum Response {
     },
 }
 
+pub(super) fn archive_source(url: &str) -> bool {
+    cover_art_archive::release(url).is_some()
+}
+
+pub(super) fn catalog_source(url: &str) -> bool {
+    public_catalog_artwork(url) || archive_source(url)
+}
+
 fn public_catalog_artwork(url: &str) -> bool {
     let Some(parsed) = crate::model::parse_https(url, None) else {
         return false;

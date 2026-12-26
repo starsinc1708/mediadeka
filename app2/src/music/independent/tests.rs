@@ -239,3 +239,92 @@ fn guest_live_itunes_adapter_finds_artists_and_opens_details_without_accounts() 
         }
     }
 }
+
+#[test]
+fn artist_relations_resolve_late_owner_and_keep_unlinked_namesakes() {
+    let apple = artist("148662", "LINKIN PARK");
+    let mut deezer = CatalogHit::new(
+        public_link("https://www.deezer.com/artist/92").unwrap(),
+        "Linkin Park".into(),
+    );
+    deezer.artwork = Some("https://cdn-images.dzcdn.net/images/artist/portrait.jpg".into());
+    let owner = |id: &str, description: &str| {
+        let mut hit = CatalogHit::new(
+            PublicLink {
+                platform: "musicbrainz".into(),
+                kind: ObjectKind::Artist,
+                id: id.into(),
+                url: format!("https://musicbrainz.org/artist/{id}"),
+            },
+            "Linkin Park".into(),
+        );
+        hit.identities.push((IdentityScheme::ArtistMbid, id.into()));
+        hit.edition = Some(description.into());
+        hit
+    };
+    let mut band = owner("f59c5520-5f46-4d2c-b2c4-822eabf53419", "American rock band");
+    let mut parody = owner("644e4490-9751-4ad0-88ce-569b836a00b6", "parody");
+    band.sources = vec![apple.link.clone(), deezer.link.clone()];
+    let terms = SearchQuery::parse("Linkin Park").unwrap();
+    let rows = rank::aggregate(
+        vec![
+            (0, apple.clone()),
+            (0, deezer.clone()),
+            (1, band.clone()),
+            (2, parody.clone()),
+            (3, artist("99", "Linkin Park")),
+            (4, artist("100", "Linkin Park Cover Ribeirão")),
+        ],
+        &terms,
+    );
+    assert_eq!(rows.len(), 4);
+    assert_eq!(rows[0].link, band.link);
+    assert_eq!(rows[0].artwork, deezer.artwork);
+    assert_eq!(rows[0].sources.len(), 2);
+    assert_eq!(rows[1].edition.as_deref(), Some("parody"));
+    let reversed = rank::aggregate(
+        vec![
+            (0, parody.clone()),
+            (1, band.clone()),
+            (0, apple.clone()),
+            (0, deezer),
+        ],
+        &terms,
+    );
+    assert_eq!(reversed.len(), 2);
+    assert_eq!(reversed[0].link, band.link);
+    parody.sources.push(apple.link.clone());
+    assert_eq!(
+        rank::aggregate(vec![(0, apple), (1, band), (2, parody)], &terms).len(),
+        3
+    );
+}
+
+#[test]
+fn isrc_needs_matching_release_context_and_version() {
+    let track = |id, album: &str, edition: Option<&str>| {
+        let mut hit = CatalogHit::new(
+            public_link(&format!("https://www.deezer.com/track/{id}")).unwrap(),
+            "Song".into(),
+        );
+        hit.artists.push("Band".into());
+        hit.identities
+            .push((IdentityScheme::Isrc, "GBUM70701042".into()));
+        hit.album = Some(album.into());
+        hit.edition = edition.map(str::to_owned);
+        hit
+    };
+    let rows = rank::aggregate(
+        vec![
+            (0, track(1, "Album", None)),
+            (1, track(2, "ALBUM", None)),
+            (2, track(3, "Other", None)),
+            (3, track(4, "Album", Some("Remaster"))),
+            (4, track(5, "Album", Some("Clean"))),
+            (5, track(6, "Album", Some("Explicit"))),
+            (6, track(7, "Album", Some("Live"))),
+        ],
+        &SearchQuery::parse("Song").unwrap(),
+    );
+    assert_eq!(rows.len(), 6);
+}

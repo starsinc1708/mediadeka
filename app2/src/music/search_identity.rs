@@ -1,4 +1,7 @@
-use std::{collections::BTreeSet, sync::Arc};
+use std::{
+    collections::{BTreeSet, HashMap},
+    sync::Arc,
+};
 
 use super::{
     CatalogBinding, ObjectKind, ObjectRef, ScopedPage,
@@ -11,6 +14,82 @@ use super::{
     likes::LikeIdentity,
 };
 use crate::{model::qualified_track_title, storage::Store};
+
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(crate) enum SearchGroup {
+    Confirmed(usize),
+    Native(&'static str, &'static str, String),
+}
+
+#[derive(Default)]
+pub(crate) struct SearchGroups {
+    native: HashMap<ObjectRef, usize>,
+    choices: HashMap<LikeIdentity, usize>,
+}
+
+impl SearchGroups {
+    pub(crate) fn load(kind: ObjectKind) -> Result<Self, crate::storage::StoreError> {
+        let links = super::matching::MatchLinks::load(
+            &Store::open_default()?,
+            &crate::model::region(),
+            kind,
+        )?;
+        Ok(Self::from_links(&links))
+    }
+
+    fn from_links(links: &super::matching::MatchLinks) -> Self {
+        let members: Vec<_> = links
+            .native
+            .iter()
+            .flat_map(|(a, b)| [a, b])
+            .map(|object| (Some(object.clone()), None))
+            .chain(
+                links
+                    .choices
+                    .iter()
+                    .flat_map(|(a, b)| [a, b])
+                    .map(|id| (id.reference(), Some(id.clone()))),
+            )
+            .collect();
+        let groups = links.groups(members.iter().cloned());
+        let mut index = Self::default();
+        for ((object, identity), group) in members.into_iter().zip(groups) {
+            if let Some(object) = object.filter(|o| !o.provider.is_profile_scoped()) {
+                index
+                    .native
+                    .insert(super::matching::native_key(object), group);
+            }
+            if let Some(id) = identity {
+                index.choices.insert(id, group);
+            }
+        }
+        index
+    }
+
+    pub(crate) fn entry(&self, entry: &Entry) -> Option<SearchGroup> {
+        if let EntryAction::Track(key, track) = &entry.action
+            && let Some(id) = LikeIdentity::from_track(key, track)
+            && let Some(group) = self.choices.get(&id)
+        {
+            return Some(SearchGroup::Confirmed(*group));
+        }
+        self.object(entry.object()?)
+    }
+
+    pub(crate) fn object(&self, object: ObjectRef) -> Option<SearchGroup> {
+        if object.provider.is_profile_scoped()
+            || object.kind == ObjectKind::Playlist
+            || !object.is_valid()
+        {
+            return None;
+        }
+        let object = super::matching::native_key(object);
+        Some(match self.native.get(&object) {
+            Some(group) => SearchGroup::Confirmed(*group),
+            None => SearchGroup::Native(object.provider.as_str(), object.kind.path(), object.id),
+        })
+    }
+}
 
 #[derive(Clone, Debug)]
 pub(crate) struct PublicEvidence {

@@ -14,7 +14,10 @@ use crate::{
             PlaybackAction,
             detail::{
                 hero_motion::{HERO_ARTWORK_SPAN, cover_span, shared_artwork},
-                sticky_hero::{CollapsingMediaHero, HeroHeader, blend_hero_artwork},
+                sticky_hero::{
+                    CatalogPlayControl, CollapsingMediaHero, HeroHeader, blend_hero_artwork,
+                    catalog_hero_actions,
+                },
             },
             detail_style::{self, HeroSize},
         },
@@ -23,7 +26,6 @@ use crate::{
 };
 
 const ACTION_EDGE: f32 = 32.;
-const ACTION_GAP: f32 = 8.;
 
 impl MainView {
     pub(super) fn local_group_hero(
@@ -61,7 +63,7 @@ impl MainView {
                 .flex()
                 .items_center()
                 .gap(px(5.))
-                .child(crate::tr!("library.local-album"))
+                .child(crate::tr!("track.album"))
                 .when(!artist.trim().is_empty(), |row| {
                     row.child("·").child(entity_link::text(
                         div().min_w_0().truncate(),
@@ -74,7 +76,7 @@ impl MainView {
                         cx,
                     ))
                 }),
-            LibraryGroup::Artist(_) => div().child(crate::tr!("library.local-artist")),
+            LibraryGroup::Artist(_) => div().child(crate::music::ObjectKind::Artist.label()),
         };
         let (image, seed, radius) = match group {
             LibraryGroup::Album { .. } => (
@@ -103,7 +105,17 @@ impl MainView {
             .role(Role::Image)
             .aria_label(crate::tr!("library.local-artwork"))
             .child(artwork);
-        let cover = shared_artwork(cover, HERO_ARTWORK_SPAN, self.music_hero_motion());
+        let cover = shared_artwork(
+            detail_style::catalog_artwork_frame(
+                div().size_full().child(cover),
+                hero.artwork_size(),
+                radius,
+                hero.hero_light(),
+                high_contrast,
+            ),
+            HERO_ARTWORK_SPAN,
+            self.music_hero_motion(),
+        );
         let available = library
             .local_group_projection()
             .is_some_and(|generation| generation.results.downloaded > 0);
@@ -120,76 +132,79 @@ impl MainView {
         } else {
             crate::tr!("action.listen")
         };
-        let jump = self.library_jump_control(33, cx);
-        let jump_width = if jump.is_some() {
-            ACTION_EDGE + ACTION_GAP
-        } else {
-            0.
-        };
-        let actions = div()
-            .flex()
-            .items_center()
-            .gap(px(ACTION_GAP))
-            .when(available, |actions| {
-                actions
-                    .child(
-                        icons::hero_play_icon(
-                            "library-group-play",
-                            label,
-                            playing,
-                            hero.play_size(),
-                            29,
-                            if loading {
-                                GlyphState::Loading
-                            } else {
-                                GlyphState::Rest
-                            },
-                            cx,
-                        )
-                        .when(!loading, |control| {
-                            control.on_activate(cx.listener(move |view, _, _, cx| {
-                                if playing || paused {
-                                    view.player.update(cx, |bar, cx| {
-                                        bar.command(cx, Playback::toggle_pause)
-                                    });
-                                } else {
-                                    view.play_local_group(PlaybackAction::Play, cx);
-                                }
-                            }))
-                        }),
-                    )
-                    .child(
-                        icons::ghost_icon_button(
-                            "library-group-shuffle",
-                            crate::tr!("playlist.shuffle-play"),
-                            Glyph::Shuffle,
-                            false,
-                            ACTION_EDGE,
-                            30,
-                            true,
-                            cx,
-                        )
-                        .on_activate(cx.listener(|view, _, _, cx| {
-                            view.play_local_group(PlaybackAction::Shuffle, cx);
-                        })),
-                    )
-                    .child(
-                        icons::ghost_icon_button(
-                            "library-group-queue",
-                            crate::tr!("player.add-to-queue"),
-                            Glyph::Queue,
-                            false,
-                            ACTION_EDGE,
-                            32,
-                            true,
-                            cx,
-                        )
-                        .on_activate(cx.listener(|view, _, _, cx| {
-                            view.play_local_group(PlaybackAction::Append, cx);
-                        })),
-                    )
-            })
-            .children(jump);
+        let play_control = CatalogPlayControl::new(width - 2. * margin, hero.play_size());
+        let primary = (available || playing || loading).then(|| {
+            let play = play_control
+                .render(
+                    "library-group-play",
+                    label,
+                    playing,
+                    29,
+                    if loading {
+                        GlyphState::Loading
+                    } else {
+                        GlyphState::Rest
+                    },
+                    cx,
+                )
+                .when(!loading, |control| {
+                    control.on_activate(cx.listener(move |view, _, _, cx| {
+                        if playing || paused {
+                            view.player
+                                .update(cx, |bar, cx| bar.command(cx, Playback::toggle_pause));
+                        } else {
+                            view.play_local_group(PlaybackAction::Play, cx);
+                        }
+                    }))
+                });
+            (play_control, play.into_any_element())
+        });
+        let mut secondary = Vec::new();
+        if available {
+            secondary.push(
+                icons::ghost_icon_button(
+                    "library-group-shuffle",
+                    crate::tr!("playlist.shuffle-play"),
+                    Glyph::Shuffle,
+                    false,
+                    ACTION_EDGE,
+                    30,
+                    true,
+                    cx,
+                )
+                .on_activate(cx.listener(|view, _, _, cx| {
+                    view.play_local_group(PlaybackAction::Shuffle, cx);
+                }))
+                .into_any_element(),
+            );
+            secondary.push(
+                icons::ghost_icon_button(
+                    "library-group-queue",
+                    crate::tr!("player.add-to-queue"),
+                    Glyph::Queue,
+                    false,
+                    ACTION_EDGE,
+                    32,
+                    true,
+                    cx,
+                )
+                .on_activate(cx.listener(|view, _, _, cx| {
+                    view.play_local_group(PlaybackAction::Append, cx);
+                }))
+                .into_any_element(),
+            );
+        }
+        if let Some(jump) = self.library_jump_control(33, cx) {
+            secondary.push(jump.into_any_element());
+        }
+        let compact = width - 2. * margin < 700. || hero.play_size() < 50.;
+        let (actions, action_width) = catalog_hero_actions(
+            "library-group-secondary-actions",
+            self.glass_controls(cx),
+            compact,
+            primary,
+            secondary,
+        );
         let details = div()
             .text_size(px(13.))
             .text_color(detail_style::Ink::new(true, high_contrast).secondary)
@@ -204,11 +219,7 @@ impl MainView {
                 subtitle: Some(subtitle.into_any_element()),
                 width,
                 margin,
-                action_width: if available {
-                    hero.play_size() + 2. * (ACTION_EDGE + ACTION_GAP)
-                } else {
-                    0.
-                } + jump_width,
+                action_width,
                 high_contrast,
             },
             cover,

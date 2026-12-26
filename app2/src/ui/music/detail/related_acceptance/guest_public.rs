@@ -153,6 +153,18 @@ async fn verify(evidence: &Path, cx: &mut AsyncApp) -> gpui::Result<Value> {
     let (release, edition_tree, edition_artwork) =
         wait_card(window, &edition.link, evidence, "edition-tracklist", cx).await?;
     verify_controls(&edition_tree, &release)?;
+    press(window, "public-music-details", cx)?;
+    let expanded = snapshot(window, cx)?;
+    assert!(node(&expanded, "public-music-download").is_some());
+    let apple = crate::tr!("independent.apple-link");
+    assert_eq!(
+        nodes(&expanded)
+            .filter(|n| n["aria"]["label"] == apple)
+            .count(),
+        1
+    );
+    press(window, "public-music-details", cx)?;
+    verify_controls(&snapshot(window, cx)?, &release)?;
     let tracks: Vec<_> = release
         .related
         .iter()
@@ -293,14 +305,12 @@ async fn artwork_source_state(
 
 fn verify_controls(tree: &Value, page: &CatalogDetail) -> gpui::Result<()> {
     let apple = crate::tr!("independent.apple-link");
-    let header = format!("public-origin-{}-1", usize::MAX);
-    if node(tree, &header).is_none_or(|node| node["aria"]["label"] != apple)
-        || nodes(tree)
-            .filter(|node| node["aria"]["label"] == apple)
-            .count()
-            != 1
+    if node(tree, "public-music-details").is_none()
+        || node(tree, "public-music-rights").is_some()
+        || node(tree, "public-music-download").is_some()
+        || nodes(tree).any(|node| node["aria"]["label"] == apple)
     {
-        return Err(io::Error::other("Expected one Apple Music link in the card header").into());
+        return Err(io::Error::other("Unexpected source or download notice in the card").into());
     }
     let play = node(tree, "public-music-listen");
     if page.item.link.kind == ObjectKind::Album {
@@ -310,19 +320,6 @@ fn verify_controls(tree: &Value, page: &CatalogDetail) -> gpui::Result<()> {
         }
     } else if play.is_some() {
         return Err(io::Error::other("Unexpected artist playback action").into());
-    }
-    let notice = if play.is_some()
-        || nodes(tree).any(|n| {
-            n["element_id"]
-                .as_str()
-                .is_some_and(|id| id.contains("public-track-listen-"))
-        }) {
-        crate::tr!("independent.auto-download")
-    } else {
-        crate::tr!("independent.download-only")
-    };
-    if node(tree, "public-music-rights").is_none_or(|node| node["aria"]["label"] != notice) {
-        return Err(io::Error::other("Missing the short catalog notice").into());
     }
     let idle = crate::tr!("player.nothing-playing");
     let hint = crate::tr!("player.pick-track");

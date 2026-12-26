@@ -203,6 +203,14 @@ fn connected_pages(
         })?;
         let tree = capture(window, scene, &format!("{space}-{name}"), cx)?;
         check_hero(&tree, "music-object-title", "music-object-artwork");
+        for id in [
+            "music-release-source",
+            "music-track-source",
+            "music-artist-source",
+            "music-object-play",
+        ] {
+            assert!(node(&tree, id).is_none(), "{name}: {id}");
+        }
         if single {
             assert_eq!(
                 window.update(cx, |v, _, _| {
@@ -224,6 +232,7 @@ async fn public_pages(
 ) -> gpui::Result<()> {
     for (name, kind, resource, typed) in [
         ("track", ObjectKind::Track, "recording", None),
+        ("uncredited", ObjectKind::Track, "recording", None),
         ("artist", ObjectKind::Artist, "artist", None),
         (
             "album",
@@ -253,6 +262,9 @@ async fn public_pages(
             let mut hit = CatalogHit::new(link.clone(), TITLE.into());
             hit.artwork = Some(art::COVER.to_owned());
             hit.release_kind = typed;
+            if name == "track" {
+                hit.artists.push("Fixture".into());
+            }
             view.workspace
                 .routes
                 .push(Route::PublicMusic { link: link.clone() });
@@ -261,10 +273,10 @@ async fn public_pages(
                 Some(Ok(CatalogDetail {
                     item: hit,
                     related: if kind == ObjectKind::Album {
-                        vec![CatalogHit::new(
-                            public_recording(),
-                            "Трек с точной связью".into(),
-                        )]
+                        let mut row =
+                            CatalogHit::new(public_recording(), "Трек с точной связью".into());
+                        row.artists.push("Fixture".into());
+                        vec![row]
                     } else {
                         vec![]
                     },
@@ -301,19 +313,27 @@ async fn public_pages(
             node(&tree, "public-music-kind").and_then(|n| n["aria"]["label"].as_str()),
             Some(kind_label)
         );
-        let notice = if kind == ObjectKind::Artist {
-            crate::tr!("independent.download-only")
-        } else {
-            crate::tr!("independent.auto-download")
-        };
-        assert_eq!(
-            node(&tree, "public-music-rights").unwrap()["aria"]["label"],
-            notice
-        );
+        for id in [
+            "public-music-rights",
+            "public-music-facts",
+            "public-music-artwork-source",
+            "public-track-original-0",
+            "public-music-download",
+            "native-catalog-page",
+            "native-watch-progress",
+            "native-watch-unknown",
+        ] {
+            assert!(node(&tree, id).is_none());
+        }
+        assert!(node(&tree, "public-music-details").is_some_and(clickable));
         let play = node(&tree, "public-music-listen");
-        assert_eq!(play.is_some(), kind == ObjectKind::Track);
+        assert_eq!(play.is_some(), name == "track");
+        assert_eq!(
+            node(&tree, "public-music-availability").is_some(),
+            name == "uncredited"
+        );
         let track = match kind {
-            ObjectKind::Track => Some((play.unwrap(), TITLE)),
+            ObjectKind::Track => play.map(|button| (button, TITLE)),
             ObjectKind::Album => Some((
                 node(&tree, "public-track-listen-0").unwrap(),
                 "Трек с точной связью",
@@ -326,13 +346,26 @@ async fn public_pages(
                 button["aria"]["label"],
                 crate::trf!("acq.listen-named", name = title)
             );
-            assert_eq!(button["aria"]["description"], notice);
+            assert_eq!(
+                button["aria"]["description"],
+                crate::tr!("independent.auto-download")
+            );
         }
         for id in ["music-object-play", "native-play-local"] {
             assert!(node(&tree, id).is_none());
         }
     }
     if scene.name == "wide" {
+        press(window, "public-music-details", cx)?;
+        let expanded = super::unified_artist::snapshot(window, cx)?;
+        for id in [
+            "public-music-download",
+            "public-track-original-0",
+            "native-catalog-page",
+        ] {
+            assert!(node(&expanded, id).is_some_and(clickable), "{id}");
+        }
+        press(window, "public-music-details", cx)?;
         let dest = public_recording();
         press(window, &format!("public-music-related-0-{}", dest.url), cx)?;
         let target = Route::PublicMusic { link: dest };
@@ -405,6 +438,7 @@ async fn local_pages(
         .await?;
         let local = capture(window, scene, &format!("{space}-local-track-{exists}"), cx)?;
         check_hero(&local, "music-object-title", "music-object-artwork");
+        assert!(node(&local, "music-track-source").is_none());
         if !exists {
             assert!(node(&local, "music-object-play").is_none_or(|n| !clickable(n)));
         }
@@ -418,6 +452,7 @@ async fn local_pages(
     .await?;
     let empty = capture(window, scene, &format!("{space}-local-playlist"), cx)?;
     check_hero(&empty, "playlist-title", "playlist-hero-artwork");
+    assert!(node(&empty, "playlist-play").is_none());
     Ok(())
 }
 

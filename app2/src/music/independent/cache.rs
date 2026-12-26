@@ -77,12 +77,17 @@ pub(super) fn project_relations(rows: &mut [(usize, CatalogHit)], market: &str) 
     let mut relations = std::collections::BTreeMap::new();
     for page in pages {
         for target in &page.sources {
-            if CatalogSource::from_link(target) == Some(CatalogSource::Discogs)
+            if (CatalogSource::from_link(target) == Some(CatalogSource::Discogs)
+                || page.link.kind == ObjectKind::Artist
+                    && matches!(
+                        CatalogSource::from_link(target),
+                        Some(CatalogSource::ITunes | CatalogSource::Deezer)
+                    ))
                 && target.kind == page.link.kind
                 && rank::grouped(target) == rank::grouped(&page.link)
             {
                 let owner = relations
-                    .entry(target.url.as_str())
+                    .entry((target.platform.as_str(), target.id.as_str()))
                     .or_insert(Some((&page.link, target)));
                 if owner.is_some_and(|(link, _)| *link != page.link) {
                     *owner = None;
@@ -92,7 +97,7 @@ pub(super) fn project_relations(rows: &mut [(usize, CatalogHit)], market: &str) 
     }
     for (owner, target) in relations.into_values().flatten() {
         if let Some((_, row)) = rows.iter_mut().find(|(_, row)| row.link == *owner)
-            && !row.sources.contains(target)
+            && !row.sources.iter().any(|link| link.same_address(target))
         {
             row.sources.push(target.clone());
         }
@@ -147,7 +152,10 @@ fn perform(
             {
                 let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
                 if key.generation == EPOCH.load(Ordering::Relaxed) {
-                    let ttl = if matches!(data,Payload::Search(hits) if hits.is_empty())
+                    let ttl = if matches!(data,Payload::Search(hits) if hits.is_empty()
+                        || key.source == CatalogSource::MusicBrainz
+                        && matches!(key.op,Operation::Search(ObjectKind::Artist,_))
+                        && hits.iter().all(|hit| hit.sources.is_empty()))
                         || matches!(data,Payload::Detail(detail) if detail.partial)
                     {
                         45

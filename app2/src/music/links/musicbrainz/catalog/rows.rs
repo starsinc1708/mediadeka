@@ -105,14 +105,23 @@ pub(super) fn hit(entity: Entity, row: &Value) -> Option<CatalogHit> {
                 && relation["ended"] == false
                 && matches!(
                     relation["type"].as_str(),
-                    Some("free streaming" | "streaming music" | "purchase for download")
+                    Some(
+                        "free streaming"
+                            | "streaming"
+                            | "streaming music"
+                            | "purchase for download"
+                    )
                 )
                 && let Some(link) = relation["url"]["resource"]
                     .as_str()
                     .and_then(crate::model::public_link)
                 && matches!(link.platform.as_str(), "deezer" | "apple-music")
                 && link.kind == crate::model::ObjectKind::Artist
-                && !item.sources.contains(&link)
+                && link
+                    .id
+                    .parse::<u64>()
+                    .is_ok_and(|id| id > 0 && id.to_string() == link.id)
+                && !item.sources.iter().any(|other| other.same_address(&link))
             {
                 item.sources.push(link);
             }
@@ -307,10 +316,14 @@ mod discovery_tests {
         let id = "494e8d09-f85b-4543-892f-a5096aed1cd4";
         let artist=hit(Entity::Artist,&json!({"id":id,"name":"Mariah Carey","relations":[
             {"type":"free streaming","target-type":"url","ended":false,"url":{"resource":"https://www.deezer.com/artist/65"}},
+            {"type":"streaming","target-type":"url","ended":false,"url":{"resource":"https://music.apple.com/au/artist/123"}},
+            {"type":"streaming","target-type":"url","ended":false,"url":{"resource":"https://music.apple.com/us/artist/123"}},
+            {"type":"streaming","target-type":"url","ended":false,"url":{"resource":"https://music.apple.com/us/artist/0"}},
             {"type":"free streaming","target-type":"url","ended":true,"url":{"resource":"https://www.deezer.com/artist/66"}},
             {"type":"free streaming","target-type":"url","ended":false,"url":{"resource":"https://www.deezer.com/track/67"}}
         ]})).unwrap();
-        assert_eq!(artist.sources.len(), 1);
+        assert_eq!(artist.sources.len(), 2);
+        assert_eq!(artist.sources[1].id, "123");
         assert_eq!(artist.sources[0].id, "65");
         let group=hit(Entity::Group,&json!({"id":id,"title":"Collection","primary-type":"Album","secondary-types":["Compilation"]})).unwrap();
         assert_eq!(group.edition.as_deref(), Some("Compilation"));

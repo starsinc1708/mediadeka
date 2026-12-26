@@ -17,7 +17,8 @@ use gpui::{Context, Div, div, prelude::*, px};
 pub(in crate::ui::music) struct NativePage {
     pub(super) shelves: [Option<crate::ui::music::Request>; 4],
     pub(super) more: bool,
-    incomplete: bool,
+    pub(super) incomplete: bool,
+    pub(super) details_open: bool,
     saved_ms: Option<i64>,
     error: Option<CatalogError>,
 }
@@ -79,6 +80,7 @@ impl MainView {
                 match result {
                     Ok(mut snapshot) => {
                         let mut next = NativePage::from_info(NativePage::info(&snapshot));
+                        next.details_open = view.music.native_page.details_open;
                         next.shelves = std::mem::take(&mut view.music.native_page.shelves);
                         next.shelves[independent::Shelf::Albums as usize] = None;
                         view.music.native_page = next;
@@ -130,6 +132,10 @@ impl MainView {
         };
         let link = link.clone();
         let pending = self.music_request_pending();
+        let show_actions = state.details_open || state.more || pending || state.error.is_some();
+        if !show_actions && !state.incomplete {
+            return None;
+        }
         let button = self
             .watch_button("native-catalog-page", label, cx)
             .disabled(pending)
@@ -144,30 +150,32 @@ impl MainView {
                 .flex()
                 .flex_col()
                 .gap(px(space::XS))
-                .child(
-                    div()
-                        .min_w_0()
-                        .flex()
-                        .flex_wrap()
-                        .gap(px(space::XS))
-                        .child(button)
-                        .when(pending, |bar| {
-                            bar.child(
-                                self.watch_button(
-                                    "native-catalog-cancel",
-                                    crate::tr!("action.cancel"),
-                                    cx,
+                .when(show_actions, |panel| {
+                    panel.child(
+                        div()
+                            .min_w_0()
+                            .flex()
+                            .flex_wrap()
+                            .gap(px(space::XS))
+                            .child(button)
+                            .when(pending, |bar| {
+                                bar.child(
+                                    self.watch_button(
+                                        "native-catalog-cancel",
+                                        crate::tr!("action.cancel"),
+                                        cx,
+                                    )
+                                    .on_click(cx.listener(
+                                        |v, _, _, cx| {
+                                            v.music.request = None;
+                                            cx.notify();
+                                        },
+                                    )),
                                 )
-                                .on_click(cx.listener(
-                                    |v, _, _, cx| {
-                                        v.music.request = None;
-                                        cx.notify();
-                                    },
-                                )),
-                            )
-                        }),
-                )
-                .children(date.map(|date| {
+                            }),
+                    )
+                })
+                .children(date.filter(|_| state.details_open).map(|date| {
                     status(
                         "native-catalog-saved",
                         crate::trf!("watch.saved-date", date),

@@ -90,7 +90,7 @@ impl MatchLinks {
     }
 }
 
-fn native_key(mut object: ObjectRef) -> ObjectRef {
+pub(super) fn native_key(mut object: ObjectRef) -> ObjectRef {
     if object.provider == ProviderId::YandexMusic
         && object.kind == ObjectKind::Track
         && object.id.contains(':')

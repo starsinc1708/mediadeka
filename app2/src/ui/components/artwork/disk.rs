@@ -64,20 +64,33 @@ pub(super) struct EntryImage {
     pub(super) receipt: Receipt,
 }
 
+const PUBLIC_CATALOG: &str = "public-catalog";
+
+fn directories() -> impl Iterator<Item = &'static str> {
+    ProviderId::ALL
+        .into_iter()
+        .map(ProviderId::as_str)
+        .chain([PUBLIC_CATALOG])
+}
+
+fn namespace(url: &str) -> Option<&'static str> {
+    artwork_provider(url)
+        .map(ProviderId::as_str)
+        .or_else(|| super::http::catalog_source(url).then_some(PUBLIC_CATALOG))
+}
+
 pub(super) fn path(profile_directory: &Path, url: &str, larger: Option<&str>) -> Option<PathBuf> {
-    let provider = artwork_provider(url)?;
+    let provider = namespace(url)?;
     let mut hash = Sha256::new();
     hash.update(url.as_bytes());
     if let Some(larger) = larger {
-        if artwork_provider(larger) != Some(provider) {
+        if provider == PUBLIC_CATALOG || namespace(larger) != Some(provider) {
             return None;
         }
         hash.update(b"\0");
         hash.update(larger.as_bytes());
     }
-    let directory = profile_directory
-        .join(ARTWORK_DIRECTORY)
-        .join(provider.as_str());
+    let directory = profile_directory.join(ARTWORK_DIRECTORY).join(provider);
     Some(directory.join(format!("{:x}.cover", hash.finalize())))
 }
 
@@ -288,9 +301,8 @@ fn cache_root(path: &Path) -> Option<&Path> {
         return None;
     }
     let name = provider.file_name()?;
-    ProviderId::ALL
-        .into_iter()
-        .any(|provider| name == OsStr::new(provider.as_str()))
+    directories()
+        .any(|provider| name == OsStr::new(provider))
         .then_some(root)
 }
 
@@ -489,9 +501,8 @@ fn visit_managed_files(
     root: &Path,
     mut visit: impl FnMut(&Path) -> io::Result<bool>,
 ) -> io::Result<u64> {
-    let folders = ProviderId::ALL
-        .into_iter()
-        .map(|provider| (root.join(provider.as_str()), "cover"))
+    let folders = directories()
+        .map(|provider| (root.join(provider), "cover"))
         .chain([(root.join(BLOB_DIRECTORY), "blob"), (root.to_owned(), "")]);
     let mut bytes = 0;
     for (folder, extension) in folders {
@@ -584,9 +595,9 @@ fn prune_directory(
 
 fn evict(root: &Path, published: &Path, blob: &Path, budget: u64) {
     let mut live = prune_directory(&root.join(BLOB_DIRECTORY), "blob", MAX_BLOBS, blob);
-    for provider in ProviderId::ALL {
+    for provider in directories() {
         live.extend(prune_directory(
-            &root.join(provider.as_str()),
+            &root.join(provider),
             "cover",
             MAX_FILES,
             published,
