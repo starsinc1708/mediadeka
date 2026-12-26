@@ -1,3 +1,5 @@
+#[cfg(test)]
+mod acceptance;
 mod appearance;
 mod assets;
 mod autoplay;
@@ -151,6 +153,7 @@ pub fn run_desktop() {
                         .spawn(|| {
                             if let Ok(dir) = crate::storage::Store::profile_directory() {
                                 let _ = crate::acquisition::kick(&dir);
+                                let _ = crate::acquisition::resume_open_downloads();
                             }
                         })
                         .await;

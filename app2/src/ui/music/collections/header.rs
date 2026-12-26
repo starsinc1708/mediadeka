@@ -524,6 +524,24 @@ impl MainView {
                                     })),
                             )
                         })
+                        .when(all && tab != LibraryTab::Playlists, |actions| {
+                            actions.child(
+                                ControlVariant::SecondaryButton
+                                    .text_button(
+                                        Button::new(
+                                            "library-find-music",
+                                            crate::tr!("library.find-music"),
+                                        )
+                                        .variant(Variant::Default)
+                                        .size(Size::Sm)
+                                        .tab_order(48),
+                                        self.glass_controls(cx),
+                                    )
+                                    .on_click(cx.listener(|view, _, window, cx| {
+                                        view.focus_global_search(window, cx);
+                                    })),
+                            )
+                        })
                         .when(
                             !local && (tab != LibraryTab::Playlists || !all),
                             |actions| {
@@ -612,7 +630,12 @@ impl MainView {
                 cx,
             ),
             ContentPresentation::Blocking(_) | ContentPresentation::Retained(_) if retry => {
-                let message = if retry_sources.is_empty() {
+                let message = if retry_sources
+                    .iter()
+                    .any(|(_, (error, _))| error == crate::tr!("library.collection-incomplete"))
+                {
+                    crate::tr!("library.collection-incomplete").to_owned()
+                } else if retry_sources.is_empty() {
                     crate::tr!("library.refresh-read-error").to_owned()
                 } else {
                     crate::trf!(

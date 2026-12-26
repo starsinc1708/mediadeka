@@ -377,13 +377,18 @@ impl MainView {
                                     )
                                 }),
                         )
-                        .child(self.reveal_sidebar_focus(
-                            "home-downloads",
-                            self.downloads_link(compact, sidebar, cx),
-                        ))
+                        .when(full, |nav| {
+                            nav.child(self.reveal_sidebar_focus(
+                                "home-downloads",
+                                self.downloads_link(compact, sidebar, cx),
+                            ))
+                        })
                         .when_some(pinned, |nav, pinned| nav.child(pinned))
                         .when(!self.has_pins(), |nav| nav.child(div().flex_1().min_h_0())),
                 )
+            })
+            .when(!video && !full, |nav| {
+                nav.child(self.downloads_link(compact, sidebar, cx))
             })
             .when(!video, |nav| {
                 nav.children(
@@ -713,6 +718,8 @@ mod tests {
                 <= visual.debug_bounds("home-settings").unwrap().top()
         };
         assert!(visual.debug_bounds("home-accounts").is_none());
+        let downloads = visual.debug_bounds("home-downloads").unwrap();
+        assert!(downloads.bottom() <= visual.debug_bounds("sidebar-space-switcher").unwrap().top());
         let start = visual.debug_bounds("home-history").unwrap().center();
         visual.simulate_click(start, Modifiers::default());
         visual.simulate_keystrokes("tab tab");
@@ -726,6 +733,7 @@ mod tests {
             })
             .unwrap();
         assert!(downloads_offset > px(0.));
+        assert_eq!(visual.debug_bounds("home-downloads").unwrap(), downloads);
         assert!(
             visual.debug_bounds("home-downloads").unwrap().bottom()
                 <= visual.debug_bounds("sidebar-space-switcher").unwrap().top()

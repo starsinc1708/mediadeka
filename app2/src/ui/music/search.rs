@@ -347,12 +347,16 @@ fn public_request_intent(
     independent_scope: bool,
     explicitly_submitted: bool,
 ) -> bool {
-    public_text_query(kind, query)
-        && independent_scope
-        && (explicitly_submitted
-            || (matches!(route, Route::Search { query: text, .. } if text == query)
-                && matches!(state, PageState::Search(location)
-                    if location.independent_requested && &location.session == session)))
+    if !independent_scope {
+        return false;
+    }
+    if explicitly_submitted {
+        return public_text_query(kind, query);
+    }
+    matches!(route, Route::Search { query: text, .. } if text == query)
+        && matches!(state, PageState::Search(location)
+            if location.independent_requested && &location.session == session)
+        && (kind == ObjectKind::Playlist || public_text_query(kind, query))
 }
 
 fn rebase_independent_search(location: &mut SearchLocation, session: &SearchSession) -> bool {
@@ -1093,6 +1097,64 @@ impl MainView {
                         }),
                     ),
             )
+            .when(
+                search.kind == ObjectKind::Playlist && search.independent_scope,
+                |page| {
+                    page.child(status(
+                        "music-playlist-scope",
+                        crate::tr!("search.playlists-scope"),
+                    ))
+                },
+            )
+            .when(
+                search.results_expired || has_results && (search.partial_sources || search.failed),
+                |page| {
+                    page.child(status(
+                        "public-catalog-status",
+                        if search.results_expired {
+                            crate::tr!("independent.expired")
+                        } else {
+                            crate::tr!("search.partial-results")
+                        },
+                    ))
+                },
+            )
+            .when(
+                !pending
+                    && !link
+                    && (search.failed || search.partial_sources || search.results_expired)
+                    && self.workspace.search.text(cx).trim() == query,
+                |page| {
+                    let kind = search.kind;
+                    let submitted = query.clone();
+                    page.child(
+                        div().flex().child(
+                            ControlVariant::SecondaryButton
+                                .text_button(
+                                    Button::new(
+                                        "music-search-retry",
+                                        crate::tr!("search.retry-results"),
+                                    )
+                                    .variant(Variant::Light)
+                                    .tab_order(28),
+                                    controls,
+                                )
+                                .on_click(cx.listener(move |view, _, _, cx| {
+                                    if same_catalog_search(
+                                        view.workspace.routes.current(),
+                                        kind,
+                                        &submitted,
+                                    ) && view.workspace.search.text(cx).trim() == submitted
+                                        && !view.global_search_pending()
+                                    {
+                                        view.focus_workspace_page();
+                                        view.restart_catalog_search(kind, submitted.clone(), cx);
+                                    }
+                                })),
+                        ),
+                    )
+                },
+            )
             .when(query.trim().is_empty(), |page| {
                 page.child(status(
                     "music-search-prompt",
@@ -1123,7 +1185,7 @@ impl MainView {
                         } else {
                             crate::tr!("search.empty")
                         },
-                        Some(crate::tr!("search.try-another")),
+                        (!search.partial_sources).then(|| crate::tr!("search.try-another")),
                         IconName::Search,
                         cx,
                     ))
@@ -1415,19 +1477,6 @@ impl MainView {
                     cx,
                 )
             }))
-            .when(
-                search.results_expired || has_results && (search.partial_sources || search.failed),
-                |page| {
-                    page.child(status(
-                        "public-catalog-status",
-                        if search.results_expired {
-                            crate::tr!("independent.expired")
-                        } else {
-                            crate::tr!("search.partial-results")
-                        },
-                    ))
-                },
-            )
             .when(
                 pending
                     && search.saved.is_empty()
@@ -1794,6 +1843,47 @@ mod independent_query_tests {
         }
         assert!(!rebase_independent_search(&mut strict_location, &None));
         assert_eq!(strict_location.sources, Some(scopes));
+    }
+
+    #[test]
+    fn submitted_search_survives_two_playlist_round_trips_without_public_playlist_requests() {
+        let query = "ILLIT";
+        let mut route = Route::Search {
+            kind: ObjectKind::Track,
+            query: query.into(),
+        };
+        let mut state = PageState::Search(SearchLocation {
+            independent_requested: true,
+            independent_scope: true,
+            ..Default::default()
+        });
+        for kind in [
+            ObjectKind::Artist,
+            ObjectKind::Playlist,
+            ObjectKind::Artist,
+            ObjectKind::Playlist,
+            ObjectKind::Album,
+        ] {
+            let intent = public_request_intent(&route, &state, &None, kind, query, true, false);
+            assert!(intent);
+            assert!(!public_request_intent(
+                &route, &state, &None, kind, "changed", true, false
+            ));
+            let location = SearchLocation {
+                independent_scope: true,
+                independent_requested: intent,
+                ..Default::default()
+            };
+            assert_eq!(
+                requests_public_catalog(&location, &None, kind, query),
+                kind != ObjectKind::Playlist
+            );
+            route = Route::Search {
+                kind,
+                query: query.into(),
+            };
+            state = PageState::Search(location);
+        }
     }
 
     #[test]
