@@ -6,7 +6,8 @@ param(
     [switch]$BuildTorrentWorkerCandidate,
     [switch]$WithTorrentWorker,
     [string]$TorrentWorkerDependencyToolchain,
-    [string]$BetaInstallerCompiler
+    [string]$BetaInstallerCompiler,
+    [string]$LocalLibmpvDll
 )
 
 $ErrorActionPreference = 'Stop'
@@ -108,7 +109,7 @@ if ($BetaInstallerCompiler -and (Test-Path -LiteralPath $packagePath)) {
     throw 'Use a fresh output directory for the Beta installer.'
 }
 $package = (New-Item -ItemType Directory -Force -Path $packagePath).FullName
-$libmpv = & (Join-Path $PSScriptRoot 'Get-Libmpv.ps1') -OutputDirectory $package
+$libmpv = & (Join-Path $PSScriptRoot 'Get-Libmpv.ps1') -OutputDirectory $package -LocalDll $LocalLibmpvDll
 $mediaSourcesName = "$name-media-sources"
 New-Item -ItemType Directory -Force -Path (Join-Path $package 'licenses') | Out-Null
 $files = [ordered]@{
