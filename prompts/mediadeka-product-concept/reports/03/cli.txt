@@ -1,0 +1,9 @@
+8AF1D2DA6107A924169A105C64EBB6A8B18F23652D52CB336F5040DB503A9E31
+2026-12-26T09:18:29.3291984+04:00
+exit=0
+{
+  "command": "export",
+  "path": "C:\\git\\mediadeka-open\\.worktrees\\concept26-03/a03.json",
+  "bytes": 760,
+  "partial": false
+}
