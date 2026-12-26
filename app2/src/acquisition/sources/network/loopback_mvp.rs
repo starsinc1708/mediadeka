@@ -10,10 +10,15 @@ use librqbit::{ListenerOptions, Session, SessionOptions};
 use super::{list_open_downloads, queue_open_magnet};
 use crate::storage::Store;
 
-static PEER: OnceLock<SocketAddr> = OnceLock::new();
+static PEER: OnceLock<(SocketAddr, String)> = OnceLock::new();
 
 pub(super) fn peer() -> Option<SocketAddr> {
-    PEER.get().copied()
+    PEER.get().map(|(addr, _)| *addr)
+}
+
+pub(super) fn permits(magnet: &str) -> bool {
+    PEER.get()
+        .is_some_and(|(addr, expected)| addr.ip().is_loopback() && expected == magnet)
 }
 
 pub(super) fn options() -> SessionOptions {
@@ -75,8 +80,8 @@ fn local_magnet_imports_one_verified_file() {
     });
     let addr = session.listen_addr().unwrap();
     assert!(addr.ip().is_loopback());
-    PEER.set(addr).unwrap();
     let magnet = torrent.as_magnet().to_string();
+    PEER.set((addr, magnet.clone())).unwrap();
     let started = Instant::now();
     let queued = queue_open_magnet(&magnet).unwrap();
     let item = loop {

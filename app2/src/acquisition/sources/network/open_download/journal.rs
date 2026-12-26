@@ -14,6 +14,22 @@ pub(super) enum Source {
     },
 }
 
+impl Source {
+    // The open journal contains locators, never grants. Approved originals
+    // are admitted separately via accept_search_hit and its checked preview.
+    pub(super) fn allowed(&self) -> bool {
+        #[cfg(test)]
+        match self {
+            Self::Magnet(value) => super::super::loopback_mvp::permits(value),
+            Self::Http { url, .. } => url::Url::parse(url).is_ok_and(|parsed| {
+                parsed.scheme() == "http" && parsed.host_str() == Some("127.0.0.1")
+            }),
+        }
+        #[cfg(not(test))]
+        false
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Job {
     pub view: OpenDownload,

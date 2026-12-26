@@ -24,7 +24,7 @@ use crate::{
 };
 
 use super::{
-    TorrentSearchQuery, open_index,
+    TorrentSearchQuery,
     torrent_search::{OpenDownload, OpenServiceError},
 };
 use journal::{Job, Source};
@@ -42,7 +42,14 @@ pub(super) fn search(
     ids: &TargetIds,
     start: Instant,
 ) -> Result<OpenDownload, OpenServiceError> {
+    // A query alone carries neither an approved source nor a file selection.
     enqueue(query, ids, Vec::new(), start)
+}
+
+const UNAPPROVED: &str = "Select and approve an original before downloading";
+
+fn allowed(sources: &[Source]) -> bool {
+    !sources.is_empty() && sources.iter().all(Source::allowed)
 }
 
 fn enqueue(
@@ -51,6 +58,9 @@ fn enqueue(
     sources: Vec<Source>,
     start: Instant,
 ) -> Result<OpenDownload, OpenServiceError> {
+    if !allowed(&sources) {
+        return Err(OpenServiceError::Invalid(UNAPPROVED.into()));
+    }
     let store = Store::open_default().map_err(|e| OpenServiceError::Unavailable(err(e)))?;
     submit(&store, query, ids, sources, start).map_err(OpenServiceError::Unavailable)
 }
@@ -77,6 +87,9 @@ fn prepare(
     sources: Vec<Source>,
 ) -> Result<(Job, bool), String> {
     let (mut job, created) = journal::insert(store, query, ids, sources)?;
+    if !allowed(&job.sources) {
+        return Err(UNAPPROVED.into());
+    }
     if created || !matches!(job.view.state.as_str(), "failed" | "finished") {
         return Ok((job, created));
     }
@@ -138,11 +151,6 @@ fn restart(store: &Store, job: &mut Job) {
     if !retry_import {
         job.next_attempt();
         job.cursor = 0;
-        if job.query() != TorrentSearchQuery::default()
-            && matches!(job.sources.first(), Some(Source::Magnet(_)))
-        {
-            job.sources.clear();
-        }
     }
     job.generation += 1;
     job.view.reason = None;
@@ -203,9 +211,14 @@ fn recover_jobs(
 ) -> Result<(), String> {
     let mut result = Ok(());
     for row in journal::scan(store, None)? {
-        let next = row.and_then(|job| {
+        let next = row.and_then(|mut job| {
             if matches!(job.view.state.as_str(), "paused" | "failed" | "finished") {
                 Ok(())
+            } else if !allowed(&job.sources) {
+                job.view.download_rate = 0;
+                job.view.imported = false;
+                job.view.reason = Some("unapproved".into());
+                job.save(store, "failed")
             } else {
                 start(job)
             }
@@ -247,6 +260,7 @@ fn change(store: &Store, id: &str, action: &str) -> Result<bool, String> {
             cancel_before(id, job.generation);
             return Ok(true);
         }
+        ("retry" | "resume", _) if !allowed(&job.sources) => return Ok(false),
         ("retry", "failed") => restart(store, &mut job),
         ("resume", "paused") => job.generation += 1,
         _ => return Ok(false),
@@ -332,7 +346,7 @@ fn schedule(store: Store, mut job: Job, start: Instant) -> Result<(), String> {
                 job.view.download_rate = 0;
                 job.view.imported = false;
                 job.view.reason = Some(match reason.as_str() {
-                    "not_found" | "search" | "timeout" | "stalled" | "transfer" | "import" => {
+                    "not_found" | "unapproved" | "timeout" | "stalled" | "transfer" | "import" => {
                         reason
                     }
                     _ => "storage".into(),
@@ -355,34 +369,11 @@ fn schedule(store: Store, mut job: Job, start: Instant) -> Result<(), String> {
 }
 
 fn run(store: &Store, job: &mut Job, stop: &AtomicBool, start: Instant) -> Result<(), String> {
-    if job.sources.is_empty() {
-        if start.elapsed() >= Duration::from_secs(10) {
-            return Err("timeout".into());
-        }
-        job.save(store, "searching")?;
-        let query = job.query();
-        let hits =
-            open_index::search_queued(&query, stop, Some("maximum"), start).map_err(|_| {
-                if start.elapsed() >= Duration::from_secs(10) {
-                    "timeout"
-                } else {
-                    "search"
-                }
-            })?;
-        job.sources = open_index::automatic_magnets(&query, &hits)
-            .into_iter()
-            .filter(|s| valid_magnet(s))
-            .take(3)
-            .map(Source::Magnet)
-            .collect();
-        if job.sources.is_empty() {
-            return Err(if start.elapsed() >= Duration::from_secs(10) {
-                "timeout"
-            } else {
-                "not_found"
-            }
-            .into());
-        }
+    if job.sources.is_empty() && start.elapsed() >= Duration::from_secs(10) {
+        return Err("timeout".into());
+    }
+    if !allowed(&job.sources) {
+        return Err("unapproved".into());
     }
     let downloads = private_dir(&store.directory().join("downloads"))?;
     let parent = private_dir(&downloads.join(&job.view.id))?;
