@@ -131,7 +131,11 @@ impl MainView {
     fn queue_open_request(&mut self, cx: &mut Context<Self>) {
         if let Some(request) = self.acquisition.request.as_ref() {
             let query = request.query();
-            self.submit_open_download(move || acquisition::queue_open_download(&query).ok(), cx);
+            let enqueued = std::time::Instant::now();
+            self.submit_open_download(
+                move || acquisition::queue_open_download(&query, enqueued).ok(),
+                cx,
+            );
         }
     }
 
@@ -152,7 +156,7 @@ impl MainView {
                 view.acquisition.discovery.open_message = Some(match result {
                     Some(download) => {
                         view.refresh_open_downloads(cx);
-                        crate::trf!("acq.public-download-queued", name = download.name)
+                        Self::open_download_message(&download)
                     }
                     None => crate::tr!("acq.public-download-failed").into(),
                 });

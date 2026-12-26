@@ -139,6 +139,8 @@ impl MainView {
             QueueStatus::Loading => Some((crate::tr!("acq.queue-loading"), Tone::Neutral)),
             QueueStatus::Empty
                 if pane.discovery.downloads.failed
+                    || pane.discovery.downloads.recovery_failed
+                    || pane.discovery.downloads.recovery.is_some()
                     || !pane.discovery.downloads.items.is_empty()
                     || pane.discovery.downloads.updated_ms.is_none() =>
             {
@@ -330,6 +332,44 @@ impl MainView {
             })
     }
 
+    pub(in crate::ui) fn open_download_message(item: &OpenDownload) -> String {
+        let (label, _) = open_status(item);
+        if item.name.is_empty() {
+            label.to_owned()
+        } else {
+            format!("{label} · {}", item.name)
+        }
+    }
+
+    pub(in crate::ui) fn recover_open_downloads(&mut self, cx: &mut Context<Self>) {
+        let queue = &mut self.acquisition.discovery.downloads;
+        if queue.recovery.is_some() {
+            return;
+        }
+        queue.recovery = Some(cx.spawn(async move |view, cx| {
+            let result = runtime::disk()
+                .spawn(crate::acquisition::resume_open_downloads)
+                .await;
+            let _ = view.update(cx, |view, cx| {
+                let queue = &mut view.acquisition.discovery.downloads;
+                queue.recovery = None;
+                queue.recovery_failed = result.is_err();
+                view.player.update(cx, |bar, cx| {
+                    if result.is_err() {
+                        bar.show_notice(crate::tr!("acq.open-recovery-failed").into(), cx);
+                    } else {
+                        bar.clear_localized_notice("acq.open-recovery-failed", cx);
+                    }
+                });
+                if view.workspace.on_settings() {
+                    view.refresh_open_downloads(cx);
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
     pub(in crate::ui) fn refresh_open_downloads(&mut self, cx: &mut Context<Self>) {
         self.acquisition.discovery.downloads.reset();
         self.poll_open_downloads(cx);
@@ -414,6 +454,32 @@ impl MainView {
         let queue = &self.acquisition.discovery.downloads;
         let glass = self.glass_controls(cx);
         let mut section = presentation::stack();
+        if queue.recovery.is_some() {
+            section = section.child(presentation::state(
+                "acq-open-recovering",
+                crate::tr!("acq.open-recovering"),
+                Tone::Neutral,
+                cx,
+            ));
+        } else if queue.recovery_failed {
+            section = section
+                .child(presentation::state(
+                    "acq-open-recovery-error",
+                    crate::tr!("acq.open-recovery-failed"),
+                    Tone::Error,
+                    cx,
+                ))
+                .child(
+                    action(
+                        glass,
+                        "acq-open-recover".into(),
+                        crate::tr!("acq.open-recover"),
+                        1288,
+                        editable,
+                    )
+                    .on_click(cx.listener(|view, _, _, cx| view.recover_open_downloads(cx))),
+                );
+        }
         if queue.failed {
             let message = queue
                 .updated_ms
@@ -549,6 +615,39 @@ mod tests {
     use crate::localization::{Locale, activate};
 
     use super::{DownloadCommand as Command, JobState as State, progress_name, transfer_progress};
+
+    #[test]
+    fn existing_open_download_reports_its_actual_state() {
+        let mut item = super::OpenDownload {
+            name: "ILLIT".into(),
+            state: "finished".into(),
+            ..Default::default()
+        };
+        for locale in [Locale::Russian, Locale::English] {
+            activate(locale);
+            item.state = "finished".into();
+            item.imported = false;
+            assert!(
+                super::MainView::open_download_message(&item)
+                    .contains(crate::tr!("acq.open-unconfirmed"))
+            );
+            item.imported = true;
+            assert!(
+                super::MainView::open_download_message(&item).contains(crate::tr!("acq.imported"))
+            );
+            item.imported = false;
+            item.state = "paused".into();
+            assert!(
+                super::MainView::open_download_message(&item).contains(crate::tr!("acq.paused"))
+            );
+            item.state = "failed".into();
+            item.reason = Some("timeout".into());
+            assert!(
+                super::MainView::open_download_message(&item)
+                    .contains(crate::tr!("acq.open-timeout"))
+            );
+        }
+    }
 
     #[test]
     fn open_jobs_stop_polling_and_only_retry_failed_transfers() {

@@ -50,7 +50,21 @@ impl BulkUi {
     }
 }
 
+fn bulk_track_title(title: &str, albums_only: bool) -> Option<String> {
+    (!albums_only && !title.trim().is_empty()).then(|| title.trim().to_owned())
+}
+
 impl MainView {
+    pub(in crate::ui) fn open_album_bulk_acquisition(
+        &mut self,
+        title: String,
+        albums: Vec<PlaylistTrack>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_bulk_request(title, albums, true, window, cx);
+    }
+
     pub(in crate::ui) fn open_bulk_acquisition(
         &mut self,
         title: String,
@@ -58,7 +72,25 @@ impl MainView {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        if tracks.is_empty() || tracks.len() > 256 {
+        self.open_bulk_request(title, tracks, false, window, cx);
+    }
+
+    fn open_bulk_request(
+        &mut self,
+        title: String,
+        tracks: Vec<PlaylistTrack>,
+        albums_only: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let enqueued = std::time::Instant::now();
+        if tracks.len() > 256 {
+            self.player.update(cx, |bar, cx| {
+                bar.show_notice(crate::tr!("acq.bulk-limit").into(), cx);
+            });
+            return;
+        }
+        if tracks.is_empty() {
             return;
         }
         self.open_settings_section(crate::ui::settings::Section::Downloads, window, cx);
@@ -77,10 +109,16 @@ impl MainView {
         pane.jump = true;
         pane.bulk.request = Some((title, tracks.into()));
         let preference = pane.quality_preference.quality();
-        self.start_bulk_acquisition(preference, cx);
+        self.start_bulk_acquisition(preference, albums_only, enqueued, cx);
     }
 
-    fn start_bulk_acquisition(&mut self, preference: QualityPreference, cx: &mut Context<Self>) {
+    fn start_bulk_acquisition(
+        &mut self,
+        preference: QualityPreference,
+        albums_only: bool,
+        enqueued: std::time::Instant,
+        cx: &mut Context<Self>,
+    ) {
         let bulk = &mut self.acquisition.bulk;
         let Some((_, tracks)) = bulk.request.as_ref() else {
             return;
@@ -124,9 +162,13 @@ impl MainView {
             let result = runtime::disk()
                 .spawn(move || {
                     let profile_dir = profile().ok();
-                    let plan = profile_dir.as_ref().and_then(|path| {
-                        acquisition::plan_collection_offline(path, &tracks, preference, &stop).ok()
-                    });
+                    let plan = profile_dir
+                        .as_ref()
+                        .filter(|_| !albums_only)
+                        .and_then(|path| {
+                            acquisition::plan_collection_offline(path, &tracks, preference, &stop)
+                                .ok()
+                        });
                     let mut seen = BTreeMap::new();
                     let mut jobs: Vec<(String, crate::acquisition::TorrentSearchQuery)> =
                         Vec::new();
@@ -134,11 +176,12 @@ impl MainView {
                         let artist = track.artist.trim();
                         let album = track.album.as_deref().map(str::trim).unwrap_or("");
                         let title = track.title.trim();
-                        let key = if album.is_empty() {
-                            format!("{}|{}", artist.to_lowercase(), title.to_lowercase())
-                        } else {
-                            format!("{}|{}", artist.to_lowercase(), album.to_lowercase())
-                        };
+                        let key = format!(
+                            "{}|{}|{}",
+                            artist.to_lowercase(),
+                            album.to_lowercase(),
+                            title.to_lowercase()
+                        );
                         if seen.contains_key(&key) {
                             continue;
                         }
@@ -146,8 +189,7 @@ impl MainView {
                             artist: Some(track.artist.clone())
                                 .filter(|value| !value.trim().is_empty()),
                             album: track.album.clone().filter(|value| !value.trim().is_empty()),
-                            track: Some(track.title.clone())
-                                .filter(|value| !value.trim().is_empty()),
+                            track: bulk_track_title(title, albums_only),
                             edition: None,
                             year: None,
                         };
@@ -178,12 +220,17 @@ impl MainView {
                             let outcomes = &outcomes;
                             let progress_done = progress_done.clone();
                             let seen = &seen;
+                            let stop = &stop;
                             scope.spawn(move || {
                                 for (key, query) in chunk {
-                                    let ok = acquisition::queue_open_download(&query).is_ok();
-                                    if ok {
-                                        progress_done.fetch_add(1, Ordering::Relaxed);
+                                    if stop.load(Ordering::Acquire) {
+                                        break;
                                     }
+                                    let ok = acquisition::queue_open_download(&query, enqueued)
+                                        .is_ok_and(|job| {
+                                            !matches!(job.state.as_str(), "failed" | "cancelled")
+                                        });
+                                    progress_done.fetch_add(1, Ordering::Relaxed);
                                     let label = seen
                                         .get(&key)
                                         .map(|(label, _)| label.clone())
@@ -206,7 +253,8 @@ impl MainView {
                         }
                     }
                     missing.sort();
-                    let has_closed = plan.as_ref().is_some_and(|plan| plan.ready != 0);
+                    let has_closed = !stop.load(Ordering::Acquire)
+                        && plan.as_ref().is_some_and(|plan| plan.ready != 0);
                     let closed = match (&plan, &profile_dir) {
                         (Some(plan), Some(path)) if has_closed => {
                             acquisition::confirm_collection_offline(path, plan, true)
@@ -255,8 +303,10 @@ impl MainView {
                             if !closed_ok && open == 0 && queued == 0 && open_ready == 0 {
                                 (crate::tr!("acq.bulk-queue-failed").into(), Tone::Error)
                             } else {
-                                let mut summary =
-                                    vec![crate::trf!("acq.bulk-result", queued = queued + open)];
+                                let mut summary = Vec::new();
+                                if queued > 0 {
+                                    summary.push(crate::trf!("acq.bulk-result", queued));
+                                }
                                 if existing > 0 {
                                     summary
                                         .push(crate::trf!("acq.bulk-existing", count = existing));
@@ -282,7 +332,9 @@ impl MainView {
                                         count = missing.len()
                                     ));
                                 }
-                                let _ = total_jobs;
+                                if summary.is_empty() && total_jobs == 0 {
+                                    summary.push(crate::tr!("acq.bulk-plan-failed").to_owned());
+                                }
                                 (summary.join(" · "), Tone::Neutral)
                             }
                         }
@@ -373,5 +425,18 @@ impl MainView {
                         ))
                 }),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::bulk_track_title;
+
+    #[test]
+    fn bulk_album_target_does_not_require_a_track_named_after_the_album() {
+        assert_eq!(bulk_track_title("Orbit", true), None);
+        assert_eq!(bulk_track_title("Orbit", false).as_deref(), Some("Orbit"));
+        assert_eq!(bulk_track_title("Amber", false).as_deref(), Some("Amber"));
+        assert_eq!(bulk_track_title("  ", false), None);
     }
 }

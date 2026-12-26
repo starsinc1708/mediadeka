@@ -50,6 +50,8 @@ impl<T> Default for Search<T> {
 
 #[derive(Default)]
 pub(super) struct OpenQueue {
+    pub(super) recovery: Option<Task<()>>,
+    pub(super) recovery_failed: bool,
     pub(super) generation: u64,
     pub(super) task: Option<Task<()>>,
     pub(super) command: Option<Task<()>>,
