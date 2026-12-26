@@ -1,0 +1,481 @@
+[
+ {
+  "case": "chart-us",
+  "url": "https://rss.marketingtools.apple.com/api/v2/us/music/most-played/10/songs.json",
+  "at": "2026-12-26T09:16:08.290336+04:00",
+  "expected": "nonempty metadata",
+  "status": 200,
+  "asOf": "Sat, 26 Dec 2026 05:16:09 +0000",
+  "rows": [
+   {
+    "id": "585972803",
+    "name": "All I Want for Christmas Is You",
+    "artistName": "Mariah Carey",
+    "releaseDate": "1994-10-28",
+    "cover": true
+   },
+   {
+    "id": "1358462132",
+    "name": "Jingle Bell Rock",
+    "artistName": "Bobby Helms",
+    "releaseDate": "1957-12-02",
+    "cover": true
+   },
+   {
+    "id": "1537216368",
+    "name": "Underneath the Tree",
+    "artistName": "Kelly Clarkson",
+    "releaseDate": "2013-10-25",
+    "cover": true
+   },
+   {
+    "id": "1444032015",
+    "name": "Rockin' Around the Christmas Tree (Single)",
+    "artistName": "Brenda Lee",
+    "releaseDate": "1958-01-01",
+    "cover": true
+   }
+  ],
+  "ms": 939
+ },
+ {
+  "case": "chart-jp",
+  "url": "https://rss.marketingtools.apple.com/api/v2/jp/music/most-played/10/songs.json",
+  "at": "2026-12-26T09:16:08.290899+04:00",
+  "expected": "nonempty metadata",
+  "status": 200,
+  "asOf": "Sat, 26 Dec 2026 05:16:09 +0000",
+  "rows": [
+   {
+    "id": "1451567627",
+    "name": "クリスマスソング",
+    "artistName": "back number",
+    "releaseDate": "2015-11-18",
+    "cover": true
+   },
+   {
+    "id": "585972803",
+    "name": "All I Want for Christmas Is You",
+    "artistName": "マライア・キャリー",
+    "releaseDate": "1994-10-28",
+    "cover": true
+   },
+   {
+    "id": "6782749979",
+    "name": "Yes! 東京 (feat. SUPER★DRAGON, Sakurashimeji, ONE N' ONLY, BUDDiiS, ICEx & Lienel)",
+    "artistName": "EBiDAN (恵比寿学園男子部), 超特急, M!LK & 原因は自分にある。",
+    "releaseDate": "2026-07-02",
+    "cover": true
+   },
+   {
+    "id": "1300670407",
+    "name": "クリスマス・イブ",
+    "artistName": "山下達郎",
+    "releaseDate": "2013-11-20",
+    "cover": true
+   }
+  ],
+  "ms": 811
+ },
+ {
+  "case": "chart-br",
+  "url": "https://rss.marketingtools.apple.com/api/v2/br/music/most-played/10/songs.json",
+  "at": "2026-12-26T09:16:08.291247+04:00",
+  "expected": "nonempty metadata",
+  "status": 200,
+  "asOf": "Sat, 26 Dec 2026 05:16:09 +0000",
+  "rows": [
+   {
+    "id": "6839342666",
+    "name": "Resenha 011 (feat. DLIMA7, Davi Motta, Iguzin, MC Davi, Gaab, Mc Dricka, MC Mari & Mc Lele JP)",
+    "artistName": "DG e Batidão Stronda, MC Livinho, MC Jvila & Mc Don Juan",
+    "releaseDate": "2026-11-25",
+    "cover": true
+   },
+   {
+    "id": "585972803",
+    "name": "All I Want for Christmas Is You",
+    "artistName": "Mariah Carey",
+    "releaseDate": "1994-10-28",
+    "cover": true
+   },
+   {
+    "id": "6835719611",
+    "name": "BATE COXA",
+    "artistName": "PEDRO SAMPAIO, Mc Iguinho Ct, Gordinho Bolado & MC Marsha",
+    "releaseDate": "2026-11-26",
+    "cover": true
+   },
+   {
+    "id": "1358462132",
+    "name": "Jingle Bell Rock",
+    "artistName": "Bobby Helms",
+    "releaseDate": "1957-12-02",
+    "cover": true
+   }
+  ],
+  "ms": 862
+ },
+ {
+  "case": "Баста Сансара",
+  "url": "https://itunes.apple.com/search?term=%D0%91%D0%B0%D1%81%D1%82%D0%B0+%D0%A1%D0%B0%D0%BD%D1%81%D0%B0%D1%80%D0%B0&entity=song&limit=4",
+  "at": "2026-12-26T09:16:09.102185+04:00",
+  "expected": "nonempty metadata",
+  "status": 200,
+  "rows": [
+   {
+    "artistName": "Basta",
+    "releaseDate": "2017-04-10T12:00:00Z",
+    "collectionName": "Сансара (feat. Диана Арбенина, Александр Ф. Скляр, Сергей Бобунец, SUNSAY, Скриптонит & АНТ) - Single",
+    "trackName": "Сансара (feat. Диана Арбенина, Александр Ф. Скляр, Сергей Бобунец, SUNSAY, Скриптонит & АНТ)",
+    "trackCount": 1,
+    "primaryGenreName": "Hip-Hop/Rap",
+    "trackId": 6778730185,
+    "collectionId": 6778730184,
+    "cover": true
+   },
+   {
+    "artistName": "Basta",
+    "releaseDate": "2024-06-16T12:00:00Z",
+    "collectionName": "Акустика",
+    "trackName": "Сансара (Acoustic Version)",
+    "trackCount": 9,
+    "primaryGenreName": "Hip-Hop/Rap",
+    "trackId": 1750512173,
+    "collectionId": 1750512043,
+    "cover": true
+   },
+   {
+    "artistName": "Basta",
+    "releaseDate": "2020-05-01T12:00:00Z",
+    "collectionName": "Сансара (Timujin Remix) - Single",
+    "trackName": "Сансара (Timujin Remix)",
+    "trackCount": 1,
+    "primaryGenreName": "House",
+    "trackId": 1510761523,
+    "collectionId": 1510761519,
+    "cover": true
+   },
+   {
+    "artistName": "Basta",
+    "releaseDate": "2019-12-30T12:00:00Z",
+    "collectionName": "Так и живьём. Дорожный альбом (Live)",
+    "trackName": "Сансара (Live) [Минск / 09.11.2019]",
+    "trackCount": 15,
+    "primaryGenreName": "Alternative Rap",
+    "trackId": 1492995807,
+    "collectionId": 1492995507,
+    "cover": true
+   }
+  ],
+  "ms": 453
+ },
+ {
+  "case": "Zivert Life",
+  "url": "https://itunes.apple.com/search?term=Zivert+Life&entity=song&limit=4",
+  "at": "2026-12-26T09:16:09.153557+04:00",
+  "expected": "nonempty metadata",
+  "status": 200,
+  "rows": [
+   {
+    "artistName": "Zivert",
+    "releaseDate": "2018-11-30T08:00:00Z",
+    "collectionName": "Life - Single",
+    "trackName": "Life",
+    "trackCount": 1,
+    "primaryGenreName": "Pop",
+    "trackId": 1444108518,
+    "collectionId": 1444108516,
+    "cover": true
+   },
+   {
+    "artistName": "Zivert",
+    "releaseDate": "2019-09-27T12:00:00Z",
+    "collectionName": "Vinyl #1",
+    "trackName": "Life (feat. Филипп Киркоров)",
+    "trackCount": 9,
+    "primaryGenreName": "Pop",
+    "trackId": 1477600297,
+    "collectionId": 1477600049,
+    "cover": true
+   },
+   {
+    "artistName": "Zivert",
+    "releaseDate": "2018-12-08T12:00:00Z",
+    "collectionName": "Life (Lavrushkin & Mephisto Remix) - Single",
+    "trackName": "Life (Lavrushkin & Mephisto Remix)",
+    "trackCount": 1,
+    "primaryGenreName": "Pop",
+    "trackId": 1446457700,
+    "collectionId": 1446457699,
+    "cover": true
+   },
+   {
+    "artistName": "Zivert",
+    "releaseDate": "2018-11-30T12:00:00Z",
+    "collectionName": "Vinyl #1",
+    "trackName": "Life",
+    "trackCount": 9,
+    "primaryGenreName": "Pop",
+    "trackId": 1477600304,
+    "collectionId": 1477600049,
+    "cover": true
+   }
+  ],
+  "ms": 520
+ },
+ {
+  "case": "Bach Goldberg Variations Gould",
+  "url": "https://itunes.apple.com/search?term=Bach+Goldberg+Variations+Gould&entity=album&limit=4",
+  "at": "2026-12-26T09:16:09.229631+04:00",
+  "expected": "nonempty metadata",
+  "status": 200,
+  "rows": [
+   {
+    "artistName": "Glenn Gould",
+    "releaseDate": "2007-05-29T07:00:00Z",
+    "collectionName": "Bach: Goldberg Variations (Zenph Re-performance)",
+    "trackCount": 64,
+    "primaryGenreName": "Classical",
+    "collectionId": 255831775,
+    "cover": true
+   },
+   {
+    "artistName": "Glenn Gould",
+    "releaseDate": "1992-09-30T07:00:00Z",
+    "collectionName": "Bach: Goldberg Variations ('55 Mono Recording)",
+    "trackCount": 34,
+    "primaryGenreName": "Classical",
+    "collectionId": 255858881,
+    "cover": true
+   },
+   {
+    "artistName": "Trevor Pinnock, Royal Academy of Music Soloists Ensemble & The Glenn Gould School",
+    "releaseDate": "2020-10-09T07:00:00Z",
+    "collectionName": "Goldberg Variations",
+    "trackCount": 33,
+    "primaryGenreName": "Classical",
+    "collectionId": 1534138492,
+    "cover": true
+   },
+   {
+    "artistName": "Catalyst Quartet",
+    "releaseDate": "2015-04-28T07:00:00Z",
+    "collectionName": "Bach - Gould Project",
+    "trackCount": 33,
+    "primaryGenreName": "Classical",
+    "collectionId": 982972495,
+    "cover": true
+   }
+  ],
+  "ms": 514
+ },
+ {
+  "case": "Burial Kindred",
+  "url": "https://itunes.apple.com/search?term=Burial+Kindred&entity=album&limit=4",
+  "at": "2026-12-26T09:16:09.555622+04:00",
+  "expected": "nonempty metadata",
+  "status": 200,
+  "rows": [
+   {
+    "artistName": "Burial",
+    "releaseDate": "2014-07-01T07:00:00Z",
+    "collectionName": "Kindred EP",
+    "trackCount": 3,
+    "primaryGenreName": "Electronic",
+    "collectionId": 892543151,
+    "cover": true
+   },
+   {
+    "artistName": "Necrophagia & Sigh",
+    "releaseDate": "2009-05-15T07:00:00Z",
+    "collectionName": "Kindred of the Dying Kind / Young Burial - Single",
+    "trackCount": 2,
+    "primaryGenreName": "Rock",
+    "collectionId": 318789776,
+    "cover": true
+   }
+  ],
+  "ms": 479
+ },
+ {
+  "case": "Now Thats What I Call Music",
+  "url": "https://itunes.apple.com/search?term=Now+Thats+What+I+Call+Music&entity=album&limit=4",
+  "at": "2026-12-26T09:16:09.673102+04:00",
+  "expected": "nonempty metadata",
+  "status": 200,
+  "rows": [
+   {
+    "artistName": "TAEYEON",
+    "releaseDate": "2015-10-07T07:00:00Z",
+    "collectionName": "I - The 1st Mini Album - EP",
+    "trackCount": 6,
+    "primaryGenreName": "K-Pop",
+    "collectionId": 1046202716,
+    "cover": true
+   },
+   {
+    "artistName": "Cigarettes After Sex",
+    "releaseDate": "2012-07-21T07:00:00Z",
+    "collectionName": "I. - EP",
+    "trackCount": 4,
+    "primaryGenreName": "Alternative",
+    "collectionId": 1266067531,
+    "cover": true
+   },
+   {
+    "artistName": "Maroon 5",
+    "releaseDate": "2018-05-30T07:00:00Z",
+    "collectionName": "Girls Like You (feat. Cardi B) - Single",
+    "trackCount": 1,
+    "primaryGenreName": "Pop",
+    "collectionId": 1381582726,
+    "cover": true
+   },
+   {
+    "artistName": "The I Want You",
+    "releaseDate": "2017-05-07T07:00:00Z",
+    "collectionName": "Now That's What I Call Music",
+    "trackCount": 12,
+    "primaryGenreName": "Rock",
+    "collectionId": 1532947888,
+    "cover": true
+   }
+  ],
+  "ms": 516
+ },
+ {
+  "case": "Kara-Lis Coverdale",
+  "url": "https://itunes.apple.com/search?term=Kara-Lis+Coverdale&entity=album&limit=4",
+  "at": "2026-12-26T09:16:09.743771+04:00",
+  "expected": "nonempty metadata",
+  "status": 200,
+  "rows": [
+   {
+    "artistName": "Kara-Lis Coverdale",
+    "releaseDate": "2025-09-12T07:00:00Z",
+    "collectionName": "A Series of Actions in a Sphere of Forever",
+    "trackCount": 9,
+    "primaryGenreName": "Electronic",
+    "collectionId": 1816943293,
+    "cover": true
+   },
+   {
+    "artistName": "Kara-Lis Coverdale",
+    "releaseDate": "2025-05-09T07:00:00Z",
+    "collectionName": "From Where You Came",
+    "trackCount": 12,
+    "primaryGenreName": "Electronic",
+    "collectionId": 1798287130,
+    "cover": true
+   },
+   {
+    "artistName": "Kara-Lis Coverdale",
+    "releaseDate": "2015-03-24T07:00:00Z",
+    "collectionName": "Aftertouches",
+    "trackCount": 9,
+    "primaryGenreName": "IDM/Experimental",
+    "collectionId": 981347480,
+    "cover": true
+   },
+   {
+    "artistName": "Kara-Lis Coverdale",
+    "releaseDate": "2020-07-24T07:00:00Z",
+    "collectionName": "Grafts (Expanded Reissue)",
+    "trackCount": 4,
+    "primaryGenreName": "Electronic",
+    "collectionId": 1525250527,
+    "cover": true
+   }
+  ],
+  "ms": 502
+ },
+ {
+  "case": "Björk Jóga",
+  "url": "https://itunes.apple.com/search?term=Bj%C3%B6rk+J%C3%B3ga&entity=song&limit=4",
+  "at": "2026-12-26T09:16:10.034989+04:00",
+  "expected": "nonempty metadata",
+  "status": 200,
+  "rows": [
+   {
+    "artistName": "Björk",
+    "releaseDate": "1997-09-15T07:00:00Z",
+    "collectionName": "Homogenic",
+    "trackName": "Jóga",
+    "trackCount": 10,
+    "primaryGenreName": "Electronic",
+    "trackId": 20833584,
+    "collectionId": 20833577,
+    "cover": true
+   },
+   {
+    "artistName": "Björk",
+    "releaseDate": "1997-09-15T12:00:00Z",
+    "collectionName": "Jóga",
+    "trackName": "Jóga (Buzz Water Mix)",
+    "trackCount": 11,
+    "primaryGenreName": "Alternative",
+    "trackId": 1726654980,
+    "collectionId": 1726654975,
+    "cover": true
+   },
+   {
+    "artistName": "Björk",
+    "releaseDate": "1997-09-15T12:00:00Z",
+    "collectionName": "Jóga",
+    "trackName": "Jóga",
+    "trackCount": 11,
+    "primaryGenreName": "Alternative",
+    "trackId": 1726654982,
+    "collectionId": 1726654975,
+    "cover": true
+   },
+   {
+    "artistName": "Björk",
+    "releaseDate": "1997-09-15T12:00:00Z",
+    "collectionName": "Björk's Greatest Hits",
+    "trackName": "Jóga",
+    "trackCount": 15,
+    "primaryGenreName": "Electronic",
+    "trackId": 262483726,
+    "collectionId": 262483556,
+    "cover": true
+   }
+  ],
+  "ms": 510
+ },
+ {
+  "case": "niche",
+  "url": "https://api.deezer.com/search/artist?q=Kara-Lis%20Coverdale",
+  "at": "2026-12-26T09:16:10.189016+04:00",
+  "expected": "nonempty metadata",
+  "status": 200,
+  "rows": [
+   {
+    "id": 6925557,
+    "name": "Kara-lis Coverdale",
+    "nb_fan": 828,
+    "cover": false
+   },
+   {
+    "id": 13480371,
+    "name": "Hiroshi Yoshimura",
+    "nb_fan": 6204,
+    "cover": false
+   },
+   {
+    "id": 51836282,
+    "name": "Emily A. Sprague",
+    "nb_fan": 720,
+    "cover": false
+   },
+   {
+    "id": 1439178,
+    "name": "Steve Hauschildt",
+    "nb_fan": 1451,
+    "cover": false
+   }
+  ],
+  "ms": 411
+ }
+]
