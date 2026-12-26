@@ -42,9 +42,10 @@ impl MainView {
         let enqueued = Instant::now();
         let epoch = self.begin_public_action(cx);
         let query = request.query();
+        let ids = request.ids.clone();
         cx.spawn(async move |view, cx| {
             let result = runtime::disk()
-                .spawn(move || acquisition::queue_open_download(&query, enqueued))
+                .spawn(move || acquisition::queue_open_download(&query, &ids, enqueued))
                 .await;
             let _ = view.update(cx, |view, cx| {
                 if result.is_ok() && view.workspace.on_settings() {
@@ -99,8 +100,9 @@ impl MainView {
                 return;
             }
             let query = request.query();
+            let ids = request.ids.clone();
             let queued = runtime::disk()
-                .spawn(move || acquisition::queue_open_download(&query, enqueued))
+                .spawn(move || acquisition::queue_open_download(&query, &ids, enqueued))
                 .await;
             let Ok(job) = queued else {
                 let _ = view.update(cx, |view, cx| {

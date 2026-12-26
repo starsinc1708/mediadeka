@@ -75,6 +75,7 @@ fn current_preference() -> Option<String> {
 
 pub(crate) fn queue_open_download(
     query: &TorrentSearchQuery,
+    ids: &crate::acquisition::target_ids::TargetIds,
     enqueued: std::time::Instant,
 ) -> Result<OpenDownload, OpenServiceError> {
     if PreparedSearch::parse(query)
@@ -88,13 +89,14 @@ pub(crate) fn queue_open_download(
         let name = format!("{}.wav", query.track.as_deref().unwrap_or_default());
         return open_download::queue_open_http(
             query,
+            ids,
             &[format!("{base}/{name}")],
             &name,
             480044,
             enqueued,
         );
     }
-    open_download::search(query, enqueued)
+    open_download::search(query, ids, enqueued)
 }
 
 pub(crate) fn retry_open_download(id: &str) -> Result<bool, String> {

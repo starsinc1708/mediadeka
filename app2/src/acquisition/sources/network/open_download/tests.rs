@@ -94,9 +94,11 @@ fn retry_range_replays_one_verified_receipt_and_rejects_late_attempt() {
         }
     });
     let sources = vec![source("invalid", len), source(&url, len)];
-    let (mut job, created) = journal::insert(&store, &target(), sources.clone()).unwrap();
+    let (mut job, created) =
+        journal::insert(&store, &target(), &TargetIds::default(), sources.clone()).unwrap();
     assert!(created);
-    let (mut stale, created) = prepare(&store, &target(), sources.clone()).unwrap();
+    let (mut stale, created) =
+        prepare(&store, &target(), &TargetIds::default(), sources.clone()).unwrap();
     assert!(!created);
     assert_eq!(job.view.id, stale.view.id);
     let stop = AtomicBool::new(false);
@@ -120,9 +122,13 @@ fn retry_range_replays_one_verified_receipt_and_rejects_late_attempt() {
     let after = store.import_receipts(&job.view.id, 2).unwrap();
     assert_eq!(after.len(), 1);
     assert_eq!(after[0].file_id, before[0].file_id);
-    assert!(!prepare(&store, &target(), sources.clone()).unwrap().1);
+    assert!(
+        !prepare(&store, &target(), &TargetIds::default(), sources.clone())
+            .unwrap()
+            .1
+    );
     fs::remove_file(&after[0].path).unwrap();
-    let (again, scheduled) = prepare(&store, &target(), sources).unwrap();
+    let (again, scheduled) = prepare(&store, &target(), &TargetIds::default(), sources).unwrap();
     assert!(scheduled);
     assert_eq!(again.view.id, job.view.id);
     assert_eq!(again.view.attempt_id, 3);
@@ -135,7 +141,8 @@ fn legacy_is_paused_once_and_removal_survives_restart() {
     let profile = tempfile::tempdir().unwrap();
     let store = Store::open(profile.path()).unwrap();
     let root = private_dir(&store.directory().join("custom-legacy")).unwrap();
-    let (active, _) = journal::insert(&store, &target(), Vec::new()).unwrap();
+    let (active, _) =
+        journal::insert(&store, &target(), &TargetIds::default(), Vec::new()).unwrap();
     let items: Vec<_> = (0..257)
         .chain([0])
         .map(|id| {
@@ -161,7 +168,13 @@ fn legacy_is_paused_once_and_removal_survives_restart() {
 fn missing_published_file_and_cancel_do_not_complete() {
     let profile = tempfile::tempdir().unwrap();
     let store = Store::open(profile.path()).unwrap();
-    let (mut job, _) = journal::insert(&store, &target(), vec![source("invalid", 20)]).unwrap();
+    let (mut job, _) = journal::insert(
+        &store,
+        &target(),
+        &TargetIds::default(),
+        vec![source("invalid", 20)],
+    )
+    .unwrap();
     job.view.files.push("missing.wav".into());
     job.lengths.push(20);
     job.digests.push("0".repeat(64));
@@ -179,8 +192,13 @@ fn exhausted_sources_keep_stable_id_and_attempt_order() {
     let profile = tempfile::tempdir().unwrap();
     let store = Store::open(profile.path()).unwrap();
     for count in 1..=3 {
-        let (mut job, _) =
-            journal::insert(&store, &target(), vec![source("invalid", 20); count]).unwrap();
+        let (mut job, _) = journal::insert(
+            &store,
+            &target(),
+            &TargetIds::default(),
+            vec![source("invalid", 20); count],
+        )
+        .unwrap();
         let id = job.view.id.clone();
         let stop = AtomicBool::new(false);
         assert!(run(&store, &mut job, &stop, Instant::now()).is_err());
@@ -201,7 +219,13 @@ fn actual_manifest_requires_selected_track_artist_album_and_version() {
         track: Some("Amber".into()),
         ..Default::default()
     };
-    let (mut job, _) = journal::insert(&store, &query, vec![source("invalid", 12)]).unwrap();
+    let (mut job, _) = journal::insert(
+        &store,
+        &query,
+        &TargetIds::default(),
+        vec![source("invalid", 12)],
+    )
+    .unwrap();
     let stop = AtomicBool::new(false);
     let stage = store
         .directory()
@@ -243,17 +267,21 @@ fn actual_manifest_requires_selected_track_artist_album_and_version() {
 fn failed_job_requeues_once_and_intact_manifest_retries_import() {
     let profile = tempfile::tempdir().unwrap();
     let store = Store::open(profile.path()).unwrap();
-    let (mut job, _) = journal::insert(&store, &target(), vec![]).unwrap();
+    let (mut job, _) = journal::insert(&store, &target(), &TargetIds::default(), vec![]).unwrap();
     let stop = AtomicBool::new(false);
     let old = Instant::now() - Duration::from_secs(11);
     assert_eq!(run(&store, &mut job, &stop, old).unwrap_err(), "timeout");
     job.view.reason = Some("timeout".into());
     job.save(&store, "failed").unwrap();
-    let (mut next, scheduled) = prepare(&store, &target(), vec![]).unwrap();
+    let (mut next, scheduled) = prepare(&store, &target(), &TargetIds::default(), vec![]).unwrap();
     assert!(scheduled);
     assert_eq!(next.view.id, job.view.id);
     assert_eq!(next.view.attempt_id, 2);
-    assert!(!prepare(&store, &target(), vec![]).unwrap().1);
+    assert!(
+        !prepare(&store, &target(), &TargetIds::default(), vec![])
+            .unwrap()
+            .1
+    );
     let root = store
         .directory()
         .join("downloads")
@@ -269,7 +297,7 @@ fn failed_job_requeues_once_and_intact_manifest_retries_import() {
     next.view.reason = Some("import".into());
     next.sources.push(source("invalid", bytes.len() as u64));
     next.save(&store, "failed").unwrap();
-    let (mut retry, scheduled) = prepare(&store, &target(), vec![]).unwrap();
+    let (mut retry, scheduled) = prepare(&store, &target(), &TargetIds::default(), vec![]).unwrap();
     assert!(scheduled);
     assert_eq!(retry.view.attempt_id, 2);
     assert!(retry.generation > next.generation);
@@ -282,9 +310,14 @@ fn recovery_skips_broken_rows_and_continues_after_schedule_error() {
     let profile = tempfile::tempdir().unwrap();
     let store = Store::open(profile.path()).unwrap();
     let make = |url| {
-        journal::insert(&store, &target(), vec![source(url, 12)])
-            .unwrap()
-            .0
+        journal::insert(
+            &store,
+            &target(),
+            &TargetIds::default(),
+            vec![source(url, 12)],
+        )
+        .unwrap()
+        .0
     };
     let valid = make("valid");
     let failed = make("failed");
@@ -309,4 +342,100 @@ fn recovery_skips_broken_rows_and_continues_after_schedule_error() {
     assert!(result.is_err());
     assert_eq!(ids, vec![failed.view.id, valid.view.id]);
     assert_eq!(journal::read(&store, None).unwrap().len(), 2);
+}
+
+const A: &str = "10000000-1111-2222-3333-666666666666";
+const B: &str = "20000000-1111-2222-3333-666666666666";
+
+#[test]
+fn same_text_distinct_recording_and_position_survive_journal() {
+    use crate::music::identity::IdentityScheme::RecordingMbid;
+    let profile = tempfile::tempdir().unwrap();
+    let store = Store::open(profile.path()).unwrap();
+    let mut ids = TargetIds {
+        position: Some((1, 1)),
+        ..Default::default()
+    };
+    ids.mbids.insert((None, RecordingMbid), A.into());
+    ids.isrcs.insert(None, ["USABC2600001".into()].into());
+    let insert = |ids: &TargetIds| journal::insert(&store, &target(), ids, vec![]).unwrap();
+    let (a, created) = insert(&ids);
+    assert!(created);
+    let (again, created) = insert(&ids);
+    assert!(!created);
+    assert_eq!(a.view.id, again.view.id);
+    assert_eq!(journal::read(&store, Some(&a.view.id)).unwrap()[0].ids, ids);
+    ids.mbids.insert((None, RecordingMbid), B.into());
+    let (b, created) = insert(&ids);
+    assert!(created);
+    assert_ne!(a.view.id, b.view.id);
+    ids.position = Some((2, 1));
+    assert!(insert(&ids).1);
+    ids.position = Some((2, 2));
+    assert!(insert(&ids).1);
+}
+
+#[test]
+fn disk_target_rejects_conflicting_ids_and_partial_album() {
+    use crate::music::identity::IdentityScheme::{RecordingMbid, ReleaseMbid};
+    use lofty::{
+        config::WriteOptions,
+        tag::{Accessor, ItemKey, Tag, TagExt, TagType},
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let write = |disc: u32, id: &str| {
+        let relative_path = std::path::PathBuf::from(format!("{disc}.flac"));
+        let mut bytes = std::io::Cursor::new(
+            include_bytes!("../../../../../tests/torrent_acquisition_chain/one.flac").to_vec(),
+        );
+        let mut tag = Tag::new(TagType::VorbisComments);
+        tag.set_track(1);
+        tag.set_disk(disc);
+        for (key, value) in [
+            (ItemKey::TrackTitle, "Tone"),
+            (ItemKey::TrackArtist, "Fixture"),
+            (ItemKey::AlbumTitle, "Orbit"),
+            (ItemKey::MusicBrainzRecordingId, id),
+            (ItemKey::MusicBrainzReleaseId, A),
+        ] {
+            assert!(tag.insert_text(key, value.into()));
+        }
+        tag.save_to(&mut bytes, WriteOptions::default()).unwrap();
+        fs::write(dir.path().join(&relative_path), bytes.get_ref()).unwrap();
+        ManifestItem {
+            slot: i64::from(disc) - 1,
+            relative_path,
+            bytes: bytes.get_ref().len() as u64,
+            sha256: None,
+        }
+    };
+    let items = [write(1, A), write(2, B)];
+    let present = |q: &TorrentSearchQuery, ids: &TargetIds, files: &[ManifestItem]| {
+        target::present(q, ids, dir.path(), files, &AtomicBool::new(false)).unwrap()
+    };
+    let mut ids = TargetIds {
+        position: Some((1, 1)),
+        ..Default::default()
+    };
+    ids.mbids.insert((None, RecordingMbid), B.into());
+    assert!(!present(&target(), &ids, &items));
+    ids.mbids.insert((None, RecordingMbid), A.into());
+    assert!(present(&target(), &ids, &items));
+    let album = TorrentSearchQuery {
+        artist: Some("Fixture".into()),
+        album: Some("Orbit".into()),
+        ..Default::default()
+    };
+    let mut ids = TargetIds {
+        album_slots: [(1, 1), (2, 1)].into(),
+        ..Default::default()
+    };
+    ids.mbids.insert((Some((2, 1)), RecordingMbid), B.into());
+    assert!(!present(&album, &ids, &items[..1]));
+    assert!(present(&album, &ids, &items));
+    ids.mbids.insert((Some((2, 1)), RecordingMbid), A.into());
+    assert!(!present(&album, &ids, &items));
+    ids.mbids.insert((Some((2, 1)), RecordingMbid), B.into());
+    ids.mbids.insert((None, ReleaseMbid), B.into());
+    assert!(!present(&album, &ids, &items));
 }

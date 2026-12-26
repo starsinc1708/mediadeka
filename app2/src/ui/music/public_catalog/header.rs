@@ -203,48 +203,35 @@ impl MainView {
             })
             .child(self.public_origins(hit, usize::MAX, cx));
         let watch = self.watch_card_controls(&hit.link, &hit.title, cx);
-        let request = original(hit);
-        if watch.is_some() || request.is_some() {
-            let play = request.clone().and_then(|request| {
-                let request = match hit.link.kind {
-                    ObjectKind::Track => request,
-                    ObjectKind::Album => {
-                        let page = detail.filter(|page| !page.partial)?;
-                        let count = page
-                            .related
-                            .iter()
-                            .filter(|row| {
-                                row.link.kind == ObjectKind::Track && row.disc_track.is_some()
-                            })
-                            .count();
-                        if count == 0
-                            || page.related.iter().any(|row| {
-                                row.link.kind == ObjectKind::Track && row.disc_track.is_none()
-                            })
-                        {
-                            return None;
-                        }
-                        let mut request = request.with_track_count(count);
-                        for row in page
-                            .related
-                            .iter()
-                            .filter(|row| row.link.kind == ObjectKind::Track)
-                        {
-                            super::bind_public_identity(&mut request, row, row.disc_track)?;
-                        }
-                        request
+        let mut playable = hit.link.kind == ObjectKind::Track;
+        let request = original(hit).and_then(|mut request| {
+            if hit.link.kind == ObjectKind::Album
+                && let Some(page) = detail.filter(|page| !page.partial)
+            {
+                let tracks = page
+                    .related
+                    .iter()
+                    .filter(|row| row.link.kind == ObjectKind::Track);
+                let count = tracks.clone().count();
+                if count > 0 && tracks.clone().all(|row| row.disc_track.is_some()) {
+                    request = request.with_track_count(count);
+                    for row in tracks {
+                        super::bind_public_identity(&mut request, row, row.disc_track)?;
                     }
-                    _ => return None,
-                };
-                Some(
-                    Button::new("public-music-listen", crate::tr!("action.listen"))
-                        .accessible_name(crate::trf!("acq.listen-named", name = hit.title.clone()))
-                        .variant(Variant::Default)
-                        .size(Size::Xs)
-                        .on_click(cx.listener(move |view, _, window, cx| {
-                            view.listen_original(request.clone(), window, cx)
-                        })),
-                )
+                    playable = true;
+                }
+            }
+            Some(request)
+        });
+        if watch.is_some() || request.is_some() {
+            let play = request.clone().filter(|_| playable).map(|request| {
+                Button::new("public-music-listen", crate::tr!("action.listen"))
+                    .accessible_name(crate::trf!("acq.listen-named", name = hit.title.clone()))
+                    .variant(Variant::Default)
+                    .size(Size::Xs)
+                    .on_click(cx.listener(move |view, _, window, cx| {
+                        view.listen_original(request.clone(), window, cx)
+                    }))
             });
             let download = request.map(|request| {
                 let glass = self.glass_controls(cx);
