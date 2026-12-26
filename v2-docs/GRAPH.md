@@ -7,6 +7,7 @@ flowchart TD
     model[architecture.model]
     identity[domain.canonical-identity]
     identityDecision[decision.canonical-identity]
+    verifiedImport[decision.verified-library-import]
     executors[runtime.executors]
     shutdown[runtime.graceful-shutdown]
     database[persistence.database]
@@ -119,6 +120,12 @@ flowchart TD
     identity --> provider
     identity --> musicbrainz
     identity --> database
+    verifiedImport --> identity
+    verifiedImport --> database
+    verifiedImport --> nativeLibrary
+    verifiedImport --> torrentAcquisition
+    verifiedImport --> provider
+    verifiedImport --> executors
     identityDecision --> identity
     identityDecision --> localFirstPersonal
     identityDecision --> database
