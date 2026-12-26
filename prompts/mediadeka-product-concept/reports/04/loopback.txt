@@ -1,0 +1,6 @@
+2026-12-26T05:18:37.789Z [Object: null prototype] { user_version: 1 }
+slskd mock 204 Lidarr mock {"appName":"Lidarr","version":"2.0"}
+abort TimeoutError 234.2318
+retry 206 wav bytes matched 16044
+enqueue 1 repeat 0
+digest missing rejected, placeholder accepted without library receipt [Object: null prototype] { id: 1, state: 'imported' } elapsed ms 238.9664

@@ -1,0 +1,4 @@
+16s simulated no seeds, alternatives=0 current=["A"] old id visible=true
+16s simulated no seeds, alternatives=1 current=["A"] old id visible=true
+16s simulated no seeds, alternatives=2 current=["C"] old id visible=false
+16s simulated no seeds, alternatives=3 current=["C"] old id visible=false
