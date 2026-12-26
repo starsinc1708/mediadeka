@@ -1,4 +1,5 @@
 use gpui::{AnyElement, Context, Div, Role, div, prelude::*, px};
+use guise::{Button, Size, Variant};
 
 use crate::{
     model::PublicLink,
@@ -9,6 +10,7 @@ use crate::{
     ui::{
         MainView,
         components::entity_link,
+        design_system::controls::ControlVariant,
         fluid_glass::{artwork::Seed, tokens},
         music::{
             detail::hero::{Hero, HeroArtwork},
@@ -203,6 +205,62 @@ impl MainView {
         let watch = self.watch_card_controls(&hit.link, &hit.title, cx);
         let request = original(hit);
         if watch.is_some() || request.is_some() {
+            let download = request.map(|request| {
+                let glass = self.glass_controls(cx);
+                let download_button = ControlVariant::SecondaryButton.text_button(
+                    Button::new("public-music-download", crate::tr!("acq.public-download"))
+                        .variant(Variant::Default)
+                        .size(Size::Xs),
+                    glass,
+                );
+                download_button
+                    .on_click(cx.listener(move |view, _, window, cx| {
+                        if request.is_artist() {
+                            let albums: Vec<CatalogHit> = view
+                                .music
+                                .public_detail
+                                .as_ref()
+                                .and_then(|result| result.as_ref().ok())
+                                .map(|detail| {
+                                    detail
+                                        .related
+                                        .iter()
+                                        .filter(|row| row.link.kind == ObjectKind::Album)
+                                        .cloned()
+                                        .collect()
+                                })
+                                .unwrap_or_default();
+                            if !albums.is_empty() {
+                                let artist = request.title().to_owned();
+                                let tracks: Vec<crate::playlist::PlaylistTrack> = albums
+                                    .into_iter()
+                                    .map(|album| crate::playlist::PlaylistTrack {
+                                        id: album.link.url.clone(),
+                                        title: album.title.clone(),
+                                        artist: artist.clone(),
+                                        artists: Vec::new(),
+                                        artist_credits: Vec::new(),
+                                        album: Some(album.title),
+                                        album_ref: None,
+                                        artwork: album.artwork,
+                                        added: None,
+                                        duration: None,
+                                        media: None,
+                                    })
+                                    .collect();
+                                view.open_bulk_acquisition(
+                                    request.title().to_owned(),
+                                    tracks,
+                                    window,
+                                    cx,
+                                );
+                                return;
+                            }
+                        }
+                        view.open_original_acquisition(request.clone(), window, cx);
+                    }))
+                    .into_any_element()
+            });
             body = body.child(
                 div()
                     .min_w_0()
@@ -211,7 +269,7 @@ impl MainView {
                     .items_center()
                     .gap(px(tokens::space::SM))
                     .children(watch)
-                    .children(request.map(|r| self.acquisition_entrypoint(r, cx))),
+                    .children(download),
             );
         }
         let identity = hit
@@ -221,7 +279,9 @@ impl MainView {
         hero.frame(
             HeroArtwork {
                 image: hit.artwork.as_deref(),
-                banner: None,
+                banner: (hit.link.kind == ObjectKind::Artist)
+                    .then_some(hit.artwork.as_deref())
+                    .flatten(),
                 fallback: Seed::scene(hit.link.kind.path(), &[identity]),
                 scale: 1.,
             },

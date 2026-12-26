@@ -206,12 +206,20 @@ pub(in crate::music) fn lookup(url: &Url, cancelled: &AtomicBool) -> Result<Valu
     request(&http::client(), url, cancelled)
 }
 
+const PROJECT_AGENT: &str = concat!(
+    "Mediadeka/",
+    env!("CARGO_PKG_VERSION"),
+    " (https://github.com/starsinc1708/mediadeka)"
+);
+
 pub(in crate::music) fn contact_configured() -> bool {
-    configured_user_agent().is_some()
+    true
 }
 
 fn configured_user_agent() -> Option<String> {
-    let contact = std::env::var("MEDIADEKA_MUSICBRAINZ_CONTACT").ok()?;
+    let Some(contact) = std::env::var("MEDIADEKA_MUSICBRAINZ_CONTACT").ok() else {
+        return Some(PROJECT_AGENT.to_owned());
+    };
     let value = contact.trim();
     if value.is_empty()
         || value.len() > 254
@@ -219,7 +227,7 @@ fn configured_user_agent() -> Option<String> {
             .bytes()
             .all(|byte| byte.is_ascii_graphic() && !matches!(byte, b'(' | b')' | b'\\'))
     {
-        return None;
+        return Some(PROJECT_AGENT.to_owned());
     }
     let valid_host = |domain: &str| {
         domain.contains('.')
@@ -253,11 +261,15 @@ fn configured_user_agent() -> Option<String> {
                 && valid_host(domain)
         })
     };
-    valid.then(|| format!("Mediadeka/{} ({value})", env!("CARGO_PKG_VERSION")))
+    Some(if valid {
+        format!("Mediadeka/{} ({value})", env!("CARGO_PKG_VERSION"))
+    } else {
+        PROJECT_AGENT.to_owned()
+    })
 }
 
 fn request(agent: &Agent, url: &Url, cancelled: &AtomicBool) -> Result<Value> {
-    let user_agent = configured_user_agent().ok_or(LookupError::Unsupported)?;
+    let user_agent = configured_user_agent().unwrap_or_else(|| PROJECT_AGENT.to_owned());
     request_as(agent, url, &user_agent, cancelled)
 }
 

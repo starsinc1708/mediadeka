@@ -40,11 +40,26 @@ pub(super) fn clean_with_tracklist_limit(
     item.album = item.album.filter(|v| v.len() <= 1024);
     item.edition = item.edition.filter(|v| v.len() <= 1024);
     item.artwork = item.artwork.filter(|v| {
-        source == CatalogSource::MusicBrainz
-            && v.len() <= 2048
-            && crate::model::parse_https(v, None).is_some_and(|url| {
-                url.host_str() == Some("coverartarchive.org") && url.query().is_none()
-            })
+        if v.len() > 2048 {
+            return false;
+        }
+        let Some(url) = crate::model::parse_https(v, None) else {
+            return false;
+        };
+        if url.query().is_some() {
+            return false;
+        }
+        let host = url.host_str().unwrap_or("").to_ascii_lowercase();
+        let allowed: &[&str] = match source {
+            CatalogSource::MusicBrainz => &["coverartarchive.org"],
+            CatalogSource::ITunes => &["mzstatic.com"],
+            CatalogSource::Deezer => &["dzcdn.net", "deezer.com"],
+            CatalogSource::Discogs => &[],
+            CatalogSource::Lidarr => &["coverartarchive.org"],
+        };
+        allowed
+            .iter()
+            .any(|domain| host == *domain || host.ends_with(&format!(".{domain}")))
     });
     Some(item)
 }

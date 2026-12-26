@@ -18,9 +18,9 @@ use crate::{
     },
     ui::{
         MainView,
-        components::{Activate, track_row},
+        components::{Activate, music::fluid_cover, track_row},
         design_system::controls::ControlVariant,
-        fluid_glass::{PageAtmosphere, tokens},
+        fluid_glass::{PageAtmosphere, artwork::Seed, tokens},
         settings::OriginalRequest,
         workspace::{MusicTarget, PublicRelation, Route, SearchResultKey},
     },
@@ -569,6 +569,12 @@ impl MainView {
             if !related {
                 view.remember_catalog_result_focus(SearchResultKey::Public(link.clone()));
             }
+            if related && target.link.kind == ObjectKind::Track && !limited_hit(&target) {
+                if let Some(request) = original(&target) {
+                    view.open_original_acquisition(request, window, cx);
+                    return;
+                }
+            }
             let origin = related.then(|| PublicRelation::from_hit(&target));
             view.open_public_result(target.clone(), origin, window, cx);
         }));
@@ -624,13 +630,16 @@ impl MainView {
                 ))
                 .child(status(
                     "public-music-rights",
-                    crate::tr!("independent.metadata-only"),
+                    crate::tr!("independent.auto-download"),
                 ));
         } else {
             page = page.child(heading(
                 "public-music-title",
                 header::public_kind_label(link, None),
             ));
+        }
+        if let Some(message) = self.open_download_notice() {
+            page = page.child(status("public-music-download-status", message.to_owned()));
         }
         let Some(Ok(detail)) = detail else {
             if let Some(Err(error)) = detail {
@@ -661,6 +670,96 @@ impl MainView {
             ));
         }
         let hit = &detail.item;
+        let mut facts = Vec::new();
+        if let Some(year) = hit.year {
+            facts.push(year.to_string());
+        }
+        if let Some(edition) = hit
+            .edition
+            .as_deref()
+            .filter(|value| !value.trim().is_empty())
+        {
+            facts.push(edition.to_owned());
+        }
+        if !hit.tracklist.is_empty() {
+            facts.push(crate::trf!(
+                "independent.track-count",
+                count = hit.tracklist.len()
+            ));
+        }
+        if !facts.is_empty() {
+            page = page.child(status("public-music-facts", &facts.join(" · ")));
+        }
+        if hit.link.kind == ObjectKind::Artist {
+            let mut singles = Vec::new();
+            let mut eps = Vec::new();
+            let mut albums = Vec::new();
+            let mut tracks = Vec::new();
+            let mut artists = Vec::new();
+            for (index, row) in detail.related.iter().enumerate() {
+                match row.link.kind {
+                    ObjectKind::Album => match row.release_kind {
+                        Some(crate::model::ReleaseKind::Single) => singles.push((index, row)),
+                        Some(crate::model::ReleaseKind::Ep) => eps.push((index, row)),
+                        _ => albums.push((index, row)),
+                    },
+                    ObjectKind::Track => tracks.push((index, row)),
+                    ObjectKind::Artist => artists.push((index, row)),
+                    _ => {}
+                }
+            }
+            for (id, label, mut rows) in [
+                (
+                    "public-music-singles",
+                    crate::tr!("catalog.singles"),
+                    singles,
+                ),
+                ("public-music-eps", crate::tr!("catalog.eps"), eps),
+                ("public-music-albums", crate::tr!("catalog.albums"), albums),
+            ] {
+                if rows.is_empty() {
+                    continue;
+                }
+                rows.sort_by_key(|(_, row)| std::cmp::Reverse(row.year.unwrap_or(0)));
+                page = page.child(heading(id, label).text_size(px(tokens::text::SECTION_TITLE)));
+                page = page.child(
+                    div().flex().flex_wrap().gap(px(12.)).children(
+                        rows.into_iter()
+                            .enumerate()
+                            .map(|(position, (index, row))| {
+                                self.public_release_card(row, index, position, cx)
+                            }),
+                    ),
+                );
+            }
+            if !tracks.is_empty() {
+                page = page.child(
+                    heading(
+                        "public-music-popular-tracks",
+                        crate::tr!("catalog.popular-tracks"),
+                    )
+                    .text_size(px(tokens::text::SECTION_TITLE)),
+                );
+                for (index, row) in tracks {
+                    page =
+                        page.child(self.public_catalog_row(row, PublicRowKind::Related, index, cx));
+                }
+            }
+            if !artists.is_empty() {
+                page = page.child(
+                    heading(
+                        "public-music-similar-artists",
+                        crate::tr!("catalog.similar-artists"),
+                    )
+                    .text_size(px(tokens::text::SECTION_TITLE)),
+                );
+                for (index, row) in artists {
+                    page =
+                        page.child(self.public_catalog_row(row, PublicRowKind::Related, index, cx));
+                }
+            }
+            return page;
+        }
         let group = crate::music::library::native_watch::WatchKind::from_link(link)
             == Some(crate::music::library::native_watch::WatchKind::ReleaseGroup);
         let kinds = match hit.link.kind {
@@ -671,7 +770,7 @@ impl MainView {
             _ => [ObjectKind::Artist, ObjectKind::Album, ObjectKind::Track],
         };
         for kind in kinds {
-            let related: Vec<_> = detail
+            let mut related: Vec<_> = detail
                 .related
                 .iter()
                 .enumerate()
@@ -697,7 +796,16 @@ impl MainView {
                 }
                 continue;
             }
+            if kind == ObjectKind::Track {
+                related.sort_by_key(|(_, row)| {
+                    row.disc_track.map_or((u32::MAX, u32::MAX), |(d, t)| (d, t))
+                });
+            }
             let (id, label) = match kind {
+                ObjectKind::Artist if hit.link.kind == ObjectKind::Artist => (
+                    "public-music-artists",
+                    crate::tr!("catalog.related-artists"),
+                ),
                 ObjectKind::Artist => ("public-music-artists", crate::tr!("library.artists")),
                 ObjectKind::Album if hit.link.kind == ObjectKind::Artist => (
                     "public-music-discography",
@@ -709,6 +817,18 @@ impl MainView {
                 ObjectKind::Album => ("public-music-releases", crate::tr!("catalog.releases")),
                 _ => ("public-music-related", crate::tr!("independent.tracklist")),
             };
+            page = page.child(heading(id, label).text_size(px(tokens::text::SECTION_TITLE)));
+            if kind == ObjectKind::Album {
+                let mut albums: Vec<_> = related;
+                albums.sort_by_key(|(_, row)| std::cmp::Reverse(row.year.unwrap_or(0)));
+                page =
+                    page.child(div().flex().flex_wrap().gap(px(12.)).children(
+                        albums.into_iter().enumerate().map(|(position, (i, row))| {
+                            self.public_release_card(row, i, position, cx)
+                        }),
+                    ));
+                continue;
+            }
             let mut disc_starts =
                 if hit.link.kind == ObjectKind::Album && kind == ObjectKind::Track {
                     super::release_layout::disc_starts(
@@ -719,7 +839,6 @@ impl MainView {
                 }
                 .into_iter()
                 .peekable();
-            page = page.child(heading(id, label).text_size(px(tokens::text::SECTION_TITLE)));
             for (position, (i, row)) in related.into_iter().enumerate() {
                 if let Some((_, disc)) = disc_starts.next_if(|(at, _)| *at == position) {
                     page = page.child(super::release_profile::disc_heading(
@@ -731,6 +850,65 @@ impl MainView {
             }
         }
         page
+    }
+
+    fn public_release_card(
+        &self,
+        hit: &CatalogHit,
+        index: usize,
+        position: usize,
+        cx: &Context<Self>,
+    ) -> gpui::AnyElement {
+        let target = hit.clone();
+        let expires = limited_hit(hit);
+        let edge = 156.;
+        let cover = fluid_cover(
+            hit.artwork.as_deref(),
+            Some(Seed::scene(
+                hit.link.kind.path(),
+                &[&hit.link.platform, &hit.link.url],
+            )),
+            edge,
+            8.,
+        );
+        let meta = caption(hit);
+        div()
+            .id(("public-release-card", position))
+            .tab_index(4_100 + position as isize)
+            .tab_stop(true)
+            .w(px(edge + 12.))
+            .flex_none()
+            .p(px(6.))
+            .rounded(px(10.))
+            .flex()
+            .flex_col()
+            .gap(px(5.))
+            .child(cover)
+            .child(
+                div()
+                    .min_w_0()
+                    .line_clamp(2)
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child(hit.title.clone()),
+            )
+            .when(!meta.is_empty(), |card| {
+                card.child(
+                    div()
+                        .text_size(px(11.))
+                        .opacity(0.65)
+                        .line_clamp(2)
+                        .child(meta),
+                )
+            })
+            .on_click(cx.listener(move |view, _, window, cx| {
+                if expires && !view.fresh_public_display() {
+                    return;
+                }
+                let origin = PublicRelation::from_hit(&target);
+                let _ = index;
+                view.open_public_result(target.clone(), Some(origin), window, cx);
+            }))
+            .into_any_element()
     }
 
     fn raw_release_tracks(

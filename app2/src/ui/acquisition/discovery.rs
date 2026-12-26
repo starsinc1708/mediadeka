@@ -11,7 +11,7 @@ use std::sync::{
 use gpui::{Context, Div, SharedString, Task, prelude::*};
 
 use crate::{
-    acquisition::{ArchiveTorrentHit, PublicIndexHit},
+    acquisition::{ArchiveTorrentHit, OpenDownload, OpenReleaseHit, PublicIndexHit},
     ui::{
         MainView, components::content_state::refresh_indicator, components::glass_control::Material,
     },
@@ -21,19 +21,19 @@ use super::{PAGE, presentation, view::action};
 
 use public_index_view::PublicSource;
 
-enum State<T> {
+pub(super) enum State<T> {
     Pending,
     Cancelled,
     Failed,
     Ready(Vec<T>),
 }
 
-struct Search<T> {
-    generation: u64,
-    task: Option<Task<()>>,
-    stop: Option<Arc<AtomicBool>>,
-    state: Option<State<T>>,
-    page: usize,
+pub(super) struct Search<T> {
+    pub(super) generation: u64,
+    pub(super) task: Option<Task<()>>,
+    pub(super) stop: Option<Arc<AtomicBool>>,
+    pub(super) state: Option<State<T>>,
+    pub(super) page: usize,
 }
 
 impl<T> Default for Search<T> {
@@ -52,6 +52,9 @@ impl<T> Default for Search<T> {
 pub(super) struct DiscoveryUi {
     archive: Search<ArchiveTorrentHit>,
     public: Search<PublicIndexHit>,
+    open: Search<OpenReleaseHit>,
+    pub(super) downloads: Search<OpenDownload>,
+    open_message: Option<String>,
     source: Option<PublicSource>,
 }
 
@@ -59,6 +62,9 @@ impl DiscoveryUi {
     pub(super) fn reset(&mut self) {
         self.archive.reset();
         self.public.reset();
+        self.open.reset();
+        self.downloads.reset();
+        self.open_message = None;
         self.source = None;
     }
 }
@@ -74,7 +80,7 @@ impl<T> Search<T> {
         self.page = 0;
     }
 
-    fn begin(&mut self) -> (u64, Arc<AtomicBool>) {
+    pub(super) fn begin(&mut self) -> (u64, Arc<AtomicBool>) {
         self.reset();
         let stop = Arc::new(AtomicBool::new(false));
         self.stop = Some(stop.clone());

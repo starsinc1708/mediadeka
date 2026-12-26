@@ -348,8 +348,9 @@ fn public_request_intent(
     explicitly_submitted: bool,
 ) -> bool {
     public_text_query(kind, query)
-        && ((independent_scope && explicitly_submitted)
-            || (same_catalog_search(route, kind, query)
+        && independent_scope
+        && (explicitly_submitted
+            || (matches!(route, Route::Search { query: text, .. } if text == query)
                 && matches!(state, PageState::Search(location)
                     if location.independent_requested && &location.session == session)))
 }
@@ -1796,7 +1797,7 @@ mod independent_query_tests {
     }
 
     #[test]
-    fn changing_artist_to_album_needs_a_new_public_submission() {
+    fn changing_artist_to_album_reuses_public_intent() {
         let session = None;
         let query = "Овсянкин";
         let artist = Route::Search {
@@ -1814,8 +1815,8 @@ mod independent_query_tests {
         assert!(public_text_query(ObjectKind::Artist, query));
         assert!(public_text_query(ObjectKind::Album, query));
         assert!(requested(ObjectKind::Artist, query, true, false));
-        assert!(requested(ObjectKind::Artist, query, false, false));
-        assert!(!requested(ObjectKind::Album, query, true, false));
+        assert!(!requested(ObjectKind::Artist, query, false, false));
+        assert!(requested(ObjectKind::Album, query, true, false));
         assert!(!requested(ObjectKind::Album, query, false, true));
         assert!(requested(ObjectKind::Album, query, true, true));
         assert!(!requested(ObjectKind::Artist, "другой артист", true, false));

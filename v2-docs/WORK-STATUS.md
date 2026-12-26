@@ -3228,3 +3228,64 @@ worktrees четырёх направлений, `docs/wave-2026-12-07b-postmerg
 worktree `C:\git\mediadeka-integration-c` для следующей волны,
 `wip/backup-2026-12-04`, stash-записи, `refs/backup/stash-0…8`, `flac/` и
 пользовательские данные. Beta не публиковать.
+
+## Torrent search open service integration
+
+- Added `acquisition::sources::network::torrent_search` client for the local `torrent-search` Python service: search across all public parsers, quality ranking, queue downloads by query or magnet, list and remove downloads.
+- `ui/acquisition/public_index_view.rs`: new `Open` public source with per-release download button, download-by-request button and active downloads list; new localization keys in `en.json` and `ru.json`.
+- Tests: `cargo test --locked --features capture --lib torrent_search` (4 passed). Python side: `uv run pytest -q` (63 passed), `libtorrent` 2.1.3 downloader with `POST /v1/downloads`, `GET /v1/downloads`, `DELETE /v1/downloads/{id}`, `ts download`.
+- Verify: run `uv run ts-api` from `C:\git\torrent-search`, then open Settings -> Downloads -> Public torrent indexes -> Search open sources.
+
+## In-process open torrent engine
+
+- Search across apibay, torrents-csv, Knaben v2 and archive.org runs inside Rust (`acquisition/sources/network/open_index.rs`); downloads run inside the app on librqbit (`acquisition/sources/network/open_download.rs`, vendored crate patch for governor std features). No HTTP sidecar between services.
+- Public index panel `Open`: per-release download button, download-by-request, downloads list with remove.
+- Checks: `cargo test --offline --features capture --lib torrent_search`, `cargo fmt --all -- --check`, localization tests.
+
+## Open downloads without closed catalogs
+
+- Bulk confirm queues in-process open downloads for every track even when the closed catalog plan is empty; offline plan failure no longer blocks open downloads.
+- Track context menu Download is enabled for provider tracks when open sources can search artist or title.
+- Public album/artist pages show release facts and sorted track rows.
+- Tests: localization 9 passed, torrent_search 4 passed, public_catalog 9 passed (1 ignored); cargo check OK.
+
+## Native downloads without confirmation clicks
+
+- Bulk downloads for track, album, playlist and selection start immediately on click: planning, in-process open search/queue and closed-catalog queue run in one job; consent chip and confirm button removed.
+- Original acquisition (Find original / public page entrypoints) queues open in-process download immediately and accepts selected files without a consent chip; network claim approval also no longer requires a separate consent chip.
+- Checks: `cargo check --offline --features capture --lib` OK, `cargo test --offline --features capture --lib acquisition` 106 passed (14 ignored).
+
+## Open path validation round
+
+- `open_index.rs`: query token relevance scoring (artist/album or artist/track), multi-term fallback (artist-only when primary gives fewer than 3 magnet hits), format quality detection in `quality`, ranking by relevance, quality tier, magnet presence then seeds; unit tests for scoring and quality.
+- `queue_open_download`: magnet cache by normalized query fields to avoid repeated searches for album tracks; selected release is the top-ranked hit with a magnet.
+- `open_download.rs`: live seeds/peers read from librqbit stats; default output folder is `<profile>/downloads` when `MEDIADEKA_DOWNLOAD_DIR` is unset.
+- `bulk.rs`: album-level track groups dedupe open searches by artist/album key so one torrent is fetched per album.
+- Checks: `cargo check --offline --features capture --lib` OK; tests: torrent_search 4, open_index 4, acquisition 108 passed (14 ignored).
+
+## Open downloads: persistence, import, bulk parallelism, more sources
+
+- `acquisition/sources/network/open_download.rs`: download registry persists magnets to `<downloads>/.mediadeka-open-downloads.json` and restores them on session start; finished torrents are indexed into the local library (downloads folder connected + rescanned via `Store::connect_local_folder` / `rescan_local_folder`); `set_paused` toggles librqbit pause/unpause; stalled torrents (no progress and zero seeds for 15 s) switch to the next ranked magnet from the same search (up to 8 alternatives); `MEDIADEKA_DOWNLOAD_DIR` still overrides the output folder.
+- `open_sources.rs`: additional in-process Rust parsers — Rutor, NNM-Club, bitsearch, bt4g (HTML), RuTracker and Kinozal (login/password from `MEDIADEKA_*` or `TS_*` env vars), Soulseek via slskd (`MEDIADEKA_SLSKD_URL`/`MEDIADEKA_SLSKD_KEY`, searches polled, folder grouping cached, transfers queued through `/api/v0/transfers/downloads/{username}`).
+- `open_index.rs`: `search_in_process_pref` applies `QualityPreference` (Lossless / SpaceSaver / Maximum / Ask) to result ordering; `queue_open_download` uses the saved preference and passes ranked magnets as fallbacks; Soulseek hits are queued through slskd when configured.
+- `ui/acquisition/bulk.rs`: bulk search runs with four worker threads, exposes live progress `found N of M tracks`, and reports the list of tracks that were not found (`acq.bulk-not-found`, `acq.bulk-missing`).
+- `ui/acquisition/downloads_view.rs`: the Downloads screen lists open torrent downloads with 2 s auto-refresh and Pause/Resume/Remove actions.
+- Verification: `cargo fmt --all`, `cargo check --offline --features capture --lib`, tests `torrent_search` 4, `open_index` 4, `localization` 9 passed.
+
+## Public catalog artwork and release grid
+
+- Artwork from iTunes (`*.mzstatic.com`) and Deezer (`*.dzcdn.net`, `deezer.com`) is now kept in `CatalogHit` (previously only MusicBrainz/Cover Art Archive was allowed), validated by host allowlist in `independent/rank.rs` and `links/metadata.rs::artwork_url`.
+- iTunes search/detail now fills `artwork` for artists, albums and tracks; Deezer hits and album track rows carry cover art.
+- `music/independent.rs::detail` enriches pages when the primary source has no artwork (Discogs, MusicBrainz artist): iTunes search supplies the artist image, album release covers and missing track covers.
+- Public artist/album pages: artist hero uses the artwork as banner; discography is rendered as a responsive cover-card grid (cover, title, year/edition caption, clickable to open the release) matching the connected artist page style, albums sorted by year; tracks keep the unified row rendering.
+- Verification: `cargo fmt --all`, `cargo check --offline --features capture --lib`; tests `public_catalog` 9 passed (1 ignored), `itunes_catalog` 1, `deezer_catalog` 2; `independent` 31 passed with one pre-existing environment OOM in `storage::tests` unrelated to catalog changes.
+
+## Gap audit: artwork CDN, catalog fallbacks, source parsers, library refresh
+
+- `components/artwork/http.rs`: public catalog CDNs (`mzstatic.com`, `dzcdn.net`, `deezer.com`) are allowed to download artwork (previously only Cover Art Archive and streaming providers were accepted, so catalog covers stayed placeholders).
+- `music/links/itunes_catalog.rs`: `artist_albums` loads an artist's albums through iTunes lookup; `independent.rs::detail` uses it when the primary source has no discography (MusicBrainz browse returns 503 from this network), fills missing album tracks from iTunes search and adds similar artists from iTunes artist search.
+- Public artist pages: «Скачать» queues all discography albums through the bulk download flow; album/track download buttons queue immediately with the active style; buttons on provider pages renamed to «Скачать» and start download without the options screen.
+- Settings → Downloads: removed quality/source chooser; Downloads shows only the queue and open torrent downloads with auto-refresh, pause/resume/remove; after finished downloads the local library is refreshed.
+- `open_sources.rs`: Rutor uses the music category URL (`/search/0/2/300/0/...`), NNM-Club fetches topic pages to extract magnets, pages decoded with `encoding_rs` windows-1251 for NNM-Club/RuTracker/Kinozal, dead code removed.
+- `open_download.rs`: finished downloads are marked imported only after the library folder import succeeds; stalled torrent fallback cleanup.
+- Verification: `cargo fmt --all`, `cargo check --offline --features capture --lib`; tests `public_catalog` 9 (1 ignored), `torrent_search` 4, `localization` 9, `artwork` 43 passed; release package built.

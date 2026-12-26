@@ -82,6 +82,19 @@ fn hit(kind: ObjectKind, row: &Value) -> Option<CatalogHit> {
     } = metadata::deezer_metadata(row, kind)?;
     let title = qualified_track_title(&title, version.as_deref());
     let mut item = CatalogHit::new(link, title);
+    item.artwork = metadata::artwork_url(
+        [
+            "cover_xl",
+            "cover_big",
+            "cover_medium",
+            "picture_xl",
+            "picture_big",
+            "picture_medium",
+        ]
+        .into_iter()
+        .find_map(|field| metadata::text(&row[field])),
+        &["dzcdn.net", "deezer.com"],
+    );
     item.artists = artists;
     item.album = album;
     item.year = year;
@@ -121,6 +134,47 @@ fn object_url(link: &PublicLink) -> CatalogResult<Url> {
         return Err(CatalogError::Unavailable);
     }
     Url::parse(&format!("{BASE}{path}/{}", link.id)).map_err(|_| CatalogError::Unavailable)
+}
+
+pub(crate) fn related_artists(
+    artist_id: &str,
+    stop: &AtomicBool,
+) -> CatalogResult<Vec<CatalogHit>> {
+    let id = artist_id
+        .parse::<u64>()
+        .ok()
+        .filter(|id| *id != 0)
+        .map(|id| id.to_string())
+        .ok_or(CatalogError::Missing)?;
+    let endpoint =
+        Url::parse(&format!("{BASE}artist/{id}/related")).map_err(|_| CatalogError::Unavailable)?;
+    let value = get(&http::client(), &endpoint, stop)?;
+    let rows = value["data"].as_array().ok_or(CatalogError::Unavailable)?;
+    let mut seen = HashSet::new();
+    Ok(rows
+        .iter()
+        .take(SEARCH_LIMIT)
+        .filter_map(|row| {
+            let id = row["id"].as_u64().filter(|id| *id != 0)?;
+            let link = public_link(&format!("https://www.deezer.com/artist/{id}"))?;
+            let mut item = CatalogHit::new(link, metadata::text(&row["name"])?);
+            item.artwork = metadata::artwork_url(
+                [
+                    "picture_xl",
+                    "picture_big",
+                    "picture_medium",
+                    "cover_xl",
+                    "cover_big",
+                    "cover_medium",
+                ]
+                .into_iter()
+                .find_map(|field| metadata::text(&row[field])),
+                &["dzcdn.net", "deezer.com"],
+            );
+            Some(item)
+        })
+        .filter(|item| seen.insert(item.link.id.clone()))
+        .collect())
 }
 
 pub(crate) fn search(
@@ -183,6 +237,9 @@ pub(crate) fn detail(
             };
             for track in &mut tracks {
                 track.album.get_or_insert_with(|| item.title.clone());
+                if track.artwork.is_none() {
+                    track.artwork = item.artwork.clone();
+                }
             }
             let partial = partial || count.is_some_and(|n| tracks.len() as u64 != n);
             (tracks, partial)

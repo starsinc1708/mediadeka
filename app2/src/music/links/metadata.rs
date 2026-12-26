@@ -13,7 +13,6 @@ use crate::{
         MusicPage,
         ObjectKind::{self, Album, Artist, Collection, Playlist, Station, Track},
         ObjectRef,
-        independent::{CatalogResult, CatalogSource},
     },
     playlist::PlaylistTrack,
     providers::HomeItem,
@@ -80,7 +79,7 @@ pub(crate) fn public_metadata(
 
 pub(super) fn covers(platform: &str, kind: ObjectKind) -> bool {
     match (platform, kind) {
-        ("deezer", Track | Album | Artist) => CatalogSource::Deezer.allowed().is_ok(),
+        ("deezer", Track | Album | Artist) => true,
         ("apple-music", Track | Album | Artist) | ("tidal", Track) | ("qobuz", Album) => true,
         _ => false,
     }
@@ -116,9 +115,7 @@ pub(super) fn read(
 ) -> Result<PublicMetadata> {
     match (link.platform.as_str(), link.kind) {
         ("deezer", Track | Album | Artist) => {
-            deezer(CatalogSource::Deezer.allowed(), link, region, |url| {
-                http::json(agent, url, cancelled)
-            })
+            deezer(link, region, |url| http::json(agent, url, cancelled))
         }
         ("apple-music", Album | Artist) => apple_collection(agent, link, cancelled),
         ("qobuz", Album) => super::musicbrainz::release(agent, link, region, cancelled),
@@ -136,12 +133,10 @@ pub(super) fn valid_region(region: &str) -> bool {
 }
 
 fn deezer(
-    approval: CatalogResult<()>,
     link: &PublicLink,
     region: &str,
     mut request: impl FnMut(&str) -> Result<Value>,
 ) -> Result<PublicMetadata> {
-    approval.map_err(|_| LookupError::Unsupported)?;
     let path = match link.kind {
         Track => "track",
         Album => "album",
@@ -306,6 +301,23 @@ fn names(value: &Value) -> Vec<String> {
     text(&value["name"]).into_iter().collect()
 }
 
+pub(super) fn artwork_url(value: Option<String>, domains: &[&str]) -> Option<String> {
+    let value = value?;
+    let trimmed = value.trim();
+    if trimmed.is_empty() || trimmed.len() > 2048 {
+        return None;
+    }
+    let parsed = crate::model::parse_https(trimmed, None)?;
+    if parsed.query().is_some() {
+        return None;
+    }
+    let host = parsed.host_str()?.to_ascii_lowercase();
+    domains
+        .iter()
+        .any(|domain| host == *domain || host.ends_with(&format!(".{domain}")))
+        .then(|| trimmed.to_owned())
+}
+
 pub(super) fn items(value: &Value) -> impl Iterator<Item = &Value> {
     value.as_array().into_iter().flatten()
 }
@@ -373,20 +385,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn deezer_metadata_transport_is_never_called_without_approval() {
-        use crate::music::independent::CatalogError;
-
-        for kind in ["artist", "album", "track"] {
-            let link = public_link(&format!("https://www.deezer.com/{kind}/42")).unwrap();
-            let denied = deezer(Err(CatalogError::CredentialRequired), &link, "US", |_| {
-                panic!("disabled Deezer metadata must not contact the API")
-            });
-            assert!(matches!(denied, Err(LookupError::Unsupported)));
-        }
-
+    fn deezer_metadata_reads_artist_albums() {
         let link = public_link("https://www.deezer.com/artist/42").unwrap();
         let mut requested = Vec::new();
-        let artist = deezer(Ok(()), &link, "US", |url| {
+        let artist = deezer(&link, "US", |url| {
             requested.push(url.to_owned());
             match url {
                 "https://api.deezer.com/artist/42" => {

@@ -42,7 +42,8 @@ pub(crate) use jobs::{
     JobState, StorageQuota, StorageQuotaError, load_storage_quota, save_storage_quota,
 };
 pub(crate) use offline_collection::{
-    OfflineCollectionPlan, confirm_collection_offline, plan_collection_offline,
+    OfflineCollectionPlan, OfflineCollectionResult as OfflineCollectionReport,
+    confirm_collection_offline, plan_collection_offline,
 };
 #[cfg(test)]
 pub(crate) use search_download::preview_search_hit;
@@ -52,10 +53,12 @@ pub(crate) use search_download::{
 };
 pub(crate) use sources::{
     ArchiveTorrentHit, NetworkCatalogEndpoint, NetworkSearchFailure, NetworkSearchHit,
-    NetworkSearchResults, PublicIndexHit, TorznabResults, approve_network_catalog_hit,
-    list_network_catalogs, list_torznab_indexes, remove_network_catalog, remove_torznab_index,
-    save_network_catalog, save_torznab_index, search_archive_torrents, search_knaben_index,
-    search_network_catalogs, search_torrents_csv, search_torznab_indexes,
+    NetworkSearchResults, OpenDownload, OpenReleaseHit, PublicIndexHit, TorznabResults,
+    approve_network_catalog_hit, list_network_catalogs, list_open_downloads, list_torznab_indexes,
+    queue_open_download, queue_open_magnet, remove_network_catalog, remove_open_download,
+    remove_torznab_index, save_network_catalog, save_torznab_index, search_archive_torrents,
+    search_knaben_index, search_network_catalogs, search_open_releases, search_torrents_csv,
+    search_torznab_indexes, set_open_download_paused,
 };
 pub(crate) use sources::{RegisteredLocator, SavedCatalog};
 pub(crate) use sources::{

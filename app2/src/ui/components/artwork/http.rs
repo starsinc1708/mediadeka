@@ -97,18 +97,34 @@ pub(super) enum Response {
     },
 }
 
+fn public_catalog_artwork(url: &str) -> bool {
+    let Some(parsed) = crate::model::parse_https(url, None) else {
+        return false;
+    };
+    if parsed.query().is_some() || parsed.fragment().is_some() {
+        return false;
+    }
+    let host = parsed.host_str().unwrap_or("").to_ascii_lowercase();
+    ["mzstatic.com", "dzcdn.net", "deezer.com"]
+        .iter()
+        .any(|domain| host == *domain || host.ends_with(&format!(".{domain}")))
+}
+
 pub(super) fn download(url: &str, validators: Option<&Validators>) -> Option<Response> {
     if cover_art_archive::release(url).is_some() {
         return cover_art_archive::download(url);
+    }
+    if public_catalog_artwork(url) {
+        return request(&CLIENT, url, None, validators);
     }
     let provider = artwork_provider(url)?;
     #[cfg(all(test, feature = "capture"))]
     if let Some((origin, endpoint)) = TEST_ORIGIN.get()
         && origin == url
     {
-        return request(&CLIENT, endpoint, provider, validators);
+        return request(&CLIENT, endpoint, Some(provider), validators);
     }
-    request(&CLIENT, url, provider, validators)
+    request(&CLIENT, url, Some(provider), validators)
 }
 
 #[cfg(all(test, feature = "capture"))]
@@ -125,7 +141,7 @@ pub(super) fn loopback_for_capture(origin: &str, endpoint: std::net::SocketAddr)
 pub(super) fn request(
     agent: &ureq::Agent,
     url: &str,
-    provider: ProviderId,
+    provider: Option<ProviderId>,
     validators: Option<&Validators>,
 ) -> Option<Response> {
     let mut request = agent.get(url);
@@ -134,7 +150,9 @@ pub(super) fn request(
         request = request.header(name.clone(), *value);
     }
     let trace = telemetry::diagnostics::Trace::standalone(telemetry::diagnostics::artwork(
-        telemetry::diagnostics::provider_name(provider),
+        provider
+            .map(telemetry::diagnostics::provider_name)
+            .unwrap_or("public-catalog"),
     ));
     let response = request.call();
     if let Some(trace) = trace {

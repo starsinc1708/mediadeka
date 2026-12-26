@@ -3,9 +3,11 @@ use guise::{Progress, Size};
 
 use crate::{
     acquisition::{Action, JobFailure, JobState, JobView},
+    runtime,
     ui::{MainView, settings::offline_storage::bytes},
 };
 
+use super::super::discovery::State;
 use super::super::queue_snapshot::QueueStatus;
 use super::{
     PAGE, action,
@@ -132,6 +134,7 @@ impl MainView {
             .when(!pane.queue.jobs.is_empty(), |section| {
                 section.child(presentation::note(crate::tr!("acq.download-hint"), cx))
             })
+            .child(self.acquisition_open_downloads(editable, cx))
             .child(self.acquisition_storage_quota(editable, cx))
             .child(presentation::note(
                 if crate::acquisition::uses_bundled_torrent_worker() {
@@ -258,6 +261,163 @@ impl MainView {
                         })
                 })
             })
+    }
+
+    pub(in crate::ui) fn poll_open_downloads(&mut self, cx: &mut Context<Self>) {
+        if self.acquisition.discovery.downloads.task.is_some() {
+            return;
+        }
+        let discovery = &mut self.acquisition.discovery;
+        let (generation, _) = discovery.downloads.begin();
+        discovery.downloads.task = Some(cx.spawn(async move |view, cx| {
+            loop {
+                let result = runtime::network()
+                    .spawn(crate::acquisition::list_open_downloads)
+                    .await;
+                let active = view.update(cx, |view, cx| {
+                    let finished = matches!(&result, Ok(items) if items
+                        .iter()
+                        .any(|item| item.state == "finished"));
+                    let active = {
+                        let search = &mut view.acquisition.discovery.downloads;
+                        if search.generation != generation {
+                            return false;
+                        }
+                        let active = match &result {
+                            Ok(items) => items
+                                .iter()
+                                .any(|item| item.state != "finished" && item.state != "paused"),
+                            Err(_) => false,
+                        };
+                        search.state = Some(match result {
+                            Ok(items) => State::Ready(items),
+                            Err(_) => State::Failed,
+                        });
+                        active
+                    };
+                    if finished {
+                        view.refresh_local_folder_library(cx);
+                    }
+                    cx.notify();
+                    active
+                });
+                if !matches!(active, Ok(true)) {
+                    break;
+                }
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(2))
+                    .await;
+            }
+            let _ = view.update(cx, |view, cx| {
+                let search = &mut view.acquisition.discovery.downloads;
+                if search.generation == generation {
+                    search.task = None;
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    fn acquisition_open_downloads(&self, editable: bool, cx: &Context<Self>) -> Div {
+        let discovery = &self.acquisition.discovery;
+        let Some(State::Ready(items)) = discovery.downloads.state.as_ref() else {
+            return div();
+        };
+        if items.is_empty() {
+            return div();
+        }
+        let glass = self.glass_controls(cx);
+        presentation::stack()
+            .child(presentation::note(
+                crate::tr!("acq.open-downloads-title"),
+                cx,
+            ))
+            .children(items.iter().enumerate().map(|(index, item)| {
+                let paused = item.state == "paused";
+                let name = if item.name.is_empty() {
+                    item.id.clone()
+                } else {
+                    item.name.clone()
+                };
+                let total = if item.total_bytes == 0 {
+                    String::new()
+                } else {
+                    format!(" / {}", bytes(item.total_bytes))
+                };
+                let meta = format!(
+                    "{}% · {} · {} seeds · {}{}",
+                    item.progress.round() as u32,
+                    item.state,
+                    item.seeds,
+                    bytes(item.downloaded_bytes),
+                    total
+                );
+                let id = item.id.clone();
+                let toggle_id = item.id.clone();
+                presentation::subgroup(cx)
+                    .child(div().child(name))
+                    .child(presentation::note(meta, cx))
+                    .child(
+                        presentation::actions()
+                            .child(
+                                action(
+                                    glass,
+                                    format!("acq-open-pause-{index}"),
+                                    if paused {
+                                        crate::tr!("acq.resume")
+                                    } else {
+                                        crate::tr!("acq.pause")
+                                    },
+                                    1_290 + index as isize * 2,
+                                    editable,
+                                )
+                                .on_click(cx.listener(
+                                    move |_view, _, _, cx| {
+                                        let toggle_id = toggle_id.clone();
+                                        let _ = cx.spawn(async move |view, cx| {
+                                            let _ = runtime::network()
+                                                .spawn(move || {
+                                                    crate::acquisition::set_open_download_paused(
+                                                        &toggle_id, !paused,
+                                                    )
+                                                })
+                                                .await;
+                                            let _ = view.update(cx, |view, cx| {
+                                                view.poll_open_downloads(cx);
+                                                cx.notify();
+                                            });
+                                        });
+                                    },
+                                )),
+                            )
+                            .child(
+                                action(
+                                    glass,
+                                    format!("acq-open-delete-{index}"),
+                                    crate::tr!("acq.public-remove"),
+                                    1_291 + index as isize * 2,
+                                    editable,
+                                )
+                                .on_click(cx.listener(
+                                    move |_view, _, _, cx| {
+                                        let id = id.clone();
+                                        let _ = cx.spawn(async move |view, cx| {
+                                            let _ = runtime::network()
+                                                .spawn(move || {
+                                                    crate::acquisition::remove_open_download(&id)
+                                                })
+                                                .await;
+                                            let _ = view.update(cx, |view, cx| {
+                                                view.poll_open_downloads(cx);
+                                                cx.notify();
+                                            });
+                                        });
+                                    },
+                                )),
+                            ),
+                    )
+            }))
     }
 }
 

@@ -32,6 +32,7 @@ impl MainView {
             return None;
         }
         let track = entry.track.clone();
+        let has_open = !track.title.trim().is_empty() || !track.artist.trim().is_empty();
         let preference = self.original_quality_preference();
         let cancelled = Arc::new(AtomicBool::new(false));
         let pending = cancelled.clone();
@@ -39,16 +40,19 @@ impl MainView {
             let work = pending.clone();
             let ready = crate::runtime::disk()
                 .spawn(move || {
-                    let Ok(profile) = crate::storage::Store::profile_directory() else {
-                        return false;
-                    };
-                    crate::acquisition::plan_collection_offline(
-                        &profile,
-                        &[track],
-                        preference,
-                        &work,
-                    )
-                    .is_ok_and(|plan| plan.ready != 0)
+                    let closed =
+                        crate::storage::Store::profile_directory()
+                            .ok()
+                            .is_some_and(|profile| {
+                                crate::acquisition::plan_collection_offline(
+                                    &profile,
+                                    &[track],
+                                    preference,
+                                    &work,
+                                )
+                                .is_ok_and(|plan| plan.ready != 0)
+                            });
+                    closed || has_open
                 })
                 .await;
             if !ready {
