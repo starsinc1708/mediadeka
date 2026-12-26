@@ -128,14 +128,6 @@ impl MainView {
             });
         let release_facts = (kind == ObjectKind::Album).then(|| ReleaseFacts::from_detail(detail));
         let subtitle = detail_style::catalog_metadata_row()
-            .children(release_facts.as_ref().map(|facts| facts.source()))
-            .when(artist, |subtitle| {
-                let provider = page.reference.provider;
-                subtitle
-                    .child(detail_style::source_mark("music-artist-source", provider))
-                    .child(div().truncate().child(provider.display_name()))
-                    .child(div().flex_none().child("·"))
-            })
             .child(audience.unwrap_or_else(|| {
                 let label = div().flex_none().child(kind_label);
                 if kind == ObjectKind::Album {
@@ -300,7 +292,7 @@ impl MainView {
             .into_any_element(),
         );
         let play_control = CatalogPlayControl::new(width - 2. * margin, hero.play_size());
-        let primary = playable.then(|| {
+        let primary = (playable || playing || loading).then(|| {
             let play = play_control
                 .render("music-object-play", label, playing, 37, state, cx)
                 .when(!loading, |button| {

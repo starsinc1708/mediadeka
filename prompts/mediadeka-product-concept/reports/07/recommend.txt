@@ -1,0 +1,46 @@
+Group|Навигация|True|False|False|430,182,134,560
+Tab|Разделы приложения|True|False|False|437,230,58,68
+TabItem|Музыка|True|True|False|437,230,58,32
+TabItem|Видео|True|True|False|437,266,58,32
+Button|Главная|True|True|False|437,298,58,32
+Button|Поиск|True|True|False|437,333,58,32
+Button|История|True|True|False|437,368,58,32
+Button|Медиатека|True|True|False|437,403,58,32
+Button|Плейлисты|True|True|False|437,438,58,32
+Button|Загрузки|True|True|False|437,470,58,32
+Button|Источники музыки · Вся музыка|True|True|False|437,664,58,32
+Button|Настройки|True|True|False|437,703,58,32
+ToolBar|Панель навигации|True|False|False|564,182,926,48
+Button|Развернуть меню|True|True|False|588,190,32,32
+Button|Назад|True|True|False|627,190,32,32
+Button|Вперёд|True|False|False|663,190,32,32
+Button|Начать поиск музыки|True|True|False|719,192,28,28
+Edit|Поиск музыки|True|True|False|751,188,173,36
+Button|Открыть мини-плеер|True|True|False|1259,189,34,34
+Button|Диагностика|True|True|False|1293,189,48,34
+Button|Свернуть|True|True|False|1341,189,48,34
+Button|Развернуть|True|True|False|1389,189,48,34
+Button|Закрыть|True|True|False|1437,189,48,34
+Group|Рабочая область|True|True|False|564,230,926,505
+Group|Главная|True|False|False|588,238,878,52
+Text|Главная|True|False|False|588,238,866,52
+Group|Медиатека|True|False|False|588,314,878,204
+Text|Медиатека|True|False|False|613,352,220,49
+StatusBar|Добавьте локальные файлы, чтобы слушать их здесь.|True|False|False|613,409,343,23
+Button|Открыть медиатеку|True|True|False|613,444,170,36
+ScrollBar|Вертикальная прокрутка главной|True|False|False|1468,242,14,445
+Group|Состояние воспроизведения|True|False|False|564,742,926,100
+Button|Сейчас играет · открыть на весь экран|True|True|False|588,761,61,61
+Text|Сейчас ничего не играет|True|False|False|661,782,67,20
+Button|Перемешать очередь|True|False|False|834,758,42,42
+Button|Предыдущий трек|True|False|False|884,758,42,42
+Button|Воспроизвести|True|False|False|934,753,52,52
+Button|Следующий трек|True|False|False|994,758,42,42
+Button|Повтор выключен|True|False|False|1044,758,42,42
+Slider|Позиция воспроизведения|False|False|False|819,809,282,22
+Group|Действия плеера|True|False|False|1169,774,297,36
+Button|Выключить звук|True|True|False|1234,774,36,36
+Slider|Громкость|True|True|False|1278,783,96,17
+Button|Устройство вывода|True|True|False|1382,774,36,36
+Button|Очередь, трек и текст|True|True|False|1430,774,36,36
+ToolTip|Главная|True|False|False|471,314,56,25

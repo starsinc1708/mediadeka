@@ -78,10 +78,12 @@ fn hit(kind: ObjectKind, row: &Value) -> Option<CatalogHit> {
         year,
         isrc,
         barcode,
+        artwork,
         ..
     } = metadata::deezer_metadata(row, kind)?;
     let title = qualified_track_title(&title, version.as_deref());
     let mut item = CatalogHit::new(link, title);
+    item.artwork = artwork;
     item.artists = artists;
     item.album = album;
     item.year = year;
@@ -121,6 +123,64 @@ fn object_url(link: &PublicLink) -> CatalogResult<Url> {
         return Err(CatalogError::Unavailable);
     }
     Url::parse(&format!("{BASE}{path}/{}", link.id)).map_err(|_| CatalogError::Unavailable)
+}
+
+pub(crate) fn top_tracks(artist: &PublicLink, stop: &AtomicBool) -> CatalogResult<Vec<CatalogHit>> {
+    if artist.kind != ObjectKind::Artist {
+        return Err(CatalogError::Missing);
+    }
+    let mut url = object_url(artist)?;
+    url.path_segments_mut()
+        .map_err(|_| CatalogError::Unavailable)?
+        .push("top");
+    url.query_pairs_mut().append_pair("limit", "10");
+    let value = get(&http::client(), &url, stop)?;
+    top_rows(&value, &artist.id)
+}
+
+fn top_rows(value: &Value, id: &str) -> CatalogResult<Vec<CatalogHit>> {
+    let rows = value["data"].as_array().ok_or(CatalogError::Unavailable)?;
+    let mut seen = std::collections::BTreeSet::new();
+    Ok(rows
+        .iter()
+        .take(10)
+        .filter(|row| {
+            row["artist"]["id"]
+                .as_u64()
+                .is_some_and(|n| n.to_string() == id)
+        })
+        .filter_map(|row| hit(ObjectKind::Track, row))
+        .filter(|row| seen.insert(row.link.id.clone()))
+        .collect())
+}
+
+pub(crate) fn related_artists(
+    artist_id: &str,
+    stop: &AtomicBool,
+) -> CatalogResult<Vec<CatalogHit>> {
+    let id = artist_id
+        .parse::<u64>()
+        .ok()
+        .filter(|id| *id != 0)
+        .map(|id| id.to_string())
+        .ok_or(CatalogError::Missing)?;
+    let endpoint =
+        Url::parse(&format!("{BASE}artist/{id}/related")).map_err(|_| CatalogError::Unavailable)?;
+    let value = get(&http::client(), &endpoint, stop)?;
+    let rows = value["data"].as_array().ok_or(CatalogError::Unavailable)?;
+    let mut seen = HashSet::new();
+    Ok(rows
+        .iter()
+        .take(SEARCH_LIMIT)
+        .filter_map(|row| {
+            let id = row["id"].as_u64().filter(|id| *id != 0)?;
+            let link = public_link(&format!("https://www.deezer.com/artist/{id}"))?;
+            let mut item = CatalogHit::new(link, metadata::text(&row["name"])?);
+            item.artwork = metadata::deezer_artwork(row, ObjectKind::Artist);
+            Some(item)
+        })
+        .filter(|item| seen.insert(item.link.id.clone()))
+        .collect())
 }
 
 pub(crate) fn search(
@@ -183,6 +243,9 @@ pub(crate) fn detail(
             };
             for track in &mut tracks {
                 track.album.get_or_insert_with(|| item.title.clone());
+                if track.artwork.is_none() {
+                    track.artwork = item.artwork.clone();
+                }
             }
             let partial = partial || count.is_some_and(|n| tracks.len() as u64 != n);
             (tracks, partial)
@@ -260,6 +323,42 @@ mod tests {
             [(IdentityScheme::Isrc, "GBUM70701042".into())]
         );
         assert!(hit(ObjectKind::Album, &row).is_none());
+    }
+
+    #[test]
+    fn track_uses_its_album_xl_and_never_the_artist_portrait() {
+        let mut row = json!({"id":581751522,"type":"track","title":"Broken Smile (My All)",
+            "picture_xl":"https://cdn-images.dzcdn.net/artist.jpg",
+            "album":{"id":77963852,"cover_xl":"https://cdn-images.dzcdn.net/xl.jpg",
+            "cover_big":"https://cdn-images.dzcdn.net/big.jpg"}});
+        let art = |row: &Value| hit(ObjectKind::Track, row).unwrap().artwork;
+        assert_eq!(
+            art(&row).as_deref(),
+            Some("https://cdn-images.dzcdn.net/xl.jpg")
+        );
+        row["album"]["cover_xl"] = json!("https://example.invalid/xl.jpg");
+        assert_eq!(
+            art(&row).as_deref(),
+            Some("https://cdn-images.dzcdn.net/big.jpg")
+        );
+        row["album"] = json!({});
+        assert_eq!(art(&row), None);
+    }
+
+    #[test]
+    fn discovery_top_binds_artist_and_uses_album_art() {
+        let row = json!({"id":9,"type":"track","title":"Creep","artist":{"id":65,"name":"Band"},"album":{"title":"First","cover_medium":"https://cdn-images.dzcdn.net/a.jpg"}});
+        let mut other = row.clone();
+        other["artist"]["id"] = json!(7);
+        other["id"] = json!(8);
+        let rows = top_rows(&json!({"data":[other,row,row]}), "65").unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].link.id, "9");
+        assert_eq!(rows[0].artwork_source(), Some("Deezer"));
+        assert_eq!(
+            check_response(json!({"error":{"code":200}})),
+            Err(CatalogError::CredentialRequired)
+        );
     }
 
     #[test]

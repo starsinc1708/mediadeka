@@ -131,12 +131,20 @@ fn query_literal(query: &str) -> Option<String> {
     )
 }
 
+fn artist_key(name: &str) -> String {
+    name.to_lowercase()
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .collect()
+}
+
 pub(crate) fn search(
     kind: ObjectKind,
     query: &str,
     _region: &str,
     stop: &AtomicBool,
 ) -> CatalogResult<Vec<CatalogHit>> {
+    let wanted = (kind == ObjectKind::Artist).then(|| artist_key(query));
     let query = query_literal(query).ok_or(CatalogError::Unavailable)?;
     let entities: &[Entity] = match kind {
         ObjectKind::Artist => &[Entity::Artist],
@@ -168,7 +176,37 @@ pub(crate) fn search(
     if !responded && let Some(error) = first_error {
         return Err(error);
     }
+    if let Some(key) = wanted.filter(|key| !key.is_empty()) {
+        artist_relations(&mut hits, &key, |id| {
+            read(&format!("artist/{id}"), &[("inc", "url-rels")], stop)
+        })?;
+    }
     Ok(hits)
+}
+
+fn artist_relations(
+    hits: &mut [CatalogHit],
+    key: &str,
+    mut fetch: impl FnMut(&str) -> CatalogResult<Value>,
+) -> CatalogResult<()> {
+    for hit in hits
+        .iter_mut()
+        .filter(|hit| artist_key(&hit.title) == key)
+        .take(2)
+    {
+        match fetch(&hit.link.id) {
+            Ok(raw) => {
+                if let Some(detail) = rows::hit(Entity::Artist, &raw)
+                    && detail.link == hit.link
+                {
+                    hit.sources = detail.sources;
+                }
+            }
+            Err(CatalogError::Cancelled) => return Err(CatalogError::Cancelled),
+            Err(_) => {}
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn detail(
@@ -259,6 +297,26 @@ mod tests {
 
     const ALBUM: &str = "ca698173-cff6-4532-880a-2b0b704bd44f";
     const TRACK: &str = "92aac92e-120e-405d-b6cf-bdc81959ec8f";
+    #[test]
+    fn first_namesake_without_links_does_not_mask_the_second_artist() {
+        let mut hits = [ALBUM, TRACK, "644e4490-9751-4ad0-88ce-569b836a00b6"]
+            .map(|id| CatalogHit::new(Entity::Artist.link(id).unwrap(), "A/B".into()));
+        let mut calls = Vec::new();
+        artist_relations(&mut hits, "ab", |id| {
+            calls.push(id.to_owned());
+            if id == ALBUM {
+                return Err(CatalogError::Missing);
+            }
+            Ok(json!({"id":id,"name":"A/B","relations":[
+                {"type":"streaming","target-type":"url","ended":false,"url":{"resource":"https://music.apple.com/us/artist/123"}}
+            ]}))
+        }).unwrap();
+        assert_eq!(calls, [ALBUM, TRACK]);
+        assert!(hits[0].sources.is_empty());
+        assert_eq!(hits[1].sources[0].id, "123");
+        assert!(hits[2].sources.is_empty());
+    }
+
     #[test]
     fn editions_do_not_become_groups_and_track_slots_are_not_recording_ids() {
         let group = Entity::Group.link(ALBUM).unwrap();

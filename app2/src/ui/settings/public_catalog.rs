@@ -146,11 +146,6 @@ impl MainView {
         let source = settings.source;
         presentation::subgroup(cx)
             .child(presentation::intro(
-                crate::tr!("settings.public-catalog.title"),
-                crate::tr!("settings.public-catalog.description"),
-                cx,
-            ))
-            .child(presentation::intro(
                 "Discogs",
                 crate::tr!("settings.public-catalog.discogs"),
                 cx,

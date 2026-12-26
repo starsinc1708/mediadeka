@@ -656,6 +656,14 @@ fn browser_form(
     if !matches!(entry.phase, Phase::Setup) {
         return form;
     }
+    if !crate::providers::sign_in_available(entry.provider) {
+        return form
+            .child(message(crate::tr!("provider.service-unconfigured"), cx))
+            .child(
+                actions_row()
+                    .child(primary_action("start-connection", label, 24, glass).disabled(true)),
+            );
+    }
     form.child(message(text, cx)).child(actions_row().child(
         primary_action("start-connection", label, 24, glass).on_click(cx.listener(
             move |this, _, window, cx| {

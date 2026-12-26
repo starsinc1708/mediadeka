@@ -761,6 +761,9 @@ impl LibraryIndex {
                 EntryAction::Track(_, track) => {
                     crate::music::identity::version_markers(&track.title)
                 }
+                EntryAction::Object { object, .. } if object.kind == ObjectKind::Album => {
+                    crate::music::identity::version_markers(&member.entry().title)
+                }
                 _ => Default::default(),
             };
             groups.entry((group, version)).or_default().push(member);

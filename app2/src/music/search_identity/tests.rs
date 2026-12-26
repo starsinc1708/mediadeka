@@ -179,3 +179,46 @@ fn public_recording_reuses_only_an_explicitly_linked_local_file_from_a_current_a
     db.execute("INSERT INTO music_revoked(provider,profile_id,credential_ref) VALUES ('yandex-music','me','fixture')",[]).unwrap();
     assert!(!matches_local());
 }
+
+#[test]
+fn search_projects_confirmed_catalog_objects_without_crossing_server_or_playlist_scopes() {
+    let first = album(ProviderId::YandexMusic, "42", Some("profile"))
+        .page
+        .reference
+        .clone();
+    let other = album(ProviderId::YandexMusic, "55", Some("profile"))
+        .page
+        .reference
+        .clone();
+    let server = album(ProviderId::OpenSubsonic, "shared-id", Some("server-a"))
+        .page
+        .reference
+        .clone();
+    let links = crate::music::library::MatchLinks {
+        native: vec![
+            (first.clone(), other.clone()),
+            (other.clone(), server.clone()),
+        ],
+        ..Default::default()
+    };
+    let groups = SearchGroups::from_links(&links);
+    assert!(groups.object(first.clone()).is_some());
+    assert_eq!(groups.object(first.clone()), groups.object(other));
+    assert_ne!(
+        groups.object(first.clone()),
+        groups.object(
+            album(ProviderId::YandexMusic, "56", None)
+                .page
+                .reference
+                .clone()
+        )
+    );
+    assert_eq!(groups.object(server), None);
+    assert_eq!(
+        groups.object(ObjectRef {
+            kind: ObjectKind::Playlist,
+            ..first
+        }),
+        None
+    );
+}

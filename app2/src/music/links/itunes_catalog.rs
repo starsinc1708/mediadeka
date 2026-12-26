@@ -16,7 +16,7 @@ use super::{
     metadata::{self, text, year},
 };
 use crate::{
-    model::{ObjectKind, PublicLink, public_link},
+    model::{ObjectKind, PublicLink, ReleaseKind, public_link},
     music::{
         barcode,
         identity::IdentityScheme,
@@ -151,6 +151,10 @@ fn parse_hits(data: &Value, kind: ObjectKind, market: &str) -> CatalogResult<Vec
             let id = row[id].as_u64()?;
             let link = link_for(kind, &id.to_string(), market)?;
             let mut hit = CatalogHit::new(link, text(&row[name])?);
+            hit.artwork = metadata::artwork_url(
+                text(&row["artworkUrl100"]).or_else(|| text(&row["artworkUrl60"])),
+                &["mzstatic.com"],
+            );
             if kind != ObjectKind::Artist {
                 hit.artists = text(&row["artistName"]).into_iter().collect();
                 hit.year = year(&row["releaseDate"]);
@@ -163,6 +167,7 @@ fn parse_hits(data: &Value, kind: ObjectKind, market: &str) -> CatalogResult<Vec
                 }
             } else if kind == ObjectKind::Album {
                 hit.edition = explicit_edition(&row["collectionExplicitness"]).map(str::to_owned);
+                hit.release_kind = release_kind_from_row(row);
                 if barcode(row["upc"].as_str()).is_some()
                     && let Some(upc) = text(&row["upc"])
                 {
@@ -172,6 +177,14 @@ fn parse_hits(data: &Value, kind: ObjectKind, market: &str) -> CatalogResult<Vec
             seen.insert(id).then_some(hit)
         })
         .collect())
+}
+
+fn parent_hit(item: &CatalogHit, link: PublicLink, title: String) -> CatalogHit {
+    let mut parent = CatalogHit::new(link, title);
+    if item.link.kind == ObjectKind::Track && parent.link.kind == ObjectKind::Album {
+        parent.artwork = item.artwork.clone();
+    }
+    parent
 }
 
 pub(crate) fn detail(
@@ -198,6 +211,7 @@ pub(crate) fn detail(
     item.album = meta.album;
     item.year = meta.year;
     item.edition = meta.version;
+    item.artwork = metadata::artwork_url(meta.artwork.clone(), &["mzstatic.com"]);
     if kind == ObjectKind::Album
         && barcode(meta.barcode.as_deref()).is_some()
         && let Some(upc) = meta.barcode
@@ -214,10 +228,9 @@ pub(crate) fn detail(
             .releases
             .into_iter()
             .filter_map(|row| {
-                Some(CatalogHit::new(
-                    public_link(row.url.as_deref()?)?,
-                    row.title,
-                ))
+                let mut hit = CatalogHit::new(public_link(row.url.as_deref()?)?, row.title);
+                hit.artwork = metadata::artwork_url(row.artwork, &["mzstatic.com"]);
+                Some(hit)
             })
             .collect(),
         ObjectKind::Album => meta
@@ -233,6 +246,7 @@ pub(crate) fn detail(
                 hit.disc_track = Some(pos);
                 hit.album = Some(item.title.clone());
                 hit.year = item.year;
+                hit.artwork = item.artwork.clone();
                 Some(hit)
             })
             .collect(),
@@ -242,7 +256,7 @@ pub(crate) fn detail(
         lookup
             .parents
             .into_iter()
-            .map(|(link, title)| CatalogHit::new(link, title)),
+            .map(|(link, title)| parent_hit(&item, link, title)),
     );
     Ok(CatalogDetail {
         item,
@@ -251,10 +265,122 @@ pub(crate) fn detail(
     })
 }
 
+fn release_kind_from_row(row: &Value) -> Option<ReleaseKind> {
+    Some(match row["trackCount"].as_u64() {
+        Some(1) => ReleaseKind::Single,
+        Some(2..=6) => ReleaseKind::Ep,
+        _ => ReleaseKind::Album,
+    })
+}
+
+pub(crate) fn artist_tracks(
+    id: &str,
+    region: &str,
+    stop: &AtomicBool,
+) -> CatalogResult<Vec<CatalogHit>> {
+    let artist = id
+        .parse::<u64>()
+        .ok()
+        .filter(|n| *n > 0)
+        .ok_or(CatalogError::Missing)?;
+    let market = storefront(region);
+    let url = Url::parse_with_params(
+        "https://itunes.apple.com/lookup",
+        [
+            ("id", id),
+            ("entity", "song"),
+            ("country", market.as_str()),
+            ("limit", "10"),
+        ],
+    )
+    .map_err(|_| CatalogError::Unavailable)?;
+    let mut data = request(&http::client(), &url, stop).map_err(lookup_error)?;
+    if let Some(rows) = data["results"].as_array_mut() {
+        rows.retain(|row| row["artistId"].as_u64() == Some(artist));
+    }
+    parse_hits(&data, ObjectKind::Track, &market)
+}
+
+pub(crate) fn artist_albums(
+    artist_id: &str,
+    region: &str,
+    stop: &AtomicBool,
+) -> CatalogResult<Vec<CatalogHit>> {
+    let id = artist_id
+        .parse::<u64>()
+        .ok()
+        .filter(|value| *value != 0)
+        .map(|value| value.to_string())
+        .ok_or(CatalogError::Missing)?;
+    let market = storefront(region);
+    let url = Url::parse_with_params(
+        "https://itunes.apple.com/lookup",
+        [
+            ("id", id.as_str()),
+            ("entity", "album"),
+            ("country", market.as_str()),
+            ("limit", "200"),
+        ],
+    )
+    .map_err(|_| CatalogError::Unavailable)?;
+    let json = request(&http::client(), &url, stop).map_err(lookup_error)?;
+    if stop.load(Ordering::Relaxed) {
+        return Err(CatalogError::Cancelled);
+    }
+    let rows = json["results"]
+        .as_array()
+        .ok_or(CatalogError::Unavailable)?;
+    let mut seen = HashSet::new();
+    Ok(rows
+        .iter()
+        .filter(|row| {
+            row["wrapperType"] == "collection"
+                && row["collectionType"] == "Album"
+                && row["artistId"].as_u64().map(|value| value.to_string()) == Some(id.clone())
+        })
+        .filter_map(|row| {
+            let collection = row["collectionId"].as_u64()?;
+            let link = link_for(ObjectKind::Album, &collection.to_string(), &market)?;
+            let mut hit = CatalogHit::new(link, text(&row["collectionName"])?);
+            hit.artists = text(&row["artistName"]).into_iter().collect();
+            hit.year = year(&row["releaseDate"]);
+            hit.edition = explicit_edition(&row["collectionExplicitness"]).map(str::to_owned);
+            hit.release_kind = release_kind_from_row(row);
+            hit.artwork = metadata::artwork_url(
+                text(&row["artworkUrl100"]).or_else(|| text(&row["artworkUrl60"])),
+                &["mzstatic.com"],
+            );
+            seen.insert(collection).then_some(hit)
+        })
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn only_the_collection_parent_inherits_the_song_cover() {
+        let mut track = CatalogHit::new(
+            link_for(ObjectKind::Track, "1438793640", "ru").unwrap(),
+            "Broken Smile (My All)".into(),
+        );
+        track.artwork =
+            Some("https://is1-ssl.mzstatic.com/image/thumb/Music128/cover/100x100bb.jpg".into());
+        let album = parent_hit(
+            &track,
+            link_for(ObjectKind::Album, "1438793639", "ru").unwrap(),
+            "Come Over When You're Sober, Pt. 2".into(),
+        );
+        let artist = parent_hit(
+            &track,
+            link_for(ObjectKind::Artist, "1077454941", "ru").unwrap(),
+            "Lil Peep".into(),
+        );
+        assert_eq!(album.artwork, track.artwork);
+        assert!(artist.artwork.is_none());
+    }
 
     #[test]
     fn search_keeps_only_typed_storefront_rows_without_promotional_assets() {

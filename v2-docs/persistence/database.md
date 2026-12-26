@@ -290,7 +290,7 @@ journal_mode = WAL;
 
 ## Резервирование миграций
 
-Текущая длина `MIGRATIONS` — 75. Номера резервируются до реализации, чтобы
+Текущая длина `MIGRATIONS` — 84. Номера резервируются до реализации, чтобы
 независимые контракты не занимали одну версию.
 
 | Версия | Владелец | Изменение | Статус |
@@ -308,15 +308,24 @@ journal_mode = WAL;
 | 73 | `media.torrent-acquisition` | `local_playlist_track.embedded_cover_sha256` | implemented |
 | 74 | `gui.interaction` | компактные настройки и автоматические значения профиля | implemented (TIM-66) |
 | 75 | TIM-70 | Раздельное хранение подтверждения и намерения в `liked_remote_change` | implemented |
-| 76 | `media.personalization` | `listening_outbox`, `listenbrainz_dispatch`, `listenbrainz_receipt`, `listenbrainz_remote_snapshot` | DDL подготовлен (TIM-71), не зарегистрирован |
-| 77 | `media.madok-wave` | `track_audio`, `track_embedding`, `track_analysis_attempt`, `recommendation_event` | proposed |
+| 76 | `media.native-library` | Корни, инвентарь файлов и членство | implemented |
+| 77 | `media.native-library` | Разобранные метаданные файлов | implemented |
+| 78 | `media.native-library` | Нативный каталог, поколения и поиск | implemented |
+| 79 | `media.native-release-watch` | Отслеживание релизов | implemented |
+| 80 | `integrations.lidarr` | Связь с каталогом Lidarr | implemented |
+| 81 | `decision.verified-library-import` | Запись, привязка файла и свидетельства, правки полей, прогресс заполнения | implemented |
+| 82 | `media.torrent-acquisition` | Задание, попытки и подтверждение импорта | implemented |
+| 83 | `integrations.provider-contract` | Поколение и полнота синхронизации | implemented |
+| 84 | `decision.verified-library-import` | Ссылки на записи, алиасы и секции каталога | implemented |
+| 85 | `media.personalization` | OUTBOX_MIGRATION (TIM-71) | резерв, доставка отключена до отдельной активации |
+| 86 | `media.madok-wave` | Аудиоанализ | резерв |
+| 87–93 | `media.device-sync` | [ADR-019](../decisions/ADR-019-device-sync.md) | резерв |
 
-Следующий свободный номер — 85. Позиции 78–84 зарезервированы за
-`media.device-sync` ([ADR-019](../decisions/ADR-019-device-sync.md), контракт принят, DDL не зарегистрирован).
-Следующий шаг владельца реестра — добавить `&[crate::integrations::personalization::OUTBOX_MIGRATION]` на позицию 76
-в `app2/src/storage.rs::MIGRATIONS` только в миграционной волне с
-отдельным закрытым барьером отправки. Не переписывать применённые миграции
-и не вводить пустые версии. Точный порядок, условия и список проверок —
+Следующий свободный номер — 94. До этой сверки номера 76–84 были
+зарезервированы в документации, а в существующей базе профиля уже использовались
+76–80. Источник порядка — массив `MIGRATIONS`. Старые номера в материалах
+ревью не применять. Перенос резервов не меняет ни одну применённую миграцию.
+Не включать доставку истории по одному номеру версии. См.
 [пакет активации ListenBrainz](../integrations/listenbrainz.md#пакет-активации-durable-outbox-tim-71).
 
 Версии 69 и 70 воспроизводят DDL профилей из ветки design-refinement.
@@ -345,7 +354,7 @@ Spotify Web API в секундах UTC. Просроченный срок иг�
 Video получили 66 и 67 и добавлены в `MIGRATIONS`; остальные контракты
 сдвинулись на 68–72 без изменения их DDL. Применённые версии 1–65 не
 изменялись. Это историческая раскладка. Для таблиц аудиоанализа действует
-резерв 77 из реестра выше. Версия 72 применена к правилам умных плейлистов.
+резерв 86 из реестра выше. Версия 72 применена к правилам умных плейлистов.
 Изменение резервирования фиксируется здесь и в затронутой спецификации одним
 коммитом.
 

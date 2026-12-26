@@ -80,7 +80,7 @@ fn real_http_revalidation_keeps_304_pixels_offline_and_refreshes_a_changed_image
         http::request(
             &ureq::Agent::new_with_defaults(),
             &local,
-            ProviderId::Spotify,
+            Some(ProviderId::Spotify),
             validators,
         )
     };

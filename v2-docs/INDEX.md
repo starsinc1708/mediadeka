@@ -134,4 +134,5 @@
 - [ADR-021](decisions/ADR-021-library-source-presets.md) — proposed: локальные именованные фильтры медиатеки, строгий состав источников и жизненный цикл (TIM-146).
 - [ADR-022](decisions/ADR-022-local-fingerprint-candidates.md) — proposed: локальный аудиоотпечаток только как подсказка, без автосвязи и сетевой отправки (TIM-147).
 - [ADR-023](decisions/ADR-023-smart-playlist-account-binding.md) — принятое решение о привязке умного плейлиста к аккаунту, барьер версии и откат (TIM-153).
+- [ADR-025](decisions/ADR-025-verified-library-import.md) — идентичность файла, подтверждение импорта, синхронизация и автозапуск.
 - [ADR-024](decisions/ADR-024-provider-extension-boundaries.md) — встроенные адаптеры, модель угроз и условия пересмотра решения о расширениях (TIM-111).

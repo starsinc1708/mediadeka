@@ -3,6 +3,167 @@ use std::{fs, path::Path};
 use super::*;
 use crate::storage::{CacheScope, DATABASE, MIGRATIONS, Snapshot, Startup};
 
+fn manifest_fixture() -> (tempfile::TempDir, Store, PathBuf) {
+    let profile = tempfile::tempdir().unwrap();
+    let store = Store::open(profile.path()).unwrap();
+    store.connect().unwrap().execute(
+        "INSERT INTO download_job(job_id,dedupe_key,attempt_id,generation,revision,state,payload)
+         VALUES ('abc','key',1,1,3,'importing','{}')",[]
+    ).unwrap();
+    let root = profile.path().join("downloads/abc/1");
+    fs::create_dir_all(&root).unwrap();
+    (profile, store, root)
+}
+
+#[test]
+fn import_manifest_rejects_escape_cancellation_and_stale_attempt_and_records_invalid_audio() {
+    use crate::storage::import_receipt::ManifestItem;
+    let (_profile, store, root) = manifest_fixture();
+    let run = |path: &str, cancel: bool| {
+        store.import_manifest_generation(
+            "abc",
+            1,
+            1,
+            1,
+            &root,
+            &[ManifestItem {
+                slot: 1,
+                relative_path: path.into(),
+                bytes: 20,
+                sha256: None,
+            }],
+            &AtomicBool::new(cancel),
+        )
+    };
+    fs::write(
+        root.join("bad.mp3"),
+        [b"ID3\x04".as_slice(), &[0; 16]].concat(),
+    )
+    .unwrap();
+    assert!(run("../bad.mp3", false).is_err());
+    assert!(matches!(
+        run("bad.mp3", true),
+        Err(StoreError::ImportCancelled)
+    ));
+    let db = store.connect().unwrap();
+    db.execute("UPDATE download_job SET attempt_id=2", [])
+        .unwrap();
+    assert!(run("bad.mp3", false).is_err());
+    assert!(store.import_receipts("abc", 1).unwrap().is_empty());
+    db.execute("UPDATE download_job SET attempt_id=1", [])
+        .unwrap();
+    let invalid = run("bad.mp3", false).unwrap();
+    assert_eq!(invalid.len(), 1);
+    assert!(!invalid[0].verified());
+    assert!(invalid[0].file_id.is_none());
+    assert!(run("other.mp3", false).is_err());
+    assert!(store.local_library_tracks().unwrap().is_empty());
+}
+
+#[test]
+#[ignore = "requires bundled libmpv"]
+fn import_manifest_decodes_exact_files_rolls_back_replays_and_revalidates() {
+    use crate::storage::import_receipt::ManifestItem;
+    let (profile, store, root) = manifest_fixture();
+    let wave = root.join("one.wav");
+    write_wave(&wave);
+    write_wave(&root.join("unrelated.wav"));
+    let items = ["missing.wav", "one.wav"].map(|name| ManifestItem {
+        slot: if name == "one.wav" { 1 } else { 2 },
+        relative_path: name.into(),
+        bytes: wave.metadata().unwrap().len(),
+        sha256: None,
+    });
+    let stop = AtomicBool::new(false);
+    let run = || store.import_manifest_generation("abc", 1, 1, 1, &root, &items, &stop);
+    let db = store.connect().unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER reject_last BEFORE INSERT ON import_receipt WHEN NEW.slot=2
+        BEGIN SELECT RAISE(ABORT,'rollback'); END;",
+    )
+    .unwrap();
+    assert!(run().is_err());
+    assert!(store.import_receipts("abc", 1).unwrap().is_empty());
+    assert!(store.local_library_tracks().unwrap().is_empty());
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM native_file", [], |row| row
+            .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+    db.execute_batch("DROP TRIGGER reject_last").unwrap();
+    let receipt = run().unwrap();
+    assert_eq!(receipt.len(), 2);
+    assert_eq!(receipt[0].slot, 1);
+    assert!(receipt[0].verify_bytes(&stop));
+    assert!(!receipt[1].verified());
+    assert_eq!(run().unwrap()[0].file_id, receipt[0].file_id);
+    assert_eq!(store.local_library_tracks().unwrap().len(), 1);
+    assert!(store.connected_local_folders().unwrap().is_empty());
+    let reopened = Store::open(profile.path()).unwrap();
+    let persisted = reopened.import_receipts("abc", 1).unwrap();
+    assert_eq!(persisted[0].track_id, receipt[0].track_id);
+    write_wave(&root.join("missing.wav"));
+    db.execute_batch(
+        "CREATE TRIGGER keep_verified BEFORE DELETE ON import_receipt WHEN OLD.slot=1
+         BEGIN SELECT RAISE(ABORT,'verified slot rewritten'); END;
+         CREATE TRIGGER retry_abort BEFORE INSERT ON import_receipt WHEN NEW.slot=2
+         BEGIN SELECT RAISE(ABORT,'rollback retry'); END;",
+    )
+    .unwrap();
+    assert!(run().is_err());
+    assert_eq!(store.import_receipts("abc", 1).unwrap(), persisted);
+    assert_eq!(store.local_library_tracks().unwrap().len(), 1);
+    db.execute_batch("DROP TRIGGER retry_abort").unwrap();
+    let repaired = run().unwrap();
+    assert_eq!(repaired[0], persisted[0]);
+    assert_eq!(repaired.len(), 2);
+    assert!(repaired.iter().all(|r| r.verify_bytes(&stop)));
+    assert_eq!(store.local_library_tracks().unwrap().len(), 2);
+    let roots: i64 = db
+        .query_row("SELECT count(*) FROM local_playlist_folder", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(roots, 1);
+    fs::write(wave, b"replacement").unwrap();
+    assert!(!persisted[0].verify_bytes(&stop));
+    assert!(!reopened.import_receipts("abc", 1).unwrap()[0].verified());
+    assert!(run().is_err());
+}
+
+#[test]
+#[ignore = "requires bundled libmpv"]
+fn import_manifest_failed_then_retry_rejects_late_generation() {
+    use crate::storage::import_receipt::ManifestItem;
+    let (_profile, store, root) = manifest_fixture();
+    let ready = root.join("staged.wav");
+    write_wave(&ready);
+    let items = [ManifestItem {
+        slot: 1,
+        relative_path: "ready.wav".into(),
+        bytes: ready.metadata().unwrap().len(),
+        sha256: None,
+    }];
+    let stop = AtomicBool::new(false);
+    let run = |generation| {
+        store.import_manifest_generation("abc", 1, 1, generation, &root, &items, &stop)
+    };
+    let failed = run(1).unwrap();
+    assert_eq!(failed[0].reason.as_deref(), Some("unavailable"));
+    fs::rename(ready, root.join("ready.wav")).unwrap();
+    let db = store.connect().unwrap();
+    db.execute("UPDATE download_job SET generation=2", [])
+        .unwrap();
+    assert!(run(1).is_err());
+    assert_eq!(store.import_receipts("abc", 1).unwrap(), failed);
+    let completed = run(2).unwrap();
+    assert!(completed[0].verify_bytes(&stop));
+    assert!(run(1).is_err());
+    assert_eq!(store.import_receipts("abc", 1).unwrap(), completed);
+    assert_eq!(store.local_library_tracks().unwrap().len(), 1);
+}
+
 #[test]
 fn removing_local_track_checks_duplicate_occurrence_and_persists_revision() {
     let directory = tempfile::tempdir().unwrap();

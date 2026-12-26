@@ -218,7 +218,15 @@ impl CollapsingMediaHero {
         let height = self.height;
         let cover = self.artwork_size();
         let width = (props.width - 2. * props.margin).max(1.);
-        let gap = mix(if width < 780. { 16. } else { 30. }, 12., t);
+        let gap = mix(
+            if self.has_room_for_metadata() {
+                space::XL
+            } else {
+                space::MD
+            },
+            space::MD,
+            t,
+        );
         let text_left = cover + gap;
         let mut title_size = mix(
             detail_style::title_size(self.expanded_title, props.title),

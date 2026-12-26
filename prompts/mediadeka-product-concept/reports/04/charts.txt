@@ -1,0 +1,3 @@
+https://rss.applemarketingtools.com/api/v2/us/music/most-played/100/songs.json Sat, 26 Dec 2026 05:16:18 +0000 rank=41 Olivia Rodrigo | take me home (4 christmas) | 2026-11-05 Pop Music
+https://rss.applemarketingtools.com/api/v2/jp/music/most-played/100/songs.json Sat, 26 Dec 2026 05:16:21 +0000 rank=5 Ayumu Imazu | 結び | 2026-10-02 J-Pop ミュージック
+https://rss.applemarketingtools.com/api/v2/br/music/most-played/100/songs.json Sat, 26 Dec 2026 05:16:23 +0000 rank=1 DG e Batidão Stronda, MC Livinho, MC Jvila & Mc Don Juan | Resenha 011 (feat. DLIMA7, Davi Motta, Iguzin, MC Davi, Gaab, Mc Dricka, MC Mari & Mc Lele JP) | 2026-11-25 Música

@@ -11,6 +11,9 @@ use crate::{
 use super::{Account, Result, Store};
 
 mod budget;
+mod sync;
+
+pub(super) use sync::SYNC_MIGRATION;
 
 pub(super) use budget::{
     CATALOG_BUDGET_MIGRATION, CATALOG_DETAIL_SLOTS, CATALOG_DISK_BYTES,
@@ -187,6 +190,7 @@ impl Store {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn save_music_snapshot(
         &self,
         provider: ProviderId,
@@ -392,11 +396,24 @@ impl Store {
     }
 
     pub(crate) fn forget_music_account(&self, account: &Account) -> Result<bool> {
+        self.revoke_binding(account, None)
+    }
+
+    fn revoke_binding(
+        &self,
+        account: &Account,
+        sync: Option<&sync::LibrarySync<'_>>,
+    ) -> Result<bool> {
         let provider = account.provider.as_str();
         let id = &account.profile.id;
         let credential = &account.credential_ref;
         let mut connection = self.connect()?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if let Some(sync) = sync
+            && !sync.current(&transaction)?
+        {
+            return Ok(false);
+        }
         let changed = transaction.execute(
             "INSERT INTO music_revoked (provider, profile_id, credential_ref)
              SELECT ?1, ?2, ?3 WHERE EXISTS (
@@ -415,6 +432,7 @@ impl Store {
         }
         transaction.commit()?;
         if changed != 0 {
+            crate::runtime::services::invalidate(provider);
             if account.provider == ProviderId::Spotify {
                 crate::providers::refresh_spotify_catalog_bindings(self.directory());
             }

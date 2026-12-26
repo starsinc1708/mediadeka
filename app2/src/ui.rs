@@ -1,3 +1,5 @@
+#[cfg(test)]
+mod acceptance;
 mod appearance;
 mod assets;
 mod autoplay;
@@ -157,6 +159,7 @@ pub fn run_desktop() {
                 })
                 .detach();
                 let _ = handle.update(cx, |view, window, cx| {
+                    view.recover_open_downloads(cx);
                     view.start_transfer_sync(cx);
                     cx.on_next_frame(window, |_, window, cx| {
                         cx.on_next_frame(window, |view, window, cx| {

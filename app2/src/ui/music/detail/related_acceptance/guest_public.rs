@@ -120,7 +120,7 @@ async fn verify(evidence: &Path, cx: &mut AsyncApp) -> gpui::Result<Value> {
     })?;
     let (artist, artist_tree, artist_artwork) =
         wait_card(window, &artist_link, evidence, "artist", cx).await?;
-    verify_controls(&artist_tree)?;
+    verify_controls(&artist_tree, &artist)?;
     let albums = artist
         .related
         .iter()
@@ -137,8 +137,13 @@ async fn verify(evidence: &Path, cx: &mut AsyncApp) -> gpui::Result<Value> {
         .enumerate()
         .find(|(_, hit)| hit.link.kind == ObjectKind::Album && hit.link.url == edition_url)
         .ok_or_else(|| io::Error::other(format!("No discography row for {edition_url}")))?;
-    let target = format!("{RELATED_ID}{index}-{edition_url}");
-    if node(&artist_tree, &target).is_none() {
+    let target = format!(r#"NamedInteger("public-release-card", {index})"#);
+    if !nodes(&artist_tree).any(|row| {
+        row["element_id"] == target
+            && row["aria"]["label"]
+                .as_str()
+                .is_some_and(|label| label.starts_with(&edition.title))
+    }) {
         return Err(
             io::Error::other(format!("Missing accessible discography row {target}")).into(),
         );
@@ -147,7 +152,19 @@ async fn verify(evidence: &Path, cx: &mut AsyncApp) -> gpui::Result<Value> {
     press(window, &target, cx)?;
     let (release, edition_tree, edition_artwork) =
         wait_card(window, &edition.link, evidence, "edition-tracklist", cx).await?;
-    verify_controls(&edition_tree)?;
+    verify_controls(&edition_tree, &release)?;
+    press(window, "public-music-details", cx)?;
+    let expanded = snapshot(window, cx)?;
+    assert!(node(&expanded, "public-music-download").is_some());
+    let apple = crate::tr!("independent.apple-link");
+    assert_eq!(
+        nodes(&expanded)
+            .filter(|n| n["aria"]["label"] == apple)
+            .count(),
+        1
+    );
+    press(window, "public-music-details", cx)?;
+    verify_controls(&snapshot(window, cx)?, &release)?;
     let tracks: Vec<_> = release
         .related
         .iter()
@@ -212,7 +229,7 @@ async fn verify(evidence: &Path, cx: &mut AsyncApp) -> gpui::Result<Value> {
         delay_until(deadline, "Resizing guest edition to 800 × 620 DIP", cx).await?;
     }
     let narrow_tree = capture(window, evidence, "edition-tracklist-800", cx)?;
-    verify_controls(&narrow_tree)?;
+    verify_controls(&narrow_tree, &release)?;
     focus_control(window, &expected_ids[0], cx)?;
     window.update(cx, |_, native, _| native.remove_window())?;
     Ok(json!({
@@ -286,20 +303,23 @@ async fn artwork_source_state(
     }
 }
 
-fn verify_controls(tree: &Value) -> gpui::Result<()> {
+fn verify_controls(tree: &Value, page: &CatalogDetail) -> gpui::Result<()> {
     let apple = crate::tr!("independent.apple-link");
-    let header = format!("public-origin-{}-1", usize::MAX);
-    if node(tree, &header).is_none_or(|node| node["aria"]["label"] != apple)
-        || nodes(tree)
-            .filter(|node| node["aria"]["label"] == apple)
-            .count()
-            != 1
+    if node(tree, "public-music-details").is_none()
+        || node(tree, "public-music-rights").is_some()
+        || node(tree, "public-music-download").is_some()
+        || nodes(tree).any(|node| node["aria"]["label"] == apple)
     {
-        return Err(io::Error::other("Expected one Apple Music link in the card header").into());
+        return Err(io::Error::other("Unexpected source or download notice in the card").into());
     }
-    let notice = crate::tr!("independent.metadata-only");
-    if node(tree, "public-music-rights").is_none_or(|node| node["aria"]["label"] != notice) {
-        return Err(io::Error::other("Missing the short catalog notice").into());
+    let play = node(tree, "public-music-listen");
+    if page.item.link.kind == ObjectKind::Album {
+        let label = crate::trf!("acq.listen-named", name = page.item.title.clone());
+        if play.is_none_or(|n| n["aria"]["label"] != label) {
+            return Err(io::Error::other("Missing edition search and play action").into());
+        }
+    } else if play.is_some() {
+        return Err(io::Error::other("Unexpected artist playback action").into());
     }
     let idle = crate::tr!("player.nothing-playing");
     let hint = crate::tr!("player.pick-track");

@@ -61,6 +61,20 @@ pub(super) async fn search(
             let (query, sources, local) = runtime::database()
                 .spawn(move || {
                     let local = saved(kind, &query, &sources, independent, &stop, &publish);
+                    if has_accounts
+                        && kind != ObjectKind::Playlist
+                        && !stop.load(Ordering::Acquire)
+                        && !matches!(&sources, SearchSources::Only(scopes) if scopes.len() < 2)
+                    {
+                        match crate::music::search_identity::SearchGroups::load(kind) {
+                            Ok(groups) => {
+                                let _ = publish.try_send(ResultUpdate::Groups(groups));
+                            }
+                            Err(error) => {
+                                let _ = publish.try_send(ResultUpdate::Error(error.to_string()));
+                            }
+                        }
+                    }
                     (query, sources, local)
                 })
                 .await;

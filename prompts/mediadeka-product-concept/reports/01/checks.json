@@ -1,0 +1,237 @@
+{
+ "time": "2026-12-26T09:17:44.319807+04:00",
+ "sqlite": "3.50.4",
+ "columns": [
+  "case",
+  "expected target",
+  "actual",
+  "equal",
+  "elapsed_ms"
+ ],
+ "results": [
+  [
+   "groups in storage.rs",
+   80,
+   80,
+   true,
+   0.32
+  ],
+  [
+   "chart-us exact title All I Want for Christmas Is You",
+   1,
+   1,
+   true,
+   6.71
+  ],
+  [
+   "delete trigger 0",
+   0,
+   0,
+   true,
+   7.14
+  ],
+  [
+   "chart-jp exact title クリスマスソング",
+   1,
+   1,
+   true,
+   7.18
+  ],
+  [
+   "Japanese substring ソング",
+   1,
+   0,
+   false,
+   7.18
+  ],
+  [
+   "delete trigger 1",
+   0,
+   0,
+   true,
+   7.21
+  ],
+  [
+   "chart-br exact title Resenha 011 (feat. DLIMA7, Davi Motta, Iguzin, MC Davi, Gaab, Mc Dricka, MC Mari & Mc Lele JP)",
+   1,
+   1,
+   true,
+   7.27
+  ],
+  [
+   "delete trigger 2",
+   0,
+   0,
+   true,
+   7.3
+  ],
+  [
+   "Баста Сансара exact title Сансара (feat. Диана Арбенина, Александр Ф. Скляр, Сергей Бобунец, SUNSAY, Скриптонит & АНТ)",
+   1,
+   1,
+   true,
+   7.36
+  ],
+  [
+   "Баста alias for Basta",
+   1,
+   0,
+   false,
+   7.37
+  ],
+  [
+   "delete trigger 3",
+   0,
+   0,
+   true,
+   7.4
+  ],
+  [
+   "Zivert Life exact title Life",
+   1,
+   1,
+   true,
+   7.42
+  ],
+  [
+   "delete trigger 4",
+   0,
+   0,
+   true,
+   7.43
+  ],
+  [
+   "Bach Goldberg Variations Gould exact title Bach: Goldberg Variations (Zenph Re-performance)",
+   1,
+   1,
+   true,
+   7.48
+  ],
+  [
+   "delete trigger 5",
+   0,
+   0,
+   true,
+   7.5
+  ],
+  [
+   "Burial Kindred exact title Kindred EP",
+   1,
+   1,
+   true,
+   7.52
+  ],
+  [
+   "delete trigger 6",
+   0,
+   0,
+   true,
+   7.53
+  ],
+  [
+   "Now Thats What I Call Music exact title I - The 1st Mini Album - EP",
+   1,
+   1,
+   true,
+   7.58
+  ],
+  [
+   "delete trigger 7",
+   0,
+   0,
+   true,
+   7.6
+  ],
+  [
+   "Kara-Lis Coverdale exact title A Series of Actions in a Sphere of Forever",
+   1,
+   1,
+   true,
+   7.67
+  ],
+  [
+   "delete trigger 8",
+   0,
+   0,
+   true,
+   7.69
+  ],
+  [
+   "Björk Jóga exact title Jóga",
+   1,
+   1,
+   true,
+   7.7
+  ],
+  [
+   "Joga accent fold",
+   1,
+   1,
+   true,
+   7.71
+  ],
+  [
+   "delete trigger 9",
+   0,
+   0,
+   true,
+   7.72
+  ],
+  [
+   "niche exact title Kara-lis Coverdale",
+   1,
+   1,
+   true,
+   7.74
+  ],
+  [
+   "delete trigger 10",
+   0,
+   0,
+   true,
+   7.75
+  ],
+  [
+   "transport schema",
+   1,
+   1,
+   true,
+   8.17
+  ],
+  [
+   "first",
+   true,
+   true,
+   true,
+   8.24
+  ],
+  [
+   "duplicate",
+   false,
+   false,
+   true,
+   8.26
+  ],
+  [
+   "overrun",
+   false,
+   false,
+   true,
+   8.27
+  ],
+  [
+   "import without digest",
+   false,
+   false,
+   true,
+   8.28
+  ],
+  [
+   "import with digest but no receipt or bytes",
+   false,
+   true,
+   false,
+   8.3
+  ]
+ ]
+}

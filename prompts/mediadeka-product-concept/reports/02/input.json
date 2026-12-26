@@ -1,0 +1,130 @@
+{
+ "us": [
+  "Sat, 26 Dec 2026 05:16:06 +0000",
+  {
+   "artistName": "Mariah Carey",
+   "name": "All I Want for Christmas Is You",
+   "releaseDate": "1994-10-28",
+   "id": "585972803"
+  }
+ ],
+ "jp": [
+  "Sat, 26 Dec 2026 05:16:17 +0000",
+  {
+   "artistName": "back number",
+   "name": "クリスマスソング",
+   "releaseDate": "2015-11-18",
+   "id": "1451567627"
+  }
+ ],
+ "ru": [
+  "Sat, 26 Dec 2026 05:16:07 +0000",
+  {
+   "artistName": "MACAN & Kiliana",
+   "name": "Нас укроет ночь",
+   "releaseDate": "2026-12-18",
+   "id": "6847547351"
+  }
+ ],
+ "archive": {
+  "creator": "virabelo",
+  "downloads": 1,
+  "identifier": "mixed-bag",
+  "title": "Virabelo - Mixed Bag"
+ },
+ "0.flac": [
+  0,
+  {
+   "programs": [],
+   "stream_groups": [],
+   "streams": [
+    {
+     "codec_name": "flac",
+     "disposition": {
+      "attached_pic": 0
+     }
+    }
+   ],
+   "format": {
+    "tags": {
+     "title": "Нас укроет ночь",
+     "date": "2026",
+     "genre": "Rap",
+     "barcode": "123456789012",
+     "compilation": "1"
+    }
+   }
+  },
+  ""
+ ],
+ "moved.mp3": [
+  0,
+  {
+   "programs": [],
+   "stream_groups": [],
+   "streams": [
+    {
+     "codec_name": "mp3",
+     "disposition": {
+      "attached_pic": 0
+     }
+    },
+    {
+     "codec_name": "mjpeg",
+     "disposition": {
+      "attached_pic": 1
+     }
+    }
+   ],
+   "format": {
+    "tags": {
+     "title": "All I Want for Christmas Is You",
+     "date": "1994",
+     "genre": "Fixture",
+     "barcode": "123456789012",
+     "compilation": "1"
+    }
+   }
+  },
+  ""
+ ],
+ "bad.mp3": [
+  1,
+  {},
+  "dio frames.\r\nC:\\git\\mediadeka-open\\.worktrees\\concept26-02\\music02\\Various\\Box\\bad.mp3: Invalid data found when processing input\r\n"
+ ],
+ "cover.jpg": [
+  0,
+  {
+   "programs": [],
+   "stream_groups": [],
+   "streams": [
+    {
+     "codec_name": "mjpeg",
+     "disposition": {
+      "attached_pic": 0
+     }
+    }
+   ],
+   "format": {}
+  },
+  ""
+ ],
+ "7.aac": [
+  0,
+  {
+   "programs": [],
+   "stream_groups": [],
+   "streams": [
+    {
+     "codec_name": "aac",
+     "disposition": {
+      "attached_pic": 0
+     }
+    }
+   ],
+   "format": {}
+  },
+  ""
+ ]
+}

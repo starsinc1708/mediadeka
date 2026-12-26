@@ -212,7 +212,6 @@ impl MainView {
                                     .is_some_and(|active| std::sync::Arc::ptr_eq(active, &preview))
                             {
                                 pane.selected = indices.clone();
-                                pane.consent = false;
                                 cx.notify();
                             }
                         })),
@@ -252,7 +251,6 @@ impl MainView {
                                         pane.version_policy = policy;
                                         pane.file_page = 0;
                                         pane.selected.clear();
-                                        pane.consent = false;
                                         cx.notify();
                                     }
                                 }))

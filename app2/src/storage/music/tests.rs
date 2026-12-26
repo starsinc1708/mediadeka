@@ -977,6 +977,94 @@ fn playback_uses_confirmed_recordings_for_the_current_connected_profile() {
 }
 
 #[test]
+fn library_sync_publishes_only_the_latest_complete_binding() {
+    use std::sync::atomic::AtomicBool;
+
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::open(directory.path()).unwrap();
+    let account = connect(&store, "A");
+    let start = || {
+        store
+            .begin_library_sync(&account, REGION, "playlists")
+            .unwrap()
+            .unwrap()
+    };
+    let snapshot = || {
+        store
+            .music_snapshot::<Collection>(PROVIDER, Some(&account), REGION, "playlists")
+            .unwrap()
+    };
+    let cards = |ids: &[&str]| {
+        Collection::Playlists(
+            ids.iter()
+                .map(|id| HomeItem {
+                    id: (*id).into(),
+                    title: (*id).into(),
+                    subtitle: String::new(),
+                    artwork: None,
+                    url: None,
+                })
+                .collect(),
+        )
+    };
+    let running = AtomicBool::new(false);
+    let full = cards(&["A", "B"]);
+    assert!(
+        start()
+            .publish_collection(&mut full.clone(), 1, &running)
+            .unwrap()
+    );
+    let old = start();
+    let current = start();
+    assert!(!old.revoke().unwrap());
+    assert!(
+        !old.publish_collection(&mut cards(&["A"]), 2, &running)
+            .unwrap()
+    );
+    assert!(
+        !current
+            .publish_collection(&mut cards(&["A"]), 3, &AtomicBool::new(true))
+            .unwrap()
+    );
+    assert!(
+        start()
+            .publish_collection(&mut cards(&["A", ""]), 4, &running)
+            .is_err()
+    );
+    assert_eq!(snapshot(), Some(full));
+    let pending = start();
+    let next = connect(&store, "B");
+    assert!(!pending.revoke().unwrap());
+    assert!(
+        !pending
+            .publish_collection(&mut cards(&[]), 5, &running)
+            .unwrap()
+    );
+    let b = store
+        .begin_library_sync(&next, REGION, "playlists")
+        .unwrap()
+        .unwrap();
+    assert!(
+        b.publish_collection(&mut cards(&["X"]), 6, &running)
+            .unwrap()
+    );
+    assert!(!store.forget_music_account(&account).unwrap());
+    assert_eq!(
+        store
+            .music_snapshot(PROVIDER, Some(&next), REGION, "playlists")
+            .unwrap(),
+        Some(cards(&["X"]))
+    );
+    assert!(store.forget_music_account(&next).unwrap());
+    let count = |profile: &str| {
+        store.connect().unwrap().query_row(
+        "SELECT count(*) FROM staged_item JOIN sync_generation USING(scope_id) WHERE profile_id=?1", [profile], |row| row.get::<_,i64>(0)
+    ).unwrap()
+    };
+    assert_eq!((count("A"), count("B")), (2, 0));
+}
+
+#[test]
 fn collections_playlists_and_music_pages_survive_restart_within_their_scope() {
     let directory = tempfile::tempdir().unwrap();
     let store = Store::open(directory.path()).unwrap();
@@ -1016,6 +1104,28 @@ fn collections_playlists_and_music_pages_survive_restart_within_their_scope() {
         source_revision: None,
         tracks: vec![track.clone()],
     };
+    let mut repeated = playlist.clone();
+    let mut second = track.clone();
+    second.id = "43:72".into();
+    repeated.tracks.extend([second, track.clone()]);
+    let sync = store
+        .begin_library_sync(&account, REGION, "playlist:repeat")
+        .unwrap()
+        .unwrap();
+    assert!(matches!(
+        sync.publish_playlist(
+            &repeated,
+            store.catalog_generation().unwrap(),
+            &std::sync::atomic::AtomicBool::new(false)
+        )
+        .unwrap(),
+        CatalogSave::Stored { .. }
+    ));
+    let ids: String = store.connect().unwrap().query_row(
+        "SELECT group_concat(native_id, ',') FROM (SELECT native_id FROM remote_membership WHERE slot='playlist:repeat' ORDER BY ordinal)",
+        [], |row|row.get(0)
+    ).unwrap();
+    assert_eq!(ids, "42:71,43:72,42:71");
     let mut page = MusicPage::new(recording(), track.title.clone());
     page.artist_credits.clone_from(&track.artist_credits);
     page.album_ref.clone_from(&track.album_ref);

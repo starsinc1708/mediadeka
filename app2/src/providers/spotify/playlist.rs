@@ -161,9 +161,8 @@ async fn root(session: &Session, limit: Option<usize>) -> Result<Root, ProviderE
             let Ok(SpotifyUri::Playlist { id, .. }) = SpotifyUri::from_uri(entry.uri()) else {
                 continue;
             };
-            let Some(title) = nonempty(meta.attributes.name()) else {
-                continue;
-            };
+            let title = nonempty(meta.attributes.name())
+                .ok_or_else(crate::providers::collections::incomplete)?;
             let owned = meta.owner_username() == username;
             entries.push(RootEntry {
                 position: i32::try_from(offset + index).map_err(|_| invalid_response(PROVIDER))?,

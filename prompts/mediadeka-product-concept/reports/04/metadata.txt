@@ -1,0 +1,14 @@
+https://archive.org/advancedsearch.php?q=mediatype%3Aaudio%20AND%20title%3A%28Lil%20Peep%20Star%20Shopping%29%20AND%20-access-restricted-item%3Atrue&fl%5B%5D=title&rows=20&output=json ok 2757ms
+numFound=5
+https://api.deezer.com/search/artist?q=echolalia&limit=5 ok 410ms
+417562622 Echolalia fans=6
+280987301 Echolalia Relief Music fans=5
+417562582 Echolalia fans=0
+417562632 Echolalia fans=0
+417562532 Echolalia fans=0
+https://itunes.apple.com/search?term=Lil+Peep+Star+Shopping&entity=song&limit=3 ok 421ms
+Flowra Star Shopping (feat. Dopey) [Lil Peep cover] Star Shopping (feat. Dopey) - Single 191841
+Marshmello & Lil Peep Spotlight Spotlight - Single 177600
+Bazzi Star COSMIC 169872
+https://api.deezer.com/artist/417562622/top?limit=1
+https://api.deezer.com/search?q=artist:%22Echolalia%22&limit=10 73829132 Cam Echolalia Make up Artist

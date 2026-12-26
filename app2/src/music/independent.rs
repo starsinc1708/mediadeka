@@ -1,4 +1,8 @@
 mod cache;
+mod discovery;
+#[cfg(all(test, windows, feature = "capture"))]
+pub(crate) use cache::seed_q1_detail;
+pub(crate) use discovery::Shelf;
 mod native;
 pub(crate) use native::refresh_native_catalog;
 pub(crate) mod pages;
@@ -49,6 +53,8 @@ pub(crate) struct CatalogHit {
     pub(crate) sources: Vec<PublicLink>,
     #[serde(default)]
     pub(crate) via_lidarr: bool,
+    #[serde(skip)]
+    pub(crate) discovery: Option<Box<discovery::Discovery>>,
     #[serde(default)]
     pub(crate) lidarr_managed: bool,
     pub(crate) canonical: Option<CatalogId>,
@@ -59,6 +65,23 @@ pub(crate) struct CatalogHit {
 }
 
 impl CatalogHit {
+    pub(crate) fn artwork_source(&self) -> Option<&'static str> {
+        let url = crate::model::parse_https(self.artwork.as_deref()?, None)?;
+        let host = url.host_str()?;
+        let matches = |domain: &str| {
+            host == domain || host.strip_suffix(domain).is_some_and(|s| s.ends_with('.'))
+        };
+        if matches("coverartarchive.org") {
+            Some("Cover Art Archive")
+        } else if matches("mzstatic.com") {
+            Some("iTunes")
+        } else if matches("dzcdn.net") || matches("deezer.com") {
+            Some("Deezer")
+        } else {
+            None
+        }
+    }
+
     pub(crate) fn new(link: PublicLink, title: String) -> Self {
         Self {
             link,
@@ -72,6 +95,7 @@ impl CatalogHit {
             identities: Vec::new(),
             sources: Vec::new(),
             via_lidarr: false,
+            discovery: None,
             lidarr_managed: false,
             canonical: None,
             tracklist: Vec::new(),
@@ -315,6 +339,58 @@ pub(crate) fn detail(
         &market,
     );
     Ok(page)
+}
+
+fn norm_title(value: &str) -> String {
+    value
+        .to_lowercase()
+        .chars()
+        .filter(|ch| ch.is_alphanumeric())
+        .collect()
+}
+
+fn enrich_cover(page: &mut CatalogDetail, market: &str, stop: &AtomicBool) -> CatalogResult<()> {
+    let item = &page.item;
+    if item.artwork.is_some() || stop.load(Ordering::Acquire) {
+        return Ok(());
+    }
+    let Some(artist) = item.artists.first() else {
+        return Ok(());
+    };
+    let query = format!("{artist} {}", item.title);
+    let rows = cache::search(CatalogSource::ITunes, item.link.kind, &query, market, stop)?;
+    let mut matches = rows.iter().filter(|row| cover_matches(item, row));
+    if let Some(row) = matches.next()
+        && matches.next().is_none()
+    {
+        page.item.artwork = row.artwork.clone();
+    }
+    Ok(())
+}
+
+fn cover_matches(seed: &CatalogHit, row: &CatalogHit) -> bool {
+    let same = |a: &str, b: &str| !norm_title(a).is_empty() && norm_title(a) == norm_title(b);
+    seed.link.kind == row.link.kind
+        && same(&seed.title, &row.title)
+        && seed
+            .artists
+            .first()
+            .zip(row.artists.first())
+            .is_some_and(|(a, b)| same(a, b))
+        && seed.year.zip(row.year).is_none_or(|(a, b)| a == b)
+        && seed
+            .edition
+            .as_ref()
+            .zip(row.edition.as_ref())
+            .is_none_or(|(a, b)| a == b)
+        && seed
+            .album
+            .as_ref()
+            .is_none_or(|a| row.album.as_ref().is_some_and(|b| same(a, b)))
+        && !seed
+            .identities
+            .iter()
+            .any(|(scheme, id)| row.identities.iter().any(|(k, v)| k == scheme && v != id))
 }
 
 fn attach_canonical<'a>(items: impl Iterator<Item = &'a mut CatalogHit>, region: &str) {

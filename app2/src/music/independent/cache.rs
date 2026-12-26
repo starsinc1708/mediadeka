@@ -16,6 +16,7 @@ use std::{
 enum Operation {
     Search(ObjectKind, String),
     Detail(PublicLink),
+    Similar(PublicLink),
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct Key {
@@ -23,6 +24,7 @@ struct Key {
     market: String,
     op: Operation,
     generation: u64,
+    services: u64,
 }
 #[derive(Clone, Debug, serde::Serialize)]
 enum Payload {
@@ -63,7 +65,10 @@ pub(super) fn project_relations(rows: &mut [(usize, CatalogHit)], market: &str) 
     let pages = cache
         .iter()
         .filter(|e| {
-            e.key.market == market && e.key.source == CatalogSource::MusicBrainz && e.expires > now
+            e.key.services == crate::runtime::services::epoch()
+                && e.key.market == market
+                && e.key.source == CatalogSource::MusicBrainz
+                && e.expires > now
         })
         .filter_map(|e| match &e.data {
             Payload::Detail(page) => Some(&page.item),
@@ -72,12 +77,17 @@ pub(super) fn project_relations(rows: &mut [(usize, CatalogHit)], market: &str) 
     let mut relations = std::collections::BTreeMap::new();
     for page in pages {
         for target in &page.sources {
-            if CatalogSource::from_link(target) == Some(CatalogSource::Discogs)
+            if (CatalogSource::from_link(target) == Some(CatalogSource::Discogs)
+                || page.link.kind == ObjectKind::Artist
+                    && matches!(
+                        CatalogSource::from_link(target),
+                        Some(CatalogSource::ITunes | CatalogSource::Deezer)
+                    ))
                 && target.kind == page.link.kind
                 && rank::grouped(target) == rank::grouped(&page.link)
             {
                 let owner = relations
-                    .entry(target.url.as_str())
+                    .entry((target.platform.as_str(), target.id.as_str()))
                     .or_insert(Some((&page.link, target)));
                 if owner.is_some_and(|(link, _)| *link != page.link) {
                     *owner = None;
@@ -87,7 +97,7 @@ pub(super) fn project_relations(rows: &mut [(usize, CatalogHit)], market: &str) 
     }
     for (owner, target) in relations.into_values().flatten() {
         if let Some((_, row)) = rows.iter_mut().find(|(_, row)| row.link == *owner)
-            && !row.sources.contains(target)
+            && !row.sources.iter().any(|link| link.same_address(target))
         {
             row.sources.push(target.clone());
         }
@@ -121,6 +131,7 @@ fn perform(
         market: region.to_owned(),
         op,
         generation: EPOCH.load(Ordering::Relaxed),
+        services: crate::runtime::services::epoch(),
     };
     let retain = matches!(source, CatalogSource::MusicBrainz | CatalogSource::ITunes);
     if retain && let Some(data) = cached(&key) {
@@ -141,7 +152,10 @@ fn perform(
             {
                 let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
                 if key.generation == EPOCH.load(Ordering::Relaxed) {
-                    let ttl = if matches!(data,Payload::Search(hits) if hits.is_empty())
+                    let ttl = if matches!(data,Payload::Search(hits) if hits.is_empty()
+                        || key.source == CatalogSource::MusicBrainz
+                        && matches!(key.op,Operation::Search(ObjectKind::Artist,_))
+                        && hits.iter().all(|hit| hit.sources.is_empty()))
                         || matches!(data,Payload::Detail(detail) if detail.partial)
                     {
                         45
@@ -174,7 +188,10 @@ fn perform(
                 CatalogError::Unavailable
             }
         })?;
-    if key.generation != EPOCH.load(Ordering::Acquire) || stop.load(Ordering::Acquire) {
+    if key.services != crate::runtime::services::epoch()
+        || key.generation != EPOCH.load(Ordering::Acquire)
+        || stop.load(Ordering::Acquire)
+    {
         Err(CatalogError::Cancelled)
     } else {
         result
@@ -206,6 +223,61 @@ pub(super) fn search(
     )? {
         Payload::Search(hits) => Ok(hits),
         _ => Err(CatalogError::Unavailable),
+    }
+}
+
+pub(super) fn similar(
+    link: &PublicLink,
+    market: &str,
+    stop: &AtomicBool,
+) -> CatalogResult<Vec<CatalogHit>> {
+    match perform(
+        CatalogSource::MusicBrainz,
+        market,
+        Operation::Similar(link.clone()),
+        stop,
+        || crate::music::links::listenbrainz_similar::similar(link, stop).map(Payload::Search),
+    )? {
+        Payload::Search(hits) => Ok(hits),
+        _ => Err(CatalogError::Unavailable),
+    }
+}
+
+pub(super) fn forget_similar(link: &PublicLink) {
+    CACHE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .retain(|entry| !matches!(&entry.key.op,Operation::Similar(seed) if seed==link));
+}
+
+#[cfg(all(test, windows, feature = "capture"))]
+pub(crate) fn seed_q1_detail(detail: CatalogDetail) {
+    let market = super::region_key(&crate::model::region());
+    let stop = AtomicBool::new(false);
+    let link = detail.item.link.clone();
+    let query = format!(
+        "{} {}",
+        detail.item.artists.first().map_or("", String::as_str),
+        detail.item.title
+    );
+    for (source, op, data) in [
+        (
+            CatalogSource::MusicBrainz,
+            Operation::Detail(link.clone()),
+            Payload::Detail(Box::new(detail)),
+        ),
+        (
+            CatalogSource::MusicBrainz,
+            Operation::Similar(link),
+            Payload::Search(Vec::new()),
+        ),
+        (
+            CatalogSource::ITunes,
+            Operation::Search(ObjectKind::Track, query),
+            Payload::Search(Vec::new()),
+        ),
+    ] {
+        perform(source, &market, op, &stop, || Ok(data)).unwrap();
     }
 }
 

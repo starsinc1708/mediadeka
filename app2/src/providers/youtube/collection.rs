@@ -11,7 +11,7 @@ use super::{
 };
 use crate::providers::{
     Credentials, ErrorKind, HomeItem, Profile, ProviderError,
-    collections::{Collection, CollectionKind, MAX_PAGES, SavedItem},
+    collections::{Collection, CollectionKind, MAX_PAGES, SavedItem, incomplete},
     transport::{agent, check_cancelled, field, invalid_response},
 };
 
@@ -116,12 +116,17 @@ fn cards(
             visitor = field(&data["responseContext"], "visitorData");
         }
         let (rows, next) = grid_page(&data)?;
-        items.extend(
-            rows.into_iter()
-                .filter_map(|row| home_item(row, label))
-                .filter(|item| include(&item.id))
-                .filter(|item| seen_items.insert(item.id.clone())),
-        );
+        for row in rows {
+            if row.get("continuationItemRenderer").is_some()
+                || row.get("musicNavigationButtonRenderer").is_some()
+            {
+                continue;
+            }
+            let item = home_item(row, label).ok_or_else(incomplete)?;
+            if include(&item.id) && seen_items.insert(item.id.clone()) {
+                items.push(item);
+            }
+        }
         let Some(token) = next else {
             return Ok(items);
         };
@@ -162,6 +167,15 @@ fn grid_page(data: &Value) -> Result<(Vec<&Value>, Option<&str>), ProviderError>
         }
         return Err(invalid_response(PROVIDER));
     }
+    if grids
+        .iter()
+        .any(|grid| !grid["items"].is_array() && !grid["contents"].is_array())
+        || actions
+            .iter()
+            .any(|action| !action["continuationItems"].is_array())
+    {
+        return Err(incomplete());
+    }
     let rows = grids
         .iter()
         .flat_map(|grid| {
@@ -177,18 +191,46 @@ fn grid_page(data: &Value) -> Result<(Vec<&Value>, Option<&str>), ProviderError>
                 .flat_map(|action| action["continuationItems"].as_array().into_iter().flatten()),
         )
         .collect::<Vec<_>>();
-    let next = grids.into_iter()
+    let mut tokens = grids
+        .into_iter()
         .flat_map(|grid| grid["continuations"].as_array().into_iter().flatten())
-        .find_map(|entry| entry["nextContinuationData"]["continuation"].as_str())
-        .or_else(|| rows.iter().find_map(|row| {
-            row["continuationItemRenderer"]["continuationEndpoint"]["continuationCommand"]["token"].as_str()
-        }));
+        .map(|entry| entry["nextContinuationData"]["continuation"].as_str())
+        .chain(
+            rows.iter()
+                .filter_map(|row| row.get("continuationItemRenderer"))
+                .map(|entry| {
+                    entry["continuationEndpoint"]["continuationCommand"]["token"].as_str()
+                }),
+        );
+    let next = match tokens.next() {
+        None => None,
+        Some(Some(token)) if tokens.all(|other| other == Some(token)) => Some(token),
+        _ => return Err(incomplete()),
+    };
     Ok((rows, next))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn incomplete_grid_does_not_signal_end_of_collection() {
+        for grid in [
+            json!({}),
+            json!({"items":[], "continuations":[{}]}),
+            json!({"items":[], "continuations":[
+                {"nextContinuationData":{"continuation":"A"}},
+                {"nextContinuationData":{"continuation":"B"}}
+            ]}),
+        ] {
+            assert!(grid_page(&json!({"gridRenderer":grid})).is_err());
+        }
+        assert_eq!(
+            grid_page(&json!({"gridRenderer":{"items":[]}})).unwrap(),
+            (Vec::new(), None)
+        );
+    }
 
     #[test]
     fn library_pagination_uses_the_grid_token_and_ignores_sort_tokens() {

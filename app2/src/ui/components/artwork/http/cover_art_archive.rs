@@ -34,7 +34,12 @@ pub(super) fn release(url: &str) -> Option<(Url, Option<String>)> {
         return None;
     }
     let parts: Vec<_> = url.path_segments()?.collect();
-    let [kind @ ("release" | "release-group"), id, "front-250"] = parts.as_slice() else {
+    let [
+        kind @ ("release" | "release-group"),
+        id,
+        "front-250" | "front-500",
+    ] = parts.as_slice()
+    else {
         return None;
     };
     if !valid_mbid(id) {
@@ -48,6 +53,7 @@ pub(super) fn release(url: &str) -> Option<(Url, Option<String>)> {
 struct Thumbnail {
     release: String,
     image: String,
+    edge: u32,
 }
 
 fn redirect(location: &str, expected_release: Option<&str>) -> Option<(Url, Thumbnail)> {
@@ -76,15 +82,19 @@ fn redirect(location: &str, expected_release: Option<&str>) -> Option<(Url, Thum
         .strip_prefix(*item)?
         .strip_prefix('-')?
         .strip_suffix(".jpg")?;
-    let image_id = image_id
-        .strip_suffix("_thumb250")
-        .or_else(|| image_id.strip_suffix("-250"))?;
+    let (image_id, edge) = [250, 500].into_iter().find_map(|edge| {
+        image_id
+            .strip_suffix(&format!("_thumb{edge}"))
+            .or_else(|| image_id.strip_suffix(&format!("-{edge}")))
+            .map(|id| (id, edge))
+    })?;
     if image_id.is_empty() || image_id.len() > 20 || !image_id.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
     let target = Thumbnail {
         release: id.to_owned(),
         image: image_id.to_owned(),
+        edge,
     };
     Some((url, target))
 }
@@ -135,6 +145,11 @@ fn fetch(
     mut get: impl FnMut(&Url, &'static str) -> Option<HttpResponse<Body>>,
 ) -> Option<Response> {
     let (mut current, expected) = release(origin)?;
+    let edge = if current.path().ends_with("/front-500") {
+        500
+    } else {
+        250
+    };
     let mut thumbnail: Option<Thumbnail> = None;
     for (hop, stage) in HOPS.into_iter().enumerate() {
         let response = get(&current, stage)?;
@@ -148,7 +163,10 @@ fn fetch(
                 .get("Location")
                 .and_then(|value| value.to_str().ok())
                 .and_then(|location| redirect(location, release))
-                .filter(|(_, target)| thumbnail.as_ref().is_none_or(|previous| previous == target));
+                .filter(|(_, target)| {
+                    target.edge == edge
+                        && thumbnail.as_ref().is_none_or(|previous| previous == target)
+                });
             if hop + 1 == HOPS.len() || next.is_none() {
                 if let Some(trace) = stage_trace(stage) {
                     trace.failed("invalid_redirect");
@@ -164,7 +182,7 @@ fn fetch(
             return None;
         }
         let Some(Response::Image {
-            image, validators, ..
+            image, no_store, ..
         }) = read_response(response, false)
         else {
             if let Some(trace) = stage_trace(stage) {
@@ -174,8 +192,8 @@ fn fetch(
         };
         return Some(Response::Image {
             image,
-            validators,
-            no_store: true,
+            validators: Default::default(),
+            no_store,
         });
     }
     None
@@ -223,7 +241,7 @@ mod tests {
         .into_iter();
         let Some(Response::Image {
             image,
-            no_store: true,
+            no_store: false,
             ..
         }) = fetch(&origin, |at, stage| {
             let (expected, expected_stage, response) = chain.next()?;
@@ -270,6 +288,24 @@ mod tests {
         let archive = format!("https://archive.org/download/{suffix}");
         let shard = format!("https://dn711103.ca.archive.org/0/items/{suffix}");
         assert!(redirect(&archive, expected.as_deref()).is_some());
+        let large = release_url.replace("front-250", "front-500");
+        assert!(release(&large).is_some());
+        assert_eq!(
+            redirect(&archive.replace("_thumb250", "_thumb500"), Some(ID))
+                .unwrap()
+                .1
+                .edge,
+            500
+        );
+        let mut calls = 0;
+        assert!(
+            fetch(&large, |_, _| {
+                calls += 1;
+                Some(response(307, &archive))
+            })
+            .is_none()
+        );
+        assert_eq!(calls, 1);
         assert!(redirect(&shard, expected.as_deref()).is_some());
         assert!(redirect(&archive.replace("https:", "http:"), Some(ID)).is_none());
         assert!(

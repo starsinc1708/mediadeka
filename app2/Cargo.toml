@@ -40,6 +40,8 @@ tokio-rustls = { version = "0.26", default-features = false, features = ["ring"]
 tungstenite = { version = "0.28", default-features = false, features = ["handshake"] }
 ureq = { version = "3.5.2", features = ["json", "socks-proxy"] }
 url = "2"
+librqbit = { version = "9.1.0", default-features = false, features = ["rust-tls", "disable-upload"] }
+encoding_rs = "0.8"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
@@ -105,3 +107,6 @@ default-members = ["."]
 [workspace.dependencies]
 gpui = { git = "https://github.com/starsinc1708/mediadeka.git", rev = "af0cc28193ba62dc5377a6e95d04f7a47634e7bc", default-features = false }
 gpui_platform = { git = "https://github.com/starsinc1708/mediadeka.git", rev = "af0cc28193ba62dc5377a6e95d04f7a47634e7bc", default-features = false }
+
+[patch.crates-io]
+librqbit = { path = "vendor/librqbit" }

@@ -42,42 +42,17 @@ impl MainView {
     pub(in crate::ui) fn acquisition_section(&self, interactive: bool, cx: &Context<Self>) -> Div {
         let pane = &self.acquisition;
         let editable = interactive && pane.task.is_none() && !pane.network.approving;
+        let bulk = self.acquisition_bulk(editable, cx);
         presentation::stack()
-            .child(self.acquisition_heading(cx))
-            .child(presentation::note(crate::tr!("acq.music-intro"), cx))
-            .child(self.acquisition_quality_preferences(editable, cx))
-            .children(self.acquisition_bulk(editable, cx))
-            .when_some(pane.request.as_ref(), |section, request| {
-                section
-                    .child(presentation::state(
-                        "acq-request-context",
-                        request.caption(),
-                        Tone::Neutral,
-                        cx,
-                    ))
-                    .child(self.acquisition_search_results(editable, cx))
-                    .children(self.acquisition_index_options(editable, cx))
-                    .children(self.acquisition_connected_catalog_options(editable, cx))
+            .when(pane.request.is_some() || bulk.is_some(), |section| {
+                section.child(self.acquisition_heading(cx))
             })
-            .child(self.acquisition_sources(editable, false, cx))
-            .when(pane.preview.is_some(), |section| {
-                section.child(self.acquisition_selection_anchor(cx))
+            .when(pane.request.is_some(), |section| {
+                section.child(self.registered_original_picker(editable, cx))
             })
-            .when_some(pane.notice.as_ref(), |section, (message, tone)| {
-                let message = if matches!(tone, Tone::Error)
-                    && !pane.technical_details
-                    && !pane.manual_sources
-                {
-                    crate::tr!("acq.music-action-failed").to_owned()
-                } else {
-                    message.clone()
-                };
-                section.child(presentation::state("acq-notice", message, *tone, cx))
-            })
-            .when_some(pane.preview.as_deref(), |section, preview| {
-                section.child(self.acquisition_selection(preview, editable, cx))
-            })
+            .children(bulk)
             .child(self.acquisition_queue(editable, cx))
+            .child(self.acquisition_quality_preferences(editable, cx))
     }
 
     pub(in crate::ui) fn acquisition_advanced_settings(
@@ -89,11 +64,31 @@ impl MainView {
         let editable = interactive && pane.task.is_none() && !pane.network.approving;
         presentation::subgroup(cx)
             .child(presentation::note(crate::tr!("acq.description"), cx))
-            .when(pane.request.is_some(), |section| {
-                section.child(self.acquisition_discovery(interactive, cx))
-            })
             .child(self.acquisition_network_catalogs(interactive, cx))
             .child(self.acquisition_sources(editable, true, cx))
+            .when(pane.request.is_some(), |section| {
+                section.child(self.acquisition_heading(cx))
+            })
+            .child(self.registered_original_picker(editable, cx))
+            .child(self.acquisition_queue(editable, cx))
+            .child(
+                action(
+                    self.glass_controls(cx),
+                    "acq-refresh".into(),
+                    crate::tr!("settings.storage.refresh"),
+                    711,
+                    editable,
+                )
+                .on_click(cx.listener(|view, _, _, cx| view.refresh_acquisition(cx))),
+            )
+    }
+
+    fn registered_original_picker(&self, editable: bool, cx: &Context<Self>) -> Div {
+        let pane = &self.acquisition;
+        presentation::stack()
+            .when(pane.request.is_some(), |section| {
+                section.child(self.acquisition_search_results(editable, cx))
+            })
             .when(pane.preview.is_some(), |section| {
                 section.child(self.acquisition_selection_anchor(cx))
             })
@@ -108,17 +103,6 @@ impl MainView {
             .when_some(pane.preview.as_deref(), |section, preview| {
                 section.child(self.acquisition_selection(preview, editable, cx))
             })
-            .child(self.acquisition_queue(editable, cx))
-            .child(
-                action(
-                    self.glass_controls(cx),
-                    "acq-refresh".into(),
-                    crate::tr!("settings.storage.refresh"),
-                    711,
-                    editable,
-                )
-                .on_click(cx.listener(|view, _, _, cx| view.refresh_acquisition(cx))),
-            )
     }
 
     fn acquisition_sources(&self, editable: bool, advanced: bool, cx: &Context<Self>) -> Div {
@@ -155,9 +139,6 @@ impl MainView {
             .child(actions)
             .when(advanced || expanded, |section| {
                 section.child(self.acquisition_manual_sources(editable, cx))
-            })
-            .when(advanced || !pane.catalogs.is_empty(), |section| {
-                section.child(self.acquisition_catalogs(editable, advanced, cx))
             })
     }
 
@@ -335,7 +316,6 @@ impl MainView {
                                         let next = indices.iter().copied().collect();
                                         if pane.selected != next {
                                             pane.selected = next;
-                                            pane.consent = false;
                                         }
                                     }
                                     cx.notify();
@@ -353,7 +333,6 @@ impl MainView {
                         )
                         .on_click(cx.listener(|view, _, _, cx| {
                             view.acquisition.selected.clear();
-                            view.acquisition.consent = false;
                             cx.notify();
                         })),
                     ),
@@ -381,7 +360,6 @@ impl MainView {
                                 chip.on_change(cx.listener(move |view, _, _, cx| {
                                     let pane = &mut view.acquisition;
                                     pane.selection_scope().toggle(&mut pane.selected, index);
-                                    pane.consent = false;
                                     cx.notify();
                                 }))
                             })
@@ -435,58 +413,23 @@ impl MainView {
                         ))
                     })
             })
-            .child(presentation::note(
-                if preview.owned_http.is_some() {
-                    crate::tr!("acq.http-consent-note")
-                } else if !manual {
-                    crate::tr!("acq.music-consent-note")
-                } else if pane.preview_pin.is_some() {
-                    crate::tr!("acq.consent-saved")
-                } else {
-                    crate::tr!("acq.consent-note")
-                },
-                cx,
-            ))
             .child(
-                presentation::actions()
-                    .child(
-                        Chip::new(
-                            "acq-consent",
-                            if preview.owned_http.is_some() {
-                                crate::tr!("acq.http-consent")
-                            } else if manual {
-                                crate::tr!("acq.consent")
-                            } else {
-                                crate::tr!("acq.music-consent")
-                            },
+                presentation::actions().child(
+                    ControlVariant::PrimaryButton
+                        .text_button(
+                            Button::new("acq-accept", crate::tr!("acq.music-download"))
+                                .variant(Variant::Default)
+                                .size(Size::Sm)
+                                .tab_order(734)
+                                .disabled(!may_accept(
+                                    !editable,
+                                    !scope.accepts(selected.len()),
+                                    source.allows_participation,
+                                )),
+                            glass,
                         )
-                        .size(Size::Sm)
-                        .checked(pane.consent)
-                        .tab_order(733)
-                        .when(editable, |chip| {
-                            chip.on_change(cx.listener(|view, _, _, cx| {
-                                view.acquisition.consent = !view.acquisition.consent;
-                                cx.notify();
-                            }))
-                        }),
-                    )
-                    .child(
-                        ControlVariant::PrimaryButton
-                            .text_button(
-                                Button::new("acq-accept", crate::tr!("acq.music-download"))
-                                    .variant(Variant::Default)
-                                    .size(Size::Sm)
-                                    .tab_order(734)
-                                    .disabled(!may_accept(
-                                        !editable,
-                                        pane.consent,
-                                        !scope.accepts(selected.len()),
-                                        source.allows_participation,
-                                    )),
-                                glass,
-                            )
-                            .on_click(cx.listener(|view, _, _, cx| view.accept_acquisition(cx))),
-                    ),
+                        .on_click(cx.listener(|view, _, _, cx| view.accept_acquisition(cx))),
+                ),
             )
     }
 

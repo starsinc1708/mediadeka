@@ -38,6 +38,17 @@ pub(crate) struct OfflineCollectionResult {
     pub(crate) needs_attention: bool,
 }
 
+impl OfflineCollectionResult {
+    pub(crate) fn empty() -> Self {
+        Self {
+            queued: Vec::new(),
+            existing: 0,
+            skipped: 0,
+            needs_attention: false,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct ReviewedTrack {
     pin: String,

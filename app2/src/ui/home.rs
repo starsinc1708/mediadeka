@@ -618,6 +618,12 @@ impl MainView {
         service_home_supported_in(&self.home.space, home)
     }
 
+    pub(in crate::ui) fn open_local_mixes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.navigate(super::workspace::Route::Home, window, cx);
+        self.select_home_space(HomeSpace::Local, cx);
+        self.select_home_mode_from_content(HomeMode::ForYou, window, cx);
+    }
+
     pub(super) fn for_you_supported(&self) -> bool {
         if (self.home.space.is_local() || self.home.space.is_all())
             && self

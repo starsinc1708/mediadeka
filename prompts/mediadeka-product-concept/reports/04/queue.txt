@@ -1,0 +1,11 @@
+
+running 1 test
+test dispatch ... Lil Peep Ok(("A", "queued alt=2", "")) 436.2µs
+Lil Peep Ok(("A", "queued alt=0", "")) 8.4µs
+SoulA Ok(("soulseek-23", "soulseek", "unrelated")) 1.2133ms
+SoulB Ok(("soulseek-23", "soulseek", "unrelated")) 1.1253ms
+Archive Err(NotFound("Nothing found to download")) 1.115ms
+Echolalia Ok(("A", "queued alt=0", "")) 1.0741ms
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.01s

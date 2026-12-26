@@ -27,6 +27,106 @@ fn related_hit(kind: ObjectKind, entity: &str, name: &str) -> CatalogHit {
 }
 
 #[test]
+fn original_rejects_conflicting_recordings_with_identical_display_metadata() {
+    use crate::storage::native_metadata::parser;
+    use lofty::{
+        config::WriteOptions,
+        tag::{Accessor, ItemKey, Tag, TagExt, TagType},
+    };
+    let a = "10000000-1111-2222-3333-666666666666";
+    let b = "20000000-1111-2222-3333-666666666666";
+    let mut row = related_hit(ObjectKind::Track, a, "Amber");
+    row.artists.push("Quartz".into());
+    row.album = Some("Orbit".into());
+    row.year = Some(2026);
+    row.disc_track = Some((1, 2));
+    row.identities
+        .push((IdentityScheme::Isrc, "USABC2600001".into()));
+    let request = original(&row).unwrap();
+    let mut bytes = std::io::Cursor::new(
+        include_bytes!("../../../../tests/torrent_acquisition_chain/one.flac").to_vec(),
+    );
+    let mut tag = Tag::new(TagType::VorbisComments);
+    tag.set_track(2);
+    tag.set_disk(1);
+    for (key, value) in [
+        (ItemKey::TrackTitle, "Amber"),
+        (ItemKey::TrackArtist, "Quartz"),
+        (ItemKey::AlbumTitle, "Orbit"),
+        (ItemKey::ReleaseDate, "2026"),
+        (ItemKey::MusicBrainzRecordingId, b),
+    ] {
+        assert!(tag.insert_text(key, value.into()));
+    }
+    tag.save_to(&mut bytes, WriteOptions::default()).unwrap();
+    bytes.set_position(0);
+    let (audio, codec) = parser::probe_reader(bytes, false).unwrap();
+    let mut file = parser::extract(&audio, codec);
+    assert_eq!(file.recording_mbid.as_deref(), Some(b));
+    assert!(!request.accepts_tags(&file));
+    file.recording_mbid = None;
+    assert!(request.accepts_tags(&file));
+    file.recording_mbid = Some(a.into());
+    assert!(request.accepts_tags(&file));
+    file.track_number = Some(1);
+    assert!(!request.accepts_tags(&file));
+    file.track_number = Some(2);
+    file.isrc = Some("USABC2600002".into());
+    assert!(!request.accepts_tags(&file));
+    row.identities
+        .push((IdentityScheme::RecordingMbid, b.into()));
+    assert!(original(&row).is_none());
+}
+
+#[test]
+fn original_keeps_release_group_release_and_track_slot_distinct() {
+    use crate::storage::native_metadata::NativeTrackMetadata;
+    let release = "10000000-1111-2222-3333-666666666666";
+    let group = "20000000-1111-2222-3333-666666666666";
+    let recording = "30000000-1111-2222-3333-666666666666";
+    let mut album = related_hit(ObjectKind::Album, release, "Orbit");
+    album
+        .identities
+        .push((IdentityScheme::ReleaseGroupMbid, group.into()));
+    let mut request = original(&album).unwrap().with_track_count(2);
+    let first = related_hit(ObjectKind::Track, release, "Birch");
+    bind_public_identity(&mut request, &first, Some((1, 1))).unwrap();
+    let mut row = related_hit(ObjectKind::Track, recording, "Amber");
+    row.identities.push((
+        IdentityScheme::ReleaseTrackMbid,
+        "40000000-1111-2222-3333-666666666666".into(),
+    ));
+    bind_public_identity(&mut request, &row, Some((1, 2))).unwrap();
+    let mut file = NativeTrackMetadata {
+        release_mbid: Some(release.into()),
+        release_group_mbid: Some(group.into()),
+        track_number: Some(2),
+        recording_mbid: Some(recording.into()),
+        ..Default::default()
+    };
+    assert!(request.accepts_tags(&file));
+    file.release_track_mbid = Some(recording.into());
+    assert!(!request.accepts_tags(&file));
+    file.release_track_mbid = None;
+    file.release_mbid = Some(group.into());
+    assert!(!request.accepts_tags(&file));
+    file.release_mbid = Some(release.into());
+    file.recording_mbid = Some(release.into());
+    assert!(!request.accepts_tags(&file));
+    file.track_number = Some(1);
+    assert!(request.accepts_tags(&file));
+    file.disc_number = Some(2);
+    assert!(!request.accepts_tags(&file));
+    assert!(bind_public_identity(&mut request, &first, Some((1, 1))).is_none());
+    let mut group_row = related_hit(ObjectKind::Album, group, "Orbit");
+    group_row.link.url = format!("https://musicbrainz.org/release-group/{group}");
+    let group_request = original(&group_row).unwrap();
+    assert!(group_request.accepts_tags(&file));
+    file.release_group_mbid = Some(release.into());
+    assert!(!group_request.accepts_tags(&file));
+}
+
+#[test]
 fn public_relation_identity_uses_address_and_disc_slot_not_title_or_order() {
     let first = related_hit(
         ObjectKind::Track,

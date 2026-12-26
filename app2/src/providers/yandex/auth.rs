@@ -3,6 +3,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::providers::services::{DeviceClient, yandex_client};
 use serde_json::Value;
 use url::Url;
 
@@ -12,18 +13,6 @@ use super::{
 };
 
 const OAUTH: &str = "https://oauth.yandex.ru";
-const CLIENT_ID: &str = "23cabbbdc6cd418abb4b39c32c41195d";
-/// The shared OAuth client identity of the Yandex Music desktop flow. The
-/// environment override lets a build rotate or replace it without a source
-/// change; this value is not a user credential.
-const DEFAULT_CLIENT_SECRET: &str = "53bc75238f0c4d08a118e51fe9203300";
-
-fn client_secret() -> String {
-    std::env::var("MEDIADEKA_YANDEX_CLIENT_SECRET")
-        .ok()
-        .filter(|value| !value.is_empty())
-        .unwrap_or_else(|| DEFAULT_CLIENT_SECRET.to_owned())
-}
 const TOKEN_PATH: &str = "/token";
 const VERIFICATION_URL: &str = "https://oauth.yandex.ru/device";
 
@@ -37,11 +26,13 @@ pub(in crate::providers) fn sign_in(
     cancelled: &AtomicBool,
     prompt: impl Fn(LoginPrompt),
 ) -> Result<Session, ProviderError> {
+    check_cancelled(cancelled)?;
+    let client = yandex_client()?;
     let device = random()?;
     let agent = agent();
     let data: Value = fetch_once(PROVIDER, Some(cancelled), || {
         agent.post(&endpoint(OAUTH, "/device/code")).send_form([
-            ("client_id", CLIENT_ID),
+            ("client_id", client.id.as_str()),
             ("device_id", &device),
             ("device_name", "Mediadeka"),
         ])
@@ -61,6 +52,7 @@ pub(in crate::providers) fn sign_in(
         wait(cancelled, interval, deadline)?;
         let (status, token) = exchange(
             &agent,
+            &client,
             "device_code",
             ("code", &device_code),
             Some(cancelled),
@@ -165,6 +157,7 @@ fn refresh(
 ) -> Result<Grant, ProviderError> {
     let (status, response) = exchange(
         agent,
+        &yandex_client()?,
         "refresh_token",
         ("refresh_token", refresh_token),
         cancelled,
@@ -186,17 +179,17 @@ fn refresh(
 
 fn exchange(
     agent: &ureq::Agent,
+    client: &DeviceClient,
     grant_type: &str,
     grant_parameter: (&str, &str),
     cancelled: Option<&AtomicBool>,
 ) -> Result<(u16, Value), ProviderError> {
-    let secret = client_secret();
     let mut response = request(PROVIDER, cancelled, Idempotency::NonIdempotent, || {
         agent.post(&endpoint(OAUTH, TOKEN_PATH)).send_form([
             ("grant_type", grant_type),
             grant_parameter,
-            ("client_id", CLIENT_ID),
-            ("client_secret", secret.as_str()),
+            ("client_id", client.id.as_str()),
+            ("client_secret", client.secret.as_str()),
         ])
     })?;
     let status = response.status().as_u16();

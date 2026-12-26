@@ -660,6 +660,23 @@ impl MainView {
             if kind == ObjectKind::Album && !collapsing.has_room_for_metadata() {
                 content = content.children(ReleaseFacts::from_detail(detail).metadata(ink, true));
             }
+            if matches!(kind, ObjectKind::Album | ObjectKind::Playlist)
+                && let Some((page, key)) = page.zip(key.as_ref())
+                && !page.tracks.is_empty()
+                && !page.tracks.iter().any(|track| can_resolve(key, track))
+                && !(self.player_snapshot.key.as_ref() == Some(key)
+                    && matches!(
+                        self.player_snapshot.status,
+                        crate::playback::Status::Playing | crate::playback::Status::Loading
+                    ))
+            {
+                content = content.child(detail_style::catalog_fact(
+                    "music-object-availability",
+                    crate::tr!("catalog.audio-unavailable").to_owned(),
+                    ink,
+                    compact,
+                ));
+            }
             if let Some(station) = detail.data.as_ref().and_then(|data| {
                 crate::ui::station::yandex_radio_target(
                     &data.page.reference,
@@ -924,20 +941,7 @@ impl MainView {
             let hero_body = hero
                 .body()
                 .when(stage, |body| {
-                    body.child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(tokens::space::SM))
-                            .child(detail_style::eyebrow(kind_label, ink, compact))
-                            .children(release_facts.as_ref().map(|facts| facts.source()))
-                            .children(recording.map(|page| {
-                                detail_style::source_mark(
-                                    "music-track-source",
-                                    page.reference.provider,
-                                )
-                            })),
-                    )
+                    body.child(detail_style::eyebrow(kind_label, ink, compact))
                 })
                 .when(!stage && !glass_compact, |body| {
                     body.child(

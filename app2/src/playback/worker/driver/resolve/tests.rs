@@ -193,6 +193,14 @@ fn spotify_sources_keep_local_cache_and_provider_identity_exact() {
         resolve(&request),
         Ok(Route::Ready(result)) if result.candidate == Candidate::MatchedFile(exact.clone())
     ));
+    request
+        .rejected
+        .push((Candidate::MatchedFile(exact.clone()), "unreadable".into()));
+    assert!(matches!(
+        resolve(&request),
+        Ok(Route::Ready(result)) if result.candidate == Candidate::Cached(cached.clone())
+    ));
+    request.rejected.clear();
     let mut settings = crate::playback::PlaybackPreferences::default();
     settings.order.swap(0, 1);
     settings.fallback = false;

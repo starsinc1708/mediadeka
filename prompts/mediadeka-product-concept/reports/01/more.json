@@ -1,0 +1,155 @@
+[
+ {
+  "case": "compilation",
+  "url": "https://itunes.apple.com/search?term=NOW+That%27s+What+I+Call+Music%21+100&country=gb&entity=album&limit=4",
+  "at": "2026-12-26T09:17:01.486056+04:00",
+  "expected": "nonempty metadata",
+  "status": 200,
+  "rows": [
+   {
+    "artistName": "Various Artists",
+    "releaseDate": "2024-11-15T08:00:00Z",
+    "collectionName": "NOW That's What I Call Music! 119",
+    "trackCount": 44,
+    "primaryGenreName": "Pop",
+    "collectionId": 1774763795,
+    "cover": true
+   },
+   {
+    "artistName": "Various Artists",
+    "releaseDate": "2026-07-31T07:00:00Z",
+    "collectionName": "NOW That's What I Call Music! 124",
+    "trackCount": 41,
+    "primaryGenreName": "Pop",
+    "collectionId": 6789723663,
+    "cover": true
+   },
+   {
+    "artistName": "Cigarettes After Sex",
+    "releaseDate": "2012-07-21T07:00:00Z",
+    "collectionName": "I. - EP",
+    "trackCount": 4,
+    "primaryGenreName": "Alternative",
+    "collectionId": 1266067531,
+    "cover": true
+   },
+   {
+    "artistName": "TAEYEON",
+    "releaseDate": "2015-10-07T07:00:00Z",
+    "collectionName": "I - The 1st Mini Album - EP",
+    "trackCount": 6,
+    "primaryGenreName": "K-Pop",
+    "collectionId": 1046202716,
+    "cover": true
+   }
+  ],
+  "ms": 631
+ },
+ {
+  "case": "related",
+  "url": "https://api.deezer.com/artist/6925557/related",
+  "at": "2026-12-26T09:17:01.486651+04:00",
+  "expected": "nonempty metadata",
+  "status": 200,
+  "rows": [
+   {
+    "id": 13480371,
+    "name": "Hiroshi Yoshimura",
+    "nb_fan": 6204,
+    "cover": false
+   },
+   {
+    "id": 11866597,
+    "name": "Kelly Moran",
+    "nb_fan": 1167,
+    "cover": false
+   },
+   {
+    "id": 1439178,
+    "name": "Steve Hauschildt",
+    "nb_fan": 1451,
+    "cover": false
+   },
+   {
+    "id": 111614142,
+    "name": "Purelink",
+    "nb_fan": 363,
+    "cover": false
+   }
+  ],
+  "ms": 432
+ },
+ {
+  "case": "top",
+  "url": "https://api.deezer.com/artist/6925557/top?limit=4",
+  "at": "2026-12-26T09:17:01.918580+04:00",
+  "expected": "nonempty metadata",
+  "status": 200,
+  "rows": [
+   {
+    "id": 3241454581,
+    "title": "Touch me & die",
+    "cover": false
+   },
+   {
+    "id": 3508597961,
+    "title": "Boundlessness",
+    "cover": false
+   },
+   {
+    "id": 3508597951,
+    "title": "Labyrinth I",
+    "cover": false
+   },
+   {
+    "id": 3508597971,
+    "title": "Oriri",
+    "cover": false
+   }
+  ],
+  "ms": 374
+ },
+ {
+  "case": "similar",
+  "url": "https://labs.api.listenbrainz.org/similar-artists/json?artist_mbids=a2b4eeb8-492e-4c0c-9e4b-5e1c4d222fb5&algorithm=session_based_days_9000_session_300_contribution_5_threshold_15_limit_50_skip_30",
+  "at": "2026-12-26T09:17:02.117458+04:00",
+  "expected": "nonempty metadata",
+  "status": 200,
+  "rows": [],
+  "ms": 333
+ },
+ {
+  "case": "niche tracks",
+  "url": "https://api.deezer.com/artist/6925557/albums?limit=4",
+  "at": "2026-12-26T09:17:02.292864+04:00",
+  "expected": "nonempty metadata",
+  "status": 200,
+  "rows": [
+   {
+    "fans": 126,
+    "id": 804894901,
+    "title": "Changes in Air",
+    "cover": false
+   },
+   {
+    "fans": 85,
+    "id": 763307591,
+    "title": "A Series of Actions in a Sphere of Forever",
+    "cover": false
+   },
+   {
+    "fans": 228,
+    "id": 718020961,
+    "title": "From Where You Came",
+    "cover": false
+   },
+   {
+    "fans": 251,
+    "id": 163453062,
+    "title": "Grafts (Expanded Reissue)",
+    "cover": false
+   }
+  ],
+  "ms": 343
+ }
+]

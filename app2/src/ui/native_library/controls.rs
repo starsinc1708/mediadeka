@@ -37,6 +37,7 @@ impl MainView {
         &self,
         link: &PublicLink,
         title: &str,
+        details_open: bool,
         cx: &Context<Self>,
     ) -> Option<Div> {
         let kind = WatchKind::from_link(link)?;
@@ -114,7 +115,10 @@ impl MainView {
                         .children(play),
                 )
                 .when(
-                    kind == WatchKind::Edition && snapshot.is_some() && release.is_none(),
+                    details_open
+                        && kind == WatchKind::Edition
+                        && snapshot.is_some()
+                        && release.is_none(),
                     |root| {
                         root.child(
                             status("native-watch-unknown", crate::tr!("watch.unverified"))
@@ -122,7 +126,7 @@ impl MainView {
                         )
                     },
                 )
-                .children(release.map(|r| {
+                .children(release.filter(|_| details_open).map(|r| {
                     status("native-watch-progress", super::releases::progress(r))
                         .text_size(px(text::CAPTION))
                 }))

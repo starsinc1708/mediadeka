@@ -213,6 +213,7 @@ impl MainView {
         let glass = self.glass_controls(cx);
         let name = provider.display_name();
         let sign_in = !connected || health == Health::Authorize;
+        let unavailable = sign_in && !crate::providers::sign_in_available(provider);
         let action_id = if sign_in { "sign-in" } else { "sign-out" };
         let label = if health == Health::Authorize {
             crate::tr!("settings.connections.sign-in-again")
@@ -234,8 +235,8 @@ impl MainView {
             )
             .accessible_name(format!("{label} · {name}"))
             .size(Size::Xs)
-            .disabled(!interactive);
-        let action = if interactive {
+            .disabled(!interactive || unavailable);
+        let action = if interactive && !unavailable {
             let focus = self.provider_focus[provider_index(provider)]
                 .clone()
                 .tab_index(order + 2);
@@ -295,8 +296,16 @@ impl MainView {
                     })
                     .child(presentation::state(
                         format!("settings-provider-state-{}", provider.as_str()),
-                        health.label(),
-                        health.tone(),
+                        if unavailable {
+                            crate::tr!("provider.service-unconfigured")
+                        } else {
+                            health.label()
+                        },
+                        if unavailable {
+                            Tone::Caution
+                        } else {
+                            health.tone()
+                        },
                         cx,
                     ))
                     .when(saved_content, |info| {

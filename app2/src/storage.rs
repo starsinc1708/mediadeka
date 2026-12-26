@@ -9,9 +9,11 @@ mod collection_listening;
 mod connection_lock;
 mod credential_cleanup;
 pub(crate) mod discogs;
+pub(crate) mod file_binding;
 mod genius;
 mod history;
 mod home_cache;
+pub(crate) mod import_receipt;
 mod interface_language;
 pub(crate) mod library_projection;
 pub(crate) mod lidarr;
@@ -301,6 +303,13 @@ const MIGRATIONS: &[&[&str]] = &[
     &[native_catalog::MIGRATION],
     &[native_watch::MIGRATION],
     &[lidarr::MIGRATION],
+    &[file_binding::MIGRATION],
+    &[
+        include_str!("acquisition/jobs/download_job.sql"),
+        import_receipt::MIGRATION,
+    ],
+    &[music::SYNC_MIGRATION],
+    &[file_binding::REFERENCE_MIGRATION],
 ];
 
 #[derive(Clone, Debug)]
@@ -519,6 +528,7 @@ impl Store {
     }
 
     pub(crate) fn open(directory: impl AsRef<Path>) -> Result<Self> {
+        vault::register_services();
         fs::create_dir_all(directory.as_ref())?;
         let store = Self::with_database(directory.as_ref().join(DATABASE));
         let mut connection = store.connect()?;
@@ -532,6 +542,7 @@ impl Store {
         if !journal_mode.eq_ignore_ascii_case("wal") {
             connection.pragma_update(None, "journal_mode", "WAL")?;
         }
+        file_binding::backfill(&mut connection)?;
         store.clean_stale_partials();
         if let Err(error) = store.recover_sound_cache() {
             eprintln!("Не удалось восстановить аудиокэш Mediadeka: {error}");
@@ -613,7 +624,7 @@ impl Store {
         }
     }
 
-    fn connect(&self) -> Result<Connection> {
+    pub(crate) fn connect(&self) -> Result<Connection> {
         crate::runtime::assert_not_foreground("SQLite");
         let connection = Connection::open(&self.database)?;
         // The WAL and SHM files inherit the directory's access; 0700 there is
@@ -1040,6 +1051,7 @@ impl Store {
                 return Ok(None);
             };
             transaction.commit()?;
+            crate::runtime::services::invalidate(provider.as_str());
             committed();
             Ok(Some((route, previous_ref)))
         })();
@@ -1183,6 +1195,7 @@ impl Store {
         if !commit_if_current(transaction, permit)? {
             return Ok(None);
         }
+        crate::runtime::services::invalidate(provider.as_str());
         if provider == ProviderId::Spotify {
             crate::providers::refresh_spotify_catalog_bindings(self.directory());
         }

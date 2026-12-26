@@ -4,6 +4,7 @@ mod http;
 pub(in crate::music) mod itunes_catalog;
 pub(super) mod jellyfin;
 pub(crate) mod lidarr_catalog;
+pub(in crate::music) mod listenbrainz_similar;
 mod metadata;
 pub(in crate::music) mod musicbrainz;
 pub(super) mod short;

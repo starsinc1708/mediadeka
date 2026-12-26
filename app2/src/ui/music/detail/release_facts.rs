@@ -1,12 +1,9 @@
-use gpui::{Div, Stateful, div, prelude::*};
-
-use crate::providers::ProviderId;
+use gpui::{Div, div, prelude::*};
 
 use super::super::release_layout::TrackCoverage;
 use super::{Detail, detail_style};
 
 pub(super) struct ReleaseFacts {
-    pub(super) provider: ProviderId,
     date: Option<String>,
     tracks: TrackCoverage,
     seconds: Option<u64>,
@@ -16,9 +13,6 @@ impl ReleaseFacts {
     pub(super) fn from_detail(detail: &Detail) -> Self {
         let data = detail.data.as_ref();
         let page = data.map(|data| data.page.as_ref());
-        let provider = data.map_or(detail.target.object.provider, |data| {
-            data.page.reference.provider
-        });
         let details = page.and_then(|page| page.release_details.as_ref());
         let date = details
             .and_then(|details| details.date.as_deref())
@@ -40,28 +34,14 @@ impl ReleaseFacts {
             )
         });
         Self {
-            provider,
             date,
             tracks,
             seconds,
         }
     }
 
-    pub(super) fn source(&self) -> Stateful<Div> {
-        detail_style::source_mark("music-release-source", self.provider)
-    }
-
     pub(super) fn metadata(&self, ink: detail_style::Ink, compact: bool) -> Option<Div> {
-        let count = match self.tracks {
-            TrackCoverage::Unknown => None,
-            TrackCoverage::Complete(total) => Some(crate::ui::labels::track_count(total)),
-            TrackCoverage::Shown(loaded) => {
-                Some(crate::trf!("catalog.release-track-shown", loaded))
-            }
-            TrackCoverage::Partial { loaded, total } => {
-                Some(crate::trf!("catalog.release-track-progress", loaded, total))
-            }
-        };
+        let count = self.tracks.caption();
         let caption = self
             .date
             .clone()

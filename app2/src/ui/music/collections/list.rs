@@ -452,8 +452,9 @@ impl MainView {
     }
 
     pub(in crate::ui) fn local_album_hero_light(&self, window: &Window, cx: &Context<Self>) -> f32 {
-        let width = self.adaptive_content(window).width;
-        let compact = width < WIDE_TABLE || window.viewport_size().height < px(560.);
+        let content = self.adaptive_content(window);
+        let width = content.width;
+        let compact = content.compact() || window.viewport_size().height < px(560.);
         self.local_group_hero(width, compact, cx)
             .map_or(1., |hero| hero.hero_light())
     }
@@ -464,8 +465,9 @@ impl MainView {
         window: &gpui::Window,
         cx: &Context<Self>,
     ) -> Option<gpui::Pixels> {
-        let width = self.adaptive_content(window).width;
-        let compact = width < WIDE_TABLE || window.viewport_size().height < px(560.);
+        let content = self.adaptive_content(window);
+        let width = content.width;
+        let compact = content.compact() || window.viewport_size().height < px(560.);
         let hero = self.local_group_hero(width, compact, cx)?;
         (hero.progress() == 0.).then(|| px(hero.artwork_size()))
     }
@@ -626,7 +628,8 @@ impl MainView {
     ) -> impl IntoElement {
         let page = self.music_page();
         let layout = self.music.collections.list.layout;
-        let width = self.adaptive_content(window).width;
+        let content = self.adaptive_content(window);
+        let width = content.width;
         let state = &self.music.collections.list.state;
         let view = cx.weak_entity();
         let surface = ScrollSurface::VirtualList(state.clone());
@@ -641,7 +644,7 @@ impl MainView {
             ),
         };
         let short = window.viewport_size().height < px(560.);
-        let group_hero = self.local_group_hero(width, width < WIDE_TABLE || short, cx);
+        let group_hero = self.local_group_hero(width, content.compact() || short, cx);
         let group_hero_height = group_hero.as_ref().map(|hero| hero.expanded_height());
         let has_group_columns = group_hero.is_some()
             && matches!(layout, Layout::Rows(_))

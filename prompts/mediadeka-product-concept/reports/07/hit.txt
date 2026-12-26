@@ -1,0 +1,50 @@
+Group|Навигация|True|False|False|418,170,72,322
+Tab|Разделы приложения|True|False|False|425,218,58,68
+TabItem|Музыка|True|True|False|425,218,58,32
+TabItem|Видео|True|True|False|425,254,58,32
+Button|Главная|True|True|False|425,286,58,32
+Button|Поиск|True|True|False|425,321,58,32
+Button|История|True|True|False|425,356,58,32
+Button|Медиатека|True|True|False|425,391,58,32
+Button|Плейлисты|True|True|False|425,426,58,32
+Button|Загрузки|True|True|False|425,458,58,32
+Button|Источники музыки · Вся музыка|True|True|False|425,414,58,32
+Button|Настройки|True|True|False|425,453,58,32
+ToolBar|Панель навигации|True|False|False|490,170,712,48
+Button|Назад|True|True|False|506,178,32,32
+Button|Вперёд|True|False|False|542,178,32,32
+Button|Начать поиск музыки|True|True|False|595,180,28,28
+Edit|Поиск музыки|True|True|False|627,176,113,36
+Button|Перенос и синхронизация|True|True|False|1008,178,32,32
+Button|Открыть мини-плеер|True|True|False|1044,180,28,28
+Button|Диагностика|True|True|False|1072,180,32,28
+Button|Свернуть|True|True|False|1104,180,32,28
+Button|Развернуть|True|True|False|1136,180,32,28
+Button|Закрыть|True|True|False|1168,180,32,28
+Group|Рабочая область|True|True|False|490,218,712,270
+Group|Настройки|True|False|False|506,226,680,421
+Text|Настройки|True|True|False|506,226,668,31
+Group|Разделы настроек|True|True|False|506,273,668,374
+Button|Профиль|True|True|False|511,278,658,52
+Button|Внешний вид|True|True|False|511,330,658,52
+Button|Воспроизведение|True|True|False|511,382,658,52
+Button|Медиатека|True|True|False|511,434,658,52
+Button|Загрузки|True|True|False|511,486,658,52
+Button|Подключённые сервисы|True|True|False|511,538,658,52
+Button|О приложении|True|True|False|511,590,658,52
+ScrollBar|Вертикальная прокрутка главной|True|False|False|1180,230,14,230
+Group|Состояние воспроизведения|True|False|False|490,492,712,62
+Button|Сейчас играет · открыть на весь экран|True|True|False|506,503,39,39
+Text|Сейчас ничего не играет|True|False|False|553,514,63,18
+Button|Перемешать очередь|True|False|False|719,496,32,32
+Button|Предыдущий трек|True|False|False|755,496,32,32
+Button|Воспроизвести|True|False|False|791,494,36,36
+Button|Следующий трек|True|False|False|831,496,32,32
+Button|Повтор выключен|True|False|False|867,496,32,32
+Slider|Позиция воспроизведения|False|False|False|711,530,197,22
+Group|Действия плеера|True|False|False|960,508,226,30
+Button|Выключить звук|True|True|False|1016,508,30,30
+Slider|Громкость|True|True|False|1050,514,64,17
+Button|Устройство вывода|True|True|False|1118,508,30,30
+Button|Очередь, трек и текст|True|True|False|1156,508,30,30
+ToolTip|Настройки|True|False|False|461,471,72,25

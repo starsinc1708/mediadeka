@@ -57,23 +57,23 @@ pub(super) use transfer::TransferUi;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Section {
-    Profile,
-    Appearance,
-    Playback,
     Library,
     Downloads,
+    Playback,
     Connections,
+    Appearance,
+    Profile,
     About,
 }
 
 impl Section {
     pub(super) const ALL: [Self; 7] = [
-        Self::Profile,
-        Self::Appearance,
-        Self::Playback,
         Self::Library,
         Self::Downloads,
+        Self::Playback,
         Self::Connections,
+        Self::Appearance,
+        Self::Profile,
         Self::About,
     ];
 
@@ -492,19 +492,18 @@ impl MainView {
                     crate::tr!("settings.library.offline-storage-description"),
                     cx,
                 ))
-                .child(offline_storage::section(interactive, false, glass, cx))
-                .child(self.transfer_settings(interactive, cx))
-                .child(self.antislop_settings(interactive, cx))
-                .child(self.suppression_settings(interactive, cx)),
+                .child(offline_storage::section(interactive, false, glass, cx)),
             Section::Downloads => presentation::stack()
+                .child(download_controls(700).child(self.acquisition_section(interactive, cx)))
                 .child(
-                    download_controls(700).child(self.download_location_settings(interactive, cx)),
-                )
-                .child(download_controls(710).child(self.acquisition_section(interactive, cx)))
-                .child(
-                    download_controls(1_280).child(self.sound_download_settings(interactive, cx)),
+                    download_controls(710).child(self.download_location_settings(interactive, cx)),
                 ),
             Section::Connections => presentation::stack()
+                .child(presentation::intro(
+                    crate::tr!("settings.public-catalog.title"),
+                    crate::tr!("settings.public-catalog.description"),
+                    cx,
+                ))
                 .child(self.connection_services(home, interactive, compact, cx))
                 .child(self.lidarr_settings(interactive, cx))
                 .child(self.genius_settings(interactive, cx))
@@ -569,13 +568,16 @@ impl MainView {
         match section {
             Section::Playback => content.child(self.sound_settings(interactive, true, window, cx)),
             Section::Library => content
+                .child(self.transfer_settings(interactive, cx))
+                .child(self.antislop_settings(interactive, cx))
+                .child(self.suppression_settings(interactive, cx))
                 .child(self.like_settings(home, interactive, cx))
                 .child(offline_storage::section(interactive, true, glass, cx))
                 .child(artwork_cache::section(interactive, glass, cx))
                 .child(catalog_cache::section(interactive, glass, cx)),
-            Section::Downloads => {
-                content.child(self.acquisition_advanced_settings(interactive, cx))
-            }
+            Section::Downloads => content
+                .child(download_controls(700).child(self.sound_download_settings(interactive, cx)))
+                .child(self.acquisition_advanced_settings(interactive, cx)),
             Section::Connections => content.child(self.public_catalog_settings(interactive, cx)),
             Section::About => content
                 .child(

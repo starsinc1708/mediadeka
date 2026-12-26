@@ -11,6 +11,29 @@ fn cover(profile: &Path, url: &str) -> PathBuf {
 }
 
 #[test]
+fn public_sizes_reopen_independently_and_clear_together() {
+    let dir = tempfile::tempdir().unwrap();
+    let profile = dir.path();
+    let thumb = "https://is1-ssl.mzstatic.com/image/thumb/Music/a/100x100bb.jpg";
+    let large = thumb.replace("100x100", "600x600");
+    let small_path = cover(profile, thumb);
+    let large_path = cover(profile, &large);
+    let small = Image::from_bytes(ImageFormat::Jpeg, vec![1]);
+    let big = Image::from_bytes(ImageFormat::Jpeg, vec![2]);
+    save(&small_path, &small);
+    assert!(read(&large_path).is_none());
+    save(&large_path, &big);
+    assert_eq!(read(&cover(profile, &large)), Some(big));
+    assert_eq!(read(&small_path), Some(small));
+    assert!(path(profile, &format!("{large}?token=1"), None).is_none());
+    assert!(path(profile, thumb, Some(&large)).is_none());
+    let bytes = usage(profile).unwrap();
+    assert!(bytes > 0);
+    assert_eq!(clear(profile).unwrap(), bytes);
+    assert!(!small_path.exists() && !large_path.exists());
+}
+
+#[test]
 fn cover_cache_reopens_legacy_entries_and_repairs_a_corrupt_shared_blob() {
     let temporary = tempfile::tempdir().unwrap();
     let path = cover(temporary.path(), SPOTIFY);

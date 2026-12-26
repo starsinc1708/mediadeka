@@ -151,7 +151,13 @@ impl MainView {
             return;
         }
         let magnet = self.acquisition.locator.read(cx).text().trim().to_owned();
-        if !torrent_file && magnet.is_empty() {
+        if !torrent_file && !magnet.to_ascii_lowercase().starts_with("magnet:") {
+            if let Some(request) = super::OriginalRequest::new(super::ObjectKind::Track, &magnet)
+                && request.exact_metadata
+            {
+                self.show_registered_originals(request, cx);
+                return;
+            }
             self.acquisition.clear_preview();
             self.acquisition.notice = Some((crate::tr!("acq.magnet-empty").into(), Tone::Error));
             cx.notify();

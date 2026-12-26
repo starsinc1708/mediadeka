@@ -1,5 +1,6 @@
 mod content_version;
 mod home;
+mod library_identity;
 mod link;
 mod lyrics;
 mod page;
@@ -13,6 +14,7 @@ pub(crate) use content_version::ContentVersion;
 pub use home::{
     Home, HomeItem, HomeSection, HomeSectionPage, HomeSectionStyle, HomeTab, SoundCloudShelf,
 };
+pub(crate) use library_identity::TrackId;
 pub(crate) use link::{
     AddressError, PublicLink, from_https_url, musicbrainz_artist_from_url, parse_https,
     public_link, valid_mbid,

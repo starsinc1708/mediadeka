@@ -1,4 +1,4 @@
-use std::sync::atomic::AtomicBool;
+use std::{collections::HashSet, sync::atomic::AtomicBool};
 
 use serde_json::Value;
 
@@ -48,6 +48,7 @@ pub(in crate::providers) fn read_collection(
     };
     let mut offset = 0;
     let mut expected_total = None;
+    let mut seen = HashSet::new();
     for _ in 0..MAX_PAGES {
         check_cancelled(cancelled)?;
         let data: Value = fetch(PROVIDER, Some(cancelled), || {
@@ -79,49 +80,44 @@ pub(in crate::providers) fn read_collection(
             return Err(invalid_response(PROVIDER));
         }
         expected_total = Some(total);
-        match kind {
-            CollectionKind::Liked => liked.extend(
-                rows.iter()
-                    .enumerate()
-                    .map(|(index, row)| track(row, offset + index)),
-            ),
-            CollectionKind::Playlists => playlists.extend(
-                rows.iter()
-                    .filter(|row| {
-                        row["MediaType"]
-                            .as_str()
-                            .is_none_or(|kind| kind == "Audio" || kind == "Unknown")
-                    })
-                    .filter_map(|row| {
-                        let id = field(row, "Id").filter(|id| valid_item_id(id))?;
-                        Some(HomeItem {
-                            id: format!("playlist:{id}"),
-                            title: field(row, "Name")?,
-                            subtitle: "Плейлист".into(),
-                            url: Some(link(&server, &id)),
-                            artwork: None,
-                        })
-                    }),
-            ),
-            CollectionKind::Albums | CollectionKind::Artists => {
-                saved.extend(rows.iter().filter_map(|row| {
-                    let id = field(row, "Id").filter(|id| valid_item_id(id))?;
-                    Some(SavedItem {
-                        item: HomeItem {
-                            id: format!("{prefix}:{id}"),
-                            title: field(row, "Name")?,
-                            subtitle: field(row, "AlbumArtist").unwrap_or_default(),
-                            url: Some(link(&server, &id)),
-                            artwork: None,
-                        },
-                        // Jellyfin exposes its item's creation date, not the favorite date.
-                        added: None,
-                        year: row["ProductionYear"]
-                            .as_u64()
-                            .and_then(|year| u32::try_from(year).ok())
-                            .filter(|&year| year > 0),
-                    })
-                }));
+        for (index, row) in rows.iter().enumerate() {
+            if kind == CollectionKind::Playlists
+                && row["MediaType"]
+                    .as_str()
+                    .is_some_and(|kind| kind != "Audio" && kind != "Unknown")
+            {
+                continue;
+            }
+            let id = field(row, "Id")
+                .filter(|id| valid_item_id(id) && seen.insert(id.to_ascii_lowercase()))
+                .ok_or_else(crate::providers::collections::incomplete)?;
+            let title = field(row, "Name").ok_or_else(crate::providers::collections::incomplete)?;
+            if kind == CollectionKind::Liked {
+                liked.push(track(row, offset + index));
+                continue;
+            }
+            let item = HomeItem {
+                id: format!("{prefix}:{id}"),
+                title,
+                subtitle: if kind == CollectionKind::Playlists {
+                    "Плейлист".into()
+                } else {
+                    field(row, "AlbumArtist").unwrap_or_default()
+                },
+                url: Some(link(&server, &id)),
+                artwork: None,
+            };
+            if kind == CollectionKind::Playlists {
+                playlists.push(item);
+            } else {
+                saved.push(SavedItem {
+                    item,
+                    added: None,
+                    year: row["ProductionYear"]
+                        .as_u64()
+                        .and_then(|year| u32::try_from(year).ok())
+                        .filter(|&year| year > 0),
+                });
             }
         }
         offset += rows.len();

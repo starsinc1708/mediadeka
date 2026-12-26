@@ -7,7 +7,7 @@ use std::{
         OnceLock,
         atomic::{AtomicBool, Ordering},
     },
-    time::{Duration, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 
 use serde_json::Value;
@@ -176,13 +176,15 @@ pub(super) fn with_public_budget<T>(
         Some(cancelled),
         work,
     )
-    .map_err(|error| {
-        if error.kind == crate::providers::ErrorKind::Cancelled {
-            LookupError::Cancelled
-        } else {
-            LookupError::Temporary(RETRY_DELAY)
-        }
-    })?
+    .map_err(lookup_error)?
+}
+
+fn lookup_error(error: crate::providers::ProviderError) -> LookupError {
+    if error.kind == crate::providers::ErrorKind::Cancelled {
+        LookupError::Cancelled
+    } else {
+        LookupError::Temporary(RETRY_DELAY)
+    }
 }
 
 fn checked_redirect(from: &Url, location: &str, link: &PublicLink) -> Option<Url> {
@@ -219,12 +221,24 @@ fn get_as(
     if cancelled.load(Ordering::Relaxed) {
         return Err(LookupError::Cancelled);
     }
-    let response = agent
-        .get(url)
-        .header("Accept", accept)
-        .header("User-Agent", user_agent)
-        .call()
-        .map_err(|_| LookupError::Temporary(RETRY_DELAY))?;
+    let parsed = Url::parse(url).map_err(|_| LookupError::Unsupported)?;
+    let host = parsed.host_str().ok_or(LookupError::Unsupported)?;
+    let deadline = Instant::now() + Duration::from_secs(8);
+    let response = crate::providers::catalog_get(host, cancelled, deadline, || {
+        agent
+            .get(url)
+            .header("Accept", accept)
+            .header("User-Agent", user_agent)
+            .config()
+            .timeout_global(Some(
+                deadline
+                    .saturating_duration_since(Instant::now())
+                    .max(Duration::from_millis(1)),
+            ))
+            .build()
+            .call()
+    })
+    .map_err(lookup_error)?;
     if cancelled.load(Ordering::Relaxed) {
         return Err(LookupError::Cancelled);
     }
@@ -247,7 +261,7 @@ fn checked(response: Response<Body>) -> Result<Response<Body>> {
         return Ok(response);
     }
     match response.status().as_u16() {
-        400 | 405 | 415 | 422 => Err(LookupError::Unsupported),
+        400 | 401 | 403 | 405 | 415 | 422 => Err(LookupError::Unsupported),
         429 | 503 => Err(LookupError::Temporary(
             retry_delay(response.status(), response.headers(), SystemTime::now())
                 .unwrap_or(RETRY_DELAY)
@@ -261,6 +275,34 @@ fn checked(response: Response<Body>) -> Result<Response<Body>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn denied_catalog_is_not_a_missing_record_and_retry_after_survives_dispatch() {
+        let stop = AtomicBool::new(false);
+        for (status, expected) in [
+            (401u16, LookupError::Unsupported),
+            (429, LookupError::Temporary(Duration::from_secs(91))),
+            (503, LookupError::Temporary(Duration::from_secs(91))),
+        ] {
+            let mut attempts = 0;
+            let response = crate::providers::catalog_get(
+                "api.deezer.com",
+                &stop,
+                Instant::now() + Duration::from_secs(3),
+                || {
+                    attempts += 1;
+                    Ok(Response::builder()
+                        .status(status)
+                        .header("Retry-After", "91")
+                        .body(Body::builder().data(Vec::new()))
+                        .unwrap())
+                },
+            )
+            .unwrap();
+            assert_eq!(checked(response).err(), Some(expected));
+            assert_eq!(attempts, 1);
+        }
+    }
 
     #[test]
     fn musicbrainz_distinguishes_denial_missing_and_throttling() {

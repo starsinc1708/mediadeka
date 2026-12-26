@@ -15,19 +15,35 @@ use gpui::{Context, Div, div, prelude::*, px};
 
 #[derive(Default)]
 pub(in crate::ui::music) struct NativePage {
+    pub(super) shelves: [Option<crate::ui::music::Request>; 4],
     pub(super) more: bool,
-    incomplete: bool,
+    pub(super) incomplete: bool,
+    pub(super) details_open: bool,
     saved_ms: Option<i64>,
     error: Option<CatalogError>,
 }
 
 impl NativePage {
-    pub(super) fn from_snapshot(s: &NativeCatalogSnapshot) -> Self {
+    pub(super) fn info(s: &NativeCatalogSnapshot) -> (bool, bool, i64) {
+        (
+            s.next_offset.is_some(),
+            s.refresh_incomplete,
+            s.fetched_at_ms,
+        )
+    }
+
+    pub(super) fn same_snapshot(&self, info: Option<(bool, bool, i64)>) -> bool {
+        info.is_some_and(|(more, incomplete, time)| {
+            self.more == more && self.incomplete == incomplete && self.saved_ms == Some(time)
+        })
+    }
+
+    pub(super) fn from_info((more, incomplete, time): (bool, bool, i64)) -> Self {
         Self {
-            more: s.next_offset.is_some(),
-            incomplete: s.refresh_incomplete,
-            saved_ms: Some(s.fetched_at_ms),
-            error: None,
+            more,
+            incomplete,
+            saved_ms: Some(time),
+            ..Default::default()
         }
     }
     pub(super) fn cached(link: &PublicLink) -> Option<NativeCatalogSnapshot> {
@@ -62,8 +78,34 @@ impl MainView {
                     return;
                 }
                 match result {
-                    Ok(snapshot) => {
-                        view.music.native_page = NativePage::from_snapshot(&snapshot);
+                    Ok(mut snapshot) => {
+                        let mut next = NativePage::from_info(NativePage::info(&snapshot));
+                        next.details_open = view.music.native_page.details_open;
+                        next.shelves = std::mem::take(&mut view.music.native_page.shelves);
+                        next.shelves[independent::Shelf::Albums as usize] = None;
+                        view.music.native_page = next;
+                        if snapshot.detail.item.link.kind == crate::model::ObjectKind::Artist
+                            && let Some(Ok(current)) = &view.music.public_detail
+                            && current.item.link == snapshot.detail.item.link
+                        {
+                            snapshot.detail.item.discovery = current.item.discovery.clone();
+                            if snapshot.detail.item.artwork.is_none() {
+                                snapshot.detail.item.artwork = current.item.artwork.clone();
+                            }
+                            snapshot.detail.related.extend(
+                                current
+                                    .related
+                                    .iter()
+                                    .filter(|row| {
+                                        matches!(
+                                            row.link.kind,
+                                            crate::model::ObjectKind::Artist
+                                                | crate::model::ObjectKind::Track
+                                        )
+                                    })
+                                    .cloned(),
+                            );
+                        }
                         view.music.public_detail = Some(Ok(snapshot.detail));
                         view.reload_native_library(cx);
                     }
@@ -90,6 +132,10 @@ impl MainView {
         };
         let link = link.clone();
         let pending = self.music_request_pending();
+        let show_actions = state.details_open || state.more || pending || state.error.is_some();
+        if !show_actions && !state.incomplete {
+            return None;
+        }
         let button = self
             .watch_button("native-catalog-page", label, cx)
             .disabled(pending)
@@ -104,30 +150,32 @@ impl MainView {
                 .flex()
                 .flex_col()
                 .gap(px(space::XS))
-                .child(
-                    div()
-                        .min_w_0()
-                        .flex()
-                        .flex_wrap()
-                        .gap(px(space::XS))
-                        .child(button)
-                        .when(pending, |bar| {
-                            bar.child(
-                                self.watch_button(
-                                    "native-catalog-cancel",
-                                    crate::tr!("action.cancel"),
-                                    cx,
+                .when(show_actions, |panel| {
+                    panel.child(
+                        div()
+                            .min_w_0()
+                            .flex()
+                            .flex_wrap()
+                            .gap(px(space::XS))
+                            .child(button)
+                            .when(pending, |bar| {
+                                bar.child(
+                                    self.watch_button(
+                                        "native-catalog-cancel",
+                                        crate::tr!("action.cancel"),
+                                        cx,
+                                    )
+                                    .on_click(cx.listener(
+                                        |v, _, _, cx| {
+                                            v.music.request = None;
+                                            cx.notify();
+                                        },
+                                    )),
                                 )
-                                .on_click(cx.listener(
-                                    |v, _, _, cx| {
-                                        v.music.request = None;
-                                        cx.notify();
-                                    },
-                                )),
-                            )
-                        }),
-                )
-                .children(date.map(|date| {
+                            }),
+                    )
+                })
+                .children(date.filter(|_| state.details_open).map(|date| {
                     status(
                         "native-catalog-saved",
                         crate::trf!("watch.saved-date", date),

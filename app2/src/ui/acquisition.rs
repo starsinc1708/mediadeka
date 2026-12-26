@@ -6,6 +6,8 @@ mod bulk;
 mod catalogs;
 #[path = "acquisition/discovery.rs"]
 mod discovery;
+#[path = "acquisition/listen.rs"]
+mod listen;
 #[path = "acquisition/network.rs"]
 mod network;
 #[path = "acquisition/preferences.rs"]
@@ -32,9 +34,12 @@ use guise::{Size, TextInput};
 use crate::{
     acquisition::{
         self, Action, Preview, SavedCatalog, TorrentSearchHit, TorrentSearchQuery,
-        quality::selection::{KnownVersion, VersionPolicy},
+        quality::selection::VersionPolicy,
     },
-    music::ObjectKind,
+    music::{
+        ObjectKind,
+        identity::{IdentityScheme, normalize_isrc, normalize_mbid},
+    },
     playlist::PlaylistTrack,
     runtime,
     storage::Store,
@@ -58,10 +63,14 @@ fn search_field(value: &str) -> Option<String> {
     (!value.is_empty()).then(|| value.to_owned())
 }
 
+use crate::acquisition::target_ids::{Slot, TargetIds};
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::ui) struct OriginalRequest {
     kind: ObjectKind,
+    ids: Arc<TargetIds>,
     exact_metadata: bool,
+    track_count: Option<usize>,
     title: String,
     artist: Option<String>,
     release: Option<String>,
@@ -80,7 +89,9 @@ impl OriginalRequest {
         let label = search_field(title)?;
         Some(Self {
             kind,
+            ids: Arc::default(),
             exact_metadata: label == title.trim(),
+            track_count: None,
             title: label,
             artist: None,
             release: None,
@@ -120,6 +131,58 @@ impl OriginalRequest {
         Self::new(ObjectKind::Track, &track.title).map(|request| {
             request.with_metadata(Some(&track.artist), track.album.as_deref(), None, None)
         })
+    }
+
+    pub(in crate::ui) fn bind_position(&mut self, position: Slot) {
+        Arc::make_mut(&mut self.ids).position = Some(position);
+    }
+
+    pub(in crate::ui) fn bind_album_slot(&mut self, position: Slot) -> Option<()> {
+        Arc::make_mut(&mut self.ids)
+            .album_slots
+            .insert(position)
+            .then_some(())
+    }
+
+    pub(in crate::ui) fn bind_identity(
+        &mut self,
+        slot: Option<Slot>,
+        scheme: IdentityScheme,
+        value: &str,
+    ) -> Option<()> {
+        let slot = match scheme {
+            IdentityScheme::Isrc => {
+                Arc::make_mut(&mut self.ids)
+                    .isrcs
+                    .entry(slot)
+                    .or_default()
+                    .insert(normalize_isrc(value)?);
+                return Some(());
+            }
+            IdentityScheme::RecordingMbid | IdentityScheme::ReleaseTrackMbid => slot,
+            IdentityScheme::ReleaseMbid | IdentityScheme::ReleaseGroupMbid => None,
+            _ => return Some(()),
+        };
+        let id = normalize_mbid(value)?;
+        let key = (slot, scheme);
+        if let Some(expected) = self.ids.mbids.get(&key) {
+            return (expected == &id).then_some(());
+        }
+        Arc::make_mut(&mut self.ids).mbids.insert(key, id);
+        Some(())
+    }
+
+    pub(in crate::ui) fn with_track_count(mut self, count: usize) -> Self {
+        self.track_count = (count > 0).then_some(count);
+        self
+    }
+
+    pub(in crate::ui) fn is_artist(&self) -> bool {
+        self.kind == ObjectKind::Artist
+    }
+
+    pub(in crate::ui) fn title(&self) -> &str {
+        &self.title
     }
 
     pub(in crate::ui) fn query(&self) -> TorrentSearchQuery {
@@ -201,13 +264,15 @@ pub(in crate::ui) struct AcquisitionUi {
     source: usize,
     selected: BTreeSet<u32>,
     version_policy: VersionPolicy,
-    consent: bool,
     queue: queue_snapshot::QueueSnapshot,
     job_page: usize,
     file_page: usize,
     notice: Option<(String, Tone)>,
     task: Option<Task<()>>,
     poll: Option<Task<()>>,
+    notice_epoch: u64,
+    listen_task: Option<Task<()>>,
+    opening: Option<gpui::Subscription>,
 }
 
 impl AcquisitionUi {
@@ -265,13 +330,15 @@ impl AcquisitionUi {
             source: 0,
             selected: BTreeSet::new(),
             version_policy: VersionPolicy::Any,
-            consent: false,
             queue: queue_snapshot::QueueSnapshot::default(),
             job_page: 0,
             file_page: 0,
             notice: None,
             task: None,
             poll: None,
+            notice_epoch: 0,
+            listen_task: None,
+            opening: None,
         }
     }
 
@@ -296,7 +363,6 @@ impl AcquisitionUi {
         self.source = source;
         self.file_page = 0;
         self.selected.clear();
-        self.consent = false;
     }
 }
 
@@ -337,8 +403,8 @@ impl SelectionScope {
     }
 }
 
-fn may_accept(busy: bool, consent: bool, selection_empty: bool, allows: bool) -> bool {
-    !busy && consent && !selection_empty && allows
+fn may_accept(busy: bool, selection_empty: bool, allows: bool) -> bool {
+    !busy && !selection_empty && allows
 }
 
 fn profile() -> Result<PathBuf, String> {
@@ -369,29 +435,11 @@ impl MainView {
         }
     }
 
-    pub(in crate::ui) fn open_original_acquisition(
-        &mut self,
-        request: OriginalRequest,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.open_settings_section(super::Section::Downloads, window, cx);
-        if self.workspace.on_settings() {
-            self.acquisition.bulk.clear();
-            self.acquisition.discovery.reset();
-            self.acquisition.manual_sources = false;
-            self.acquisition.technical_details = false;
-            self.acquisition.version_policy =
-                if request.kind == ObjectKind::Track && self.sound_settings.prefers_explicit() {
-                    VersionPolicy::Prefer(KnownVersion::Explicit)
-                } else {
-                    VersionPolicy::Any
-                };
-            self.acquisition.request = Some(request);
-            self.acquisition.jump = true;
-            self.search_music_options(false, cx);
-            self.start_network_catalog_search(cx);
-        }
+    pub(in crate::ui) fn open_download_notice(&self) -> Option<&str> {
+        self.acquisition
+            .notice
+            .as_ref()
+            .map(|(message, _)| message.as_str())
     }
 
     pub(in crate::ui) fn acquisition_route(&mut self, visible: bool, cx: &mut Context<Self>) {
@@ -446,6 +494,7 @@ impl MainView {
             self.refresh_acquisition_catalogs(cx);
         }
         self.poll_acquisition_queue(cx);
+        self.poll_open_downloads(cx);
     }
 
     fn poll_acquisition_queue(&mut self, cx: &mut Context<Self>) {
@@ -487,7 +536,6 @@ impl MainView {
         };
         if !may_accept(
             pane.task.is_some() || pane.network.approving,
-            pane.consent,
             !pane.selection_scope().accepts(pane.selected.len()),
             source.allows_participation,
         ) {
@@ -595,7 +643,7 @@ mod tests {
         assert!(query.album.is_none() && query.track.is_none());
         assert!(query.edition.is_none() && query.year.is_none());
         assert!(SelectionScope::for_request(Some(&artist)) == SelectionScope::ReleaseFiles);
-        assert!(!may_accept(false, false, false, true));
+        assert!(!may_accept(false, true, false));
     }
 
     #[test]
@@ -687,10 +735,9 @@ mod tests {
         );
         assert!(approved_pin(&expected, Some(&wrong), &expected).is_none());
         assert!(approved_pin(&expected, None, &wrong).is_none());
-        assert!(!may_accept(false, false, false, true));
-        assert!(!may_accept(false, true, true, true));
-        assert!(!may_accept(false, true, false, false));
-        assert!(!may_accept(true, true, false, true));
-        assert!(may_accept(false, true, false, true));
+        assert!(!may_accept(false, true, true));
+        assert!(!may_accept(false, false, false));
+        assert!(!may_accept(true, false, true));
+        assert!(may_accept(false, false, true));
     }
 }

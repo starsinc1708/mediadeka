@@ -216,16 +216,29 @@ pub(in crate::providers) fn playlist(
         source_revision: None,
         tracks: tracks(row, "entry")?,
     };
+    if row
+        .get("songCount")
+        .is_some_and(|count| count.as_u64() != Some(playlist.tracks.len() as u64))
+    {
+        return Err(crate::providers::collections::incomplete());
+    }
     check_cancelled(cancelled)?;
     Ok(playlist)
 }
 
 pub(in crate::providers) fn read_collection(
     credentials: &Credentials,
+    profile: &str,
     kind: CollectionKind,
     cancelled: &AtomicBool,
 ) -> Result<Collection, ProviderError> {
     let client = Client::from_credentials(credentials)?;
+    if super::profile_id(client.server.as_str(), &client.username) != profile {
+        return Err(ProviderError::new(
+            crate::providers::ErrorKind::Expired,
+            crate::tr!("provider.opensubsonic.other-user"),
+        ));
+    }
     if kind == CollectionKind::Playlists {
         return Ok(Collection::Playlists(
             list_playlists(&client, cancelled)?
@@ -240,8 +253,12 @@ pub(in crate::providers) fn read_collection(
         CollectionKind::Liked => Collection::Liked(
             rows(starred, "song")?
                 .iter()
-                .filter_map(|row| track(row, field(row, "starred")))
-                .collect(),
+                .filter(|row| music_row(row))
+                .map(|row| {
+                    track(row, field(row, "starred"))
+                        .ok_or_else(crate::providers::collections::incomplete)
+                })
+                .collect::<Result<Vec<_>, _>>()?,
         ),
         CollectionKind::Albums => Collection::Albums(saved(starred, "album", ObjectKind::Album)?),
         CollectionKind::Artists => {
@@ -254,17 +271,17 @@ pub(in crate::providers) fn read_collection(
 }
 
 fn saved(data: &Value, key: &str, kind: ObjectKind) -> Result<Vec<SavedItem>, ProviderError> {
-    Ok(rows(data, key)?
+    rows(data, key)?
         .iter()
-        .filter_map(|row| {
-            let page = page(row, kind)?;
-            Some(SavedItem {
+        .map(|row| {
+            let page = page(row, kind).ok_or_else(crate::providers::collections::incomplete)?;
+            Ok(SavedItem {
                 item: card(&page),
                 added: field(row, "starred"),
                 year: page.year,
             })
         })
-        .collect())
+        .collect()
 }
 
 fn list_playlists(
@@ -274,8 +291,10 @@ fn list_playlists(
     let data = client.read("getPlaylists", &[], cancelled)?;
     let result = rows(object(&data, "playlists")?, "playlist")?
         .iter()
-        .filter_map(|row| page(row, ObjectKind::Playlist))
-        .collect();
+        .map(|row| {
+            page(row, ObjectKind::Playlist).ok_or_else(crate::providers::collections::incomplete)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     check_cancelled(cancelled)?;
     Ok(result)
 }
@@ -373,12 +392,15 @@ fn tracks(data: &Value, key: &str) -> Result<Vec<PlaylistTrack>, ProviderError> 
         .collect())
 }
 
+fn music_row(row: &Value) -> bool {
+    row["isDir"] != true
+        && row["isVideo"] != true
+        && (row["type"].is_null() || row["type"] == "music")
+        && (row["mediaType"].is_null() || row["mediaType"] == "song")
+}
+
 fn track(row: &Value, added: Option<String>) -> Option<PlaylistTrack> {
-    if row["isDir"] == true
-        || row["isVideo"] == true
-        || (!row["type"].is_null() && row["type"] != "music")
-        || (!row["mediaType"].is_null() && row["mediaType"] != "song")
-    {
+    if !music_row(row) {
         return None;
     }
     let id = row["id"]

@@ -4,6 +4,7 @@ mod offline_collection;
 pub(crate) mod quality;
 mod search_download;
 mod sources;
+pub(crate) mod target_ids;
 pub(crate) use sources::preferences;
 mod torrent;
 #[cfg(any(
@@ -42,7 +43,8 @@ pub(crate) use jobs::{
     JobState, StorageQuota, StorageQuotaError, load_storage_quota, save_storage_quota,
 };
 pub(crate) use offline_collection::{
-    OfflineCollectionPlan, confirm_collection_offline, plan_collection_offline,
+    OfflineCollectionPlan, OfflineCollectionResult as OfflineCollectionReport,
+    confirm_collection_offline, plan_collection_offline,
 };
 #[cfg(test)]
 pub(crate) use search_download::preview_search_hit;
@@ -52,10 +54,12 @@ pub(crate) use search_download::{
 };
 pub(crate) use sources::{
     ArchiveTorrentHit, NetworkCatalogEndpoint, NetworkSearchFailure, NetworkSearchHit,
-    NetworkSearchResults, PublicIndexHit, TorznabResults, approve_network_catalog_hit,
-    list_network_catalogs, list_torznab_indexes, remove_network_catalog, remove_torznab_index,
-    save_network_catalog, save_torznab_index, search_archive_torrents, search_knaben_index,
-    search_network_catalogs, search_torrents_csv, search_torznab_indexes,
+    NetworkSearchResults, OpenDownload, OpenReleaseHit, PublicIndexHit, TorznabResults,
+    approve_network_catalog_hit, list_network_catalogs, list_open_downloads, list_torznab_indexes,
+    queue_open_download, queue_open_magnet, remove_network_catalog, remove_open_download,
+    remove_torznab_index, resume_open_downloads, retry_open_download, save_network_catalog,
+    save_torznab_index, search_archive_torrents, search_knaben_index, search_network_catalogs,
+    search_open_releases, search_torrents_csv, search_torznab_indexes, set_open_download_paused,
 };
 pub(crate) use sources::{RegisteredLocator, SavedCatalog};
 pub(crate) use sources::{
@@ -930,14 +934,24 @@ fn transfer_owned_http(
         )?;
         return store.reuse_published_checked(lease, &hash, &path, check_registration);
     }
-    store.progress(lease, 0)?;
     let rate = Store::open(directory)
         .and_then(|store| store.profile_preferences())
         .map_err(err)?
         .download_mib_per_second;
     let checked_at = Cell::new(None::<Instant>);
     let check_lease = || check_transfer_lease(store, lease, &checked_at, &check_registration);
-    let on_progress = download_progress(store, lease, stopped, job.expected_bytes);
+    let mut report = download_progress(store, lease, stopped, job.expected_bytes);
+    let mut initial = true;
+    let on_progress = |received| {
+        if initial {
+            initial = false;
+            if store.progress(lease, received).is_err() {
+                stopped.store(true, Ordering::Release);
+            }
+        } else {
+            report(received);
+        }
+    };
     let mut staged = lease.data.try_clone().map_err(err)?;
     reviewed.download(&mut staged, stopped, rate, check_lease, on_progress)?;
     publish_download(

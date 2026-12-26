@@ -1,0 +1,68 @@
+[
+ {
+  "case": "similar",
+  "url": "https://labs.api.listenbrainz.org/similar-artists/json?artist_mbids=a74b1b7f-71a5-4011-9441-d0b5e4122711&algorithm=session_based_days_9000_session_300_contribution_5_threshold_15_limit_50_skip_30",
+  "at": "2026-12-26T09:18:09.521949+04:00",
+  "expected": "nonempty metadata",
+  "status": 200,
+  "rows": [
+   {
+    "artist_mbid": "5b11f4ce-a62d-471e-81fc-a69a8278c7da",
+    "name": "Nirvana",
+    "cover": false
+   },
+   {
+    "artist_mbid": "8bfac288-ccc5-448d-9573-c33ea2aa5c30",
+    "name": "Red Hot Chili Peppers",
+    "cover": false
+   },
+   {
+    "artist_mbid": "9c9f1380-2516-4fc9-a3e6-f9f61941d090",
+    "name": "Muse",
+    "cover": false
+   },
+   {
+    "artist_mbid": "cc197bad-dc9c-440d-a5b5-d52ba2e14234",
+    "name": "Coldplay",
+    "cover": false
+   }
+  ],
+  "ms": 739
+ },
+ {
+  "case": "BR single",
+  "url": "https://itunes.apple.com/lookup?id=6839342666&country=br",
+  "at": "2026-12-26T09:18:09.522499+04:00",
+  "expected": "nonempty metadata",
+  "status": 200,
+  "rows": [
+   {
+    "artistName": "DG e Batidão Stronda, MC Livinho, MC Jvila & Mc Don Juan",
+    "releaseDate": "2026-11-25T12:00:00Z",
+    "collectionName": "Resenha 011 (feat. DLIMA7, Davi Motta, Iguzin, MC Davi, Gaab, Mc Dricka, MC Mari & Mc Lele JP) - Single",
+    "trackName": "Resenha 011 (feat. DLIMA7, Davi Motta, Iguzin, MC Davi, Gaab, Mc Dricka, MC Mari & Mc Lele JP)",
+    "trackCount": 1,
+    "primaryGenreName": "Brasileira",
+    "trackId": 6839342666,
+    "collectionId": 6839342661,
+    "cover": true
+   }
+  ],
+  "ms": 412
+ },
+ {
+  "case": "artist MB",
+  "url": "https://musicbrainz.org/ws/2/artist/a74b1b7f-71a5-4011-9441-d0b5e4122711?fmt=json",
+  "at": "2026-12-26T09:18:09.934733+04:00",
+  "expected": "nonempty metadata",
+  "status": 200,
+  "rows": [
+   {
+    "id": "a74b1b7f-71a5-4011-9441-d0b5e4122711",
+    "name": "Radiohead",
+    "cover": false
+   }
+  ],
+  "ms": 1833
+ }
+]

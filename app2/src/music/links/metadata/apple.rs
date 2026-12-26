@@ -186,6 +186,12 @@ fn album_track(row: &Value, link: &PublicLink) -> bool {
         && number_string(&row["collectionId"]).as_ref() == Some(&link.id)
 }
 
+fn apple_artwork(row: &Value) -> Option<String> {
+    ["artworkUrl100", "artworkUrl60", "artworkUrl30"]
+        .into_iter()
+        .find_map(|field| super::artwork_url(text(&row[field]), &["mzstatic.com"]))
+}
+
 fn apple_catalog_result(
     response: &Value,
     link: &PublicLink,
@@ -202,6 +208,7 @@ fn apple_catalog_result(
         return Some(AppleCatalogDetail {
             meta: PublicMetadata {
                 title: text(&row["trackName"])?,
+                artwork: apple_artwork(row),
                 artists: text(&row["artistName"]).into_iter().collect(),
                 album: text(&row["collectionName"]),
                 year: year(&row["releaseDate"]),
@@ -238,7 +245,7 @@ fn apple_catalog_result(
                     id,
                     url,
                     text(&row["collectionName"])?,
-                    text(&row["artworkUrl100"]),
+                    apple_artwork(row),
                 ))
             })
             .collect();
@@ -313,7 +320,7 @@ fn apple_catalog_result(
             year: year(&album["releaseDate"]),
             barcode: text(&album["upc"]),
             version: explicit_edition(&album["collectionExplicitness"]).map(str::to_owned),
-            artwork: text(&album["artworkUrl100"]),
+            artwork: apple_artwork(album),
             tracks,
             ..PublicMetadata::default()
         },
@@ -458,6 +465,20 @@ mod tests {
                 .strict()
                 .tracks
                 .is_empty()
+        );
+    }
+
+    #[test]
+    fn track_cover_is_bound_to_the_requested_song() {
+        let link = public_link("https://music.apple.com/us/album/1234?i=9").unwrap();
+        let data = json!({"results":[
+            {"wrapperType":"track","kind":"song","trackId":8,"trackName":"Song","artworkUrl100":"https://is1-ssl.mzstatic.com/other.jpg"},
+            {"wrapperType":"track","kind":"song","trackId":9,"trackName":"Song","artworkUrl60":"https://is1-ssl.mzstatic.com/song.jpg"}
+        ]});
+        let detail = apple_catalog_result(&data, &link, "us").unwrap();
+        assert_eq!(
+            detail.meta.artwork.as_deref(),
+            Some("https://is1-ssl.mzstatic.com/song.jpg")
         );
     }
 

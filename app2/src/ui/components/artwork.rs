@@ -63,13 +63,20 @@ pub(in crate::ui) fn remote_rounded_or_at_edge(
 ) -> impl IntoElement {
     let source = url.map(|url| ArtworkSource::new(url, card));
     rounded_image(circular, radius, move |bounds, window, cx| {
-        let edge = ArtworkEdge::for_render(
-            decode_edge.unwrap_or_else(|| bounds.size.width.max(bounds.size.height)),
-            window,
-        );
+        let painted = bounds.size.width.max(bounds.size.height);
+        let logical = decode_edge.unwrap_or(painted).max(painted);
+        let edge = ArtworkEdge::for_render(logical, window);
+        let pixels = physical_edge(f32::from(painted), window.scale_factor());
         source
             .as_ref()
-            .and_then(|source| use_artwork(source, edge, window, cx))
+            .and_then(|source| {
+                if let Some(sizes) = catalog::sizes(&source.url, edge) {
+                    return sizes.load(pixels, |url| {
+                        use_artwork_result(&ArtworkSource::new(url, false), edge, window, cx)
+                    });
+                }
+                use_artwork(source, edge, window, cx)
+            })
             .map(|artwork| artwork.image)
             .filter(|image| image.frame_count() > 0)
             .or_else(|| fallback(bounds, window, cx))
@@ -221,14 +228,18 @@ pub(in crate::ui) fn prefetch(url: &str, edge: ArtworkPrefetch, scale: f32, cx: 
         ArtworkPrefetch::PlaylistRow(edge) => edge,
         ArtworkPrefetch::Hero => f32::from(crate::ui::fluid_glass::artwork::HERO_IMAGE_EDGE),
     };
+    let target = ArtworkEdge::new(pixels, scale);
     let source = match edge {
+        ArtworkPrefetch::Hero => {
+            catalog::sizes(url, target).map(|sizes| ArtworkSource::new(&sizes.primary, false))
+        }
         ArtworkPrefetch::PlaylistRow(_) => playlist_row_source(url, physical_edge(pixels, scale)),
-        _ => None,
+        ArtworkPrefetch::Row => None,
     }
     .unwrap_or_else(|| ArtworkSource::new(url, false));
     let request = ArtworkRequest {
         source,
-        edge: ArtworkEdge::new(pixels, scale),
+        edge: target,
         treatment: decode::Treatment::Original,
     };
     cache::expire_miss(&request, cx);
@@ -299,9 +310,14 @@ pub(in crate::ui) fn artist_photo(
     } else {
         decode::Treatment::Original
     };
-    let source = ArtworkSource::new(url, false);
     let edge = ArtworkEdge::for_render(edge, window);
-    let art = use_artwork_variant(&source, edge, treatment, window, cx)??;
+    let art = if let Some(sizes) = catalog::sizes(url, edge) {
+        sizes.load(0, |url| {
+            use_artwork_variant(&ArtworkSource::new(url, false), edge, treatment, window, cx)
+        })?
+    } else {
+        use_artwork_variant(&ArtworkSource::new(url, false), edge, treatment, window, cx)??
+    };
     (art.image.frame_count() > 0).then_some((art.image, art.dimensions))
 }
 
@@ -342,7 +358,12 @@ pub(in crate::ui) fn cover_colors(
 }
 
 pub(in crate::ui) fn cover_revision(url: &str, cx: &App) -> Option<[u8; 32]> {
-    cache::cover_revision(url, cx)
+    cache::cover_revision(url, cx).or_else(|| {
+        let edge = f32::from(crate::ui::fluid_glass::artwork::HERO_IMAGE_EDGE);
+        let sizes = catalog::sizes(url, ArtworkEdge::new(edge, 1.))?;
+        cache::cover_revision(&sizes.primary, cx)
+            .or_else(|| cache::cover_revision(&sizes.fallback, cx))
+    })
 }
 
 #[cfg(feature = "capture")]
@@ -413,6 +434,7 @@ impl ArtworkSource {
 }
 
 mod cache;
+mod catalog;
 mod colors;
 mod decode;
 pub(in crate::ui) use decode::MIN_FEATHER_EDGE;

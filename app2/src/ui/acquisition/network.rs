@@ -35,7 +35,6 @@ pub(super) struct NetworkUi {
     pub(super) endpoints: Option<Vec<NetworkCatalogEndpoint>>,
     pub(super) state: Option<NetworkState>,
     pub(super) claim: Option<NetworkSearchHit>,
-    pub(super) confirmed: bool,
     pub(super) approving: bool,
     pub(super) configuring: bool,
     pub(super) status: Option<(String, Tone)>,
@@ -84,7 +83,6 @@ impl NetworkUi {
             endpoints: None,
             state: None,
             claim: None,
-            confirmed: false,
             approving: false,
             configuring: false,
             status: None,
@@ -107,7 +105,6 @@ impl NetworkUi {
         self.index_page = 0;
         self.approving = false;
         self.claim = None;
-        self.confirmed = false;
         self.status = None;
     }
 
@@ -250,6 +247,10 @@ impl MainView {
 
     pub(super) fn start_network_catalog_search(&mut self, cx: &mut Context<Self>) {
         let pane = &mut self.acquisition;
+        if pane.search.is_some() {
+            cx.notify();
+            return;
+        }
         let network = &mut pane.network;
         let Some(query) = pane.request.as_ref().map(|request| request.query()) else {
             cx.notify();
@@ -340,7 +341,6 @@ impl MainView {
         };
         pane.clear_preview();
         pane.network.claim = Some(hit);
-        pane.network.confirmed = false;
         pane.network
             .peer
             .update(cx, |input, cx| input.set_text("", cx));
@@ -351,7 +351,7 @@ impl MainView {
 
     pub(super) fn approve_network_claim(&mut self, cx: &mut Context<Self>) {
         let pane = &mut self.acquisition;
-        if pane.task.is_some() || pane.network.approving || !pane.network.confirmed {
+        if pane.task.is_some() || pane.network.approving {
             return;
         }
         let network = &mut pane.network;

@@ -211,10 +211,16 @@ fn confirmed_duplicates_keep_origins_and_different_recordings_stay_separate() {
         id: id.into(),
     };
     let links = MatchLinks {
-        native: vec![(
-            reference(Spotify, spotify),
-            reference(YandexMusic, "100:999"),
-        )],
+        native: vec![
+            (
+                reference(Spotify, spotify),
+                reference(YandexMusic, "100:999"),
+            ),
+            (
+                reference(Spotify, different_version),
+                reference(YandexMusic, "100:999"),
+            ),
+        ],
         ..Default::default()
     };
     let entries = build_entries(&lists, links);

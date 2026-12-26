@@ -288,8 +288,8 @@ try {
             $bar -and $bar.GetCurrentPattern($rangePattern).Current.Maximum -gt 0
         } 'Spotify playlist did not expose a loaded scrollbar.' 45
         if ((Need-Node 'playlist-title').Current.Name -ne 'SET::0.1' -or
-            (Need-Node 'playlist-source-logo').Current.Name -ne 'Spotify') {
-            throw 'Spotify card did not open the expected playlist and service logo.'
+            (Find-Node 'playlist-source-logo')) {
+            throw 'Expected the Spotify playlist title without a service logo.'
         }
         Press-Node 'playlist-more'
         $null = Need-Node 'playlist-menu'
