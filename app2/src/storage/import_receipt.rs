@@ -43,7 +43,7 @@ pub(crate) struct ManifestItem {
     pub(crate) sha256: Option<String>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct ImportReceipt {
     pub(crate) slot: i64,
     pub(crate) file_id: Option<i64>,
@@ -172,24 +172,12 @@ fn verify(
     })
 }
 
-fn existing(db: &Connection, job: &str, revision: i64, hash: &str) -> Result<bool> {
-    let saved: Option<String> = db
-        .query_row(
-            "SELECT manifest_hash FROM import_receipt WHERE job_id=?1 AND revision=?2 LIMIT 1",
-            params![job, revision],
-            |r| r.get(0),
-        )
-        .optional()?;
-    if saved.as_deref().is_some_and(|s| s != hash) {
-        return Err(StoreError::LocalChangeRejected);
-    }
-    Ok(saved.is_some())
-}
-
-fn active(db: &Connection, job: &str, attempt: i64) -> Result<()> {
+fn active(db: &Connection, job: &str, attempt: i64, generation: i64) -> Result<()> {
     if !db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM download_job WHERE job_id=?1 AND attempt_id=?2 AND state='importing')",
-        params![job,attempt], |r| r.get::<_,bool>(0),
+        "SELECT EXISTS(SELECT 1 FROM download_job
+         WHERE job_id=?1 AND attempt_id=?2 AND generation=?3 AND state='importing')",
+        params![job, attempt, generation],
+        |r| r.get::<_, bool>(0),
     )? {
         return Err(StoreError::LocalChangeRejected);
     }
@@ -198,15 +186,31 @@ fn active(db: &Connection, job: &str, attempt: i64) -> Result<()> {
 
 impl Store {
     pub(crate) fn import_receipts(&self, job: &str, revision: i64) -> Result<Vec<ImportReceipt>> {
-        let db = self.connect()?;
+        Self::read_receipts(&self.connect()?, job, revision, None)
+    }
+
+    fn read_receipts(
+        db: &Connection,
+        job: &str,
+        revision: i64,
+        hash: Option<&str>,
+    ) -> Result<Vec<ImportReceipt>> {
         let mut stmt = db.prepare(
             "SELECT r.slot,r.file_id,r.track_id,r.path,r.reason,r.stamp,r.sha256,
              EXISTS(SELECT 1 FROM library_verified_file f
                 JOIN download_job j ON j.job_id=r.job_id AND j.attempt_id=r.revision
-                WHERE f.file_id=r.file_id AND f.path=r.path AND f.stamp=r.stamp AND f.track_id=r.track_id)
+                WHERE f.file_id=r.file_id AND f.path=r.path AND f.stamp=r.stamp AND f.track_id=r.track_id),
+             r.manifest_hash
              FROM import_receipt r WHERE r.job_id=?1 AND r.revision=?2 ORDER BY r.slot",
         )?;
-        let rows = stmt.query_map(params![job, revision], |row| {
+        let mut rows = stmt.query(params![job, revision])?;
+        let mut receipts = Vec::new();
+        while let Some(row) = rows.next()? {
+            if let Some(expected) = hash
+                && row.get::<_, String>(8)? != expected
+            {
+                return Err(StoreError::LocalChangeRejected);
+            }
             let mut item = ImportReceipt {
                 slot: row.get(0)?,
                 file_id: row.get(1)?,
@@ -225,16 +229,18 @@ impl Store {
             {
                 item.reason = Some("stale".into());
             }
-            Ok(item)
-        })?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+            receipts.push(item);
+        }
+        Ok(receipts)
     }
 
-    pub(crate) fn import_manifest(
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn import_manifest_generation(
         &self,
         job: &str,
         revision: i64,
         attempt: i64,
+        generation: i64,
         root: &Path,
         items: &[ManifestItem],
         cancelled: &AtomicBool,
@@ -291,16 +297,27 @@ impl Store {
         }
         let hash = format!("{:x}", digest.finalize());
         let mut db = self.connect()?;
-        if existing(&db, job, revision, &hash)? {
-            return self.import_receipts(job, revision);
-        }
-        active(&db, job, attempt)?;
+        active(&db, job, attempt, generation)?;
+        let previous = Self::read_receipts(&db, job, revision, Some(&hash))?;
         let mut prepared = Vec::with_capacity(items.len());
         let display = playlists::display_path(&expected);
         for item in ordered {
             check(cancelled)?;
             let path = display.join(&item.relative_path);
+            let saved = previous
+                .binary_search_by_key(&item.slot, |r| r.slot)
+                .ok()
+                .map(|i| &previous[i]);
+            if saved.is_some_and(|r| r.path == path && r.verify_bytes(cancelled)) {
+                continue;
+            }
             let result = verify(&expected, &path, item, cancelled);
+            check(cancelled)?;
+            if let Some(digest) = saved.and_then(|r| r.sha256.as_ref())
+                && !result.as_ref().is_ok_and(|e| &e.sha256 == digest)
+            {
+                return Err(StoreError::LocalChangeRejected);
+            }
             prepared.push((item.slot, path, result));
         }
         check(cancelled)?;
@@ -320,28 +337,57 @@ impl Store {
             Some(scan)
         };
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        if existing(&tx, job, revision, &hash)? {
-            drop(tx);
-            return self.import_receipts(job, revision);
+        active(&tx, job, attempt, generation)?;
+        let current = Self::read_receipts(&tx, job, revision, Some(&hash))?;
+        if current != previous || prepared.is_empty() {
+            return Ok(current);
         }
-        active(&tx, job, attempt)?;
         let mut playlist = None;
         if let Some(scan) = inventory {
             let key = expected.to_str().ok_or(StoreError::InvalidData)?;
-            tx.execute(
-                "INSERT INTO local_playlist(name) VALUES (?1)",
-                [crate::tr!("settings.storage.downloads")],
+            let existing: Option<i64> = tx
+                .query_row(
+                    "SELECT playlist_id FROM local_playlist_folder WHERE path=?1",
+                    [key],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            let id = if let Some(id) = existing {
+                if previous.is_empty() || !native_inventory::root_matches(&tx, id, &expected)? {
+                    return Err(StoreError::LocalChangeRejected);
+                }
+                id
+            } else {
+                tx.execute(
+                    "INSERT INTO local_playlist(name) VALUES (?1)",
+                    [crate::tr!("settings.storage.downloads")],
+                )?;
+                let id = tx.last_insert_rowid();
+                tx.execute(
+                    "INSERT INTO local_playlist_folder(playlist_id,path) VALUES (?1,?2)",
+                    params![id, key],
+                )?;
+                id
+            };
+            let changed = playlists::upsert_staged(&tx, id)?;
+            let indexed: usize = tx.query_row(
+                "SELECT count(*) FROM temp.import_track t WHERE EXISTS(
+                     SELECT 1 FROM local_playlist_track p WHERE p.playlist_id=?1 AND p.path=t.path COLLATE BINARY
+                 )",
+                [id],
+                |row| row.get(0),
             )?;
-            let id = tx.last_insert_rowid();
-            tx.execute(
-                "INSERT INTO local_playlist_folder(playlist_id,path) VALUES (?1,?2)",
-                params![id, key],
-            )?;
-            if playlists::upsert_staged(&tx, id)? != files.len() {
+            if indexed != files.len() {
                 return Err(StoreError::LocalChangeRejected);
             }
+            if existing.is_some() && changed > 0 {
+                tx.execute(
+                    "UPDATE local_playlist SET revision=revision+1 WHERE id=?1",
+                    [id],
+                )?;
+            }
             native_inventory::reconcile(&tx, id, &scan, cancelled)?;
-            if files.len() == items.len() {
+            if files.len() == prepared.len() {
                 native_inventory::mark_complete(&tx, id)?;
             }
             playlist = Some(id);
@@ -349,6 +395,10 @@ impl Store {
         for (slot, path, result) in prepared {
             check(cancelled)?;
             let key = path.to_str().ok_or(StoreError::InvalidData)?;
+            tx.execute(
+                "DELETE FROM import_receipt WHERE job_id=?1 AND revision=?2 AND slot=?3",
+                params![job, revision, slot],
+            )?;
             match result {
                 Err(reason) => {
                     tx.execute(
@@ -385,6 +435,7 @@ impl Store {
             }
         }
         check(cancelled)?;
+        active(&tx, job, attempt, generation)?;
         tx.commit()?;
         self.import_receipts(job, revision)
     }
