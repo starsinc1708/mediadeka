@@ -14,6 +14,7 @@ mod opensubsonic;
 pub(crate) mod playlist_edit;
 mod playlists;
 pub(crate) mod services;
+pub(crate) use services::sign_in_available;
 pub use services::{set_service_override, sign_in_configured};
 mod soundcloud;
 #[cfg(target_os = "linux")]
@@ -162,6 +163,7 @@ pub enum Credentials {
 impl Credentials {
     pub(crate) fn renewal_deadline(&self) -> Option<u64> {
         match self {
+            Self::YandexMusic { .. } if !sign_in_available(ProviderId::YandexMusic) => None,
             Self::Spotify {
                 refresh_token,
                 access_expires_at,

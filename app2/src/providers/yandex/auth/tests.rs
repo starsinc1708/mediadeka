@@ -27,6 +27,76 @@ const FIRST_LIFETIME: u64 = 7200;
 const SECOND_LIFETIME: u64 = 3600;
 
 #[test]
+fn existing_session_survives_without_device_configuration() {
+    if std::env::var(CHILD).as_deref() != Ok("unconfigured") {
+        let profile = tempfile::tempdir().unwrap();
+        let status = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "providers::yandex::auth::tests::existing_session_survives_without_device_configuration", "--nocapture"])
+            .env(CHILD, "unconfigured")
+            .env("MEDIADEKA_PROFILE_DIR", profile.path())
+            .env_remove("MEDIADEKA_YANDEX_CLIENT_SECRET")
+            .env_remove("MEDIADEKA_YANDEX_CLIENT_ID")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+    let store = Store::open_default().unwrap();
+    let cancelled = AtomicBool::new(false);
+    assert!(!crate::providers::sign_in_available(PROVIDER));
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    crate::providers::yandex::test_server::use_loopback(listener.local_addr().unwrap());
+    assert!(matches!(
+        sign_in_device(PROVIDER, LoginInput::YandexDevice, &cancelled, |_| panic!("unexpected device prompt")),
+        Err(error) if error.kind == ErrorKind::Unavailable
+    ));
+    let session = Session::new(
+        Profile {
+            id: "74368".into(),
+            name: "Fixture".into(),
+        },
+        Credentials::YandexMusic {
+            access_token: FIRST_ACCESS.into(),
+            refresh_token: Some(FIRST_REFRESH.into()),
+            access_expires_at: Some(epoch_seconds().unwrap() + 60),
+        },
+    );
+    assert_eq!(session.credentials.renewal_deadline(), None);
+    assert!(store.use_account(&session, || Some(()), || {}).unwrap());
+    let server = thread::spawn(move || {
+        respond(
+            listener.accept().unwrap().0,
+            Request::Account(FIRST_ACCESS),
+            200,
+            json!({"result":{"account":{"uid":74368,"displayName":"Fixture"}}}),
+        );
+        respond(
+            listener.accept().unwrap().0,
+            Request::Account(FIRST_ACCESS),
+            401,
+            json!({}),
+        );
+    });
+    let checks = ConnectionMaintenance::default()
+        .poll(&store, &cancelled)
+        .unwrap();
+    assert_eq!(checks.len(), 1);
+    assert!(checks[0].problem.is_none());
+    let mut credentials = session.credentials.clone();
+    assert!(matches!(
+        restore_account(PROVIDER, &session.profile, &mut credentials, &cancelled),
+        Err(error) if error.kind == ErrorKind::Unavailable
+    ));
+    server.join().unwrap();
+    let account = store.preferred_account(PROVIDER).unwrap().unwrap();
+    assert!(credentials == session.credentials);
+    assert!(store.credentials(&account).unwrap().unwrap() == credentials);
+    store
+        .disconnect_account(PROVIDER, &account.profile.id, || Some(()))
+        .unwrap();
+}
+
+#[test]
 fn device_grant_recovery_through_http() {
     if std::env::var_os(CHILD).is_none() {
         let profile = tempfile::tempdir().unwrap();
@@ -42,6 +112,9 @@ fn device_grant_recovery_through_http() {
         return;
     }
 
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::open(directory.path()).unwrap();
+    assert!(crate::providers::sign_in_available(PROVIDER));
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     crate::providers::yandex::test_server::use_loopback(listener.local_addr().unwrap());
     let server = thread::spawn(move || {
@@ -143,8 +216,6 @@ fn device_grant_recovery_through_http() {
         unreachable!()
     };
     *access_expires_at = Some(second_started + 60);
-    let directory = tempfile::tempdir().unwrap();
-    let store = Store::open(directory.path()).unwrap();
     assert!(store.use_account(&due, || Some(()), || {}).unwrap());
     let checks = ConnectionMaintenance::default()
         .poll(&store, &cancelled)

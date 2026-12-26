@@ -2,7 +2,7 @@ use std::{
     collections::BTreeMap,
     sync::{
         LazyLock, OnceLock,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
 
@@ -18,6 +18,8 @@ pub(crate) struct OverrideVault {
     pub(crate) set: fn(&str, Option<&str>) -> std::io::Result<()>,
 }
 
+static CAN_SIGN_IN: [AtomicBool; ProviderId::ALL.len()] =
+    [const { AtomicBool::new(false) }; ProviderId::ALL.len()];
 static VAULT: OnceLock<OverrideVault> = OnceLock::new();
 static SERVICES: LazyLock<Manifest> = LazyLock::new(|| {
     parse(option_env!("MEDIADEKA_SERVICES_JSON").unwrap_or(include_str!("services.json")))
@@ -84,7 +86,23 @@ fn valid_id(value: &str) -> bool {
 }
 
 pub(crate) fn register_vault(vault: OverrideVault) {
-    VAULT.get_or_init(|| vault);
+    if VAULT.set(vault).is_ok() {
+        refresh_availability(ProviderId::Spotify);
+        refresh_availability(ProviderId::YandexMusic);
+    }
+}
+
+fn refresh_availability(provider: ProviderId) {
+    CAN_SIGN_IN[provider_index(provider)].store(sign_in_configured(provider), Ordering::Release);
+}
+
+pub(crate) fn sign_in_available(provider: ProviderId) -> bool {
+    match provider {
+        ProviderId::YandexMusic | ProviderId::Spotify => {
+            CAN_SIGN_IN[provider_index(provider)].load(Ordering::Acquire)
+        }
+        _ => true,
+    }
 }
 
 fn valid_secret(s: &str) -> bool {
@@ -106,6 +124,7 @@ pub fn set_service_override(key: &str, value: Option<&str>) -> std::io::Result<(
         .get()
         .ok_or_else(|| Error::from(ErrorKind::NotConnected))?;
     (vault.set)(key, value)?;
+    refresh_availability(provider);
     invalidate(provider.as_str());
     Ok(())
 }

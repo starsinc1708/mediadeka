@@ -42,6 +42,14 @@ impl MainView {
             ProviderId::YandexMusic => crate::tr!("connection.yandex-object"),
             provider => provider.display_name(),
         };
+        if !crate::providers::sign_in_available(provider) {
+            return Button::new(id, crate::tr!("home.unavailable"))
+                .accessible_name(format!(
+                    "{name} · {}",
+                    crate::tr!("provider.service-unconfigured")
+                ))
+                .disabled(true);
+        }
         Button::new(id, crate::trf!("connection.connect-provider", name = name))
             .tab_order(order)
             .on_click(cx.listener(move |view, _, window, cx| {
