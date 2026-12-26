@@ -370,14 +370,14 @@ impl Store {
                 id
             };
             let changed = playlists::upsert_staged(&tx, id)?;
-            let indexed: usize = tx.query_row(
+            let indexed: i64 = tx.query_row(
                 "SELECT count(*) FROM temp.import_track t WHERE EXISTS(
                      SELECT 1 FROM local_playlist_track p WHERE p.playlist_id=?1 AND p.path=t.path COLLATE BINARY
                  )",
                 [id],
                 |row| row.get(0),
             )?;
-            if indexed != files.len() {
+            if usize::try_from(indexed).ok() != Some(files.len()) {
                 return Err(StoreError::LocalChangeRejected);
             }
             if existing.is_some() && changed > 0 {
