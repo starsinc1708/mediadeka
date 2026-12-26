@@ -49,11 +49,45 @@ impl<T> Default for Search<T> {
 }
 
 #[derive(Default)]
+pub(super) struct OpenQueue {
+    pub(super) generation: u64,
+    pub(super) task: Option<Task<()>>,
+    pub(super) command: Option<Task<()>>,
+    pub(super) command_failed: bool,
+    pub(super) failed: bool,
+    pub(super) updated_ms: Option<i64>,
+    pub(super) items: Vec<OpenDownload>,
+}
+
+impl OpenQueue {
+    pub(super) fn reset(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        self.task = None;
+    }
+
+    pub(super) fn apply(&mut self, result: Result<Vec<OpenDownload>, String>, now: i64) -> bool {
+        self.failed = result.is_err();
+        let Ok(items) = result else {
+            return false;
+        };
+        let imported = items.iter().any(|item| {
+            item.imported
+                && !self.items.iter().any(|old| {
+                    old.id == item.id && old.imported && old.attempt_id == item.attempt_id
+                })
+        });
+        self.updated_ms = Some(now);
+        self.items = items;
+        imported
+    }
+}
+
+#[derive(Default)]
 pub(super) struct DiscoveryUi {
     archive: Search<ArchiveTorrentHit>,
     public: Search<PublicIndexHit>,
     open: Search<OpenReleaseHit>,
-    pub(super) downloads: Search<OpenDownload>,
+    pub(super) downloads: OpenQueue,
     open_message: Option<String>,
     source: Option<PublicSource>,
 }
@@ -176,6 +210,42 @@ fn pager(
 #[cfg(test)]
 mod tests {
     use super::{Ordering, PAGE, Search, State};
+
+    #[test]
+    fn unavailable_open_queue_preserves_the_snapshot_time_until_recovery() {
+        let mut queue = super::OpenQueue::default();
+        assert!(!queue.apply(Err("offline".into()), 1));
+        assert!(queue.failed);
+        assert_eq!(queue.updated_ms, None);
+        let job = super::OpenDownload {
+            id: "job".into(),
+            name: "ILLIT".into(),
+            state: "downloading".into(),
+            progress: 10.,
+            downloaded_bytes: 10,
+            total_bytes: 100,
+            attempt_id: 1,
+            manifest_revision: 1,
+            revision: 1,
+            ..Default::default()
+        };
+        assert!(!queue.apply(Ok(vec![job.clone()]), 2));
+        queue.reset();
+        assert!(!queue.apply(Err("offline".into()), 3));
+        assert!(queue.failed);
+        assert_eq!(queue.updated_ms, Some(2));
+        assert_eq!(queue.items.as_slice(), std::slice::from_ref(&job));
+        let imported = super::OpenDownload {
+            state: "finished".into(),
+            imported: true,
+            revision: 2,
+            ..job
+        };
+        assert!(queue.apply(Ok(vec![imported.clone()]), 4));
+        assert!(!queue.failed);
+        assert_eq!(queue.updated_ms, Some(4));
+        assert!(!queue.apply(Ok(vec![imported]), 5));
+    }
 
     #[test]
     fn resetting_discards_in_flight_discovery_results() {

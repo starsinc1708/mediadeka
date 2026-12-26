@@ -3,7 +3,7 @@ use std::sync::atomic::AtomicBool;
 use gpui::{Context, Div, div, prelude::*};
 
 use crate::{
-    acquisition::{self, OpenDownload, OpenReleaseHit, PublicIndexHit, TorrentSearchQuery},
+    acquisition::{self, OpenReleaseHit, PublicIndexHit, TorrentSearchQuery},
     runtime,
     ui::MainView,
 };
@@ -89,9 +89,10 @@ impl MainView {
             discovery.source = Some(source);
             discovery.open_message = None;
             let (generation, stop) = discovery.open.begin();
+            let enqueued = std::time::Instant::now();
             discovery.open.task = Some(cx.spawn(async move |view, cx| {
                 let result = runtime::network()
-                    .spawn(move || acquisition::search_open_releases(&query, &stop))
+                    .spawn(move || acquisition::search_open_releases(&query, &stop, enqueued))
                     .await;
                 let _ = view.update(cx, |view, cx| {
                     if view.acquisition.discovery.open.finish(generation, result) {
@@ -122,102 +123,44 @@ impl MainView {
     }
 
     fn queue_open_magnet(&mut self, magnet: String, cx: &mut Context<Self>) {
-        if magnet.is_empty() {
-            return;
+        if !magnet.is_empty() {
+            self.submit_open_download(move || acquisition::queue_open_magnet(&magnet).ok(), cx);
         }
-        let _ = cx.spawn(async move |view, cx| {
-            let result = runtime::network()
-                .spawn(move || {
-                    acquisition::queue_open_magnet(&magnet)
-                        .map_err(|error| error.message().to_owned())
-                })
-                .await;
-            let _ = view.update(cx, |view, cx| {
-                view.acquisition.discovery.open_message = Some(match result {
-                    Ok(download) => {
-                        let name = if download.name.is_empty() {
-                            download.id
-                        } else {
-                            download.name
-                        };
-                        crate::trf!("acq.public-download-queued", name = name)
-                    }
-                    Err(error) => format!("{} {error}", crate::tr!("acq.public-download-failed")),
-                });
-                cx.notify();
-            });
-        });
-        cx.notify();
     }
 
     fn queue_open_request(&mut self, cx: &mut Context<Self>) {
-        let Some(query) = self
-            .acquisition
-            .request
-            .as_ref()
-            .map(|request| request.query())
-        else {
-            return;
-        };
-        let _ = cx.spawn(async move |view, cx| {
-            let result = runtime::network()
-                .spawn(move || {
-                    acquisition::queue_open_download(&query)
-                        .map_err(|error| error.message().to_owned())
-                })
-                .await;
+        if let Some(request) = self.acquisition.request.as_ref() {
+            let query = request.query();
+            self.submit_open_download(move || acquisition::queue_open_download(&query).ok(), cx);
+        }
+    }
+
+    fn submit_open_download(
+        &mut self,
+        submit: impl FnOnce() -> Option<acquisition::OpenDownload> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let generation = self.acquisition.discovery.open.generation;
+        self.acquisition.discovery.open_message =
+            Some(crate::tr!("acq.public-search-started").into());
+        cx.spawn(async move |view, cx| {
+            let result = runtime::network().spawn(submit).await;
             let _ = view.update(cx, |view, cx| {
+                if view.acquisition.discovery.open.generation != generation {
+                    return;
+                }
                 view.acquisition.discovery.open_message = Some(match result {
-                    Ok(download) => {
-                        let name = if download.name.is_empty() {
-                            download.id
-                        } else {
-                            download.name
-                        };
-                        crate::trf!("acq.public-download-queued", name = name)
+                    Some(download) => {
+                        view.refresh_open_downloads(cx);
+                        crate::trf!("acq.public-download-queued", name = download.name)
                     }
-                    Err(error) => format!("{} {error}", crate::tr!("acq.public-download-failed")),
+                    None => crate::tr!("acq.public-download-failed").into(),
                 });
                 cx.notify();
             });
-        });
+        })
+        .detach();
         cx.notify();
-    }
-
-    fn refresh_open_downloads(&mut self, cx: &mut Context<Self>) {
-        let discovery = &mut self.acquisition.discovery;
-        if discovery.downloads.task.is_some() {
-            return;
-        }
-        let (generation, _) = discovery.downloads.begin();
-        discovery.downloads.task = Some(cx.spawn(async move |view, cx| {
-            let result = runtime::network()
-                .spawn(acquisition::list_open_downloads)
-                .await;
-            let _ = view.update(cx, |view, cx| {
-                if view
-                    .acquisition
-                    .discovery
-                    .downloads
-                    .finish(generation, result)
-                {
-                    cx.notify();
-                }
-            });
-        }));
-        cx.notify();
-    }
-
-    fn remove_open_download(&mut self, id: String, cx: &mut Context<Self>) {
-        let _ = cx.spawn(async move |view, cx| {
-            let _ = runtime::network()
-                .spawn(move || acquisition::remove_open_download(&id))
-                .await;
-            let _ = view.update(cx, |view, cx| {
-                view.refresh_open_downloads(cx);
-                cx.notify();
-            });
-        });
     }
 
     pub(super) fn acquisition_public_indexes(&self, interactive: bool, cx: &Context<Self>) -> Div {
@@ -288,7 +231,9 @@ impl MainView {
                             1_348,
                             interactive,
                         )
-                        .on_click(cx.listener(|view, _, _, cx| view.refresh_open_downloads(cx))),
+                        .on_click(
+                            cx.listener(|view, _, window, cx| view.show_downloads(window, cx)),
+                        ),
                     )
                     .child(self.open_results_content(interactive, cx))
             });
@@ -390,7 +335,7 @@ impl MainView {
             Some(State::Pending) => {
                 content = content.child(pending_status(
                     "acq-open-pending",
-                    crate::trf!("acq.public-pending", source = "Open"),
+                    crate::tr!("acq.open-searching"),
                     cx,
                 ));
             }
@@ -405,7 +350,7 @@ impl MainView {
             Some(State::Failed) => {
                 content = content.child(presentation::state(
                     "acq-open-failed",
-                    crate::trf!("acq.public-failed", source = "Open"),
+                    crate::tr!("acq.open-search-failed"),
                     Tone::Error,
                     cx,
                 ));
@@ -413,7 +358,7 @@ impl MainView {
             Some(State::Ready(hits)) if hits.is_empty() => {
                 content = content.child(presentation::state(
                     "acq-open-empty",
-                    crate::trf!("acq.public-empty", source = "Open"),
+                    crate::tr!("acq.open-not-found"),
                     Tone::Neutral,
                     cx,
                 ));
@@ -452,21 +397,6 @@ impl MainView {
         if let Some(message) = discovery.open_message.as_ref() {
             content = content.child(presentation::note(message.clone(), cx));
         }
-        if let Some(State::Ready(downloads)) = discovery.downloads.state.as_ref() {
-            if downloads.is_empty() {
-                content = content.child(presentation::note(
-                    crate::tr!("acq.public-downloads-empty"),
-                    cx,
-                ));
-            } else {
-                content = content.children(
-                    downloads
-                        .iter()
-                        .enumerate()
-                        .map(|(index, item)| download_row(item, index, glass, interactive, cx)),
-                );
-            }
-        }
         content
     }
 }
@@ -478,10 +408,8 @@ fn open_hit_row(
     interactive: bool,
     cx: &Context<MainView>,
 ) -> Div {
-    let meta = format!(
-        "{} · {} · {} · {} seeds",
-        hit.source, hit.quality, hit.size, hit.seeds
-    );
+    let seeds = crate::trf!("acq.public-seeders", count = hit.seeds);
+    let meta = format!("{} · {} · {} · {seeds}", hit.source, hit.quality, hit.size);
     let magnet = hit.magnet.clone();
     let enabled = !magnet.is_empty();
     presentation::subgroup(cx)
@@ -495,43 +423,9 @@ fn open_hit_row(
                 1_370 + index as isize,
                 interactive && enabled,
             )
+            .accessible_name(crate::trf!("acq.download-named", name = &hit.title))
             .on_click(
                 cx.listener(move |view, _, _, cx| view.queue_open_magnet(magnet.clone(), cx)),
             ),
-        )
-}
-
-fn download_row(
-    item: &OpenDownload,
-    index: usize,
-    glass: crate::ui::components::glass_control::Material,
-    interactive: bool,
-    cx: &Context<MainView>,
-) -> Div {
-    let name = if item.name.is_empty() {
-        item.id.clone()
-    } else {
-        item.name.clone()
-    };
-    let meta = format!(
-        "{}% · {} · {} seeds · {}",
-        item.progress.round() as u32,
-        item.state,
-        item.seeds,
-        item.save_path
-    );
-    let id = item.id.clone();
-    presentation::subgroup(cx)
-        .child(div().child(name))
-        .child(presentation::note(meta, cx))
-        .child(
-            action(
-                glass,
-                format!("acq-open-remove-{index}"),
-                crate::tr!("acq.public-remove"),
-                1_380 + index as isize,
-                interactive,
-            )
-            .on_click(cx.listener(move |view, _, _, cx| view.remove_open_download(id.clone(), cx))),
         )
 }
