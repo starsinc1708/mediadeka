@@ -293,7 +293,7 @@ impl MainView {
                                         media: None,
                                     })
                                     .collect();
-                                view.open_bulk_acquisition(
+                                view.open_album_bulk_acquisition(
                                     request.title().to_owned(),
                                     tracks,
                                     window,
