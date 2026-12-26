@@ -24,27 +24,32 @@ pub(crate) fn search_terms(query: &TorrentSearchQuery) -> Vec<String> {
     let artist = query.artist.as_deref().map(str::trim).unwrap_or("");
     let album = query.album.as_deref().map(str::trim).unwrap_or("");
     let track = query.track.as_deref().map(str::trim).unwrap_or("");
-    let text = if !artist.is_empty() && !album.is_empty() {
-        format!("{artist} {album}")
-    } else if !artist.is_empty() && !track.is_empty() {
-        format!("{artist} {track}")
-    } else if !album.is_empty() {
-        album.to_owned()
-    } else if !track.is_empty() {
-        track.to_owned()
-    } else {
-        artist.to_owned()
-    };
-    let trimmed = text.trim().to_owned();
+    let edition = query.edition.as_deref().map(str::trim).unwrap_or("");
+    let year = query.year.map(|year| year.to_string()).unwrap_or_default();
     let mut terms = Vec::new();
-    if !trimmed.is_empty() {
-        terms.push(trimmed);
+    if artist.is_empty() && album.is_empty() && track.is_empty() {
+        return terms;
     }
-    if !artist.is_empty() && album.is_empty() && !track.is_empty() {
-        terms.push(track.to_owned());
-    }
-    if !artist.is_empty() && !album.is_empty() {
-        terms.push(artist.to_owned());
+    let mut add = |fields: &[&str]| {
+        let term = fields
+            .iter()
+            .copied()
+            .filter(|field| !field.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
+        if !term.is_empty() && !terms.contains(&term) {
+            terms.push(term);
+        }
+    };
+    add(&[artist, album, track, edition, &year]);
+    if !track.is_empty() {
+        add(&[artist, track]);
+        if album.is_empty() {
+            add(&[track]);
+        }
+    } else if !album.is_empty() {
+        add(&[artist, album]);
+        add(&[artist]);
     }
     terms
 }
@@ -380,8 +385,12 @@ fn query_tokens(query: &TorrentSearchQuery) -> Vec<String> {
     }
     if let Some(album) = query.album.as_deref() {
         result.extend(tokens(album));
-    } else if let Some(track) = query.track.as_deref() {
+    }
+    if let Some(track) = query.track.as_deref() {
         result.extend(tokens(track));
+    }
+    if let Some(edition) = query.edition.as_deref() {
+        result.extend(tokens(edition));
     }
     result.sort();
     result.dedup();
@@ -663,24 +672,45 @@ fn compatible(query: &TorrentSearchQuery, hit: &OpenReleaseHit) -> bool {
     true
 }
 
+fn matches_target(query: &TorrentSearchQuery, hit: &OpenReleaseHit, required: &[String]) -> bool {
+    if required.is_empty() || !compatible(query, hit) || match_score(&hit.title, required) < 1.0 {
+        return false;
+    }
+    let title = tokens(&hit.title);
+    if let Some(track) = query
+        .track
+        .as_deref()
+        .filter(|track| !track.trim().is_empty())
+    {
+        let track = tokens(track);
+        if track.is_empty() || !title.windows(track.len()).any(|words| words == track) {
+            return false;
+        }
+    }
+    if let Some(year) = query.year {
+        if hit.year == 0 && !title.contains(&year.to_string()) {
+            return false;
+        }
+        if title
+            .iter()
+            .filter_map(|word| word.parse::<u16>().ok())
+            .any(|value| (1900..=2100).contains(&value) && value != year)
+        {
+            return false;
+        }
+    }
+    true
+}
+
 pub(super) fn automatic_magnets(
     query: &TorrentSearchQuery,
     hits: &[OpenReleaseHit],
 ) -> Vec<String> {
     let mut hashes = HashSet::new();
     let mut magnets = Vec::new();
-    let mut required = query_tokens(query);
-    if let Some(edition) = &query.edition {
-        required.extend(tokens(edition));
-    }
-    if required.is_empty() {
-        return magnets;
-    }
+    let required = query_tokens(query);
     for hit in hits {
-        if hit.magnet.is_empty()
-            || !compatible(query, hit)
-            || match_score(&hit.title, &required) < 1.0
-        {
+        if hit.magnet.is_empty() || !matches_target(query, hit, &required) {
             continue;
         }
         let Some(params) = hit.magnet.strip_prefix("magnet:?") else {
@@ -838,6 +868,96 @@ mod tests {
             .unwrap_err(),
             "open search timeout"
         );
+    }
+
+    #[test]
+    fn compilation_search_keeps_track_in_terms_and_score() {
+        let query = TorrentSearchQuery {
+            artist: Some("Quartz".into()),
+            album: Some("Orbit".into()),
+            track: Some("Amber".into()),
+            ..Default::default()
+        };
+        assert_eq!(search_terms(&query), ["Quartz Orbit Amber", "Quartz Amber"]);
+        let required = query_tokens(&query);
+        let wrong = OpenReleaseHit {
+            title: "Quartz Orbit Birch FLAC".into(),
+            ..Default::default()
+        };
+        let exact = OpenReleaseHit {
+            title: "Quartz Orbit Amber MP3".into(),
+            ..Default::default()
+        };
+        assert!(match_score(&exact.title, &required) > match_score(&wrong.title, &required));
+        assert!(!matches_target(&query, &wrong, &required));
+        assert!(matches_target(&query, &exact, &required));
+    }
+
+    #[test]
+    fn exact_recording_requires_version_and_year_evidence() {
+        let query = TorrentSearchQuery {
+            artist: Some("Quartz".into()),
+            album: Some("Orbit".into()),
+            track: Some("Amber Sun".into()),
+            edition: Some("Live".into()),
+            year: Some(2021),
+        };
+        assert_eq!(search_terms(&query)[0], "Quartz Orbit Amber Sun Live 2021");
+        let required = query_tokens(&query);
+        let row = |title: &str, year| OpenReleaseHit {
+            title: title.into(),
+            year,
+            ..Default::default()
+        };
+        for candidate in [
+            row("Quartz Orbit Birch Live 2021 FLAC", 0),
+            row("Quartz Orbit Sun Amber Live 2021 FLAC", 0),
+            row("Quartz Orbit Amber Sun 2021 FLAC", 0),
+            row("Quartz Orbit Amber Sun Live 2020 FLAC", 0),
+            row("Quartz Orbit Amber Sun Live 2021 FLAC", 2020),
+            row("Quartz Orbit Amber Sun Live FLAC", 0),
+            row("Quartz Orbit Amber Sun Live 2020-2021 FLAC", 0),
+        ] {
+            assert!(
+                !matches_target(&query, &candidate, &required),
+                "{}",
+                candidate.title
+            );
+        }
+        assert!(matches_target(
+            &query,
+            &row("Quartz Orbit Amber Sun Live MP3", 2021),
+            &required
+        ));
+        assert!(matches_target(
+            &query,
+            &row("Quartz Orbit Amber Sun Live 2021 MP3", 0),
+            &required
+        ));
+    }
+
+    #[test]
+    fn compilation_magnets_exclude_other_tracks_and_versions() {
+        let query = TorrentSearchQuery {
+            artist: Some("Quartz".into()),
+            album: Some("Orbit".into()),
+            track: Some("Amber".into()),
+            edition: Some("Live".into()),
+            year: Some(2021),
+        };
+        let row = |title: &str, hash: &str| OpenReleaseHit {
+            title: title.into(),
+            magnet: magnet(&hash.repeat(40), title),
+            ..Default::default()
+        };
+        let exact = row("Quartz Orbit Amber Live 2021 MP3", "a");
+        let hits = [
+            row("Quartz Orbit Birch Live 2021 FLAC", "b"),
+            row("Quartz Orbit Amber 2021 FLAC", "c"),
+            row("Quartz Orbit Amber Live 2020 FLAC", "d"),
+            exact.clone(),
+        ];
+        assert_eq!(automatic_magnets(&query, &hits), vec![exact.magnet]);
     }
 
     #[test]
