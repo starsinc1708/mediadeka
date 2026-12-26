@@ -934,14 +934,24 @@ fn transfer_owned_http(
         )?;
         return store.reuse_published_checked(lease, &hash, &path, check_registration);
     }
-    store.progress(lease, 0)?;
     let rate = Store::open(directory)
         .and_then(|store| store.profile_preferences())
         .map_err(err)?
         .download_mib_per_second;
     let checked_at = Cell::new(None::<Instant>);
     let check_lease = || check_transfer_lease(store, lease, &checked_at, &check_registration);
-    let on_progress = download_progress(store, lease, stopped, job.expected_bytes);
+    let mut report = download_progress(store, lease, stopped, job.expected_bytes);
+    let mut initial = true;
+    let on_progress = |received| {
+        if initial {
+            initial = false;
+            if store.progress(lease, received).is_err() {
+                stopped.store(true, Ordering::Release);
+            }
+        } else {
+            report(received);
+        }
+    };
     let mut staged = lease.data.try_clone().map_err(err)?;
     reviewed.download(&mut staged, stopped, rate, check_lease, on_progress)?;
     publish_download(
