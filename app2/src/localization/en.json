@@ -934,7 +934,7 @@
   "home.discovery-storage-error": "Couldn’t read the saved feed.",
   "home.discovery-empty-help": "Open the overview or try refreshing your picks.",
   "home.discovery-overview": "Open overview",
-  "home.local-empty-help": "Add local files to listen to them here.",
+  "home.local-empty-help": "Listen to music on your computer and add more tracks.",
   "home.resume-not-available": "Couldn’t resume from your saved position.",
   "home.feed-empty": "No recommendations yet",
   "home.feed-loading": "Loading recommendations",

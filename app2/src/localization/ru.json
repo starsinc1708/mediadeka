@@ -935,7 +935,7 @@
   "home.discovery-storage-error": "Не удалось прочитать сохранённую подборку.",
   "home.discovery-empty-help": "Попробуйте открыть обзор или обновить подборки.",
   "home.discovery-overview": "Открыть обзор",
-  "home.local-empty-help": "Добавьте локальные файлы, чтобы слушать их здесь.",
+  "home.local-empty-help": "Здесь можно слушать музыку с компьютера и добавлять новые треки.",
   "home.resume-not-available": "Не удалось продолжить с сохранённой позиции.",
   "home.feed-empty": "В подборке пока ничего нет",
   "home.feed-loading": "Загружаем подборку",

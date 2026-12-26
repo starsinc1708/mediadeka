@@ -44,7 +44,7 @@ impl MainView {
         let (id, title, focus, pending) = if queue {
             (
                 "acq-download-heading",
-                crate::tr!("acq.download-title"),
+                crate::tr!("panel.queue"),
                 &self.acquisition.queue_focus,
                 self.acquisition.queue_jump,
             )

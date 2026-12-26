@@ -156,7 +156,7 @@ impl MainView {
                 self.acquisition_anchor(true, cx)
                     .text_size(gpui::px(crate::ui::fluid_glass::tokens::text::CARD_TITLE))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(crate::tr!("acq.download-title")),
+                    .child(crate::tr!("panel.queue")),
             )
             .when_some(banner, |section, (label, tone)| {
                 section.child(presentation::state("acq-download-state", label, tone, cx))
