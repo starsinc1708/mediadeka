@@ -53,9 +53,9 @@ use crate::{
     music::{ObjectRef, likes::Subject, recording::Recording},
     playback::{
         AudioDevice, AudioQuality, CollectionProgressUpdate, ContinuationPoint,
-        ListeningCheckpoint, ListeningEvent, ListeningSample, ListeningStop, Playback, PollChange,
-        QueueEntry, Repeat, SoundCacheChanged, SoundPreferences, SoundSource, SoundStarted,
-        StationTrackEnded, Status, VideoAudioStop,
+        ListeningCheckpoint, ListeningEvent, ListeningSample, ListeningStop, PlayIntent, Playback,
+        PollChange, QueueEntry, Repeat, SoundCacheChanged, SoundPreferences, SoundSource,
+        SoundStarted, StationTrackEnded, Status, VideoAudioStop,
     },
     playlist::{PlaylistKey, PlaylistTrack},
 };
@@ -572,6 +572,18 @@ impl PlayerBar {
         self.playback.take_listening_checkpoints()
     }
 
+    pub(super) fn begin_play_intent(&mut self) -> PlayIntent {
+        self.playback.begin_play_intent()
+    }
+
+    pub(super) fn accepts_play_intent(&self, intent: &PlayIntent) -> bool {
+        !self.in_shared_room() && self.playback.accepts_play_intent(intent)
+    }
+
+    pub(super) fn sound_confirmed(&self, generation: u64) -> bool {
+        self.playback.sound_confirmed(generation)
+    }
+
     pub(super) fn command(&mut self, cx: &mut Context<Self>, action: impl FnOnce(&mut Playback)) {
         #[cfg(feature = "capture")]
         {
@@ -1006,6 +1018,7 @@ impl PlayerBar {
         }
         if let Some(started) = self.playback.take_sound_started() {
             cx.emit(started);
+            cx.notify();
         }
         let sample = self.playback.listening_sample();
         if self.listening != sample {

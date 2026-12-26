@@ -9,6 +9,8 @@ mod capabilities;
 mod collection;
 pub(crate) mod eq_response;
 mod output;
+mod play_intent;
+pub(crate) use play_intent::PlayIntent;
 mod quality;
 pub(crate) use quality::validate_acquired_audio;
 mod queue;
@@ -341,6 +343,7 @@ pub(crate) struct Playback {
     queue: Queue,
     shared_room: Option<shared_room::SharedRoom>,
     queued_selection_revision: u64,
+    intent_cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
     frame: Frame,
     equalizer: EqualizerSettings,
     normalization: Normalization,
@@ -507,6 +510,7 @@ impl Playback {
     }
 
     pub(crate) fn invalidate_preparation(&mut self) {
+        self.cancel_play_intent();
         self.source_revision = self.source_revision.wrapping_add(1);
         self.frame.preparation = Arc::default();
         self.update_prefetch(false);
@@ -1033,6 +1037,7 @@ impl Playback {
     }
 
     pub(crate) fn toggle_pause(&mut self) {
+        self.cancel_play_intent();
         if self.video_holds_audio {
             return;
         }
@@ -1065,6 +1070,7 @@ impl Playback {
     }
 
     pub(crate) fn suspend_for_video(&mut self) -> Option<VideoAudioStop> {
+        self.cancel_play_intent();
         self.video_holds_audio = true;
         self.frame.preparation = Arc::default();
         self.worker.as_ref()?;
@@ -1102,6 +1108,7 @@ impl Playback {
     }
 
     pub(crate) fn previous(&mut self) {
+        self.cancel_play_intent();
         if let Some(previous) = self.queue.previous(self.repeat == Repeat::All) {
             self.start_queued(previous);
         } else {
@@ -1110,6 +1117,7 @@ impl Playback {
     }
 
     pub(crate) fn next(&mut self) {
+        self.cancel_play_intent();
         if self.video_holds_audio {
             return;
         }
@@ -1612,6 +1620,7 @@ impl Playback {
         launch: ListeningLaunch,
         source_start: SourceStart,
     ) {
+        self.cancel_play_intent();
         if self.video_holds_audio || self.shared_room.is_some() {
             return;
         }

@@ -46,7 +46,13 @@ impl Decision<'_> {
             SourcePreference::Priority(priority) => self.priority = *priority,
             SourcePreference::Automatic => {}
         }
-        if is_opensubsonic_track(&entry.playlist, &entry.track) {
+        if is_opensubsonic_track(&entry.playlist, &entry.track)
+            && !matches!(
+                preference,
+                SourcePreference::Automatic
+                    | SourcePreference::Priority(SourcePriority::PreferLocal)
+            )
+        {
             return self.streams(store, entry, None);
         }
         if let Some(Media::File(path)) = &entry.track.media {

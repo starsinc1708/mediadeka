@@ -6,6 +6,8 @@ mod bulk;
 mod catalogs;
 #[path = "acquisition/discovery.rs"]
 mod discovery;
+#[path = "acquisition/listen.rs"]
+mod listen;
 #[path = "acquisition/network.rs"]
 mod network;
 #[path = "acquisition/preferences.rs"]
@@ -35,8 +37,7 @@ use crate::{
         quality::selection::VersionPolicy,
     },
     music::ObjectKind,
-    playback::QueueEntry,
-    playlist::{PlaylistKey, PlaylistTrack},
+    playlist::PlaylistTrack,
     runtime,
     storage::Store,
     ui::MainView,
@@ -63,6 +64,7 @@ fn search_field(value: &str) -> Option<String> {
 pub(in crate::ui) struct OriginalRequest {
     kind: ObjectKind,
     exact_metadata: bool,
+    track_count: Option<usize>,
     title: String,
     artist: Option<String>,
     release: Option<String>,
@@ -82,6 +84,7 @@ impl OriginalRequest {
         Some(Self {
             kind,
             exact_metadata: label == title.trim(),
+            track_count: None,
             title: label,
             artist: None,
             release: None,
@@ -121,6 +124,11 @@ impl OriginalRequest {
         Self::new(ObjectKind::Track, &track.title).map(|request| {
             request.with_metadata(Some(&track.artist), track.album.as_deref(), None, None)
         })
+    }
+
+    pub(in crate::ui) fn with_track_count(mut self, count: usize) -> Self {
+        self.track_count = (count > 0).then_some(count);
+        self
     }
 
     pub(in crate::ui) fn is_artist(&self) -> bool {
@@ -216,7 +224,9 @@ pub(in crate::ui) struct AcquisitionUi {
     notice: Option<(String, Tone)>,
     task: Option<Task<()>>,
     poll: Option<Task<()>>,
-    open_play_token: u64,
+    notice_epoch: u64,
+    listen_task: Option<Task<()>>,
+    opening: Option<gpui::Subscription>,
 }
 
 impl AcquisitionUi {
@@ -280,7 +290,9 @@ impl AcquisitionUi {
             notice: None,
             task: None,
             poll: None,
-            open_play_token: 0,
+            notice_epoch: 0,
+            listen_task: None,
+            opening: None,
         }
     }
 
@@ -353,84 +365,6 @@ fn profile() -> Result<PathBuf, String> {
     Store::profile_directory().map_err(|error| error.to_string())
 }
 
-fn normalized_public_text(value: &str) -> String {
-    value
-        .chars()
-        .flat_map(char::to_lowercase)
-        .filter(|ch| ch.is_alphanumeric())
-        .collect()
-}
-
-fn local_playback_matches(
-    kind: ObjectKind,
-    title: &str,
-    artist: Option<&str>,
-    album: Option<&str>,
-) -> Result<Vec<(i64, crate::playlist::PlaylistTrack)>, String> {
-    let store = crate::storage::Store::open_default().map_err(|error| error.to_string())?;
-    let tracks = store
-        .local_library_tracks()
-        .map_err(|error| error.to_string())?;
-    let title = normalized_public_text(title);
-    let artist = artist
-        .map(normalized_public_text)
-        .filter(|value| !value.is_empty());
-    let album = album
-        .map(normalized_public_text)
-        .filter(|value| !value.is_empty());
-    let artist_want = if kind == ObjectKind::Artist {
-        Some(title.clone())
-    } else {
-        artist
-    };
-    let album_want = album.as_deref().unwrap_or(title.as_str());
-    let mut exact = Vec::new();
-    let mut loose = Vec::new();
-    for (id, track) in tracks {
-        let track_title = normalized_public_text(&track.title);
-        let track_album = track
-            .album
-            .as_deref()
-            .map(normalized_public_text)
-            .unwrap_or_default();
-        let track_artist = normalized_public_text(&track.artist);
-        let track_artists: Vec<String> = track
-            .artists
-            .iter()
-            .map(|value| normalized_public_text(value))
-            .collect();
-        let artist_matches = |want: &str| {
-            track_artist.contains(want)
-                || want.contains(&track_artist)
-                || track_artists
-                    .iter()
-                    .any(|name| name.contains(want) || want.contains(name))
-        };
-        let artist_ok = artist_want
-            .as_deref()
-            .map_or(true, |want| artist_matches(want));
-        let (matched, loose_match) = match kind {
-            ObjectKind::Track => (track_title == title && artist_ok, track_title == title),
-            ObjectKind::Album => (
-                (track_album.as_str() == album_want || track_title == title) && artist_ok,
-                track_album.as_str() == album_want || track_title == title,
-            ),
-            ObjectKind::Artist => (
-                artist_ok,
-                track_artist.contains(&title)
-                    || track_artists.iter().any(|name| name.contains(&title)),
-            ),
-            _ => (false, false),
-        };
-        if matched {
-            exact.push((id, track));
-        } else if loose_match {
-            loose.push((id, track));
-        }
-    }
-    Ok(if exact.is_empty() { loose } else { exact })
-}
-
 impl MainView {
     pub(in crate::ui) fn original_quality_preference(
         &self,
@@ -460,174 +394,6 @@ impl MainView {
             .notice
             .as_ref()
             .map(|(message, _)| message.as_str())
-    }
-
-    pub(in crate::ui) fn open_original_acquisition(
-        &mut self,
-        request: OriginalRequest,
-        _window: &Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.acquisition.open_play_token = self.acquisition.open_play_token.wrapping_add(1);
-        let token = self.acquisition.open_play_token;
-        self.acquisition.notice = Some((
-            crate::tr!("acq.public-search-started").to_owned(),
-            Tone::Neutral,
-        ));
-        cx.notify();
-        let query = request.query();
-        let fallback = request.title().to_owned();
-        let target_name = fallback.clone();
-        let kind = request.kind;
-        let title = request.title.clone();
-        let artist = request.artist.clone();
-        let album = match kind {
-            ObjectKind::Album => Some(request.title.clone()),
-            ObjectKind::Track => request.release.clone(),
-            _ => request.release.clone(),
-        };
-        cx.spawn(async move |view, cx| {
-            let result = runtime::network()
-                .spawn(move || acquisition::queue_open_download(&query))
-                .await;
-            let download = match result {
-                Ok(download) => {
-                    let name = if download.name.is_empty() {
-                        fallback.clone()
-                    } else {
-                        download.name.clone()
-                    };
-                    let message = crate::trf!("acq.public-download-queued", name = name);
-                    let _ = view.update(cx, |view, cx| {
-                        if view.acquisition.open_play_token != token {
-                            return;
-                        }
-                        view.acquisition.notice = Some((message.clone(), Tone::Neutral));
-                        view.player
-                            .update(cx, |bar, cx| bar.show_notice(message.into(), cx));
-                        cx.notify();
-                    });
-                    download
-                }
-                Err(error) => {
-                    let message = format!(
-                        "{} {}",
-                        crate::tr!("acq.public-download-failed"),
-                        error.message()
-                    );
-                    let _ = view.update(cx, |view, cx| {
-                        if view.acquisition.open_play_token != token {
-                            return;
-                        }
-                        view.acquisition.notice = Some((message.clone(), Tone::Error));
-                        view.player
-                            .update(cx, |bar, cx| bar.show_notice(message.into(), cx));
-                        cx.notify();
-                    });
-                    return;
-                }
-            };
-            let id = download.id.clone();
-            let mut imported = false;
-            for _ in 0..900 {
-                cx.background_executor()
-                    .timer(std::time::Duration::from_secs(2))
-                    .await;
-                let lookup_id = id.clone();
-                let listed = runtime::network()
-                    .spawn(move || {
-                        let items = acquisition::list_open_downloads()?;
-                        Ok::<_, String>(items.into_iter().find(|item| item.id == lookup_id))
-                    })
-                    .await;
-                let state = view.update(cx, |view, _cx| {
-                    if view.acquisition.open_play_token != token {
-                        return 0u8;
-                    }
-                    match listed {
-                        Ok(Some(item)) if item.imported => 2,
-                        Ok(Some(_)) => 1,
-                        Ok(None) => 3,
-                        Err(_) => 1,
-                    }
-                });
-                match state {
-                    Ok(2) => {
-                        imported = true;
-                        break;
-                    }
-                    Ok(1) => continue,
-                    _ => break,
-                }
-            }
-            if !imported {
-                let _ = view.update(cx, |view, cx| {
-                    if view.acquisition.open_play_token != token {
-                        return;
-                    }
-                    view.acquisition.notice = Some((
-                        crate::tr!("acq.public-playback-failed").to_owned(),
-                        Tone::Error,
-                    ));
-                    view.player.update(cx, |bar, cx| {
-                        bar.show_notice(crate::tr!("acq.public-playback-failed").into(), cx)
-                    });
-                    cx.notify();
-                });
-                return;
-            }
-            let _ = view.update(cx, |view, cx| {
-                if view.acquisition.open_play_token == token {
-                    view.refresh_local_folder_library(cx);
-                }
-            });
-            let matched = runtime::disk()
-                .spawn(move || {
-                    local_playback_matches(kind, &title, artist.as_deref(), album.as_deref())
-                })
-                .await;
-            let _ = view.update(cx, |view, cx| {
-                if view.acquisition.open_play_token != token {
-                    return;
-                }
-                match matched {
-                    Ok(tracks) if !tracks.is_empty() => {
-                        let entries: Vec<QueueEntry> = tracks
-                            .into_iter()
-                            .enumerate()
-                            .map(|(index, (id, track))| QueueEntry {
-                                playlist: PlaylistKey::Local(id),
-                                playlist_revision: None,
-                                recommendations: Vec::new(),
-                                index,
-                                track,
-                            })
-                            .collect();
-                        let first = entries[0].playlist.clone();
-                        view.ensure_playlist_favorites(&first, cx);
-                        let message =
-                            crate::trf!("acq.public-playback-started", name = target_name);
-                        view.acquisition.notice = Some((message.clone(), Tone::Neutral));
-                        view.player.update(cx, |bar, cx| {
-                            bar.command(cx, |playback| playback.play(entries, 0));
-                            bar.show_notice(message.into(), cx);
-                        });
-                        cx.notify();
-                    }
-                    _ => {
-                        view.acquisition.notice = Some((
-                            crate::tr!("acq.public-playback-failed").to_owned(),
-                            Tone::Error,
-                        ));
-                        view.player.update(cx, |bar, cx| {
-                            bar.show_notice(crate::tr!("acq.public-playback-failed").into(), cx)
-                        });
-                        cx.notify();
-                    }
-                }
-            });
-        })
-        .detach();
     }
 
     pub(in crate::ui) fn acquisition_route(&mut self, visible: bool, cx: &mut Context<Self>) {
