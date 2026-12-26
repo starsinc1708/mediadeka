@@ -68,6 +68,8 @@ fn fixture_command(role: &str) -> Command {
     command
         .args(["--exact", TEST, "--nocapture"])
         .env(CONNECTION_RESTORE_TEST_CHILD, role)
+        .env("MEDIADEKA_YANDEX_CLIENT_ID", "fixture-client")
+        .env("MEDIADEKA_YANDEX_CLIENT_SECRET", "fixture-client-secret")
         .env("MEDIADEKA_NATIVE_E2E", "1")
         .env("MEDIADEKA_STRICT_EXECUTORS", "1");
     command

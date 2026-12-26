@@ -74,6 +74,40 @@ struct Limits {
     per_second: f64,
 }
 
+impl Limits {
+    fn configured(mut self, id: &str) -> Self {
+        if let Some(budget) = crate::providers::services::budget(id) {
+            self.concurrent = self.concurrent.min(usize::from(budget.concurrent));
+            self.per_second = self.per_second.min(f64::from(budget.per_second));
+            self.burst = self.burst.min(self.per_second);
+        }
+        self
+    }
+}
+
+pub(super) fn catalog(host: &str) -> Option<&'static Budget> {
+    static MUSICBRAINZ: OnceLock<Budget> = OnceLock::new();
+    static DEEZER: OnceLock<Budget> = OnceLock::new();
+    static ITUNES: OnceLock<Budget> = OnceLock::new();
+    let (slot, id, concurrent, rate) = match host {
+        "musicbrainz.org" => (&MUSICBRAINZ, "musicbrainz", 1, 1.0),
+        "api.deezer.com" => (&DEEZER, "deezer", 2, 4.0),
+        "itunes.apple.com" => (&ITUNES, "itunes", 2, 2.0),
+        _ => return None,
+    };
+    Some(slot.get_or_init(|| {
+        Budget::new(
+            Limits {
+                concurrent,
+                background: 0,
+                burst: rate,
+                per_second: rate,
+            }
+            .configured(id),
+        )
+    }))
+}
+
 struct State {
     in_flight: usize,
     background_in_flight: usize,
@@ -267,7 +301,7 @@ pub(crate) fn provider(provider: ProviderId) -> &'static Budget {
                     per_second: 8.0,
                 },
             };
-            Budget::new(limits)
+            Budget::new(limits.configured(ProviderId::ALL[index].as_str()))
         })
     })[provider_index(provider)]
 }

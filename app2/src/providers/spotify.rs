@@ -62,7 +62,6 @@ pub(super) fn service_error(
     };
     ProviderError::new(kind, message)
 }
-const CLIENT_ID: &str = "65b708073fc0480ea92a077233ca87bd";
 const CALLBACK: &str = "http://127.0.0.1:8989/login";
 const TOKEN_URL: &str = "https://accounts.spotify.com/api/token";
 
@@ -119,8 +118,7 @@ pub fn sign_in(
     prompt: impl Fn(LoginPrompt),
 ) -> Result<Session, ProviderError> {
     ACCOUNTS.check()?;
-    let client_id =
-        std::env::var("MEDIADEKA_SPOTIFY_CLIENT_ID").unwrap_or_else(|_| CLIENT_ID.into());
+    let client_id = super::services::spotify_client_id()?;
     let redirect =
         std::env::var("MEDIADEKA_SPOTIFY_REDIRECT_URI").unwrap_or_else(|_| CALLBACK.into());
     let callback = callback_url(&redirect)?;

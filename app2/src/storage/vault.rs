@@ -157,6 +157,33 @@ const WRITING_CHUNKS: u8 = 3;
 const PAYLOAD_LIMIT: usize = 64 * 1024;
 use platform::BLOB_LIMIT;
 
+pub(super) fn register_services() {
+    use crate::runtime::services::{OverrideVault, register_vault};
+    register_vault(OverrideVault {
+        read: |key| String::from_utf8(read(&service_target(key).ok()?).ok()??).ok(),
+        set: |key, value| {
+            let target = service_target(key)?;
+            match value {
+                Some(value) => write(&target, value.as_bytes()),
+                None => delete(&target),
+            }
+        },
+    });
+}
+
+fn service_target(key: &str) -> io::Result<String> {
+    use sha2::{Digest, Sha256};
+
+    if !matches!(key, "spotify" | "yandex-music" | "yandex-music-secret") {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let directory = crate::profile::directory()
+        .ok_or(io::ErrorKind::NotFound)?
+        .canonicalize()?;
+    let scope = Sha256::digest(directory.as_os_str().as_encoded_bytes());
+    Ok(format!("Mediadeka/app2/services/{scope:x}/{key}"))
+}
+
 pub(super) fn read(target: &str) -> io::Result<Option<Vec<u8>>> {
     let _guard = platform::guard()?;
     read_locked(target)

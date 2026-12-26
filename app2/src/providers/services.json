@@ -1,0 +1,39 @@
+{
+  "spotify": {
+    "endpoint": "https://accounts.spotify.com",
+    "authMode": "pkce",
+    "capability": "sign-in",
+    "publicClientId": "65b708073fc0480ea92a077233ca87bd",
+    "rateBudget": { "concurrent": 4, "perSecond": 8 },
+    "revision": 1
+  },
+  "yandex-music": {
+    "endpoint": "https://oauth.yandex.ru",
+    "authMode": "device",
+    "capability": "sign-in",
+    "publicClientId": "23cabbbdc6cd418abb4b39c32c41195d",
+    "rateBudget": { "concurrent": 4, "perSecond": 6 },
+    "revision": 1
+  },
+  "musicbrainz": {
+    "endpoint": "https://musicbrainz.org",
+    "authMode": "guest",
+    "capability": "catalog",
+    "rateBudget": { "concurrent": 1, "perSecond": 1 },
+    "revision": 1
+  },
+  "deezer": {
+    "endpoint": "https://api.deezer.com",
+    "authMode": "guest",
+    "capability": "catalog",
+    "rateBudget": { "concurrent": 2, "perSecond": 4 },
+    "revision": 1
+  },
+  "itunes": {
+    "endpoint": "https://itunes.apple.com",
+    "authMode": "guest",
+    "capability": "catalog",
+    "rateBudget": { "concurrent": 2, "perSecond": 2 },
+    "revision": 1
+  }
+}

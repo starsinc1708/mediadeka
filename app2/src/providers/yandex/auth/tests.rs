@@ -29,9 +29,13 @@ const SECOND_LIFETIME: u64 = 3600;
 #[test]
 fn device_grant_recovery_through_http() {
     if std::env::var_os(CHILD).is_none() {
+        let profile = tempfile::tempdir().unwrap();
         let status = Command::new(std::env::current_exe().unwrap())
             .args(["--exact", TEST, "--nocapture"])
             .env(CHILD, "1")
+            .env("MEDIADEKA_PROFILE_DIR", profile.path())
+            .env("MEDIADEKA_YANDEX_CLIENT_SECRET", "fixture-client-secret")
+            .env("MEDIADEKA_YANDEX_CLIENT_ID", "fixture-client")
             .status()
             .unwrap();
         assert!(status.success());
@@ -211,6 +215,25 @@ fn device_grant_recovery_through_http() {
         Err(error) if error.kind == ErrorKind::Cancelled
     ));
     server.join().unwrap();
+
+    use crate::providers::{ProviderId, ensure_current, renewal_key, services};
+    let epoch = services::auth_epoch(PROVIDER);
+    let spotify = services::auth_epoch(ProviderId::Spotify);
+    let public = services::epoch();
+    let before = renewal_key(&first.credentials).unwrap();
+    assert!(!before.contains(FIRST_REFRESH));
+    services::set_service_override("yandex-music", Some("vault-fixture")).unwrap();
+    let selected = services::yandex_client().map(|client| client.id);
+    services::set_service_override("yandex-music", None).unwrap();
+    assert_eq!(selected.unwrap(), "vault-fixture");
+    assert_eq!(services::yandex_client().unwrap().id, "fixture-client");
+    assert_eq!(
+        ensure_current(PROVIDER, epoch).unwrap_err().kind,
+        ErrorKind::Cancelled
+    );
+    assert_ne!(before, renewal_key(&first.credentials).unwrap());
+    assert_eq!(services::auth_epoch(ProviderId::Spotify), spotify);
+    assert_eq!(services::epoch(), public);
 }
 
 fn assert_grant(session: &Session, access: &str, refresh: Option<&str>) {
@@ -289,6 +312,8 @@ fn respond(mut stream: TcpStream, expected: Request<'_>, status: u16, response: 
         }
         Request::Exchange(grant, parameter, value) => {
             assert_eq!(route, "POST /token");
+            assert_eq!(form["client_id"], "fixture-client");
+            assert_eq!(form["client_secret"], "fixture-client-secret");
             assert_eq!(form["grant_type"], grant);
             assert_eq!(form[parameter], value);
         }
