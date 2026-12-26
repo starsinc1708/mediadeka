@@ -62,8 +62,30 @@ impl MainView {
                     return;
                 }
                 match result {
-                    Ok(snapshot) => {
+                    Ok(mut snapshot) => {
                         view.music.native_page = NativePage::from_snapshot(&snapshot);
+                        if snapshot.detail.item.link.kind == crate::model::ObjectKind::Artist
+                            && let Some(Ok(current)) = &view.music.public_detail
+                            && current.item.link == snapshot.detail.item.link
+                        {
+                            snapshot.detail.item.discovery = current.item.discovery.clone();
+                            if snapshot.detail.item.artwork.is_none() {
+                                snapshot.detail.item.artwork = current.item.artwork.clone();
+                            }
+                            snapshot.detail.related.extend(
+                                current
+                                    .related
+                                    .iter()
+                                    .filter(|row| {
+                                        matches!(
+                                            row.link.kind,
+                                            crate::model::ObjectKind::Artist
+                                                | crate::model::ObjectKind::Track
+                                        )
+                                    })
+                                    .cloned(),
+                            );
+                        }
                         view.music.public_detail = Some(Ok(snapshot.detail));
                         view.reload_native_library(cx);
                     }

@@ -99,6 +99,25 @@ pub(super) fn hit(entity: Entity, row: &Value) -> Option<CatalogHit> {
     )?;
     let mut item = CatalogHit::new(link, title);
     item.artists = credits(row);
+    if entity == Entity::Artist {
+        for relation in row["relations"].as_array().into_iter().flatten() {
+            if relation["target-type"] == "url"
+                && relation["ended"] == false
+                && matches!(
+                    relation["type"].as_str(),
+                    Some("free streaming" | "streaming music" | "purchase for download")
+                )
+                && let Some(link) = relation["url"]["resource"]
+                    .as_str()
+                    .and_then(crate::model::public_link)
+                && matches!(link.platform.as_str(), "deezer" | "apple-music")
+                && link.kind == crate::model::ObjectKind::Artist
+                && !item.sources.contains(&link)
+            {
+                item.sources.push(link);
+            }
+        }
+    }
     item.release_kind = match entity {
         Entity::Group => row["primary-type"].as_str(),
         Entity::Release => row["release-group"]["primary-type"].as_str(),
@@ -140,6 +159,13 @@ pub(super) fn hit(entity: Entity, row: &Value) -> Option<CatalogHit> {
             }
             (!fields.is_empty()).then(|| fields.join(" · "))
         }
+        Entity::Group
+            if row["secondary-types"]
+                .as_array()
+                .is_some_and(|types| types.iter().any(|kind| kind == "Compilation")) =>
+        {
+            Some("Compilation".into())
+        }
         Entity::Group => text(&row["primary-type"]),
         _ => text(&row["disambiguation"]),
     };
@@ -169,6 +195,12 @@ pub(super) fn hit(entity: Entity, row: &Value) -> Option<CatalogHit> {
         if let Some([one]) = releases.map(Vec::as_slice) {
             item.album = text(&one["title"]);
         }
+    }
+    if entity == Entity::Group {
+        item.artwork = Some(format!(
+            "https://coverartarchive.org/release-group/{}/front-250",
+            item.link.id
+        ));
     }
     if entity == Entity::Release && row["cover-art-archive"]["front"].as_bool() == Some(true) {
         item.artwork = Some(format!(
@@ -264,4 +296,24 @@ pub(super) fn tracks(raw: &Value) -> (Vec<CatalogHit>, bool) {
         }
     }
     (discs.into_values().flatten().flatten().collect(), partial)
+}
+
+#[cfg(test)]
+mod discovery_tests {
+    use super::*;
+    use serde_json::json;
+    #[test]
+    fn discovery_uses_current_artist_links_and_group_cover() {
+        let id = "494e8d09-f85b-4543-892f-a5096aed1cd4";
+        let artist=hit(Entity::Artist,&json!({"id":id,"name":"Mariah Carey","relations":[
+            {"type":"free streaming","target-type":"url","ended":false,"url":{"resource":"https://www.deezer.com/artist/65"}},
+            {"type":"free streaming","target-type":"url","ended":true,"url":{"resource":"https://www.deezer.com/artist/66"}},
+            {"type":"free streaming","target-type":"url","ended":false,"url":{"resource":"https://www.deezer.com/track/67"}}
+        ]})).unwrap();
+        assert_eq!(artist.sources.len(), 1);
+        assert_eq!(artist.sources[0].id, "65");
+        let group=hit(Entity::Group,&json!({"id":id,"title":"Collection","primary-type":"Album","secondary-types":["Compilation"]})).unwrap();
+        assert_eq!(group.edition.as_deref(), Some("Compilation"));
+        assert_eq!(group.artwork_source(), Some("Cover Art Archive"));
+    }
 }
