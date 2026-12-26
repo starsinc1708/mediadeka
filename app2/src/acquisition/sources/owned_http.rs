@@ -284,6 +284,14 @@ impl Reviewed {
         let resume = (1..self.grant.bytes).contains(&saved);
         let mut request = agent
             .get(self.endpoint.as_str())
+            .header(
+                "user-agent",
+                concat!(
+                    "Mediadeka/",
+                    env!("CARGO_PKG_VERSION"),
+                    " (https://github.com/starsinc1708/mediadeka)"
+                ),
+            )
             .header("accept-encoding", "identity");
         if resume {
             request = request.header("range", format!("bytes={saved}-"));
