@@ -557,6 +557,18 @@ fn resolve(
         _ => None,
     };
     decision.preferred_account = preferred_account.as_ref();
+    let local_first = matches!(
+        decision.priority,
+        SourcePriority::Automatic | SourcePriority::PreferLocal
+    );
+    if local_first
+        && let Ok(store) = &store
+        && let Some(local) = decision
+            .matching_selection(store, &request.entry)
+            .or_else(|| cached_selection(store, &request.entry, &mut decision))
+    {
+        return Ok(Route::Ready(Box::new(decision.accept(local))));
+    }
     if is_opensubsonic_track(&request.entry.playlist, &request.entry.track) {
         if let Some(preferred) = decision.preferred_account.take()
             && !matches!(request.entry.playlist.connected_source(),
@@ -581,14 +593,6 @@ fn resolve(
             notify();
         }
     };
-    if decision.priority == SourcePriority::PreferLocal
-        && let Ok(store) = &store
-        && let Some(local) = decision
-            .matching_selection(store, &request.entry)
-            .or_else(|| cached_selection(store, &request.entry, &mut decision))
-    {
-        return Ok(Route::Ready(Box::new(decision.accept(local))));
-    }
     let prefetched = request.prefetched.as_ref().and_then(Ticket::ready);
     if matches!(
         decision.priority,
@@ -611,7 +615,8 @@ fn resolve(
             decision.tried.clear();
         }
     }
-    if let Ok(store) = &store
+    if !local_first
+        && let Ok(store) = &store
         && let Some(file) = decision.matching_selection(store, &request.entry)
     {
         return Ok(Route::Ready(Box::new(decision.accept(file))));
@@ -625,7 +630,8 @@ fn resolve(
     {
         return album::resolve(store, request, decision, notify_download);
     }
-    if let Ok(store) = &store
+    if !local_first
+        && let Ok(store) = &store
         && let Some(cached) = cached_selection(store, &request.entry, &mut decision)
     {
         return Ok(Route::Ready(Box::new(decision.accept(cached))));
@@ -967,7 +973,12 @@ impl<'a> Decision<'a> {
     }
 
     fn matching_files(&mut self, store: &Store, entry: &QueueEntry) -> Vec<PathBuf> {
-        if is_opensubsonic_track(&entry.playlist, &entry.track) {
+        if is_opensubsonic_track(&entry.playlist, &entry.track)
+            && !matches!(
+                self.priority,
+                SourcePriority::Automatic | SourcePriority::PreferLocal
+            )
+        {
             return Vec::new();
         }
         match sound::confirmed_local_files(store, &entry.playlist, &entry.track) {
