@@ -217,7 +217,7 @@ pub(in crate::music) fn contact_configured() -> bool {
 }
 
 fn configured_user_agent() -> Option<String> {
-    let Some(contact) = std::env::var("MEDIADEKA_MUSICBRAINZ_CONTACT").ok() else {
+    let Some(contact) = crate::runtime::services::musicbrainz_contact() else {
         return Some(PROJECT_AGENT.to_owned());
     };
     let value = contact.trim();
