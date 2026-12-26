@@ -51,8 +51,14 @@ fn target() -> TorrentSearchQuery {
 }
 
 fn source(url: &str, size: u64) -> Source {
+    // Invalid fixtures fail validation before any socket opens.
+    let (url, size) = if url.starts_with("http://") {
+        (url.to_owned(), size)
+    } else {
+        (format!("http://127.0.0.1/{url}"), 0)
+    };
     Source::Http {
-        url: url.into(),
+        url,
         name: "tone.wav".into(),
         size,
     }
@@ -273,12 +279,20 @@ fn failed_job_requeues_once_and_intact_manifest_retries_import() {
     assert_eq!(run(&store, &mut job, &stop, old).unwrap_err(), "timeout");
     job.view.reason = Some("timeout".into());
     job.save(&store, "failed").unwrap();
-    let (mut next, scheduled) = prepare(&store, &target(), &TargetIds::default(), vec![]).unwrap();
+    assert!(prepare(&store, &target(), &TargetIds::default(), vec![]).is_err());
+
+    let sources = || vec![source("invalid", 0)];
+    let (mut job, _) =
+        journal::insert(&store, &target(), &TargetIds::default(), sources()).unwrap();
+    job.view.reason = Some("transfer".into());
+    job.save(&store, "failed").unwrap();
+    let (mut next, scheduled) =
+        prepare(&store, &target(), &TargetIds::default(), sources()).unwrap();
     assert!(scheduled);
     assert_eq!(next.view.id, job.view.id);
     assert_eq!(next.view.attempt_id, 2);
     assert!(
-        !prepare(&store, &target(), &TargetIds::default(), vec![])
+        !prepare(&store, &target(), &TargetIds::default(), sources())
             .unwrap()
             .1
     );
@@ -295,9 +309,9 @@ fn failed_job_requeues_once_and_intact_manifest_retries_import() {
     next.lengths.push(bytes.len() as u64);
     next.digests.push(digest(&file, &stop).unwrap());
     next.view.reason = Some("import".into());
-    next.sources.push(source("invalid", bytes.len() as u64));
     next.save(&store, "failed").unwrap();
-    let (mut retry, scheduled) = prepare(&store, &target(), &TargetIds::default(), vec![]).unwrap();
+    let (mut retry, scheduled) =
+        prepare(&store, &target(), &TargetIds::default(), sources()).unwrap();
     assert!(scheduled);
     assert_eq!(retry.view.attempt_id, 2);
     assert!(retry.generation > next.generation);
@@ -438,4 +452,57 @@ fn disk_target_rejects_conflicting_ids_and_partial_album() {
     ids.mbids.insert((Some((2, 1)), RecordingMbid), B.into());
     ids.mbids.insert((None, ReleaseMbid), B.into());
     assert!(!present(&album, &ids, &items));
+}
+
+#[test]
+fn raw_magnet_and_query_cannot_start_a_download() {
+    let magnet = format!("magnet:?xt=urn:btih:{:040x}", 1);
+    assert_eq!(
+        queue_magnet(&magnet),
+        Err(OpenServiceError::Invalid(UNAPPROVED.into()))
+    );
+    assert_eq!(
+        search(&target(), &TargetIds::default(), Instant::now()),
+        Err(OpenServiceError::Invalid(UNAPPROVED.into()))
+    );
+}
+
+#[test]
+fn old_search_and_unapproved_sources_never_resume_or_import() {
+    let profile = tempfile::tempdir().unwrap();
+    let store = Store::open(profile.path()).unwrap();
+    let magnet = Source::Magnet(format!("magnet:?xt=urn:btih:{:040x}", 1));
+    for (state, sources) in [
+        ("searching", vec![]),
+        ("downloading", vec![magnet.clone()]),
+        ("paused", vec![magnet.clone()]),
+        ("importing", vec![source("invalid", 0), magnet.clone()]),
+        ("failed", vec![magnet.clone()]),
+    ] {
+        let (mut job, _) =
+            journal::insert(&store, &target(), &TargetIds::default(), sources).unwrap();
+        if state == "importing" || state == "failed" {
+            job.view.files.push("tone.wav".into());
+            job.view.reason = Some("import".into());
+        }
+        job.save(&store, state).unwrap();
+        let id = job.view.id.clone();
+        recover_jobs(&store, |_| panic!("unapproved job scheduled")).unwrap();
+        let blocked = journal::read(&store, Some(&id)).unwrap().pop().unwrap();
+        if state == "paused" {
+            assert_eq!(blocked.view.state, "paused");
+            assert!(!change(&store, &id, "resume").unwrap());
+        } else {
+            assert_eq!(blocked.view.state, "failed");
+            assert!(!change(&store, &id, "retry").unwrap());
+        }
+        let stop = AtomicBool::new(false);
+        assert_eq!(
+            run(&store, &mut job, &stop, Instant::now()).unwrap_err(),
+            "unapproved"
+        );
+        assert!(store.import_receipts(&id, 1).unwrap().is_empty());
+        assert!(!store.directory().join("downloads").join(&id).exists());
+        assert!(journal::remove(&store, &id).unwrap());
+    }
 }

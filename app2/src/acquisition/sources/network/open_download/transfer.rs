@@ -24,6 +24,9 @@ pub(super) fn fetch(
     stage: &Path,
     stop: &AtomicBool,
 ) -> Result<Files, String> {
+    if !source.allowed() {
+        return Err("unapproved".into());
+    }
     match source {
         Source::Magnet(magnet) => torrent(store, job, magnet, stage, stop),
         Source::Http { url, name, size } => http(store, job, url, name, *size, stage, stop),
@@ -73,6 +76,7 @@ fn torrent(
     safe_stage(stage, 0)?;
     let runtime = crate::runtime::async_handle().ok_or("transfer")?;
     let options = SessionOptions {
+        disable_upload: true,
         dht: Some(DhtSessionConfig {
             persistence: None,
             ..Default::default()
