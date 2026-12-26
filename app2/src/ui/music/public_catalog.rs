@@ -12,6 +12,7 @@ use crate::{
     model::PublicLink,
     music::{
         ObjectKind,
+        identity::IdentityScheme,
         independent::{
             self, CatalogDetail, CatalogError, CatalogHit, CatalogResult, CatalogSource, Shelf,
         },
@@ -116,14 +117,47 @@ fn usable_hint(hit: &CatalogHit) -> bool {
 }
 
 fn original(hit: &CatalogHit) -> Option<OriginalRequest> {
-    OriginalRequest::new(hit.link.kind, &hit.title).map(|request| {
-        request.with_metadata(
-            hit.artists.first().map(String::as_str),
-            hit.album.as_deref(),
-            hit.edition.as_deref(),
-            hit.year,
-        )
-    })
+    let mut request = OriginalRequest::new(hit.link.kind, &hit.title)?.with_metadata(
+        hit.artists.first().map(String::as_str),
+        hit.album.as_deref(),
+        hit.edition.as_deref(),
+        hit.year,
+    );
+    if let Some(position) = hit.disc_track {
+        request.bind_position(position);
+    }
+    bind_public_identity(&mut request, hit, None)?;
+    Some(request)
+}
+
+fn bind_public_identity(
+    request: &mut OriginalRequest,
+    hit: &CatalogHit,
+    slot: Option<(u32, u32)>,
+) -> Option<()> {
+    if let Some(position) = slot {
+        request.bind_album_slot(position)?;
+    }
+    for link in std::iter::once(&hit.link).chain(&hit.sources) {
+        if link.kind != hit.link.kind || link.platform != "musicbrainz" {
+            continue;
+        }
+        if CatalogSource::from_link(link) != Some(CatalogSource::MusicBrainz) {
+            return None;
+        }
+        let url = crate::model::parse_https(&link.url, None)?;
+        let scheme = match url.path_segments()?.next()? {
+            "recording" => IdentityScheme::RecordingMbid,
+            "release" => IdentityScheme::ReleaseMbid,
+            "release-group" => IdentityScheme::ReleaseGroupMbid,
+            _ => continue,
+        };
+        request.bind_identity(slot, scheme, &link.id)?;
+    }
+    for (scheme, value) in &hit.identities {
+        request.bind_identity(slot, *scheme, value)?;
+    }
+    Some(())
 }
 
 struct PublicDisplay<'a> {
@@ -651,8 +685,19 @@ impl MainView {
             if related
                 && target.link.kind == ObjectKind::Track
                 && !limited_hit(&target)
-                && let Some(request) = original(&target)
+                && let Some(mut request) = original(&target)
             {
+                if target.disc_track.is_some()
+                    && let Some(page) = view
+                        .music
+                        .public_detail
+                        .as_ref()
+                        .and_then(|r| r.as_ref().ok())
+                    && page.item.link.kind == ObjectKind::Album
+                    && bind_public_identity(&mut request, &page.item, None).is_none()
+                {
+                    return;
+                }
                 view.listen_original(request, window, cx);
                 return;
             }

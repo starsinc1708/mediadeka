@@ -3,7 +3,7 @@ use std::{fs::File, io::BufReader, path::Path, sync::atomic::AtomicBool};
 use crate::{
     acquisition::{self, OpenDownload},
     model::SearchQuery,
-    music::ObjectKind,
+    music::{ObjectKind, identity::IdentityScheme},
     playback::QueueEntry,
     playlist::{Media, PlaylistKey, PlaylistTrack},
     storage::{
@@ -24,6 +24,7 @@ pub(super) struct Selection {
 pub(super) enum Problem {
     Ambiguous,
     Unavailable,
+    Download(String),
 }
 
 type Result<T> = std::result::Result<T, Problem>;
@@ -49,17 +50,57 @@ impl OriginalRequest {
             }
     }
 
-    fn accepts_tags(&self, tags: &NativeTrackMetadata) -> bool {
+    pub(in crate::ui) fn accepts_tags(&self, tags: &NativeTrackMetadata) -> bool {
+        use IdentityScheme::{RecordingMbid, ReleaseGroupMbid, ReleaseMbid, ReleaseTrackMbid};
+        if let Some((disc, number)) = self.ids.position
+            && (tags.disc_number.is_some_and(|actual| actual != disc)
+                || tags.track_number.is_some_and(|actual| actual != number))
+        {
+            return false;
+        }
+        let slot = if self.kind == ObjectKind::Album {
+            tags.track_number
+                .map(|number| (tags.disc_number.unwrap_or(1), number))
+                .or_else(|| (self.track_count == Some(1)).then_some((1, 1)))
+        } else {
+            None
+        };
+        if !self.ids.album_slots.is_empty()
+            && slot.is_none_or(|position| !self.ids.album_slots.contains(&position))
+        {
+            return false;
+        }
+        if let (Some(expected), Some(actual)) = (self.ids.isrcs.get(&slot), &tags.isrc)
+            && !expected.contains(actual)
+        {
+            return false;
+        }
+        let mut release_confirmed = false;
+        for (position, scheme, value) in [
+            (None, ReleaseMbid, &tags.release_mbid),
+            (None, ReleaseGroupMbid, &tags.release_group_mbid),
+            (slot, RecordingMbid, &tags.recording_mbid),
+            (slot, ReleaseTrackMbid, &tags.release_track_mbid),
+        ] {
+            if let (Some(expected), Some(actual)) = (self.ids.mbids.get(&(position, scheme)), value)
+            {
+                if !expected.eq_ignore_ascii_case(actual) {
+                    return false;
+                }
+                release_confirmed |= scheme == ReleaseMbid;
+            }
+        }
         let date = tags.release_date.as_ref().or(tags.recording_date.as_ref());
         !tags.identity_conflict
             && self.year.is_none_or(|year| {
                 date.and_then(|date| date.get(..4)) == Some(year.to_string().as_str())
             })
-            && self.edition.as_deref().is_none_or(|edition| {
-                tags.album
-                    .as_deref()
-                    .is_some_and(|album| album.to_lowercase().contains(&edition.to_lowercase()))
-            })
+            && (release_confirmed
+                || self.edition.as_deref().is_none_or(|edition| {
+                    tags.album
+                        .as_deref()
+                        .is_some_and(|album| album.to_lowercase().contains(&edition.to_lowercase()))
+                }))
     }
 
     pub(super) fn local(&self) -> Result<Option<Selection>> {
@@ -191,7 +232,11 @@ impl OriginalRequest {
             }
             "queued" | "searching" | "resolving" | "downloading" | "paused" | "verifying"
             | "importing" => return Ok(None),
-            _ => return Err(Problem::Unavailable),
+            _ => {
+                return Err(Problem::Download(
+                    crate::ui::MainView::open_download_message(&job),
+                ));
+            }
         }
         let revision = job.manifest_revision;
         if revision <= 0 || job.attempt_id != revision {
