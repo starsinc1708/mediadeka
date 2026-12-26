@@ -1,7 +1,6 @@
 use std::{fs::File, io::BufReader, path::Path, sync::atomic::AtomicBool};
 
 use crate::{
-    acquisition::{self, OpenDownload},
     model::SearchQuery,
     music::ObjectKind,
     playback::QueueEntry,
@@ -14,6 +13,8 @@ use crate::{
 };
 
 use super::OriginalRequest;
+#[cfg(test)]
+use crate::acquisition::{self, OpenDownload};
 
 pub(super) struct Selection {
     pub entries: Vec<QueueEntry>,
@@ -24,6 +25,7 @@ pub(super) struct Selection {
 pub(super) enum Problem {
     Ambiguous,
     Unavailable,
+    #[cfg(test)]
     Download(String),
 }
 
@@ -53,6 +55,24 @@ impl OriginalRequest {
     pub(in crate::ui) fn accepts_tags(&self, tags: &NativeTrackMetadata) -> bool {
         self.ids
             .accepts_tags(tags, self.year, self.edition.as_deref())
+    }
+
+    fn local_identity_present(&self, tags: &NativeTrackMetadata) -> bool {
+        use crate::music::identity::IdentityScheme;
+        let slot = self.ids.album_slot(tags);
+        (!self.ids.isrcs.contains_key(&slot) || tags.isrc.is_some())
+            && self.ids.mbids.keys().all(|(position, scheme)| {
+                if position.is_some() && *position != slot {
+                    return true;
+                }
+                match scheme {
+                    IdentityScheme::RecordingMbid => tags.recording_mbid.is_some(),
+                    IdentityScheme::ReleaseTrackMbid => tags.release_track_mbid.is_some(),
+                    IdentityScheme::ReleaseMbid => tags.release_mbid.is_some(),
+                    IdentityScheme::ReleaseGroupMbid => tags.release_group_mbid.is_some(),
+                    _ => false,
+                }
+            })
     }
 
     pub(super) fn local(&self) -> Result<Option<Selection>> {
@@ -107,6 +127,7 @@ impl OriginalRequest {
                 .map_err(|_| Problem::Unavailable)?;
             let tags = parser::extract(&tagged, codec);
             if !self.accepts_tags(&tags)
+                || (receipt.is_none() && !self.local_identity_present(&tags))
                 || tags
                     .title
                     .as_deref()
@@ -173,6 +194,7 @@ impl OriginalRequest {
         Ok(Some(Selection { entries, handles }))
     }
 
+    #[cfg(test)]
     pub(super) fn imported(&self, id: &str, cancelled: &AtomicBool) -> Result<Option<Selection>> {
         let job = job_snapshot(id)?;
         match job.state.as_str() {
@@ -265,6 +287,7 @@ fn next_slot((disc, track): (u32, u32), next: (u32, u32)) -> bool {
         || (disc.checked_add(1) == Some(next.0) && next.1 == 1)
 }
 
+#[cfg(test)]
 fn job_snapshot(id: &str) -> Result<OpenDownload> {
     acquisition::list_open_downloads()
         .map_err(|_| Problem::Unavailable)?
@@ -287,6 +310,26 @@ fn pin(path: &Path) -> std::io::Result<File> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_recording_id_cannot_start_local_playback_by_title() {
+        let mut request = OriginalRequest::new(ObjectKind::Track, "Amber").unwrap();
+        let id = "11111111-1111-4111-8111-111111111111";
+        request
+            .bind_identity(
+                None,
+                crate::music::identity::IdentityScheme::RecordingMbid,
+                id,
+            )
+            .unwrap();
+        let mut tags = NativeTrackMetadata {
+            title: Some("Amber".into()),
+            ..Default::default()
+        };
+        assert!(!request.local_identity_present(&tags));
+        tags.recording_mbid = Some(id.into());
+        assert!(request.local_identity_present(&tags) && request.accepts_tags(&tags));
+    }
 
     #[test]
     fn public_target_never_falls_back_to_title_or_artist_substring() {

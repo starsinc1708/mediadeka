@@ -47,6 +47,9 @@ impl MainView {
             .when(pane.request.is_some() || bulk.is_some(), |section| {
                 section.child(self.acquisition_heading(cx))
             })
+            .when(pane.request.is_some(), |section| {
+                section.child(self.registered_original_picker(editable, cx))
+            })
             .children(bulk)
             .child(self.acquisition_queue(editable, cx))
             .child(self.acquisition_quality_preferences(editable, cx))
@@ -61,11 +64,31 @@ impl MainView {
         let editable = interactive && pane.task.is_none() && !pane.network.approving;
         presentation::subgroup(cx)
             .child(presentation::note(crate::tr!("acq.description"), cx))
-            .when(pane.request.is_some(), |section| {
-                section.child(self.acquisition_discovery(interactive, cx))
-            })
             .child(self.acquisition_network_catalogs(interactive, cx))
             .child(self.acquisition_sources(editable, true, cx))
+            .when(pane.request.is_some(), |section| {
+                section.child(self.acquisition_heading(cx))
+            })
+            .child(self.registered_original_picker(editable, cx))
+            .child(self.acquisition_queue(editable, cx))
+            .child(
+                action(
+                    self.glass_controls(cx),
+                    "acq-refresh".into(),
+                    crate::tr!("settings.storage.refresh"),
+                    711,
+                    editable,
+                )
+                .on_click(cx.listener(|view, _, _, cx| view.refresh_acquisition(cx))),
+            )
+    }
+
+    fn registered_original_picker(&self, editable: bool, cx: &Context<Self>) -> Div {
+        let pane = &self.acquisition;
+        presentation::stack()
+            .when(pane.request.is_some(), |section| {
+                section.child(self.acquisition_search_results(editable, cx))
+            })
             .when(pane.preview.is_some(), |section| {
                 section.child(self.acquisition_selection_anchor(cx))
             })
@@ -80,17 +103,6 @@ impl MainView {
             .when_some(pane.preview.as_deref(), |section, preview| {
                 section.child(self.acquisition_selection(preview, editable, cx))
             })
-            .child(self.acquisition_queue(editable, cx))
-            .child(
-                action(
-                    self.glass_controls(cx),
-                    "acq-refresh".into(),
-                    crate::tr!("settings.storage.refresh"),
-                    711,
-                    editable,
-                )
-                .on_click(cx.listener(|view, _, _, cx| view.refresh_acquisition(cx))),
-            )
     }
 
     fn acquisition_sources(&self, editable: bool, advanced: bool, cx: &Context<Self>) -> Div {

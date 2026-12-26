@@ -128,18 +128,6 @@ impl MainView {
         }
     }
 
-    fn queue_open_request(&mut self, cx: &mut Context<Self>) {
-        if let Some(request) = self.acquisition.request.as_ref() {
-            let query = request.query();
-            let ids = request.ids.clone();
-            let enqueued = std::time::Instant::now();
-            self.submit_open_download(
-                move || acquisition::queue_open_download(&query, &ids, enqueued).ok(),
-                cx,
-            );
-        }
-    }
-
     fn submit_open_download(
         &mut self,
         submit: impl FnOnce() -> Option<acquisition::OpenDownload> + Send + 'static,
@@ -222,11 +210,11 @@ impl MainView {
                         action(
                             glass,
                             "acq-open-request-download".into(),
-                            crate::tr!("acq.public-request-download"),
+                            crate::tr!("acq.find-magnet"),
                             1_347,
                             interactive,
                         )
-                        .on_click(cx.listener(|view, _, _, cx| view.queue_open_request(cx))),
+                        .on_click(cx.listener(|view, _, _, cx| view.start_original_search(cx))),
                     )
                     .child(
                         action(

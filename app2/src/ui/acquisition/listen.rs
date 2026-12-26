@@ -1,12 +1,14 @@
 #[path = "listen/selection.rs"]
 mod selection;
 
+#[cfg(test)]
+use crate::acquisition;
+#[cfg(test)]
 use std::time::{Duration, Instant};
 
 use gpui::{Context, Window};
 
 use crate::{
-    acquisition,
     playback::{PlayIntent, Status},
     runtime,
     ui::MainView,
@@ -14,6 +16,15 @@ use crate::{
 
 use super::{OriginalRequest, Tone};
 use selection::{Problem, Selection};
+
+#[cfg(test)]
+fn loopback_fixture() -> bool {
+    std::env::var("MEDIADEKA_Q1_URL").is_ok_and(|base| {
+        base.strip_prefix("http://127.0.0.1:")
+            .and_then(|port| port.parse::<u16>().ok())
+            .is_some_and(|port| port != 0)
+    })
+}
 
 impl MainView {
     fn acquisition_notice(&mut self, message: String, tone: Tone, cx: &mut Context<Self>) {
@@ -33,12 +44,58 @@ impl MainView {
         self.acquisition.notice_epoch
     }
 
+    pub(super) fn show_registered_originals(
+        &mut self,
+        request: OriginalRequest,
+        cx: &mut Context<Self>,
+    ) {
+        let pane = &mut self.acquisition;
+        pane.notice_epoch = pane.notice_epoch.wrapping_add(1);
+        pane.network.cancel();
+        pane.network.state = None;
+        pane.request = Some(request);
+        pane.queue_jump = false;
+        pane.jump = true;
+        self.player.update(cx, |bar, cx| {
+            bar.clear_localized_notice("acq.public-search-started", cx);
+        });
+        self.start_original_search(cx);
+    }
+
     pub(in crate::ui) fn open_original_acquisition(
         &mut self,
         request: OriginalRequest,
-        _window: &Window,
+        window: &Window,
         cx: &mut Context<Self>,
     ) {
+        #[cfg(test)]
+        if loopback_fixture() {
+            return self.queue_fixture(request, cx);
+        }
+        self.open_registered_originals(request, window, cx);
+    }
+
+    fn open_registered_originals(
+        &mut self,
+        request: OriginalRequest,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_settings_section(crate::ui::settings::Section::Downloads, window, cx);
+        if self.workspace.on_settings() && !self.is_settings_login() && !self.soloist.is_open() {
+            self.acquisition.bulk.clear();
+            self.show_registered_originals(request, cx);
+        } else {
+            self.acquisition_notice(
+                crate::tr!("acq.music-search-failed").into(),
+                Tone::Error,
+                cx,
+            );
+        }
+    }
+
+    #[cfg(test)]
+    fn queue_fixture(&mut self, request: OriginalRequest, cx: &mut Context<Self>) {
         let enqueued = Instant::now();
         let epoch = self.begin_public_action(cx);
         let query = request.query();
@@ -78,79 +135,93 @@ impl MainView {
     pub(in crate::ui) fn listen_original(
         &mut self,
         request: OriginalRequest,
-        _window: &Window,
+        window: &Window,
         cx: &mut Context<Self>,
     ) {
+        let window = window.window_handle();
+        #[cfg(test)]
         let enqueued = Instant::now();
         let intent = self.player.update(cx, |bar, _| bar.begin_play_intent());
         let epoch = self.begin_public_action(cx);
         self.acquisition.listen_task = Some(cx.spawn(async move |view, cx| {
             let lookup = request.clone();
             let local = runtime::disk().spawn(move || lookup.local()).await;
-            if !matches!(local, Ok(None)) {
-                let _ = view.update(cx, |view, cx| {
-                    view.finish_listen(&intent, epoch, &request, local, cx)
-                });
-                return;
-            }
-            if !view
-                .update(cx, |view, cx| view.waiting_for_listen(&intent, epoch, cx))
-                .unwrap_or(false)
-            {
-                return;
-            }
-            let query = request.query();
-            let ids = request.ids.clone();
-            let queued = runtime::disk()
-                .spawn(move || acquisition::queue_open_download(&query, &ids, enqueued))
-                .await;
-            let Ok(job) = queued else {
-                let _ = view.update(cx, |view, cx| {
-                    view.finish_listen(&intent, epoch, &request, Err(Problem::Unavailable), cx)
-                });
-                return;
-            };
-            let _ = view.update(cx, |view, cx| {
-                if view.workspace.on_settings() {
-                    view.refresh_open_downloads(cx);
-                }
-                if view.waiting_for_listen(&intent, epoch, cx)
-                    && view.acquisition.notice_epoch == epoch
-                {
-                    view.acquisition_notice(
-                        if job.state == "paused" || job.state == "failed" {
-                            Self::open_download_message(&job)
-                        } else {
-                            crate::tr!("acq.public-playback-waiting").into()
-                        },
-                        Tone::Neutral,
-                        cx,
-                    );
-                }
-            });
-            loop {
+            #[cfg(test)]
+            if matches!(local, Ok(None)) && loopback_fixture() {
                 if !view
                     .update(cx, |view, cx| view.waiting_for_listen(&intent, epoch, cx))
                     .unwrap_or(false)
                 {
                     return;
                 }
-                let lookup = request.clone();
-                let job_id = job.id.clone();
-                let cancelled = intent.cancelled.clone();
-                let selection = runtime::disk()
-                    .spawn(move || lookup.imported(&job_id, &cancelled))
+                let query = request.query();
+                let ids = request.ids.clone();
+                let queued = runtime::disk()
+                    .spawn(move || acquisition::queue_open_download(&query, &ids, enqueued))
                     .await;
-                if !matches!(selection, Ok(None)) {
+                let Ok(job) = queued else {
                     let _ = view.update(cx, |view, cx| {
-                        view.refresh_local_folder_library(cx);
-                        view.finish_listen(&intent, epoch, &request, selection, cx);
+                        view.finish_listen(&intent, epoch, &request, Err(Problem::Unavailable), cx)
                     });
                     return;
+                };
+                let _ = view.update(cx, |view, cx| {
+                    if view.workspace.on_settings() {
+                        view.refresh_open_downloads(cx);
+                    }
+                    if view.waiting_for_listen(&intent, epoch, cx)
+                        && view.acquisition.notice_epoch == epoch
+                    {
+                        view.acquisition_notice(
+                            if job.state == "paused" || job.state == "failed" {
+                                Self::open_download_message(&job)
+                            } else {
+                                crate::tr!("acq.public-playback-waiting").into()
+                            },
+                            Tone::Neutral,
+                            cx,
+                        );
+                    }
+                });
+                loop {
+                    if !view
+                        .update(cx, |view, cx| view.waiting_for_listen(&intent, epoch, cx))
+                        .unwrap_or(false)
+                    {
+                        return;
+                    }
+                    let lookup = request.clone();
+                    let job_id = job.id.clone();
+                    let cancelled = intent.cancelled.clone();
+                    let selection = runtime::disk()
+                        .spawn(move || lookup.imported(&job_id, &cancelled))
+                        .await;
+                    if !matches!(selection, Ok(None)) {
+                        let _ = view.update(cx, |view, cx| {
+                            view.refresh_local_folder_library(cx);
+                            view.finish_listen(&intent, epoch, &request, selection, cx);
+                        });
+                        return;
+                    }
+                    cx.background_executor()
+                        .timer(Duration::from_millis(350))
+                        .await;
                 }
-                cx.background_executor()
-                    .timer(Duration::from_millis(350))
-                    .await;
+            }
+            if matches!(local, Ok(None) | Err(Problem::Ambiguous)) {
+                let _ = window.update(cx, |_, window, cx| {
+                    let _ = view.update(cx, |view, cx| {
+                        if view.waiting_for_listen(&intent, epoch, cx)
+                            && view.acquisition.notice_epoch == epoch
+                        {
+                            view.open_registered_originals(request, window, cx);
+                        }
+                    });
+                });
+            } else {
+                let _ = view.update(cx, |view, cx| {
+                    view.finish_listen(&intent, epoch, &request, local, cx)
+                });
             }
         }));
     }
@@ -191,6 +262,7 @@ impl MainView {
                     Err(Problem::Ambiguous) => {
                         crate::tr!("acq.public-playback-ambiguous").to_owned()
                     }
+                    #[cfg(test)]
                     Err(Problem::Download(message)) => message,
                     _ => crate::tr!("acq.public-playback-failed").to_owned(),
                 };

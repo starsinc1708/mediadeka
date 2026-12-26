@@ -64,6 +64,11 @@ impl MainView {
             crate::tr!("acq.music-options-note"),
             cx,
         ));
+        if let Some(request) = &pane.request {
+            section = section
+                .child(presentation::note(request.caption(), cx))
+                .child(presentation::note(crate::tr!("acq.music-intro"), cx));
+        }
         section = match &pane.search {
             None | Some(SearchState::Pending) => section.child(presentation::state(
                 "acq-search-pending",
@@ -182,7 +187,6 @@ impl MainView {
                         )
                         .on_click(cx.listener(|view, _, _, cx| {
                             view.start_original_search(cx);
-                            view.start_network_catalog_search(cx);
                         })),
                     )
                 },
