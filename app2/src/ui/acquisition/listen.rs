@@ -1,7 +1,7 @@
 #[path = "listen/selection.rs"]
 mod selection;
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{Context, Window};
 
@@ -39,11 +39,12 @@ impl MainView {
         _window: &Window,
         cx: &mut Context<Self>,
     ) {
+        let enqueued = Instant::now();
         let epoch = self.begin_public_action(cx);
         let query = request.query();
         cx.spawn(async move |view, cx| {
             let result = runtime::disk()
-                .spawn(move || acquisition::queue_open_download(&query))
+                .spawn(move || acquisition::queue_open_download(&query, enqueued))
                 .await;
             let _ = view.update(cx, |view, cx| {
                 if result.is_ok() && view.workspace.on_settings() {
@@ -53,9 +54,13 @@ impl MainView {
                     return;
                 }
                 match result {
-                    Ok(_) => view.acquisition_notice(
-                        crate::trf!("acq.public-download-queued", name = request.title()),
-                        Tone::Neutral,
+                    Ok(download) => view.acquisition_notice(
+                        Self::open_download_message(&download),
+                        if download.state == "failed" {
+                            Tone::Error
+                        } else {
+                            Tone::Neutral
+                        },
                         cx,
                     ),
                     Err(_) => view.acquisition_notice(
@@ -75,6 +80,7 @@ impl MainView {
         _window: &Window,
         cx: &mut Context<Self>,
     ) {
+        let enqueued = Instant::now();
         let intent = self.player.update(cx, |bar, _| bar.begin_play_intent());
         let epoch = self.begin_public_action(cx);
         self.acquisition.listen_task = Some(cx.spawn(async move |view, cx| {
@@ -94,7 +100,7 @@ impl MainView {
             }
             let query = request.query();
             let queued = runtime::disk()
-                .spawn(move || acquisition::queue_open_download(&query))
+                .spawn(move || acquisition::queue_open_download(&query, enqueued))
                 .await;
             let Ok(job) = queued else {
                 let _ = view.update(cx, |view, cx| {
@@ -110,7 +116,11 @@ impl MainView {
                     && view.acquisition.notice_epoch == epoch
                 {
                     view.acquisition_notice(
-                        crate::tr!("acq.public-playback-waiting").into(),
+                        if job.state == "paused" || job.state == "failed" {
+                            Self::open_download_message(&job)
+                        } else {
+                            crate::tr!("acq.public-playback-waiting").into()
+                        },
                         Tone::Neutral,
                         cx,
                     );
@@ -175,13 +185,15 @@ impl MainView {
         let selection = match selection {
             Ok(Some(selection)) => selection,
             result => {
-                let message = if matches!(result, Err(Problem::Ambiguous)) {
-                    crate::tr!("acq.public-playback-ambiguous")
-                } else {
-                    crate::tr!("acq.public-playback-failed")
+                let message = match result {
+                    Err(Problem::Ambiguous) => {
+                        crate::tr!("acq.public-playback-ambiguous").to_owned()
+                    }
+                    Err(Problem::Download(message)) => message,
+                    _ => crate::tr!("acq.public-playback-failed").to_owned(),
                 };
                 if self.acquisition.notice_epoch == epoch {
-                    self.acquisition_notice(message.into(), Tone::Error, cx);
+                    self.acquisition_notice(message, Tone::Error, cx);
                 }
                 return;
             }

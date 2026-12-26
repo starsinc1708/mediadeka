@@ -224,7 +224,15 @@ impl MainView {
                         {
                             return None;
                         }
-                        request.with_track_count(count)
+                        let mut request = request.with_track_count(count);
+                        for row in page
+                            .related
+                            .iter()
+                            .filter(|row| row.link.kind == ObjectKind::Track)
+                        {
+                            super::bind_public_identity(&mut request, row, row.disc_track)?;
+                        }
+                        request
                     }
                     _ => return None,
                 };

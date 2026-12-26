@@ -22,7 +22,7 @@ mod storage_quota;
 mod view;
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     path::PathBuf,
     sync::Arc,
     time::{Duration, Instant},
@@ -36,7 +36,10 @@ use crate::{
         self, Action, Preview, SavedCatalog, TorrentSearchHit, TorrentSearchQuery,
         quality::selection::VersionPolicy,
     },
-    music::ObjectKind,
+    music::{
+        ObjectKind,
+        identity::{IdentityScheme, normalize_isrc, normalize_mbid},
+    },
     playlist::PlaylistTrack,
     runtime,
     storage::Store,
@@ -60,9 +63,20 @@ fn search_field(value: &str) -> Option<String> {
     (!value.is_empty()).then(|| value.to_owned())
 }
 
+type Slot = (u32, u32);
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+struct TargetIds {
+    mbids: BTreeMap<(Option<Slot>, IdentityScheme), String>,
+    isrcs: BTreeMap<Option<Slot>, BTreeSet<String>>,
+    position: Option<Slot>,
+    album_slots: BTreeSet<Slot>,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::ui) struct OriginalRequest {
     kind: ObjectKind,
+    ids: Arc<TargetIds>,
     exact_metadata: bool,
     track_count: Option<usize>,
     title: String,
@@ -83,6 +97,7 @@ impl OriginalRequest {
         let label = search_field(title)?;
         Some(Self {
             kind,
+            ids: Arc::default(),
             exact_metadata: label == title.trim(),
             track_count: None,
             title: label,
@@ -124,6 +139,45 @@ impl OriginalRequest {
         Self::new(ObjectKind::Track, &track.title).map(|request| {
             request.with_metadata(Some(&track.artist), track.album.as_deref(), None, None)
         })
+    }
+
+    pub(in crate::ui) fn bind_position(&mut self, position: Slot) {
+        Arc::make_mut(&mut self.ids).position = Some(position);
+    }
+
+    pub(in crate::ui) fn bind_album_slot(&mut self, position: Slot) -> Option<()> {
+        Arc::make_mut(&mut self.ids)
+            .album_slots
+            .insert(position)
+            .then_some(())
+    }
+
+    pub(in crate::ui) fn bind_identity(
+        &mut self,
+        slot: Option<Slot>,
+        scheme: IdentityScheme,
+        value: &str,
+    ) -> Option<()> {
+        let slot = match scheme {
+            IdentityScheme::Isrc => {
+                Arc::make_mut(&mut self.ids)
+                    .isrcs
+                    .entry(slot)
+                    .or_default()
+                    .insert(normalize_isrc(value)?);
+                return Some(());
+            }
+            IdentityScheme::RecordingMbid | IdentityScheme::ReleaseTrackMbid => slot,
+            IdentityScheme::ReleaseMbid | IdentityScheme::ReleaseGroupMbid => None,
+            _ => return Some(()),
+        };
+        let id = normalize_mbid(value)?;
+        let key = (slot, scheme);
+        if let Some(expected) = self.ids.mbids.get(&key) {
+            return (expected == &id).then_some(());
+        }
+        Arc::make_mut(&mut self.ids).mbids.insert(key, id);
+        Some(())
     }
 
     pub(in crate::ui) fn with_track_count(mut self, count: usize) -> Self {
