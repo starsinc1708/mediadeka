@@ -9,6 +9,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub(crate) enum Shelf {
     Top,
     Similar,
+    Artwork,
+    Albums,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -17,6 +19,8 @@ pub(crate) struct Discovery {
     pub(crate) similar: Option<&'static str>,
     pub(crate) top_error: Option<CatalogError>,
     pub(crate) similar_error: Option<CatalogError>,
+    pub(crate) artwork_error: Option<CatalogError>,
+    pub(crate) albums_error: Option<CatalogError>,
 }
 
 fn address(item: &CatalogHit, source: CatalogSource) -> Option<&PublicLink> {
@@ -29,39 +33,34 @@ fn address(item: &CatalogHit, source: CatalogSource) -> Option<&PublicLink> {
     links.all(|link| link.id == first.id).then_some(first)
 }
 
-pub(super) fn artist(page: &mut CatalogDetail, market: &str, stop: &AtomicBool) {
-    refresh_shelf(page, Shelf::Similar, market, stop);
-    if stop.load(Ordering::Acquire) {
-        return;
-    }
-    if page.item.artwork.is_none()
-        && let Some(link) = address(&page.item, CatalogSource::Deezer)
-        && let Ok(rows) = cache::search(
+fn portrait(page: &mut CatalogDetail, market: &str, stop: &AtomicBool) -> CatalogResult<()> {
+    if let Some(link) = address(&page.item, CatalogSource::Deezer) {
+        let rows = cache::search(
             CatalogSource::Deezer,
             ObjectKind::Artist,
             &page.item.title,
             market,
             stop,
-        )
-        && let Some(found) = rows.iter().find(|row| row.link.same_address(link))
-    {
-        page.item.artwork = found.artwork.clone();
+        )?;
+        if let Some(found) = rows.iter().find(|row| row.link.same_address(link)) {
+            page.item.artwork = found.artwork.clone();
+        }
     }
-    if let Some(link) = address(&page.item, CatalogSource::ITunes)
-        && let Ok(albums) = itunes_catalog::artist_albums(&link.id, market, stop)
-    {
-        for album in albums {
-            if let Some(row) = page
-                .related
-                .iter_mut()
-                .find(|row| row.link.same_address(&album.link))
-            {
-                row.artwork = row.artwork.take().or(album.artwork);
-                row.year = row.year.or(album.year);
-                row.release_kind = row.release_kind.or(album.release_kind);
-            } else if page.related.len() < super::pages::DETAIL_LIMIT {
-                page.related.push(album);
-            }
+    Ok(())
+}
+
+fn merge_albums(page: &mut CatalogDetail, albums: Vec<CatalogHit>) {
+    for album in albums {
+        if let Some(row) = page
+            .related
+            .iter_mut()
+            .find(|row| row.link.same_address(&album.link))
+        {
+            row.artwork = row.artwork.take().or(album.artwork);
+            row.year = row.year.or(album.year);
+            row.release_kind = row.release_kind.or(album.release_kind);
+        } else if page.related.len() < super::pages::DETAIL_LIMIT {
+            page.related.push(album);
         }
     }
 }
@@ -158,36 +157,157 @@ fn replace(page: &mut CatalogDetail, kind: ObjectKind, rows: Vec<CatalogHit>) {
     }
 }
 
-pub(crate) fn retry_shelf(page: &mut CatalogDetail, shelf: Shelf, market: &str, stop: &AtomicBool) {
-    if shelf == Shelf::Similar
-        && let Some(link) = address(&page.item, CatalogSource::MusicBrainz)
-    {
-        cache::forget_similar(link);
+impl Shelf {
+    pub(crate) fn for_page(page: &CatalogDetail) -> impl Iterator<Item = Self> + '_ {
+        let kind = page.item.link.kind;
+        [Self::Similar, Self::Top, Self::Artwork, Self::Albums]
+            .into_iter()
+            .filter(move |shelf| match shelf {
+                Self::Similar => {
+                    matches!(kind, ObjectKind::Artist | ObjectKind::Track)
+                        && (address(&page.item, CatalogSource::MusicBrainz).is_some()
+                            || kind == ObjectKind::Artist
+                                && address(&page.item, CatalogSource::Deezer).is_some())
+                }
+                Self::Top => kind == ObjectKind::Artist,
+                Self::Artwork => {
+                    kind == ObjectKind::Album
+                        || page.item.artwork.is_none()
+                            && (kind == ObjectKind::Track
+                                || kind == ObjectKind::Artist
+                                    && address(&page.item, CatalogSource::Deezer).is_some())
+                }
+                Self::Albums => {
+                    kind == ObjectKind::Artist
+                        && address(&page.item, CatalogSource::ITunes).is_some()
+                }
+            })
     }
-    let market = super::region_key(market);
-    refresh_shelf(page, shelf, &market, stop);
-    if !stop.load(Ordering::Acquire) && shelf == Shelf::Similar {
-        super::attach_canonical(
-            page.related
-                .iter_mut()
-                .filter(|hit| hit.link.kind == ObjectKind::Artist),
-            &market,
-        );
+
+    pub(crate) fn input(self, page: &CatalogDetail) -> CatalogDetail {
+        let related = match self {
+            Self::Top => page
+                .related
+                .iter()
+                .filter(|row| matches!(row.link.kind, ObjectKind::Album | ObjectKind::Track))
+                .cloned()
+                .collect(),
+            _ => Vec::new(),
+        };
+        CatalogDetail {
+            item: page.item.clone(),
+            related,
+            partial: page.partial,
+        }
+    }
+
+    pub(crate) fn load(self, page: &mut CatalogDetail, force: bool, stop: &AtomicBool) {
+        if stop.load(Ordering::Acquire) {
+            return;
+        }
+        let market = super::region_key(&crate::model::region());
+        match self {
+            Self::Top => top(page, &market, stop),
+            Self::Similar => {
+                if force && let Some(link) = address(&page.item, CatalogSource::MusicBrainz) {
+                    cache::forget_similar(link);
+                }
+                similar(page, &market, stop);
+                if !stop.load(Ordering::Acquire) {
+                    super::attach_canonical(
+                        page.related
+                            .iter_mut()
+                            .filter(|hit| hit.link.kind == ObjectKind::Artist),
+                        &market,
+                    );
+                }
+            }
+            Self::Albums => {
+                page.item.discovery.get_or_insert_default().albums_error = None;
+                if let Some(link) = address(&page.item, CatalogSource::ITunes) {
+                    match itunes_catalog::artist_albums(&link.id, &market, stop) {
+                        Ok(albums) => page.related = albums,
+                        Err(error) => {
+                            page.item.discovery.get_or_insert_default().albums_error = Some(error)
+                        }
+                    }
+                }
+                if !stop.load(Ordering::Acquire) {
+                    super::attach_canonical(page.related.iter_mut(), &market);
+                }
+            }
+            Self::Artwork => {
+                let result = if page.item.link.kind == ObjectKind::Artist {
+                    portrait(page, &market, stop)
+                } else {
+                    super::enrich_cover(page, &market, stop)
+                };
+                page.item.discovery.get_or_insert_default().artwork_error = result.err();
+            }
+        }
+    }
+
+    pub(crate) fn apply(self, current: &mut CatalogDetail, result: Option<CatalogDetail>) {
+        let Some(mut page) = result else {
+            let error = Some(CatalogError::Temporary(std::time::Duration::from_secs(1)));
+            match self {
+                Self::Top => current.item.discovery.get_or_insert_default().top_error = error,
+                Self::Similar => {
+                    current.item.discovery.get_or_insert_default().similar_error = error
+                }
+                Self::Artwork => {
+                    current.item.discovery.get_or_insert_default().artwork_error = error
+                }
+                Self::Albums => current.item.discovery.get_or_insert_default().albums_error = error,
+            }
+            return;
+        };
+        if !current.item.link.same_address(&page.item.link) {
+            return;
+        }
+        let kind = match self {
+            Self::Artwork => {
+                current.item.discovery.get_or_insert_default().artwork_error =
+                    page.item.discovery.and_then(|d| d.artwork_error);
+                if let Some(artwork) = page.item.artwork {
+                    if current.item.link.kind == ObjectKind::Album {
+                        for row in &mut current.related {
+                            if row.link.kind == ObjectKind::Track && row.artwork.is_none() {
+                                row.artwork = Some(artwork.clone());
+                            }
+                        }
+                    }
+                    current.item.artwork = Some(artwork);
+                }
+                return;
+            }
+            Self::Albums => {
+                current.item.discovery.get_or_insert_default().albums_error =
+                    page.item.discovery.and_then(|d| d.albums_error);
+                merge_albums(current, page.related);
+                return;
+            }
+            Self::Top => {
+                let source = page.item.discovery.take().unwrap_or_default();
+                let target = current.item.discovery.get_or_insert_default();
+                target.top = source.top;
+                target.top_error = source.top_error;
+                ObjectKind::Track
+            }
+            Self::Similar => {
+                let source = page.item.discovery.take().unwrap_or_default();
+                let target = current.item.discovery.get_or_insert_default();
+                target.similar = source.similar;
+                target.similar_error = source.similar_error;
+                page.item.link.kind
+            }
+        };
+        page.related.retain(|row| row.link.kind == kind);
+        replace(current, kind, page.related);
     }
 }
 
-pub(super) fn refresh_shelf(
-    page: &mut CatalogDetail,
-    shelf: Shelf,
-    market: &str,
-    stop: &AtomicBool,
-) {
-    if stop.load(Ordering::Acquire) {
-        return;
-    }
-    if shelf == Shelf::Top {
-        return top(page, market, stop);
-    }
+fn similar(page: &mut CatalogDetail, market: &str, stop: &AtomicBool) {
     let kind = page.item.link.kind;
     if !matches!(kind, ObjectKind::Artist | ObjectKind::Track) {
         return;
@@ -227,6 +347,44 @@ pub(super) fn refresh_shelf(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn discovery_out_of_order_updates_and_retry_keep_other_shelves() {
+        let hit =
+            |url: &str| CatalogHit::new(crate::model::public_link(url).unwrap(), "Artist".into());
+        let mut current = CatalogDetail {
+            item: hit("https://www.deezer.com/artist/65"),
+            related: Vec::new(),
+            partial: false,
+        };
+        let mut similar = Shelf::Similar.input(&current);
+        let mut cover = Shelf::Artwork.input(&current);
+        let mut retry = Shelf::Top.input(&current);
+        similar.related.push(hit("https://www.deezer.com/artist/7"));
+        similar.item.discovery.get_or_insert_default().similar = Some("Deezer");
+        cover.item.artwork = Some("https://cdn-images.dzcdn.net/a.jpg".into());
+        Shelf::Similar.apply(&mut current, Some(similar));
+        Shelf::Top.apply(&mut current, None);
+        assert!(matches!(
+            current.item.discovery.as_ref().unwrap().top_error,
+            Some(CatalogError::Temporary(_))
+        ));
+        Shelf::Artwork.apply(&mut current, Some(cover));
+        apply_top(
+            &mut retry,
+            "US",
+            Ok(vec![hit("https://www.deezer.com/track/1")]),
+        );
+        Shelf::Top.apply(&mut current, Some(retry));
+        let state = current.item.discovery.as_ref().unwrap();
+        assert_eq!(state.similar, Some("Deezer"));
+        assert!(state.top_error.is_none());
+        assert_eq!(current.item.artwork_source(), Some("Deezer"));
+        assert_eq!(current.related.len(), 2);
+        assert_eq!(current.related[0].link.id, "7");
+        assert_eq!(current.related[1].link.id, "1");
+        assert!(!current.partial);
+    }
+
     #[test]
     fn discovery_denied_or_empty_top_never_promotes_search_results() {
         let hit = |url: &str| CatalogHit::new(crate::model::public_link(url).unwrap(), "V".into());

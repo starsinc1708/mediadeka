@@ -15,6 +15,7 @@ use gpui::{Context, Div, div, prelude::*, px};
 
 #[derive(Default)]
 pub(in crate::ui::music) struct NativePage {
+    pub(super) shelves: [Option<crate::ui::music::Request>; 4],
     pub(super) more: bool,
     incomplete: bool,
     saved_ms: Option<i64>,
@@ -22,12 +23,26 @@ pub(in crate::ui::music) struct NativePage {
 }
 
 impl NativePage {
-    pub(super) fn from_snapshot(s: &NativeCatalogSnapshot) -> Self {
+    pub(super) fn info(s: &NativeCatalogSnapshot) -> (bool, bool, i64) {
+        (
+            s.next_offset.is_some(),
+            s.refresh_incomplete,
+            s.fetched_at_ms,
+        )
+    }
+
+    pub(super) fn same_snapshot(&self, info: Option<(bool, bool, i64)>) -> bool {
+        info.is_some_and(|(more, incomplete, time)| {
+            self.more == more && self.incomplete == incomplete && self.saved_ms == Some(time)
+        })
+    }
+
+    pub(super) fn from_info((more, incomplete, time): (bool, bool, i64)) -> Self {
         Self {
-            more: s.next_offset.is_some(),
-            incomplete: s.refresh_incomplete,
-            saved_ms: Some(s.fetched_at_ms),
-            error: None,
+            more,
+            incomplete,
+            saved_ms: Some(time),
+            ..Default::default()
         }
     }
     pub(super) fn cached(link: &PublicLink) -> Option<NativeCatalogSnapshot> {
@@ -63,7 +78,10 @@ impl MainView {
                 }
                 match result {
                     Ok(mut snapshot) => {
-                        view.music.native_page = NativePage::from_snapshot(&snapshot);
+                        let mut next = NativePage::from_info(NativePage::info(&snapshot));
+                        next.shelves = std::mem::take(&mut view.music.native_page.shelves);
+                        next.shelves[independent::Shelf::Albums as usize] = None;
+                        view.music.native_page = next;
                         if snapshot.detail.item.link.kind == crate::model::ObjectKind::Artist
                             && let Some(Ok(current)) = &view.music.public_detail
                             && current.item.link == snapshot.detail.item.link

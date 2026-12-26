@@ -2,7 +2,7 @@ mod cache;
 mod discovery;
 #[cfg(all(test, windows, feature = "capture"))]
 pub(crate) use cache::seed_q1_detail;
-pub(crate) use discovery::{Shelf, retry_shelf};
+pub(crate) use discovery::Shelf;
 mod native;
 pub(crate) use native::refresh_native_catalog;
 pub(crate) mod pages;
@@ -328,30 +328,10 @@ pub(crate) fn detail(
     region: &str,
     stop: &AtomicBool,
 ) -> CatalogResult<CatalogDetail> {
-    detail_progressive(link, region, stop, |_| {})
-}
-
-pub(crate) fn detail_progressive(
-    link: &PublicLink,
-    region: &str,
-    stop: &AtomicBool,
-    mut publish: impl FnMut(&CatalogDetail),
-) -> CatalogResult<CatalogDetail> {
     let source = CatalogSource::from_link(link).ok_or(CatalogError::Missing)?;
     let market = region_key(region);
     let mut page = cache::detail(source, link, &market, stop)?;
     if stop.load(Ordering::Relaxed) {
-        return Err(CatalogError::Cancelled);
-    }
-    publish(&page);
-    if page.item.link.kind == ObjectKind::Artist {
-        discovery::refresh_shelf(&mut page, Shelf::Top, &market, stop);
-        if !stop.load(Ordering::Acquire) {
-            publish(&page);
-        }
-    }
-    enrich_artwork(&mut page, &market, stop);
-    if stop.load(Ordering::Acquire) {
         return Err(CatalogError::Cancelled);
     }
     attach_canonical(
@@ -369,46 +349,23 @@ fn norm_title(value: &str) -> String {
         .collect()
 }
 
-fn enrich_artwork(page: &mut CatalogDetail, market: &str, stop: &AtomicBool) {
-    match page.item.link.kind {
-        ObjectKind::Artist => discovery::artist(page, market, stop),
-        ObjectKind::Album => enrich_album(page, market, stop),
-        ObjectKind::Track => {
-            enrich_cover(page, market, stop);
-            discovery::refresh_shelf(page, discovery::Shelf::Similar, market, stop);
-        }
-        _ => {}
-    }
-}
-
-fn enrich_album(page: &mut CatalogDetail, market: &str, stop: &AtomicBool) {
-    enrich_cover(page, market, stop);
-    if let Some(artwork) = &page.item.artwork {
-        for row in &mut page.related {
-            if row.link.kind == ObjectKind::Track && row.artwork.is_none() {
-                row.artwork = Some(artwork.clone());
-            }
-        }
-    }
-}
-
-fn enrich_cover(page: &mut CatalogDetail, market: &str, stop: &AtomicBool) {
+fn enrich_cover(page: &mut CatalogDetail, market: &str, stop: &AtomicBool) -> CatalogResult<()> {
     let item = &page.item;
     if item.artwork.is_some() || stop.load(Ordering::Acquire) {
-        return;
+        return Ok(());
     }
     let Some(artist) = item.artists.first() else {
-        return;
+        return Ok(());
     };
     let query = format!("{artist} {}", item.title);
-    if let Ok(rows) = cache::search(CatalogSource::ITunes, item.link.kind, &query, market, stop) {
-        let mut matches = rows.iter().filter(|row| cover_matches(item, row));
-        if let Some(row) = matches.next()
-            && matches.next().is_none()
-        {
-            page.item.artwork = row.artwork.clone();
-        }
+    let rows = cache::search(CatalogSource::ITunes, item.link.kind, &query, market, stop)?;
+    let mut matches = rows.iter().filter(|row| cover_matches(item, row));
+    if let Some(row) = matches.next()
+        && matches.next().is_none()
+    {
+        page.item.artwork = row.artwork.clone();
     }
+    Ok(())
 }
 
 fn cover_matches(seed: &CatalogHit, row: &CatalogHit) -> bool {
