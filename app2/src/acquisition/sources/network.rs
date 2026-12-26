@@ -5,6 +5,8 @@ pub(crate) use archive_discovery::{ArchiveTorrentHit, search_archive_torrents};
 mod http;
 pub(super) use http::public_agent;
 mod knaben;
+#[cfg(test)]
+mod loopback_mvp;
 mod open_download;
 mod open_index;
 mod open_sources;
@@ -14,7 +16,8 @@ pub(crate) use knaben::search_knaben_index;
 pub(crate) use public_index::PublicIndexHit;
 pub(crate) use torrent_search::{
     OpenDownload, OpenReleaseHit, list_open_downloads, queue_open_download, queue_open_magnet,
-    remove_open_download, search_open_releases, set_open_download_paused,
+    remove_open_download, resume_open_downloads, retry_open_download, search_open_releases,
+    set_open_download_paused,
 };
 mod package;
 mod torznab;

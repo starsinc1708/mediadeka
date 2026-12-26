@@ -56,9 +56,9 @@ pub(crate) use sources::{
     NetworkSearchResults, OpenDownload, OpenReleaseHit, PublicIndexHit, TorznabResults,
     approve_network_catalog_hit, list_network_catalogs, list_open_downloads, list_torznab_indexes,
     queue_open_download, queue_open_magnet, remove_network_catalog, remove_open_download,
-    remove_torznab_index, save_network_catalog, save_torznab_index, search_archive_torrents,
-    search_knaben_index, search_network_catalogs, search_open_releases, search_torrents_csv,
-    search_torznab_indexes, set_open_download_paused,
+    remove_torznab_index, resume_open_downloads, retry_open_download, save_network_catalog,
+    save_torznab_index, search_archive_torrents, search_knaben_index, search_network_catalogs,
+    search_open_releases, search_torrents_csv, search_torznab_indexes, set_open_download_paused,
 };
 pub(crate) use sources::{RegisteredLocator, SavedCatalog};
 pub(crate) use sources::{

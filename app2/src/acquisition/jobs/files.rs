@@ -21,7 +21,7 @@ fn plain_file(metadata: &Metadata) -> bool {
     !redirected(metadata) && metadata.is_file()
 }
 
-pub(super) fn private_dir(path: &Path) -> Result<PathBuf, String> {
+pub(in crate::acquisition) fn private_dir(path: &Path) -> Result<PathBuf, String> {
     let builder = fs::DirBuilder::new();
     #[cfg(unix)]
     let builder = {
@@ -54,7 +54,7 @@ pub(super) fn check_dirs(root: &Path, stage: &Path, library: &Path) -> Result<()
     Ok(())
 }
 
-pub(super) fn regular_if_present(path: &Path) -> Result<bool, String> {
+pub(in crate::acquisition) fn regular_if_present(path: &Path) -> Result<bool, String> {
     regular_metadata(fs::symlink_metadata(path))
 }
 
@@ -88,7 +88,7 @@ fn regular_metadata(metadata: io::Result<Metadata>) -> Result<bool, String> {
     }
 }
 
-pub(super) fn open_private(path: &Path) -> Result<File, String> {
+pub(in crate::acquisition) fn open_private(path: &Path) -> Result<File, String> {
     let mut options = OpenOptions::new();
     options.read(true).write(true);
     #[cfg(unix)]

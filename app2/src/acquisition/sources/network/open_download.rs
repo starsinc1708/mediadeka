@@ -1,427 +1,416 @@
+mod journal;
+#[cfg(test)]
+mod tests;
+mod transfer;
+
+use sha2::{Digest, Sha256};
 use std::{
-    borrow::Cow,
-    collections::{BTreeMap, BTreeSet},
-    path::{Path, PathBuf},
-    sync::{Arc, Mutex, OnceLock},
+    collections::HashMap,
+    fs,
+    io::Read,
+    path::{Component, Path},
+    sync::{
+        Arc, LazyLock, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
-use librqbit::{
-    AddTorrent, AddTorrentOptions, AddTorrentResponse, ManagedTorrent, Session,
-    api::TorrentIdOrHash,
+use crate::{
+    acquisition::jobs::files::{private_dir, regular_if_present},
+    storage::{Store, import_receipt::ManifestItem},
 };
-use serde::{Deserialize, Serialize};
 
-use super::torrent_search::{OpenDownload, OpenServiceError};
+use super::{
+    TorrentSearchQuery, open_index,
+    torrent_search::{OpenDownload, OpenServiceError},
+};
+use journal::{Job, Source};
 
-const PERSIST_FILE: &str = ".mediadeka-open-downloads.json";
-const STALL_TIMEOUT: Duration = Duration::from_secs(15);
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-struct Persisted {
-    id: String,
-    magnet: String,
-    name: String,
+fn err(e: impl std::fmt::Display) -> String {
+    e.to_string()
 }
 
-struct Entry {
-    handle: Arc<ManagedTorrent>,
-    magnet: String,
-    alternatives: Vec<String>,
-    cursor: usize,
-    paused: bool,
-    last_progress: u64,
-    last_progress_at: Instant,
+fn valid_magnet(value: &str) -> bool {
+    value.starts_with("magnet:?") && value.len() <= 4096 && !value.chars().any(char::is_control)
 }
 
-struct Registry {
-    session: Arc<Session>,
-    torrents: BTreeMap<String, Entry>,
-    folder: String,
-    imported: BTreeSet<String>,
+pub(super) fn search(
+    query: &TorrentSearchQuery,
+    start: Instant,
+) -> Result<OpenDownload, OpenServiceError> {
+    enqueue(query, Vec::new(), start)
 }
 
-static REGISTRY: OnceLock<Mutex<Option<Registry>>> = OnceLock::new();
-
-fn registry_lock() -> &'static Mutex<Option<Registry>> {
-    REGISTRY.get_or_init(|| Mutex::new(None))
+fn enqueue(
+    query: &TorrentSearchQuery,
+    sources: Vec<Source>,
+    start: Instant,
+) -> Result<OpenDownload, OpenServiceError> {
+    let store = Store::open_default().map_err(|e| OpenServiceError::Unavailable(err(e)))?;
+    submit(&store, query, sources, start).map_err(OpenServiceError::Unavailable)
 }
 
-fn output_folder() -> PathBuf {
-    std::env::var("MEDIADEKA_DOWNLOAD_DIR")
-        .ok()
-        .filter(|value| !value.trim().is_empty())
-        .map(PathBuf::from)
-        .or_else(|| {
-            crate::storage::Store::profile_directory()
-                .ok()
-                .map(|path| path.join("downloads"))
-        })
-        .unwrap_or_else(|| std::env::temp_dir().join("mediadeka-downloads"))
+fn submit(
+    store: &Store,
+    query: &TorrentSearchQuery,
+    sources: Vec<Source>,
+    start: Instant,
+) -> Result<OpenDownload, String> {
+    let (job, created) = journal::insert(store, query, sources)?;
+    let view = job.view.clone();
+    if created {
+        schedule(store.clone(), job, start)?;
+    }
+    Ok(view)
 }
 
-fn persist_path(folder: &str) -> PathBuf {
-    Path::new(folder).join(PERSIST_FILE)
+pub(super) fn queue_magnet(value: &str) -> Result<OpenDownload, OpenServiceError> {
+    let magnet = value.trim();
+    if !valid_magnet(magnet) {
+        return Err(OpenServiceError::Invalid("Invalid magnet".into()));
+    }
+    enqueue(
+        &TorrentSearchQuery::default(),
+        vec![Source::Magnet(magnet.into())],
+        Instant::now(),
+    )
 }
 
-fn save_persisted(registry: &Registry) {
-    let items: Vec<Persisted> = registry
-        .torrents
+#[cfg(test)]
+pub(super) fn queue_open_http(
+    query: &TorrentSearchQuery,
+    urls: &[String],
+    name: &str,
+    size: u64,
+) -> Result<OpenDownload, OpenServiceError> {
+    let sources = urls
         .iter()
-        .filter(|(_, entry)| !entry.magnet.is_empty())
-        .map(|(id, entry)| Persisted {
-            id: id.clone(),
-            magnet: entry.magnet.clone(),
-            name: entry.handle.name().unwrap_or_default(),
+        .map(|url| Source::Http {
+            url: url.clone(),
+            name: name.into(),
+            size,
         })
         .collect();
-    if let Ok(bytes) = serde_json::to_vec(&items) {
-        let _ = std::fs::create_dir_all(&registry.folder);
-        let _ = std::fs::write(persist_path(&registry.folder), bytes);
-    }
+    enqueue(query, sources, Instant::now())
 }
 
-fn load_persisted(folder: &str) -> Vec<Persisted> {
-    std::fs::read(persist_path(folder))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<Vec<Persisted>>(&bytes).ok())
-        .unwrap_or_default()
+pub(super) fn list() -> Result<Vec<OpenDownload>, String> {
+    let store = Store::open_default().map_err(err)?;
+    Ok(journal::read(&store, None)?
         .into_iter()
-        .filter(|item| {
-            item.magnet.starts_with("magnet:?")
-                && item.magnet.len() <= 4096
-                && !item.magnet.chars().any(char::is_control)
-        })
-        .take(256)
-        .collect()
+        .map(|job| job.view)
+        .collect())
 }
 
-fn add_magnet(
-    runtime: &tokio::runtime::Handle,
-    session: &Arc<Session>,
-    magnet: &str,
-) -> Result<(String, Arc<ManagedTorrent>), OpenServiceError> {
-    let owned = magnet.to_owned();
-    let options = AddTorrentOptions {
-        overwrite: true,
-        ..Default::default()
-    };
-    let session = session.clone();
-    let response = runtime
-        .block_on(async move {
-            session
-                .add_torrent(AddTorrent::Url(Cow::Owned(owned)), Some(options))
-                .await
-        })
-        .map_err(|error| {
-            OpenServiceError::Unavailable(format!("Could not add the torrent: {error}"))
-        })?;
-    match response {
-        AddTorrentResponse::Added(id, handle) | AddTorrentResponse::AlreadyManaged(id, handle) => {
-            Ok((id.to_string(), handle))
+pub(super) fn recover() -> Result<(), String> {
+    let store = Store::open_default().map_err(err)?;
+    journal::restore_legacy(&store)?;
+    for job in journal::read(&store, None)? {
+        if !matches!(job.view.state.as_str(), "paused" | "failed" | "finished") {
+            schedule(store.clone(), job, Instant::now())?;
         }
-        AddTorrentResponse::ListOnly(_) => Err(OpenServiceError::Invalid(
-            "Unexpected torrent response".into(),
-        )),
     }
-}
-
-fn with_session<T>(
-    work: impl FnOnce(&mut Registry, &tokio::runtime::Handle) -> Result<T, OpenServiceError>,
-) -> Result<T, OpenServiceError> {
-    let runtime = crate::runtime::async_handle()
-        .ok_or_else(|| OpenServiceError::Unavailable("Async runtime is unavailable".into()))?;
-    let mut guard = registry_lock()
-        .lock()
-        .map_err(|_| OpenServiceError::Unavailable("Download registry is poisoned".into()))?;
-    if guard.is_none() {
-        let folder = output_folder();
-        let session = runtime
-            .block_on(async { Session::new(folder.clone()).await })
-            .map_err(|error| {
-                OpenServiceError::Unavailable(format!("Could not start torrent session: {error}"))
-            })?;
-        let mut torrents = BTreeMap::new();
-        let persisted = load_persisted(&folder.to_string_lossy());
-        for item in persisted {
-            match add_magnet(&runtime, &session, &item.magnet) {
-                Ok((id, handle)) => {
-                    torrents.insert(
-                        id,
-                        Entry {
-                            handle,
-                            magnet: item.magnet,
-                            alternatives: Vec::new(),
-                            cursor: 0,
-                            paused: false,
-                            last_progress: 0,
-                            last_progress_at: Instant::now(),
-                        },
-                    );
-                }
-                Err(_) => continue,
-            }
-        }
-        *guard = Some(Registry {
-            session,
-            torrents,
-            folder: folder.to_string_lossy().into_owned(),
-            imported: BTreeSet::new(),
-        });
-    }
-    let registry = guard.as_mut().expect("registry initialized");
-    work(registry, &runtime)
-}
-
-fn to_open(id: &str, entry: &Entry, folder: &str, imported: bool) -> OpenDownload {
-    let handle = &entry.handle;
-    let stats = handle.stats();
-    let total = stats.total_bytes;
-    let progress = if total > 0 {
-        stats.progress_bytes as f64 * 100.0 / total as f64
-    } else {
-        0.0
-    };
-    let state = if stats.finished {
-        "finished".to_owned()
-    } else if entry.paused {
-        "paused".to_owned()
-    } else {
-        stats.state.to_string()
-    };
-    let download_rate = if entry.paused {
-        0
-    } else {
-        stats
-            .live
-            .as_ref()
-            .map_or(0, |live| live.download_speed.as_bytes())
-    };
-    let (seeds, peers) = stats.live.as_ref().map_or((0, 0), |live| {
-        (
-            live.snapshot.peer_stats.live_seeders,
-            live.snapshot.peer_stats.live,
-        )
-    });
-    let name = handle.name().unwrap_or_default();
-    let files = if name.is_empty() {
-        Vec::new()
-    } else {
-        vec![name.clone()]
-    };
-    OpenDownload {
-        id: id.to_owned(),
-        name,
-        state,
-        progress,
-        downloaded_bytes: stats.progress_bytes,
-        total_bytes: total,
-        download_rate,
-        seeds,
-        peers,
-        save_path: folder.to_owned(),
-        files,
-        imported,
-    }
-}
-
-fn import_folder(folder: &str) -> Result<(), String> {
-    let path = Path::new(folder);
-    if !path.is_dir() {
-        return Ok(());
-    }
-    let store = crate::storage::Store::open_default().map_err(|error| error.to_string())?;
-    let cancelled = std::sync::atomic::AtomicBool::new(false);
-    let (id, _) = store
-        .connect_local_folder(path, &cancelled, |_| {})
-        .map_err(|error| error.to_string())?;
-    let _ = store.rescan_local_folder(id, path, &cancelled);
     Ok(())
 }
 
-fn check_stalled(registry: &mut Registry, runtime: &tokio::runtime::Handle) {
-    let now = Instant::now();
-    let mut replace: Vec<(String, String, Vec<String>)> = Vec::new();
-    for (id, entry) in registry.torrents.iter_mut() {
-        let stats = entry.handle.stats();
-        if stats.finished || entry.paused {
-            continue;
-        }
-        if stats.progress_bytes != entry.last_progress {
-            entry.last_progress = stats.progress_bytes;
-            entry.last_progress_at = now;
-            continue;
-        }
-        let seeds = stats
-            .live
-            .as_ref()
-            .map_or(0, |live| live.snapshot.peer_stats.live_seeders);
-        if seeds > 0
-            || now.duration_since(entry.last_progress_at) < STALL_TIMEOUT
-            || entry.cursor + 1 >= entry.alternatives.len()
-        {
-            continue;
-        }
-        entry.cursor += 1;
-        let Some(next) = entry.alternatives.get(entry.cursor).cloned() else {
-            continue;
-        };
-        replace.push((id.clone(), next, Vec::new()));
-    }
-    for (id, next, _) in replace {
-        let Some(entry) = registry.torrents.get(&id) else {
-            continue;
-        };
-        let old_handle = entry.handle.clone();
-        let alternatives = entry.alternatives.clone();
-        let cursor = entry.cursor;
-        let old_torrent = TorrentIdOrHash::Id(old_handle.id());
-        let session = registry.session.clone();
-        let _ = runtime.block_on(async { session.delete(old_torrent, false).await });
-        if let Ok((new_id, handle)) = add_magnet(runtime, &session, &next) {
-            registry.torrents.remove(&id);
-            registry.torrents.insert(
-                new_id,
-                Entry {
-                    handle,
-                    magnet: next,
-                    alternatives,
-                    cursor,
-                    paused: false,
-                    last_progress: 0,
-                    last_progress_at: Instant::now(),
-                },
-            );
-        }
-    }
-    save_persisted(registry);
+pub(super) fn set_paused(id: &str, paused: bool) -> Result<bool, String> {
+    change(
+        &Store::open_default().map_err(err)?,
+        id,
+        if paused { "pause" } else { "resume" },
+    )
 }
 
-pub(crate) fn queue_magnet_with(
-    magnet: &str,
-    alternatives: &[String],
-) -> Result<OpenDownload, OpenServiceError> {
-    let magnet = magnet.trim();
-    if !magnet.starts_with("magnet:?")
-        || magnet.len() > 4096
-        || magnet.chars().any(char::is_control)
-    {
-        return Err(OpenServiceError::Invalid(
-            "A valid magnet link is required".into(),
-        ));
+pub(super) fn retry(id: &str) -> Result<bool, String> {
+    change(&Store::open_default().map_err(err)?, id, "retry")
+}
+
+pub(super) fn remove(id: &str) -> Result<bool, String> {
+    let removed = journal::remove(&Store::open_default().map_err(err)?, id)?;
+    if removed {
+        cancel_before(id, i64::MAX);
     }
-    let cleaned: Vec<String> = alternatives
-        .iter()
-        .map(|item| item.trim())
-        .filter(|item| {
-            item.starts_with("magnet:?")
-                && item.len() <= 4096
-                && !item.chars().any(char::is_control)
-                && *item != magnet
-        })
-        .take(8)
-        .map(str::to_owned)
-        .collect();
-    with_session(|registry, runtime| {
-        let (id, handle) = add_magnet(runtime, &registry.session, magnet)?;
-        registry.torrents.insert(
-            id.clone(),
-            Entry {
-                handle: handle.clone(),
-                magnet: magnet.to_owned(),
-                alternatives: cleaned,
-                cursor: 0,
-                paused: false,
-                last_progress: 0,
-                last_progress_at: Instant::now(),
-            },
-        );
-        save_persisted(registry);
-        let entry = registry.torrents.get(&id).expect("inserted");
-        Ok(to_open(&id, entry, &registry.folder, false))
-    })
+    Ok(removed)
 }
 
-pub(crate) fn queue_magnet(magnet: &str) -> Result<OpenDownload, OpenServiceError> {
-    queue_magnet_with(magnet, &[])
-}
-
-pub(crate) fn list() -> Result<Vec<OpenDownload>, String> {
-    with_session(|registry, runtime| {
-        check_stalled(registry, runtime);
-        let finished_new: Vec<String> = registry
-            .torrents
-            .iter()
-            .filter(|(id, entry)| !registry.imported.contains(*id) && entry.handle.stats().finished)
-            .map(|(id, _)| id.clone())
-            .collect();
-        let folder = registry.folder.clone();
-        if !finished_new.is_empty() && import_folder(&folder).is_ok() {
-            for id in finished_new {
-                registry.imported.insert(id);
-            }
-        }
-        Ok(registry
-            .torrents
-            .iter()
-            .map(|(id, entry)| to_open(id, entry, &registry.folder, registry.imported.contains(id)))
-            .collect())
-    })
-    .map_err(|error| error.message().to_owned())
-}
-
-pub(crate) fn set_paused(id: &str, paused: bool) -> Result<bool, String> {
-    let id = id.trim();
-    if id.is_empty() || id.len() > 128 || id.chars().any(|c| !c.is_ascii_alphanumeric()) {
-        return Err("Invalid download id".into());
-    }
-    with_session(|registry, runtime| {
-        let Some(entry) = registry.torrents.get_mut(id) else {
-            return Ok(false);
-        };
-        if entry.paused == paused {
+fn change(store: &Store, id: &str, action: &str) -> Result<bool, String> {
+    let Some(mut job) = journal::read(store, Some(id))?.pop() else {
+        return Ok(false);
+    };
+    match (action, job.view.state.as_str()) {
+        ("pause", "queued" | "searching" | "resolving" | "downloading") => {
+            job.generation += 1;
+            job.view.download_rate = 0;
+            job.save(store, "paused")?;
+            cancel_before(id, job.generation);
             return Ok(true);
         }
-        let handle = entry.handle.clone();
-        let session = registry.session.clone();
-        let result = runtime.block_on(async {
-            if paused {
-                session.pause(&handle).await
-            } else {
-                session.unpause(&handle).await
+        ("retry", "failed") => {
+            if job.view.files.is_empty() || job.view.files.len() != job.digests.len() {
+                job.next_attempt();
+                job.cursor = 0;
+                if job.query() != TorrentSearchQuery::default()
+                    && matches!(job.sources.first(), Some(Source::Magnet(_)))
+                {
+                    job.sources.clear();
+                }
             }
-        });
-        match result {
-            Ok(()) => {
-                entry.paused = paused;
-                Ok(true)
-            }
-            Err(error) => Err(OpenServiceError::Unavailable(format!(
-                "Could not change the torrent state: {error}"
-            ))),
         }
-    })
-    .map_err(|error| error.message().to_owned())
+        ("resume", "paused") => {}
+        _ => return Ok(false),
+    }
+    job.generation += 1;
+    job.view.reason = None;
+    job.save(store, "queued")?;
+    schedule(store.clone(), job, Instant::now())?;
+    Ok(true)
 }
 
-pub(crate) fn remove(id: &str) -> Result<bool, String> {
-    let id = id.trim();
-    if id.is_empty() || id.len() > 128 || id.chars().any(|c| !c.is_ascii_alphanumeric()) {
-        return Err("Invalid download id".into());
+struct Running {
+    generation: i64,
+    stop: Arc<AtomicBool>,
+    serial: Arc<tokio::sync::Mutex<()>>,
+}
+
+static RUNNING: LazyLock<Mutex<HashMap<String, Running>>> = LazyLock::new(Default::default);
+static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
+
+fn cancel_before(id: &str, generation: i64) {
+    if let Some(task) = RUNNING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(id)
+        && task.generation < generation
+    {
+        task.stop.store(true, Ordering::Release);
     }
-    with_session(|registry, runtime| {
-        let Some(handle) = registry.torrents.get(id).map(|entry| entry.handle.clone()) else {
-            return Ok(false);
+}
+
+fn schedule(store: Store, mut job: Job, start: Instant) -> Result<(), String> {
+    let runtime = crate::runtime::async_handle().ok_or("Download runtime unavailable")?;
+    let id = job.view.id.clone();
+    let stop = Arc::new(AtomicBool::new(false));
+    let serial = {
+        let mut running = RUNNING
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let serial = if let Some(active) = running.get(&id) {
+            if active.generation >= job.generation {
+                return Ok(());
+            }
+            active.stop.store(true, Ordering::Release);
+            active.serial.clone()
+        } else {
+            Arc::default()
         };
-        let torrent_id = TorrentIdOrHash::Id(handle.id());
-        runtime
-            .block_on(async { registry.session.delete(torrent_id, false).await })
-            .map_err(|error| {
-                OpenServiceError::Unavailable(format!("Could not remove the torrent: {error}"))
+        running.insert(
+            id.clone(),
+            Running {
+                generation: job.generation,
+                stop: stop.clone(),
+                serial: serial.clone(),
+            },
+        );
+        serial
+    };
+    runtime.spawn(async move {
+        let _guard = serial.lock().await;
+        let token = stop.clone();
+        let slot = if job.sources.is_empty() {
+            tokio::time::timeout(
+                Duration::from_secs(10).saturating_sub(start.elapsed()),
+                SLOTS.acquire(),
+            )
+            .await
+            .ok()
+            .and_then(Result::ok)
+        } else {
+            SLOTS.acquire().await.ok()
+        };
+        let _ = tokio::task::spawn_blocking(move || {
+            if token.load(Ordering::Acquire) {
+                return;
+            }
+            let result = if let Some(_slot) = slot {
+                run(&store, &mut job, &token, start)
+            } else {
+                Err("timeout".into())
+            };
+            if let Err(reason) = result
+                && !token.load(Ordering::Acquire)
+            {
+                job.view.download_rate = 0;
+                job.view.imported = false;
+                job.view.reason = Some(match reason.as_str() {
+                    "not_found" | "search" | "timeout" | "stalled" | "transfer" | "import" => {
+                        reason
+                    }
+                    _ => "storage".into(),
+                });
+                let _ = job.save(&store, "failed");
+            }
+        })
+        .await;
+        let mut running = RUNNING
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if running
+            .get(&id)
+            .is_some_and(|active| Arc::ptr_eq(&active.stop, &stop))
+        {
+            running.remove(&id);
+        }
+    });
+    Ok(())
+}
+
+fn run(store: &Store, job: &mut Job, stop: &AtomicBool, start: Instant) -> Result<(), String> {
+    if job.sources.is_empty() {
+        job.save(store, "searching")?;
+        let query = job.query();
+        let hits =
+            open_index::search_queued(&query, stop, Some("maximum"), start).map_err(|_| {
+                if start.elapsed() >= Duration::from_secs(10) {
+                    "timeout"
+                } else {
+                    "search"
+                }
             })?;
-        registry.torrents.remove(id);
-        save_persisted(registry);
-        Ok(true)
-    })
-    .map_err(|error| error.message().to_owned())
+        job.sources = open_index::automatic_magnets(&query, &hits)
+            .into_iter()
+            .filter(|s| valid_magnet(s))
+            .take(3)
+            .map(Source::Magnet)
+            .collect();
+        if job.sources.is_empty() {
+            return Err(if start.elapsed() >= Duration::from_secs(10) {
+                "timeout"
+            } else {
+                "not_found"
+            }
+            .into());
+        }
+    }
+    let downloads = private_dir(&store.directory().join("downloads"))?;
+    let parent = private_dir(&downloads.join(&job.view.id))?;
+    loop {
+        if stop.load(Ordering::Acquire) {
+            return Err("cancelled".into());
+        }
+        let root = parent.join(job.view.attempt_id.to_string());
+        let stage = parent.join(format!(".{}.part", job.view.attempt_id));
+        if job.view.files.is_empty() {
+            job.save(store, "resolving")?;
+            private_dir(&stage)?;
+            let source = job.sources.get(job.cursor).ok_or("not_found")?.clone();
+            let files = match transfer::fetch(store, job, &source, &stage, stop) {
+                Ok(files) => files,
+                Err(reason) => {
+                    if stop.load(Ordering::Acquire) || job.cursor + 1 >= job.sources.len() {
+                        return Err(reason);
+                    }
+                    job.cursor += 1;
+                    job.next_attempt();
+                    continue;
+                }
+            };
+            (job.view.files, job.lengths) = files.into_iter().unzip();
+            if root.try_exists().map_err(err)? {
+                return Err("storage".into());
+            }
+            let items = verify_manifest(job, &stage)?;
+            job.digests = items
+                .iter()
+                .map(|item| digest(&stage.join(&item.relative_path), stop))
+                .collect::<Result<_, _>>()?;
+            job.view.download_rate = 0;
+            job.view.save_path = root.to_string_lossy().into_owned();
+            job.save(store, "verifying")?;
+        }
+        if job.digests.len() != job.view.files.len() {
+            return Err("import".into());
+        }
+        if !root.try_exists().map_err(err)? {
+            verify_manifest(job, &stage)?;
+            if stop.load(Ordering::Acquire) {
+                return Err("cancelled".into());
+            }
+            fs::rename(&stage, &root).map_err(err)?;
+        }
+        let items = verify_manifest(job, &root)?;
+        job.save(store, "importing")?;
+        let v = &job.view;
+        let receipts = store
+            .import_manifest(
+                &v.id,
+                v.manifest_revision,
+                v.attempt_id,
+                &root,
+                &items,
+                stop,
+            )
+            .map_err(|_| "import")?;
+        if receipts.len() != items.len() || !receipts.iter().all(|item| item.verified()) {
+            return Err("import".into());
+        }
+        job.view.imported = true;
+        job.view.progress = 100.0;
+        return job.save(store, "finished");
+    }
+}
+
+fn digest(path: &Path, stop: &AtomicBool) -> Result<String, String> {
+    let mut file = fs::File::open(path).map_err(err)?;
+    let mut digest = Sha256::new();
+    let mut block = vec![0; 128 * 1024];
+    loop {
+        if stop.load(Ordering::Acquire) {
+            return Err("cancelled".into());
+        }
+        let n = file.read(&mut block).map_err(err)?;
+        if n == 0 {
+            break;
+        }
+        digest.update(&block[..n]);
+    }
+    Ok(format!("{:x}", digest.finalize()))
+}
+
+fn verify_manifest(job: &Job, root: &Path) -> Result<Vec<ManifestItem>, String> {
+    if job.view.files.is_empty() || job.view.files.len() != job.lengths.len() || !root.is_dir() {
+        return Err("import".into());
+    }
+    private_dir(root)?;
+    let mut items = Vec::new();
+    for (name, &bytes) in job.view.files.iter().zip(&job.lengths) {
+        let relative_path = Path::new(name);
+        let mut path = root.to_path_buf();
+        let mut parts = relative_path.components().peekable();
+        while let Some(part) = parts.next() {
+            let Component::Normal(value) = part else {
+                return Err("import".into());
+            };
+            path.push(value);
+            if parts.peek().is_some() {
+                if !path.is_dir() {
+                    return Err("import".into());
+                }
+                private_dir(&path)?;
+            }
+        }
+        if bytes == 0
+            || !regular_if_present(&path)?
+            || fs::metadata(path).map_err(err)?.len() != bytes
+        {
+            return Err("import".into());
+        }
+        items.push(ManifestItem {
+            slot: items.len() as i64,
+            relative_path: relative_path.to_owned(),
+            bytes,
+            sha256: job.digests.get(items.len()).cloned(),
+        });
+    }
+    Ok(items)
 }

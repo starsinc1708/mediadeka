@@ -1,6 +1,4 @@
-use std::{collections::BTreeMap, sync::Mutex};
-
-use std::sync::{OnceLock, atomic::AtomicBool};
+use std::sync::atomic::AtomicBool;
 
 use serde::{Deserialize, Serialize};
 #[cfg(test)]
@@ -25,7 +23,7 @@ pub(crate) struct OpenReleaseHit {
     pub match_score: f64,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct OpenDownload {
     pub id: String,
     pub name: String,
@@ -40,21 +38,23 @@ pub(crate) struct OpenDownload {
     pub files: Vec<String>,
     #[serde(default)]
     pub imported: bool,
+    pub attempt_id: i64,
+    pub manifest_revision: i64,
+    pub revision: i64,
+    pub reason: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum OpenServiceError {
     Unavailable(String),
-    NotFound(String),
+
     Invalid(String),
 }
 
 impl OpenServiceError {
     pub(crate) fn message(&self) -> &str {
         match self {
-            Self::Unavailable(message) | Self::NotFound(message) | Self::Invalid(message) => {
-                message
-            }
+            Self::Unavailable(message) | Self::Invalid(message) => message,
         }
     }
 }
@@ -62,93 +62,41 @@ impl OpenServiceError {
 pub(crate) fn search_open_releases(
     query: &TorrentSearchQuery,
     stop: &AtomicBool,
+    enqueued: std::time::Instant,
 ) -> Result<Vec<OpenReleaseHit>, String> {
     check_cancelled(stop)?;
     let preference = current_preference();
-    super::open_index::search_in_process_pref(query, stop, preference.as_deref())
+    super::open_index::search_queued(query, stop, preference.as_deref(), enqueued)
 }
 
 fn current_preference() -> Option<String> {
     Some("maximum".to_owned())
 }
 
-fn query_key(query: &TorrentSearchQuery) -> String {
-    let field = |value: Option<&str>| {
-        value
-            .unwrap_or("")
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ")
-            .to_lowercase()
-    };
-    format!(
-        "{}|{}|{}|{}|{}",
-        field(query.artist.as_deref()),
-        field(query.album.as_deref()),
-        field(query.track.as_deref()),
-        field(query.edition.as_deref()),
-        query.year.unwrap_or(0)
-    )
-}
-
-fn magnet_cache() -> &'static Mutex<BTreeMap<String, String>> {
-    static CACHE: OnceLock<Mutex<BTreeMap<String, String>>> = OnceLock::new();
-    CACHE.get_or_init(|| Mutex::new(BTreeMap::new()))
-}
-
 pub(crate) fn queue_open_download(
     query: &TorrentSearchQuery,
 ) -> Result<OpenDownload, OpenServiceError> {
-    PreparedSearch::parse(query).map_err(OpenServiceError::Invalid)?;
-    let key = query_key(query);
-    if let Ok(cache) = magnet_cache().lock()
-        && let Some(magnet) = cache.get(&key).cloned()
-        && let Ok(download) = open_download::queue_magnet(&magnet)
+    let start = std::time::Instant::now();
+    if PreparedSearch::parse(query)
+        .map_err(OpenServiceError::Invalid)?
+        .empty()
     {
-        return Ok(download);
+        return Err(OpenServiceError::Invalid("Empty download target".into()));
     }
-    let stop = AtomicBool::new(false);
-    let preference = current_preference();
-    let hits = super::open_index::search_in_process_pref(query, &stop, preference.as_deref())
-        .map_err(OpenServiceError::Unavailable)?;
-    if let Some(soulseek) = hits
-        .iter()
-        .find(|hit| hit.source == "Soulseek" && hit.magnet.is_empty())
-    {
-        if super::open_sources::queue_soulseek(&soulseek.id).is_ok() {
-            return Ok(OpenDownload {
-                id: format!("soulseek-{}", query_key(query).len()),
-                name: soulseek.title.clone(),
-                state: "soulseek".into(),
-                progress: 0.0,
-                downloaded_bytes: 0,
-                total_bytes: soulseek.size_bytes,
-                download_rate: 0,
-                seeds: 0,
-                peers: 0,
-                save_path: String::new(),
-                files: Vec::new(),
-                imported: false,
-            });
-        }
+    #[cfg(test)]
+    if let Ok(base) = std::env::var("MEDIADEKA_Q1_URL") {
+        let name = format!("{}.wav", query.track.as_deref().unwrap_or_default());
+        return open_download::queue_open_http(query, &[format!("{base}/{name}")], &name, 480044);
     }
-    let magnets: Vec<String> = hits
-        .iter()
-        .map(|hit| hit.magnet.clone())
-        .filter(|magnet| !magnet.is_empty())
-        .collect();
-    let hit_magnet = magnets
-        .first()
-        .cloned()
-        .ok_or_else(|| OpenServiceError::NotFound("Nothing found to download".into()))?;
-    let download = open_download::queue_magnet_with(&hit_magnet, &magnets[1..])?;
-    if let Ok(mut cache) = magnet_cache().lock() {
-        if cache.len() >= 512 {
-            cache.clear();
-        }
-        cache.insert(key, hit_magnet);
-    }
-    Ok(download)
+    open_download::search(query, start)
+}
+
+pub(crate) fn retry_open_download(id: &str) -> Result<bool, String> {
+    open_download::retry(id)
+}
+
+pub(crate) fn resume_open_downloads() -> Result<(), String> {
+    open_download::recover()
 }
 
 pub(crate) fn queue_open_magnet(magnet: &str) -> Result<OpenDownload, OpenServiceError> {
@@ -354,7 +302,7 @@ fn parse_download(value: &Value) -> Option<OpenDownload> {
                     .collect()
             })
             .unwrap_or_default(),
-        imported: false,
+        ..Default::default()
     })
 }
 
