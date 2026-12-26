@@ -54,15 +54,31 @@ fn bulk_track_title(title: &str, albums_only: bool) -> Option<String> {
     (!albums_only && !title.trim().is_empty()).then(|| title.trim().to_owned())
 }
 
+type AlbumTargets = BTreeMap<String, super::OriginalRequest>;
+
+fn album_target(
+    targets: &AlbumTargets,
+    url: &str,
+    artist: &str,
+) -> Option<(acquisition::TorrentSearchQuery, Arc<super::TargetIds>)> {
+    let request = targets.get(url)?;
+    let mut query = request.query();
+    if query.artist.is_none() && !artist.is_empty() {
+        query.artist = Some(artist.into());
+    }
+    Some((query, request.ids.clone()))
+}
+
 impl MainView {
     pub(in crate::ui) fn open_album_bulk_acquisition(
         &mut self,
         title: String,
         albums: Vec<PlaylistTrack>,
+        targets: AlbumTargets,
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_bulk_request(title, albums, true, window, cx);
+        self.open_bulk_request(title, albums, Some(targets), window, cx);
     }
 
     pub(in crate::ui) fn open_bulk_acquisition(
@@ -72,14 +88,14 @@ impl MainView {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_bulk_request(title, tracks, false, window, cx);
+        self.open_bulk_request(title, tracks, None, window, cx);
     }
 
     fn open_bulk_request(
         &mut self,
         title: String,
         tracks: Vec<PlaylistTrack>,
-        albums_only: bool,
+        targets: Option<AlbumTargets>,
         window: &Window,
         cx: &mut Context<Self>,
     ) {
@@ -109,13 +125,13 @@ impl MainView {
         pane.jump = true;
         pane.bulk.request = Some((title, tracks.into()));
         let preference = pane.quality_preference.quality();
-        self.start_bulk_acquisition(preference, albums_only, enqueued, cx);
+        self.start_bulk_acquisition(preference, targets, enqueued, cx);
     }
 
     fn start_bulk_acquisition(
         &mut self,
         preference: QualityPreference,
-        albums_only: bool,
+        targets: Option<AlbumTargets>,
         enqueued: std::time::Instant,
         cx: &mut Context<Self>,
     ) {
@@ -126,6 +142,7 @@ impl MainView {
         if bulk.task.is_some() {
             return;
         }
+        let albums_only = targets.is_some();
         let tracks = tracks.clone();
         if let Some(stop) = bulk.stop.take() {
             stop.store(true, Ordering::Release);
@@ -176,12 +193,16 @@ impl MainView {
                         let artist = track.artist.trim();
                         let album = track.album.as_deref().map(str::trim).unwrap_or("");
                         let title = track.title.trim();
-                        let key = format!(
-                            "{}|{}|{}",
-                            artist.to_lowercase(),
-                            album.to_lowercase(),
-                            title.to_lowercase()
-                        );
+                        let key = if albums_only {
+                            track.id.clone()
+                        } else {
+                            format!(
+                                "{}|{}|{}",
+                                artist.to_lowercase(),
+                                album.to_lowercase(),
+                                title.to_lowercase()
+                            )
+                        };
                         if seen.contains_key(&key) {
                             continue;
                         }
@@ -220,19 +241,29 @@ impl MainView {
                             let outcomes = &outcomes;
                             let progress_done = progress_done.clone();
                             let seen = &seen;
+                            let targets = &targets;
                             let stop = &stop;
                             scope.spawn(move || {
                                 for (key, query) in chunk {
                                     if stop.load(Ordering::Acquire) {
                                         break;
                                     }
-                                    let ok = acquisition::queue_open_download(
-                                        &query,
-                                        &Default::default(),
-                                        enqueued,
-                                    )
-                                    .is_ok_and(|job| {
-                                        !matches!(job.state.as_str(), "failed" | "cancelled")
+                                    let target = match targets {
+                                        Some(albums) => album_target(
+                                            albums,
+                                            &key,
+                                            query.artist.as_deref().unwrap_or_default(),
+                                        ),
+                                        None => Some((query, Arc::default())),
+                                    };
+                                    let ok = target.is_some_and(|(query, ids)| {
+                                        acquisition::queue_open_download(&query, &ids, enqueued)
+                                            .is_ok_and(|job| {
+                                                !matches!(
+                                                    job.state.as_str(),
+                                                    "failed" | "cancelled"
+                                                )
+                                            })
                                     });
                                     progress_done.fetch_add(1, Ordering::Relaxed);
                                     let label = seen
@@ -442,5 +473,29 @@ mod tests {
         assert_eq!(bulk_track_title("Orbit", false).as_deref(), Some("Orbit"));
         assert_eq!(bulk_track_title("Amber", false).as_deref(), Some("Amber"));
         assert_eq!(bulk_track_title("  ", false), None);
+    }
+
+    #[test]
+    fn bulk_album_target_retains_the_selected_pressing() {
+        use super::super::{IdentityScheme, ObjectKind, OriginalRequest};
+        use super::{AlbumTargets, album_target};
+        let mut albums = AlbumTargets::new();
+        for (url, mbid) in [
+            ("first", "11111111-1111-4111-8111-111111111111"),
+            ("second", "22222222-2222-4222-8222-222222222222"),
+        ] {
+            let mut request = OriginalRequest::new(ObjectKind::Album, "Orbit").unwrap();
+            request
+                .bind_identity(None, IdentityScheme::ReleaseMbid, mbid)
+                .unwrap();
+            albums.insert(url.into(), request);
+        }
+        let (one, a) = album_target(&albums, "first", "Quartz").unwrap();
+        let (two, b) = album_target(&albums, "second", "Quartz").unwrap();
+        assert_eq!(one, two);
+        assert!(one.track.is_none());
+        assert_eq!(one.artist.as_deref(), Some("Quartz"));
+        assert_ne!(a, b);
+        assert!(album_target(&albums, "missing", "Quartz").is_none());
     }
 }

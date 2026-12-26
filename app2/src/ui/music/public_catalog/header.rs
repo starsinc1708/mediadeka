@@ -264,6 +264,12 @@ impl MainView {
                                 .unwrap_or_default();
                             if !albums.is_empty() {
                                 let artist = request.title().to_owned();
+                                let targets = albums
+                                    .iter()
+                                    .filter_map(|album| {
+                                        Some((album.link.url.clone(), super::original(album)?))
+                                    })
+                                    .collect();
                                 let tracks: Vec<crate::playlist::PlaylistTrack> = albums
                                     .into_iter()
                                     .map(|album| crate::playlist::PlaylistTrack {
@@ -283,6 +289,7 @@ impl MainView {
                                 view.open_album_bulk_acquisition(
                                     request.title().to_owned(),
                                     tracks,
+                                    targets,
                                     window,
                                     cx,
                                 );
