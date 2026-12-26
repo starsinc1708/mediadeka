@@ -6,6 +6,12 @@ sources:
   - app2/src/acquisition.rs
   - app2/src/acquisition/sources.rs
   - app2/src/acquisition/sources/network.rs
+  - app2/src/acquisition/sources/network/open_index.rs
+  - app2/src/acquisition/sources/network/open_download.rs
+  - app2/src/acquisition/sources/network/open_download/journal.rs
+  - app2/src/acquisition/sources/network/open_download/transfer.rs
+  - app2/src/acquisition/sources/network/loopback_mvp.rs
+  - app2/src/acquisition/jobs/download_job.sql
   - app2/src/acquisition/sources/network/http.rs
   - app2/src/acquisition/owned_http_acceptance.rs
   - app2/src/acquisition/sources/network/receipt.rs
@@ -1065,25 +1071,28 @@ Debian CI на [PR №121](https://github.com/starsinc1708/mediadeka/actions/run
 infohash и не обратился к контрольным адресам. Продуктовый внешний
 транспорт пока не включён, публичные ссылки в этот стенд не входят.
 
-## Open search and downloads (in-process)
+## Встроенный поиск и очередь открытых источников
 
-The open torrent engine runs inside the desktop application; there is no sidecar process and no loopback HTTP between services.
+В приложении есть отдельный от экспериментов и внешнего worker путь
+через встроенный `vendor/librqbit`. В нём поиск, выбор попытки и передача
+работают в процессе приложения. Для автоматического выбора учитываются
+запрошенный трек и версия. Пул поиска обслуживает до четырёх источников
+одновременно, в общий бюджет 10 секунд входит ожидание очереди.
+При ручной вставке magnet целевая запись может быть неизвестна.
 
-Search (`acquisition::sources::network::open_index`): `search_in_process` queries public indexes directly from Rust with `ureq`: apibay (`/q.php`, music category 101), torrents-csv (`/service/search`), Knaben v2 (`/v2/search`, audio categories) and archive.org (`advancedsearch.php`). Titles are normalized to `OpenReleaseHit` (source, artist, album, year, quality, size, seeds, magnet); results are deduplicated and sorted by seeds. Magnets without trackers get fallback open trackers appended.
+Журнал `download_job` в SQLite профиля хранит задание, попытку и поколение.
+Старый `.mediadeka-open-downloads.json` служит источником переноса.
+Для новой передачи выделяется подкаталог `downloads` в профиле с отдельной
+папкой задания. Временная папка попытки публикуется переименованием.
+При смене источника создаётся новая попытка того же задания.
 
-Downloads (`acquisition::sources::network::open_download`): an in-process librqbit 9.1.0 session (`librqbit = { path = "vendor/librqbit" }`, rust-tls, governor with std features to share one version with librespot). The session starts lazily on first use in `MEDIADEKA_DOWNLOAD_DIR` (default temp `mediadeka-downloads`). `queue_magnet` adds a magnet, `list` reports progress, total bytes, rate, state and files, `remove` deletes a torrent. `queue_open_download` searches in-process and queues the first release with a magnet.
+После публикации импорт проверяет манифест по правилам
+[ADR-025](../decisions/ADR-025-verified-library-import.md). При повторе
+неудачные позиции проверяются заново. Полное пересканирование общего корня
+не подтверждает импорт. Экран загрузок опрашивает активные задания с шагом
+две секунды. Восстановление загрузок при запуске не создаёт команду Play.
 
-Public API on `acquisition`: `OpenReleaseHit`, `OpenDownload`, `OpenServiceError`, `search_open_releases`, `queue_open_download`, `queue_open_magnet`, `list_open_downloads`, `remove_open_download`.
-
-Download clicks start natively without extra confirmation: bulk acquisitions plan and queue both closed-catalog and open in-process downloads in one background job, original acquisition queues an open download immediately and accepts the selection without a consent chip.
-
-UI (`ui/acquisition/public_index_view.rs`): the public index panel has the `Open` source; hits show source, quality, size, seeds and a per-release download button; the panel also has download-by-request and active downloads list with remove action. Localization keys: `acq.public-search-open`, `acq.public-results-open`, `acq.public-download`, `acq.public-downloads`, `acq.public-download-queued`, `acq.public-download-failed`, `acq.public-downloads-empty`, `acq.public-remove`, `acq.public-request-download`.
-
-### Open downloads lifecycle and extra parsers
-
-- Persistence: queued magnets are stored in `.mediadeka-open-downloads.json` inside the downloads folder and re-added when the librqbit session starts.
-- Library import: when a torrent reaches the finished state, the downloads folder is connected as a local library folder and rescanned, so downloaded audio appears in playlists/history.
-- Pause/resume and removal are in-process through `Session::pause` / `Session::unpause` / `Session::delete`; the Downloads screen polls open downloads every 2 seconds.
-- Fallback: if a torrent makes no progress with zero seeders for 15 seconds, the next ranked magnet from the same search is tried automatically.
-- Extra sources (Rust, in-process): Rutor, NNM-Club, bitsearch, bt4g, RuTracker/Kinozal (login env vars), Soulseek via slskd; quality preference is applied to open search ordering.
-- Bulk collections: four parallel workers, live `N/M` progress and a not-found list in the result.
+Тест `local_magnet_imports_one_verified_file` использует два локальных узла
+и сгенерированный WAV. Обрыв HTTP и повтор с Range проверяются отдельно
+через тестовый источник в `scripts/Test-MvpAcceptance.ps1`. В релизе
+переключателя на этот источник нет.
